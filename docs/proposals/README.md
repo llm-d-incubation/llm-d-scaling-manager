@@ -240,6 +240,11 @@ last; it is the unit change that makes the other two land.
   clocks, settle flags, tier, engine arguments) and estimates per consumer, sort the 18 `PlannerSwitches` into
   evidence and estimator rows, reuse across variants by partial pooling instead of equality keys, and restore the
   ITL windows at a restart (#520). Staged switches, with recordings and the `v1` snapshot byte-identical.
+- **[The v2 fit window across a controller restart](v2-window-across-restart.md)**
+  — proposed; storage built in #584, off. Keeps the slo analyzer's 12 h v2 window as one record per 5-minute
+  step (about 340 KiB for a large P/D model, against 4.2 MiB as cycles) in one ConfigMap per model, and moves the
+  planner onto the same steps so the parity tests stay exact. Measured on every golden: the two forms' fitted
+  parameters agree within 7e-16. Turned on in the controller only after a 13 h shadow run with a restart.
 - **[SLO tiers](slo-tiers.md)** — phase 0 (the analyzer, observing) and step
   2a (the TTFT curve's inputs, observed) built; nothing that changes a replica
   count is. A separate `slo` analyzer prices each variant at the fill where its
