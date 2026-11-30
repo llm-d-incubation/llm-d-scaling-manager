@@ -950,6 +950,7 @@ func ttftReasonCases(t *testing.T) map[Reason]Result {
 			fl.Prefill.VP, fl.Prefill.Replicas, fl.Prefill.Imbalance = 4000, 2, 1.25
 			fl.Prefill.VPLowerBound, fl.Prefill.VPAssumed, fl.LowerBoundKneeUnpriced = true, false, true
 		}), 8, 0.9),
+		NearKneeGuarded: ttftAt(t, with(func(fl *TTFTFleet) { fl.NearKneeGuard = 0.001 }), 1, 0.9),
 	}
 }
 
