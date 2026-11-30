@@ -222,6 +222,8 @@ func (f *answerFlags) checkTTFT() error {
 		return usagef("--price-router-wait and --router-wait-in-prefill price the same wait two ways (router v0.11.0's gate, v1.0.0's): set one")
 	case f.set["prefill-running-cap"] && !f.psOnsets:
 		return usagef("--prefill-running-cap is read only with --ps-onsets")
+	case whatif.CheckNearKneeGuard(f.nearKneeGuard) != nil:
+		return usagef("--%s: %v", nearKneeGuardFlag, whatif.CheckNearKneeGuard(f.nearKneeGuard))
 	case f.set["charge-decode-gate"] && f.chargeDecodeGate && f.question != rateQuestion:
 		return usagef("--charge-decode-gate is read only by %s: %s prices TTFT at a rate, which the charge does not move", rateQuestion, f.question)
 	case f.ttftFlagged() && f.set["headroom"] && f.question == replicasQuestion && !(f.headroom > 0 && f.headroom < 1):
@@ -605,6 +607,11 @@ func (f *answerFlags) readFleet(st *learnreplay.State, ps *learnreplay.PrefillSt
 	// Off by default, as in the SLO analyzer (whatif.DefaultPSOnsets,
 	// whatif.DefaultChargeDecodeGate).
 	pf.fleet.PSOnsets, pf.fleet.ChargeDecodeGate = f.psOnsets, f.chargeDecodeGate
+	// Off by default; the SLO analyzer never sets it (#489).
+	pf.fleet.NearKneeGuard = f.nearKneeGuard
+	if f.nearKneeGuard > 0 {
+		pf.assume("TTFT declined at or past %.3g of the prefill knee (--%s)", f.nearKneeGuard, nearKneeGuardFlag)
+	}
 	pf.fleet.Prefill.RunningCap = f.prefillRunningCap
 	// The prefill engines' context window bounds the prompt spread's top
 	// bucket (whatif.ReadPromptSpreadWithin); unknown, it is left open.
@@ -636,6 +643,14 @@ func (f *answerFlags) readFleet(st *learnreplay.State, ps *learnreplay.PrefillSt
 	pf.describe()
 	return pf
 }
+
+// nearKneeGuardFlag is the near-knee guard's flag (#489).
+const nearKneeGuardFlag = "ttft-near-knee-guard"
+
+// nearKneeGuardUsage is its help.
+const nearKneeGuardUsage = "experimental, unvalidated: decline the planner's own TTFT at a rate at or past this share of the prefill " +
+	"knee (refused NearKneeGuarded), where its queue reads far from measured; a share under 1, e.g. 0.85; 0, off, the default. " +
+	"It moves no rate answer, and no figure the experimental TTFT models price"
 
 // onsetNotes says what --ps-onsets and --charge-decode-gate did to the fleet,
 // as --price-router-wait shows FlowControlWaitPriced: the placement of the

@@ -49,6 +49,9 @@ type backtestFlags struct {
 	// loadAwareRouter is --load-aware-router, as answerFlags' (answer.go):
 	// assume.loadAwareRouter.
 	loadAwareRouter bool
+	// nearKneeGuard is --ttft-near-knee-guard, as answerFlags':
+	// assume.nearKneeGuard.
+	nearKneeGuard float64
 	// vpPlateau is --prefill-vp-plateau, as answerFlags' (vp_plateau.go):
 	// both sides are read with V_P from the occupancy plateau.
 	vpPlateau bool
@@ -111,6 +114,7 @@ func (f *backtestFlags) registerAssume(fs *flag.FlagSet) {
 	fs.BoolVar(&f.priceRouterWait, "price-router-wait", whatif.DefaultPriceRouterWait, "as slo-to-rate's: price the flow-control gate past the prefill onset as a stage (router v0.11.0); set, it turns the default --router-wait-in-prefill off")
 	fs.BoolVar(&f.loadAwareRouter, "load-aware-router", whatif.DefaultPlannerLoadAwareRouter, "as slo-to-rate's: state that the router "+
 		"balances prefill by load (llm-d's EPP queue scorer), so f is held to the load it was learned at, then falls to 1 at the pooled prefill knee; off by default")
+	fs.Float64Var(&f.nearKneeGuard, nearKneeGuardFlag, 0, "as slo-to-rate's: "+nearKneeGuardUsage)
 	fs.BoolVar(&f.vpPlateau, vpPlateauFlag, false, vpPlateauUsage)
 	fs.BoolVar(&f.hitAtCount, hitAtCountFlag, false, hitAtCountUsage)
 	fs.BoolVar(&f.vpServiceLine, vpServiceLineFlag, false, vpServiceLineUsage)
@@ -366,6 +370,12 @@ func (f *backtestFlags) assume() (whatifapi.Assume, error) {
 	a := whatifapi.Assume{FlowControl: f.flowControl, LoadAwareRouter: f.loadAwareRouter}
 	if err := a.CheckFlowControl(); err != nil {
 		return a, usagef("--flow-control %q, want on or off", f.flowControl)
+	}
+	if err := whatif.CheckNearKneeGuard(f.nearKneeGuard); err != nil {
+		return a, usagef("--%s: %v", nearKneeGuardFlag, err)
+	}
+	if f.nearKneeGuard > 0 {
+		a.NearKneeGuard = &f.nearKneeGuard
 	}
 	switch {
 	case f.routerWaitInPrefill && f.priceRouterWait:

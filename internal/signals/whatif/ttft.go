@@ -532,6 +532,10 @@ type TTFTFleet struct {
 	// DecodeTTFTUnmeasured, which no caller acts on.
 	DecodeTTFT  DecodeTTFT
 	FlowControl FlowControl
+	// NearKneeGuard declines a TTFT priced at or past this share of the
+	// prefill knee (NearKneeGuarded, ttft_near_knee.go): question 2 only.
+	// 0 is off, the default, and the SLO analyzer never sets it.
+	NearKneeGuard float64
 }
 
 // DecodeTTFT is the decode engine's mean TTFT, measured: on P/D, the time from
@@ -2158,6 +2162,9 @@ func TTFTAt(fl TTFTFleet, rate, q float64) Result {
 	p := pl.price(rate, q, true, true)
 	if p.u != nil {
 		return *p.u
+	}
+	if u := nearKnee(fl.NearKneeGuard, rate, p.out.PrefillKnee); u != nil {
+		return *u
 	}
 	return p.out
 }

@@ -49,13 +49,18 @@ const (
 	// TTFTFleet.LowerBoundKneeUnpriced. The true knee is at or above it, so
 	// the rate is not priced, and is not called saturated.
 	PastLowerBoundKnee Reason = "PastLowerBoundKnee"
+	// NearKneeGuarded is a TTFT asked at a rate at or past the share of the
+	// prefill knee TTFTFleet.NearKneeGuard states (#489): the planner's own
+	// queue is not priced that near its knee, where it reads far from
+	// measured either way.
+	NearKneeGuarded Reason = "NearKneeGuarded"
 )
 
 // ttftReasons are the reasons this file adds, in the order Reasons() lists
 // them.
 func ttftReasons() []Reason {
 	return []Reason{NoPrefillCapacity, NoFixedLatency, NoImbalance, NoPrefillReplicas,
-		FlowControlUnknown, AboveDecodeOnset, DecodeTTFTUnderLoad, PastLowerBoundKnee}
+		FlowControlUnknown, AboveDecodeOnset, DecodeTTFTUnderLoad, PastLowerBoundKnee, NearKneeGuarded}
 }
 
 // The flags the TTFT model raises.

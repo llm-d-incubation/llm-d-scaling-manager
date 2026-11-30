@@ -168,6 +168,10 @@ type answerFlags struct {
 	// falls to 1 at the pooled prefill knee (whatif.Prefill.LoadAwareRouter);
 	// off by default (whatif.DefaultPlannerLoadAwareRouter).
 	loadAwareRouter bool
+	// nearKneeGuard is --ttft-near-knee-guard, a TTFT flag (ttft.go): the
+	// share of the prefill knee at or past which the planner's own TTFT is
+	// declined (whatif.TTFTFleet.NearKneeGuard, #489); 0, off, the default.
+	nearKneeGuard float64
 	// vpPlateau is --prefill-vp-plateau: the replay reads V_P from the
 	// occupancy plateau (replayOptions); off by default.
 	vpPlateau bool
@@ -273,6 +277,7 @@ func (f *answerFlags) register(fs *flag.FlagSet) {
 	fs.BoolVar(&f.chargeDecodeGate, "charge-decode-gate", whatif.DefaultChargeDecodeGate, "experimental, unvalidated, slo-to-rate only: charge the time the decode flow-control gate is closed below its onset to the rate answer")
 	fs.StringVar(&f.inputBucket, "input-bucket", "", "not supported: per-bucket answers are the planner's M1")
 	fs.BoolVar(&f.loadAwareRouter, "load-aware-router", whatif.DefaultPlannerLoadAwareRouter, "state that the router scores each pod's queue (llm-d's EPP queue scorer): f is held to the load it was learned at, then falls to 1 at full load, so the prefill knee is the pooled one less the margin and f prices only the latency below it; off by default, because no recording says what the router scores")
+	fs.Float64Var(&f.nearKneeGuard, nearKneeGuardFlag, 0, nearKneeGuardUsage)
 	fs.BoolVar(&f.vpPlateau, vpPlateauFlag, false, vpPlateauUsage)
 	fs.BoolVar(&f.hitAtCount, hitAtCountFlag, false, hitAtCountUsage)
 	fs.BoolVar(&f.vpServiceLine, vpServiceLineFlag, false, vpServiceLineUsage)
