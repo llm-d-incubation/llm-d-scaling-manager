@@ -151,6 +151,11 @@ type podMetricData struct {
 	// kvTransfers is the KV transfers by kind (kv_transfers.go), nil when
 	// none was read.
 	kvTransfers map[string]*kvTransferReading
+	// The per-request timing histograms (timingReplicaQueries) by bucket
+	// bound, nil when no bucket was read.
+	prefillTimeBuckets    map[float64]float64
+	decodeTimeBuckets     map[float64]float64
+	kvTransferTimeBuckets map[float64]float64
 }
 
 // extractPodMetrics reads every series the replica queries returned into one

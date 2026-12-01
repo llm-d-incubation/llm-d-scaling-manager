@@ -1270,6 +1270,21 @@ failed reads and writes, and the log says why (logger `learned-state`):
   a controller in another namespace wrote it (a ConfigMap copied by hand).
 - `Learned state: the snapshot was over its size bound` -- the least recently
   used entries were left out; they are relearned after a restart.
+- `Model windows: the window was not written` (logger `model-windows`; only
+  with the slo analyzer's window switch on, which is off in this release) --
+  typically Forbidden: the Role `scaling-manager-model-window-role` or its
+  binding is missing, or a window was over its 900 KiB bound. The window stays
+  in memory, and a restart starts that model's v2 window empty. Logged once
+  per model, with `retryIn`: the next try, 1 minute after the first failure,
+  doubling to every 15 minutes. `Model windows: the store works again` marks
+  recovery. No metric counts these yet. With `no free slot`, every one of the
+  16 slots holds a kept window or a ConfigMap the controller does not own.
+- `Model windows: a slot whose document does not read was freed` (or `... is
+  reclaimed`) -- a slot's `v1` document did not decode, was of another
+  version, or named no writer (edited by hand, or half written). The
+  controller frees it at once when its annotations name no model it keeps,
+  and otherwise after 15 minutes; the `reason` says which. It never frees one
+  that decodes as another kept model's document.
 
 To flush it -- after a model's engine or hardware changed in a way the
 configuration check cannot see, say -- delete the ConfigMap:

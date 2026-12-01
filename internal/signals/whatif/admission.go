@@ -99,6 +99,14 @@ func DecodeAdmission(d Decode, rate float64) Result {
 	if u := checkRate(rate); u != nil {
 		return *u
 	}
+	if !d.Prefill.IsZero() {
+		// The chain at the rate's own share; the knee is the share's
+		// fixed point (shareKnee), at or below the scaled line's.
+		if knee := d.shareKnee(); rate >= knee {
+			return refuse(Saturated, fmt.Sprintf("%.4g r/s at or above the knee %.4g r/s, with the prefill share", rate, knee))
+		}
+		d = d.atRate(rate)
+	}
 	p := d.full()
 	if p.slots > maxSlots {
 		return refuse(TooManySlots, fmt.Sprintf("%g slots on one replica, above the %d the chain holds", p.slots, maxSlots))

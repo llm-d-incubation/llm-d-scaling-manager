@@ -57,12 +57,13 @@ func (a *SaturationAnalyzer) computeReplicaCapacity(
 	// reason keys.mu is: it buckets the throughput key, and a fleet
 	// whose average wobbles across a boundary must not split its window in two.
 	shapeKeyInput float64,
-	// fleetHitRate is the PREFILL ROLE's prefix-cache hit rate, one figure for
-	// the whole role this cycle. It discounts shapeKeyInput into the prompt
-	// length prefill actually computes. The replica's own rate is deliberately
-	// not used: it would put two replicas of one variant in different input
-	// buckets in the same cycle (fleetPrefixHitRate).
-	fleetHitRate float64,
+	// prefillHitRate is the PREFILL ROLE's prefix discount, one figure for
+	// the whole role this cycle: its computed hit (fleetComputedHitRate),
+	// else its GPU prefix-cache hit rate. It discounts shapeKeyInput into the
+	// prompt length prefill actually computes. The replica's own rate is
+	// deliberately not used: it would put two replicas of one variant in
+	// different input buckets in the same cycle (fleetPrefixHitRate).
+	prefillHitRate float64,
 	// derived is mu priced from this variant's fitted ITL model, which needs
 	// no saturated cycle and no bucket. It is preferred over the measured
 	// window when present (whatif.DeriveMuAtCap).
@@ -196,7 +197,7 @@ func (a *SaturationAnalyzer) computeReplicaCapacity(
 	// always used -- its capacity is about resident KV, which the shape's
 	// KVreq already discounts on its own path. Why the throughput key is the
 	// fleet's shape at all is said where it is written, below.
-	keyInput := throughputKeyInput(role, shapeKeyInput, keys.mu, fleetHitRate)
+	keyInput := throughputKeyInput(role, shapeKeyInput, keys.mu, prefillHitRate)
 	throughputKey := a.throughputKey(modelID, namespace, rm.VariantName, accelerator, gpuCount, role,
 		keyInput, keys.mu, config.QueueLengthThreshold)
 	// Whether the key's window is frozen for a pending swap (muSwapFrozen).
@@ -460,6 +461,20 @@ func (a *SaturationAnalyzer) computeReplicaCapacity(
 		// Not the stale measured count, which describes a different figure
 		// entirely and only ever reached a log line as a confusing number.
 		throughputSamples = MinDerivedThroughputSamples
+	} else if sy := a.servedOverMeasured(throughputKey, role, derived, reading, served.max, tune); sy.yields {
+		// A prefill key, with no derived figure to give way to, and a Ready
+		// replica serves past the ratio over the measurement: the
+		// measurement is no mu this variant runs at (servedOverMeasured).
+		a.paths.add(pathYieldServed, 1)
+		a.noteMuCount(namespace, modelID, rm.VariantName, muReasonYieldServedNoDerived)
+		if sy.started {
+			logger.V(logging.DEFAULT).Info("saturated-throughput-yields-to-served",
+				"modelID", modelID, "namespace", namespace, "variant", rm.VariantName,
+				"pod", rm.PodName, "role", role, "measuredRate", reading.rate, "servedRate", sy.rate,
+				"maxRatio", tune.MuChoice.MaxRatio, "returnRatio", tune.MuChoice.ReturnRatio)
+		}
+		saturatedThroughput = sy.rate
+		throughputBucket = servedMaxBucket
 	} else if rate, ok := a.siblingYield(throughputKey, reading, served, tune); ok {
 		a.paths.add(pathYieldSibling, 1)
 		a.noteMuCount(namespace, modelID, rm.VariantName, muReasonYieldSiblings)
@@ -738,6 +753,11 @@ const derivedBucket = "derived"
 // servedBucket is the bucket name logged for a measured mu that yielded to
 // what the variant's Ready, full replicas serve (siblingYield).
 const servedBucket = "served-siblings"
+
+// servedMaxBucket is the bucket name logged for a prefill measurement that
+// yielded to the highest rate a Ready replica of the variant served
+// (servedOverMeasured).
+const servedMaxBucket = "served-max"
 
 // computeK2 determines the compute-bound capacity using a priority chain:
 // 1. Observed (queue saturated) → use tokensInUse as k2

@@ -36,13 +36,18 @@ func (r *replayer) apply(ctx context.Context, ev learnrec.RawEvent) error {
 	switch ev.Kind {
 	case capacity.KindFileScaleTarget:
 		var d capacity.FileScaleTargetEvent
-		if err := ev.DecodeData(&d); err != nil {
+		if err := decodeData(ev, &d); err != nil {
 			return err
 		}
 		r.store.FileScaleTarget(d.Namespace, d.ModelID, d.Variant, d.Accelerator, d.GpuCount, d.Params, d.RollingOut, ev.Now)
+		if r.opts.series != nil {
+			// The series read k as filed, in the recording's order
+			// (DecodeSeriesFrom), from the value the apply decoded.
+			r.opts.series.file(d)
+		}
 	case capacity.KindEvictStale:
 		var d capacity.EvictStaleEvent
-		if err := ev.DecodeData(&d); err != nil {
+		if err := decodeData(ev, &d); err != nil {
 			return err
 		}
 		// Recomputed from the replay's own records; what the run removed is
@@ -52,11 +57,7 @@ func (r *replayer) apply(ctx context.Context, ev learnrec.RawEvent) error {
 		}
 
 	case saturation.KindAnalyze:
-		var d saturation.AnalyzeEvent
-		if err := ev.DecodeData(&d); err != nil {
-			return err
-		}
-		input, err := decodeInput(d.Input)
+		d, input, err := r.analyzedOf(ev)
 		if err != nil {
 			return err
 		}
@@ -70,7 +71,7 @@ func (r *replayer) apply(ctx context.Context, ev learnrec.RawEvent) error {
 		r.notePolicy(input)
 	case saturation.KindNoteVariantsPresent:
 		var d saturation.PresentEvent
-		if err := ev.DecodeData(&d); err != nil {
+		if err := decodeData(ev, &d); err != nil {
 			return err
 		}
 		r.sat.NoteVariantsPresent(d.Namespace, d.ModelID, d.Variants)
@@ -78,19 +79,19 @@ func (r *replayer) apply(ctx context.Context, ev learnrec.RawEvent) error {
 		r.sat.EvictStaleHistory()
 	case saturation.KindForgetVariant:
 		var d saturation.ForgetVariantEvent
-		if err := ev.DecodeData(&d); err != nil {
+		if err := decodeData(ev, &d); err != nil {
 			return err
 		}
 		r.sat.ForgetVariant(d.Namespace, d.ModelID, d.Variant, d.Token)
 	case saturation.KindForgottenToken:
 		var d saturation.ForgottenTokenEvent
-		if err := ev.DecodeData(&d); err != nil {
+		if err := decodeData(ev, &d); err != nil {
 			return err
 		}
 		r.sat.ForgottenToken(d.Namespace, d.Variant)
 	case saturation.KindHoldLowerBounds:
 		var d saturation.HoldEvent
-		if err := ev.DecodeData(&d); err != nil {
+		if err := decodeData(ev, &d); err != nil {
 			return err
 		}
 		r.sat.HoldLowerBounds(d.Held)
@@ -98,11 +99,11 @@ func (r *replayer) apply(ctx context.Context, ev learnrec.RawEvent) error {
 		r.sat.ExportLearnedState()
 	case saturation.KindRestoreLearnedState:
 		var d saturation.RestoreEvent
-		if err := ev.DecodeData(&d); err != nil {
+		if err := decodeData(ev, &d); err != nil {
 			return err
 		}
 		var s saturation.LearnedState
-		if err := d.State.Decode(&s); err != nil {
+		if err := decodeRaw(d.State, &s); err != nil {
 			return err
 		}
 		r.sat.RestoreLearnedState(s)
@@ -112,7 +113,7 @@ func (r *replayer) apply(ctx context.Context, ev learnrec.RawEvent) error {
 		r.sat.ForgetLearnedState()
 	case saturation.KindStableAcceleratorFor:
 		var d saturation.AcceleratorEvent
-		if err := ev.DecodeData(&d); err != nil {
+		if err := decodeData(ev, &d); err != nil {
 			return err
 		}
 		r.sat.StableAcceleratorFor(d.Namespace, d.Variant, d.Accelerator)
@@ -122,7 +123,7 @@ func (r *replayer) apply(ctx context.Context, ev learnrec.RawEvent) error {
 			return errNoSLO
 		}
 		var d slo.AnalyzeEvent
-		if err := ev.DecodeData(&d); err != nil {
+		if err := decodeData(ev, &d); err != nil {
 			return err
 		}
 		input, err := decodeInput(d.Input)
@@ -149,7 +150,7 @@ func (r *replayer) apply(ctx context.Context, ev learnrec.RawEvent) error {
 			return errNoSLO
 		}
 		var d slo.EvictStaleEvent
-		if err := ev.DecodeData(&d); err != nil {
+		if err := decodeData(ev, &d); err != nil {
 			return err
 		}
 		r.slo.EvictStale(d.Now)
@@ -166,7 +167,7 @@ func (r *replayer) apply(ctx context.Context, ev learnrec.RawEvent) error {
 			return errNoSLO
 		}
 		var d slo.PresentEvent
-		if err := ev.DecodeData(&d); err != nil {
+		if err := decodeData(ev, &d); err != nil {
 			return err
 		}
 		r.slo.NoteVariantsPresent(d.Namespace, d.ModelID, d.Variants)
@@ -178,7 +179,7 @@ func (r *replayer) apply(ctx context.Context, ev learnrec.RawEvent) error {
 			return errNoSLO
 		}
 		var d slo.ForgetVariantEvent
-		if err := ev.DecodeData(&d); err != nil {
+		if err := decodeData(ev, &d); err != nil {
 			return err
 		}
 		r.slo.ForgetVariant(ctx, d.Namespace, d.ModelID, d.Variant)
@@ -188,7 +189,7 @@ func (r *replayer) apply(ctx context.Context, ev learnrec.RawEvent) error {
 			return errNoThroughput
 		}
 		var d throughput.AnalyzeEvent
-		if err := ev.DecodeData(&d); err != nil {
+		if err := decodeData(ev, &d); err != nil {
 			return err
 		}
 		input, err := decodeInput(d.Input)
@@ -206,7 +207,7 @@ func (r *replayer) apply(ctx context.Context, ev learnrec.RawEvent) error {
 			return errNoThroughput
 		}
 		var d throughput.ForgetVariantEvent
-		if err := ev.DecodeData(&d); err != nil {
+		if err := decodeData(ev, &d); err != nil {
 			return err
 		}
 		r.tp.ForgetVariant(ctx, d.Namespace, d.ModelID, d.Variant)
@@ -215,7 +216,7 @@ func (r *replayer) apply(ctx context.Context, ev learnrec.RawEvent) error {
 			return nil
 		}
 		var d throughput.PresentEvent
-		if err := ev.DecodeData(&d); err != nil {
+		if err := decodeData(ev, &d); err != nil {
 			return err
 		}
 		r.tp.NoteVariantsPresent(d.Namespace, d.ModelID, d.Variants)
@@ -224,18 +225,18 @@ func (r *replayer) apply(ctx context.Context, ev learnrec.RawEvent) error {
 			return errNoThroughput
 		}
 		var d throughput.ObserveEvent
-		if err := ev.DecodeData(&d); err != nil {
+		if err := decodeData(ev, &d); err != nil {
 			return err
 		}
 		var rows []domain.ReplicaMetrics
-		if err := d.Metrics.Decode(&rows); err != nil {
+		if err := decodeRaw(d.Metrics, &rows); err != nil {
 			return err
 		}
 		r.tp.Observe(ctx, d.Now, d.ModelID, d.Namespace, rows)
 
 	case settle.KindObserve:
 		var d settle.ObserveEvent
-		if err := ev.DecodeData(&d); err != nil {
+		if err := decodeData(ev, &d); err != nil {
 			return err
 		}
 		r.settleUncounted(ev)
@@ -243,7 +244,7 @@ func (r *replayer) apply(ctx context.Context, ev learnrec.RawEvent) error {
 		r.rec.Record(settle.KindObserve, ev.Now, d)
 	case settle.KindHold:
 		var d settle.ObserveEvent
-		if err := ev.DecodeData(&d); err != nil {
+		if err := decodeData(ev, &d); err != nil {
 			return err
 		}
 		r.settleUncounted(ev)
@@ -252,7 +253,7 @@ func (r *replayer) apply(ctx context.Context, ev learnrec.RawEvent) error {
 
 	case settle.KindRestore:
 		var d settle.RestoreEvent
-		if err := ev.DecodeData(&d); err != nil {
+		if err := decodeData(ev, &d); err != nil {
 			return err
 		}
 		sightings := make(map[string][]settle.Sighting, len(d.Models))
@@ -290,6 +291,24 @@ type policyInput struct {
 	FlowControlPools []domain.FlowControlPool
 }
 
+// decodeData decodes ev's data into the value v points to. Every event a
+// replay reads comes from a scan of its recording (learnrec.Scanner), which
+// checked the line as JSON: the data is decoded without checking it again
+// (learnrec.DecodeChecked).
+func decodeData(ev learnrec.RawEvent, v any) error {
+	return learnrec.DecodeChecked(ev.Data, v)
+}
+
+// decodeRaw is learnrec.Raw.Decode of raw, a member of an event's data a
+// scan checked (decodeData): decoded without checking it again, a nil raw
+// as null.
+func decodeRaw(raw learnrec.Raw, v any) error {
+	if raw == nil {
+		return learnrec.DecodeChecked([]byte("null"), v)
+	}
+	return learnrec.DecodeChecked(raw, v)
+}
+
 // policyType is the Config type the engine passes, as InputOf names it.
 var policyType = fmt.Sprintf("%T", &config.ScalingPolicy{})
 
@@ -301,7 +320,7 @@ func decodeInput(raw learnrec.Raw) (domain.AnalyzerInput, error) {
 		return domain.AnalyzerInput{}, fmt.Errorf("the recorded config is a %s, which a replay cannot rebuild", typ)
 	}
 	var in policyInput
-	if err := raw.Decode(&in); err != nil {
+	if err := decodeRaw(raw, &in); err != nil {
 		return domain.AnalyzerInput{}, err
 	}
 	out := domain.AnalyzerInput{
@@ -326,9 +345,9 @@ func decodeInput(raw learnrec.Raw) (domain.AnalyzerInput, error) {
 // configType is the input's ConfigType, "" where it has none or it is no
 // string. Of an object, only that member is read (learnrec.Raw.Member): the
 // input is decoded once, by its type. Anything else is decoded loosely, as
-// before, for its error.
+// before, for its error. raw is checked JSON (decodeRaw).
 func configType(raw learnrec.Raw) (string, error) {
-	if r := bytes.TrimSpace(raw); len(r) > 0 && r[0] == '{' && json.Valid(r) {
+	if r := bytes.TrimSpace(raw); len(r) > 0 && r[0] == '{' {
 		var typ string
 		if t, ok := raw.Member("ConfigType"); ok && json.Unmarshal(t, &typ) != nil {
 			typ = ""
@@ -336,7 +355,7 @@ func configType(raw learnrec.Raw) (string, error) {
 		return typ, nil
 	}
 	var loose map[string]any
-	if err := raw.Decode(&loose); err != nil {
+	if err := decodeRaw(raw, &loose); err != nil {
 		return "", err
 	}
 	typ, _ := loose["ConfigType"].(string)
@@ -348,7 +367,7 @@ func configType(raw learnrec.Raw) (string, error) {
 // engine-supplied fields otherwise (capacity.EngineSuppliedDiff).
 func (r *replayer) checkStore(ev learnrec.RawEvent, input domain.AnalyzerInput, recorded learnrec.Raw) error {
 	var want map[string]*capacity.Record
-	if err := recorded.Decode(&want); err != nil {
+	if err := decodeRaw(recorded, &want); err != nil {
 		return err
 	}
 	names := learnrec.VariantNames(input)

@@ -75,6 +75,7 @@ func TestBuildCompositeKeepsEverySaturationField(t *testing.T) {
 			Utilization:                1,
 		}},
 		HeldRoleDemand:          map[string]float64{domain.RolePrefill: 380},
+		RoleSplitDemand:         map[string]float64{domain.RoleDecode: 600},
 		RoleStartSeconds:        map[string]float64{domain.RolePrefill: 120},
 		VariantBusiestQueueLoad: map[string]float64{"p": 7},
 		PricingK:                0.8,
@@ -88,6 +89,7 @@ func TestBuildCompositeKeepsEverySaturationField(t *testing.T) {
 	assert.Equal(t, allocation.CompositeSignalName, got.AnalyzerName)
 	assert.Equal(t, want.RoleDemand, got.RoleDemand)
 	assert.Equal(t, want.HeldRoleDemand, got.HeldRoleDemand)
+	assert.Equal(t, want.RoleSplitDemand, got.RoleSplitDemand)
 	assert.Equal(t, want.RoleStartSeconds, got.RoleStartSeconds)
 	assert.Equal(t, want.VariantBusiestQueueLoad, got.VariantBusiestQueueLoad)
 	assert.Equal(t, want.PricingK, got.PricingK)
@@ -99,9 +101,11 @@ func TestBuildCompositeKeepsEverySaturationField(t *testing.T) {
 
 	// Nothing aliases saturation's own result.
 	got.HeldRoleDemand[domain.RolePrefill] = 0
+	got.RoleSplitDemand[domain.RoleDecode] = 0
 	got.RoleDemand[domain.RoleDecode] = 0
 	got.VariantCapacities[0].PendingAges[0] = 0
 	assert.Equal(t, 380.0, sat.Result.HeldRoleDemand[domain.RolePrefill])
+	assert.Equal(t, 600.0, sat.Result.RoleSplitDemand[domain.RoleDecode])
 	assert.Equal(t, 900.0, sat.Result.RoleDemand[domain.RoleDecode])
 	assert.Equal(t, 30.0, sat.Result.VariantCapacities[0].PendingAges[0])
 }
@@ -146,6 +150,26 @@ func TestBuildCompositePricesTheLargestNeed(t *testing.T) {
 	assert.InDelta(t, 1200, composite.Result.TotalDemand, 1e-9)
 	assert.InDelta(t, 1200, vc.TotalDemand, 1e-9)
 	assert.InDelta(t, 1200.0/(3*200), vc.Utilization, 1e-9)
+}
+
+// TestBuildCompositeDropsTheSplitClaimInAnotherFrame: saturation's split
+// claim (RoleSplitDemand) is its queue cap on its own demand. A role priced
+// in another analyzer's frame takes that frame's demand, and the claim is
+// dropped, as HeldRoleDemand is; in saturation's frame it stands.
+func TestBuildCompositeDropsTheSplitClaimInAnotherFrame(t *testing.T) {
+	sat := liveEntry(domain.SaturationAnalyzerName, 800, 200) // needs 4
+	sat.Result.RoleSplitDemand = map[string]float64{domain.RoleBoth: 600}
+	other := liveEntry("throughput", 60, 10) // needs 6
+	named := []allocation.NamedAnalyzerResult{sat, other}
+
+	composite := buildComposite(context.Background(), named, named, 0.85, 0.7)
+	assert.InDelta(t, 1200, composite.Result.TotalDemand, 1e-9, "the other frame prices the role")
+	assert.NotContains(t, composite.Result.RoleSplitDemand, domain.RoleBoth)
+	assert.Equal(t, 600.0, sat.Result.RoleSplitDemand[domain.RoleBoth], "saturation's own result is untouched")
+
+	alone := []allocation.NamedAnalyzerResult{sat}
+	composite = buildComposite(context.Background(), alone, alone, 0.85, 0.7)
+	assert.Equal(t, map[string]float64{domain.RoleBoth: 600}, composite.Result.RoleSplitDemand, "saturation's frame keeps it")
 }
 
 // TestBuildCompositeIgnoresANonFiniteNeed: one analyzer's +Inf or NaN demand

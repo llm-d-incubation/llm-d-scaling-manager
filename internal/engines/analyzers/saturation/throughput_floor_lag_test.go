@@ -130,9 +130,15 @@ func TestThroughputFloor_AGrowingQueueIsPricedAtTheTrueArrivals(t *testing.T) {
 }
 
 func growingQueueKeepsDemand(t *testing.T, on bool) {
+	growingQueueKeepsDemandWith(t, map[string]bool{SwitchQueuePricedAsDrain: on}, on)
+}
+
+// growingQueueKeepsDemandWith is growingQueueKeepsDemand under switches, on
+// saying whether SwitchQueuePricedAsDrain is among them, on.
+func growingQueueKeepsDemandWith(t *testing.T, switches map[string]bool, on bool) {
 	const mu, resident, perReq, p = 6.0, 260_123.0, 239_323.0 / 160, 260_622.0
 	a := NewSaturationAnalyzer(capacity.NewStore())
-	assert.NoError(t, a.SetSwitchesForReplay(map[string]bool{SwitchQueuePricedAsDrain: on}))
+	assert.NoError(t, a.SetSwitchesForReplay(switches))
 	clock := time.Date(2026, 11, 8, 12, 0, 0, 0, time.UTC)
 	a.now = func() time.Time { return clock }
 	pre := 0.0

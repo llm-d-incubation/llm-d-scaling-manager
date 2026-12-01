@@ -1521,7 +1521,10 @@ is known, but it is no transfer time, so `TransferOmitted` stands
 
 **A failure is its own type.** The three count under
 `query_type="ttft_inputs"`, once per query sent, and do not raise
-`LLMSMMetricsCollectionFailing`: nothing that scales reads them.
+`LLMSMMetricsCollectionFailing`: nothing that scales reads them. (Later the
+mean queue and prefill time joined them, for the joint TTFT window; the
+saturation analyzer's prefill busy-share bound subtracts the mean queue time
+where it is read, and reads a failure as an unknown queue.)
 
 **One window.** S1 and the CLI read `cv` through `whatif.PromptWindow`: the latest
 20 cycles with traffic of a prefill variant, five minutes at the default 15 s

@@ -53,7 +53,6 @@ func TestRankMixtureFit_RefusedWithoutTheModel(t *testing.T) {
 		{"serve", "--recordings", t.TempDir(), "--experimental-ttft=v2nl-line", "--" + rankMixtureRemainderServerFlag},
 		{"backtest", "--recording", q32Recording, "--" + rankMixtureMinFitWindowFlag, "2h"},
 		{"serve", "--recordings", t.TempDir(), "--rank-mixture-kv-hold"},
-		{"serve", "--recordings", t.TempDir(), "--" + rankMixtureMinFitWindowFlag, "2h"},
 	} {
 		out, code := runCmd(t, args...)
 		assert.Equal(t, 2, code, "%v: %s", args, out)
@@ -71,6 +70,14 @@ func TestServeRankMixtureFit_Config(t *testing.T) {
 	f.rankMixtureNLLine = false
 	_, err = f.handler(newFlags("serve", io.Discard), io.Discard)
 	require.Error(t, err, "the modes need =v2nl-line")
+
+	// The window and the fewest steps are the server's defaults for every
+	// model that prices, a request's or the class table's: serve takes them
+	// with no model flag.
+	f = serveFlags{recordings: t.TempDir(), listen: "127.0.0.1:0", auth: whatifapi.AuthNone, noSelfCheck: true,
+		rankMixtureFit: rankMixtureFit{minFitWindow: 2 * time.Hour}, tpotFit: tpotDistFit{minFitSteps: 8}}
+	_, err = f.handler(newFlags("serve", io.Discard), io.Discard)
+	require.NoError(t, err)
 }
 
 // --tpot-dist-min-fit-steps defaults to the distribution's own 24, needs
@@ -91,7 +98,7 @@ func TestTPOTDistFit_Flags(t *testing.T) {
 		{"at-replicas", "--recording", q32Recording, "--" + tpotDistMinFitStepsFlag, "8"},
 		{"day-plan", "--recording", q32Recording, "--" + tpotDistMinFitStepsFlag, "8"},
 		{"backtest", "--recording", q32Recording, "--" + tpotDistMinFitStepsFlag, "8"},
-		{"serve", "--recordings", t.TempDir(), "--" + tpotDistMinFitStepsFlag, "8"},
+		{"serve", "--recordings", t.TempDir(), "--" + tpotDistMinFitStepsFlag, "3"},
 	} {
 		out, code := runCmd(t, args...)
 		assert.Equal(t, 2, code, "%v: %s", args, out)

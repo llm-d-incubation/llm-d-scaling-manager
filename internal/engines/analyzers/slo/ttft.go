@@ -548,15 +548,24 @@ func (a *Analyzer) ttftDecode(input domain.AnalyzerInput, fleet fleetReading, li
 	if !itl.ValidModel(line.A, line.B) || !whatif.Finite(line.B) || !(line.B > 0) {
 		return nil
 	}
+	// BelowBand is left unset on purpose: the controller's TTFT prices a
+	// fill below the band at the band's bottom; only the planner reads the
+	// line there (TestTTFTDecode_OnlyAMeasuredLinePrices holds it). The
+	// TPOT mean reads it under SwitchTPOTBelowBand (tpot_mean.go).
+	dec := a.decodeOf(input, fleet, v, d)
+	return &dec
+}
+
+// decodeOf is variant v's decode as its pricing d left it: its line, band
+// and tier, the fleet's capacity, KV per request and output length, and its
+// batch cap over its engine ranks. BelowBand is left unset.
+func (a *Analyzer) decodeOf(input domain.AnalyzerInput, fleet fleetReading, v string, d pricingDetail) whatif.Decode {
 	params := a.engineParams(input.Namespace, input.ModelID, v)
 	batchCap, _ := a.pricedBatchCap(params)
-	return &whatif.Decode{
-		Line: line, Band: d.band, CapacityTokens: fleet.capacityTokens(v, params),
+	return whatif.Decode{
+		Line: d.line.Model, Band: d.band, CapacityTokens: fleet.capacityTokens(v, params),
 		KVPerRequest: fleet.shape.KVreq, OutputTokens: fleet.shape.AvgOutputTokens,
 		ReplicaCap: batchCap * fleet.engineRanks(v), Replicas: fleet.ready[v], Tier: d.line.Tier,
-		// BelowBand is left unset on purpose: the controller prices a fill
-		// below the band at the band's bottom; only the planner reads the
-		// line there (TestTTFTDecode_OnlyAMeasuredLinePrices holds it).
 	}
 }
 

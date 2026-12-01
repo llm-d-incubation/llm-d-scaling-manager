@@ -3,6 +3,7 @@ package collector
 import (
 	"context"
 	"errors"
+	"math"
 	"testing"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/constants"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/domain"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/metrics"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/utils/scaletarget"
 	llmdvariant "github.com/llm-d-incubation/llm-d-scaling-manager/internal/variant"
 )
@@ -44,8 +46,9 @@ func TestPredictionQueries_AreRecordOnlyOrTTFTReaders(t *testing.T) {
 }
 
 // The budget: what --slo-v2-inputs adds to a namespace's logical replica
-// queries a cycle. Six beside the scaling queries, five beside a TTFT
-// target's (it issues the computed-token histogram already), none beside a
+// queries a cycle. Six beside the scaling queries, three beside a TTFT
+// target's (it issues the computed-token histogram and the mean queue and
+// prefill time already), none beside a
 // recording's, and each listed once.
 func TestPredictionQueries_TheBudget(t *testing.T) {
 	require.Len(t, predictionReadReplicaQueries, 6)
@@ -60,7 +63,7 @@ func TestPredictionQueries_TheBudget(t *testing.T) {
 	}
 	scaling, ttft, record := count(false, false, false), count(false, true, false), count(true, false, false)
 	assert.Equal(t, scaling+len(predictionReadReplicaQueries), count(false, false, true))
-	assert.Equal(t, ttft+len(predictionReadReplicaQueries)-1, count(false, true, true))
+	assert.Equal(t, ttft+len(predictionReadReplicaQueries)-3, count(false, true, true))
 	assert.Equal(t, record, count(true, false, true))
 	assert.Equal(t, record, count(true, true, true))
 }
@@ -137,8 +140,10 @@ func TestPredictionQueries_FailureCountedUnderItsOwnType(t *testing.T) {
 	assert.Zero(t, errorsOfType(t, alone, constants.QueryTypeLearnerRecording))
 
 	withTarget := run(true)
-	assert.Equal(t, float64(len(predictionReadReplicaQueries)-1), errorsOfType(t, withTarget, constants.QueryTypeSLOModelInputs))
-	assert.Equal(t, 3.0, errorsOfType(t, withTarget, constants.QueryTypeTTFTInputs))
+	// Three of them a TTFT target issues anyway: the computed-token
+	// histogram and the mean queue and prefill time.
+	assert.Equal(t, float64(len(predictionReadReplicaQueries)-3), errorsOfType(t, withTarget, constants.QueryTypeSLOModelInputs))
+	assert.Equal(t, 5.0, errorsOfType(t, withTarget, constants.QueryTypeTTFTInputs))
 }
 
 // collectPredicting is collectParsedCycle that also returns the rows the
@@ -252,40 +257,109 @@ func TestClearPredictionOnly_GroupEnginesOnACopy(t *testing.T) {
 	kept := []domain.ReplicaMetrics{row}
 	out := []domain.ReplicaMetrics{row}
 	clearPredictionOnly(out, true)
+	assert.True(t, out[0].AvgPrefillTimeKnown, "a TTFT target reads it anyway")
+	assert.True(t, out[0].GroupEngines[0].AvgQueueTimeKnown, "a TTFT target reads it anyway")
+	assert.NotNil(t, out[0].ComputedTokensBuckets, "a TTFT target reads it anyway")
+	clearPredictionOnly(out, false)
 	assert.False(t, out[0].AvgPrefillTimeKnown)
 	assert.False(t, out[0].GroupEngines[0].AvgPrefillTimeKnown)
 	assert.False(t, out[0].GroupEngines[0].AvgQueueTimeKnown)
 	assert.True(t, out[0].GroupEngines[0].RequestRateKnown, "a scaling field stays")
-	assert.NotNil(t, out[0].ComputedTokensBuckets, "a TTFT target reads it anyway")
-	assert.True(t, kept[0].GroupEngines[0].AvgPrefillTimeKnown, "the kept row was written through")
-	clearPredictionOnly(out, false)
 	assert.Nil(t, out[0].ComputedTokensBuckets)
+	assert.True(t, kept[0].GroupEngines[0].AvgPrefillTimeKnown, "the kept row was written through")
 }
 
 // The router's reading for the v2 models carries the TPOT histogram and the
 // TTFT mean; the slo analyzer's reading in the same cycle is what it was,
 // and the histogram it alone asked for is counted under slo_model_inputs.
+// The processing histogram's three queries are asked only with processing
+// (the remainder spread running), and counted there too.
 func TestCollectPredictionLatency_ItsOwnReading(t *testing.T) {
-	src := &askingSource{}
+	processingQueries := []string{registration.QuerySLORouterProcessingBuckets,
+		registration.QuerySLORouterProcessingSum, registration.QuerySLORouterProcessingCount}
+	for _, processing := range []bool{false, true} {
+		src := &askingSource{}
+		c := NewReplicaMetricsCollector(src, nil, nil, nil, nil)
+		c.BeginCycle()
+		c.CollectPredictionLatency(context.Background(), "model-a", "ns", processing)
+		c.CollectRouterLatency(context.Background(), "model-a", "ns")
+		c.EndCycle()
+		for _, q := range []string{registration.QuerySLORouterTTFTBuckets, registration.QuerySLORouterTPOTSum,
+			registration.QuerySLORouterTPOTCount, registration.QuerySLORouterTTFTSum, registration.QuerySLORouterTTFTCount,
+			registration.QuerySLORouterTPOTBuckets} {
+			assert.Equal(t, 1, src.asked[q], "%s once through the memo", q)
+		}
+		for _, q := range processingQueries {
+			if processing {
+				assert.Equal(t, 1, src.asked[q], "%s with processing", q)
+			} else {
+				assert.Zero(t, src.asked[q], "%s not asked without processing", q)
+			}
+		}
+		assert.Zero(t, src.asked[registration.QueryFlowControlWaitBuckets], "a recording's alone")
+
+		registry := promclient.NewRegistry()
+		require.NoError(t, metrics.InitMetrics(registry))
+		failing := &askingSource{result: func(q string) *source.MetricResult {
+			return &source.MetricResult{QueryName: q, Error: errors.New("prometheus unreachable")}
+		}}
+		assert.Nil(t, NewReplicaMetricsCollector(failing, nil, nil, nil, nil).CollectPredictionLatency(context.Background(), "model-a", "ns",
+			processing))
+		want := 1.0
+		if processing {
+			want = 4
+		}
+		assert.Equal(t, want, errorsOfType(t, registry, constants.QueryTypeSLOModelInputs),
+			"the TPOT histogram, and with processing the processing histogram's three queries")
+		assert.Equal(t, 2.0, errorsOfType(t, registry, constants.QueryTypeTTFTInputs), "the TTFT mean")
+		assert.Equal(t, 3.0, errorsOfType(t, registry, constants.QueryTypeRouterLatency))
+	}
+}
+
+// With processing, the v2 models' reading carries the router's
+// request-processing histogram and its mean, which the v2nl-line remainder
+// spread draws from (slo.SwitchV2RemainderSpread), joined to the model as a
+// recording joins it; without, it carries none. The slo analyzer's own
+// reading in the same cycle does not ask for it, and whatif.FitCycleOf
+// carries it into the cycle the fit reads.
+//
+// Negative control (Me): CollectPredictionLatency asking the three queries
+// whatever processing says fails the reading without them, and not asking
+// them leaves ProcessingBuckets nil and the fit cycle with no processing
+// histogram.
+func TestCollectPredictionLatency_TheProcessingHistogram(t *testing.T) {
+	src := &askingSource{result: func(q string) *source.MetricResult {
+		r := &source.MetricResult{QueryName: q}
+		switch q {
+		case registration.QuerySLORouterTTFTBuckets:
+			r.Values = []source.MetricValue{{Labels: map[string]string{seriesTargetModelLabel: "model-a", "le": "+Inf"}, Value: 1}}
+		case registration.QuerySLORouterProcessingBuckets:
+			r.Values = []source.MetricValue{{Labels: map[string]string{"le": "0.05"}, Value: 2},
+				{Labels: map[string]string{"le": "+Inf"}, Value: 3}}
+		case registration.QuerySLORouterProcessingSum:
+			r.Values = []source.MetricValue{{Labels: map[string]string{}, Value: 0.6}}
+		case registration.QuerySLORouterProcessingCount:
+			r.Values = []source.MetricValue{{Labels: map[string]string{}, Value: 3}}
+		}
+		return r
+	}}
 	c := NewReplicaMetricsCollector(src, nil, nil, nil, nil)
 	c.BeginCycle()
-	c.CollectPredictionLatency(context.Background(), "model-a", "ns")
-	c.CollectRouterLatency(context.Background(), "model-a", "ns")
+	without := c.CollectPredictionLatency(context.Background(), "model-a", "other-ns", false)
+	got := c.CollectPredictionLatency(context.Background(), "model-a", "ns", true)
+	slo := c.CollectRouterLatency(context.Background(), "model-a", "ns")
 	c.EndCycle()
-	for _, q := range []string{registration.QuerySLORouterTTFTBuckets, registration.QuerySLORouterTPOTSum,
-		registration.QuerySLORouterTPOTCount, registration.QuerySLORouterTTFTSum, registration.QuerySLORouterTTFTCount,
-		registration.QuerySLORouterTPOTBuckets} {
-		assert.Equal(t, 1, src.asked[q], "%s once through the memo", q)
-	}
-	assert.Zero(t, src.asked[registration.QueryFlowControlWaitBuckets], "a recording's alone")
+	require.NotNil(t, without)
+	assert.Nil(t, without.ProcessingBuckets, "without processing, none read")
+	assert.Zero(t, without.ProcessingCountRate)
+	require.NotNil(t, got)
+	assert.Equal(t, []domain.LatencyBucket{{UpperBound: 0.05, Rate: 2}, {UpperBound: math.Inf(1), Rate: 3}}, got.ProcessingBuckets)
+	assert.Equal(t, 0.6, got.ProcessingSumRate)
+	assert.Equal(t, 3.0, got.ProcessingCountRate)
+	require.NotNil(t, slo, "the slo analyzer's own reading")
+	assert.Nil(t, slo.ProcessingBuckets, "the slo analyzer's own reading is what it was")
 
-	registry := promclient.NewRegistry()
-	require.NoError(t, metrics.InitMetrics(registry))
-	failing := &askingSource{result: func(q string) *source.MetricResult {
-		return &source.MetricResult{QueryName: q, Error: errors.New("prometheus unreachable")}
-	}}
-	assert.Nil(t, NewReplicaMetricsCollector(failing, nil, nil, nil, nil).CollectPredictionLatency(context.Background(), "model-a", "ns"))
-	assert.Equal(t, 1.0, errorsOfType(t, registry, constants.QueryTypeSLOModelInputs), "the TPOT histogram")
-	assert.Equal(t, 2.0, errorsOfType(t, registry, constants.QueryTypeTTFTInputs), "the TTFT mean")
-	assert.Equal(t, 3.0, errorsOfType(t, registry, constants.QueryTypeRouterLatency))
+	cycle := whatif.FitCycleOf(domain.AnalyzerInput{}, got, time.Unix(0, 0), "", "")
+	assert.Equal(t, map[float64]float64{0.05: 2, math.Inf(1): 3}, cycle.Mixture.RouterProcessingHist)
+	assert.InDelta(t, 0.2, cycle.Mixture.RouterProcessingMean, 1e-12)
 }

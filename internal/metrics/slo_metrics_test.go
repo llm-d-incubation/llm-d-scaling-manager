@@ -132,6 +132,35 @@ var _ = Describe("PublishSLO", func() {
 			Expect(series(constants.LLMSMSLOPredictedTPOTSeconds)).To(BeEmpty())
 		})
 
+		It("names the model that priced a v2 figure, empty on the default's, and moves the series when the model changes", func() {
+			r := reading()
+			snap := snapshot("m")
+			snap.TTFT = []SLOTTFTReading{r}
+			snap.Predicted = []SLOPrediction{{Objective: constants.SLOObjectiveTTFT, Variant: "pre", Statistic: "p90",
+				Learner: "ttft-mixture", Seconds: 1.4, Model: "rank-mixture", Source: "model", Provisional: true,
+				Reason: "not published"}}
+			PublishSLO(snap, t0)
+			by := func() map[string]string {
+				out := map[string]string{}
+				for _, m := range family(constants.LLMSMSLOPredictedTTFTSeconds) {
+					out[label(m, constants.LabelLearner)] = label(m, constants.LabelModel) + "|" +
+						label(m, constants.LabelSource) + "|" + label(m, constants.LabelProvisional)
+				}
+				return out
+			}
+			Expect(by()).To(Equal(map[string]string{"slo": "||", "ttft-mixture": "rank-mixture|model|true"}))
+			for _, m := range family(constants.LLMSMSLOPredictedTTFTSeconds) {
+				for _, l := range m.GetLabel() {
+					Expect(l.GetValue()).NotTo(Equal("not published"), "the reason is recorded, not published")
+				}
+			}
+
+			snap.Predicted[0].Model, snap.Predicted[0].Provisional = "rank-mixture-nl-line", false
+			PublishSLO(snap, t0.Add(time.Minute))
+			Expect(by()).To(Equal(map[string]string{"slo": "||", "ttft-mixture": "rank-mixture-nl-line|model|"}))
+			Expect(family(constants.LLMSMSLOPredictedTTFTSeconds)).To(HaveLen(2), "the old model's series is deleted")
+		})
+
 		It("publishes the joint model beside the reading, its flags on its own flag series", func() {
 			publish(reading())
 			Expect(family(constants.LLMSMSLOTTFTJointInput)).To(BeEmpty(), "no joint reading, no joint series")

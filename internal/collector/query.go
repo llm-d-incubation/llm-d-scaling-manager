@@ -3,6 +3,7 @@ package collector
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -186,6 +187,11 @@ func (c *ReplicaMetricsCollector) queryReplicaSeries(
 	ttftRead := c.readsTTFTInputs(namespace)
 	predict := c.readsPredictionInputs(namespace)
 	engineSpecific, agnostic := replicaQueryListsFor(recording, ttftRead, predict)
+	timings := c.recordsTimings()
+	if timings {
+		// The timing histograms: a recording's only with its timing option.
+		agnostic = slices.Concat(agnostic, timingReplicaQueries)
+	}
 	queries := buildEngineQueryList(engines, engineSpecific, agnostic)
 
 	// Execute the query with timing. refreshShared skips whatever another model
@@ -230,6 +236,11 @@ func (c *ReplicaMetricsCollector) queryReplicaSeries(
 			for _, q := range buildEngineQueryList(engines, recordOnlyEngineSpecificQueries, recordOnlyAgnosticQueries) {
 				typeOf[q] = constants.QueryTypeLearnerRecording
 			}
+			if timings {
+				for _, q := range timingReplicaQueries {
+					typeOf[q] = constants.QueryTypeLearnerRecording
+				}
+			}
 		}
 		countFailedIssued(issued, results, func(q string) string { return typeOf[q] })
 	}
@@ -247,6 +258,7 @@ func (c *ReplicaMetricsCollector) queryReplicaSeries(
 	filterResultsToModel(results, engineSpecificReplicaQueries, modelID)
 	filterResultsToModel(results, capacityQueueQueries, modelID)
 	filterResultsToModel(results, ttftAgnosticQueries, modelID)
+	filterResultsToModel(results, timingReplicaQueries, modelID)
 
 	return results, engines, nil
 }

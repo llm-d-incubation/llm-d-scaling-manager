@@ -33,8 +33,10 @@ const (
 	// and QuerySLORouterProcessingCount the rates of its _sum and _count:
 	// the router's own time inside its TTFT. The series carries no model
 	// label, so these are per namespace (the collector joins them to a
-	// model). Recorded for the capacity planner's experimental TTFT model,
-	// so issued only while a learner recording is on.
+	// model). Recorded for the capacity planner's experimental TTFT model
+	// while a learner recording is on, and issued for the slo analyzer's v2
+	// TTFT learner while its remainder spread runs
+	// (collector.CollectPredictionLatency).
 	QuerySLORouterProcessingBuckets = "slo_router_processing_buckets"
 	QuerySLORouterProcessingSum     = "slo_router_processing_sum"
 	QuerySLORouterProcessingCount   = "slo_router_processing_count"
@@ -81,6 +83,21 @@ const (
 	QuerySLORouterEndpointQueue            = "slo_router_endpoint_queue"
 	QuerySLORouterEndpointInFlightRequests = "slo_router_endpoint_inflight_requests"
 	QuerySLORouterEndpointInFlightTokens   = "slo_router_endpoint_inflight_tokens"
+
+	// QuerySLORouterInputTokenBuckets, QuerySLORouterCachedTokenBuckets and
+	// QuerySLORouterOutputTokenBuckets are the router's per-request token
+	// histograms (llm_d_epp_request_input_tokens, _cached_tokens and
+	// _output_tokens) as per-second bucket rates, per model: the prompt, the
+	// cached prompt as the model server reported it, and the output of the
+	// requests the router served. QuerySLORouterPrefixPredictedBuckets is the
+	// prefix producer's per-request predicted-cached-tokens histogram, per
+	// router Pod and producer as its _sum is. Issued only by a learner
+	// recording with its router-detail option on (collector
+	// RouterDetailQueries).
+	QuerySLORouterInputTokenBuckets      = "slo_router_input_token_buckets"
+	QuerySLORouterCachedTokenBuckets     = "slo_router_cached_token_buckets"
+	QuerySLORouterOutputTokenBuckets     = "slo_router_output_token_buckets"
+	QuerySLORouterPrefixPredictedBuckets = "slo_router_prefix_predicted_buckets"
 
 	// SLORouterWindow is the rate window of the queries above. Five
 	// minutes, not the one minute the engine queries use: a percentile and an
@@ -158,6 +175,19 @@ const (
 		`avg_over_time(llm_d_epp_inflight_requests{namespace="{{.namespace}}"}[` + SLORouterWindow + `])))`
 	sloRouterEndpointInFlightTokens = `max by (pod, endpoint_name) (sum by (pod, endpoint_name, producer_name) (` +
 		`avg_over_time(llm_d_epp_inflight_tokens{namespace="{{.namespace}}"}[` + SLORouterWindow + `])))`
+
+	// The router's per-request token histograms (llm-d router v1.0.0, labels
+	// model_name, target_model_name, fairness_id and priority), summed over
+	// fairness_id and priority. The prefix producer's is kept apart per
+	// router Pod and producer, as its _sum is.
+	sloRouterInputTokenBuckets = `sum by (model_name, target_model_name, le) (` +
+		`rate(llm_d_epp_request_input_tokens_bucket{namespace="{{.namespace}}"}[` + SLORouterWindow + `]))`
+	sloRouterCachedTokenBuckets = `sum by (model_name, target_model_name, le) (` +
+		`rate(llm_d_epp_request_cached_tokens_bucket{namespace="{{.namespace}}"}[` + SLORouterWindow + `]))`
+	sloRouterOutputTokenBuckets = `sum by (model_name, target_model_name, le) (` +
+		`rate(llm_d_epp_request_output_tokens_bucket{namespace="{{.namespace}}"}[` + SLORouterWindow + `]))`
+	sloRouterPrefixPredictedBuckets = `sum by (pod, plugin_name, endpoint_role, le) (` +
+		`rate(llm_d_epp_prefix_predicted_cached_tokens_bucket{namespace="{{.namespace}}"}[` + SLORouterWindow + `]))`
 )
 
 // RegisterSLOQueries registers the router latency queries the slo analyzer
@@ -278,6 +308,14 @@ func RegisterSLOQueries(sourceRegistry *source.SourceRegistry) {
 			Description: "Router (EPP) in-flight requests per endpoint, mean over the window, per router Pod"},
 		{Name: QuerySLORouterEndpointInFlightTokens, Template: sloRouterEndpointInFlightTokens,
 			Description: "Router (EPP) in-flight uncached prompt tokens per endpoint, mean over the window, per router Pod"},
+		{Name: QuerySLORouterInputTokenBuckets, Template: sloRouterInputTokenBuckets,
+			Description: "Router (EPP) prompt tokens per request, histogram bucket rates per model"},
+		{Name: QuerySLORouterCachedTokenBuckets, Template: sloRouterCachedTokenBuckets,
+			Description: "Router (EPP) cached prompt tokens per request as the model server reported them, histogram bucket rates per model"},
+		{Name: QuerySLORouterOutputTokenBuckets, Template: sloRouterOutputTokenBuckets,
+			Description: "Router (EPP) output tokens per request, histogram bucket rates per model"},
+		{Name: QuerySLORouterPrefixPredictedBuckets, Template: sloRouterPrefixPredictedBuckets,
+			Description: "Router (EPP) prefix producer's predicted cached tokens per request, histogram bucket rates per router Pod and producer"},
 	} {
 		q.Type = source.QueryTypePromQL
 		q.Params = []string{source.ParamNamespace}

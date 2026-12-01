@@ -506,9 +506,9 @@ type ReplicaMetrics struct {
 	//
 	// They are recorded as read, for a not-Ready Pod too, and only while a
 	// learner recording is on (collector BeginRecordingCycle), but for
-	// QueueMin, AvgKVTransferTime and ComputedTokensBuckets, which are also
-	// read every cycle in a namespace with a TTFT target (collector
-	// ReadTTFTInputsIn). Otherwise each is zero and unknown, and a pod that
+	// QueueMin, AvgKVTransferTime, ComputedTokensBuckets, AvgQueueTime and
+	// AvgPrefillTime, which are also read every cycle in a namespace with a
+	// TTFT target (collector ReadTTFTInputsIn). Otherwise each is zero and unknown, and a pod that
 	// exports the series not at all reads the same: unknown, never zero.
 	// Neither guard that cleans a row's timings
 	// reaches them: the not-Ready guard (attributeInstance) drops AvgITL,
@@ -676,6 +676,30 @@ type ReplicaMetrics struct {
 	// pod having a kind only when every rank had it. Nil when none. Read by
 	// the capacity planner alone (slo.SwitchTTFTTierLoad).
 	KVTransferRates []KVTransferRate `learnrec:"omitzero"`
+
+	// --- Recorded for the TTFT model's parts, behind an option ---
+	//
+	// The per-request timing histograms a TTFT built from its parts reads as
+	// laws rather than means: seconds, as per-second rates over [1m] at or
+	// under each bound, each bound's rate summed over the pod's ranks, the
+	// pod having one only when every rank had it. Collected only while a
+	// learner recording is on AND its timing option is (learnrec.Options
+	// Timings, the capture's RecordTimings), so a recording made without the
+	// option is written byte for byte as before; read by nothing in the
+	// controller. vLLM only: SGLang publishes no per-stage figure. Nil when
+	// absent.
+	//
+	// PrefillTimeBuckets is vllm:request_prefill_time_seconds_bucket, the
+	// law of AvgPrefillTime: the prefill sojourn, queue wait excluded.
+	PrefillTimeBuckets []LatencyBucket `learnrec:"omitzero"`
+	// DecodeTimeBuckets is vllm:request_decode_time_seconds_bucket: the time
+	// from a request's first token to its last.
+	DecodeTimeBuckets []LatencyBucket `learnrec:"omitzero"`
+	// KVTransferTimeBuckets is vllm:nixl_xfer_time_seconds_bucket, the law
+	// of AvgKVTransferTime: one observation per NIXL transfer handle, not
+	// per request (a request may post several). Exported only by a pod
+	// running the NIXL connector.
+	KVTransferTimeBuckets []LatencyBucket `learnrec:"omitzero"`
 }
 
 // The kinds of KVTransferRate.
@@ -799,11 +823,19 @@ func EngineReadingOf(rm ReplicaMetrics) EngineReading {
 
 // rowOf is e as a row of its group: the group's identity (namespace, model,
 // variant, readiness, warm-pool mark, revision, ready time) with the
-// engine's readings.
+// engine's readings. The request lengths are the group's too, its mean
+// prompt and output, E[O^2] and prefix-cache hit: one router spreads the
+// group's requests over its engines, so the group's mix stands for each
+// engine's, and the KV a request holds (itl.RowShape) reads as the group's
+// rather than as no request at all. The engine's own prefill readings, its
+// mean prompt among them, are not carried (EngineReadingOf keeps them for
+// the TTFT's readers).
 func (e EngineReading) rowOf(group ReplicaMetrics) ReplicaMetrics {
 	return ReplicaMetrics{PodName: e.PodName, VariantName: group.VariantName, Namespace: group.Namespace,
 		ModelID: group.ModelID, Ready: group.Ready, ReadySince: group.ReadySince, FromWarmPool: group.FromWarmPool,
 		Revision: group.Revision, EngineRanks: e.EngineRanks,
+		AvgInputTokens: group.AvgInputTokens, AvgOutputTokens: group.AvgOutputTokens, PrefixCacheHitRate: group.PrefixCacheHitRate,
+		AvgOutputTokensSquared: group.AvgOutputTokensSquared, AvgOutputTokensSquaredKnown: group.AvgOutputTokensSquaredKnown,
 		KvUsageMean: e.KvUsageMean, KvUsageMeanKnown: e.KvUsageMeanKnown,
 		KvUsageInstant: e.KvUsageInstant, KvUsageInstantKnown: e.KvUsageInstantKnown,
 		AvgITL: e.AvgITL, AvgITLKnown: e.AvgITLKnown, AvgITLEmpty: e.AvgITLEmpty,
@@ -959,20 +991,61 @@ func (m ReplicaMetrics) ITLPerToken(step ITLStep) (ReplicaMetrics, ITLWithheld) 
 	if step.PerToken || !(m.AvgITL > 0) || math.IsInf(m.AvgITL, 1) {
 		return m, ITLKept
 	}
+	accepted, ok := m.AcceptedPerStep(0)
 	switch {
-	case m.SpecAcceptedPerStepKnown && m.SpecAcceptedPerStep >= 0 && !math.IsInf(m.SpecAcceptedPerStep, 0):
-		// A ratio of two rates at full acceptance can land a rounding error
-		// over the bound; that is not a count over it.
-		if step.MaxAccepted > 0 && m.SpecAcceptedPerStep > float64(step.MaxAccepted)*(1+1e-6) {
+	case ok:
+		if AcceptedOverMax(accepted, step.MaxAccepted) {
 			m.AvgITL, m.AvgITLKnown = 0, false
 			return m, ITLOverMax
 		}
-		m.AvgITL /= 1 + m.SpecAcceptedPerStep
+		m.AvgITL /= 1 + accepted
 	case step.Speculates:
 		m.AvgITL, m.AvgITLKnown = 0, false
 		return m, ITLNoCounter
 	}
 	return m, ITLKept
+}
+
+// AcceptedPerStep is the draft tokens a step of the replica accepts, as the
+// analyzers and the capacity planner price it: SpecAcceptedPerStep where it
+// was read and is a finite number at or above zero, and ok false otherwise.
+// A positive maxAccepted (num_speculative_tokens) holds it there, as a step
+// accepts no more than it proposes: the saturation analyzer's step budget
+// reads it so. Zero is the reading as read, which the ITL line
+// (ITLPerToken), the v2 TPOT model's decode cycle and the planner's line-row
+// sequence count take, and then withhold a reading over k (AcceptedOverMax)
+// rather than hold it there:
+// read at k, an over-read count still over-states the token rate. Each
+// caller picks an option of the one rule, not a second reading, so a change
+// here moves every caller.
+func (m ReplicaMetrics) AcceptedPerStep(maxAccepted int) (float64, bool) {
+	if !m.SpecAcceptedPerStepKnown || !(m.SpecAcceptedPerStep >= 0) || math.IsInf(m.SpecAcceptedPerStep, 0) {
+		return 0, false
+	}
+	if maxAccepted > 0 {
+		return min(m.SpecAcceptedPerStep, float64(maxAccepted)), true
+	}
+	return m.SpecAcceptedPerStep, true
+}
+
+// AcceptedRoundingAllowance is how far over maxAccepted, relative to it, a
+// reading of accepted drafts per step may sit and still be a count a step
+// produced: a ratio of two rates at full acceptance can land a rounding
+// error over the bound. AcceptedOverMax is its one reader.
+const AcceptedRoundingAllowance = 1e-6
+
+// AcceptedOverMax reports whether accepted, the drafts a step accepted as
+// AcceptedPerStep(0) reads them, is over maxAccepted (num_speculative_tokens)
+// by more than AcceptedRoundingAllowance. No step accepts more than it
+// proposes, so such a count is not one a step produced, and its reader
+// withholds the row: the ITL line (ITLPerToken, ITLOverMax), the v2 TPOT
+// model's decode cycle and the planner's line-row sequence count. The TTFT
+// decode term's speculating rows (prefill.DecodeTermWindow) read the count
+// on their own, outside this rule. A reading within the allowance is kept
+// as read, not held at maxAccepted. With maxAccepted not stated (0 or
+// less), nothing is over.
+func AcceptedOverMax(accepted float64, maxAccepted int) bool {
+	return maxAccepted > 0 && accepted > float64(maxAccepted)*(1+AcceptedRoundingAllowance)
 }
 
 // Ranks is the number of data-parallel engine ranks the record covers, never

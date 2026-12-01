@@ -137,18 +137,23 @@ func (a *SaturationAnalyzer) WithRecorder(rec *learnrec.Recorder) *SaturationAna
 // SwitchPrefillFLoadCurve,
 // SwitchPrefillALowLoadByRate, SwitchPrefillAMedianOverhead,
 // SwitchITLAdaptiveBandFloor,
-// SwitchITLHoldSteadySlope, SwitchITLLineAtFloor, SwitchMoEBusiestRank,
+// SwitchITLHoldSteadySlope, SwitchITLLineAtFloor, SwitchITLBandIntercept, SwitchMoEBusiestRank,
+// SwitchITLLineRowWeighted,
 // SwitchITLBatchTerm, SwitchTPOTRatioCensored,
 // SwitchDecodeResidencePull, SwitchDecodeBurstFill,
-// SwitchBacktestStepOutputDispersion, SwitchK2DecodeBudgetAtComputedPrompt, SwitchDecodeLandedNeedsABound,
+// SwitchBacktestStepOutputDispersion, SwitchITLSequenceAxis, SwitchITLAggregatedPrefillShare,
+// SwitchK2DecodeBudgetAtComputedPrompt, SwitchDecodeLandedNeedsABound,
 // SwitchK2BatchAtITLTarget,
 // SwitchITLBaselineFromFloor, SwitchITLFloorBaselineHeld,
 // SwitchITLOneSidedAtCap,
 // SwitchPrefillBoundHeldConfidence, SwitchThroughputFloorRaisesVariants,
-// SwitchQueuePricedAsDrain, SwitchFloorTrustReadsCompletions,
-// SwitchPrefillKeepsRouterPrompts, SwitchPrefillBusyShareBound,
+// SwitchQueuePricedAsDrain, SwitchQueueDrainFluidAfterStart,
+// SwitchFloorTrustReadsCompletions, SwitchPrefillKeepsRouterPrompts, SwitchPrefillBusyShareBound,
+// SwitchFloorTrustOnShrinkingQueue,
+// SwitchShareSplitCappedBacklog,
 // SwitchLowerBoundCapsRouterShare, SwitchDecodeOwesRouterBacklog,
-// SwitchMuAtStepBudget and SwitchPlannerCapAtStepBudget; a name
+// SwitchMuAtStepBudget, SwitchPlannerCapAtStepBudget and
+// SwitchStepBudgetPromptReading; a name
 // it does not know is an error, and sets nothing. Never called on a
 // production path; a test holds that.
 func (a *SaturationAnalyzer) SetSwitchesForReplay(switches map[string]bool) error {
@@ -164,6 +169,17 @@ func (a *SaturationAnalyzer) SetSwitchesForReplay(switches map[string]bool) erro
 		*fields[name] = on
 	}
 	return nil
+}
+
+// SwitchValues is each replay switch by name, and whether it is on.
+// Read only; the engine's tests read what LLMSM_ANALYZER_SWITCHES set.
+func (a *SaturationAnalyzer) SwitchValues() map[string]bool {
+	fields := a.switchFields()
+	on := make(map[string]bool, len(fields))
+	for name, f := range fields {
+		on[name] = *f
+	}
+	return on
 }
 
 // switchFields is each replay switch by name, and the field it sets.
@@ -331,6 +347,9 @@ func (a *SaturationAnalyzer) switchFields() map[string]*bool {
 		// held, not refitted on every reading (itl.Admission.HoldsSteadySlope).
 		// Off from the constructor.
 		SwitchITLHoldSteadySlope: &a.itlHoldSteadySlope,
+		// The planner's ITL line weighted by what each point is a mean over
+		// (itl_line_row_weighted.go). Off from the constructor.
+		SwitchITLLineRowWeighted: &a.itlLineRowWeighted,
 		// Issue llm-d-incubation/llm-d-scaling-manager#312: a data-parallel
 		// MoE engine's line read at its busiest rank (moe_busiest_rank.go).
 		// Off from the constructor.
@@ -343,6 +362,10 @@ func (a *SaturationAnalyzer) switchFields() map[string]*bool {
 		// (itl_line_at_floor.go). Off from the constructor; the analyzer
 		// does not read it.
 		SwitchITLLineAtFloor: &a.itlLineAtFloor,
+		// The planner's bands carry the pinned line's intercept error
+		// (itl_band_intercept.go). Off from the constructor; the analyzer
+		// does not read it.
+		SwitchITLBandIntercept: &a.itlBandIntercept,
 		// The planner's R_q by interval-censored maximum likelihood
 		// (tpot_ratio_censored.go). Off from the constructor; the analyzer
 		// does not read it.
@@ -359,6 +382,11 @@ func (a *SaturationAnalyzer) switchFields() map[string]*bool {
 		// (backtest_step_dispersion.go). Off from the constructor; the
 		// analyzer does not read it.
 		SwitchBacktestStepOutputDispersion: &a.backtestStepOutputDispersion,
+		// The planner's sequence axis and the prefill share of an
+		// aggregated variant priced on it (itl_sequence_axis.go). Off from
+		// the constructor; the analyzer does not read them.
+		SwitchITLSequenceAxis:           &a.itlSequenceAxis,
+		SwitchITLAggregatedPrefillShare: &a.itlAggregatedPrefillShare,
 		// Issue llm-d-incubation/llm-d-scaling-manager#201: a decode's
 		// derived k2 charges its budget the prompt it computes
 		// (decode_budget.go), and a landed request is a decode's backlog
@@ -394,10 +422,21 @@ func (a *SaturationAnalyzer) switchFields() map[string]*bool {
 		// Issue ev-shindin/llm-scaling-manager#520: queued work priced by drain time before mu, and
 		// while the backlog grows (queue_drain.go).
 		SwitchQueuePricedAsDrain: &a.queuePricedAsDrain,
+		// Queueing review F7: the drain price counted from when the capacity
+		// it orders lands (queue_drain.go). Planner-only, off from the
+		// constructor.
+		SwitchQueueDrainFluidAfterStart: &a.queueDrainFluid,
 		// llm-d-incubation/llm-d-scaling-manager#54: the floor's trust reads
 		// the arrival rate against what the role completes, not against its
 		// resident KV over mu (throughput_floor.go).
 		SwitchFloorTrustReadsCompletions: &a.floorTrustCompleted,
+		// The floor's trust in full on a role whose backlog is shrinking
+		// (throughput_floor.go). Off from the constructor, on in the planner.
+		SwitchFloorTrustOnShrinkingQueue: &a.floorTrustOnShrinking,
+		// A growing engine queue capped at what its replica drains in the
+		// claim a share split reads (RoleSplitDemand, throughput_floor.go).
+		// Off from the constructor and in the planner.
+		SwitchShareSplitCappedBacklog: &a.shareSplitCappedBacklog,
 		// llm-d-incubation/llm-d-scaling-manager#51: prefill with no mu keeps
 		// the router queue's prompts as demand (throughput_floor.go).
 		SwitchPrefillKeepsRouterPrompts: &a.prefillKeepsPrompts,
@@ -418,6 +457,10 @@ func (a *SaturationAnalyzer) switchFields() map[string]*bool {
 		// (step_budget_cap.go). Both off from the constructor.
 		SwitchMuAtStepBudget:         &a.muAtStepBudget,
 		SwitchPlannerCapAtStepBudget: &a.plannerCapAtStepBudget,
+		// llm-d-incubation/llm-d-scaling-manager#533: the step-budget class
+		// read from the prompts too (step_budget_cap.go). Off from the
+		// constructor.
+		SwitchStepBudgetPromptReading: &a.stepBudgetPromptReading,
 	}
 }
 

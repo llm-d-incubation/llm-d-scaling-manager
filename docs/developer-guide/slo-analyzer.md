@@ -24,6 +24,12 @@ hands the optimizer `namedResults[0]`, saturation's.
 | `internal/metrics` (`slo_metrics.go`) | `PublishSLO`, `SweepSLO`, `DeleteSLOModel` |
 | `internal/engines/steadystate` | the engine's calls into it (below) |
 
+The v2 TPOT model's decode cycle reads a row's accepted drafts per step
+against `num_speculative_tokens` under `spec-accepted-at-most-k`
+(`spec_accepted.go`). It is off from the constructor and on in the planner.
+The rule it shares with the ITL line is on
+[the saturation analyzer's page](saturation-analyzer.md#itl-per-accepted-token-speculative-decoding).
+
 The TTFT pricing's switches, each a `TTFTFleet` field and a replay switch:
 
 - `ProcessorSharing` (`slo-ttft-processor-sharing`, on): the prefill pods and
@@ -498,7 +504,79 @@ The engine holds the analyzer as `sloAnalyzer`, an interface
   `slo-itl-own-settle-reads-a-long-gap-as-first-seen`; off, a model
   `EvictStale` did not evict reads the gap as an absence and settles;
 - `metrics.SweepSLO` every cycle, and `metrics.DeleteSLOModel` in
-  `pruneAnalyzerSeries` and `evictAllAnalyzerSeries`.
+  `pruneAnalyzerSeries` and `evictAllAnalyzerSeries`;
+- `restoreModelWindows` and `writeModelWindows`
+  (`internal/engines/steadystate/model_window_store.go`): the v2 learners'
+  windows, one ConfigMap per model. They run only with `LEARNED_STATE_SNAPSHOT`
+  on and `slo.SwitchV2WindowEvidence` on (`KeepsModelWindows`), which is off
+  from the constructor; off, they make no API call. The analyzer side is
+  `ExportModelWindows` and `RestoreModelWindows` (`model_window_evidence.go`):
+  a window is kept as `whatif.FitStep`s plus its last cycles, encoded by
+  `whatif.EncodeFitWindow` (format `v2w1`: packed, gzipped, base64). The
+  store wraps it in a `modelWindowDoc` (`version`, `writer`, `model` as
+  `namespace|model`, `window`) under the data key `v1` of one of
+  `modelWindowSlots` (`slo.ModelMaxWindows`, 16) slots,
+  `scaling-manager-model-window-v1-<i>`, whose annotations name the model.
+  The names are fixed so the Role can limit update and delete to them by
+  `resourceNames` (`TestModelWindowStore_RoleNamesTheSlots` holds the Role to
+  `modelWindowSlotNames`); create cannot be limited by name. What each slot
+  holds is `modelWindowStoreState.slots`: a model key, `slotFree`,
+  `slotOrphan`, `slotForeign` (not labelled, or written in another
+  namespace) or `slotCorrupt` (labelled, its `v1` document undecodable, of
+  another version, or naming no writer) (`modelWindowHolder`).
+  - **Restore.** On the first cycle the store lists the slots by label, with
+    their data: the only full list it makes. A list that fails is retried on
+    a backoff (`modelWindowRetry`: 1, 2, 4, 8, then 15 minutes), and nothing
+    is written until one succeeds. A document of another version, from
+    another namespace, or naming another model than its slot's annotations
+    is not handed over; nor is the older of two slots naming one model. The
+    analyzer then leaves out a window whose `Seen` (its last use, not the
+    document's `WrittenAt`) is older than `ModelWindow` or `StateTimeout`.
+    Each one left out is logged with its reason
+    (`ModelWindowsRestore.Reasons`), and its model starts empty. Each window
+    restored is marked written (`written`, its digest and `WrittenAt`), so
+    the first pass does not write it again.
+  - **Write.** At most one pass a minute. The store hands
+    `ExportModelWindows` its `due` test: a window is due when its digest
+    (variant pair, engine arguments, last step, step count) changed, so
+    about once per `ModelStep`, or after `learnedStateRefresh`, and not
+    while a failed write's backoff runs. The analyzer copies the windows due
+    under its lock and encodes them after releasing it; the others are
+    exported without their evidence, so the store still knows they are
+    kept. Each write is a get of the model's slot then a create or update,
+    retried on a conflict or a lost create (`retry.OnError`); a model with
+    no slot takes a free one, then one of a model no longer kept. A
+    Forbidden ends the pass. A document over `modelWindowMaxBytes`
+    (900 KiB), or over what other versions' documents leave of
+    `modelWindowMaxData` (960 KiB, `modelWindowBudget`), is not written and
+    never cut: the window stays in memory and the error is logged once. A
+    window that does not encode is not written, and its stored copy is
+    kept.
+  - **Cleanup.** At most once per `learnedStateRefresh` the store lists the
+    slots' metadata alone (`metav1.PartialObjectMetadataList`), and reads
+    afresh each slot that may hold a model the analyzer no longer exports
+    (deleted, forgotten, evicted, or not restored). It deletes only its own:
+    labelled as a slot, its `v1` document written in this namespace. A slot
+    holding another key too loses only `v1` (an update); one holding `v1`
+    alone is deleted with its UID and resourceVersion as preconditions. The
+    models live in other namespaces, so an owner reference cannot do it. A
+    `slotCorrupt` slot is freed by the sweep, or taken by a write, when
+    `reclaimable` says so: its annotations name no kept model (or the model
+    written), or it has stayed unreadable for `learnedStateRefresh`
+    (`modelWindowUnread.since`, in memory, so a restart restarts the clock);
+    never while its document decodes as another kept model's.
+  - **A v2 format.** The version is in both the slot names and the data key.
+    A v2 store takes new names (`scaling-manager-model-window-v2-<i>`), so
+    the Role's `resourceNames` change with it; a v2 controller ignores the
+    `v1-*` slots (not its slots), and they are removed by label
+    (`make undeploy-scaling-manager`, or the `kubectl delete -l` in
+    install-options).
+  - **Size.** A large P/D model's full window measured 326 KiB as a
+    document (`TestModelWindowEvidence_FitsAsTheCyclesFit` logs the
+    evidence size).
+  - **Tests.** `model_window_store_test.go` (fake client) and
+    `TestModelWindowStore_OnAnAPIServer` (envtest, run as a service account
+    bound to the rendered Roles only).
 
 The name `slo` is reserved: `reconcileExternalAnalyzers` does not run an
 external analyzer by that name.

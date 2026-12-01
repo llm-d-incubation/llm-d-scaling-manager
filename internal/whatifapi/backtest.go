@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/domain"
-	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/shape"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/fleet"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
 )
 
@@ -150,15 +150,16 @@ const (
 	// measured figure reads the bucket's grid, not the traffic, and the
 	// bucket cannot say which side of the prediction the truth is.
 	UnscoredUnresolvable = "unresolvable"
-	// UnscoredUpperBound is a TTFT priced from a V_P that is only a lower
-	// bound (Figure.UpperBound): the true TTFT is at most the one priced, so
-	// a prediction above what was measured is the bound holding, not a miss
-	// the planner made, and its ratio says nothing of the model's accuracy.
-	// It is counted here, not scored, where the fleet measured at most
-	// BacktestTolerance above it. Where it measured more, the bound broke:
-	// the pair is scored as any other, read low, so a figure under what was
-	// measured is never hidden (#369).
-	UnscoredUpperBound = "upperBound"
+	// UnscoredVPLowerBound is a TTFT priced from a V_P that is only a lower
+	// bound (TTFTFromLowerBoundVP) that read high, or at most
+	// BacktestTolerance low: the direction its V_P terms push it. The pair
+	// keeps its ratio but is scored apart from the point figures
+	// (BacktestScore.VPLowerBound), so a coverage gain made of such figures
+	// does not read as an accuracy loss. It is no bound (#515): its other
+	// terms can read low by more, and a pair read more than
+	// BacktestTolerance low is a miss, scored as a point like any other, and
+	// counted in BacktestScore.VPLowerBound too.
+	UnscoredVPLowerBound = "vpLowerBound"
 )
 
 // MeasuredBucketWidth is the widest bucket, as a share of its own lower
@@ -365,9 +366,23 @@ type BacktestRequest struct {
 	// window under 12h is flagged RankMixtureShortFitWindow. Only with a
 	// TTFTModel.
 	RankMixtureMinFitWindow string `json:"rankMixtureMinFitWindow,omitempty"`
+	// RankMixtureIdentSpread fits v2's spread under the identifiability
+	// rule in place of the minimum fit window
+	// (whatif.RankMixtureSwitches.IdentSpread): on any window, floored at
+	// 1, and 1 where the folds do not solve for it, flagged; a figure
+	// priced above the fit window's rates is flagged
+	// RankMixtureLoadExtrapolated. Off by default; only with TTFTModel
+	// rank-mixture, and refused with RankMixtureMinFitWindow, whose minimum
+	// it replaces (the server's default window is not applied to it).
+	RankMixtureIdentSpread bool `json:"rankMixtureIdentSpread,omitempty"`
 	// PrefillSlots is the prefill engine's max-num-seqs, read by
 	// TTFTModel's limited-PS check; 0 not known.
 	PrefillSlots int `json:"prefillSlots,omitempty"`
+	// AggregatedEngine is the aggregated pods' engine flags as read, for
+	// TTFTModel whatif.QueueRankMixtureAgg: K, chunked prefill, the step
+	// budget and data/expert parallelism; absent, none read (K and the
+	// budget are then fitted).
+	AggregatedEngine *whatif.AggEngine `json:"aggregatedEngine,omitempty"`
 	// TPOTModel prices the TPOT percentiles with an experimental
 	// per-request distribution in place of the planner's ratio: "" is the
 	// planner's, and whatif.TPOTRenewalLognormal the only other
@@ -385,6 +400,15 @@ type BacktestRequest struct {
 	// is flagged TPOTDistributionShortFit. At least MinTPOTDistFitStepsFloor;
 	// only with a TPOTModel.
 	TPOTDistMinFitSteps int `json:"tpotDistMinFitSteps,omitempty"`
+	// TTFTFallback is the TTFT model fitted, without the variant's modes,
+	// where TTFTModel abstains on the fit: the class table's chain
+	// (whatif.ClassModels.TTFTFallback), set by the table, never by a
+	// request.
+	TTFTFallback string `json:"-"`
+	// Estimates puts an estimate beside every TTFT and TPOT figure
+	// (Figure.Estimate, slo.SwitchLatencyEstimates): absent, the server's
+	// default (Config.Estimates). No figure or score moves.
+	Estimates *bool `json:"estimates,omitempty"`
 }
 
 // BacktestResponse is POST /v1/backtest's answer, and capacity-planner
@@ -431,6 +455,10 @@ type BacktestResponse struct {
 	// score at the histogram's resolution, where the request asked for it
 	// (BacktestRequest.TPOTModel).
 	TPOTDistribution *TPOTDistReport `json:"tpotDistribution,omitempty"`
+	// Models is which TTFT and TPOT models priced the test, and why: asked,
+	// earned by the test fleet's class (whatif.ModelByClass), or classic
+	// (SelectModelsFor).
+	Models *ModelSelections `json:"models,omitempty"`
 }
 
 // BacktestWindow is one side of a backtest: its inputs, and the time it
@@ -649,6 +677,46 @@ type BacktestScore struct {
 	// Outside counts the scored steps outside the validated region, by the
 	// envelope's reason, its words before the first figure.
 	Outside map[string]int `json:"outside"`
+	// VPLowerBound is the steps whose figure was priced from a lower bound
+	// of V_P (UnscoredVPLowerBound), scored apart from the point figures
+	// All and InRegion hold; nil with none.
+	VPLowerBound *BacktestApart `json:"vpLowerBound,omitempty"`
+}
+
+// BacktestApart is the score of every pair priced from a lower bound of
+// V_P with a ratio: Steps of them, AtOrOver measured at or under the
+// figure, Under measured over it (readUnder, strictly: the figure read
+// under the measured one), Low those of Under read more than
+// BacktestTolerance low (readLow), which are scored as point misses too,
+// in All, and Bias the median of predicted over measured. The rest,
+// Steps - Low, are scored apart only (UnscoredVPLowerBound).
+type BacktestApart struct {
+	Steps    int      `json:"steps"`
+	AtOrOver int      `json:"atOrOver"`
+	Under    int      `json:"under"`
+	Low      int      `json:"low"`
+	Bias     *float64 `json:"bias,omitempty"`
+}
+
+// apartOf is the score of ps, each with a ratio; nil with none.
+func apartOf(ps []BacktestPoint) *BacktestApart {
+	if len(ps) == 0 {
+		return nil
+	}
+	a := &BacktestApart{Steps: len(ps)}
+	ratios := make([]float64, len(ps))
+	for i, p := range ps {
+		ratios[i] = *p.Ratio
+		if readUnder(p) {
+			a.Under++
+		}
+		if readLow(p) {
+			a.Low++
+		}
+	}
+	a.AtOrOver = a.Steps - a.Under
+	a.Bias = ptr(median(ratios))
+	return a
 }
 
 // BacktestStats is the score over a set of steps. Bias is the median of
@@ -724,7 +792,15 @@ func (s *Server) backtest(ctx context.Context, req BacktestRequest) (*BacktestRe
 		on := s.stratified()
 		req.RankMixtureStratified = &on
 	}
+	// "off" asks for the classic model over the class table: the table
+	// reads it, and the backtest prices with no model.
+	askedTTFT, askedTPOT := req.TTFTModel, req.TPOTModel
+	req.TTFTModel, req.TPOTModel = pricedModel(req.TTFTModel), pricedModel(req.TPOTModel)
 	s.rankMixtureDefaults(&req)
+	if req.Estimates == nil {
+		on := s.estimates
+		req.Estimates = &on
+	}
 	test, ok := s.inputs.get(req.InputsID)
 	if !ok {
 		return nil, errUnknownInputs
@@ -761,7 +837,7 @@ func (s *Server) backtest(ctx context.Context, req BacktestRequest) (*BacktestRe
 		if cycle, cutoff, split, err = splitOf(test, req.Split, req.FitUntil); err != nil {
 			return nil, err
 		}
-		in, err := refitRequest(test, cycle, cutoff)
+		in, err := refitRequest(test, cycle, cutoff, req)
 		if err != nil {
 			return nil, err
 		}
@@ -769,10 +845,35 @@ func (s *Server) backtest(ctx context.Context, req BacktestRequest) (*BacktestRe
 			return nil, err
 		}
 	}
+	// A model neither the request nor the server asked for is the one the
+	// test fleet's class earns (whatif.ModelByClass), the TTFT model with
+	// both its modes; its series are the inputs', read with it where the
+	// inputs were resolved by the same table.
+	sel := SelectModelsFor(ClassOfBacktest(&fit.doc, &test.doc, req.TestInputsID == ""), askedTTFT, askedTPOT)
+	if !sel.TTFT.Asked && sel.TTFT.Model != "" {
+		req.TTFTModel, req.TTFTFallback = sel.TTFT.Model, sel.TTFT.Fallback
+		if sel.TTFT.Model == string(whatif.QueueRankMixtureNLLine) && !sel.TTFT.NoModes {
+			req.RankMixtureKVHold, req.RankMixtureRemainderSpread = true, true
+		}
+	}
+	if !sel.TPOT.Asked && sel.TPOT.Model != "" {
+		req.TPOTModel = sel.TPOT.Model
+	}
+	// The server's switches reach a model the table chose as they reach one
+	// asked: they are read again now that the table has chosen (each fills
+	// only what is unset). A variant the table prices without its modes
+	// takes none of the server's.
+	s.rankMixtureDefaults(&req)
+	if !sel.TTFT.Asked && sel.TTFT.NoModes {
+		req.RankMixtureKVHold, req.RankMixtureRemainderSpread, req.RankMixtureRemainderServer = false, false, false
+	}
 	// The engines' flags the models read are the fit's, as the source gives
 	// them, where the request does not state them.
 	if req.TTFTModel != "" && req.PrefillSlots == 0 {
 		req.PrefillSlots = fit.engine.PrefillSlots
+	}
+	if req.TTFTModel == string(whatif.QueueRankMixtureAgg) && req.AggregatedEngine == nil {
+		req.AggregatedEngine = fit.engine.Aggregated
 	}
 	if req.TPOTModel != "" {
 		if req.DecodeSlots == 0 {
@@ -800,6 +901,7 @@ func (s *Server) backtest(ctx context.Context, req BacktestRequest) (*BacktestRe
 		return nil, err
 	}
 	out.SchemaVersion, out.WhatifSchema = SchemaVersion, s.whatifSchema
+	out.Models = sel.Shown(sel.PricedBacktest(out))
 	return out, nil
 }
 
@@ -816,9 +918,17 @@ func (s *Server) refit(ctx context.Context, in InputsRequest) (*inputsEntry, err
 	doc := res.Inputs
 	doc.SchemaVersion, doc.WhatifSchema = SchemaVersion, s.whatifSchema
 	doc.InputsID = contentID("inputs", res.Content)
+	if in.TTFTModel != "" || in.TPOTModel != "" {
+		// A fit read with the models' series is another entry than one read
+		// without them: its id names the models, as an inputs id does.
+		doc.InputsID = contentID("inputs", struct {
+			Content              any
+			TTFTModel, TPOTModel string
+		}{res.Content, in.TTFTModel, in.TPOTModel})
+	}
 	fit := &inputsEntry{id: doc.InputsID, doc: doc, pricer: res.Pricer, series: res.Series, latency: res.Latency,
 		config: res.Config, bytes: res.Bytes, mixture: res.Mixture, decode: res.Decode, engine: res.Engine}
-	return s.inputs.add(doc.InputsID, fit), nil
+	return s.inputs.add(doc.InputsID, withTrendsCache(fit)), nil
 }
 
 // loadFit is the fit of a split by load: e's recording read again from its
@@ -831,7 +941,7 @@ func (s *Server) loadFit(ctx context.Context, e *inputsEntry, req BacktestReques
 	if err != nil {
 		return nil, nil, err
 	}
-	in, err := refitRequest(e, 0, time.Time{})
+	in, err := refitRequest(e, 0, time.Time{}, req)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -921,12 +1031,25 @@ func splitOf(e *inputsEntry, split, fitUntil string) (int, time.Time, string, er
 // refitRequest is the inputs request that reads e's source at cycle, the
 // fit of a split: a recording at that cycle, a Prometheus window cut at the
 // cycle's time.
-func refitRequest(e *inputsEntry, cycle int, cutoff time.Time) (InputsRequest, error) {
+func refitRequest(e *inputsEntry, cycle int, cutoff time.Time, req BacktestRequest) (InputsRequest, error) {
 	d := e.doc
 	in := InputsRequest{Model: d.Model, DecodeVariant: d.Fleet.Decode.Variant, PrefillVPPlateau: d.PrefillVPPlateau, PrefillHitAtCount: d.PrefillHitAtCount,
-		PrefillVPServiceLine: d.PrefillVPServiceLine, PrefillFLoadCurve: d.PrefillFLoadCurve, ExperimentalTTFT: d.ExperimentalTTFT}
+		PrefillVPServiceLine: d.PrefillVPServiceLine, PrefillFLoadCurve: d.PrefillFLoadCurve, ExperimentalTTFT: d.ExperimentalTTFT,
+		DecodeLoopGain: d.DecodeLoopGain}
 	if d.Fleet.Prefill != nil {
 		in.PrefillVariant = d.Fleet.Prefill.Variant
+	}
+	// The fit reads the series of each model the backtest may price, which
+	// the resolver reads only for a model asked: the request's (req, the
+	// server's default applied), else the one the source was priced with,
+	// where the class table chose it. The models do not change the content
+	// id.
+	in.TTFTModel, in.TPOTModel = req.TTFTModel, req.TPOTModel
+	if in.TTFTModel == "" && d.TTFTModel != nil {
+		in.TTFTModel = d.TTFTModel.Model
+	}
+	if in.TPOTModel == "" && d.TPOTModel != nil {
+		in.TPOTModel = d.TPOTModel.Model
 	}
 	switch d.Source.Kind {
 	case SourceRecording:
@@ -983,6 +1106,11 @@ type backtestQuestion struct {
 	tpotDist *tpotDistQ
 	// load is the split by load, nil unless the request asked one.
 	load *loadSplit
+	// fitIndices is the fit's cycles the backtest fitted on, and estimates
+	// says each figure carries an estimate (BacktestRequest.Estimates),
+	// read off the fit's own steps (trendsOf).
+	fitIndices []int
+	estimates  bool
 }
 
 // backtestQuestionOf checks req against fit and test, and refuses a test
@@ -1055,6 +1183,7 @@ func questionOf(fit, test *inputsEntry, req BacktestRequest, cutoff, until time.
 			testIdx = append(testIdx, i)
 		}
 	}
+	q.fitIndices, q.estimates = fitIdx, req.Estimates != nil && *req.Estimates
 	if err := checkLoadSplit(req); err != nil {
 		return nil, err
 	}
@@ -1145,12 +1274,19 @@ func questionOf(fit, test *inputsEntry, req BacktestRequest, cutoff, until time.
 	if err := checkRemainderServer(req.RankMixtureRemainderServer, req.RankMixtureRemainderSpread, req.TTFTModel); err != nil {
 		return nil, err
 	}
+	if req.RankMixtureIdentSpread && req.TTFTModel != string(whatif.QueueRankMixture) {
+		return nil, InputErrorf("rankMixtureIdentSpread is a rule of ttftModel %q's spread: give it with that model", whatif.QueueRankMixture)
+	}
+	if req.RankMixtureIdentSpread && req.RankMixtureMinFitWindow != "" {
+		return nil, InputErrorf("rankMixtureIdentSpread fits the spread on a fit window of any length, in place of the minimum " +
+			"rankMixtureMinFitWindow sets: give one")
+	}
 	switch req.TTFTModel {
 	case "":
 		if req.RankMixtureFitSteps {
 			return nil, InputErrorf("rankMixtureFitSteps changes the fit of ttftModel %q: give it with that model", whatif.QueueRankMixture)
 		}
-	case string(whatif.QueueRankMixture), string(whatif.QueueRankMixtureNLLine):
+	case string(whatif.QueueRankMixture), string(whatif.QueueRankMixtureNLLine), string(whatif.QueueRankMixtureAgg):
 		// The model prices only where its identifiability checks pass;
 		// otherwise it abstains, and every TTFT is the planner's own.
 		sw := rankMixtureSwitchesOf(req)
@@ -1166,9 +1302,23 @@ func questionOf(fit, test *inputsEntry, req BacktestRequest, cutoff, until time.
 			}
 		}
 		q.mixture.report.Model = string(sw.model())
+		if f := req.TTFTFallback; q.mixture.report.Abstained != "" && f != "" && f != req.TTFTModel && len(test.mixture) == len(test.series) {
+			// The table's chain: the fallback, without the variant's modes,
+			// in the place of the model that abstained.
+			fw := sw
+			fw.nlLine, fw.agg, fw.kvHold, fw.remainderSpread, fw.remainderServer = f == string(whatif.QueueRankMixtureNLLine), f == string(whatif.QueueRankMixtureAgg), false, false, false
+			from, why := q.mixture.report.Model, q.mixture.report.Abstained
+			if fitted, ferr := fitRankMixture(fit, fitIdx, q.step, req.PrefillSlots, fw); ferr != nil {
+				q.mixture = abstainedMixture(ferr.Error())
+			} else {
+				q.mixture = fitted.identified().withHitAtCount(fit, fitIdx)
+			}
+			q.mixture.report.Model, q.mixture.report.FellFrom, q.mixture.report.FellWhy = string(fw.model()), from, why
+		}
 		q.assumed = append(q.assumed, q.mixture.assumedLines()...)
 	default:
-		return nil, InputErrorf("ttftModel %q, want %q, %q or none", req.TTFTModel, whatif.QueueRankMixture, whatif.QueueRankMixtureNLLine)
+		return nil, InputErrorf("ttftModel %q, want %q, %q, %q or none", req.TTFTModel, whatif.QueueRankMixture, whatif.QueueRankMixtureNLLine,
+			whatif.QueueRankMixtureAgg)
 	}
 	switch req.TPOTModel {
 	case "":
@@ -1328,16 +1478,21 @@ func measureWindowOf(l LatencySample, source string) float64 {
 // q.measureWindow seconds when set (a prediction made with no latency to
 // read it from), else the one the anchor's latency was read over.
 func (q *backtestQuestion) layout() ([]stepOf, []time.Time, time.Time) {
-	test := q.test
-	first := test.series[q.testIndices[0]].At
-	last := test.series[q.testIndices[len(q.testIndices)-1]].At
-	start := first.UTC().Truncate(q.step)
-	steps := make([]stepOf, int(last.UTC().Truncate(q.step).Sub(start)/q.step)+1)
+	return layoutOf(q.test, q.testIndices, q.step, q.measureWindow, q.source)
+}
+
+// layoutOf is layout of the cycles idx of test (in time order), at step,
+// for any source: a backtest's test, or a fit's own steps (trendsOf).
+func layoutOf(test *inputsEntry, idx []int, step time.Duration, measureWindow float64, source string) ([]stepOf, []time.Time, time.Time) {
+	first := test.series[idx[0]].At
+	last := test.series[idx[len(idx)-1]].At
+	start := first.UTC().Truncate(step)
+	steps := make([]stepOf, int(last.UTC().Truncate(step).Sub(start)/step)+1)
 	for i := range steps {
-		steps[i].start, steps[i].anchor = start.Add(time.Duration(i)*q.step), -1
+		steps[i].start, steps[i].anchor = start.Add(time.Duration(i)*step), -1
 	}
-	for _, i := range q.testIndices {
-		k := int(test.series[i].At.UTC().Truncate(q.step).Sub(start) / q.step)
+	for _, i := range idx {
+		k := int(test.series[i].At.UTC().Truncate(step).Sub(start) / step)
 		steps[k].idx = append(steps[k].idx, i)
 		steps[k].anchor = i
 	}
@@ -1364,9 +1519,9 @@ func (q *backtestQuestion) layout() ([]stepOf, []time.Time, time.Time) {
 			continue
 		}
 		at := test.series[st.anchor].At
-		st.windowSeconds = q.measureWindow
+		st.windowSeconds = measureWindow
 		if !(st.windowSeconds > 0) {
-			st.windowSeconds = measureWindowOf(test.latency[st.anchor], q.source)
+			st.windowSeconds = measureWindowOf(test.latency[st.anchor], source)
 		}
 		st.windowStart = at.Add(-time.Duration(st.windowSeconds * float64(time.Second)))
 		for _, i := range all {
@@ -1425,9 +1580,16 @@ func (q *backtestQuestion) run(ctx context.Context) (*BacktestResponse, error) {
 		out.CachedTokenCost = &cc
 		out.Assumed = append(out.Assumed, "the fit's "+c.Words())
 	}
+	var trends *trendSet
+	if q.estimates {
+		trends = trendsOf(q.fit, q.fitIndices, q.step, q.settle, source, q.pd())
+	}
 	for k, s := range predicted {
 		if st := steps[k]; st.anchor >= 0 {
 			scoreStep(&s, measuredOf(test.latency[st.anchor], source, st.windowSeconds, q.pd()), q.target)
+		}
+		if trends != nil {
+			trends.attach(&s)
 		}
 		out.Steps = append(out.Steps, s)
 	}
@@ -1611,9 +1773,7 @@ func (q *backtestQuestion) stepOf(p *predictor, st stepOf, changes []time.Time, 
 	if in.promptCV != nil {
 		out.PromptCV = ptr(*in.promptCV)
 	}
-	end := q.test.series[st.anchor].At
-	switch {
-	case !(in.rate > 0):
+	if !(in.rate > 0) {
 		if math.IsNaN(in.rate) {
 			fl.reset() // a rate that is no number says nothing of what drained
 		} else {
@@ -1621,18 +1781,8 @@ func (q *backtestQuestion) stepOf(p *predictor, st stepOf, changes []time.Time, 
 		}
 		out.Excluded, out.Detail = ExcludedNoTraffic, "no requests arrived"
 		return out
-	case st.windowStart.Before(first.Add(q.settle)) || (q.settle == 0 && st.windowStart.Before(first)):
-		out.Excluded, out.Detail = ExcludedWarmUp, fmt.Sprintf("its measurement window (%s) starts within %s of the test's first cycle",
-			time.Duration(st.windowSeconds*float64(time.Second)), q.settle)
-	case slices.ContainsFunc(changes, func(c time.Time) bool { return !c.After(end) && c.After(st.windowStart.Add(-q.settle)) }):
-		out.Excluded, out.Detail = ExcludedScaling, fmt.Sprintf("the replicas changed in its measurement window or within %s before it", q.settle)
-	case in.otherPods:
-		out.Excluded, out.Detail = ExcludedOtherVariants, "variants other than the priced ones also served: the rate and the latency are the whole model's"
-	case q.pd() && (in.prefill == 0 || in.decode == 0):
-		out.Excluded, out.Detail = ExcludedNotPriced, fmt.Sprintf("%d prefill and %d decode pods served: a P/D fleet is priced with both", in.prefill, in.decode)
-	case !q.pd() && in.decode == 0:
-		out.Excluded, out.Detail = ExcludedNotPriced, "no aggregated pod served"
 	}
+	out.Excluded, out.Detail = excludedOf(q.test, in, st, changes, first, q.settle, q.pd())
 	pred, err := p.predict(in)
 	if err != nil {
 		fl.reset()
@@ -1702,6 +1852,28 @@ func (q *backtestQuestion) stepOf(p *predictor, st stepOf, changes []time.Time, 
 	}
 	out.BatchBeyondFit = pred.beyondFit
 	return out
+}
+
+// excludedOf is why a step with traffic, of test's cycles, is not judged,
+// and its detail, from its inputs and its window alone: "" where it is
+// judged. settle is the backtest's settle; pd says the fleet is P/D. A
+// backtest's step and a fit's own (trendsOf) are excluded alike.
+func excludedOf(test *inputsEntry, in stepInputs, st stepOf, changes []time.Time, first time.Time, settle time.Duration, pd bool) (string, string) {
+	end := test.series[st.anchor].At
+	switch {
+	case st.windowStart.Before(first.Add(settle)) || (settle == 0 && st.windowStart.Before(first)):
+		return ExcludedWarmUp, fmt.Sprintf("its measurement window (%s) starts within %s of the test's first cycle",
+			time.Duration(st.windowSeconds*float64(time.Second)), settle)
+	case slices.ContainsFunc(changes, func(c time.Time) bool { return !c.After(end) && c.After(st.windowStart.Add(-settle)) }):
+		return ExcludedScaling, fmt.Sprintf("the replicas changed in its measurement window or within %s before it", settle)
+	case in.otherPods:
+		return ExcludedOtherVariants, "variants other than the priced ones also served: the rate and the latency are the whole model's"
+	case pd && (in.prefill == 0 || in.decode == 0):
+		return ExcludedNotPriced, fmt.Sprintf("%d prefill and %d decode pods served: a P/D fleet is priced with both", in.prefill, in.decode)
+	case !pd && in.decode == 0:
+		return ExcludedNotPriced, "no aggregated pod served"
+	}
+	return "", ""
 }
 
 // fluid is the backlog a fluid queue carries from step to step: what runs
@@ -1856,27 +2028,25 @@ const outputDispersionGrid = 0.05
 // the same rows), or none read a length. Pooled over the step, not the
 // mean of each cycle's D: lengths that vary from cycle to cycle are a
 // spread the step's requests hold too.
+//
+// The pool is the planner's measured shape's (fleet.OutputPool), with every
+// cycle read, its option.
 func outputDispersionOf(samples []SeriesSample) float64 {
-	var w, ol, sq float64
+	cycles := make([]fleet.OutputCycle, 0, len(samples))
 	for _, x := range samples {
 		if !x.HasShape {
 			continue
-		}
-		if !(x.OutputTokensSquared > 0) || !(x.OutputTokens > 0) {
-			return 0
 		}
 		wx := x.Rate
 		if !(wx > 0) {
 			wx = 1e-9
 		}
-		w += wx
-		ol += wx * x.OutputTokens
-		sq += wx * x.OutputTokensSquared
+		cycles = append(cycles, fleet.OutputCycle{Weight: wx, Mean: x.OutputTokens, Squared: x.OutputTokensSquared})
 	}
-	if !(w > 0) {
+	d, ok := fleet.OutputPool{EveryCycleRead: true}.Dispersion(cycles)
+	if !ok {
 		return 0
 	}
-	d := shape.Dispersion(ol/w, sq/w)
 	return math.Round(d/outputDispersionGrid) * outputDispersionGrid
 }
 
@@ -2338,10 +2508,10 @@ func scoredPoint(p BacktestPoint, meas *float64, requests, top float64, why stri
 	default:
 		p.Unscored = UnscoredNotMeasured
 	}
-	if p.Ratio != nil && upperBoundFigure(pred) && boundHeld(p) {
-		// An upper bound the fleet measured under is consistent with it,
-		// and no reading of the model's accuracy (UnscoredUpperBound).
-		p.Ratio, p.OutsideBucket, p.Unscored = nil, "", UnscoredUpperBound
+	if p.Ratio != nil && lowerBoundVPFigure(pred) && !readLow(p) {
+		// Scored apart, its ratio kept (UnscoredVPLowerBound). One read
+		// more than BacktestTolerance low stays a point: a miss.
+		p.Unscored = UnscoredVPLowerBound
 	}
 	return p
 }
@@ -2353,12 +2523,18 @@ func inBucket(v float64, b Band) bool {
 	return v > b.Lo*(1+bucketEps) && v <= b.Hi*(1+bucketEps)
 }
 
-// boundHeld says a scored pair's measured figure was at most
-// BacktestTolerance above its prediction: neither above the histogram's top
-// bucket nor in a coarse bucket wholly above it, nor read more than
-// BacktestTolerance low.
-func boundHeld(p BacktestPoint) bool {
-	return !p.AboveHistogram && p.OutsideBucket != OutsideUnder && *p.Ratio >= 1-BacktestTolerance
+// readUnder says a pair with a ratio read under what was measured: the
+// measured figure above the histogram's top bucket, or in a coarse bucket
+// wholly above the prediction, or the ratio under 1. Strict: no tolerance.
+func readUnder(p BacktestPoint) bool {
+	return p.AboveHistogram || p.OutsideBucket == OutsideUnder || *p.Ratio < 1
+}
+
+// readLow says a pair with a ratio read more than BacktestTolerance under
+// what was measured: above the histogram's top bucket, under a coarse
+// bucket wholly above it, or the ratio under 1 - BacktestTolerance.
+func readLow(p BacktestPoint) bool {
+	return p.AboveHistogram || p.OutsideBucket == OutsideUnder || *p.Ratio < 1-BacktestTolerance
 }
 
 // judgeTarget is the step against the TTFT target, predicted (from its
@@ -2377,8 +2553,9 @@ func judgeTarget(target *ReportTarget, points []BacktestPoint, m measured) *Back
 		switch {
 		case *v <= target.Seconds:
 			j.Predicted = judgedMet
-		case upperBoundFigure(points[i].Predicted):
-			// At most a figure over the target: the miss is not known (#369).
+		case lowerBoundVPFigure(points[i].Predicted):
+			// Over the target from a lower bound of V_P: the miss is not
+			// known (CellVPLowerBound).
 		default:
 			j.Predicted = judgedMissed
 		}
@@ -2537,13 +2714,22 @@ func scoresOf(steps []BacktestStep) (ttft, tpot []BacktestScore) {
 // scoreOf is statistic i's score over the judged steps.
 func scoreOf(q float64, steps []BacktestStep, points func(BacktestStep) []BacktestPoint, i int) BacktestScore {
 	sc := BacktestScore{Statistic: statisticName(q), Unscored: map[string]int{}, Refused: map[string]int{}, Outside: map[string]int{}}
-	var all, in []BacktestPoint
+	var all, in, apart []BacktestPoint
 	for _, st := range steps {
 		ps := points(st)
 		if st.Excluded != "" || i >= len(ps) {
 			continue
 		}
 		p := ps[i]
+		if p.Ratio != nil && lowerBoundVPFigure(p.Predicted) {
+			apart = append(apart, p)
+			if p.Unscored == UnscoredVPLowerBound {
+				// Not a point: counted unscored, and scored apart only.
+				sc.Unscored[p.Unscored]++
+				continue
+			}
+			// Read more than BacktestTolerance low: a point miss as well.
+		}
 		if p.Ratio == nil {
 			if p.Unscored != "" {
 				sc.Unscored[p.Unscored]++
@@ -2570,7 +2756,7 @@ func scoreOf(q float64, steps []BacktestStep, points func(BacktestStep) []Backte
 			sc.Outside[outsideKey(p.Predicted.Validation.Outside)]++
 		}
 	}
-	sc.All, sc.InRegion = statsOf(all), statsOf(in)
+	sc.All, sc.InRegion, sc.VPLowerBound = statsOf(all), statsOf(in), apartOf(apart)
 	return sc
 }
 
@@ -2762,8 +2948,8 @@ func verdictPart(name string, scores []BacktestScore, unit string) (line string,
 // variant, whose refusals a hint names in its own terms (backtestHint).
 func verdictPartFor(name string, scores []BacktestScore, unit string, aggregated bool) (line string, quoted *BacktestScore) {
 	quoted = primaryScore(scores)
-	if quoted == nil && upperBoundSteps(scores) > 0 {
-		w := fmt.Sprintf("The planner's %s was not scored in any step.%s", name, upperBoundWords(name, scores, ""))
+	if quoted == nil && apartScore(scores) != nil {
+		w := fmt.Sprintf("The planner's %s was not scored as a point in any step.%s", name, apartWords(name, scores, ""))
 		if other := refusedSteps(scores); other > 0 {
 			w += fmt.Sprintf(" %d more were refused (see the steps).", other)
 		}
@@ -2847,25 +3033,22 @@ func verdictPartFor(name string, scores []BacktestScore, unit string, aggregated
 		w += fmt.Sprintf(" %d held the start or the end of a load near a prefill knee priced from a lower bound of V_P: "+
 			"its TTFT, which a queue building there may set, is not scored.", n)
 	}
-	w += upperBoundWords(name, []BacktestScore{*sc}, " more")
+	w += apartWords(name, []BacktestScore{*sc}, " more")
 	if sc.Statistic != statP90 {
 		w += percentileWords(name, scores)
 	}
 	return w, quoted
 }
 
-// upperBoundSteps is the steps of the first of primaryStats whose figure
-// was an upper bound the fleet measured under (UnscoredUpperBound), 0 with
-// none.
-func upperBoundSteps(scores []BacktestScore) int {
+// apartScore is the score apart (BacktestScore.VPLowerBound) of the first
+// of primaryStats that has one, with its statistic; nil with none.
+func apartScore(scores []BacktestScore) *BacktestScore {
 	for _, stat := range primaryStats {
-		if i := slices.IndexFunc(scores, func(x BacktestScore) bool { return x.Statistic == stat }); i >= 0 {
-			if n := scores[i].Unscored[UnscoredUpperBound]; n > 0 {
-				return n
-			}
+		if i := slices.IndexFunc(scores, func(x BacktestScore) bool { return x.Statistic == stat }); i >= 0 && scores[i].VPLowerBound != nil {
+			return &scores[i]
 		}
 	}
-	return 0
+	return nil
 }
 
 // refusedSteps is the refused steps of the first of primaryStats that has
@@ -2885,16 +3068,25 @@ func refusedSteps(scores []BacktestScore) int {
 	return 0
 }
 
-// upperBoundWords is what a verdict says of the steps whose figure was an
-// upper bound the fleet measured under (UnscoredUpperBound), "" with none;
-// more is " more" beside steps already counted.
-func upperBoundWords(name string, scores []BacktestScore, more string) string {
-	n := upperBoundSteps(scores)
-	if n == 0 {
+// apartWords is what a verdict says of the steps scored apart
+// (UnscoredVPLowerBound), "" with none; more is " more" beside steps
+// already counted.
+func apartWords(name string, scores []BacktestScore, more string) string {
+	sc := apartScore(scores)
+	if sc == nil {
 		return ""
 	}
-	return fmt.Sprintf(" In %d%s steps its %s was priced from a lower bound of V_P, so the true %s is at most the figure (an upper bound), "+
-		"and the fleet measured at or under it: consistent, and not scored for accuracy (upperBound).", n, more, name, name)
+	a := sc.VPLowerBound
+	w := ""
+	if n := a.Steps - a.Low; n > 0 {
+		w = fmt.Sprintf(" In %d%s steps its %s %s was priced from a lower bound of V_P, which is neither a point figure nor a bound, "+
+			"and read high or at most %.0f%% low: scored apart (vpLowerBound).", n, more, sc.Statistic, name, BacktestTolerance*100)
+	}
+	if a.Low > 0 {
+		w += fmt.Sprintf(" %d of the steps scored read more than %.0f%% low from a lower bound of V_P: scored as misses.", a.Low, BacktestTolerance*100)
+	}
+	w += fmt.Sprintf(" Of all %d priced so, it read under the measured %s in %d, median ratio %.2f.", a.Steps, name, a.Under, *a.Bias)
+	return w
 }
 
 // TPOTBucketHint is how to measure a TPOT percentile the histogram is too

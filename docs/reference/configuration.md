@@ -67,7 +67,8 @@ controller by itself.
 | `dsetRoleWriter` | `true`, `false` | `DSET_ROLE_WRITER`, else `false` | `DSET_ROLE_WRITER` | restart. Needs the role writer's grant |
 
 It also takes the [advanced](configuration-advanced.md) keys
-`GLOBAL_OPT_INTERVAL`, `PROMETHEUS_METRICS_CACHE_*` and `LEARNED_STATE_*`
+`GLOBAL_OPT_INTERVAL`, `PROMETHEUS_METRICS_CACHE_*`, `LEARNED_STATE_*`, `KEDA_HPA_REPAIR`,
+`DSET_ROLE_WRITER`, `LLMSM_POOL_SELECTED_SUPPLY` and `LLMSM_ANALYZER_SWITCHES`
 under those names. They need a restart.
 
 **Live** keys take effect within a cycle. **Restart** keys are read at start:

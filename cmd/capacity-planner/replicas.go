@@ -195,6 +195,10 @@ func replicasAt(pv pricedVariant, fleet *pricedFleet, ttft *ttftQuestion, query 
 		priced = append(priced, o.results()...)
 	}
 	slo := whatif.SLOAtReplicas(pv.decode, query)
+	// The rate the TPOTs are priced at, before an operating point's TTFT
+	// rewrites the answer (onRate). A refused rate reads as 0, which
+	// withLoopGain skips.
+	rate, _ := valueOf(slo.Rate)
 	if slo.PercentileTPOT != nil {
 		slo.PercentileTPOT = withRatioRefusal(slo.PercentileTPOT, r.refused)
 	}
@@ -208,14 +212,14 @@ func replicasAt(pv pricedVariant, fleet *pricedFleet, ttft *ttftQuestion, query 
 		slo.Rate = pv.band(slo.Rate, on(func(s whatif.DecodeSLO) whatif.Result { return s.Rate }))
 	}
 	slo.Rate = pv.qualify(slo.Rate)
-	slo.MeanTPOT = pv.qualify(pv.band(slo.MeanTPOT, on(func(s whatif.DecodeSLO) whatif.Result { return s.MeanTPOT })))
+	slo.MeanTPOT = pv.withLoopGain(pv.qualify(pv.band(slo.MeanTPOT, on(func(s whatif.DecodeSLO) whatif.Result { return s.MeanTPOT }))), rate)
 	if at != nil {
 		slo.Rate, slo.MeanTPOT = at.onRate(at.onDecode(slo.Rate)), at.onDecode(slo.MeanTPOT)
 	}
 	if slo.PercentileTPOT != nil {
 		p := pv.band(slo.PercentileTPOT, on(func(s whatif.DecodeSLO) whatif.Result { return s.PercentileTPOT }))
 		p = onHostBound(p, pv, r)
-		slo.PercentileTPOT = pv.qualify(onRatio(p, r.ratio, pv.tpotFlags(r, true)))
+		slo.PercentileTPOT = pv.withLoopGain(pv.qualify(onRatio(p, r.ratio, pv.tpotFlags(r, true))), rate)
 		if at != nil {
 			slo.PercentileTPOT = at.onDecode(slo.PercentileTPOT)
 		}
@@ -312,6 +316,7 @@ func writeReplicasText(out io.Writer, f *answerFlags, st *learnreplay.State, var
 			results = append(results, a.ttft.results()...)
 		}
 		flagsLine(&b, a.pv, results...)
+		b.WriteString(kappaNote("", kappaAt{"the operating rate", kappaOf(a.slo.Rate)}, kappaAt{"the knee", kappaOf(a.slo.KneeRate)}))
 	}
 	if none != nil {
 		fmt.Fprintf(&b, "%-16s%s\n", "decode", refusedText(*none))
@@ -352,12 +357,24 @@ func tpotRow(b *strings.Builder, label string, r whatif.Result, basis string) {
 	case whatif.Answer:
 		band := ""
 		if v.Band != nil {
-			band = fmt.Sprintf("[%.2f .. %.2f]", 1000*v.Band.Lo, 1000*v.Band.Hi)
+			band = fmt.Sprintf("[%.2f .. %.2f%s]", 1000*v.Band.Lo, 1000*v.Band.Hi, fewBlocksText(*v.Band))
 		}
 		row(b, label, fmt.Sprintf("%.2f ms", 1000*v.Value), band, basis)
 	case whatif.Unanswerable:
 		fmt.Fprintf(b, "%-16s%s\n", label, refusedText(v))
 	}
+}
+
+// fewBlocksText names a band's effective sample size where it is under
+// whatif.FewBlocks: "; 2 blocks", the band widened for it. Empty otherwise.
+func fewBlocksText(b whatif.Interval) string {
+	if b.Blocks < 1 || b.Blocks >= whatif.FewBlocks {
+		return ""
+	}
+	if b.Blocks == 1 {
+		return "; 1 block"
+	}
+	return fmt.Sprintf("; %d blocks", b.Blocks)
 }
 
 // row is one line of question 2's output: the label, the value, and, for a

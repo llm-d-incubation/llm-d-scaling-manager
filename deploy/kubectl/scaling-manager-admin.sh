@@ -10,11 +10,15 @@
 #
 # Commands:
 #   install --prometheus-url URL [--prometheus-ca FILE] [--keda-namespace NS]
-#           [--watch-namespaces NS,NS]
+#           [--watch-namespaces NS,NS] [--no-keda]
 #       Apply scaling-manager.yaml and scaling-manager-keda.yaml, label KEDA's
 #       namespace, write the settings. Passive: nothing is scaled until
-#       `set passive=false`.
-#   upgrade [--keda-namespace NS]
+#       `set passive=false`. --no-keda, on a cluster without KEDA, skips
+#       KEDA's side: the controller observes the workloads labelled
+#       scaling-manager.llmd.ai/observe=true, every model passive. Once
+#       KEDA is installed the controller restarts itself on the KEDA path
+#       within a minute; run `upgrade` without --no-keda to apply KEDA's side.
+#   upgrade [--keda-namespace NS] [--no-keda]
 #       Apply the new release's files. The settings and ScaledObjects stay.
 #   move [--keda-namespace NS]
 #       Take a cluster-wide smt install over, once (--force-conflicts), and
@@ -33,11 +37,11 @@
 #   status
 #       The controller's status: ready, the managed namespaces, each
 #       namespace's readiness, the checks.
-#   uninstall [--keda-namespace NS]
+#   uninstall [--keda-namespace NS] [--no-keda]
 #       Remove everything this install made, in every namespace, and what a
 #       moved smt install left (labelled with the same instance). The
 #       ScaledObjects an owner registered from their own file stay: each
-#       owner deletes theirs first.
+#       owner deletes theirs first. --no-keda deletes no keda.sh object.
 #
 # Exit codes: 0 done, 1 a kubectl command failed, 2 usage.
 
@@ -148,11 +152,12 @@ done
 [ $# -gt 0 ] || usage "no command"
 CMD="$1"; shift
 
-KEDA_NS=keda PROM_URL="" PROM_CA="" WATCH="" WATCH_SET=false
+KEDA_NS=keda PROM_URL="" PROM_CA="" WATCH="" WATCH_SET=false KEDA=true
 case "$CMD" in install|upgrade|move|uninstall)
     while [ $# -gt 0 ]; do
         case "$1" in
             --keda-namespace) [ $# -ge 2 ] || usage "$1 needs a value"; KEDA_NS="$2"; shift 2 ;;
+            --no-keda) [ "$CMD" != move ] || usage "$1 is for install, upgrade and uninstall"; KEDA=false; shift ;;
             --prometheus-url) [ "$CMD" = install ] && [ $# -ge 2 ] || usage "$1 is for install, with a value"; PROM_URL="$2"; shift 2 ;;
             --prometheus-ca) [ "$CMD" = install ] && [ $# -ge 2 ] || usage "$1 is for install, with a file"; PROM_CA="$2"; shift 2 ;;
             --watch-namespaces) [ "$CMD" = install ] && [ $# -ge 2 ] || usage "$1 is for install, with a list"; WATCH="$2"; WATCH_SET=true; shift 2 ;;
@@ -165,16 +170,22 @@ esac
 case "$CMD" in
     install)
         [[ "$PROM_URL" =~ ^https?://[^/]+ ]] || usage "install needs --prometheus-url http(s)://host:port"
-        need scaling-manager.yaml scaling-manager-keda.yaml
+        if $KEDA; then need scaling-manager.yaml scaling-manager-keda.yaml; else need scaling-manager.yaml; fi
         if $WATCH_SET; then
             IFS=, read -ra list <<< "$WATCH"
             [ "${#list[@]}" -gt 0 ] || usage "--watch-namespaces: an empty list; leave it out to manage every namespace"
             for n in "${list[@]}"; do valid_ns "$n"; done
         fi
-        $PRINT && note "The install: the manifest, KEDA's side in $KEDA_NS, the settings. Passive until: scaling-manager-admin.sh set passive=false"
-        run kubectl apply --server-side -f "$DIR/scaling-manager.yaml"
-        keda_side
-        kv=("prometheusURL=$PROM_URL" "kedaNamespace=$KEDA_NS")
+        if $KEDA; then
+            $PRINT && note "The install: the manifest, KEDA's side in $KEDA_NS, the settings. Passive until: scaling-manager-admin.sh set passive=false"
+            run kubectl apply --server-side -f "$DIR/scaling-manager.yaml"
+            keda_side
+            kv=("prometheusURL=$PROM_URL" "kedaNamespace=$KEDA_NS")
+        else
+            $PRINT && note "The install without KEDA: the manifest and the settings. Every model passive, from the workloads labelled scaling-manager.llmd.ai/observe=true, until KEDA is installed"
+            run kubectl apply --server-side -f "$DIR/scaling-manager.yaml"
+            kv=("prometheusURL=$PROM_URL")
+        fi
         if [ -n "$PROM_CA" ]; then
             $PRINT || [ -f "$PROM_CA" ] || usage "--prometheus-ca $PROM_CA: no such file"
             run kubectl create secret generic scaling-manager-prometheus-ca -n "$NS" --from-file=ca.crt="$PROM_CA" \
@@ -185,9 +196,9 @@ case "$CMD" in
         settings_apply "${kv[@]}"
         ;;
     upgrade)
-        need scaling-manager.yaml scaling-manager-keda.yaml
+        if $KEDA; then need scaling-manager.yaml scaling-manager-keda.yaml; else need scaling-manager.yaml; fi
         run kubectl apply --server-side -f "$DIR/scaling-manager.yaml"
-        keda_side
+        if $KEDA; then keda_side; fi
         ;;
     move)
         need scaling-manager.yaml scaling-manager-keda.yaml
@@ -235,19 +246,27 @@ case "$CMD" in
         run kubectl get configmap "$STATUS" -n "$NS" -o 'go-template={{range $k, $v := .data}}{{$k}}: {{$v}}{{"\n"}}{{end}}'
         ;;
     uninstall)
-        need scaling-manager.yaml scaling-manager-keda.yaml
+        if $KEDA; then need scaling-manager.yaml scaling-manager-keda.yaml; else need scaling-manager.yaml; fi
         $PRINT && note "Sharing to shadow first, and wait until the controller runs it, so no transfer mark stays on a pod."
         try kubectl patch configmap "$SETTINGS" -n "$NS" --type merge -p '{"data":{"utilizationShare":"shadow"}}'
         try kubectl wait --for=jsonpath='{.data.utilizationShare}'=shadow configmap/"$STATUS" -n "$NS" --timeout=60s
-        run kubectl delete scaledobject -A -l "$INSTANCE,app.kubernetes.io/managed-by=llm-d-scaling-manager" --ignore-not-found
+        if $KEDA; then
+            run kubectl delete scaledobject -A -l "$INSTANCE,app.kubernetes.io/managed-by=llm-d-scaling-manager" --ignore-not-found
+        fi
         run kubectl delete rolebinding,role,podmonitor,networkpolicy -A -l "$INSTANCE" --ignore-not-found
         run kubectl delete clusterrolebinding -l "$INSTANCE,scaling-manager.llmd.ai/grant=epp-tokenreview" --ignore-not-found
-        run kubectl delete -n "$KEDA_NS" -f "$DIR/scaling-manager-keda.yaml" --ignore-not-found
-        try kubectl label namespace "$KEDA_NS" "$KEDA_LABEL-"
+        if $KEDA; then
+            run kubectl delete -n "$KEDA_NS" -f "$DIR/scaling-manager-keda.yaml" --ignore-not-found
+            try kubectl label namespace "$KEDA_NS" "$KEDA_LABEL-"
+        fi
         run kubectl delete -f "$DIR/scaling-manager.yaml" --ignore-not-found --wait=true --timeout=300s
         $PRINT && note "What a moved smt install left beside the manifest, labelled with the same instance."
         run kubectl delete servicemonitor,serviceaccount,secret,configmap -A -l "$INSTANCE" --ignore-not-found
-        run kubectl delete clusterrolebinding,clusterrole,clustertriggerauthentication -l "$INSTANCE" --ignore-not-found
+        if $KEDA; then
+            run kubectl delete clusterrolebinding,clusterrole,clustertriggerauthentication -l "$INSTANCE" --ignore-not-found
+        else
+            run kubectl delete clusterrolebinding,clusterrole -l "$INSTANCE" --ignore-not-found
+        fi
         ;;
     *) usage "unknown command $CMD" ;;
 esac

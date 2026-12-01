@@ -128,7 +128,14 @@ type Env struct {
 	// client certificate itself (--keda-namespace), so keda.mtls reads its
 	// status rather than the marker a person writes.
 	ControllerWritesKEDACopy bool
-	Now                      func() time.Time
+	// NoKEDA, when set, is the running controller's passive mode without
+	// KEDA (docs/proposals/passive-without-keda.md): inForce reports that it
+	// found KEDA absent at start, so every model is passive; refused lists
+	// the registered models the configuration sets active, which stay
+	// passive ("namespace/model"). Nil in the preflight Job, which cannot
+	// tell: there an absent CRD fails keda.crd.
+	NoKEDA func() (inForce bool, refused []string)
+	Now    func() time.Time
 }
 
 // Report is a whole run.

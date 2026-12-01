@@ -231,6 +231,9 @@ type Analyzer struct {
 	// ttftDecodeSpeculatingHeld is SwitchTTFTDecodeSpeculatingHeld (ttft.go):
 	// off from the constructor, planner-only; only a replay turns it on.
 	ttftDecodeSpeculatingHeld bool
+	// specAcceptedAtMostK is SwitchSpecAcceptedAtMostK (spec_accepted.go):
+	// off from the constructor; only a replay turns it on.
+	specAcceptedAtMostK bool
 	// ttftHopWindowMeans is SwitchTTFTHopWindowMeans (ttft.go): off from the
 	// constructor, planner-only; only a replay turns it on.
 	ttftHopWindowMeans bool
@@ -244,6 +247,39 @@ type Analyzer struct {
 	// constructor; the v2 latency models' inputs are neither collected nor
 	// reported until the default is flipped on evidence.
 	v2Inputs bool
+	// v2EmptyGateAbstains is SwitchV2EmptyGateAbstains and
+	// v2HeldOutFoldSpread SwitchV2HeldOutFoldSpread (model_learners.go):
+	// both off from the constructor; the planner's replay turns them on
+	// (learnreplay.PlannerSwitches).
+	v2EmptyGateAbstains bool
+	v2HeldOutFoldSpread bool
+	// latencyEstimates is SwitchLatencyEstimates (latency_estimates.go):
+	// off from the constructor; the planner's replay turns it on
+	// (learnreplay.PlannerSwitches). Analyze does not read it.
+	latencyEstimates bool
+	// v2NLLine, v2KVHold and v2RemainderSpread are SwitchV2NLLine,
+	// SwitchV2KVHold and SwitchV2RemainderSpread (model_learners.go): the
+	// planner's default TTFT recipe, all three off from the constructor; the
+	// planner's replay turns them on (learnreplay.PlannerSwitches).
+	v2NLLine          bool
+	v2KVHold          bool
+	v2RemainderSpread bool
+	// classTable is SwitchClassTable (model_class_table.go): the v2
+	// learners choose their models by the planner's class table. Off from
+	// the constructor; the planner's replay turns it on
+	// (learnreplay.PlannerSwitches). classModels is the table they choose
+	// by, nil for whatif.ModelByClass: a test's seam.
+	classTable  bool
+	classModels []whatif.ClassModels
+
+	// v2WindowEvidence is SwitchV2WindowEvidence (model_window_evidence.go):
+	// off from the constructor; the v2 windows are kept as cycles and lost
+	// on a restart until the default is flipped on evidence.
+	v2WindowEvidence bool
+	// tpotBelowBand is SwitchTPOTBelowBand (tpot_mean.go): off from the
+	// constructor; the planner's replay turns it on
+	// (learnreplay.PlannerSwitches).
+	tpotBelowBand bool
 	// kvOutputDispersion is SwitchKVPerRequestOutputDispersion (issue ev-shindin/llm-scaling-manager#276,
 	// output_dispersion.go): on from the constructor; a replay turns it off
 	// (SetSwitchesForReplay).
@@ -270,6 +306,14 @@ type Analyzer struct {
 	modelRefitEvery      time.Duration
 	modelRefitBackground bool
 	modelRefitting       bool
+	// fitMixtureWindow and fitTPOTWindow are the v2 learners' fits,
+	// whatif.FitMixtureWindow and whatif.FitTPOTWindow from the constructor.
+	// A test replaces them on its own analyzer, before it observes, to fail
+	// a refit or hand it a fit of its choosing. They are the analyzer's, not
+	// the package's: a background refit another test left running reads its
+	// own analyzer's, so a test's stub is never raced or called by it.
+	fitMixtureWindow func([]whatif.FitCycle, time.Duration, int, float64, whatif.RankMixtureSwitches) whatif.MixtureWindowFit
+	fitTPOTWindow    func([]whatif.FitCycle, time.Duration, int, int, string, int) whatif.TPOTWindowFit
 	// modelMaxWindows is the most models whose v2 windows are kept at
 	// once: ModelMaxWindows from the constructor.
 	modelMaxWindows int
@@ -370,6 +414,8 @@ func New(router RouterLatencySource, store *capacity.Store) *Analyzer {
 		models:               make(map[string]*modelWindow),
 		modelRefitEvery:      ModelRefitEvery,
 		modelRefitBackground: true,
+		fitMixtureWindow:     whatif.FitMixtureWindow,
+		fitTPOTWindow:        whatif.FitTPOTWindow,
 		modelMaxWindows:      ModelMaxWindows,
 
 		ttftImbalanceAcrossCounts: whatif.DefaultImbalanceAcrossCounts,
@@ -467,16 +513,16 @@ func (a *Analyzer) analyze(ctx context.Context, input domain.AnalyzerInput) (*do
 	// A model the v2 models run for publishes the predicted latency of both
 	// models (model_published.go): its generating variants' lines are kept
 	// for the TPOT figures.
-	var lines map[string]itl.Model
+	var lines map[string]whatif.Decode
 	if a.modelObserved(input.Namespace, input.ModelID) {
-		lines = map[string]itl.Model{}
+		lines = map[string]whatif.Decode{}
 	}
 	var decodeLines []ttftDecodeLine
 	for _, vs := range fleet.variants {
 		key := a.variantKey(input.Namespace, input.ModelID, vs)
 		vc, reading, d := a.priceVariant(input, vs, key, fleet, tpotTarget, scaleUp, now)
 		if lines != nil && d.line.Tier != "" {
-			lines[vs.VariantName] = d.line.Model
+			lines[vs.VariantName] = a.decodeOf(input, fleet, vs.VariantName, d)
 		}
 		a.noteLineLearner(logger, input.Namespace, input.ModelID, vs, key, d, now)
 		if domain.CanonicalRole(vs.Role) == domain.RoleDecode {

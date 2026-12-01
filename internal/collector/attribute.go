@@ -539,6 +539,11 @@ func (c *ReplicaMetricsCollector) attributeInstance(
 		KVIdleBeforeEvictBuckets:               sortedBuckets[domain.LatencyBucket](data.kvIdleBeforeEvictBuckets),
 		IterationTokensBuckets:                 sortedBuckets[domain.LengthBucket](data.iterationTokensBuckets),
 		KVTransferRates:                        sortedTransfers(data.kvTransfers),
+		// The timing histograms, as read (domain.ReplicaMetrics, "Recorded
+		// for the TTFT model's parts").
+		PrefillTimeBuckets:    sortedBuckets[domain.LatencyBucket](data.prefillTimeBuckets),
+		DecodeTimeBuckets:     sortedBuckets[domain.LatencyBucket](data.decodeTimeBuckets),
+		KVTransferTimeBuckets: sortedBuckets[domain.LatencyBucket](data.kvTransferTimeBuckets),
 		Metadata: &domain.ReplicaMetricsMetadata{
 			CollectedAt:     collectedAt,
 			Age:             freshnessAge,

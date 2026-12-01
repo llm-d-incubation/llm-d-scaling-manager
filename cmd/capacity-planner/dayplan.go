@@ -52,6 +52,9 @@ type dayPlanFlags struct {
 	// fLoadCurve is --prefill-f-load-curve, as answerFlags'
 	// (f_load_curve.go).
 	fLoadCurve bool
+	// decodeLoopGain is --decode-loop-gain, as answerFlags'
+	// (decode_loop_gain.go).
+	decodeLoopGain bool
 	// experimentalTTFT is --experimental-ttft, as answerFlags'
 	// (experimental_ttft.go).
 	experimentalTTFT bool
@@ -69,8 +72,16 @@ type dayPlanFlags struct {
 	// (rank_mixture_fit.go): the TTFT model is fitted as serve fits it.
 	rankMixtureNLLine bool
 	rankMixtureFit    rankMixtureFit
+	// rankMixtureAgg is --experimental-ttft=v2agg, the aggregated model.
+	rankMixtureAgg bool
+	// ttftFallback is the TTFT model fitted where the one the class table
+	// chose abstains (whatif.ClassModels.TTFTFallback), "" none.
+	ttftFallback string
 	// tpotFit is --tpot-dist-min-fit-steps (rank_mixture_fit.go).
 	tpotFit tpotDistFit
+	// given is whether each flag was given (nil none): a latency model
+	// flag not given takes the model the class earns (byClass).
+	given func(string) bool
 }
 
 // runDayPlan is `capacity-planner day-plan`: the prefill and decode replicas
@@ -114,7 +125,8 @@ func runDayPlan(ctx context.Context, args []string, out, warn io.Writer) error {
 	fs.BoolVar(&f.hitAtCount, hitAtCountFlag, false, hitAtCountUsage)
 	fs.BoolVar(&f.vpServiceLine, vpServiceLineFlag, false, vpServiceLineUsage)
 	fs.BoolVar(&f.fLoadCurve, fLoadCurveFlag, false, fLoadCurveUsage)
-	fs.Var(experimentalTTFTValue{switches: &f.experimentalTTFT, v2: &f.rankMixtureTTFT, nlLine: &f.rankMixtureNLLine}, experimentalTTFTFlag, experimentalTTFTUsage+
+	fs.BoolVar(&f.decodeLoopGain, decodeLoopGainFlag, false, decodeLoopGainUsage)
+	fs.Var(experimentalTTFTValue{switches: &f.experimentalTTFT, v2: &f.rankMixtureTTFT, nlLine: &f.rankMixtureNLLine, agg: &f.rankMixtureAgg}, experimentalTTFTFlag, experimentalTTFTUsage+
 		". =v2 instead sizes with the experimental rank-mixture TTFT model fitted on the recording, as at-replicas and serve price with it, "+
 		"each bucket at its own rate and its own request shape read over at least an hour and 16000 requests around it, or at the window's (WindowShape) where that shape is outside the model's fit (ShapeOutsideFit) or the requests too few (ShapeFewRequests): where it prices TTFT the planner refuses, prefill is sized on it; every figure it sets is flagged RankMixtureTTFT and reads OUTSIDE VALIDATED REGION; "+experimentalTTFTNLLineUsage)
 	f.rankMixtureFit.registerModes(fs)
@@ -144,6 +156,7 @@ func runDayPlan(ctx context.Context, args []string, out, warn io.Writer) error {
 		return usagef("-o %q, want text or json", f.output)
 	}
 	fs.Visit(func(fl *flag.Flag) { f.assumeITLBSet = f.assumeITLBSet || fl.Name == "assume-itl-b" })
+	f.given = givenOn(fs)
 	// The analyzers the replay runs log through controller-runtime, which
 	// the CLI never shows.
 	ctrllog.SetLogger(logr.Discard())
@@ -161,6 +174,8 @@ func runDayPlan(ctx context.Context, args []string, out, warn io.Writer) error {
 		return err
 	}
 	warnTPOTPercentile(warn, f.tpot)
+	// A model the fleet's class earned prices the plan as one asked does.
+	req.ExperimentalModels = req.ExperimentalModels || f.rankMixtureTTFT || f.tpotDistribution
 	plan, err := planDay(ctx, res, req, "schema-v"+strconv.Itoa(schemaVersion))
 	if err != nil {
 		if whatifapi.IsInputError(err) {
@@ -255,18 +270,40 @@ var resolveDay = func(ctx context.Context, f *dayPlanFlags, warn io.Writer) (*wh
 	return f.resolve(ctx, warn)
 }
 
-// resolve reads the source as serve resolves it: a recording by its file,
-// or a Prometheus window, the last day by default.
-func (f *dayPlanFlags) resolve(ctx context.Context, warn io.Writer) (*whatifapi.Resolved, error) {
+// inputs is the inputs request the flags ask, but for its source: every
+// flag that changes what resolve reads, the experimental models included.
+func (f *dayPlanFlags) inputs() whatifapi.InputsRequest {
 	check := defaultSelfCheck && !f.noSelfCheck
 	in := whatifapi.InputsRequest{Model: f.model, PrefillVariant: f.prefillVariant, DecodeVariant: f.decodeVariant, SelfCheck: &check,
-		PrefillVPPlateau: f.vpPlateau, PrefillHitAtCount: f.hitAtCount, PrefillVPServiceLine: f.vpServiceLine, PrefillFLoadCurve: f.fLoadCurve, ExperimentalTTFT: f.experimentalTTFT}
+		PrefillVPPlateau: f.vpPlateau, PrefillHitAtCount: f.hitAtCount, PrefillVPServiceLine: f.vpServiceLine, PrefillFLoadCurve: f.fLoadCurve, ExperimentalTTFT: f.experimentalTTFT,
+		DecodeLoopGain: f.decodeLoopGain}
 	if f.rankMixtureTTFT {
-		in.TTFTModel = rankMixtureModel(f.rankMixtureNLLine)
+		in.TTFTModel = rankMixtureModel(f.rankMixtureNLLine, f.rankMixtureAgg)
 	}
 	if f.tpotDistribution {
 		in.TPOTModel = f.tpotModel
 	}
+	return in
+}
+
+// fits is how resolve fits the experimental models asked on the source it
+// read: the TTFT model's options and the TPOT distribution's fewest fit
+// steps, each zero where its model is not asked.
+func (f *dayPlanFlags) fits(in whatifapi.InputsRequest) (ttft whatifapi.TTFTModelOptions, tpotSteps int) {
+	if f.rankMixtureTTFT {
+		ttft = f.rankMixtureFit.options(in.TTFTModel, whatif.DefaultRankMixtureStratified)
+		ttft.Fallback = f.ttftFallback
+	}
+	if f.tpotDistribution {
+		tpotSteps = f.tpotFit.steps()
+	}
+	return ttft, tpotSteps
+}
+
+// readSource reads the source as serve resolves it: a recording by its
+// file, or a Prometheus window, the last day by default.
+func (f *dayPlanFlags) readSource(ctx context.Context, warn io.Writer) (*whatifapi.Resolved, error) {
+	in := f.inputs()
 	src := &servedSources{warn: warn}
 	switch {
 	case f.recording != "" && f.window.prometheus != "":
@@ -295,13 +332,34 @@ func (f *dayPlanFlags) resolve(ctx context.Context, warn io.Writer) (*whatifapi.
 	if err != nil && whatifapi.IsInputError(err) {
 		return nil, usageError{err}
 	}
-	if res != nil && f.rankMixtureTTFT {
-		res.TTFTModel = f.rankMixtureFit.options(in.TTFTModel, whatif.DefaultRankMixtureStratified)
-	}
-	if res != nil && f.tpotDistribution {
-		res.TPOTMinFitSteps = f.tpotFit.steps()
+	if res != nil {
+		ttft, tpotSteps := f.fits(in)
+		if f.rankMixtureTTFT {
+			res.TTFTModel = ttft
+		}
+		if f.tpotDistribution {
+			res.TPOTMinFitSteps = tpotSteps
+		}
 	}
 	return res, err
+}
+
+// resolve reads the source (readSource) with the models its fleet's class
+// earns: where the class earns one the flags did not ask, the source is
+// read a second time with it, since its series are read only when asked.
+func (f *dayPlanFlags) resolve(ctx context.Context, warn io.Writer) (*whatifapi.Resolved, error) {
+	res, err := f.readSource(ctx, warn)
+	if res == nil || err != nil {
+		return res, err
+	}
+	chose, sel, again := f.byClass(res)
+	if again {
+		if res, err = f.readSource(ctx, warn); res == nil || err != nil {
+			return res, err
+		}
+	}
+	res.Inputs.Models = chose.Shown(sel)
+	return res, nil
 }
 
 // request is the day plan the flags ask.

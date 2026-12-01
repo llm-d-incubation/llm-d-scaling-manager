@@ -8,6 +8,7 @@ fit:  warmup.jsonl.gz, 2026-11-14 07:09 to 2026-11-14 08:22 UTC, 291 cycles
 test: warmup.jsonl.gz, 2026-11-14 08:22 to 2026-11-14 09:35 UTC, 289 cycles (one recording split: 50%)
 configuration: identical where both recordings record it; not compared: the router's version and settings (scorers, flow-control limits): no recording carries them; only whether the flow-control series is present is read; decode vLLM release (not read on both sides); prefill vLLM release (not read on both sides)
 measured: the router's histograms (server side, the same scrape as the inputs): TTFT from the request's arrival at the router, its queue included; TPOT per streamed request. Each step is priced at the inputs of the same window its histogram covers
+assumed: experimental TTFT model rank-mixture-nl-line abstained (fit window under 12h0m0s: too short for its own checks; the fit window's own mean not priced (median ratio 0.792, outside 0.8-1.25)): every TTFT is the planner's own, flagged RankMixtureAbstained
 
 each step: predicted/measured (* inside the conditions our accuracy benchmarks cover; ~ measured in a histogram bucket too wide to place it, scored only where the prediction falls outside it)
 step (UTC)          rate   P+D  TTFT mean           TTFT p90            TPOT mean         TPOT p90          

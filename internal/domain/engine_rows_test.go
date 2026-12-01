@@ -9,8 +9,8 @@ import (
 )
 
 // EngineRows puts a group's engines in place of its row, each with its
-// group's identity, readiness and warm-pool mark and its own
-// readings, and leaves every other row as it is; with no group it is the
+// group's identity, readiness and warm-pool mark, its group's request
+// lengths and its own readings, and leaves every other row as it is; with no group it is the
 // input itself.
 func TestEngineRows(t *testing.T) {
 	plain := []ReplicaMetrics{{PodName: "a", VariantName: "v", Ready: true}}
@@ -21,9 +21,11 @@ func TestEngineRows(t *testing.T) {
 	since := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
 	group := ReplicaMetrics{PodName: "g-0", VariantName: "v", Namespace: "ns", ModelID: "m", Revision: "r1",
 		ReadySince: since, Ready: false, FromWarmPool: true, AvgITL: 0.02, AvgITLKnown: true,
-		KvUsageMean: 0.3, KvUsageMeanKnown: true, AvgInputTokens: 900,
+		KvUsageMean: 0.3, KvUsageMeanKnown: true, AvgInputTokens: 900, AvgOutputTokens: 300,
+		AvgOutputTokensSquared: 1e5, AvgOutputTokensSquaredKnown: true, PrefixCacheHitRate: 0.4, RequestRate: 2, RequestRateKnown: true,
 		GroupEngines: []EngineReading{
-			{PodName: "g-0", AvgITL: 0.01, AvgITLKnown: true, KvUsageMean: 0.2, KvUsageMeanKnown: true, RunningRequests: 3},
+			{PodName: "g-0", AvgITL: 0.01, AvgITLKnown: true, KvUsageMean: 0.2, KvUsageMeanKnown: true, RunningRequests: 3,
+				AvgInputTokens: 800},
 			{PodName: "g-0-1", AvgITL: 0.03, KvUsageInstant: 0.4, KvUsageInstantKnown: true}}}
 	rows := []ReplicaMetrics{plain[0], group}
 	got = EngineRows(rows)
@@ -31,8 +33,11 @@ func TestEngineRows(t *testing.T) {
 	assert.Equal(t, plain[0], got[0])
 	assert.Equal(t, ReplicaMetrics{PodName: "g-0", VariantName: "v", Namespace: "ns", ModelID: "m", Revision: "r1",
 		ReadySince: since, FromWarmPool: true, AvgITL: 0.01, AvgITLKnown: true,
-		KvUsageMean: 0.2, KvUsageMeanKnown: true, RunningRequests: 3}, got[1],
-		"the group's identity and the engine's readings, nothing of the group's own readings")
+		KvUsageMean: 0.2, KvUsageMeanKnown: true, RunningRequests: 3,
+		AvgInputTokens: 900, AvgOutputTokens: 300, AvgOutputTokensSquared: 1e5, AvgOutputTokensSquaredKnown: true,
+		PrefixCacheHitRate: 0.4}, got[1],
+		"the group's identity and request lengths and the engine's readings, nothing else of the group's own "+
+			"readings, nor the engine's own prompt (a prefill reading)")
 	e := got[2]
 	assert.Equal(t, "g-0-1", e.PodName)
 	assert.Equal(t, ITLAbsent, e.ITLState(), "the engine's own ITL state, not the group's")

@@ -348,7 +348,7 @@ func (z *sizer) priced(ctx context.Context, cache map[FleetCounts]sizeEval, n Fl
 	}
 	k := z.k
 	k.Prefill, k.Decode = n.Prefill, n.Decode
-	fl, err := z.e.pricer.Fleet(k)
+	fl, err := fleetFor(ctx, z.e.pricer, k)
 	if err != nil {
 		return sizeEval{}, err
 	}
@@ -457,6 +457,7 @@ func smallest(lo, hi int, ok func(int) (bool, error)) (int, bool, error) {
 // at the scenario's targets. A fleet with one replica fewer of either role
 // that also serves the rate is errNotMonotone.
 func (z *sizer) search(ctx context.Context) (*SizeResponse, error) {
+	defer StageOf(ctx, StageSearch)()
 	cost, _ := z.cost()
 	n, unmet, err := SmallestFleet(z.bound, cost, func(n FleetCounts) (bool, error) {
 		v, err := z.atDecode(ctx, n)

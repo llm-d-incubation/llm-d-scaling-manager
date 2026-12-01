@@ -283,7 +283,7 @@ func TestTTFT_AnUnsettledPodGivesNoShare(t *testing.T) {
 	r.a.WithSettleView(tr)
 	r.analyze(t)
 	require.Contains(t, r.a.imbalance, "ns|m|pre")
-	assert.Empty(t, r.a.imbalance["ns|m|pre"].shares)
+	assert.Zero(t, r.a.imbalance["ns|m|pre"].Len())
 }
 
 // Issue ev-shindin/llm-scaling-manager#511: the analyzer alone takes the pods of its first cycle as long
@@ -297,9 +297,9 @@ func TestTTFT_TheAnalyzerAloneReadsItsFirstCycleSettled(t *testing.T) {
 		r.analyze(t)
 		require.Contains(t, r.a.imbalance, "ns|m|pre")
 		if on {
-			assert.NotEmpty(t, r.a.imbalance["ns|m|pre"].shares, "switch on: the first cycle's pods gave no share")
+			assert.NotZero(t, r.a.imbalance["ns|m|pre"].Len(), "switch on: the first cycle's pods gave no share")
 		} else {
-			assert.Empty(t, r.a.imbalance["ns|m|pre"].shares, "switch off: the first cycle's pods gave a share")
+			assert.Zero(t, r.a.imbalance["ns|m|pre"].Len(), "switch off: the first cycle's pods gave a share")
 		}
 	}
 }

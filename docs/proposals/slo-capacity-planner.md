@@ -674,7 +674,17 @@ Every answer carries a **basis**: the tier of each term, its readings, range and
 age. **Bands**: a block bootstrap, blocks of 4 cycles (15 s cycles over 1-minute
 rates overlap by three quarters), admission and tier rerun per resample, 200
 resamples, a fixed printed seed; "tier unstable" when more than 10% of resamples
-change tier. `V_P` from a peak and `f` are extreme statistics, so they get a
+change tier. A resample fitted pinned-B runs through its own intercept, the
+pinned B moved by its resample's least-squares intercept less the median of
+the resamples' (so the drawn B has median the pinned B), held under the floor
+read below the band but never under the pinned B (issue
+llm-d-incubation/llm-d-scaling-manager#307); a stated B is held. A band always
+holds its own figure. This is the replay switch `itl-band-intercept`
+(saturation.SwitchITLBandIntercept), on for the planner and off from the
+controller's constructor; the controller prices no band today. Each band carries its effective sample size, `blocks` (the
+distinct blocks of cycles drawn from), and is widened for it by
+sqrt(G/(G-1)) t(0.90, G-1)/z(0.90): 3.4 at 2 blocks, 1.34 at 5, toward 1; the
+text names the blocks under 5. `V_P` from a peak and `f` are extreme statistics, so they get a
 [±15% sensitivity sweep](#ttft-as-built) instead. **Extrapolation**: a fill or prompt length
 outside the window's range is flagged with the distance; outside the band the
 tool clamps, as `whatif.PricingK` and `whatif.PriceTPOT` do. **The line check** runs on every
@@ -1784,6 +1794,9 @@ roles[].inputs.engine.stepBudgetBinding.boundTokens number
 roles[].inputs.engine.stepBudgetBinding.class string
 roles[].inputs.engine.stepBudgetBinding.nearTokens number
 roles[].inputs.engine.stepBudgetBinding.overShare number
+roles[].inputs.engine.stepBudgetBinding.promptBoundTokens number
+roles[].inputs.engine.stepBudgetBinding.promptOverShare number
+roles[].inputs.engine.stepBudgetBinding.prompts number
 roles[].inputs.engine.stepBudgetBinding.reason string
 roles[].inputs.engine.stepBudgetBinding.share number
 roles[].inputs.engine.stepBudgetBinding.topOpen boolean
@@ -1857,6 +1870,7 @@ roles[].results object
 roles[].results.knee object
 roles[].results.knee.answer object
 roles[].results.knee.answer.band object
+roles[].results.knee.answer.band.blocks number
 roles[].results.knee.answer.band.hi number
 roles[].results.knee.answer.band.lo number
 roles[].results.knee.answer.basis object
@@ -1869,11 +1883,17 @@ roles[].results.knee.answer.basis.boundBy[] string
 roles[].results.knee.answer.basis.fill number
 roles[].results.knee.answer.basis.floor number
 roles[].results.knee.answer.basis.kneeRate number
+roles[].results.knee.answer.basis.loopGain object
+roles[].results.knee.answer.basis.loopGain.gain number
+roles[].results.knee.answer.basis.loopGain.kneeGain number
+roles[].results.knee.answer.basis.loopGain.move number
+roles[].results.knee.answer.basis.loopGain.saturates boolean
 roles[].results.knee.answer.basis.prefillOnlyRate number
 roles[].results.knee.answer.basis.tier string
 roles[].results.knee.answer.basis.uncapped number
 roles[].results.knee.answer.flags array
 roles[].results.knee.answer.flags[] string
+roles[].results.knee.answer.kappa number
 roles[].results.knee.answer.sensitivity object
 roles[].results.knee.answer.sensitivity.hi number
 roles[].results.knee.answer.sensitivity.lo number
@@ -1901,6 +1921,7 @@ roles[].results.knee.refused.reason string
 roles[].results.meanTPOT object
 roles[].results.meanTPOT.answer object
 roles[].results.meanTPOT.answer.band object
+roles[].results.meanTPOT.answer.band.blocks number
 roles[].results.meanTPOT.answer.band.hi number
 roles[].results.meanTPOT.answer.band.lo number
 roles[].results.meanTPOT.answer.basis object
@@ -1913,11 +1934,17 @@ roles[].results.meanTPOT.answer.basis.boundBy[] string
 roles[].results.meanTPOT.answer.basis.fill number
 roles[].results.meanTPOT.answer.basis.floor number
 roles[].results.meanTPOT.answer.basis.kneeRate number
+roles[].results.meanTPOT.answer.basis.loopGain object
+roles[].results.meanTPOT.answer.basis.loopGain.gain number
+roles[].results.meanTPOT.answer.basis.loopGain.kneeGain number
+roles[].results.meanTPOT.answer.basis.loopGain.move number
+roles[].results.meanTPOT.answer.basis.loopGain.saturates boolean
 roles[].results.meanTPOT.answer.basis.prefillOnlyRate number
 roles[].results.meanTPOT.answer.basis.tier string
 roles[].results.meanTPOT.answer.basis.uncapped number
 roles[].results.meanTPOT.answer.flags array
 roles[].results.meanTPOT.answer.flags[] string
+roles[].results.meanTPOT.answer.kappa number
 roles[].results.meanTPOT.answer.sensitivity object
 roles[].results.meanTPOT.answer.sensitivity.hi number
 roles[].results.meanTPOT.answer.sensitivity.lo number
@@ -1945,6 +1972,7 @@ roles[].results.meanTPOT.refused.reason string
 roles[].results.operatingRate object
 roles[].results.operatingRate.answer object
 roles[].results.operatingRate.answer.band object
+roles[].results.operatingRate.answer.band.blocks number
 roles[].results.operatingRate.answer.band.hi number
 roles[].results.operatingRate.answer.band.lo number
 roles[].results.operatingRate.answer.basis object
@@ -1957,11 +1985,17 @@ roles[].results.operatingRate.answer.basis.boundBy[] string
 roles[].results.operatingRate.answer.basis.fill number
 roles[].results.operatingRate.answer.basis.floor number
 roles[].results.operatingRate.answer.basis.kneeRate number
+roles[].results.operatingRate.answer.basis.loopGain object
+roles[].results.operatingRate.answer.basis.loopGain.gain number
+roles[].results.operatingRate.answer.basis.loopGain.kneeGain number
+roles[].results.operatingRate.answer.basis.loopGain.move number
+roles[].results.operatingRate.answer.basis.loopGain.saturates boolean
 roles[].results.operatingRate.answer.basis.prefillOnlyRate number
 roles[].results.operatingRate.answer.basis.tier string
 roles[].results.operatingRate.answer.basis.uncapped number
 roles[].results.operatingRate.answer.flags array
 roles[].results.operatingRate.answer.flags[] string
+roles[].results.operatingRate.answer.kappa number
 roles[].results.operatingRate.answer.sensitivity object
 roles[].results.operatingRate.answer.sensitivity.hi number
 roles[].results.operatingRate.answer.sensitivity.lo number
@@ -1989,6 +2023,7 @@ roles[].results.operatingRate.refused.reason string
 roles[].results.percentileTPOT object
 roles[].results.percentileTPOT.answer object
 roles[].results.percentileTPOT.answer.band object
+roles[].results.percentileTPOT.answer.band.blocks number
 roles[].results.percentileTPOT.answer.band.hi number
 roles[].results.percentileTPOT.answer.band.lo number
 roles[].results.percentileTPOT.answer.basis object
@@ -2001,11 +2036,17 @@ roles[].results.percentileTPOT.answer.basis.boundBy[] string
 roles[].results.percentileTPOT.answer.basis.fill number
 roles[].results.percentileTPOT.answer.basis.floor number
 roles[].results.percentileTPOT.answer.basis.kneeRate number
+roles[].results.percentileTPOT.answer.basis.loopGain object
+roles[].results.percentileTPOT.answer.basis.loopGain.gain number
+roles[].results.percentileTPOT.answer.basis.loopGain.kneeGain number
+roles[].results.percentileTPOT.answer.basis.loopGain.move number
+roles[].results.percentileTPOT.answer.basis.loopGain.saturates boolean
 roles[].results.percentileTPOT.answer.basis.prefillOnlyRate number
 roles[].results.percentileTPOT.answer.basis.tier string
 roles[].results.percentileTPOT.answer.basis.uncapped number
 roles[].results.percentileTPOT.answer.flags array
 roles[].results.percentileTPOT.answer.flags[] string
+roles[].results.percentileTPOT.answer.kappa number
 roles[].results.percentileTPOT.answer.sensitivity object
 roles[].results.percentileTPOT.answer.sensitivity.hi number
 roles[].results.percentileTPOT.answer.sensitivity.lo number
@@ -2033,6 +2074,7 @@ roles[].results.percentileTPOT.refused.reason string
 roles[].results.rate object
 roles[].results.rate.answer object
 roles[].results.rate.answer.band object
+roles[].results.rate.answer.band.blocks number
 roles[].results.rate.answer.band.hi number
 roles[].results.rate.answer.band.lo number
 roles[].results.rate.answer.basis object
@@ -2045,11 +2087,17 @@ roles[].results.rate.answer.basis.boundBy[] string
 roles[].results.rate.answer.basis.fill number
 roles[].results.rate.answer.basis.floor number
 roles[].results.rate.answer.basis.kneeRate number
+roles[].results.rate.answer.basis.loopGain object
+roles[].results.rate.answer.basis.loopGain.gain number
+roles[].results.rate.answer.basis.loopGain.kneeGain number
+roles[].results.rate.answer.basis.loopGain.move number
+roles[].results.rate.answer.basis.loopGain.saturates boolean
 roles[].results.rate.answer.basis.prefillOnlyRate number
 roles[].results.rate.answer.basis.tier string
 roles[].results.rate.answer.basis.uncapped number
 roles[].results.rate.answer.flags array
 roles[].results.rate.answer.flags[] string
+roles[].results.rate.answer.kappa number
 roles[].results.rate.answer.sensitivity object
 roles[].results.rate.answer.sensitivity.hi number
 roles[].results.rate.answer.sensitivity.lo number
@@ -2086,6 +2134,11 @@ roles[].results.ttft.answer.basis.boundBy[] string
 roles[].results.ttft.answer.basis.fill number
 roles[].results.ttft.answer.basis.floor number
 roles[].results.ttft.answer.basis.kneeRate number
+roles[].results.ttft.answer.basis.loopGain object
+roles[].results.ttft.answer.basis.loopGain.gain number
+roles[].results.ttft.answer.basis.loopGain.kneeGain number
+roles[].results.ttft.answer.basis.loopGain.move number
+roles[].results.ttft.answer.basis.loopGain.saturates boolean
 roles[].results.ttft.answer.basis.prefillOnlyRate number
 roles[].results.ttft.answer.basis.tier string
 roles[].results.ttft.answer.basis.uncapped number
@@ -2194,6 +2247,9 @@ roles[].ttft.prefillEngine.stepBudgetBinding.boundTokens number
 roles[].ttft.prefillEngine.stepBudgetBinding.class string
 roles[].ttft.prefillEngine.stepBudgetBinding.nearTokens number
 roles[].ttft.prefillEngine.stepBudgetBinding.overShare number
+roles[].ttft.prefillEngine.stepBudgetBinding.promptBoundTokens number
+roles[].ttft.prefillEngine.stepBudgetBinding.promptOverShare number
+roles[].ttft.prefillEngine.stepBudgetBinding.prompts number
 roles[].ttft.prefillEngine.stepBudgetBinding.reason string
 roles[].ttft.prefillEngine.stepBudgetBinding.share number
 roles[].ttft.prefillEngine.stepBudgetBinding.topOpen boolean
@@ -2317,6 +2373,8 @@ selfCheck.tpot.servedPastKnee number
 selfCheck.tpot.statistic string
 selfCheck.tpot.steps number
 selfCheck.tpot.upperBound number
+selfCheck.tpot.vpLowerBound number
+selfCheck.tpot.vpLowerBoundUnder number
 selfCheck.tpot.within number
 selfCheck.tpot.withinBound number
 selfCheck.trust string
@@ -2341,6 +2399,8 @@ selfCheck.ttft.servedPastKnee number
 selfCheck.ttft.statistic string
 selfCheck.ttft.steps number
 selfCheck.ttft.upperBound number
+selfCheck.ttft.vpLowerBound number
+selfCheck.ttft.vpLowerBoundUnder number
 selfCheck.ttft.within number
 selfCheck.ttft.withinBound number
 selfCheck.untrusted array

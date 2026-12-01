@@ -110,14 +110,15 @@ type mainTPOT struct {
 }
 
 // tpotModelOf is the TPOT model a source is resolved with: the request's,
-// else the server's. An unknown model is the caller's error.
+// else the server's; whatif.ModelOff asks for the classic percentiles over
+// the class table (SelectModelsFor). An unknown model is the caller's error.
 func tpotModelOf(req, server string) (string, error) {
 	m := req
 	if m == "" {
 		m = server
 	}
-	if m != "" && !whatif.IsTPOTDistModel(m) {
-		return "", InputErrorf("tpotModel %q, want %q, %q or none", m, whatif.TPOTRenewalLognormal, whatif.TPOTPerLengthMixture)
+	if m != "" && m != whatif.ModelOff && !whatif.IsTPOTDistModel(m) {
+		return "", InputErrorf("tpotModel %q, want %q, %q, %q (the classic percentiles) or none", m, whatif.TPOTRenewalLognormal, whatif.TPOTPerLengthMixture, whatif.ModelOff)
 	}
 	return m, nil
 }

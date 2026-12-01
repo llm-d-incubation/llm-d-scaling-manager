@@ -108,7 +108,11 @@ func (a *Analyzer) SlopeHoldFor() time.Duration { return a.slopeHoldFor }
 // SwitchTTFTDecodeGateCharge, SwitchTTFTImbalanceAcrossCounts,
 // SwitchTTFTLowLoadDecodeTTFT, SwitchTTFTHopUnqueued, SwitchTTFTHopWindowMeans,
 // SwitchTTFTDecodeSpeculatingHeld, SwitchTTFTJointInputs,
-// SwitchTTFTPromptSupport, SwitchKVPerRequestOutputDispersion and SwitchV2Inputs; a name it
+// SwitchTTFTPromptSupport, SwitchSpecAcceptedAtMostK,
+// SwitchKVPerRequestOutputDispersion, SwitchV2Inputs,
+// SwitchV2EmptyGateAbstains, SwitchV2HeldOutFoldSpread, SwitchLatencyEstimates,
+// SwitchV2NLLine, SwitchV2KVHold, SwitchV2RemainderSpread,
+// SwitchClassTable, SwitchV2WindowEvidence and SwitchTPOTBelowBand; a name it
 // does not know is an error, and sets nothing. Never called on a production
 // path; a test holds that.
 func (a *Analyzer) SetSwitchesForReplay(switches map[string]bool) error {
@@ -124,6 +128,17 @@ func (a *Analyzer) SetSwitchesForReplay(switches map[string]bool) error {
 		*fields[name] = on
 	}
 	return nil
+}
+
+// SwitchValues is each replay switch by name, and whether it is on.
+// Read only; the engine's tests read what LLMSM_ANALYZER_SWITCHES set.
+func (a *Analyzer) SwitchValues() map[string]bool {
+	fields := a.switchFields()
+	on := make(map[string]bool, len(fields))
+	for name, f := range fields {
+		on[name] = *f
+	}
+	return on
 }
 
 // switchFields is each replay switch by name, and the field it sets.
@@ -225,6 +240,10 @@ func (a *Analyzer) switchFields() map[string]*bool {
 		// A speculating decode row held for D, planner-only, off by default
 		// (ttft.go).
 		SwitchTTFTDecodeSpeculatingHeld: &a.ttftDecodeSpeculatingHeld,
+		// A decode row's accepted drafts per step read against k where the
+		// v2 TPOT model reads it, a row over k withheld, off by default
+		// (spec_accepted.go).
+		SwitchSpecAcceptedAtMostK: &a.specAcceptedAtMostK,
 		// The router hop read on its windows' means, planner-only, off by
 		// default (ttft.go).
 		SwitchTTFTHopWindowMeans: &a.ttftHopWindowMeans,
@@ -239,6 +258,31 @@ func (a *Analyzer) switchFields() map[string]*bool {
 		// models' inputs and coverage (model_inputs.go). Off from the
 		// constructor.
 		SwitchV2Inputs: &a.v2Inputs,
+		// The v2 learners' gates: a gate that scored no step abstains, and
+		// the TTFT folds' spread is calibrated inside each fold
+		// (model_learners.go). Off from the constructor.
+		SwitchV2EmptyGateAbstains: &a.v2EmptyGateAbstains,
+		SwitchV2HeldOutFoldSpread: &a.v2HeldOutFoldSpread,
+		// The capacity planner's latency estimates beside a refused figure
+		// (latency_estimates.go). Off from the constructor.
+		SwitchLatencyEstimates: &a.latencyEstimates,
+		// The planner's default TTFT recipe in the v2 TTFT learner: the
+		// variant v2nl-line and its two modes (model_learners.go). Off from
+		// the constructor.
+		SwitchV2NLLine:          &a.v2NLLine,
+		SwitchV2KVHold:          &a.v2KVHold,
+		SwitchV2RemainderSpread: &a.v2RemainderSpread,
+		// The planner's class table in the v2 learners: the models each
+		// class earns, and the chain (model_class_table.go). Off from the
+		// constructor.
+		SwitchClassTable: &a.classTable,
+		// The v2 windows kept as steps, and across a restart
+		// (model_window_evidence.go). Off from the constructor.
+		SwitchV2WindowEvidence: &a.v2WindowEvidence,
+		// The TPOT mean read as the capacity planner reads it, through the
+		// floor below the band (tpot_mean.go, #169 item 3). Off from the
+		// constructor.
+		SwitchTPOTBelowBand: &a.tpotBelowBand,
 
 		// Issue ev-shindin/llm-scaling-manager#276: the spread of output lengths in the KV per request
 		// (output_dispersion.go).

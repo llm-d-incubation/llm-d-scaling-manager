@@ -286,6 +286,9 @@ type DayPlanResponse struct {
 	// (RankMixtureTTFT, TPOTDistribution) on its limit.
 	TTFTModel *TTFTModelInfo `json:"ttftModel,omitempty"`
 	TPOTModel *TPOTModelInfo `json:"tpotModel,omitempty"`
+	// Models is which TTFT and TPOT models the plan is priced with, and
+	// why: its inputs' (InputsResponse.Models).
+	Models *ModelSelections `json:"models,omitempty"`
 	// Notes are what the plan does not price, in words.
 	Notes []string `json:"notes"`
 	// Gaps is how much of the source's span its cycles cover; absent with
@@ -725,7 +728,7 @@ func probeKnobs(g *dayGroup) Knobs {
 // where it carries each cycle's decode, each as POST /v1/inputs fits it.
 func withModels(e *inputsEntry, res *Resolved, o TTFTModelOptions) {
 	if res.Mixture != nil {
-		e.ttftModel = fitMainMixture(&inputsEntry{doc: e.doc, series: res.Series, latency: res.Latency, mixture: res.Mixture, engine: res.Engine}, o.switches())
+		e.ttftModel = fitMainMixtureOf(&inputsEntry{doc: e.doc, series: res.Series, latency: res.Latency, mixture: res.Mixture, engine: res.Engine}, o)
 	}
 	if res.Decode != nil {
 		e.tpotModel = fitMainTPOT(&inputsEntry{doc: e.doc, series: res.Series, latency: res.Latency, decode: res.Decode, engine: res.Engine}, res.TPOTModel, res.TPOTMinFitSteps)
@@ -1821,6 +1824,17 @@ func (q *dayQuestion) plan(ctx context.Context) (*DayPlanResponse, error) {
 			"(PrefillNotPriced) and decode is sized alone, on "+how+". State one to size prefill: --ttft 2s@p90, or in the API slo.ttft.target.")
 	}
 	out.Notes = append(out.Notes, q.modelNotes(out, sized)...)
+	if q.e != nil && q.e.doc.Models != nil {
+		// The inputs' models, as this plan priced with them: a model that
+		// abstained, or that the plan was not asked to price with, is
+		// named as the classic one that priced.
+		m := q.e.doc.Models.PricedBy(out.TTFTModel, out.TPOTModel)
+		if q.models == nil {
+			why := "the plan did not ask for experimentalModels"
+			m = ModelSelections{TTFT: m.TTFT.NotUsed(why), TPOT: m.TPOT.NotUsed(why)}
+		}
+		out.Models = &m
+	}
 	if q.noTTFT || slices.ContainsFunc(out.Refused, func(r DayRefusal) bool { return r.Term == termTTFT }) {
 		out.Notes = append(out.Notes, "Where prefill is not priced, decode is sized on its own limit alone: a lower bound (at least). "+
 			"The fleet's limit, which decode admission can hold down, is not priced.")

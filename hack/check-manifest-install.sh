@@ -17,6 +17,8 @@
 #   a namespace other than its own      a file to edit before applying it
 #                                       (KEDA's side is a file of its own,
 #                                       applied with -n)
+#   a keda.sh object                    the file does not apply on a cluster
+#                                       without KEDA (KEDA's side holds them)
 #   a placeholder                       nothing fills it on this path
 #   a release script not summed         an unsigned script runs kubectl
 #
@@ -92,6 +94,8 @@ check() {
     done
     n="$(q '.[] | select(.metadata.labels["app.kubernetes.io/part-of"] != "scaling-manager" or .metadata.labels["app.kubernetes.io/instance"] != $ns or .metadata.labels["app.kubernetes.io/version"] != $v) | .kind + "/" + .metadata.name')"
     [ -z "$n" ] || say "objects missing part-of, instance $NS or version (the uninstall selects by them): $n"
+    n="$(q '.[] | select((.apiVersion // "") | startswith("keda.sh/")) | .kind + "/" + .metadata.name')"
+    [ -z "$n" ] || say "$M holds a keda.sh object, so it does not apply on a cluster without KEDA; it belongs in scaling-manager-keda.yaml: $n"
     n="$(q '.[] | select(.metadata.namespace != null and .metadata.namespace != $ns) | .kind + "/" + .metadata.namespace + "/" + .metadata.name')"
     [ -z "$n" ] || say "an object outside $NS, which a KEDA or model namespace elsewhere would make an operator edit: $n"
     n="$(grep -nE '(namespace|metadata\.name): keda$' "$f" || true)"
@@ -145,12 +149,15 @@ check() {
         n="$(jq -c --arg ns "$NS" '.[] | select(.kind == "NetworkPolicy") | [(.spec.ingress[].from[] | {ns: .namespaceSelector.matchLabels["kubernetes.io/metadata.name"], pod: .podSelector.matchLabels["control-plane"]}), .spec.ingress[].ports[].port]' "$gj")"
         [ "$n" = '[{"ns":"'"$NS"'","pod":"controller-manager"},9090]' ] || say "the EPP NetworkPolicy admits more than the controller in $NS on port 9090: $n"
     fi
-    # KEDA's side: the copy (Opaque, no data) and a Role to get and update it
-    # by name, bound to the controller in $NS; no namespace in the file.
+    # KEDA's side: the copy (Opaque, no data), a Role to get and update it
+    # by name, bound to the controller in $NS, and the
+    # ClusterTriggerAuthentication; no namespace in the file.
     gj="$WORK/scaling-manager-keda.yaml.json"
     if [ -s "$gj" ]; then
-        [ "$(jq -r '[.[] | .kind] | sort | join(",")' "$gj")" = "Role,RoleBinding,Secret" ] \
-            || say "scaling-manager-keda.yaml does not hold KEDA's copy, its Role and RoleBinding: $(jq -r '[.[] | .kind] | join(",")' "$gj")"
+        [ "$(jq -r '[.[] | .kind] | sort | join(",")' "$gj")" = "ClusterTriggerAuthentication,Role,RoleBinding,Secret" ] \
+            || say "scaling-manager-keda.yaml does not hold KEDA's copy, its Role and RoleBinding, and the ClusterTriggerAuthentication: $(jq -r '[.[] | .kind] | join(",")' "$gj")"
+        n="$(jq -r '.[] | select(.kind == "ClusterTriggerAuthentication") | select(.metadata.name != "scaling-manager-external-scaler-scaling-manager-system" or .spec.secretTargetRef[0].name != .metadata.name) | .metadata.name' "$gj")"
+        [ -z "$n" ] || say "the ClusterTriggerAuthentication is not scaling-manager-external-scaler-$NS reading KEDA's copy of that name: $n"
         n="$(jq -r '.[] | select(.kind == "Secret") | select(.type != "Opaque" or has("data") or has("stringData") or .metadata.name != "scaling-manager-external-scaler-scaling-manager-system") | .metadata.name' "$gj")"
         [ -z "$n" ] || say "KEDA's copy is not the Opaque Secret scaling-manager-external-scaler-$NS with no data: $n"
         n="$(jq -r '.[] | select(.kind == "Role") | .rules[] | select((.resources != ["secrets"]) or (.resourceNames != ["scaling-manager-external-scaler-scaling-manager-system"]) or ((.verbs | sort) != ["get", "update"])) | tostring' "$gj")"
@@ -186,6 +193,8 @@ mutate() {
     case "$expr" in
         append-settings)
             printf -- '---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: scaling-manager-settings\n  namespace: %s\ndata:\n  passive: "true"\n' "$NS" >> "$d/$M" ;;
+        append-keda-kind)
+            yq 'select(.kind == "ClusterTriggerAuthentication")' "$d/scaling-manager-keda.yaml" | { printf -- '---\n'; cat; } >> "$d/$M" ;;
         *) yq -i "$expr" "$d/$file" ;;
     esac
     (cd "$d" && sha256sum scaling-manager*.yaml scaling-manager-admin.sh scaling-manager-owner.sh > SHA256SUMS)
@@ -226,7 +235,10 @@ mutate secret-read-unscoped "no resourceNames" \
 mutate placeholder-left "placeholder" \
     '(select(.kind == "Role" and .metadata.name == "scaling-manager-scaler-tls-opaque") | .rules[0].resourceNames) = ["scaling-manager-scaler-ca-__NAMESPACE__"]'
 mutate unlabelled "missing part-of" \
-    'del(select(.kind == "ClusterTriggerAuthentication") | .metadata.labels["app.kubernetes.io/instance"])'
+    'del(select(.kind == "ClusterRole" and (.metadata.name | test("self-check"))) | .metadata.labels["app.kubernetes.io/instance"])'
+mutate keda-kind-in-manifest "holds a keda.sh object" append-keda-kind
+mutate keda-file-without-cta "and the ClusterTriggerAuthentication" \
+    'select(.kind != "ClusterTriggerAuthentication")' scaling-manager-keda.yaml
 
 mutate plan-with-data "plan ConfigMap" \
     '(select(.kind == "ConfigMap" and .metadata.name == "scaling-manager-scaledobjects-plan") | .data) = {"team-a": ""}'

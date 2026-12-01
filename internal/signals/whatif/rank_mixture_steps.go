@@ -1,8 +1,11 @@
 package whatif
 
 import (
+	"cmp"
 	"slices"
 	"time"
+
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/domain"
 )
 
 // MixtureCycle is one cycle of a recording as the rank mixture reads it: what
@@ -17,6 +20,11 @@ type MixtureCycle struct {
 	// Computed, Prompt and Queue are the prefill pods' histograms, summed
 	// over them: computed tokens, whole prompt tokens and queue time.
 	Computed, Prompt, Queue map[float64]float64
+	// ComputedBuckets, PromptBuckets and QueueBuckets are the same three
+	// histograms as buckets in upper-bound order, each read in place of its
+	// map where that is nil: a cycle a long window keeps (Compact) holds
+	// them so, at about half a map's bytes, and MixtureStepOf pools either.
+	ComputedBuckets, PromptBuckets, QueueBuckets []domain.LatencyBucket
 	// PrefillTTFT and DecodeTTFT are each role's mean TTFT, weighted by its
 	// pods' request rates; 0 with none read.
 	PrefillTTFT, DecodeTTFT float64
@@ -31,6 +39,13 @@ type MixtureCycle struct {
 	// (RankMixtureOptions.RemainderSpread).
 	RouterProcessingHist map[float64]float64
 	RouterProcessingMean float64
+	// RouterProcessingBuckets is the same histogram as the router's
+	// buckets, read in place of RouterProcessingHist where that is nil:
+	// MixtureCyclesIn sets it from a cycle that keeps the histogram once, as
+	// its router's (the slo analyzer's window), and MixtureStepOf builds one
+	// cycle's map at a time as it pools, so a fit never holds a map for
+	// every cycle of the window at once.
+	RouterProcessingBuckets []domain.LatencyBucket
 	// RouterRenderMean is the router's mean render call over the same
 	// window, seconds; 0 with none recorded. Only the remainder server mode
 	// reads it (RankMixtureOptions.RemainderServer).
@@ -39,6 +54,54 @@ type MixtureCycle struct {
 	// row of several ranks split evenly between them (its share profile is
 	// flatter than the fleet's).
 	EvenWithinRows int
+	// Aggregated says Ranks are aggregated pods ("both" role), each
+	// serving prefill and decode on one engine, read where the model has no
+	// prefill role (MixtureCycleOf); RankDecodes is their decode side, in
+	// Ranks' order (nil on a prefill pool's cycle, and on a cycle kept by a
+	// window that does not fit the aggregated model).
+	Aggregated  bool
+	RankDecodes []RankDecode
+}
+
+// Compact is c as a long window keeps it: the computed-token, prompt and
+// queue-time histograms as exact-sized buckets in place of their maps
+// (ComputedBuckets, PromptBuckets, QueueBuckets), and the ranks in a slice
+// of their own length. MixtureStepOf pools the compact cycle to the same
+// step, figure for figure, as c.
+func (c MixtureCycle) Compact() MixtureCycle {
+	if cap(c.Ranks) > len(c.Ranks) {
+		c.Ranks = append(make([]MixtureRankReading, 0, len(c.Ranks)), c.Ranks...)
+	}
+	if c.Computed != nil {
+		c.ComputedBuckets, c.Computed = bucketsOf(c.Computed), nil
+	}
+	if c.Prompt != nil {
+		c.PromptBuckets, c.Prompt = bucketsOf(c.Prompt), nil
+	}
+	if c.Queue != nil {
+		c.QueueBuckets, c.Queue = bucketsOf(c.Queue), nil
+	}
+	return c
+}
+
+// bucketsOf is h as buckets in upper-bound order, sized to h.
+func bucketsOf(h map[float64]float64) []domain.LatencyBucket {
+	out := make([]domain.LatencyBucket, 0, len(h))
+	for b, v := range h {
+		out = append(out, domain.LatencyBucket{UpperBound: b, Rate: v})
+	}
+	slices.SortFunc(out, func(x, y domain.LatencyBucket) int { return cmp.Compare(x.UpperBound, y.UpperBound) })
+	return out
+}
+
+// poolInto adds h's rates, and buckets', each over n, into out.
+func poolInto(out, h map[float64]float64, buckets []domain.LatencyBucket, n float64) {
+	for b, v := range h {
+		out[b] += v / n
+	}
+	for _, b := range buckets {
+		out[b.UpperBound] += b.Rate / n
+	}
 }
 
 // MixtureRankReading is one rank's reading at one cycle: Key names the rank
@@ -62,19 +125,22 @@ func MixtureStepOf(cycles []MixtureCycle, at time.Time) MixtureStep {
 	if n == 0 {
 		return out
 	}
+	out.Aggregated = cycles[len(cycles)-1].Aggregated
 	type acc struct {
 		rate, pf, q, ttft, x, l float64
 		wpf, wq, wttft, wx, wl  float64
 		// The API server's: the frontend weighted by rate, the render mean
 		// by the render rate, and the render rate summed.
 		fe, wfe, ren, rr float64
+		// An aggregated rank's decode side, each weighted by rate where read.
+		itl, witl, kv, wkv, gen, spec, wspec, ol, wol float64
 	}
 	byKey := map[string]*acc{}
 	var keys []string
 	out.Computed, out.Prompt, out.Queue = map[float64]float64{}, map[float64]float64{}, map[float64]float64{}
 	var pTTFT, dTTFT, np, nd, rProc, nr, rRend, nrr float64
 	for _, c := range cycles {
-		for _, r := range c.Ranks {
+		for i, r := range c.Ranks {
 			a, ok := byKey[r.Key]
 			if !ok {
 				a = &acc{}
@@ -114,19 +180,37 @@ func MixtureStepOf(cycles []MixtureCycle, at time.Time) MixtureStep {
 				a.l += w * r.Prompt
 				a.wl += w
 			}
+			d := rankDecode(c.RankDecodes, i)
+			if d.ITL > 0 && Finite(d.ITL) {
+				a.itl += w * d.ITL
+				a.witl += w
+			}
+			if d.KVFill >= 0 && Finite(d.KVFill) && d.ITL > 0 {
+				a.kv += w * d.KVFill
+				a.wkv += w
+			}
+			if d.SpecPerStep >= 0 && Finite(d.SpecPerStep) && d.ITL > 0 {
+				a.spec += w * d.SpecPerStep
+				a.wspec += w
+			}
+			if d.Output > 0 && Finite(d.Output) {
+				a.ol += w * d.Output
+				a.wol += w
+			}
+			if Finite(d.GenRate) {
+				a.gen += max(d.GenRate, 0)
+			}
 		}
-		for b, v := range c.Computed {
-			out.Computed[b] += v / n
-		}
-		for b, v := range c.Prompt {
-			out.Prompt[b] += v / n
-		}
-		for b, v := range c.Queue {
-			out.Queue[b] += v / n
-		}
+		poolInto(out.Computed, c.Computed, c.ComputedBuckets, n)
+		poolInto(out.Prompt, c.Prompt, c.PromptBuckets, n)
+		poolInto(out.Queue, c.Queue, c.QueueBuckets, n)
 		out.PrefillTTFTHist = poolHist(out.PrefillTTFTHist, c.PrefillTTFTHist, n)
 		out.DecodeTTFTHist = poolHist(out.DecodeTTFTHist, c.DecodeTTFTHist, n)
-		out.RouterProcessingHist = poolHist(out.RouterProcessingHist, c.RouterProcessingHist, n)
+		proc := c.RouterProcessingHist
+		if proc == nil {
+			proc = addBuckets(nil, c.RouterProcessingBuckets)
+		}
+		out.RouterProcessingHist = poolHist(out.RouterProcessingHist, proc, n)
 		if c.RouterProcessingMean > 0 {
 			rProc += c.RouterProcessingMean
 			nr++
@@ -161,6 +245,16 @@ func MixtureStepOf(cycles []MixtureCycle, at time.Time) MixtureStep {
 		r := MixtureRank{Rate: a.rate / n, PrefillTime: div(a.pf, a.wpf), QueueTime: q, TTFT: div(a.ttft, a.wttft),
 			Computed: div(a.x, a.wx), Prompt: div(a.l, a.wl), Frontend: div(a.fe, a.wfe), Render: div(a.ren, a.rr),
 			RenderRate: a.rr / n}
+		if out.Aggregated {
+			d := RankDecode{ITL: div(a.itl, a.witl), GenRate: a.gen / n, Output: div(a.ol, a.wol), KVFill: -1, SpecPerStep: -1}
+			if a.wkv > 0 {
+				d.KVFill = a.kv / a.wkv
+			}
+			if a.wspec > 0 {
+				d.SpecPerStep = a.spec / a.wspec
+			}
+			out.RankDecodes = append(out.RankDecodes, d)
+		}
 		out.Ranks = append(out.Ranks, r)
 		out.Rate += r.Rate
 		if r.Prompt > 0 {

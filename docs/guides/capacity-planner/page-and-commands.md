@@ -411,6 +411,28 @@ and the answer says so. Set, every figure reads OUTSIDE VALIDATED REGION. The
 same commands take it, and `POST /v1/inputs` takes `prefillFLoadCurve`
 ([API](api.md)).
 
+**How much a TPOT depends on the ITL slope (`--decode-loop-gain`).** A
+decode TPOT at a rate is read at the KV fill that rate holds, and that fill
+holds the TPOT's own ITL: more ITL, longer requests, more fill, more ITL. The
+loop gain g is the share of the ITL this feedback sets. A slope error of e
+moves the TPOT by about e x g/(1 - g), so near g = 1 a small slope error is a
+large TPOT error. An engine with a small ITL intercept (a small model on a
+fast GPU) reaches a high g well under its knee. With this flag every decode
+TPOT shows its g, and one that a 5% steeper slope moves 1.25x or more (g of
+0.8 or more without a KV pull), or saturates, is flagged `DecodeLoopGain`
+and reads OUTSIDE VALIDATED REGION. No figure changes. The same commands take
+it, and `POST /v1/inputs` takes `decodeLoopGain` ([API](api.md)).
+
+**How far to trust a forward decode figure (`kappa`).** With no flag, every
+decode knee, KV fill, operating rate and TPOT at a rate carries `kappa` in
+the JSON and the API: g/(1 - g) at the figure's rate. A 1% error in the ITL
+line's slope moves that fill by about `kappa`%, and its TPOT by as much
+or, with a KV pull, up to 1 point more. Over 4 (g over
+0.8), the text says so under the figures, as `condition: kappa ... past 4`:
+the figure rests mostly on the slope, and a small slope error is a large
+figure error. A rate for a target carries no `kappa`: it is not amplified so.
+No figure changes.
+
 **An experimental TTFT model (`--experimental-ttft`, for demonstration).**
 The TTFT model has seven switches that are off by default, because none of
 them has passed the release's validation. `--experimental-ttft` turns all
@@ -444,7 +466,8 @@ footer says so. Without the flag the output is the default's, byte for byte.
 How it read: on a production P/D fleet, fitted on the first half of a day
 and tested on the second, the TTFT it priced read about 1.3x what was
 measured at the mean, 1.35x at p90 and 1.7x at p95, none under 0.8. Those
-figures are upper bounds: they rest on a V_P that is only a lower bound. The
+figures rest on a V_P that is only a lower bound, so they are not bounds
+either way. The
 self-check's folds on the same recording read the p90 TTFT about 0.76x of
 measured, and called it inconsistent. It is not validated: it is for
 demonstration only, to show what the model can do on such a fleet, never to
@@ -510,6 +533,11 @@ In a cluster, add both to the StatefulSet's `args`
   from folds fitted the variant's way. It abstains more often than v2,
   wherever its fit window does not price its own mean and p90, and says
   why, as v2 does.
+- **The aggregated model.** `--experimental-ttft=v2agg` prices an
+  aggregated fleet (pods in the `both` role) the same way, as if every
+  request asked for `ttftModel` `rank-mixture-agg`
+  ([how it reads](accuracy.md#the-aggregated-model---experimental-ttftv2agg)).
+  It prices the tables only, and it has no score yet.
 - **The variant's modes.** `--rank-mixture-kv-hold` and
   `--rank-mixture-remainder-spread`, with `=v2nl-line`, turn the variant's
   two modes on for every check and source, as on `backtest`. Give them
@@ -521,6 +549,10 @@ In a cluster, add both to the StatefulSet's `args`
   lowers that minimum for every check and source; each TTFT a model prices
   from a window under 12 hours is flagged `RankMixtureShortFitWindow`.
   `backtest`, `at-replicas` and `day-plan` take the same flag.
+  `backtest --rank-mixture-ident-spread` replaces v2's minimum by a rule
+  ([accuracy](accuracy.md)), and is refused with
+  `--rank-mixture-min-fit-window`; `serve` does not take it, and it is off
+  by default because it failed its check on P/D.
 - **All of them at once.** On a production recording of 12 hours or more:
 
   ```bash
@@ -569,7 +601,13 @@ In a cluster, add both to the StatefulSet's `args`
   prefill service rate.
 - **The evidence.** The caption names the "Experimental TTFT model" and,
   where the source holds enough, its score on the source's own held-out
-  folds: "held-out steps: N of M within 20%", for the mean.
+  folds: "held-out steps: N of M within 20%", for the mean. Each fold fits
+  the model, its spread included, on the steps before its cut alone, so no
+  step it scores is one the fold was fitted on. A fold shorter than the
+  shortest window the spread is calibrated on (12 h by default) takes the
+  default spread, as a source that short would. The score is
+  stricter than in earlier releases, which priced the folds at a spread
+  fitted on the steps they score, so N can read lower on the same source.
 - **Where it is not used.** A stated request shape, a stated prefill term
   (V_P, a, prompt spread, router hop) or a stated arrival burstiness: the
   model prices the source's own traffic, and the planner's TTFT stands. The
@@ -977,18 +1015,16 @@ cells at and past that knee are marked `LB`, not `SAT`. Past decode's own
 knee the fleet saturates whatever V_P is, and the verdict says so on
 decode's knee. `--assume-vp` states a V_P to price the prefill side.
 
-Below that knee the TTFT is still priced from the same lower bound, and a
-faster prefill only lowers it, so every such TTFT is an upper bound: the
-true TTFT is at most the figure. The report says so: `<=` before it in
-the summary and the SLO table (and before the e2e sum built on it),
-`upperBound` in the JSON, "≤" on the page. A target it meets is met. A
-target it misses is not a known miss: the cell is marked `UB`, not
-`MISS`, and the verdict is NOT JUDGED, never UNDER-PROVISIONED on it:
-"TTFT p95 is at most 14.5 s against a 200 ms target: it is priced from a
-lower bound of V_P, and the true TTFT may be lower, so the miss is not
-known; --assume-vp states a V_P to price it." For the same reason `max
-at SLO` is at least its rate, and a TTFT floor over the target is at most
-that floor. A TPOT miss is known whatever V_P is, and still gives
+Below that knee the TTFT is still priced from the same lower bound, and
+flagged `VPLowerBound`. It is not an upper bound: only its V_P terms read
+high, and its other terms can read low by more, so the planner claims no
+bound on it, on the e2e sum or on the rates built on it. A target it meets
+is met. A target it misses is not a known miss, as its V_P terms can read
+it high: the cell is marked `LV`, not `MISS`, and the verdict is NOT
+JUDGED, never UNDER-PROVISIONED on it: "TTFT p95 is 14.5 s against a
+200 ms target: it is priced from a lower bound of V_P, which can read it
+high, so the miss is not known; --assume-vp states a V_P to price it." A
+TTFT floor over the target says the same of the floor. A TPOT miss is known whatever V_P is, and still gives
 UNDER-PROVISIONED.
 
 The planner reads V_P from the last 6 hours of the recording, as the

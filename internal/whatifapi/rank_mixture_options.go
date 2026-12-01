@@ -47,8 +47,9 @@ func checkMinFitWindow(s, model string) error {
 
 // rankMixtureDefaults sets on req, a backtest whose TTFTModel the server
 // has already defaulted, the server's switches it does not set: the
-// shortest fit window wherever a model is asked, and the variant's modes
-// where the variant is.
+// shortest fit window wherever a model is asked, but not to a request that
+// asks for the identifiability rule (RankMixtureIdentSpread), which
+// replaces that minimum; and the variant's modes where the variant is.
 func (s *Server) rankMixtureDefaults(req *BacktestRequest) {
 	if req.TPOTModel != "" && req.TPOTDistMinFitSteps == 0 {
 		req.TPOTDistMinFitSteps = s.tpotMinFitSteps
@@ -56,7 +57,7 @@ func (s *Server) rankMixtureDefaults(req *BacktestRequest) {
 	if req.TTFTModel == "" {
 		return
 	}
-	if req.RankMixtureMinFitWindow == "" && s.minFitWindow > 0 {
+	if req.RankMixtureMinFitWindow == "" && s.minFitWindow > 0 && !req.RankMixtureIdentSpread {
 		req.RankMixtureMinFitWindow = s.minFitWindow.String()
 	}
 	if req.TTFTModel == string(whatif.QueueRankMixtureNLLine) {

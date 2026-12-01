@@ -295,6 +295,7 @@ A measured mu and a derived mu are both offered every cycle, and
 | Yields to the full siblings (`siblingYield`, ev-shindin/llm-scaling-manager#282) | the measurement is under `admission.siblingMuTolerance` (0.8) of the lower median served by every Ready replica with a full cache, queued ones included. A yield opens only when at least one of them is unqueued. Logged as `saturated-throughput-yields-to-siblings`, bucket `served-siblings`. Remembered in `muChoice` until the measurement comes within 0.8 or the window starts over |
 | Yields when stale | freshness is the last saturated reading that **agreed** with it within 2x. Above derived: after `muChoice.freshFor` (5 min). Below derived: after `muChoice.lowHoldFor` (30 min) |
 | Latch | out at `muChoice.maxRatio` (2.0), back at `muChoice.returnRatio` (1.6) |
+| Prefill, no derived figure (`servedOverMeasured`) | the measurement yields to the highest rate a Ready replica served while that is more than `muChoice.maxRatio` it, latched down to `muChoice.returnRatio`. Bucket `served-max`, reason `yield-served-no-derived`. Other roles with no line keep the measurement |
 
 **Restored to the safe side (PR 3):** the latch is not persisted. Before PR
 3, after a restart a measured mu between 1.6x and 2x **above** derived came

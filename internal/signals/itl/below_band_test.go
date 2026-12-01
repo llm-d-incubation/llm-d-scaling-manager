@@ -19,11 +19,11 @@ func TestBelowBandFloor(t *testing.T) {
 	if got := BelowBandFloor(xs[:BelowBandMinReadings-1]); got != 0 {
 		t.Errorf("floor %g on %d readings, want none", got, BelowBandMinReadings-1)
 	}
-	var kept []Observation
+	var ev Evidence
 	for i := range BelowBandWindow + 5 {
-		kept = keepBelowBand(kept, Observation{K: 0.05, ITLSec: float64(i)})
+		ev.KeepBelowBand(Observation{K: 0.05, ITLSec: float64(i)}, 0)
 	}
-	if len(kept) != BelowBandWindow || kept[0].ITLSec != 5 {
+	if kept, _ := ev.BelowBand(); len(kept) != BelowBandWindow || kept[0].ITLSec != 5 {
 		t.Errorf("kept %d from %g, want the latest %d", len(kept), kept[0].ITLSec, BelowBandWindow)
 	}
 	p, ok := belowBandPoint([]Observation{{K: 0.01, ITLSec: 0.001}, {K: 0.02, ITLSec: 0.012}, {K: 0.03, ITLSec: 0.013},
@@ -123,7 +123,7 @@ func TestTracker_TheFloorReadsSteadyRowsOnly(t *testing.T) {
 	jumping := func(c int) float64 { return []float64{0.02, 0.14}[c%2] }
 	tr := NewTracker()
 	r := floorRun(tr, Admission{BaselineFromFloor: true}, jumping, start)
-	if kept := len(tr.belowBand["k"].readings); r.PinnedAtFloor || r.Floor != 0 || kept > 3 {
+	if kept := len(tr.belowBand["k"].below); r.PinnedAtFloor || r.Floor != 0 || kept > 3 {
 		t.Errorf("a moving fill set the floor: %g (%d kept)", r.Floor, kept)
 	}
 	off := NewTracker()
@@ -138,7 +138,7 @@ func TestTracker_SweepForgetsTheFloor(t *testing.T) {
 	start := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
 	tr := NewTracker()
 	floorRun(tr, Admission{BaselineFromFloor: true}, func(int) float64 { return 0.05 }, start)
-	if tr.belowBand["k"] == nil || len(tr.belowBand["k"].readings) == 0 {
+	if tr.belowBand["k"] == nil || len(tr.belowBand["k"].below) == 0 {
 		t.Fatal("premise: readings kept")
 	}
 	tr.Sweep(start.Add(time.Hour), func(string) bool { return true })
@@ -170,7 +170,7 @@ func TestTracker_ARolloutClearsTheFloor(t *testing.T) {
 			rows := tr.RolloutRows("k", "v", revisionRows("old", "r1", 0.05, oldE, start), false).Rows
 			tr.Observe("k", "v", rows, adm, start.Add(time.Duration(c)*15*time.Second))
 		}
-		if st := tr.belowBand["k"]; adm.BaselineFromFloor && (st == nil || len(st.readings) < BelowBandMinReadings) {
+		if st := tr.belowBand["k"]; adm.BaselineFromFloor && (st == nil || len(st.below) < BelowBandMinReadings) {
 			t.Fatal("premise: the old engine's floor was read")
 		}
 		var r Reading
@@ -251,13 +251,9 @@ func TestTracker_AHoldKeepsItsSlopesB(t *testing.T) {
 	} {
 		tr := NewTracker()
 		adm := Admission{BaselineFromFloor: true}
+		tr.belowBand["k"] = &Evidence{}
 		for i := range 12 {
-			tr.belowBand["k"] = &belowBandState{readings: keepBelowBand(func() []Observation {
-				if st := tr.belowBand["k"]; st != nil {
-					return st.readings
-				}
-				return nil
-			}(), Observation{K: 0.05, ITLSec: truth.ITLAt(0.05), Timestamp: start.Add(time.Duration(i) * time.Second)})}
+			tr.belowBand["k"].KeepBelowBand(Observation{K: 0.05, ITLSec: truth.ITLAt(0.05), Timestamp: start.Add(time.Duration(i) * time.Second)}, 0)
 		}
 		tr.slopes["k"] = c.held
 		// A pod seen first, then three that join: their readings are
@@ -341,8 +337,8 @@ func TestTracker_ARestoredFloorSlopeHoldsItsLine(t *testing.T) {
 // ForgetFloor drops one key's readings below the band.
 func TestTracker_ForgetFloorDropsOneKey(t *testing.T) {
 	tr := NewTracker()
-	tr.belowBand["a"] = &belowBandState{readings: []Observation{{K: 0.05, ITLSec: 0.01}}}
-	tr.belowBand["b"] = &belowBandState{readings: []Observation{{K: 0.05, ITLSec: 0.01}}}
+	tr.belowBand["a"] = &Evidence{below: []Observation{{K: 0.05, ITLSec: 0.01}}, belowSequences: []float64{0}}
+	tr.belowBand["b"] = &Evidence{below: []Observation{{K: 0.05, ITLSec: 0.01}}, belowSequences: []float64{0}}
 	tr.ForgetFloor("a")
 	if _, ok := tr.belowBand["a"]; ok || tr.belowBand["b"] == nil {
 		t.Errorf("left %v", tr.belowBand)
@@ -434,5 +430,57 @@ func TestHeldSlope_PinsTheBItWasFittedThrough(t *testing.T) {
 	}
 	if got := (heldSlope{a: 0.05, floorB: 0.003}).pin(0.02, true); got != 0.02 {
 		t.Errorf("with a learned B, %g, want the learned 0.02", got)
+	}
+}
+
+// byCountReadings is n pairs of readings below the band, one at itlA on a
+// replica running seqA sequences and one at itlB on one running seqB.
+func byCountReadings(n int, itlA, itlB, seqA, seqB float64) ([]Observation, []float64) {
+	obs := make([]Observation, 0, 2*n)
+	seqs := make([]float64, 0, 2*n)
+	for range n {
+		obs = append(obs, Observation{K: 0.05, ITLSec: itlA}, Observation{K: 0.05, ITLSec: itlB})
+		seqs = append(seqs, seqA, seqB)
+	}
+	return obs, seqs
+}
+
+// The floor is kept by the sequences it was read at (issue
+// llm-d-incubation/llm-d-scaling-manager#286): readings at 4 sequences of
+// 10 ms and at 40 of 20 ms are two groups, each with its floor, and the line
+// through them is the floor by count; the fewest sequences read is 4. A count
+// not read on one reading leaves the floor standing for every count, a single
+// group is no line, and too few readings is no floor.
+func TestBelowBandByCount(t *testing.T) {
+	obs, seqs := byCountReadings(22, 0.010, 0.020, 4, 40)
+	least, byCount := BelowBandByCount(obs, seqs)
+	if least != 4 {
+		t.Errorf("least %g, want 4", least)
+	}
+	wantA := 0.010 / 36
+	if math.Abs(byCount.A-wantA) > 1e-12 || math.Abs(byCount.B-(0.010-4*wantA)) > 1e-12 {
+		t.Errorf("by count %+v, want the line through (4, 10 ms) and (40, 20 ms)", byCount)
+	}
+
+	seqs[20] = 0
+	if least, byCount := BelowBandByCount(obs, seqs); least != 0 || !byCount.IsZero() {
+		t.Errorf("a count not read: %g %+v, want none", least, byCount)
+	}
+	seqs[20] = math.Inf(1)
+	if least, byCount := BelowBandByCount(obs, seqs); least != 0 || !byCount.IsZero() {
+		t.Errorf("an infinite count: %g %+v, want none", least, byCount)
+	}
+	if least, byCount := BelowBandByCount(obs, seqs[:len(seqs)-1]); least != 0 || !byCount.IsZero() {
+		t.Errorf("a count short: %g %+v, want none", least, byCount)
+	}
+
+	obs, seqs = byCountReadings(22, 0.010, 0.011, 5, 6)
+	if least, byCount := BelowBandByCount(obs, seqs); least != 5 || !byCount.IsZero() {
+		t.Errorf("one group: %g %+v, want 5 and no line", least, byCount)
+	}
+
+	obs, seqs = byCountReadings(BelowBandMinReadings/2-1, 0.010, 0.020, 4, 40)
+	if least, byCount := BelowBandByCount(obs, seqs); least != 0 || !byCount.IsZero() {
+		t.Errorf("no floor: %g %+v, want none", least, byCount)
 	}
 }

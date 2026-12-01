@@ -51,7 +51,11 @@ var _ = Describe("prefill's charge and prefill's divisor use one hit rate", func
 	It("charges prefill at the rate its divisor was built from", func() {
 		metrics, roles := fleet()
 		// The figure the divisor is built from, read from the same helper
-		// Analyze passes in -- not a constant retyped here.
+		// Analyze passes in where no prefill row reads the computed tokens,
+		// as none does here (prefillThroughputHitRate) -- not a constant
+		// retyped here. With the computed tokens read, the charge and the
+		// divisor take the computed hit together:
+		// TestPrefillMuComputedHit_SchedulerQueueChargedAtTheComputedHit.
 		divisorHit := fleetPrefixHitRate(metrics, roles)
 		Expect(divisorHit).To(BeNumerically("~", prefillHit, 1e-9),
 			"the divisor reads PREFILL's rate, not the fleet mean")

@@ -132,6 +132,8 @@ manual:
       vllm:request_prefill_time_seconds_count vllm:request_time_per_output_token_seconds_bucket
       vllm:kv_block_reuse_gap_seconds_bucket vllm:kv_block_idle_before_evict_seconds_bucket vllm:iteration_tokens_total_bucket
       vllm:nixl_xfer_time_seconds_sum vllm:nixl_xfer_time_seconds_count vllm:nixl_bytes_transferred_sum
+      vllm:request_prefill_time_seconds_bucket vllm:request_decode_time_seconds_bucket
+      vllm:nixl_xfer_time_seconds_bucket
       vllm:kv_offload_load_bytes_total vllm:kv_offload_load_time_total vllm:kv_offload_tiering_read_bytes_total
       vllm:kv_offload_tiering_read_time_total vllm:num_preemptions_total
       vllm:spec_decode_num_accepted_tokens_total vllm:e2e_request_latency_seconds_sum
@@ -161,6 +163,8 @@ manual:
       llm_d_epp_prefix_best_predicted_cached_tokens_sum llm_d_epp_prefix_prompt_tokens_sum
       llm_d_epp_prefix_predicted_cached_tokens_count llm_d_epp_per_endpoint_queue_size
       llm_d_epp_inflight_requests llm_d_epp_inflight_tokens
+      llm_d_epp_request_input_tokens_bucket llm_d_epp_request_cached_tokens_bucket
+      llm_d_epp_request_output_tokens_bucket llm_d_epp_prefix_predicted_cached_tokens_bucket
       kube_pod_info kube_pod_owner kube_replicaset_owner kube_pod_labels kube_pod_status_phase
       kube_pod_status_ready kube_pod_status_ready_time kube_pod_created kube_pod_start_time
       kube_pod_deletion_timestamp kube_pod_container_resource_requests kube_node_labels

@@ -22,6 +22,16 @@ const (
 
 	// LabelSignal names a model input: the whatif.ModelInputs name.
 	LabelSignal = "signal"
+	// LabelModel names the model that priced a v2 figure of
+	// llmsm_slo_predicted_ttft_seconds and llmsm_slo_predicted_tpot_seconds
+	// (whatif.QueueRankMixture, QueueRankMixtureNLLine,
+	// TPOTRenewalLognormal), as the capacity planner's class table chose it
+	// (switch slo-class-table); "" without the switch, and on the analyzer's
+	// own figures. LabelSource beside it is the figure's estimate source
+	// (whatif.EstimateModel), and LabelProvisional "true" where the table's
+	// entry is provisional.
+	LabelModel       = "model"
+	LabelProvisional = "provisional"
 )
 
 // The reasons of llmsm_slo_model_coverage, one of which is 1 per model and

@@ -76,6 +76,10 @@ type ZPart struct {
 	Shape      []float64
 	ShapeMean  float64
 	Server     *ZServer
+	// AtMean reads the line at the requests' mean prompt, not at each
+	// request's own (the aggregated model's remainder, fitted on the step's
+	// mean prompt: rank_mixture_agg.go).
+	AtMean bool
 }
 
 // ZParts is Z measured part by part.
@@ -188,7 +192,7 @@ func (p *ZParts) draws(l []float64) []float64 {
 
 // spread says the part is drawn, not read as its line.
 func (z ZPart) spread() bool {
-	return z.Sigma > 0 || z.Shape != nil
+	return z.Sigma > 0 || z.Shape != nil || z.AtMean
 }
 
 // drawParts is each request's sum of parts at its prompt l. A part with a
@@ -198,9 +202,19 @@ func (z ZPart) spread() bool {
 func drawParts(l []float64, parts []ZPart) []float64 {
 	rng := rand.New(rand.NewPCG(zSeed, uint64(len(l))))
 	out := make([]float64, len(l))
+	lbar := 0.0
+	if slices.ContainsFunc(parts, func(z ZPart) bool { return z.AtMean }) {
+		for _, li := range l {
+			lbar += li / float64(len(l))
+		}
+	}
 	for i, li := range l {
 		for _, z := range parts {
-			mu := max(z.A+z.B*li, 0)
+			at := li
+			if z.AtMean {
+				at = lbar
+			}
+			mu := max(z.A+z.B*at, 0)
 			switch {
 			case z.Shape != nil:
 				mu = max(mu-z.ShapeMean, 0) + z.ShapeMean*shapeAt(z.Shape, rng.Float64())
@@ -293,7 +307,7 @@ func (m *RankMixture) fitSigmas(clean []MixtureStep) {
 		if !ok || !(q > 0) {
 			continue
 		}
-		d, u := m.Draws(st.Rate, st.Computed, st.Prompt, DefaultMixtureDraws)
+		d, u := m.atStep(st).Draws(st.Rate, st.Computed, st.Prompt, DefaultMixtureDraws)
 		if u != nil {
 			continue
 		}
@@ -411,7 +425,7 @@ func (m RankMixture) assumedNL() string {
 	if len(m.Shares) > 0 {
 		busiest = m.Shares[0] * float64(len(m.Shares))
 	}
-	kv := "no KV-deferral wait (not fitted)"
+	kv := noKVDeferral
 	if m.KV.Known {
 		kv = fmt.Sprintf("KV-deferral wait p_d = %.3g + %.3g rho, m_d = %.3g + %.3g rho s (fitted over rho %.3g-%.3g)",
 			m.KV.P0, m.KV.P1, m.KV.M0, m.KV.M1, m.KV.RhoLo, m.KV.RhoHi)

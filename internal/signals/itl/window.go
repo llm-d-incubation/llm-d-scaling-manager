@@ -82,6 +82,12 @@ type Observation struct {
 	// pod is the replica the reading came from, for the learner-write line's
 	// pods (Reading.FitPods). Nothing fits from it.
 	pod string
+	// tokens is the tokens a second the replica generated over the
+	// reading's window (domain.ReplicaMetrics.GenerationTokenRate): the
+	// reading's weight in the full fit (Fit) under Admission.RowWeighted,
+	// as its ITL is a mean over that many tokens. 0 where unknown, and
+	// always 0 without that admission.
+	tokens float64
 }
 
 // Window is a rolling window of (k, ITL_obs) pairs for one variant.

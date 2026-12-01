@@ -393,6 +393,13 @@ go run ./cmd/learnergolden export -in /path/to/qwen3-32b.jsonl -out /path/to/qwe
 
 Load the export, not the original.
 
+The export hides names, not the model's shape. It drops the model config's
+architectures, but keeps its sizes (hidden size, vocabulary size, layers,
+heads, expert counts), which the planner prices from. Those sizes identify a
+public model family as surely as its name, and a fine-tuned model's sizes
+still name its public base. Do not share an export where the base model must
+stay private.
+
 ## Upgrade
 
 Apply the same overlay with the new release, then tell people to run their

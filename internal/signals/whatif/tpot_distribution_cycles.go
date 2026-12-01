@@ -101,7 +101,29 @@ type TPOTDistScore struct {
 	// router's own bucket, the histograms disagreeing at their noise.
 	EngineJoined int `json:"engineJoined"`
 	Conflicts    int `json:"conflicts"`
+	// Rule names the rule the Inside, Below and Above counts were read by.
+	// A reader that gates on them (the slo analyzer's TPOT learner) pins
+	// the rule it was validated on. The name alone does not move when a
+	// bracket constant does: the slo package's
+	// TestParity_TheTPOTGateHoldsItsBracketRule asserts the constants, so a
+	// change of rule cannot move the gate without that test failing. Not
+	// written out.
+	Rule TPOTBracketRule `json:"-"`
 }
+
+// TPOTBracketRule names the rule a TPOTDistScore placed a predicted
+// percentile against the measured one by.
+type TPOTBracketRule string
+
+// TPOTBracketJointV1 is the joint bracket of issue
+// llm-d-incubation/llm-d-scaling-manager#470 (JointBracket): the router's
+// per-request TPOT histogram and, above their first edge, the decode
+// engines', each at JointBracketSE binomial errors and JointBracketAllowance
+// either way, the engines' joining from MinEngineAboveFirstEdge requests.
+// A change to any of these is a new rule, under a new name: the slo
+// analyzer's TPOT gate holds the name (slo.ModelTPOTFoldRule) and refuses a
+// fold scored by another.
+const TPOTBracketJointV1 TPOTBracketRule = "joint-router-engine-v1"
 
 // TPOTDistFitted is the distribution fitted on cycles.
 type TPOTDistFitted struct {
@@ -180,15 +202,7 @@ func WithEngineTPOT(st TPOTDistStep, bs []domain.LatencyBucket) TPOTDistStep {
 // (TPOTRenewalLognormal, or TPOTPerLengthMixture; "" the former). minSteps is
 // the fewest steps it fits on, 0 MinTPOTDistFitSteps.
 func FitTPOTDistCycles(cycles []FitCycle, step time.Duration, slots, spec int, model string, minSteps int) *TPOTDistFitted {
-	if model == "" {
-		model = TPOTRenewalLognormal
-	}
-	q := &TPOTDistFitted{Report: TPOTDistReport{Model: model, Experimental: true, FoldC: []float64{},
-		Fold: []TPOTDistScore{}, SpecTokens: spec, DecodeSlots: slots}, PerLength: model == TPOTPerLengthMixture}
-	least := MinTPOTDistFitSteps
-	if minSteps > 0 && minSteps != MinTPOTDistFitSteps {
-		least, q.Report.MinFitSteps = minSteps, minSteps
-	}
+	q, least := newTPOTDistFitted(slots, spec, model, minSteps)
 	cycles = sortedByTime(cycles)
 	order, anchors := stepAnchors(cycles, step)
 	rates := map[time.Time][2]float64{}
@@ -214,17 +228,49 @@ func FitTPOTDistCycles(cycles []FitCycle, step time.Duration, slots, spec int, m
 		}
 		c := cycles[a].Decode
 		busiest = max(busiest, c.MeanRunning)
-		var w, s float64
-		for _, g := range c.Groups {
-			if g.AcceptedKnown {
-				w += g.Rate
-				s += g.Rate * g.Accepted
-			}
-		}
-		if w > 0 {
-			accepted = append(accepted, s/w)
+		if v, ok := acceptedOf(c.Groups); ok {
+			accepted = append(accepted, v)
 		}
 	}
+	return q.fitSteps(steps, accepted, busiest, least, slots, spec)
+}
+
+// newTPOTDistFitted is the fit FitTPOTDistCycles fills, before any step,
+// and the fewest steps it fits on.
+func newTPOTDistFitted(slots, spec int, model string, minSteps int) (*TPOTDistFitted, int) {
+	if model == "" {
+		model = TPOTRenewalLognormal
+	}
+	q := &TPOTDistFitted{Report: TPOTDistReport{Model: model, Experimental: true, FoldC: []float64{},
+		Fold: []TPOTDistScore{}, SpecTokens: spec, DecodeSlots: slots}, PerLength: model == TPOTPerLengthMixture}
+	least := MinTPOTDistFitSteps
+	if minSteps > 0 && minSteps != MinTPOTDistFitSteps {
+		least, q.Report.MinFitSteps = minSteps, minSteps
+	}
+	return q, least
+}
+
+// acceptedOf is the accepted drafts per step of an anchor's decode groups,
+// weighted by their rates; false where no group read them.
+func acceptedOf(groups []DecodeGroup) (float64, bool) {
+	var w, s float64
+	for _, g := range groups {
+		if g.AcceptedKnown {
+			w += g.Rate
+			s += g.Rate * g.Accepted
+		}
+	}
+	if w > 0 {
+		return s / w, true
+	}
+	return 0, false
+}
+
+// fitSteps fits q on steps, in time order: accepted is the anchors'
+// accepted drafts per step, busiest their most mean running sequences, and
+// least the fewest steps it fits on. q.StepRates is set already.
+func (q *TPOTDistFitted) fitSteps(steps []TPOTDistStep, accepted []float64, busiest float64, least, slots, spec int) *TPOTDistFitted {
+	model := q.Report.Model
 	q.Report.FitSteps = len(steps)
 	if len(accepted) > 0 {
 		slices.Sort(accepted)
@@ -380,7 +426,8 @@ func (s *TPOTDistScorer) Add(d TPOTDist, st TPOTDistStep, mean float64, def []*f
 func (s *TPOTDistScorer) Score() TPOTDistScore {
 	in, below, above := BracketInside, BracketBelow, BracketAbove
 	out := TPOTDistScore{Steps: s.n, P90Inside: s.side[0][in], P95Inside: s.side[1][in], P90Below: s.side[0][below],
-		P90Above: s.side[0][above], P95Below: s.side[1][below], P95Above: s.side[1][above], EngineJoined: s.engine, Conflicts: s.conflicts}
+		P90Above: s.side[0][above], P95Below: s.side[1][below], P95Above: s.side[1][above], EngineJoined: s.engine, Conflicts: s.conflicts,
+		Rule: TPOTBracketJointV1}
 	if s.compared {
 		dp90, dp95 := s.def[0][in], s.def[1][in]
 		out.DefaultP90Inside, out.DefaultP95Inside = &dp90, &dp95
@@ -425,22 +472,33 @@ type TPOTWindowFit struct {
 // E[1/(L-1)].
 func FitTPOTWindow(cycles []FitCycle, step time.Duration, slots, spec int, model string, minSteps int) TPOTWindowFit {
 	tq := FitTPOTDistCycles(cycles, step, slots, spec, model, minSteps)
+	return tpotWindowOf(tq, func() (float64, float64, []LengthGroup, bool) {
+		sorted := sortedByTime(cycles)
+		first, last := sorted[0].At, sorted[len(sorted)-1].At
+		window := DecodeCyclesIn(cycles, first.Add(-time.Nanosecond), last)
+		inv, g2, ok := DecodeWindow(window)
+		var law []LengthGroup
+		if ok && tq.PerLength {
+			law, _ = DecodeWindowLaw(window)
+		}
+		return inv, g2, law, ok
+	})
+}
+
+// tpotWindowOf is the window fit of tq, its every rate priced at the
+// window's pooled output lengths (pooled: E[1/(L-1)], the groups' mean CV^2,
+// the per-length mixture's lengths, and false where no output length was
+// read), read only where tq prices.
+func tpotWindowOf(tq *TPOTDistFitted, pooled func() (inv, g2 float64, law []LengthGroup, ok bool)) TPOTWindowFit {
 	w := TPOTWindowFit{Fitted: tq}
 	if tq.Report.Abstained != "" {
 		w.Abstained = tq.Report.Abstained
 		return w
 	}
-	sorted := sortedByTime(cycles)
-	first, last := sorted[0].At, sorted[len(sorted)-1].At
-	window := DecodeCyclesIn(cycles, first.Add(-time.Nanosecond), last)
-	inv, g2, ok := DecodeWindow(window)
+	inv, g2, law, ok := pooled()
 	if !ok {
 		w.Abstained = "the source's decode pods read no output-length histogram"
 		return w
-	}
-	var law []LengthGroup
-	if tq.PerLength {
-		law, _ = DecodeWindowLaw(window)
 	}
 	w.Inv, w.Dist = inv, tq.DistAt(g2, tq.C, law)
 	for _, rate := range tq.StepRates {

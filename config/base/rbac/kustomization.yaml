@@ -14,6 +14,10 @@ resources:
 # Learned state across a restart: one ConfigMap in the controller's namespace.
 - learned-state-role.yaml
 - learned-state-rolebinding.yaml
+# The slo analyzer's v2 windows across a restart: one ConfigMap per model in
+# the controller's namespace.
+- model-window-role.yaml
+- model-window-rolebinding.yaml
 # Metrics endpoint authn/authz. Comment out to disable metrics endpoint protection.
 # More info: https://book.kubebuilder.io/reference/metrics.html
 - metrics-auth-clusterrole.yaml

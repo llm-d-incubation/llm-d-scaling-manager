@@ -225,6 +225,89 @@ These always read `OUTSIDE VALIDATED REGION`:
 - Any TTFT from `backtest --experimental-ttft=v2` (below).
 - Any TPOT percentile from `--experimental-tpot=v2`, in a backtest or the main view (below).
 
+## Which model prices: by the fleet's class
+
+The planner picks its TTFT model and its TPOT percentile model by the
+fleet's class. A model is used only on a class where a study showed it
+better than the classic one, or, provisionally, where development
+evidence does. Every other class gets the classic models.
+
+| model | where it is used |
+|---|---|
+| TTFT: `v2` as shipped (`--experimental-ttft=v2`) | a P/D fleet fitted on 12 h or more (`R=pd,L=long`), provisionally |
+| TTFT: `v2nl-line` without its modes (`--experimental-ttft=v2nl-line`) | a P/D fleet on a shorter window (`R=pd,L=short`), provisionally; and on `R=pd,L=long` where `v2` abstains |
+| TPOT percentiles: the per-request distribution (`--experimental-tpot=v2`) | a P/D fleet fitted on 12 h or more, provisionally |
+| TTFT: `v2nl-line` with both its modes (`--experimental-ttft=v2nl-line --rank-mixture-kv-hold --rank-mixture-remainder-spread`) | a class the table lists for it (none yet) |
+| the classic TTFT model and TPOT percentiles | every other class |
+
+- **The class** is read from the fleet, one value on each axis:
+
+  | axis | values | read from |
+  |---|---|---|
+  | `R` roles | `pd`, `agg`, `decode-only`, `unknown` | a prefill role that served pods (the median over the window) is `pd`; one that served none, or none at all, is `agg` |
+  | `M` MoE | `dense`, `moe-tp`, `moe-ep`, `unknown` | the engine's model config |
+  | `A` attention | `full`, `mla`, `sliding-window`, `hybrid`, `unknown` | the same config |
+  | `B` step budget | `binds`, `does-not-bind`, `unknown` | the engine's tokens per iteration |
+  | `P` router | `both`, `cache`, `load`, `none`, `unknown` | what the router scores, read from its series |
+  | `F` floor | `hi` (6 ms or more), `lo`, `none` | the decode line's floor below the band, or an unpinned line's own intercept |
+  | `T` cache tier | `tier`, `none` | prompt tokens loaded from a tier outside the GPU |
+  | `N` pods | `multi`, `single`, `unknown` | the median prefill pods (decode pods on an aggregated fleet) |
+  | `X` transfer | `transfer`, `same`, `unknown` | a backtest only: whether the fit fleet's pod count differs from the test's |
+  | `L` fit window | `long` (12 h or more), `short` | the window the models fit on |
+
+  The engine is the prefill role's, or the decode role's on an aggregated
+  fleet. Three more axes, `V`, `G` and `W`, describe how a model priced, so
+  they cannot choose the model, and no entry is keyed on them.
+- **The table** (`whatif.ModelByClass`). Each entry is a class cell, one or
+  more axis values that must all hold (`R=pd` or `R=pd,L=long`), and the
+  model each latency takes there, or `off` for the classic one. An entry is
+  added only from a per-class validation study's verdict, and it cites that
+  verdict.
+- **Two entries are provisional**, on development evidence, before a scored
+  verdict. The answer marks each (`provisional` true) and its reason says
+  what it rests on. Both are revisited when the study's remaining parts are
+  scored. An aggregated fleet stays classic.
+  - `R=pd,L=long` takes `v2` and TPOT `v2`. Where `v2` abstains on the fit,
+    `v2nl-line` without its modes is fitted in its place; where that
+    abstains too, the classic figure and its band price. `models.ttft` names
+    the model that priced, and the reason says which abstained and why.
+  - `R=pd,L=short` takes `v2nl-line` without its modes: `v2` abstains on
+    short windows. Its TPOT stays classic. Both models still need the
+    12 h shortest fit window, or a lower `--rank-mixture-min-fit-window`, to
+    price; below it they abstain and the classic figure stands.
+- **The most specific cell wins.** Of the cells that hold the fleet, the one
+  with the most axes chooses, each latency on its own. Of two as specific,
+  the first in the table chooses.
+- **A flag overrides the table.** `--experimental-ttft` or
+  `--experimental-tpot` given picks that model on every class.
+  `--experimental-ttft=off` and `--experimental-tpot=off` pick the classic
+  ones, whatever the table says, on every command, `serve` included. An API
+  request's `ttftModel` or `tpotModel` `off` does the same.
+- **An abstention falls back.** Where the chosen model abstains, the classic
+  figure stands, flagged `RankMixtureAbstained` or
+  `TPOTDistributionAbstained`, and the model's answer says why. A model the
+  class earns never removes a figure the classic model priced.
+- **A model needs a recording.** `at-replicas` and `day-plan` fit the models
+  on a `--recording` only. On a `--prometheus` window, they use the classic
+  models and say so.
+
+The answer names which model priced and why, in `models.ttft` and
+`models.tpot`: `model`, the fleet's `class`, `asked` where a flag or a
+request chose it, and `reason`. The reason reads, for example:
+
+- "v2nl-line, validated for class cell R=pd (...)", with the verdict cited;
+- "classic: no TTFT model validated for this class";
+- "classic: v2nl-line abstained (...)", where the model chosen abstained,
+  and `model` is then empty: the classic model priced.
+
+Where neither latency chose a model (both `off`, or a class the table
+holds nothing for), the answer has no `models` block: it is the answer the
+planner gave before the table, byte for byte.
+
+The page shows the reason under the TTFT and TPOT figures.
+
+The controller does not read this table.
+
 ## Experimental: the rank-mixture TTFT model
 
 `capacity-planner backtest --experimental-ttft=v2` prices TTFT with a second
@@ -288,6 +371,23 @@ The model prices only what its inputs identify. It abstains on the whole backtes
 
 Every TTFT is then the planner's own, flagged `RankMixtureAbstained`, and `rankMixture.abstained` says why. On
 the public staircases (about an hour each, at one prompt length) it abstains.
+
+`backtest --rank-mixture-ident-spread`, off by default, changes two items of
+that list. The spread is fitted on any window, floored at 1, so a window
+under 12 h no longer abstains; it is flagged `RankMixtureShortFitWindow`.
+Where the self-check folds do not solve for the spread, it is priced at 1,
+flagged `RankMixtureSpreadUnidentified`, instead of abstaining. A TTFT priced
+at a rate above the fit window's highest is flagged
+`RankMixtureLoadExtrapolated`. The other items abstain as before, and the
+variant (`=v2nl-line`) does not take the flag. It replaces the minimum fit
+window, so `backtest` refuses it with `--rank-mixture-min-fit-window` (and
+the API with `rankMixtureMinFitWindow`), and a server's
+`--rank-mixture-min-fit-window` is not applied to a request that asks for
+it. With the rule on, the answer's assumed lines say what it did: the
+window's length, and whether the spread was fitted or priced at 1. Leave it off: on the lab P/D
+recordings the rule failed its check. The mean absolute log ratio to
+measured (L) rose by 0.04, and the 20 figures it newly priced had a mean L of
+2.05.
 
 The answer's `rankMixture` block names every fitted figure, and each step's
 `rankMixture` block its checks. The model needs a recording made by this version
@@ -444,6 +544,59 @@ every TTFT it prices is flagged `RankMixtureShortFitWindow`.
 `serve` and `at-replicas` take `--experimental-ttft=v2nl-line` too, and fit
 and price the variant exactly as `backtest` does, abstentions included
 ([serve with the experimental models](page-and-commands.md#serve-with-the-experimental-v2-models)).
+
+### The aggregated model (`--experimental-ttft=v2agg`)
+
+The planner does not price TTFT on an aggregated fleet: pods in the `both` role
+serve prefill and decode on one engine. By default it refuses: "aggregated TTFT
+is not built". `--experimental-ttft=v2agg` (`ttftModel` `rank-mixture-agg`)
+prices it with an experimental model. It is off by default, and every TTFT it
+prices is flagged `RankMixtureTTFT` and reads `OUTSIDE VALIDATED REGION`.
+`backtest` takes it, and so do `serve`, `at-replicas` and `day-plan`, where it
+prices the report's tables only: the plan's limits stay the planner's.
+
+**It has no score yet.** On the one aggregated recording it was run on, about
+an hour long, it abstains on every step: it needs a fit window of 12 h. With a
+shorter-window rule that is not part of this model, it priced 62 % of that
+recording's TTFT means, where it had priced none. That is coverage, described
+only: no accuracy has been scored, so do not size a fleet on its figures.
+
+**How it prices:**
+
+- **Steps.** A prompt is served inside the pods' decode steps. A step takes
+  `t = B + A k + c x`: `k` is the KV fill and `x` the prefill tokens a step
+  computes. `B`, `A` and `c` are fitted on the pods' own ITL, KV fill and
+  prefill tokens a step.
+- **Load.** The step is solved at the router's arrival rate, not at what the
+  pods completed: past the knee, a pod completes no more than it can.
+- **The knee.** A rate at which the step equation has no root, or at which the
+  prompts fill the steps, is refused as `Saturated`.
+- **Queue and Z.** The queue in front of the service is v2's, and Z is
+  v2nl-line's, with no decode part.
+
+**What it reads from your fleet.** Every choice the model makes comes from the
+pods' roles, the engine's flags or the recorded metrics, never from a model's
+name:
+
+- **K:** `--max-num-seqs` with chunked prefill; without the flags, it is
+  selected on the fit window between first come and processor sharing.
+- **Step budget:** `--max-num-batched-tokens`; without the flags, it is assumed
+  never to bind. The service alone cannot tell a budget from the cost a token.
+- **Speculative decoding:** from the spec-decode metrics.
+- **The KV term:** from the KV fill.
+- **MoE data-parallel lockstep:** from the flags. It is named, not modelled.
+
+The backtest's `rankMixture.aggregated.classes` lists what was detected.
+
+**When it abstains** (as v2nl-line does):
+
+- the prefill-token cost `c` or the KV term `A` is not identified;
+- the fit window does not price its own mean and p90;
+- the fit window is under 12 h.
+
+**What it does not price.** Most of an aggregated fleet's TTFT can lie outside
+the engine: router TTFT less engine TTFT, which no recorded series measures.
+Its p90 and p95 at peak are bounded by that.
 
 ## Experimental: the per-request TPOT distribution
 

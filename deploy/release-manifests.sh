@@ -297,8 +297,8 @@ done
 #     and Kueue's do;
 #   - the scaler TLS Secrets as Opaque with no data, which a server-side
 #     re-apply never empties, so they sit in the applied file;
-#   - the ClusterTriggerAuthentication, and the EPP TokenReview ClusterRole
-#     the admin binds per EPP where the router chart did not;
+#   - the EPP TokenReview ClusterRole the admin binds per EPP where the
+#     router chart did not;
 #   - the reads of the in-controller preflight;
 #   - the switches: watchNamespaces live, the controller writes KEDA's copy,
 #     runs the preflight itself, and starts passive (LLMSM_PASSIVE, below the
@@ -307,7 +307,9 @@ done
 # applied with -n, the controller reads the kedaNamespace setting
 # (--keda-namespace=keda is only its default), and the scaler NetworkPolicy
 # admits the namespace labelled scaling-manager.llmd.ai/keda=true. No file of
-# this install is edited before it is applied.
+# this install is edited before it is applied. It holds no keda.sh object,
+# so it applies on a cluster without KEDA, where the controller observes
+# labelled workloads, every model passive (docs/proposals/passive-without-keda.md).
 MANIFEST=scaling-manager.yaml
 KEDA_NS_LABEL=scaling-manager.llmd.ai/keda
 release_source() { sed "s/__NAMESPACE__/$CLUSTER_NS/g" "$ROOT/config/release/$1.yaml"; }
@@ -322,29 +324,31 @@ release_source() { sed "s/__NAMESPACE__/$CLUSTER_NS/g" "$ROOT/config/release/$1.
     echo '---'
     release_source scaler-tls-opaque-secret
     for f in scaledobjects-plan-configmap scaledobjects-plan-role scaledobjects-plan-rolebinding \
-        scaler-tls-opaque-role scaler-tls-opaque-rolebinding keda-auth-clustertriggerauthentication \
+        scaler-tls-opaque-role scaler-tls-opaque-rolebinding \
         epp-tokenreview-clusterrole self-check-clusterrole self-check-clusterrolebinding self-check-role self-check-rolebinding; do
         echo '---'
         release_source "$f"
     done
 } | label "$CLUSTER_NS" \
   | write "$MANIFEST" \
-      "The one manifest: namespace $CLUSTER_NS, RBAC, the controller and the ClusterTriggerAuthentication. Apply as downloaded with kubectl apply --server-side -f $MANIFEST, then scaling-manager-keda.yaml in KEDA's namespace, then the settings (scaling-manager-admin.sh install does all three; docs/guides/kubectl-install)." \
+      "The one manifest: namespace $CLUSTER_NS, RBAC and the controller. Apply as downloaded with kubectl apply --server-side -f $MANIFEST, then scaling-manager-keda.yaml in KEDA's namespace, then the settings (scaling-manager-admin.sh install does all three; docs/guides/kubectl-install)." \
       "Nothing here names KEDA's namespace: label it $KEDA_NS_LABEL=true and set the kedaNamespace setting (scaling-manager-admin.sh install --keda-namespace <ns>). Never edit this file."
 
 # scaling-manager-keda.yaml: KEDA's side, with no namespace, applied in the
 # namespace KEDA runs in:
 #   kubectl apply --server-side -n <KEDA's namespace> -f scaling-manager-keda.yaml
-# KEDA's copy of the client certificate (Opaque, no data), and a Role to get
-# and update it by name, bound to the controller in $CLUSTER_NS.
+# KEDA's copy of the client certificate (Opaque, no data), a Role to get
+# and update it by name, bound to the controller in $CLUSTER_NS, and the
+# ClusterTriggerAuthentication: every keda.sh object of the install, so a
+# cluster without KEDA skips this file (scaling-manager-admin.sh --no-keda).
 {
-    for f in keda-copy-secret keda-copy-role keda-copy-rolebinding; do
+    for f in keda-auth-clustertriggerauthentication keda-copy-secret keda-copy-role keda-copy-rolebinding; do
         echo '---'
         release_source "$f"
     done
 } | yq 'select(.kind != null) | del(.metadata.namespace)' | label "$CLUSTER_NS" \
   | write scaling-manager-keda.yaml \
-      "The one manifest's side in KEDA's namespace, with no namespace: KEDA's copy of the scaler's client certificate, which the controller fills, and the Role that lets it, by name." \
+      "The one manifest's side in KEDA's namespace, with no namespace: KEDA's copy of the scaler's client certificate, which the controller fills, the Role that lets it, by name, and the ClusterTriggerAuthentication. Skip it on a cluster without KEDA." \
       "kubectl apply --server-side -n <KEDA's namespace> -f scaling-manager-keda.yaml"
 
 # scaling-manager-grants.yaml: the per-namespace grants of the one manifest,

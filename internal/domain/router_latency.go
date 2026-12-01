@@ -118,6 +118,46 @@ type RouterLatency struct {
 	// for byte.
 	Endpoints       []RouterEndpoint       `learnrec:"omitzero"`
 	PrefixProducers []RouterPrefixProducer `learnrec:"omitzero"`
+
+	// --- Recorded for the TTFT model, behind an option ---
+	//
+	// The router's per-request token distributions over the same window:
+	// cumulative histograms of tokens, as per-second rates at or under each
+	// bound, sorted by bound. Collected only while a learner recording is
+	// on AND its router-detail option is (learnrec.Options.RouterDetail, the
+	// capture's RecordRouterDetail), so a recording made without the option
+	// is written byte for byte as before; read by nothing yet. Nil when the
+	// router exports no such series, or the query failed.
+	//
+	// InputTokenBuckets is llm_d_epp_request_input_tokens_bucket, the
+	// prompt of every request the router served, including those that never
+	// reached a prefill Pod. CachedTokenBuckets is
+	// llm_d_epp_request_cached_tokens_bucket, the prompt tokens the model
+	// server reported read from its cache, in its response's usage; empty
+	// where the server reports none. OutputTokenBuckets is
+	// llm_d_epp_request_output_tokens_bucket. All three per model, a model
+	// reached under both labels summed, as TTFTBuckets is.
+	InputTokenBuckets  []LengthBucket `learnrec:"omitzero"`
+	CachedTokenBuckets []LengthBucket `learnrec:"omitzero"`
+	OutputTokenBuckets []LengthBucket `learnrec:"omitzero"`
+	// PrefixPredictedBuckets is the prefix producers' per-request
+	// predicted-cached-tokens histogram
+	// (llm_d_epp_prefix_predicted_cached_tokens_bucket), per producer and
+	// endpoint role, summed over the router Pods that serve the model as
+	// PrefixProducers is, sorted. Nil with no serving router Pod.
+	PrefixPredictedBuckets []RouterPrefixBuckets `learnrec:"omitzero"`
+}
+
+// RouterPrefixBuckets is one router prefix producer's per-request
+// histogram for one endpoint role, summed over the routers that serve a
+// model, over RouterLatency.WindowSeconds.
+type RouterPrefixBuckets struct {
+	// Plugin is the producer's plugin_name and Role its endpoint_role.
+	Plugin string `learnrec:"omitzero"`
+	Role   string `learnrec:"omitzero"`
+	// Buckets is the histogram, tokens, as per-second rates at or under
+	// each bound, sorted by bound.
+	Buckets []LengthBucket `learnrec:"omitzero"`
 }
 
 // RouterEndpoint is one model-server Pod as the routers that serve a model

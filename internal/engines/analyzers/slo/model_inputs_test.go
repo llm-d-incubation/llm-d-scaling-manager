@@ -49,6 +49,7 @@ func TestObserveModelInputs_ReportsWhereEachModelStands(t *testing.T) {
 	registry := prometheus.NewRegistry()
 	require.NoError(t, metrics.InitMetrics(registry))
 	a := New(nil, nil)
+	t.Cleanup(func() { waitNoRefit(t, a) })
 	in, router := modelInputsCycle()
 	assert.False(t, a.ReadsModelInputs(), "off from the constructor")
 	var n int

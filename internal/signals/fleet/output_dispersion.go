@@ -59,3 +59,57 @@ func OutputDispersion(replicas []domain.ReplicaMetrics, include func(domain.Repl
 	}
 	return shape.Dispersion(mean, squared), true
 }
+
+// OutputCycle is one cycle's output moments as a pool of cycles reads them:
+// Weight is the cycle's weight in the pool, Mean its E[O] and Squared its
+// bound on E[O^2]. Which cycles are read is the pool's (OutputPool).
+type OutputCycle struct {
+	Weight, Mean, Squared float64
+}
+
+// read reports whether a pool reads c: its E[O^2] is positive, and, under
+// EveryCycleRead, its E[O] is too. The zero pool asks nothing of E[O], as the
+// planner's shapeOf never has: a cycle with a bound and no positive length is
+// in its pool, and gives D 1 alone (shape.Dispersion).
+func (c OutputCycle) read(everyCycleRead bool) bool {
+	return c.Squared > 0 && (!everyCycleRead || c.Mean > 0)
+}
+
+// OutputPool is how cycles' moments are pooled into one D: the planner's
+// measured shape (learnreplay's shapeOf, over its last cycles) and a backtest
+// step's own D (whatifapi's outputDispersionOf, over the step), issue
+// llm-d-incubation/llm-d-scaling-manager#169. Pooled, not the mean of each
+// cycle's D: lengths that move from cycle to cycle are a spread the requests
+// hold too. Each caller weighs its cycles its own way, as given in Weight.
+//
+// The zero pool is the planner's shape: a cycle not read is left out. The
+// field is the backtest step's difference, kept as an option.
+type OutputPool struct {
+	// EveryCycleRead says one cycle not read leaves the pool unread, and a
+	// cycle is read only with both moments positive: the backtest step's,
+	// where a cycle that read an output length and no E[O^2] means the two
+	// are not one reading of the same rows.
+	EveryCycleRead bool
+}
+
+// Dispersion is D = (sum w E[O^2] / sum w) / (sum w E[O] / sum w)^2 over the
+// read cycles (shape.Dispersion), and whether it is a reading: false when no
+// read cycle carries weight, or, under EveryCycleRead, one cycle is not read.
+func (p OutputPool) Dispersion(cycles []OutputCycle) (float64, bool) {
+	var w, mean, squared float64
+	for _, c := range cycles {
+		if !c.read(p.EveryCycleRead) {
+			if p.EveryCycleRead {
+				return 0, false
+			}
+			continue
+		}
+		w += c.Weight
+		mean += c.Weight * c.Mean
+		squared += c.Weight * c.Squared
+	}
+	if !(w > 0) {
+		return 0, false
+	}
+	return shape.Dispersion(mean/w, squared/w), true
+}

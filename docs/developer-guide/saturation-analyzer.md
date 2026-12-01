@@ -908,6 +908,22 @@ over-read `E` over-states the token rate, the direction that under-orders,
 which is why a count above it is withheld rather than clamped. On an SGLang
 engine (`domain.ITLStep.PerToken`) every row is read as it is.
 
+The bound and its rounding allowance are one rule, `domain.AcceptedOverMax`
+(`domain.AcceptedRoundingAllowance`). A count within the allowance is read as
+read, not held at `num_speculative_tokens`.
+
+The v2 TPOT model's decode cycle (`whatif.DecodeCycleAcceptedAtMost`) and the
+planner's line rows (`itl.RowSequences`) read `E` by the same rule
+under `spec-accepted-at-most-k`. They read `E` as read
+(`domain.ReplicaMetrics.AcceptedPerStep` at 0), not held at k as the step
+budget holds it. Over `num_speculative_tokens` by more than the allowance,
+the row gives no token time, and its sequence count falls back to the running
+gauge. The switch is on in the planner (`learnreplay.PlannerSwitches`) and off
+from the slo analyzer's constructor, where such a row is still read as it is.
+These two and the ITL line are the readers of the rule. The planner's TTFT
+decode term reads a speculating row's count on its own
+(`prefill/decode_term.go`), outside it.
+
 A withheld reading counts as `noITL` in `itl-window`, which an idle replica
 reads too, so `noteITLWithheld` logs `itl-withheld` with the reason once when
 a variant's readings start being withheld or the reasons change (the
@@ -1105,10 +1121,12 @@ measured p90 interpolated in its bucket.
 `saturation.SwitchMoEBusiestRank` (`moe-dp-busiest-rank`, issue
 llm-d-incubation/llm-d-scaling-manager#312) is planner-only, off, and
 replay-only: no CLI flag or API field sets it, and it is not in
-`learnreplay.PlannerSwitches`. vLLM runs the data-parallel ranks of an
-expert-parallel MoE engine in lockstep, so a pod steps at its busiest rank,
-while its balancer evens out request counts, not KV. On, for a vLLM variant
-with expert parallelism over more than one local data-parallel rank
+`learnreplay.PlannerSwitches`. vLLM runs the data-parallel ranks of a MoE
+engine in lockstep, with or without expert parallelism, so a pod steps at its
+busiest rank, while its balancer evens out request counts, not KV. On, for a
+vLLM variant whose MoE class (`capacity.EngineParams.MoEClass`, issue
+llm-d-incubation/llm-d-scaling-manager#503) is `moe-tensor-parallel` or
+`moe-expert-parallel`, over more than one local data-parallel rank
 (`SaturationAnalyzer.BusiestRankFillFor`), `fitLines` hands the ITL tracker
 its rows with each fill carried to the busiest rank (`busiestRankRows`, the
 fill times `domain.ReplicaMetrics.BusiestRankFillRatio`, at most 1), so the
@@ -1642,7 +1660,11 @@ above the derived figure (`measuredYieldsToDerived`, `muChoice`):
   2x it this cycle (latched down to 1.6x): that replica sustains what it
   serves (`servedBounds`,
   `TestMuChoice_ALowMeasurementAServedRateContradictsYields`). With no line
-  there is nothing to yield to, and the measurement stands.
+  there is nothing to yield to, and the measurement stands, except on
+  prefill, which never has a line: there the measurement yields to the
+  highest rate a Ready replica served, by the same 2x and 1.6x latch
+  (`servedOverMeasured`, bucket `served-max`, reason
+  `yield-served-no-derived`, `TestServedOverMeasured_LatchesAtTheReturnRatio`).
 - **Its full siblings serve more.** A measurement under
   `SiblingMuTolerance` (0.8) of the lower median rate served by the
   variant's Ready replicas with a full cache, queued ones included, yields
@@ -1989,7 +2011,14 @@ owe different halves of the same request:
 | single role | — | `inputTokens + outputTokens` |
 
 The two hit rates are not the same figure: prefill is discounted at **its own**
-role's hit rate, because prefill is where the prefix cache lives.
+role's hit rate, because prefill is where the prefix cache lives. That rate is
+the role's computed hit (`fleetComputedHitRate`: one less the computed prompt
+tokens over the whole prompt tokens, the capacity planner's
+`whatif.PromptWindow.ComputedHit`), which counts an offload tier's and a KV
+connector's hits as well as the GPU's; the GPU prefix-cache hit rate only where
+no prefill row reads the computed tokens. The throughput key, mu's conversion,
+the served bound and this charge all take it, so the floor's quotient is a
+replica count.
 
 `withExpectedOutputTokens` fills `avgOutput` for output-generating replicas
 reporting none, so a cold fleet does not price its queue at zero — `mu` divides

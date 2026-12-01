@@ -144,15 +144,21 @@ func TestExport_EveryRecordedStringIsClassified(t *testing.T) {
 	// variant, statistic and learner. 164 with the router's per-endpoint
 	// series (#475): an endpoint's Pod, a prefix producer's plugin and role.
 	// 167 with EngineParams.ModelConfig (issues #501, #503): its Source and
-	// Error, redacted, and its Attention, vocabulary.
-	assert.Len(t, values, 167, "string value sites")
+	// Error, redacted, and its Attention, vocabulary. 170 with the config's
+	// sizes: its Architectures, redacted, and its DType and QuantMethod,
+	// vocabulary (capacity.ModelConfigWords). 172 with the router's
+	// predicted-cached-tokens histogram per producer: its plugin and role.
+	// 175 with the class table (issue #169): a predicted figure's Model,
+	// Source and Reason, vocabulary.
+	assert.Len(t, values, 175, "string value sites")
 	// 51 since learner PR 5c: LearnedState.StartSamples and StartAdmittedAt,
 	// keyed like StartSeconds, and AnalyzerResult.RoleStartSeeded, by role.
 	// 52 since 5d: LearnedState.StartCounted. 53 since ev-shindin/llm-scaling-manager#495's
 	// LearnedState.ITLBaselineAdmittedAt, keyed like ITLBaseline. 54 with J1's
 	// joint reading's Inputs, keyed by input. 55 with the TTFT reading's
-	// Statistics, keyed by statistic (issue #440).
-	assert.Len(t, keys, 55, "string-keyed maps")
+	// Statistics, keyed by statistic (issue #440). 56 with
+	// AnalyzerResult.RoleSplitDemand, keyed by role.
+	assert.Len(t, keys, 56, "string-keyed maps")
 }
 
 // canaryRecording is a small recording with one more event, of an owner the

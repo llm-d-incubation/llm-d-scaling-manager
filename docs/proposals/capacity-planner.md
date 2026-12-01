@@ -839,6 +839,10 @@ points at five corners each: every price is an optimised union bound, whose
 processor-sharing tail reads incomplete gamma functions. So the page should
 load the curves once per fleet, move the rate on drag, and price a target on
 release (the fallback under [Risks](#risks)). A faster price is engine work.
+Measured again on 2026-11-28 with the page's full request order, opening a
+source and fitting the experimental models dominate: a proposal to fit in the
+background and price against a snapshot is
+[Fit in the background, price against a snapshot](capacity-planner-async-fit.md).
 
 ## As built (phase 1)
 
@@ -1279,3 +1283,5 @@ None.
 - [SLO tiers](slo-tiers.md): the SLO analyzer, its configuration and the
   metrics the Grafana row reads.
 - [Capturing a window for what-if](../developer-guide/capacity-planner-capture.md).
+- [Fit in the background, price against a snapshot](capacity-planner-async-fit.md):
+  the page's latencies measured per interaction, and a background fitter.

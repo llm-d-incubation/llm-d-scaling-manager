@@ -52,15 +52,47 @@ func TestModelLearners_WindowsAreBounded(t *testing.T) {
 // pass, the background refit's flag is cleared, and the analyzer's lock is
 // free.
 func TestModelLearners_APanickingRefitIsHeld(t *testing.T) {
-	orig := fitMixtureWindow
-	t.Cleanup(func() { fitMixtureWindow = orig })
-	fitMixtureWindow = func([]whatif.FitCycle, time.Duration, int, float64, whatif.RankMixtureSwitches) whatif.MixtureWindowFit {
-		panic("a fit core's bug")
-	}
+	aPanickingRefitIsHeld(t)
+}
 
+// A fit stubbed on one analyzer is that analyzer's alone: a background
+// refit another analyzer has running, as a test that does not wait for its
+// own leaves one, neither races the stub nor calls it. A package-level stub
+// was both (issue #543): under -race the refit's read of it raced the
+// test's write, and a refit that read it after the write failed on the
+// stub's panic.
+func TestModelLearners_AStubIsTheAnalyzersOwn(t *testing.T) {
+	other := New(nil, nil)
+	in, router := modelInputsCycle()
+	in.ArrivalRate = 2
+	in.Config = ttftPolicy(500 * time.Millisecond)
+	fillAllInputs(&in, router)
+	other.beginCycle()
+	other.ObserveModelInputs(in, router)
+	t.Cleanup(func() {
+		waitNoRefit(t, other)
+		other.mu.Lock()
+		defer other.mu.Unlock()
+		w := other.models[reportModel("ns", "m")]
+		require.NotNil(t, w)
+		assert.NotContains(t, w.ttft.last.Abstained(), "the refit failed", "another analyzer's stub was called")
+	})
+
+	aPanickingRefitIsHeld(t)
+}
+
+// aPanickingRefitIsHeld is TestModelLearners_APanickingRefitIsHeld. The
+// stub is the analyzer's own (Analyzer.fitMixtureWindow), and the test does
+// not end before the analyzer's background refit has.
+func aPanickingRefitIsHeld(t *testing.T) {
+	t.Helper()
 	t0 := time.Date(2026, 11, 25, 0, 0, 0, 0, time.UTC)
 	clk := clocktesting.NewFakePassiveClock(t0)
 	a := New(nil, nil).WithClock(clk)
+	a.fitMixtureWindow = func([]whatif.FitCycle, time.Duration, int, float64, whatif.RankMixtureSwitches) whatif.MixtureWindowFit {
+		panic("a fit core's bug")
+	}
+	t.Cleanup(func() { waitNoRefit(t, a) })
 	in, router := modelInputsCycle()
 	in.ArrivalRate = 2
 	in.Config = ttftPolicy(500 * time.Millisecond)

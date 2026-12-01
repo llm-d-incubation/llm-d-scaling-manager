@@ -157,6 +157,42 @@ func endpointGauge(result *source.MetricResult, serving map[string]bool, label s
 	return out
 }
 
+// routerPrefixBuckets is the prefix producers' predicted-cached-tokens
+// histogram of the router Pods that serve modelID (routerServingPods), per
+// producer (plugin_name, endpoint_role), summed over those router Pods
+// (each counts its own requests), sorted. Nil when the placement or the
+// histogram query failed or was not asked, or no router Pod serves the
+// model. A router Pod that serves several models is left out, as in
+// routerPrefixProducers.
+func routerPrefixBuckets(results map[string]*source.MetricResult, modelID string) []domain.RouterPrefixBuckets {
+	placements, hist := results[registration.QuerySLORouterEndpointPlacements], results[registration.QuerySLORouterPrefixPredictedBuckets]
+	if placements == nil || placements.HasError() || hist == nil || hist.HasError() {
+		return nil
+	}
+	serving := routerServingPods(placements, modelID)
+	type key struct{ plugin, role string }
+	byProducer := map[key]map[float64]float64{}
+	for _, v := range readableValues(hist) {
+		le, ok := bucketBound(v)
+		if !ok || !serving[v.Labels[routerPodLabel]] {
+			continue
+		}
+		k := key{v.Labels["plugin_name"], v.Labels["endpoint_role"]}
+		if byProducer[k] == nil {
+			byProducer[k] = map[float64]float64{}
+		}
+		byProducer[k][le] += v.Value
+	}
+	var out []domain.RouterPrefixBuckets
+	for k, b := range byProducer {
+		out = append(out, domain.RouterPrefixBuckets{Plugin: k.plugin, Role: k.role, Buckets: sortedBuckets[domain.LengthBucket](b)})
+	}
+	slices.SortFunc(out, func(a, b domain.RouterPrefixBuckets) int {
+		return cmp.Or(cmp.Compare(a.Plugin, b.Plugin), cmp.Compare(a.Role, b.Role))
+	})
+	return out
+}
+
 // routerPrefixProducers is the prefix producers' counts of the serving
 // router Pods, per producer (plugin_name, endpoint_role), summed over the
 // router Pods (each counts its own requests), sorted. Nil with any of the

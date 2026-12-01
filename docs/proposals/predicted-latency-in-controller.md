@@ -133,7 +133,10 @@ failure counting (`query_type="slo_model_inputs"`, which
 `LLMSMMetricsCollectionFailing` leaves out). Each is an existing record-only
 or TTFT-target query; the v2 models add a third condition under which it is
 issued. The router's TTFT mean and TPOT histogram come from the same router
-queries through `CollectPredictionLatency`.
+queries through `CollectPredictionLatency`. While `slo-v2-remainder-spread`
+runs, it also asks the router's request-processing histogram with its _sum
+and _count (three more queries per namespace); a router that exports none
+is reported as the missing input `router-processing-histogram`.
 
 The values these queries fill are read today by other analyzers when present
 (`AvgQueueTime` and `AvgPrefillTime` by the saturation analyzer's busy-share
@@ -170,19 +173,23 @@ one core of a 22-core laptop, other work running):
 | TTFT refit (rank mixture, folds, held-out score) | 2.7 s | every 30 min per model, in the background, one model at a time | 270 s per 30 min: 15 % of one core, never on the decision path |
 | TPOT refit and the default R_q | 0.05 s | with the TTFT refit | 5 s per 30 min |
 | pricing: the mean, p90, p95 and the objective's percentile from one set of draws, and the prefill ask | 25 ms | at most once a minute per model | 2.5 s per minute, about 0.6 s per 15 s cycle, on the engine's loop |
-| the window | 13 MiB per model | held | 1.3 GiB; held for 16 models at most (`ModelMaxWindows`): 208 MiB |
+| the window | 12 MiB per model, 13 MiB with the remainder spread | held | 1.3 GiB; held for 16 models at most (`ModelMaxWindows`): 208 MiB |
 | queries | `6N` a cycle, `N` the namespaces | every cycle | 120 a cycle for 20 namespaces |
 
 The budgets the first draft set (200 ms per refit, 5 ms per pricing, 10 MB
 per model) do not hold for the rank mixture on a large P/D model: a refit
 calibrates the spread on two folds by bisection, each probe drawing 16,000
-requests per step, and the window keeps every cycle's histograms as maps.
+requests per step, and the window keeps every cycle's histograms.
 So the refits run every 30 minutes instead of every 5, in the background,
 one model at a time (a refit over 5 s spaces the next one twice as far),
-and a model is priced at most once a minute. The memory is the open cost:
-holding the histograms as slices, or the window as pooled steps, would cut
-it, at the price of a change to the fit cores' inputs that the parity test
-would then hold. Until then the analyzer keeps the windows of at most 16
+and a model is priced at most once a minute. The memory is the open cost.
+The window keeps the prefill pods' computed-token, prompt and queue-time
+histograms as exact-sized buckets rather than maps
+(`whatif.MixtureCycle.Compact`, which the fit pools to the same step), and
+no aggregated rank's decode side; the decode side's output lengths are
+still a map. Holding the window as pooled steps would cut it further, at
+the price of a change to the fit cores' inputs that the parity test would
+then hold. Until then the analyzer keeps the windows of at most 16
 models at once (`ModelMaxWindows`): the v2 models run for every passive
 model, and for every model with the utilization share in shadow, and 100
 windows would not fit in the controller's 512 MiB limit
@@ -227,7 +234,20 @@ figures, does not run, so a window would cost a slot for nothing.
    speculative tokens). A fit is used where it passes the planner's checks
    and at least half its held-out steps (TTFT: within 20 % of the router's
    mean; TPOT: the p90 in the measured bucket); a refit that does not pass
-   holds the fit in use for an hour (`ModelHoldFor`).
+   holds the fit in use for an hour (`ModelHoldFor`). Two switches, off from
+   the constructor and on in the planner's replay, tighten this gate:
+   `slo-v2-empty-gate-abstains` fails a fit whose folds scored no step (off,
+   such a fit passes), and `slo-v2-held-out-fold-spread` fits each TTFT
+   fold, spread included, as the learner would fit its steps alone (off,
+   the folds are scored at the window's spread, which was calibrated on the
+   steps they score). A fold under 12 h takes the default spread, so on the
+   learner's 13 h window both folds do. Three more switches, also off from
+   the constructor and on in the planner's replay, fit the planner's default
+   TTFT: `slo-v2-nl-line` fits the variant v2nl-line in place of v2, and
+   `slo-v2-kv-hold` and `slo-v2-remainder-spread` turn on its KV-deferral
+   hold and its remainder spread (inert without `slo-v2-nl-line`). Only
+   with `slo-v2-remainder-spread` on is the router's processing histogram
+   asked for and kept in the window, once per cycle.
 6. At most once a minute (`ModelPriceEvery`) the fit in use prices the
    current rate at the serving prefill pods (mean, p90, p95, the objective's
    percentile) and the prefill ask: the least pods, up to four times those
@@ -241,7 +261,14 @@ figures, does not run, so a window would cost a slot for nothing.
    TTFT mean, p90 and p95 beside its objective's percentile, the v2 TTFT,
    the default TPOT (its ITL line at the current fill, times R_q for the
    percentiles), the v2 TPOT p90 and p95 around the same mean, and the
-   learners' reports.
+   learners' reports. With `slo-tpot-below-band` (off from the constructor,
+   on in the planner's replay) the mean is read as the planner reads its
+   own (`whatif.Decode.MeanTPOT`, #169 item 3): the line held up by the
+   floor below the band, the floor kept by sequence count included, read
+   from the readings below the band each observed cycle keeps by the
+   planner's admission (`itl.BelowBandKeeper`). The readings live in the
+   model's window and start again with it; a pod unread for 30 minutes
+   (the line's horizon) is forgotten, and starts on a ramp if it returns.
 9. When the decisions are applied, the engine adds the v2 prefill ask of a
    passive or shadow model to `llmsm_replicas_suggested` under
    `learner="ttft-mixture"`: the higher of the analyzers' own and the ask.
@@ -290,19 +317,45 @@ separate decision with its own replay and GPU validation, as #169 requires;
 until then every active decision is the default models', and a passive or
 shadow model's v2 sizing is would-be only.
 
+## Planner-only rules
+
+Some of the planner's fit switches are not carried to the controller yet.
+Each is planner-only, off in the slo analyzer's TTFT learner
+(`modelMixtureSwitches`), with no slo switch that turns it on, and carrying
+it is tracked under #169:
+
+- The aggregated model (`whatif.RankMixtureSwitches.Agg`,
+  `--experimental-ttft=v2agg`, `ttftModel` `rank-mixture-agg`). It has no
+  score yet, so it is not carried until a scored pass on aggregated
+  recordings. `whatif.MixtureCycleOf` reads both-role rows as ranks on a
+  model with no prefill role, in the controller too; v2 refuses such a
+  window, and `TestModelLearners_TheAggregatedModelIsOff` holds the
+  learner to that.
+- v2's identifiability rule for the spread
+  (`whatif.RankMixtureSwitches.IdentSpread`,
+  `backtest --rank-mixture-ident-spread`). It failed the A4 check on lab P/D
+  recordings, so it is not carried until it passes.
+  `TestModelLearners_TheIdentSpreadRuleIsOff` holds it off in the learner.
+
 ## What waits for the Dec 6 freeze
 
 - The frozen forms of the two models: they change the fit cores in
   `internal/signals/whatif` and, where a model adds or drops a signal,
   `whatif.ModelInputs` and `predictionReadReplicaQueries`, in the same
   change. The parity test holds the controller to them.
-- The learned-state snapshot of the v2 fits, so a restart prices at once
-  rather than after the window refills (12 hours for the TTFT model).
+- The v2 window across a restart, so a restart prices at once rather than
+  after the window refills (12 hours for the TTFT model). Built behind
+  `slo-v2-window-evidence`, off from the constructor: the window keeps each
+  closed 5-minute step as the one `whatif.FitStep` the fits read of it, and
+  only its last steps as cycles; one ConfigMap per model stores it
+  (`scaling-manager-model-window-v1-<slot>`, about 326 KiB for a large P/D model's
+  full window, too large to sit beside the `v1` document), and a restart
+  restores it and refits. These are readings, not fits: the evidence row of
+  `shared-evidence-per-consumer-estimates.md`, step 1. Its turn-on evidence
+  is a shadow run scoring the steps' fits against the cycles' per class.
 - v2 figures for active models (`slo-v2-inputs`), and any active sizing
   with them: the turn-on rule below.
 - The #169 modes of the k2, ITL, mu and `V_P` learners for the knees.
-- A cheaper window (histograms as slices, or pooled steps) if fleets of
-  many large P/D models run the v2 models.
 
 ## Entities added
 

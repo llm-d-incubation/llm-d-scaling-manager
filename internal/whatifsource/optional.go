@@ -50,7 +50,9 @@ const (
 	// SourceDCGM is the NVIDIA DCGM exporter. Its series carry the
 	// exporter's own namespace in namespace, and the GPU's Pod in
 	// exported_namespace and exported_pod: they are selected by
-	// exported_namespace.
+	// exported_namespace. A Prometheus that honors the exporter's labels
+	// keeps the GPU's Pod namespace in namespace and writes no
+	// exported_namespace; such a series is selected by namespace.
 	SourceDCGM = "dcgm"
 )
 
@@ -325,15 +327,13 @@ func optionalFor(engine inferenceengine.Engine) []OptionalSeries {
 // series' count, and a prefix's count of every series it starts. All are
 // instant vectors, answered at every step of the window like the capture's
 // own queries. A DCGM series is selected by the namespace of the GPU's Pod,
-// not the exporter's.
+// not the exporter's: exported_namespace, or namespace on a series with no
+// exported_namespace (honorLabels: true).
 func OptionalQuery(s OptionalSeries, namespace string) string {
-	match := s.namespaceLabel() + `="` + source.EscapePromQLValue(namespace) + `"`
-	if s.Match != "" {
-		match += "," + s.Match
-	}
-	sel := s.Name + "{" + match + "}"
-	if s.Prefix {
-		sel = `{__name__=~"` + source.EscapePromQLValue(regexp.QuoteMeta(s.Name)) + `.+",` + match + "}"
+	ns := source.EscapePromQLValue(namespace)
+	sel := s.selector(s.namespaceLabel() + `="` + ns + `"`)
+	if s.Source == SourceDCGM {
+		sel += " or " + s.selector(`namespace="`+ns+`",exported_namespace=""`)
 	}
 	if !s.counter() {
 		return "count(" + sel + ")"
@@ -342,6 +342,18 @@ func OptionalQuery(s OptionalSeries, namespace string) string {
 		return "sum by (" + s.By + ") (" + sel + ")"
 	}
 	return "sum(" + sel + ")"
+}
+
+// selector is the series selector of s under the namespace matcher match:
+// its name, or every name a prefix starts, with its own matchers.
+func (s OptionalSeries) selector(match string) string {
+	if s.Match != "" {
+		match += "," + s.Match
+	}
+	if s.Prefix {
+		return `{__name__=~"` + source.EscapePromQLValue(regexp.QuoteMeta(s.Name)) + `.+",` + match + "}"
+	}
+	return s.Name + "{" + match + "}"
 }
 
 // checkOptional checks every optional series of the capture's engine over

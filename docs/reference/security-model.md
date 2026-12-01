@@ -129,6 +129,8 @@ in both).
 | get, update | configmaps named `scaling-manager-controller-status` | own namespace (`controller-status-role`) | publishing the policy version, limiter and optimizer mode the controller runs with ([status ConfigMap](operations.md#what-the-controller-is-running-with)) |
 | get, update | configmaps named `scaling-manager-learned-state` | own namespace (`learned-state-role`) | learned state across a restart, when `LEARNED_STATE_SNAPSHOT` is on |
 | create | configmaps (any name — `create` cannot be narrowed by name) | own namespace (`utilization-share-history-role`, `controller-status-role`, `learned-state-role`) | creating the history, status and learned-state ConfigMaps the first time |
+| update, delete | configmaps `scaling-manager-model-window-v1-0` to `-15` only | own namespace (`model-window-role`) | the slo analyzer's v2 windows, one ConfigMap per model, when `LEARNED_STATE_SNAPSHOT` and the window switch are on; delete removes the ConfigMap of a model no longer kept. The names are a fixed set of 16 slots, so no other ConfigMap in the namespace can be changed through this Role |
+| create | configmaps (any name: RBAC cannot limit create by name, as the object does not exist yet) | own namespace (`model-window-role`) | creates a slot the first time a model's window is written. A ConfigMap created under another name could not then be updated or deleted through this Role |
 | get, list, watch | nodes, nodes/status | **cluster** (`node-reader-role`) | resolving a variant's accelerator; required by the `gpu-inventory` limiter |
 | get, list | clusterqueues, cohorts, resourceflavors | **cluster** (`kueue-reader-role`) | the Kueue quota source; cohorts for cohort borrowing. Inert on a cluster without Kueue. Not created when the install sets `LLMSM_LIMITER=none` and no policy the controller reads uses Kueue |
 | get | namespaces, by name: the managed one only | **cluster** (`kueue-reader-role`) | its labels, to evaluate a ClusterQueue `namespaceSelector` |
@@ -287,6 +289,7 @@ the scaling, except of the Static roles of a DisaggregatedSet when the role writ
 | ConfigMap `scaling-manager-utilization-share-history` | the optimizer's need history | own namespace, utilization-share only |
 | ConfigMap `scaling-manager-controller-status` | the policy version, limiter and optimizer mode the controller runs with | own namespace, on every policy load |
 | ConfigMap `scaling-manager-learned-state` | the saturation analyzer's learned state | own namespace, `LEARNED_STATE_SNAPSHOT` only |
+| ConfigMaps `scaling-manager-model-window-v1-0` to `-15` | the slo analyzer's v2 windows, one per model | own namespace, `LEARNED_STATE_SNAPSHOT` and the window switch only (off in this release) |
 | Warm-pool supervisor (HTTP, not the API) | start, sleep, wake and stop engine instances | warm pool only |
 
 A cluster-scoped grant to patch pods is therefore a grant to change which pods

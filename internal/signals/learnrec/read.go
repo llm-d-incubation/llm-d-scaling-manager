@@ -167,6 +167,7 @@ func readLine(line []byte) (RawEvent, error) {
 // other line, which encoding/json reads.
 func canonicalEnvelope(line []byte) (envelope, bool) {
 	var env envelope
+	countChecked()
 	if !json.Valid(line) {
 		return env, false
 	}

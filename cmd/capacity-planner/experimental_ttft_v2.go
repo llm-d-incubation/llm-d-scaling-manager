@@ -30,6 +30,18 @@ const experimentalTTFTV2 = "v2"
 // (whatifapi's fitRankMixtureSteps).
 const experimentalTTFTV2NLLine = "v2nl-line"
 
+// experimentalTTFTV2Agg is the flag's value that asks for the rank
+// mixture's aggregated model (whatif.QueueRankMixtureAgg), for a fleet of
+// aggregated pods, wherever =v2nl-line is taken; the default keeps refusing
+// aggregated TTFT.
+const experimentalTTFTV2Agg = "v2agg"
+
+// experimentalTTFTAggUsage is the help for =v2agg, on every command that
+// takes it.
+const experimentalTTFTAggUsage = "=v2agg prices an aggregated fleet (pods of the both role) with the experimental aggregated model: " +
+	"the prompt served inside the pods' decode steps, the step time from their ITL line, priced at the router's arrivals and " +
+	"refused as saturated where the step has no time (flagged the same)"
+
 // experimentalTTFTNLLineUsage is the help for =v2nl-line, on every command
 // that takes it.
 const experimentalTTFTNLLineUsage = "=v2nl-line prices with its variant that measures each part of the non-queue time on its own, " +
@@ -95,11 +107,15 @@ type experimentalTTFTValue struct {
 	switches, v2 *bool
 	// nlLine, where set, takes =v2nl-line: v2 and nlLine both true.
 	nlLine *bool
+	// agg, where set, takes =v2agg: v2 and agg both true.
+	agg *bool
 }
 
 // String is the value.
 func (v experimentalTTFTValue) String() string {
 	switch {
+	case v.v2 != nil && *v.v2 && v.agg != nil && *v.agg:
+		return experimentalTTFTV2Agg
 	case v.v2 != nil && *v.v2 && v.nlLine != nil && *v.nlLine:
 		return experimentalTTFTV2NLLine
 	case v.v2 != nil && *v.v2:
@@ -115,7 +131,7 @@ func (v experimentalTTFTValue) Set(s string) error {
 	switch s {
 	case "true", "v1":
 		*v.switches, *v.v2 = true, false
-	case "false":
+	case "false", whatif.ModelOff:
 		*v.switches, *v.v2 = false, false
 	case experimentalTTFTV2:
 		*v.switches, *v.v2 = false, true
@@ -124,11 +140,19 @@ func (v experimentalTTFTValue) Set(s string) error {
 			return fmt.Errorf("--%s=%s is backtest's, serve's, at-replicas' and day-plan's", experimentalTTFTFlag, s)
 		}
 		*v.switches, *v.v2 = false, true
+	case experimentalTTFTV2Agg:
+		if v.agg == nil {
+			return fmt.Errorf("--%s=%s is backtest's, serve's, at-replicas' and day-plan's", experimentalTTFTFlag, s)
+		}
+		*v.switches, *v.v2 = false, true
 	default:
-		return fmt.Errorf("want --%s, --%s=false or --%s=%s", experimentalTTFTFlag, experimentalTTFTFlag, experimentalTTFTFlag, experimentalTTFTV2)
+		return fmt.Errorf("want --%s, --%s=false (or =off), --%s=%s or --%s=%s", experimentalTTFTFlag, experimentalTTFTFlag, experimentalTTFTFlag, experimentalTTFTV2, experimentalTTFTFlag, experimentalTTFTV2NLLine)
 	}
 	if v.nlLine != nil {
 		*v.nlLine = s == experimentalTTFTV2NLLine
+	}
+	if v.agg != nil {
+		*v.agg = s == experimentalTTFTV2Agg
 	}
 	return nil
 }
@@ -152,19 +176,12 @@ func withRankMixture(path string, res *whatifapi.Resolved, keep *whatifapi.Cycle
 // rankMixtureFrom is withRankMixture on a source already open: a recording
 // file or a captured window, as serve reads it.
 func rankMixtureFrom(open learnreplay.Source, res *whatifapi.Resolved) error {
-	v := learnreplay.SeriesVariants{Decode: res.Inputs.Fleet.Decode.Variant}
-	if p := res.Inputs.Fleet.Prefill; p != nil {
-		v.Prefill = p.Variant
-	}
-	cycles, err := learnreplay.MixtureSeriesFrom(open, learnreplay.StateQuery{Namespace: res.Inputs.Namespace, ModelID: res.Inputs.Model}, v)
+	cycles, err := learnreplay.MixtureSeriesFrom(open, learnreplay.StateQuery{Namespace: res.Inputs.Namespace, ModelID: res.Inputs.Model},
+		fleetVariants(res))
 	if err != nil {
 		return err
 	}
-	if len(cycles) != len(res.Series) {
-		return fmt.Errorf("the rank mixture read %d cycles of the recording and the series %d", len(cycles), len(res.Series))
-	}
-	res.Mixture = cycles
-	return nil
+	return setMixture(res, cycles)
 }
 
 // prefillSlotsOf is K, the prompts a prefill rank runs at once, as the
@@ -191,9 +208,9 @@ func (f *answerFlags) experimentalReport(ctx context.Context, rep *whatifapi.Rep
 		return err
 	}
 	req := whatifapi.InputsRequest{Model: f.model, PrefillVariant: f.prefillVariant, DecodeVariant: f.variant, PrefillVPPlateau: f.vpPlateau,
-		PrefillHitAtCount: f.hitAtCount, PrefillVPServiceLine: f.vpServiceLine, PrefillFLoadCurve: f.fLoadCurve, Source: &whatifapi.SourceRequest{Kind: whatifapi.SourceRecording, Name: filepath.Base(f.recording), Cycle: cycle}}
+		PrefillHitAtCount: f.hitAtCount, PrefillVPServiceLine: f.vpServiceLine, PrefillFLoadCurve: f.fLoadCurve, DecodeLoopGain: f.decodeLoopGain, Source: &whatifapi.SourceRequest{Kind: whatifapi.SourceRecording, Name: filepath.Base(f.recording), Cycle: cycle}}
 	if f.rankMixtureTTFT {
-		req.TTFTModel = rankMixtureModel(f.rankMixtureNLLine)
+		req.TTFTModel = rankMixtureModel(f.rankMixtureNLLine, f.rankMixtureAgg)
 	}
 	if f.tpotDistribution {
 		req.TPOTModel = f.tpotModel
@@ -207,8 +224,9 @@ func (f *answerFlags) experimentalReport(ctx context.Context, rep *whatifapi.Rep
 		return err
 	}
 	if f.rankMixtureTTFT {
-		rep.TTFTModel = whatifapi.ApplyTTFTModel(res, rep, q,
-			f.rankMixtureFit.options(req.TTFTModel, stratifiedOr(f.rankMixtureStratified)))
+		o := f.rankMixtureFit.options(req.TTFTModel, stratifiedOr(f.rankMixtureStratified))
+		o.Fallback = f.ttftFallback
+		rep.TTFTModel = whatifapi.ApplyTTFTModel(res, rep, q, o)
 	}
 	if f.tpotDistribution {
 		rep.TPOTModel = whatifapi.ApplyTPOTModel(res, rep, q, f.tpotFit.steps())
@@ -221,16 +239,40 @@ func (f *answerFlags) experimentalReport(ctx context.Context, rep *whatifapi.Rep
 // (whatif.QueueRankMixtureNLLine): the name a backtest's, a source's and a
 // server's request carry (whatifapi BacktestRequest.TTFTModel,
 // InputsRequest.TTFTModel, Config.TTFTModel).
-func rankMixtureModel(nlLine bool) string {
-	if nlLine {
+func rankMixtureModel(nlLine, agg bool) string {
+	switch {
+	case agg:
+		return string(whatif.QueueRankMixtureAgg)
+	case nlLine:
 		return string(whatif.QueueRankMixtureNLLine)
 	}
 	return string(whatif.QueueRankMixture)
 }
 
+// aggEngineOf is the aggregated pods' engine flags as res's recording
+// states them (its decode-role variant, the both role of an aggregated
+// fleet), for whatif.QueueRankMixtureAgg: nil where none are read. A
+// default the flags did not state is not read: K and the step budget are
+// then the fit's.
+func aggEngineOf(res *whatifapi.Resolved) *whatif.AggEngine {
+	s, ok := res.Pricer.(*servedState)
+	if !ok {
+		return nil
+	}
+	p := variantParams(s.st, res.Inputs.Fleet.Decode.Variant)
+	if p == nil || (!p.MaxNumSeqsSet && p.MaxNumBatchedTokens <= 0) {
+		return nil
+	}
+	return &whatif.AggEngine{Read: true, Slots: p.PrefillSlots(), Chunked: p.ChunkedPrefillEnabled, Budget: max(p.MaxNumBatchedTokens, 0),
+		DataParallel: p.DataParallelSize, ExpertParallel: p.ExpertParallel}
+}
+
 // rankMixtureValue is the --experimental-ttft value the answer was asked
-// with, v2 or v2nl-line, for its messages.
+// with, v2, v2nl-line or v2agg, for its messages.
 func (f *answerFlags) rankMixtureValue() string {
+	if f.rankMixtureAgg {
+		return experimentalTTFTV2Agg
+	}
 	if f.rankMixtureNLLine {
 		return experimentalTTFTV2NLLine
 	}

@@ -30,6 +30,7 @@ import (
 // the analyzer as a sloStateKeeper, whose test doubles need not implement it.
 type modelInputsObserver interface {
 	ReadsModelInputs() bool
+	ReadsRouterProcessing() bool
 	ObserveModelInputs(in domain.AnalyzerInput, router *domain.RouterLatency) map[string]slo.ModelCoverage
 	ModelPrefillAsk(namespace, modelID string) (slo.ModelPrefillAsk, bool)
 }
@@ -107,7 +108,7 @@ func (e *Engine) observeModelInputs(ctx context.Context, data *modelData, policy
 	in := domain.AnalyzerInput{Namespace: data.namespace, ModelID: data.modelID,
 		ReplicaMetrics: sameReplicas(rows, data.replicaMetrics), VariantStates: data.variantStates,
 		ArrivalRate: data.arrivalRate, Config: policy}
-	router := e.ReplicaMetricsCollector.CollectPredictionLatency(ctx, data.modelID, data.namespace)
+	router := e.ReplicaMetricsCollector.CollectPredictionLatency(ctx, data.modelID, data.namespace, obs.ReadsRouterProcessing())
 	published := obs.ObserveModelInputs(in, router) != nil
 	if e.sloModelInputs == nil {
 		e.sloModelInputs = map[string][2]string{}

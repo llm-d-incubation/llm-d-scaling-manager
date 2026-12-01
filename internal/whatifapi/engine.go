@@ -24,6 +24,22 @@ type SourceLister interface {
 	Sources(ctx context.Context) (SourcesResponse, error)
 }
 
+// SourceIdentifier is implemented by a Resolver that can name the version of
+// the bytes a request's source reads now without resolving it: a recording
+// file's identity, size, modification time and hash. The server answers a
+// request it resolved before on the same version from what it resolved
+// then, and resolves again once the version moves. ok is false for a source
+// with no such version (a Prometheus window), one that cannot be named now,
+// or a request that ended; the request is then resolved as it would be
+// without this. previous, when set, is a version named before: an
+// implementation may answer it without reading the source again where the
+// source's cheap marks (a file's identity, size and time) did not move. The
+// server passes it to check that a resolve read the version it looked up.
+// The version is never shown: it may name a server path.
+type SourceIdentifier interface {
+	SourceVersion(ctx context.Context, req InputsRequest, previous string) (version string, ok bool)
+}
+
 // Resolved is a source resolved: the inputs as the API reports them, less
 // their id, and the Pricer that prices fleets from them.
 type Resolved struct {
@@ -39,7 +55,8 @@ type Resolved struct {
 	Series []SeriesSample
 	// Latency is each cycle's measured latency, Latency[i] the cycle of
 	// Series[i], for a backtest (POST /v1/backtest); nil where the source
-	// carries none. Nothing that prices a fleet reads it.
+	// carries none. Nothing that prices a fleet reads it; a plan's
+	// estimates read its trends (Config.Estimates, entryTrends).
 	Latency []LatencySample
 	// Config is the configuration the source says the fleet ran, which a
 	// backtest compares between its fit and its test.
@@ -85,6 +102,9 @@ type Resolved struct {
 // decoding).
 type EngineSlots struct {
 	PrefillSlots, DecodeSlots, SpecTokens int
+	// Aggregated is the aggregated pods' engine flags as read, for
+	// whatif.QueueRankMixtureAgg; nil where none are read.
+	Aggregated *whatif.AggEngine
 }
 
 // Pricer builds the fleet a scenario prices. It must be safe to call from
@@ -93,6 +113,29 @@ type Pricer interface {
 	// Fleet is the fleet at k. An error is a knob the CLI refuses as a usage
 	// error (InputError); a refusal of the data is a figure's, not an error.
 	Fleet(k Knobs) (Fleet, error)
+}
+
+// TimedFleet is a Fleet that can charge the pricing of its figures' bands,
+// at the corners of V_P and f, to a request's Timing (StageCorners).
+type TimedFleet interface {
+	Fleet
+	// WithTiming is the fleet charging its corners to t.
+	WithTiming(t *Timing) Fleet
+}
+
+// fleetFor is pr's fleet at k, charging its corners to ctx's Timing where
+// it can.
+func fleetFor(ctx context.Context, pr Pricer, k Knobs) (Fleet, error) {
+	fl, err := pr.Fleet(k)
+	if err != nil {
+		return nil, err
+	}
+	if t := timingOf(ctx); t != nil {
+		if tf, ok := fl.(TimedFleet); ok {
+			return tf.WithTiming(t), nil
+		}
+	}
+	return fl, nil
 }
 
 // Knobs is what changes the fleet a scenario prices: the replica counts, the

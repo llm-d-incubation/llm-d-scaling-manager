@@ -64,10 +64,12 @@ func TestCodec_R1FieldsAreLeftOutWhileZero(t *testing.T) {
 			"RenderRate", "RenderRateKnown", "TPOTBuckets", "QueueMin", "QueueMinKnown", "GroupEngines",
 			"ExternalPrefixCacheHitTokenRate", "ExternalPrefixCacheHitTokenRateKnown", "ExternalPrefixCacheQueryTokenRate",
 			"ExternalPrefixCacheQueryTokenRateKnown", "CachedTokenRateBySource", "KVTransferRates",
-			"KVReuseGapBuckets", "KVIdleBeforeEvictBuckets", "IterationTokensBuckets"},
+			"KVReuseGapBuckets", "KVIdleBeforeEvictBuckets", "IterationTokensBuckets",
+			"PrefillTimeBuckets", "DecodeTimeBuckets", "KVTransferTimeBuckets"},
 		reflect.TypeFor[domain.RouterLatency](): {"TTFTSumRate", "TTFTCountRate", "TPOTBuckets", "FlowControlWaitBuckets",
 			"ProcessingBuckets", "ProcessingSumRate", "ProcessingCountRate", "RenderSumRate", "RenderCountRate",
-			"PrefixPredictedTokenRate", "PrefixBestAvailableTokenRate", "Endpoints", "PrefixProducers"},
+			"PrefixPredictedTokenRate", "PrefixBestAvailableTokenRate", "Endpoints", "PrefixProducers",
+			"InputTokenBuckets", "CachedTokenBuckets", "OutputTokenBuckets", "PrefixPredictedBuckets"},
 		reflect.TypeFor[Input](): {"RouterLatency", "FlowControlPools"},
 	}
 	for typ, added := range r1 {
@@ -79,10 +81,10 @@ func TestCodec_R1FieldsAreLeftOutWhileZero(t *testing.T) {
 		}
 		assert.ElementsMatch(t, added, tagged, "%s: the omitzero fields are R1's", typ)
 	}
-	// Every field of a pool, a router endpoint and a prefix producer is
-	// new, so all are left out while zero.
+	// Every field of a pool, a router endpoint, a prefix producer and its
+	// histogram is new, so all are left out while zero.
 	for _, typ := range []reflect.Type{reflect.TypeFor[domain.FlowControlPool](), reflect.TypeFor[domain.RouterEndpoint](),
-		reflect.TypeFor[domain.RouterPrefixProducer]()} {
+		reflect.TypeFor[domain.RouterPrefixProducer](), reflect.TypeFor[domain.RouterPrefixBuckets]()} {
 		for i := range typ.NumField() {
 			assert.Equal(t, OmitZeroTag, typ.Field(i).Tag.Get("learnrec"), "%s.%s", typ, typ.Field(i).Name)
 		}

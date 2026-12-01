@@ -3,6 +3,7 @@ package slo
 import (
 	"fmt"
 	"runtime/debug"
+	"slices"
 
 	ctrl "sigs.k8s.io/controller-runtime"
 
@@ -42,6 +43,13 @@ const SwitchV2Inputs = "slo-v2-inputs"
 // for an active model (SwitchV2Inputs).
 func (a *Analyzer) ReadsModelInputs() bool { return a.v2Inputs }
 
+// ReadsRouterProcessing reports whether the v2 TTFT learner reads the
+// router's request-processing histogram (SwitchV2RemainderSpread, or a
+// model the class table can earn that reads it: keepsProcessing): the
+// engine asks the collector for it only then, and the window keeps it only
+// then, so with the switch off neither its queries nor its memory are paid.
+func (a *Analyzer) ReadsRouterProcessing() bool { return a.keepsProcessing() }
+
 // modelLearner is one v2 latency learner: its name in the learner
 // vocabulary and the objective it predicts.
 type modelLearner struct {
@@ -57,7 +65,9 @@ var modelLearners = []modelLearner{
 
 // ModelCoverage is where one v2 model stands for a model after a cycle:
 // Reason is one of constants.SLOModelReasons, Missing the inputs not read,
-// in whatif.ModelInputs' order.
+// in whatif.ModelInputs' order, then the TTFT model's
+// whatif.InputRouterProcessingHistogram while SwitchV2RemainderSpread runs
+// and the router reported none.
 type ModelCoverage struct {
 	Learner string
 	Reason  string
@@ -112,10 +122,21 @@ func (a *Analyzer) ObserveModelInputs(in domain.AnalyzerInput, router *domain.Ro
 		if len(c.Missing) > 0 && c.Reason != constants.SLOModelPriced && c.Reason != constants.SLOModelModelLimit {
 			c.Reason = constants.SLOModelSignalMissing
 		}
+		if l.objective == whatif.ObjectiveTTFT && a.keepsProcessing() && !readsProcessing(router) {
+			// Reported, not a reason: the spread draws the remainder as its
+			// line without it, and the fit still prices.
+			c.Missing = append(slices.Clone(c.Missing), whatif.InputRouterProcessingHistogram)
+		}
 		out[l.objective] = c
 		metrics.RecordSLOModelInputs(in.Namespace, in.ModelID, l.objective, c.Reason, c.Missing)
 	}
 	return out
+}
+
+// readsProcessing says router carries the router's request-processing
+// histogram, as the remainder spread reads it (whatif.FitCycleOf).
+func readsProcessing(router *domain.RouterLatency) bool {
+	return router != nil && len(router.ProcessingBuckets) > 0
 }
 
 // locked runs f under a.mu, released however f returns.

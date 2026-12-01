@@ -49,8 +49,8 @@ func belowInput(itl, itl2 float64) domain.AnalyzerInput {
 func TestLineSamples_TheFloorBelowTheBandReadsOnlyDecodeOffARamp(t *testing.T) {
 	l := noteCycles(lineT0, repeated(30, belowInput(0.011, 0.012))...)
 	// Cycles 9 to 30 are off a ramp: 22 cycles of two pods.
-	assert.Len(t, l.below["dec"], 44)
-	assert.Empty(t, l.below["pf"])
+	assert.Len(t, decodeBelow(l), 44)
+	assert.Nil(t, l.below.Evidence("pf"))
 	assert.InDelta(t, 0.011, floorOf(l), 1e-15)
 }
 
@@ -60,7 +60,7 @@ func TestLineSamples_OneLowWindowDoesNotSetTheFloor(t *testing.T) {
 	in := repeated(30, belowInput(0.011, 0.012))
 	in[20] = belowInput(0.001, 0.012)
 	l := noteCycles(lineT0, in...)
-	assert.InDelta(t, 0.001, slicesMin(l.below["dec"]), 1e-15, "the outlier was read")
+	assert.InDelta(t, 0.001, slicesMin(decodeBelow(l)), 1e-15, "the outlier was read")
 	assert.InDelta(t, 0.011, floorOf(l), 1e-15, "and passed over")
 }
 
@@ -69,7 +69,7 @@ func TestLineSamples_OneLowWindowDoesNotSetTheFloor(t *testing.T) {
 func TestLineSamples_TooFewReadingsBelowTheBandIsNoFloor(t *testing.T) {
 	// Cycles 9 to 12 are off a ramp: 8 readings, under itl.BelowBandMinReadings.
 	l := noteCycles(lineT0, repeated(12, belowInput(0.011, 0.012))...)
-	assert.Len(t, l.below["dec"], 8)
+	assert.Len(t, decodeBelow(l), 8)
 	assert.Zero(t, floorOf(l))
 	assert.Zero(t, itl.BelowBandFloor(make([]float64, itl.BelowBandMinReadings-1)))
 }
@@ -80,7 +80,7 @@ func TestLineSamples_TheFloorAgesOut(t *testing.T) {
 	in := repeated(30, belowInput(0.005, 0.005))
 	in = append(in, repeated(itl.BelowBandWindow/2+10, belowInput(0.011, 0.012))...)
 	l := noteCycles(lineT0, in...)
-	assert.Len(t, l.below["dec"], itl.BelowBandWindow)
+	assert.Len(t, decodeBelow(l), itl.BelowBandWindow)
 	assert.InDelta(t, 0.011, floorOf(l), 1e-15)
 }
 
@@ -138,6 +138,12 @@ func TestLineSamples_TheFloorIsKeptByItsCount(t *testing.T) {
 func floorOf(l *lineSamples) float64 {
 	f, _ := l.leastBelowBand("dec")
 	return f
+}
+
+// decodeBelow is the readings the decode variant kept below the band.
+func decodeBelow(l *lineSamples) []itl.Observation {
+	readings, _ := l.below.Evidence("dec").BelowBand()
+	return readings
 }
 
 func slicesMin(xs []itl.Observation) float64 {

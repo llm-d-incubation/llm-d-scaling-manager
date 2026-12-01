@@ -64,6 +64,10 @@ type captureFlags struct {
 	out         string
 	// lmcacheNamespace is capture's --lmcache-namespace.
 	lmcacheNamespace string
+	// engineDetail is capture's --record-engine-detail.
+	engineDetail bool
+	// routerDetail is capture's --record-router-detail.
+	routerDetail bool
 }
 
 func runCapture(ctx context.Context, args []string, out, warn io.Writer) error {
@@ -76,6 +80,12 @@ func runCapture(ctx context.Context, args []string, out, warn io.Writer) error {
 	fs.StringVar(&f.modelConfig, modelConfigFlag, "", modelConfigUsage+"; recorded with every variant, which must all serve one model")
 	fs.StringVar(&f.lmcacheNamespace, "lmcache-namespace", "", "the namespace LMCache's multi-process server runs in, "+
 		"where its series are checked; --namespace when empty")
+	fs.BoolVar(&f.engineDetail, "record-engine-detail", false, "also record vLLM's prefill, decode and NIXL transfer time "+
+		"histograms, and each variant's engine configuration from llmsm_engine_config and vllm:cache_config_info, "+
+		"once per change (five more range queries)")
+	fs.BoolVar(&f.routerDetail, "record-router-detail", false, "also record the router's per-request prompt, cached-prompt "+
+		"and output token histograms per model, and its prefix producers' predicted cached tokens histogram per producer, "+
+		"at every step (four more range queries, in --namespace only)")
 	if ok, err := parse(fs, args); !ok {
 		return err
 	}
@@ -84,6 +94,8 @@ func runCapture(ctx context.Context, args []string, out, warn io.Writer) error {
 		return redactedError(err, f.prometheus)
 	}
 	opts.LMCacheNamespace = f.lmcacheNamespace
+	opts.RecordEngineDetail = f.engineDetail
+	opts.RecordRouterDetail = f.routerDetail
 	// Written beside -o and renamed over it once whole: a failed or
 	// cancelled capture leaves the file that was there.
 	var sum *whatifsource.Summary
@@ -103,7 +115,11 @@ func runCapture(ctx context.Context, args []string, out, warn io.Writer) error {
 		if role == "" {
 			role = "both"
 		}
-		fmt.Fprintf(out, "  %s/%s  %s  %d GPU %s  %s\n", v.ModelID, v.Name, role, v.GpuCount, v.Accelerator, engineText(&v.Params))
+		accel := v.Accelerator
+		if v.AcceleratorMiB > 0 {
+			accel = fmt.Sprintf("%s (%d MiB)", accel, v.AcceleratorMiB)
+		}
+		fmt.Fprintf(out, "  %s/%s  %s  %d GPU %s  %s\n", v.ModelID, v.Name, role, v.GpuCount, accel, engineText(&v.Params))
 	}
 	for _, flag := range sum.Flags {
 		fmt.Fprintf(out, "  flag: %s\n", flag)
@@ -116,6 +132,9 @@ func runCapture(ctx context.Context, args []string, out, warn io.Writer) error {
 		present, absent, len(sum.Optional)-present-absent)
 	for _, line := range lines {
 		fmt.Fprintf(out, "  %s\n", line)
+	}
+	if opts.RecordEngineDetail {
+		fmt.Fprintf(out, "engine configurations recorded: %d\n", sum.EngineConfigs)
 	}
 	fmt.Fprintf(out, "wrote %s\n", f.out)
 	return nil

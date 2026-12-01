@@ -8,6 +8,7 @@ import (
 
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/balance"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/prefill"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
 )
 
 // SchemaVersion is the API's own schema version. Removing, renaming or
@@ -52,6 +53,11 @@ type InputsRequest struct {
 	// --prefill-f-load-curve): opt-in, off by default, validated on lab
 	// recordings only, so every figure reads outside the validated region.
 	PrefillFLoadCurve bool `json:"prefillFLoadCurve,omitempty"`
+	// DecodeLoopGain reports each decode TPOT's loop gain, and flags
+	// DecodeLoopGain one whose fill amplifies its ITL line's slope (the
+	// CLI's --decode-loop-gain): opt-in, off by default. No figure moves;
+	// a flagged one reads outside the validated region.
+	DecodeLoopGain bool `json:"decodeLoopGain,omitempty"`
 	// ExperimentalTTFT prices TTFT with the TTFT model's switches that are
 	// off by default (the CLI's --experimental-ttft): for demonstration,
 	// not validated. Every prefill and TTFT figure is flagged
@@ -163,6 +169,9 @@ type InputsResponse struct {
 	// PrefillFLoadCurve says the source was read with f against the load
 	// (InputsRequest.PrefillFLoadCurve); absent otherwise.
 	PrefillFLoadCurve bool `json:"prefillFLoadCurve,omitempty"`
+	// DecodeLoopGain says the source's decode TPOTs carry their loop gain
+	// (InputsRequest.DecodeLoopGain); absent otherwise.
+	DecodeLoopGain bool `json:"decodeLoopGain,omitempty"`
 	// ExperimentalTTFT says the source was read with the experimental TTFT
 	// model (InputsRequest.ExperimentalTTFT); absent otherwise.
 	ExperimentalTTFT bool `json:"experimentalTTFT,omitempty"`
@@ -172,6 +181,14 @@ type InputsResponse struct {
 	// TPOTModel is the experimental TPOT model the main view prices with,
 	// as fitted on the source (InputsRequest.TPOTModel); absent otherwise.
 	TPOTModel *TPOTModelInfo `json:"tpotModel,omitempty"`
+	// Models is which TTFT and TPOT models the main view prices with, and
+	// why: asked, earned by the fleet's class (whatif.ModelByClass), or
+	// classic (SelectModelsFor).
+	Models *ModelSelections `json:"models,omitempty"`
+	// ClassSignals is what the resolver read the fleet's class from
+	// (ClassOfInputs); never sent. Nil from a resolver that read none: the
+	// class is then read off Fleet.
+	ClassSignals *whatif.ClassSignals `json:"-"`
 	// Measured is the source's busiest UTC hour and the TTFT and TPOT the
 	// router measured over it (BusiestHourMeasured); absent with no router
 	// histogram. It is measured, never priced.
@@ -272,8 +289,20 @@ type EngineInfo struct {
 // or over the budget: completions of prompts the budget chunked. Share, the
 // share above NearTokens (the largest bound under 90% of the budget), is a
 // diagnostic. TopTokens is the bound at or under which 99.9% of the
-// iterations counted, a floor where TopOpen. Reported only: no figure reads
-// it yet.
+// iterations counted, a floor where TopOpen.
+//
+// Where the planner reads them (saturation.SwitchStepBudgetPromptReading, on
+// by default), the class also binds where PromptOverShare reaches 5% (the
+// same share, of requests): the share of computed prompts (Prompts of them)
+// above PromptBoundTokens, the smallest bound of their histogram at or over
+// the budget, each of them chunked. Where the iterations have no bound at or
+// over the budget (BoundTokens absent), the prompts alone can read binds.
+// PromptBoundTokens marks the reading: all three are absent where it was not
+// read, and promptOverShare is also absent where it read 0.
+//
+// The class cannot see a budget filled by several prompts each under it:
+// no iteration then counts more than the budget (capacity's
+// step_budget_binding.go says why). Reported only: no figure reads it yet.
 type StepBudgetBinding struct {
 	Class       string  `json:"class"`
 	Reason      string  `json:"reason,omitempty"`
@@ -283,6 +312,10 @@ type StepBudgetBinding struct {
 	Share       float64 `json:"share"`
 	TopTokens   float64 `json:"topTokens,omitempty"`
 	TopOpen     bool    `json:"topOpen,omitempty"`
+
+	Prompts           float64 `json:"prompts,omitempty"`
+	PromptBoundTokens float64 `json:"promptBoundTokens,omitempty"`
+	PromptOverShare   float64 `json:"promptOverShare,omitempty"`
 }
 
 // Observed is the traffic the source saw.
@@ -364,9 +397,18 @@ type Term struct {
 // bootstrap band over the ITL line's readings (the 10th to the 90th
 // percentile); Sensitivity the span over V_P and f either way.
 type Figure struct {
-	Value           *float64 `json:"value,omitempty"`
-	Unit            string   `json:"unit,omitempty"`
-	Band            *Band    `json:"band,omitempty"`
+	Value *float64    `json:"value,omitempty"`
+	Unit  string      `json:"unit,omitempty"`
+	Band  *FigureBand `json:"band,omitempty"`
+	// Kappa is the decode loop's condition number at the figure's rate,
+	// g/(1-g) with g the loop gain (whatif.Kappa): a relative error in the
+	// ITL line's slope moves the fill about kappa times as much, and the
+	// TPOT read there as much or, with a KV pull, up to once more. It is on
+	// every forward decode figure (the decode knee, the fill and the
+	// operating rate, and the TPOTs at a rate) and moves none of them;
+	// absent on an inverse figure (a rate for a target), on a TTFT, and
+	// where the gain is not under 1.
+	Kappa           *float64 `json:"kappa,omitempty"`
 	Sensitivity     *Span    `json:"sensitivity,omitempty"`
 	Floor           *float64 `json:"floor,omitempty"`
 	Uncapped        *float64 `json:"uncapped,omitempty"`
@@ -378,11 +420,15 @@ type Figure struct {
 	// plan reads (the points A and B, the knees and the limits), not on a
 	// curve's points.
 	Validation *Validation `json:"validation,omitempty"`
-	// UpperBound says the figure, a latency, is priced from a prefill speed
-	// (V_P) known only as a lower bound (flag VPLowerBound): a faster prefill
-	// only lowers it, so the true figure is at most Value. A target it meets
-	// is met; one it misses is not known to be missed (issue
-	// llm-d-incubation/llm-d-scaling-manager#369).
+	// UpperBound is never set. It said a TTFT priced from a V_P known only
+	// as a lower bound was an upper bound (#369), but only the figure's V_P
+	// terms are bounded by that: the others are point estimates, or not
+	// priced, and the figure read under the measured TTFT in backtests
+	// (issue llm-d-incubation/llm-d-scaling-manager#515). Such a figure is a
+	// point figure flagged VPLowerBound (TTFTFromLowerBoundVP). The key stays
+	// in the pinned schema, absent.
+	//
+	// Deprecated: never set; read the figure's flags (VPLowerBound).
 	UpperBound bool `json:"upperBound,omitempty"`
 	// Extrapolated says the figure, priced by the experimental TTFT or
 	// TPOT model, is at a rate above the highest load the source's fit
@@ -394,6 +440,89 @@ type Figure struct {
 	// figure is priced all the same, and its TPOT may read low and its knee
 	// high.
 	BatchBeyondFit *BatchBeyondFit `json:"batchBeyondFit,omitempty"`
+	// LoopGain is a decode TPOT's loop gain at its rate, read with
+	// decodeLoopGain (whatif.LoopGainAt): how much the fill it is priced at
+	// amplifies an error in the ITL line's slope. A figure whose slope 5%
+	// steeper moves it 1.25x or more, or saturates, is flagged
+	// DecodeLoopGain. Absent otherwise.
+	LoopGain *LoopGain `json:"loopGain,omitempty"`
+	// Estimate is a latency figure's estimate, on a TTFT or a TPOT a plan
+	// prices at its rate or a backtest prices at a step, where estimates
+	// are on (Config.Estimates, slo.SwitchLatencyEstimates): the figure's
+	// own value with a calibrated band, or, where the model refused, a
+	// value from another source and why each one above refused. It moves
+	// nothing: a refused figure stays refused, with no value of its own.
+	Estimate *Estimate `json:"estimate,omitempty"`
+}
+
+// Estimate is a latency figure's estimate: Value, in Unit, read from
+// Source, Bound the side of a bound where it is one, Reason (why each
+// source above Source refused, and what the value rests on), the model's
+// refusal reason where it refused (ModelRefused), and Band, the value's
+// band, where one is known.
+//
+// Source is one of five, strongest first: "model" (whatif.EstimateModel,
+// the figure's own value), "model-near-knee" (whatif.EstimateNearKnee, a
+// TTFT the planner's own model priced at whatif.NearKneeShare of its knee
+// or more), "trend" (whatif.EstimateTrend, the source's measured trend
+// inside the load it measured), "bound" (whatif.EstimateBound, that trend
+// at the edge of its range, past it) and "none" (EstimateNone, nothing
+// could read one: no Value).
+//
+// An estimate is a bound exactly when Bound is set, whatever its Source:
+// Value is then the bound, "atLeast" from below and "atMost" from above,
+// not a point. A "model-near-knee" estimate with no band of its own is a
+// bound from below whose Value is the figure's no-queue floor
+// (Figure.Floor), not Figure.Value. Test Bound, never Source == "bound",
+// to tell a bound from a point.
+type Estimate struct {
+	Value        *float64      `json:"value,omitempty"`
+	Unit         string        `json:"unit,omitempty"`
+	Source       string        `json:"source"`
+	Bound        string        `json:"bound,omitempty"`
+	Reason       string        `json:"reason,omitempty"`
+	ModelRefused string        `json:"modelRefused,omitempty"`
+	Band         *EstimateBand `json:"band,omitempty"`
+}
+
+// EstimateBand is an estimate's band, at a log quantile q of held-out
+// errors: Lo to Hi, Factor e^q, Spread, Wide, Coverage the share of
+// held-out measured figures it is calibrated to hold, and Calibration what
+// it was calibrated on (EstimateCalibratedClass, EstimateCalibratedPooled,
+// EstimateCalibratedUntested, or EstimateCalibratedOwnFit, the source's own
+// trend steps left out one at a time), over Clusters recording clusters
+// where calibrated.
+//
+// The band's sides follow the estimate's Bound:
+//   - a point (no Bound): [Value/Factor, Value*Factor], both sides, and
+//     Spread = Factor - 1, the share printed as "±";
+//   - "atLeast": [Value/Factor, open), Hi absent: it reaches below only;
+//   - "atMost": (0, Value*Factor], Lo 0: it reaches above only.
+//
+// Spread is set for a point only. A bound's band is one-sided, so a "±"
+// misstates it: a consumer prints "±Spread" only where Spread is present,
+// and for a bound prints the side it reaches (Lo for "atLeast", Hi for
+// "atMost"). Wide says Factor exceeds whatif.EstimateWideFactor: the band
+// is too wide to plan on, and a consumer says so in place of the number.
+type EstimateBand struct {
+	Lo          float64  `json:"lo"`
+	Hi          *float64 `json:"hi,omitempty"`
+	Factor      float64  `json:"factor"`
+	Spread      *float64 `json:"spread,omitempty"`
+	Wide        bool     `json:"wide,omitempty"`
+	Coverage    float64  `json:"coverage"`
+	Calibration string   `json:"calibration"`
+	Clusters    int      `json:"clusters,omitempty"`
+}
+
+// LoopGain is whatif.LoopGain on the wire: the loop gain at the figure's
+// rate and at the knee, and the TPOT a slope 5% steeper prices over the
+// figure (Move), or Saturates where that slope carries no fill.
+type LoopGain struct {
+	Gain      float64 `json:"gain"`
+	KneeGain  float64 `json:"kneeGain"`
+	Move      float64 `json:"move,omitempty"`
+	Saturates bool    `json:"saturates,omitempty"`
 }
 
 // BatchBeyondFit is a decode figure's batch against its line's fit, in
@@ -411,6 +540,14 @@ type BatchBeyondFit struct {
 type Band struct {
 	Lo float64 `json:"lo"`
 	Hi float64 `json:"hi"`
+}
+
+// FigureBand is a figure's bootstrap band, Lo to Hi, with Blocks, its
+// effective sample size: the distinct blocks of cycles it was drawn from.
+type FigureBand struct {
+	Lo     float64 `json:"lo"`
+	Hi     float64 `json:"hi"`
+	Blocks int     `json:"blocks,omitempty"`
 }
 
 // Span is a figure's span over V_P and f. A corner the model refused leaves

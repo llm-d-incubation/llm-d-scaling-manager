@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "whatifSchema": "schema-v3",
-  "backtestId": "sha256:8796c929aec8874cf1be7f35cc9a60b67f210b24dce81a4337695fb6ea8d179d",
+  "backtestId": "sha256:ab39cfa93bdb4d31ae918407ffff3a001a375cf55490dc5bfa09cd25b97e053c",
   "banner": "The planner's figures are a model, not a bound: this check measures how far off they are on this fleet.",
   "verdict": "Over the 1 h 13 min the planner did not see: mean TTFT: within 20% of measured in 6 of the 12 five-minute steps scored (a figure, and enough measured requests); it leans high (median ratio 1.21). For 1 more it gave no figure, calling the fleet overloaded; the fleet measured mean 11.6 s there. p90 TTFT: within 20% in 0 of 5, median ratio 1.35. p90 TTFT not scored in 2: the measured p90 fell in a histogram bucket wider than 20% of its lower edge, too wide to place it, with the prediction inside it or within 20% of its edge; in the measured histogram bucket itself in 1, 200 ms to 400 ms (2.0x wide): consistent at the bucket's resolution, not within 20%, and outside it, within 20% of its edge, in 1. mean TPOT: within 20% of measured in 13 of the 13 five-minute steps scored (a figure, and enough measured requests); no overall lean (median ratio 0.99). p90 TPOT not scored in 8: the measured p90 fell in a histogram bucket wider than 20% of its lower edge, too wide to place it, with the prediction inside it or within 20% of its edge; in the measured histogram bucket itself in 8, 10 ms to 20 ms (2.0x wide): consistent at the bucket's resolution, not within 20%. To measure it, give the histogram finer edges: the router's metrics.requestTPOTBuckets in the EndpointPickerConfig (an llm-d-router build after v1.0.0), or vLLM's --custom-histogram-buckets (v0.32.0 and later). Edges about 15% apart place p90 and p95 within 20%. None of these figures falls within the conditions our own accuracy benchmarks cover (docs/guides/capacity-planner/accuracy.md): this check is the evidence for this fleet.",
   "verdictLines": [
@@ -39,7 +39,9 @@
   "settle": 120,
   "measured": "router",
   "measuredNote": "the router's histograms (server side, the same scrape as the inputs): TTFT from the request's arrival at the router, its queue included; TPOT per streamed request. Each step is priced at the inputs of the same window its histogram covers",
-  "assumed": [],
+  "assumed": [
+    "experimental TTFT model rank-mixture-nl-line abstained (fit window under 12h0m0s: too short for its own checks; the fit window's own mean not priced (median ratio 0.792, outside 0.8-1.25)): every TTFT is the planner's own, flagged RankMixtureAbstained"
+  ],
   "steps": [
     {
       "start": "2026-11-14T08:20:00Z",
@@ -79,12 +81,28 @@
               "AssumedPoissonArrivals",
               "AssumedArrivalCV2",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt cv 0.65, measured 0.0462 to 0.0721)",
               "outside": "prompt cv 0.65, measured 0.0462 to 0.0721"
+            },
+            "estimate": {
+              "value": 0.19798779336645128,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.14579556185069395,
+                "hi": 0.26886392030410106,
+                "factor": 1.3579823065478926,
+                "spread": 0.35798230654789265,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 0.2224463640369256,
@@ -114,12 +132,28 @@
               "AssumedArrivalCV2",
               "PromptSpreadAbovePeak",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (p50, measured mean, p90, p95)",
               "outside": "p50, measured mean, p90, p95"
+            },
+            "estimate": {
+              "value": 0.17520791012294074,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.11799866685780638,
+                "hi": 0.2601538863709426,
+                "factor": 1.484829572982159,
+                "spread": 0.484829572982159,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 0.19759867192152486,
@@ -153,12 +187,28 @@
               "AssumedPoissonArrivals",
               "AssumedArrivalCV2",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt cv 0.65, measured 0.0462 to 0.0721)",
               "outside": "prompt cv 0.65, measured 0.0462 to 0.0721"
+            },
+            "estimate": {
+              "value": 0.35409242279255637,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.2372128787130905,
+                "hi": 0.5285608629654195,
+                "factor": 1.4927200610420144,
+                "spread": 0.4927200610420144,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 0.40471597292133166,
@@ -192,12 +242,28 @@
               "AssumedPoissonArrivals",
               "AssumedArrivalCV2",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt cv 0.65, measured 0.0462 to 0.0721)",
               "outside": "prompt cv 0.65, measured 0.0462 to 0.0721"
+            },
+            "estimate": {
+              "value": 0.4217342924080048,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.26885588078999845,
+                "hi": 0.661543325257615,
+                "factor": 1.5686258792956016,
+                "spread": 0.5686258792956016,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 0.4822978969671513,
@@ -216,6 +282,7 @@
           "predicted": {
             "value": 0.010769715956615349,
             "unit": "s",
+            "kappa": 0.0027469521936638753,
             "floor": 0.010769715956615349,
             "flags": [
               "BelowFittedBand",
@@ -226,6 +293,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt 2021 tokens, measured 800 to 1250)",
               "outside": "prompt 2021 tokens, measured 800 to 1250"
+            },
+            "estimate": {
+              "value": 0.010769715956615349,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.006675460009863984,
+                "hi": 0.017375099485996102,
+                "factor": 1.6133294096139432,
+                "spread": 0.6133294096139432,
+                "coverage": 0.8,
+                "calibration": "class",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.010835162774926079,
@@ -237,6 +318,7 @@
           "predicted": {
             "value": 0.013158390086100563,
             "unit": "s",
+            "kappa": 0.0027469521936638753,
             "floor": 0.013158390086100563,
             "flags": [
               "BelowFittedBand",
@@ -249,6 +331,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.013158390086100563,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.009763584374895416,
+                "hi": 0.017733572324440963,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.015,
@@ -265,6 +361,7 @@
           "predicted": {
             "value": 0.017880932881228485,
             "unit": "s",
+            "kappa": 0.0027469521936638753,
             "floor": 0.017880932881228485,
             "flags": [
               "BelowFittedBand",
@@ -277,6 +374,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.017880932881228485,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.013267732279204133,
+                "hi": 0.024098146840371495,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.019,
@@ -293,6 +404,7 @@
           "predicted": {
             "value": 0.019873981430742562,
             "unit": "s",
+            "kappa": 0.0027469521936638753,
             "floor": 0.019873981430742562,
             "flags": [
               "BelowFittedBand",
@@ -304,6 +416,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.019873981430742562,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.014746583228987026,
+                "hi": 0.0267841798860299,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.0195,
@@ -316,7 +442,15 @@
           "sameBucket": true
         }
       ],
-      "relaxationSeconds": 0.013578893275379091
+      "relaxationSeconds": 0.013578893275379091,
+      "rankMixture": {
+        "busiestRho": 0,
+        "relaxationSeconds": 0,
+        "admissionShare": 0,
+        "busiestRhoK": 0,
+        "admissionWait": 0,
+        "abstained": true
+      }
     },
     {
       "start": "2026-11-14T08:25:00Z",
@@ -354,12 +488,28 @@
               "AssumedPoissonArrivals",
               "AssumedArrivalCV2",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt cv 0.7, measured 0.0462 to 0.0721)",
               "outside": "prompt cv 0.7, measured 0.0462 to 0.0721"
+            },
+            "estimate": {
+              "value": 0.19826907898696772,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.14600269681788766,
+                "hi": 0.26924590119984876,
+                "factor": 1.3579823065478926,
+                "spread": 0.35798230654789265,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 0.22285387843166748,
@@ -389,12 +539,28 @@
               "AssumedArrivalCV2",
               "PromptSpreadAbovePeak",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (p50, measured mean, p90, p95)",
               "outside": "p50, measured mean, p90, p95"
+            },
+            "estimate": {
+              "value": 0.17233593080573384,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.11606445207015317,
+                "hi": 0.25588948654776067,
+                "factor": 1.484829572982159,
+                "spread": 0.484829572982159,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 0.1945780655611714,
@@ -428,12 +594,28 @@
               "AssumedPoissonArrivals",
               "AssumedArrivalCV2",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt cv 0.7, measured 0.0462 to 0.0721)",
               "outside": "prompt cv 0.7, measured 0.0462 to 0.0721"
+            },
+            "estimate": {
+              "value": 0.3655401261463581,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.24488190095816606,
+                "hi": 0.5456490794144974,
+                "factor": 1.4927200610420144,
+                "spread": 0.4927200610420144,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 0.4179409648653941,
@@ -467,12 +649,28 @@
               "AssumedPoissonArrivals",
               "AssumedArrivalCV2",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt cv 0.7, measured 0.0462 to 0.0721)",
               "outside": "prompt cv 0.7, measured 0.0462 to 0.0721"
+            },
+            "estimate": {
+              "value": 0.44034366200094244,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.28071936579210377,
+                "hi": 0.6907344639984735,
+                "factor": 1.5686258792956016,
+                "spread": 0.5686258792956016,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 0.5028855263899223,
@@ -492,6 +690,7 @@
           "predicted": {
             "value": 0.010769715956615349,
             "unit": "s",
+            "kappa": 0.002834896929513743,
             "floor": 0.010769715956615349,
             "flags": [
               "BelowFittedBand",
@@ -502,6 +701,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt 2021 tokens, measured 800 to 1250)",
               "outside": "prompt 2021 tokens, measured 800 to 1250"
+            },
+            "estimate": {
+              "value": 0.010769715956615349,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.006675460009863984,
+                "hi": 0.017375099485996102,
+                "factor": 1.6133294096139432,
+                "spread": 0.6133294096139432,
+                "coverage": 0.8,
+                "calibration": "class",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.010824707155704017,
@@ -513,6 +726,7 @@
           "predicted": {
             "value": 0.013158390086100563,
             "unit": "s",
+            "kappa": 0.002834896929513743,
             "floor": 0.013158390086100563,
             "flags": [
               "BelowFittedBand",
@@ -525,6 +739,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.013158390086100563,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.009763584374895416,
+                "hi": 0.017733572324440963,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.015,
@@ -541,6 +769,7 @@
           "predicted": {
             "value": 0.017880932881228485,
             "unit": "s",
+            "kappa": 0.002834896929513743,
             "floor": 0.017880932881228485,
             "flags": [
               "BelowFittedBand",
@@ -553,6 +782,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.017880932881228485,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.013267732279204133,
+                "hi": 0.024098146840371495,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.019,
@@ -569,6 +812,7 @@
           "predicted": {
             "value": 0.019873981430742562,
             "unit": "s",
+            "kappa": 0.002834896929513743,
             "floor": 0.019873981430742562,
             "flags": [
               "BelowFittedBand",
@@ -580,6 +824,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.019873981430742562,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.014746583228987026,
+                "hi": 0.0267841798860299,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.019499999999999997,
@@ -592,7 +850,15 @@
           "sameBucket": true
         }
       ],
-      "relaxationSeconds": 0.014744352970994726
+      "relaxationSeconds": 0.014744352970994726,
+      "rankMixture": {
+        "busiestRho": 0,
+        "relaxationSeconds": 0,
+        "admissionShare": 0,
+        "busiestRhoK": 0,
+        "admissionWait": 0,
+        "abstained": true
+      }
     },
     {
       "start": "2026-11-14T08:30:00Z",
@@ -630,12 +896,28 @@
               "AssumedPoissonArrivals",
               "AssumedArrivalCV2",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt cv 0.45, measured 0.0462 to 0.0721)",
               "outside": "prompt cv 0.45, measured 0.0462 to 0.0721"
+            },
+            "estimate": {
+              "value": 0.25357765656959463,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.18673119329088375,
+                "hi": 0.3443539709573875,
+                "factor": 1.3579823065478926,
+                "spread": 0.35798230654789265,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 0.2849138120447421,
@@ -665,12 +947,28 @@
               "AssumedArrivalCV2",
               "PromptSpreadAbovePeak",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (p50, measured mean, p90, p95)",
               "outside": "p50, measured mean, p90, p95"
+            },
+            "estimate": {
+              "value": 0.2368688804651221,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.15952597171767682,
+                "hi": 0.3517099186337893,
+                "factor": 1.484829572982159,
+                "spread": 0.484829572982159,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 0.266187643253072,
@@ -704,12 +1002,28 @@
               "AssumedPoissonArrivals",
               "AssumedArrivalCV2",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt cv 0.45, measured 0.0462 to 0.0721)",
               "outside": "prompt cv 0.45, measured 0.0462 to 0.0721"
+            },
+            "estimate": {
+              "value": 0.3981671933305587,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.2667393597246978,
+                "hi": 0.5943521571333191,
+                "factor": 1.4927200610420144,
+                "spread": 0.4927200610420144,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 0.4540531558515343,
@@ -743,12 +1057,28 @@
               "AssumedPoissonArrivals",
               "AssumedArrivalCV2",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt cv 0.45, measured 0.0462 to 0.0721)",
               "outside": "prompt cv 0.45, measured 0.0462 to 0.0721"
+            },
+            "estimate": {
+              "value": 0.45593003342324256,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.29065568752950827,
+                "hi": 0.7151836495758069,
+                "factor": 1.5686258792956016,
+                "spread": 0.5686258792956016,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 0.5219864156992281,
@@ -762,6 +1092,7 @@
           "predicted": {
             "value": 0.010769715956615349,
             "unit": "s",
+            "kappa": 0.001967959513109312,
             "floor": 0.010769715956615349,
             "flags": [
               "BelowFittedBand",
@@ -772,6 +1103,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt 2708 tokens, measured 800 to 1250)",
               "outside": "prompt 2708 tokens, measured 800 to 1250"
+            },
+            "estimate": {
+              "value": 0.010769715956615349,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.006675460009863984,
+                "hi": 0.017375099485996102,
+                "factor": 1.6133294096139432,
+                "spread": 0.6133294096139432,
+                "coverage": 0.8,
+                "calibration": "class",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.010886541546685124,
@@ -783,6 +1128,7 @@
           "predicted": {
             "value": 0.013158390086100563,
             "unit": "s",
+            "kappa": 0.001967959513109312,
             "floor": 0.013158390086100563,
             "flags": [
               "BelowFittedBand",
@@ -795,6 +1141,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.013158390086100563,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.009763584374895416,
+                "hi": 0.017733572324440963,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.015,
@@ -811,6 +1171,7 @@
           "predicted": {
             "value": 0.017880932881228485,
             "unit": "s",
+            "kappa": 0.001967959513109312,
             "floor": 0.017880932881228485,
             "flags": [
               "BelowFittedBand",
@@ -823,6 +1184,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.017880932881228485,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.013267732279204133,
+                "hi": 0.024098146840371495,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.019000000000000003,
@@ -839,6 +1214,7 @@
           "predicted": {
             "value": 0.019873981430742562,
             "unit": "s",
+            "kappa": 0.001967959513109312,
             "floor": 0.019873981430742562,
             "flags": [
               "BelowFittedBand",
@@ -850,13 +1226,35 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.019873981430742562,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.014746583228987026,
+                "hi": 0.0267841798860299,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "inRegion": false,
           "unscored": "fewRequests"
         }
       ],
-      "relaxationSeconds": 0.010618978294643963
+      "relaxationSeconds": 0.010618978294643963,
+      "rankMixture": {
+        "busiestRho": 0,
+        "relaxationSeconds": 0,
+        "admissionShare": 0,
+        "busiestRhoK": 0,
+        "admissionWait": 0,
+        "abstained": true
+      }
     },
     {
       "start": "2026-11-14T08:35:00Z",
@@ -894,12 +1292,28 @@
               "AssumedPoissonArrivals",
               "AssumedArrivalCV2",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt cv 0.35, measured 0.0462 to 0.0721)",
               "outside": "prompt cv 0.35, measured 0.0462 to 0.0721"
+            },
+            "estimate": {
+              "value": 0.3688848397141614,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.27164186008571667,
+                "hi": 0.5009390854855866,
+                "factor": 1.3579823065478926,
+                "spread": 0.35798230654789265,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 0.4179209823576975,
@@ -929,12 +1343,28 @@
               "AssumedArrivalCV2",
               "PromptSpreadAbovePeak",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (p50, measured mean, p90, p95)",
               "outside": "p50, measured mean, p90, p95"
+            },
+            "estimate": {
+              "value": 0.34859039478848397,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.23476794989230215,
+                "hi": 0.5175973270394669,
+                "factor": 1.484829572982159,
+                "spread": 0.484829572982159,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 0.3941812258184507,
@@ -968,12 +1398,28 @@
               "AssumedPoissonArrivals",
               "AssumedArrivalCV2",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt cv 0.35, measured 0.0462 to 0.0721)",
               "outside": "prompt cv 0.35, measured 0.0462 to 0.0721"
+            },
+            "estimate": {
+              "value": 0.5430735039320421,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.3638147018356155,
+                "hi": 0.8106567139397386,
+                "factor": 1.4927200610420144,
+                "spread": 0.4927200610420144,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 0.6278449811384007,
@@ -1007,12 +1453,28 @@
               "AssumedPoissonArrivals",
               "AssumedArrivalCV2",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt cv 0.35, measured 0.0462 to 0.0721)",
               "outside": "prompt cv 0.35, measured 0.0462 to 0.0721"
+            },
+            "estimate": {
+              "value": 0.6152556211660271,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.39222585148366307,
+                "hi": 0.9651058897431207,
+                "factor": 1.5686258792956016,
+                "spread": 0.5686258792956016,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 0.7157371349423204,
@@ -1026,6 +1488,7 @@
           "predicted": {
             "value": 0.010769715956615349,
             "unit": "s",
+            "kappa": 0.0029507097564919534,
             "floor": 0.010769715956615349,
             "flags": [
               "BelowFittedBand",
@@ -1036,6 +1499,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt 4001 tokens, measured 800 to 1250)",
               "outside": "prompt 4001 tokens, measured 800 to 1250"
+            },
+            "estimate": {
+              "value": 0.010769715956615349,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.006675460009863984,
+                "hi": 0.017375099485996102,
+                "factor": 1.6133294096139432,
+                "spread": 0.6133294096139432,
+                "coverage": 0.8,
+                "calibration": "class",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.010894581835095236,
@@ -1047,6 +1524,7 @@
           "predicted": {
             "value": 0.013158390086100563,
             "unit": "s",
+            "kappa": 0.0029507097564919534,
             "floor": 0.013158390086100563,
             "flags": [
               "BelowFittedBand",
@@ -1059,6 +1537,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.013158390086100563,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.009763584374895416,
+                "hi": 0.017733572324440963,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.015,
@@ -1075,6 +1567,7 @@
           "predicted": {
             "value": 0.017880932881228485,
             "unit": "s",
+            "kappa": 0.0029507097564919534,
             "floor": 0.017880932881228485,
             "flags": [
               "BelowFittedBand",
@@ -1087,6 +1580,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.017880932881228485,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.013267732279204133,
+                "hi": 0.024098146840371495,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.019,
@@ -1103,6 +1610,7 @@
           "predicted": {
             "value": 0.019873981430742562,
             "unit": "s",
+            "kappa": 0.0029507097564919534,
             "floor": 0.019873981430742562,
             "flags": [
               "BelowFittedBand",
@@ -1114,13 +1622,35 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.019873981430742562,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.014746583228987026,
+                "hi": 0.0267841798860299,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "inRegion": false,
           "unscored": "fewRequests"
         }
       ],
-      "relaxationSeconds": 0.02312769285376862
+      "relaxationSeconds": 0.02312769285376862,
+      "rankMixture": {
+        "busiestRho": 0,
+        "relaxationSeconds": 0,
+        "admissionShare": 0,
+        "busiestRhoK": 0,
+        "admissionWait": 0,
+        "abstained": true
+      }
     },
     {
       "start": "2026-11-14T08:40:00Z",
@@ -1158,12 +1688,28 @@
               "AssumedPoissonArrivals",
               "AssumedArrivalCV2",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt cv 0.35, measured 0.0462 to 0.0721)",
               "outside": "prompt cv 0.35, measured 0.0462 to 0.0721"
+            },
+            "estimate": {
+              "value": 0.3670561566501788,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.2702952423461739,
+                "hi": 0.49845576624041443,
+                "factor": 1.3579823065478926,
+                "spread": 0.35798230654789265,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 0.4152610540756083,
@@ -1193,12 +1739,28 @@
               "AssumedArrivalCV2",
               "PromptSpreadAbovePeak",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (p50, measured mean, p90, p95)",
               "outside": "p50, measured mean, p90, p95"
+            },
+            "estimate": {
+              "value": 0.34752289458277247,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.2340490120255357,
+                "hi": 0.5160122711648619,
+                "factor": 1.484829572982159,
+                "spread": 0.484829572982159,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 0.3924485528151509,
@@ -1232,12 +1794,28 @@
               "AssumedPoissonArrivals",
               "AssumedArrivalCV2",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt cv 0.35, measured 0.0462 to 0.0721)",
               "outside": "prompt cv 0.35, measured 0.0462 to 0.0721"
+            },
+            "estimate": {
+              "value": 0.539261483454551,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.3612609607980427,
+                "hi": 0.8049664344998847,
+                "factor": 1.4927200610420144,
+                "spread": 0.4927200610420144,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 0.621593835921119,
@@ -1271,12 +1849,28 @@
               "AssumedPoissonArrivals",
               "AssumedArrivalCV2",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt cv 0.35, measured 0.0462 to 0.0721)",
               "outside": "prompt cv 0.35, measured 0.0462 to 0.0721"
+            },
+            "estimate": {
+              "value": 0.6094527655764219,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.3885265273387555,
+                "hi": 0.9560033802914509,
+                "factor": 1.5686258792956016,
+                "spread": 0.5686258792956016,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 0.707603353955333,
@@ -1290,6 +1884,7 @@
           "predicted": {
             "value": 0.010769715956615349,
             "unit": "s",
+            "kappa": 0.002659967374825445,
             "floor": 0.010769715956615349,
             "flags": [
               "BelowFittedBand",
@@ -1300,6 +1895,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt 4001 tokens, measured 800 to 1250)",
               "outside": "prompt 4001 tokens, measured 800 to 1250"
+            },
+            "estimate": {
+              "value": 0.010769715956615349,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.006675460009863984,
+                "hi": 0.017375099485996102,
+                "factor": 1.6133294096139432,
+                "spread": 0.6133294096139432,
+                "coverage": 0.8,
+                "calibration": "class",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.010893663853853982,
@@ -1311,6 +1920,7 @@
           "predicted": {
             "value": 0.013158390086100563,
             "unit": "s",
+            "kappa": 0.002659967374825445,
             "floor": 0.013158390086100563,
             "flags": [
               "BelowFittedBand",
@@ -1323,6 +1933,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.013158390086100563,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.009763584374895416,
+                "hi": 0.017733572324440963,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.015,
@@ -1339,6 +1963,7 @@
           "predicted": {
             "value": 0.017880932881228485,
             "unit": "s",
+            "kappa": 0.002659967374825445,
             "floor": 0.017880932881228485,
             "flags": [
               "BelowFittedBand",
@@ -1351,6 +1976,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.017880932881228485,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.013267732279204133,
+                "hi": 0.024098146840371495,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.019000000000000003,
@@ -1367,6 +2006,7 @@
           "predicted": {
             "value": 0.019873981430742562,
             "unit": "s",
+            "kappa": 0.002659967374825445,
             "floor": 0.019873981430742562,
             "flags": [
               "BelowFittedBand",
@@ -1378,13 +2018,35 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.019873981430742562,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.014746583228987026,
+                "hi": 0.0267841798860299,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "inRegion": false,
           "unscored": "fewRequests"
         }
       ],
-      "relaxationSeconds": 0.020541632707695497
+      "relaxationSeconds": 0.020541632707695497,
+      "rankMixture": {
+        "busiestRho": 0,
+        "relaxationSeconds": 0,
+        "admissionShare": 0,
+        "busiestRhoK": 0,
+        "admissionWait": 0,
+        "abstained": true
+      }
     },
     {
       "start": "2026-11-14T08:45:00Z",
@@ -1422,12 +2084,28 @@
               "AssumedPoissonArrivals",
               "AssumedArrivalCV2",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt cv 0.45, measured 0.0462 to 0.0721)",
               "outside": "prompt cv 0.45, measured 0.0462 to 0.0721"
+            },
+            "estimate": {
+              "value": 0.4405655349319266,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.3244265649173898,
+                "hi": 0.5982802013123638,
+                "factor": 1.3579823065478926,
+                "spread": 0.35798230654789265,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 0.499064760171724,
@@ -1457,12 +2135,28 @@
               "AssumedArrivalCV2",
               "PromptSpreadAbovePeak",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (p50, measured mean, p90, p95)",
               "outside": "p50, measured mean, p90, p95"
+            },
+            "estimate": {
+              "value": 0.4091908070164315,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.2755809922310512,
+                "hi": 0.607578611250433,
+                "factor": 1.484829572982159,
+                "spread": 0.484829572982159,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 0.4639479659416588,
@@ -1496,12 +2190,28 @@
               "AssumedPoissonArrivals",
               "AssumedArrivalCV2",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt cv 0.45, measured 0.0462 to 0.0721)",
               "outside": "prompt cv 0.45, measured 0.0462 to 0.0721"
+            },
+            "estimate": {
+              "value": 0.7056953182712882,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.472757978330289,
+                "hi": 1.053405558566981,
+                "factor": 1.4927200610420144,
+                "spread": 0.4927200610420144,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 0.8122991588658454,
@@ -1534,12 +2244,28 @@
               "AssumedPoissonArrivals",
               "AssumedArrivalCV2",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt cv 0.45, measured 0.0462 to 0.0721)",
               "outside": "prompt cv 0.45, measured 0.0462 to 0.0721"
+            },
+            "estimate": {
+              "value": 0.8121347296794756,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.5177364089161708,
+                "hi": 1.273935554449963,
+                "factor": 1.5686258792956016,
+                "spread": 0.5686258792956016,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 0.9385711581298973,
@@ -1553,6 +2279,7 @@
           "predicted": {
             "value": 0.010769715956615349,
             "unit": "s",
+            "kappa": 0.0026314848217348598,
             "floor": 0.010769715956615349,
             "flags": [
               "BelowFittedBand",
@@ -1563,6 +2290,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt 4863 tokens, measured 800 to 1250)",
               "outside": "prompt 4863 tokens, measured 800 to 1250"
+            },
+            "estimate": {
+              "value": 0.010769715956615349,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.006675460009863984,
+                "hi": 0.017375099485996102,
+                "factor": 1.6133294096139432,
+                "spread": 0.6133294096139432,
+                "coverage": 0.8,
+                "calibration": "class",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.010922634336636827,
@@ -1574,6 +2315,7 @@
           "predicted": {
             "value": 0.013158390086100563,
             "unit": "s",
+            "kappa": 0.0026314848217348598,
             "floor": 0.013158390086100563,
             "flags": [
               "BelowFittedBand",
@@ -1586,6 +2328,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.013158390086100563,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.009763584374895416,
+                "hi": 0.017733572324440963,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.015,
@@ -1602,6 +2358,7 @@
           "predicted": {
             "value": 0.017880932881228485,
             "unit": "s",
+            "kappa": 0.0026314848217348598,
             "floor": 0.017880932881228485,
             "flags": [
               "BelowFittedBand",
@@ -1614,6 +2371,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.017880932881228485,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.013267732279204133,
+                "hi": 0.024098146840371495,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.019000000000000003,
@@ -1630,6 +2401,7 @@
           "predicted": {
             "value": 0.019873981430742562,
             "unit": "s",
+            "kappa": 0.0026314848217348598,
             "floor": 0.019873981430742562,
             "flags": [
               "BelowFittedBand",
@@ -1641,13 +2413,35 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.019873981430742562,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.014746583228987026,
+                "hi": 0.0267841798860299,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "inRegion": false,
           "unscored": "fewRequests"
         }
       ],
-      "relaxationSeconds": 0.026443171525908936
+      "relaxationSeconds": 0.026443171525908936,
+      "rankMixture": {
+        "busiestRho": 0,
+        "relaxationSeconds": 0,
+        "admissionShare": 0,
+        "busiestRhoK": 0,
+        "admissionWait": 0,
+        "abstained": true
+      }
     },
     {
       "start": "2026-11-14T08:50:00Z",
@@ -1685,12 +2479,28 @@
               "AssumedPoissonArrivals",
               "AssumedArrivalCV2",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt cv 0.35, measured 0.0462 to 0.0721)",
               "outside": "prompt cv 0.35, measured 0.0462 to 0.0721"
+            },
+            "estimate": {
+              "value": 0.5352231197773439,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.3941311438275857,
+                "hi": 0.7268235267129965,
+                "factor": 1.3579823065478926,
+                "spread": 0.35798230654789265,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 0.6086590691667129,
@@ -1720,12 +2530,28 @@
               "AssumedArrivalCV2",
               "PromptSpreadAbovePeak",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (p50, measured mean, p90, p95)",
               "outside": "p50, measured mean, p90, p95"
+            },
+            "estimate": {
+              "value": 0.5043376341510638,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.33966028379818886,
+                "hi": 0.7488554339553564,
+                "factor": 1.484829572982159,
+                "spread": 0.484829572982159,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 0.57249157976691,
@@ -1759,12 +2585,28 @@
               "AssumedPoissonArrivals",
               "AssumedArrivalCV2",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt cv 0.35, measured 0.0462 to 0.0721)",
               "outside": "prompt cv 0.35, measured 0.0462 to 0.0721"
+            },
+            "estimate": {
+              "value": 0.7948588785668178,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.5324902500552953,
+                "hi": 1.1865017937340474,
+                "factor": 1.4927200610420144,
+                "spread": 0.4927200610420144,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 0.9229571064959081,
@@ -1798,12 +2640,28 @@
               "AssumedPoissonArrivals",
               "AssumedArrivalCV2",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt cv 0.35, measured 0.0462 to 0.0721)",
               "outside": "prompt cv 0.35, measured 0.0462 to 0.0721"
+            },
+            "estimate": {
+              "value": 0.9044819762113645,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.5766078375664222,
+                "hi": 1.418793835241575,
+                "factor": 1.5686258792956016,
+                "spread": 0.5686258792956016,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 1.054906169440449,
@@ -1817,6 +2675,7 @@
           "predicted": {
             "value": 0.010769715956615349,
             "unit": "s",
+            "kappa": 0.0031759343286835366,
             "floor": 0.010769715956615349,
             "flags": [
               "BelowFittedBand",
@@ -1827,6 +2686,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt 5911 tokens, measured 800 to 1250)",
               "outside": "prompt 5911 tokens, measured 800 to 1250"
+            },
+            "estimate": {
+              "value": 0.010769715956615349,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.006675460009863984,
+                "hi": 0.017375099485996102,
+                "factor": 1.6133294096139432,
+                "spread": 0.6133294096139432,
+                "coverage": 0.8,
+                "calibration": "class",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.010930059890002878,
@@ -1838,6 +2711,7 @@
           "predicted": {
             "value": 0.013158390086100563,
             "unit": "s",
+            "kappa": 0.0031759343286835366,
             "floor": 0.013158390086100563,
             "flags": [
               "BelowFittedBand",
@@ -1850,6 +2724,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.013158390086100563,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.009763584374895416,
+                "hi": 0.017733572324440963,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.015,
@@ -1866,6 +2754,7 @@
           "predicted": {
             "value": 0.017880932881228485,
             "unit": "s",
+            "kappa": 0.0031759343286835366,
             "floor": 0.017880932881228485,
             "flags": [
               "BelowFittedBand",
@@ -1878,6 +2767,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.017880932881228485,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.013267732279204133,
+                "hi": 0.024098146840371495,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.019000000000000003,
@@ -1894,6 +2797,7 @@
           "predicted": {
             "value": 0.019873981430742562,
             "unit": "s",
+            "kappa": 0.0031759343286835366,
             "floor": 0.019873981430742562,
             "flags": [
               "BelowFittedBand",
@@ -1905,13 +2809,35 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.019873981430742562,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.014746583228987026,
+                "hi": 0.0267841798860299,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "inRegion": false,
           "unscored": "fewRequests"
         }
       ],
-      "relaxationSeconds": 0.0372605129913662
+      "relaxationSeconds": 0.0372605129913662,
+      "rankMixture": {
+        "busiestRho": 0,
+        "relaxationSeconds": 0,
+        "admissionShare": 0,
+        "busiestRhoK": 0,
+        "admissionWait": 0,
+        "abstained": true
+      }
     },
     {
       "start": "2026-11-14T08:55:00Z",
@@ -1949,12 +2875,28 @@
               "AssumedPoissonArrivals",
               "AssumedArrivalCV2",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt cv 0.35, measured 0.0462 to 0.0721)",
               "outside": "prompt cv 0.35, measured 0.0462 to 0.0721"
+            },
+            "estimate": {
+              "value": 0.5298296044796302,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.39015943133051756,
+                "hi": 0.7194992283686059,
+                "factor": 1.3579823065478926,
+                "spread": 0.35798230654789265,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 0.600795725034162,
@@ -1984,12 +2926,28 @@
               "AssumedArrivalCV2",
               "PromptSpreadAbovePeak",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (p50, measured mean, p90, p95)",
               "outside": "p50, measured mean, p90, p95"
+            },
+            "estimate": {
+              "value": 0.5012020070794796,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.33754850805729586,
+                "hi": 0.7441995621496247,
+                "factor": 1.484829572982159,
+                "spread": 0.484829572982159,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 0.5673746187659898,
@@ -2023,12 +2981,28 @@
               "AssumedPoissonArrivals",
               "AssumedArrivalCV2",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt cv 0.35, measured 0.0462 to 0.0721)",
               "outside": "prompt cv 0.35, measured 0.0462 to 0.0721"
+            },
+            "estimate": {
+              "value": 0.7836313370253788,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.5249687181656512,
+                "hi": 1.1697422172389589,
+                "factor": 1.4927200610420144,
+                "spread": 0.4927200610420144,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 0.9045232183026573,
@@ -2062,12 +3036,28 @@
               "AssumedPoissonArrivals",
               "AssumedArrivalCV2",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt cv 0.35, measured 0.0462 to 0.0721)",
               "outside": "prompt cv 0.35, measured 0.0462 to 0.0721"
+            },
+            "estimate": {
+              "value": 0.8869359803493784,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.5654222539970212,
+                "hi": 1.3912707320544502,
+                "factor": 1.5686258792956016,
+                "spread": 0.5686258792956016,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 1.0309972765834319,
@@ -2081,6 +3071,7 @@
           "predicted": {
             "value": 0.010769715956615349,
             "unit": "s",
+            "kappa": 0.0025963081761138248,
             "floor": 0.010769715956615349,
             "flags": [
               "BelowFittedBand",
@@ -2091,6 +3082,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt 5911 tokens, measured 800 to 1250)",
               "outside": "prompt 5911 tokens, measured 800 to 1250"
+            },
+            "estimate": {
+              "value": 0.010769715956615349,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.006675460009863984,
+                "hi": 0.017375099485996102,
+                "factor": 1.6133294096139432,
+                "spread": 0.6133294096139432,
+                "coverage": 0.8,
+                "calibration": "class",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.010916320084805307,
@@ -2102,6 +3107,7 @@
           "predicted": {
             "value": 0.013158390086100563,
             "unit": "s",
+            "kappa": 0.0025963081761138248,
             "floor": 0.013158390086100563,
             "flags": [
               "BelowFittedBand",
@@ -2114,6 +3120,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.013158390086100563,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.009763584374895416,
+                "hi": 0.017733572324440963,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.015,
@@ -2130,6 +3150,7 @@
           "predicted": {
             "value": 0.017880932881228485,
             "unit": "s",
+            "kappa": 0.0025963081761138248,
             "floor": 0.017880932881228485,
             "flags": [
               "BelowFittedBand",
@@ -2142,6 +3163,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.017880932881228485,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.013267732279204133,
+                "hi": 0.024098146840371495,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.019000000000000003,
@@ -2158,6 +3193,7 @@
           "predicted": {
             "value": 0.019873981430742562,
             "unit": "s",
+            "kappa": 0.0025963081761138248,
             "floor": 0.019873981430742562,
             "flags": [
               "BelowFittedBand",
@@ -2169,13 +3205,35 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.019873981430742562,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.014746583228987026,
+                "hi": 0.0267841798860299,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "inRegion": false,
           "unscored": "fewRequests"
         }
       ],
-      "relaxationSeconds": 0.029568994314277734
+      "relaxationSeconds": 0.029568994314277734,
+      "rankMixture": {
+        "busiestRho": 0,
+        "relaxationSeconds": 0,
+        "admissionShare": 0,
+        "busiestRhoK": 0,
+        "admissionWait": 0,
+        "abstained": true
+      }
     },
     {
       "start": "2026-11-14T09:00:00Z",
@@ -2212,12 +3270,28 @@
               "AssumedPoissonArrivals",
               "AssumedArrivalCV2",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt cv 0.3, measured 0.0462 to 0.0721)",
               "outside": "prompt cv 0.3, measured 0.0462 to 0.0721"
+            },
+            "estimate": {
+              "value": 0.609451354994746,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.44879182302752063,
+                "hi": 0.8276241567845037,
+                "factor": 1.3579823065478926,
+                "spread": 0.35798230654789265,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 0.6916120648949682,
@@ -2246,12 +3320,28 @@
               "AssumedArrivalCV2",
               "PromptSpreadAbovePeak",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (p50, measured mean, p90, p95)",
               "outside": "p50, measured mean, p90, p95"
+            },
+            "estimate": {
+              "value": 0.5815361198355848,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.3916517628805149,
+                "hi": 0.8634820284891731,
+                "factor": 1.484829572982159,
+                "spread": 0.484829572982159,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 0.6565008546320494,
@@ -2284,12 +3374,28 @@
               "AssumedPoissonArrivals",
               "AssumedArrivalCV2",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt cv 0.3, measured 0.0462 to 0.0721)",
               "outside": "prompt cv 0.3, measured 0.0462 to 0.0721"
+            },
+            "estimate": {
+              "value": 0.8636653017348097,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.5785849097063223,
+                "hi": 1.2892105219254548,
+                "factor": 1.4927200610420144,
+                "spread": 0.4927200610420144,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 0.9992252395990993,
@@ -2316,12 +3422,28 @@
               "AssumedPoissonArrivals",
               "AssumedArrivalCV2",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt cv 0.3, measured 0.0462 to 0.0721)",
               "outside": "prompt cv 0.3, measured 0.0462 to 0.0721"
+            },
+            "estimate": {
+              "value": 0.9716493632678007,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.6194270897176095,
+                "hi": 1.5241543368229653,
+                "factor": 1.5686258792956016,
+                "spread": 0.5686258792956016,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 1.1352945629309872,
@@ -2335,6 +3457,7 @@
           "predicted": {
             "value": 0.010769715956615349,
             "unit": "s",
+            "kappa": 0.002596433838865422,
             "floor": 0.010769715956615349,
             "flags": [
               "BelowFittedBand",
@@ -2345,6 +3468,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (output 32 tokens, measured 160 to 250)",
               "outside": "output 32 tokens, measured 160 to 250"
+            },
+            "estimate": {
+              "value": 0.010769715956615349,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.006675460009863984,
+                "hi": 0.017375099485996102,
+                "factor": 1.6133294096139432,
+                "spread": 0.6133294096139432,
+                "coverage": 0.8,
+                "calibration": "class",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.01096636755633774,
@@ -2356,6 +3493,7 @@
           "predicted": {
             "value": 0.013158390086100563,
             "unit": "s",
+            "kappa": 0.002596433838865422,
             "floor": 0.013158390086100563,
             "flags": [
               "BelowFittedBand",
@@ -2368,6 +3506,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.013158390086100563,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.009763584374895416,
+                "hi": 0.017733572324440963,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.015,
@@ -2384,6 +3536,7 @@
           "predicted": {
             "value": 0.017880932881228485,
             "unit": "s",
+            "kappa": 0.002596433838865422,
             "floor": 0.017880932881228485,
             "flags": [
               "BelowFittedBand",
@@ -2396,6 +3549,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.017880932881228485,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.013267732279204133,
+                "hi": 0.024098146840371495,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "inRegion": false,
@@ -2406,6 +3573,7 @@
           "predicted": {
             "value": 0.019873981430742562,
             "unit": "s",
+            "kappa": 0.002596433838865422,
             "floor": 0.019873981430742562,
             "flags": [
               "BelowFittedBand",
@@ -2417,13 +3585,35 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.019873981430742562,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.014746583228987026,
+                "hi": 0.0267841798860299,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "inRegion": false,
           "unscored": "fewRequests"
         }
       ],
-      "relaxationSeconds": 0.033255796292592836
+      "relaxationSeconds": 0.033255796292592836,
+      "rankMixture": {
+        "busiestRho": 0,
+        "relaxationSeconds": 0,
+        "admissionShare": 0,
+        "busiestRhoK": 0,
+        "admissionWait": 0,
+        "abstained": true
+      }
     },
     {
       "start": "2026-11-14T09:05:00Z",
@@ -2460,12 +3650,28 @@
               "AssumedPoissonArrivals",
               "AssumedArrivalCV2",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt cv 0.3, measured 0.0462 to 0.0721)",
               "outside": "prompt cv 0.3, measured 0.0462 to 0.0721"
+            },
+            "estimate": {
+              "value": 0.7057037908363407,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.5196708288713278,
+                "hi": 0.9583332616195256,
+                "factor": 1.3579823065478926,
+                "spread": 0.35798230654789265,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 0.8026840749775797,
@@ -2494,12 +3700,28 @@
               "AssumedArrivalCV2",
               "PromptSpreadAbovePeak",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (p50, measured mean, p90, p95)",
               "outside": "p50, measured mean, p90, p95"
+            },
+            "estimate": {
+              "value": 0.6715645856675095,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.4522839508905569,
+                "hi": 0.9971589569666287,
+                "factor": 1.484829572982159,
+                "spread": 0.484829572982159,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 0.7594757414890393,
@@ -2531,12 +3753,28 @@
               "AssumedPoissonArrivals",
               "AssumedArrivalCV2",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt cv 0.3, measured 0.0462 to 0.0721)",
               "outside": "prompt cv 0.3, measured 0.0462 to 0.0721"
+            },
+            "estimate": {
+              "value": 1.004740860687093,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.6730939624310531,
+                "hi": 1.4997968388962433,
+                "factor": 1.4927200610420144,
+                "spread": 0.4927200610420144,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 1.167678108569381,
@@ -2563,12 +3801,28 @@
               "AssumedPoissonArrivals",
               "AssumedArrivalCV2",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt cv 0.3, measured 0.0462 to 0.0721)",
               "outside": "prompt cv 0.3, measured 0.0462 to 0.0721"
+            },
+            "estimate": {
+              "value": 1.1338490710836824,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.7228295070541882,
+                "hi": 1.7785849961171423,
+                "factor": 1.5686258792956016,
+                "spread": 0.5686258792956016,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 1.3303322426465265,
@@ -2582,6 +3836,7 @@
           "predicted": {
             "value": 0.010769715956615349,
             "unit": "s",
+            "kappa": 0.0029254443901135124,
             "floor": 0.010769715956615349,
             "flags": [
               "BelowFittedBand",
@@ -2592,6 +3847,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (output 32 tokens, measured 160 to 250)",
               "outside": "output 32 tokens, measured 160 to 250"
+            },
+            "estimate": {
+              "value": 0.010769715956615349,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.006675460009863984,
+                "hi": 0.017375099485996102,
+                "factor": 1.6133294096139432,
+                "spread": 0.6133294096139432,
+                "coverage": 0.8,
+                "calibration": "class",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.010958205356031373,
@@ -2603,6 +3872,7 @@
           "predicted": {
             "value": 0.013158390086100563,
             "unit": "s",
+            "kappa": 0.0029254443901135124,
             "floor": 0.013158390086100563,
             "flags": [
               "BelowFittedBand",
@@ -2615,6 +3885,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.013158390086100563,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.009763584374895416,
+                "hi": 0.017733572324440963,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.015,
@@ -2631,6 +3915,7 @@
           "predicted": {
             "value": 0.017880932881228485,
             "unit": "s",
+            "kappa": 0.0029254443901135124,
             "floor": 0.017880932881228485,
             "flags": [
               "BelowFittedBand",
@@ -2643,6 +3928,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.017880932881228485,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.013267732279204133,
+                "hi": 0.024098146840371495,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "inRegion": false,
@@ -2653,6 +3952,7 @@
           "predicted": {
             "value": 0.019873981430742562,
             "unit": "s",
+            "kappa": 0.0029254443901135124,
             "floor": 0.019873981430742562,
             "flags": [
               "BelowFittedBand",
@@ -2664,13 +3964,35 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.019873981430742562,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.014746583228987026,
+                "hi": 0.0267841798860299,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "inRegion": false,
           "unscored": "fewRequests"
         }
       ],
-      "relaxationSeconds": 0.044129647275051545
+      "relaxationSeconds": 0.044129647275051545,
+      "rankMixture": {
+        "busiestRho": 0,
+        "relaxationSeconds": 0,
+        "admissionShare": 0,
+        "busiestRhoK": 0,
+        "admissionWait": 0,
+        "abstained": true
+      }
     },
     {
       "start": "2026-11-14T09:10:00Z",
@@ -2707,12 +4029,28 @@
               "AssumedPoissonArrivals",
               "AssumedArrivalCV2",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt cv 0.3, measured 0.0462 to 0.0721)",
               "outside": "prompt cv 0.3, measured 0.0462 to 0.0721"
+            },
+            "estimate": {
+              "value": 0.7029511048378662,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.5176437877344869,
+                "hi": 0.954595162738115,
+                "factor": 1.3579823065478926,
+                "spread": 0.35798230654789265,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 0.7986718957663996,
@@ -2741,12 +4079,28 @@
               "AssumedArrivalCV2",
               "PromptSpreadAbovePeak",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (p50, measured mean, p90, p95)",
               "outside": "p50, measured mean, p90, p95"
+            },
+            "estimate": {
+              "value": 0.6700414716568504,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.451258167165358,
+                "hi": 0.9948973922405785,
+                "factor": 1.484829572982159,
+                "spread": 0.484829572982159,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 0.7571894369347004,
@@ -2778,12 +4132,28 @@
               "AssumedPoissonArrivals",
               "AssumedArrivalCV2",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt cv 0.3, measured 0.0462 to 0.0721)",
               "outside": "prompt cv 0.3, measured 0.0462 to 0.0721"
+            },
+            "estimate": {
+              "value": 0.9987988792247484,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.669113322244442,
+                "hi": 1.490927123965062,
+                "factor": 1.4927200610420144,
+                "spread": 0.4927200610420144,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 1.1576911601046507,
@@ -2810,12 +4180,28 @@
               "AssumedPoissonArrivals",
               "AssumedArrivalCV2",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt cv 0.3, measured 0.0462 to 0.0721)",
               "outside": "prompt cv 0.3, measured 0.0462 to 0.0721"
+            },
+            "estimate": {
+              "value": 1.1250093920669793,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.7171942060347555,
+                "hi": 1.7647188468468755,
+                "factor": 1.5686258792956016,
+                "spread": 0.5686258792956016,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 1.3169487927857695,
@@ -2829,6 +4215,7 @@
           "predicted": {
             "value": 0.010769715956615349,
             "unit": "s",
+            "kappa": 0.0027036788067923666,
             "floor": 0.010769715956615349,
             "flags": [
               "BelowFittedBand",
@@ -2839,6 +4226,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (output 32 tokens, measured 160 to 250)",
               "outside": "output 32 tokens, measured 160 to 250"
+            },
+            "estimate": {
+              "value": 0.010769715956615349,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.006675460009863984,
+                "hi": 0.017375099485996102,
+                "factor": 1.6133294096139432,
+                "spread": 0.6133294096139432,
+                "coverage": 0.8,
+                "calibration": "class",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.010949576918926136,
@@ -2850,6 +4251,7 @@
           "predicted": {
             "value": 0.013158390086100563,
             "unit": "s",
+            "kappa": 0.0027036788067923666,
             "floor": 0.013158390086100563,
             "flags": [
               "BelowFittedBand",
@@ -2862,6 +4264,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.013158390086100563,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.009763584374895416,
+                "hi": 0.017733572324440963,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.015,
@@ -2878,6 +4294,7 @@
           "predicted": {
             "value": 0.017880932881228485,
             "unit": "s",
+            "kappa": 0.0027036788067923666,
             "floor": 0.017880932881228485,
             "flags": [
               "BelowFittedBand",
@@ -2890,6 +4307,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.017880932881228485,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.013267732279204133,
+                "hi": 0.024098146840371495,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "inRegion": false,
@@ -2900,6 +4331,7 @@
           "predicted": {
             "value": 0.019873981430742562,
             "unit": "s",
+            "kappa": 0.0027036788067923666,
             "floor": 0.019873981430742562,
             "flags": [
               "BelowFittedBand",
@@ -2911,13 +4343,35 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.019873981430742562,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.014746583228987026,
+                "hi": 0.0267841798860299,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "inRegion": false,
           "unscored": "fewRequests"
         }
       ],
-      "relaxationSeconds": 0.04032406893789745
+      "relaxationSeconds": 0.04032406893789745,
+      "rankMixture": {
+        "busiestRho": 0,
+        "relaxationSeconds": 0,
+        "admissionShare": 0,
+        "busiestRhoK": 0,
+        "admissionWait": 0,
+        "abstained": true
+      }
     },
     {
       "start": "2026-11-14T09:15:00Z",
@@ -2956,12 +4410,28 @@
               "AssumedPoissonArrivals",
               "AssumedArrivalCV2",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt cv 0.3, measured 0.0462 to 0.0721)",
               "outside": "prompt cv 0.3, measured 0.0462 to 0.0721"
+            },
+            "estimate": {
+              "value": 2.215339467162323,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 1.6313463411713414,
+                "hi": 3.0083917994036713,
+                "factor": 1.3579823065478926,
+                "spread": 0.35798230654789265,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "measured": 11.393436724167085,
@@ -2989,12 +4459,28 @@
               "AssumedArrivalCV2",
               "PromptSpreadAbovePeak",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (p50, measured mean, p90, p95)",
               "outside": "p50, measured mean, p90, p95"
+            },
+            "estimate": {
+              "value": 1.6891741419957333,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 1.1376215646103847,
+                "hi": 2.5081357199520298,
+                "factor": 1.484829572982159,
+                "spread": 0.484829572982159,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "measured": 11.699766355140188,
@@ -3026,12 +4512,28 @@
               "AssumedPoissonArrivals",
               "AssumedArrivalCV2",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt cv 0.3, measured 0.0462 to 0.0721)",
               "outside": "prompt cv 0.3, measured 0.0462 to 0.0721"
+            },
+            "estimate": {
+              "value": 4.710002441074639,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 3.155315295881236,
+                "hi": 7.030715131348972,
+                "factor": 1.4927200610420144,
+                "spread": 0.4927200610420144,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "measured": 17.71590909090909,
@@ -3063,12 +4565,28 @@
               "AssumedPoissonArrivals",
               "AssumedArrivalCV2",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt cv 0.3, measured 0.0462 to 0.0721)",
               "outside": "prompt cv 0.3, measured 0.0462 to 0.0721"
+            },
+            "estimate": {
+              "value": 5.899190719991934,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 3.7607378520625905,
+                "hi": 9.2536232302798,
+                "factor": 1.5686258792956016,
+                "spread": 0.5686258792956016,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "measured": 18.857954545454543,
@@ -3087,6 +4605,7 @@
           "predicted": {
             "value": 0.010769715956615349,
             "unit": "s",
+            "kappa": 0.00974921418399386,
             "floor": 0.010769715956615349,
             "flags": [
               "BelowFittedBand",
@@ -3097,6 +4616,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (output 10 tokens, measured 160 to 250)",
               "outside": "output 10 tokens, measured 160 to 250"
+            },
+            "estimate": {
+              "value": 0.010769715956615349,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.006675460009863984,
+                "hi": 0.017375099485996102,
+                "factor": 1.6133294096139432,
+                "spread": 0.6133294096139432,
+                "coverage": 0.8,
+                "calibration": "class",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.011950214385999186,
@@ -3108,6 +4641,7 @@
           "predicted": {
             "value": 0.013158390086100563,
             "unit": "s",
+            "kappa": 0.00974921418399386,
             "floor": 0.013158390086100563,
             "flags": [
               "BelowFittedBand",
@@ -3120,6 +4654,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.013158390086100563,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.009763584374895416,
+                "hi": 0.017733572324440963,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.01453784830738139,
@@ -3136,6 +4684,7 @@
           "predicted": {
             "value": 0.017880932881228485,
             "unit": "s",
+            "kappa": 0.00974921418399386,
             "floor": 0.017880932881228485,
             "flags": [
               "BelowFittedBand",
@@ -3148,6 +4697,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.017880932881228485,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.013267732279204133,
+                "hi": 0.024098146840371495,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.012521123652431021,
@@ -3164,6 +4727,7 @@
           "predicted": {
             "value": 0.019873981430742562,
             "unit": "s",
+            "kappa": 0.00974921418399386,
             "floor": 0.019873981430742562,
             "flags": [
               "BelowFittedBand",
@@ -3175,6 +4739,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.019873981430742562,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.014746583228987026,
+                "hi": 0.0267841798860299,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.0134345440961285,
@@ -3187,7 +4765,15 @@
           "sameBucket": true
         }
       ],
-      "relaxationSeconds": 6.775004411053932
+      "relaxationSeconds": 6.775004411053932,
+      "rankMixture": {
+        "busiestRho": 0,
+        "relaxationSeconds": 0,
+        "admissionShare": 0,
+        "busiestRhoK": 0,
+        "admissionWait": 0,
+        "abstained": true
+      }
     },
     {
       "start": "2026-11-14T09:20:00Z",
@@ -3207,9 +4793,29 @@
         {
           "statistic": "mean",
           "predicted": {
+            "flags": [
+              "RankMixtureAbstained"
+            ],
             "refused": {
               "reason": "Saturated",
               "detail": "4.13 r/s at or above the prefill knee 4.082 r/s"
+            },
+            "estimate": {
+              "value": 3.240537234953334,
+              "unit": "s",
+              "source": "trend",
+              "reason": "the model refused it (Saturated); read off the source's own 14 measured steps against load per pod",
+              "modelRefused": "Saturated",
+              "band": {
+                "lo": 0.5012447016537489,
+                "hi": 20.950010117758737,
+                "factor": 6.4649805260023285,
+                "spread": 5.4649805260023285,
+                "wide": true,
+                "coverage": 0.8,
+                "calibration": "class",
+                "clusters": 9
+              }
             }
           },
           "measured": 11.556810666080093,
@@ -3219,9 +4825,29 @@
         {
           "statistic": "p50",
           "predicted": {
+            "flags": [
+              "RankMixtureAbstained"
+            ],
             "refused": {
               "reason": "Saturated",
               "detail": "4.13 r/s at or above the prefill knee 4.082 r/s"
+            },
+            "estimate": {
+              "value": 3.171416692166723,
+              "unit": "s",
+              "source": "trend",
+              "reason": "the model refused it (Saturated); read off the source's own 14 measured steps against load per pod",
+              "modelRefused": "Saturated",
+              "band": {
+                "lo": 0.5267540140612832,
+                "hi": 19.09408104516802,
+                "factor": 6.020678737149131,
+                "spread": 5.020678737149131,
+                "wide": true,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 13
+              }
             }
           },
           "measured": 12.167577413479053,
@@ -3235,9 +4861,29 @@
         {
           "statistic": "p90",
           "predicted": {
+            "flags": [
+              "RankMixtureAbstained"
+            ],
             "refused": {
               "reason": "Saturated",
               "detail": "4.13 r/s at or above the prefill knee 4.082 r/s"
+            },
+            "estimate": {
+              "value": 5.2031437776821114,
+              "unit": "s",
+              "source": "trend",
+              "reason": "the model refused it (Saturated); read off the source's own 14 measured steps against load per pod",
+              "modelRefused": "Saturated",
+              "band": {
+                "lo": 0.8934749465404899,
+                "hi": 30.300463685139498,
+                "factor": 5.823491523549192,
+                "spread": 4.823491523549192,
+                "wide": true,
+                "coverage": 0.8,
+                "calibration": "class",
+                "clusters": 13
+              }
             }
           },
           "measured": 17.923875432525953,
@@ -3251,9 +4897,29 @@
         {
           "statistic": "p95",
           "predicted": {
+            "flags": [
+              "RankMixtureAbstained"
+            ],
             "refused": {
               "reason": "Saturated",
               "detail": "4.13 r/s at or above the prefill knee 4.082 r/s"
+            },
+            "estimate": {
+              "value": 6.296689498113523,
+              "unit": "s",
+              "source": "trend",
+              "reason": "the model refused it (Saturated); read off the source's own 14 measured steps against load per pod",
+              "modelRefused": "Saturated",
+              "band": {
+                "lo": 1.0527691925828124,
+                "hi": 37.66096017530864,
+                "factor": 5.981073099855376,
+                "spread": 4.981073099855376,
+                "wide": true,
+                "coverage": 0.8,
+                "calibration": "class",
+                "clusters": 13
+              }
             }
           },
           "measured": 18.961937716262973,
@@ -3271,6 +4937,7 @@
           "predicted": {
             "value": 0.010769715956615349,
             "unit": "s",
+            "kappa": 0.009124066909957757,
             "floor": 0.010769715956615349,
             "flags": [
               "BelowFittedBand",
@@ -3281,6 +4948,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (output 7 tokens, measured 160 to 250)",
               "outside": "output 7 tokens, measured 160 to 250"
+            },
+            "estimate": {
+              "value": 0.010769715956615349,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.006675460009863984,
+                "hi": 0.017375099485996102,
+                "factor": 1.6133294096139432,
+                "spread": 0.6133294096139432,
+                "coverage": 0.8,
+                "calibration": "class",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.01216451232367092,
@@ -3292,6 +4973,7 @@
           "predicted": {
             "value": 0.013158390086100563,
             "unit": "s",
+            "kappa": 0.009124066909957757,
             "floor": 0.013158390086100563,
             "flags": [
               "BelowFittedBand",
@@ -3304,6 +4986,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.013158390086100563,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.009763584374895416,
+                "hi": 0.017733572324440963,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.014491682070240295,
@@ -3320,6 +5016,7 @@
           "predicted": {
             "value": 0.017880932881228485,
             "unit": "s",
+            "kappa": 0.009124066909957757,
             "floor": 0.017880932881228485,
             "flags": [
               "BelowFittedBand",
@@ -3332,6 +5029,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.017880932881228485,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.013267732279204133,
+                "hi": 0.024098146840371495,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.013131873348064265,
@@ -3348,6 +5059,7 @@
           "predicted": {
             "value": 0.019873981430742562,
             "unit": "s",
+            "kappa": 0.009124066909957757,
             "floor": 0.019873981430742562,
             "flags": [
               "BelowFittedBand",
@@ -3359,6 +5071,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.019873981430742562,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.014746583228987026,
+                "hi": 0.0267841798860299,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.014307399869498711,
@@ -3370,7 +5096,15 @@
           "unscored": "unresolvable",
           "sameBucket": true
         }
-      ]
+      ],
+      "rankMixture": {
+        "busiestRho": 0,
+        "relaxationSeconds": 0,
+        "admissionShare": 0,
+        "busiestRhoK": 0,
+        "admissionWait": 0,
+        "abstained": true
+      }
     },
     {
       "start": "2026-11-14T09:25:00Z",
@@ -3409,12 +5143,28 @@
               "AssumedPoissonArrivals",
               "AssumedArrivalCV2",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt cv 0.3, measured 0.0462 to 0.0721)",
               "outside": "prompt cv 0.3, measured 0.0462 to 0.0721"
+            },
+            "estimate": {
+              "value": 1.1274425312368561,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.8302335942085372,
+                "hi": 1.5310470090692203,
+                "factor": 1.3579823065478926,
+                "spread": 0.35798230654789265,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 5.191248875490726,
@@ -3443,12 +5193,28 @@
               "AssumedArrivalCV2",
               "PromptSpreadAbovePeak",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (p50, measured mean, p90, p95)",
               "outside": "p50, measured mean, p90, p95"
+            },
+            "estimate": {
+              "value": 0.9230985456864044,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.6216865305507325,
+                "hi": 1.3706440194119958,
+                "factor": 1.484829572982159,
+                "spread": 0.484829572982159,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 4.825171252665341,
@@ -3481,12 +5247,28 @@
               "AssumedPoissonArrivals",
               "AssumedArrivalCV2",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt cv 0.3, measured 0.0462 to 0.0721)",
               "outside": "prompt cv 0.3, measured 0.0462 to 0.0721"
+            },
+            "estimate": {
+              "value": 2.0407861784158965,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 1.367159343320741,
+                "hi": 3.0463224688186763,
+                "factor": 1.4927200610420144,
+                "spread": 0.4927200610420144,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 6.923578893881183,
@@ -3519,12 +5301,28 @@
               "AssumedPoissonArrivals",
               "AssumedArrivalCV2",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt cv 0.3, measured 0.0462 to 0.0721)",
               "outside": "prompt cv 0.3, measured 0.0462 to 0.0721"
+            },
+            "estimate": {
+              "value": 2.4370732102341828,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 1.5536357281881394,
+                "hi": 3.8228561073113494,
+                "factor": 1.5686258792956016,
+                "spread": 0.5686258792956016,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 7.811178664460332,
@@ -3544,6 +5342,7 @@
           "predicted": {
             "value": 0.010769715956615349,
             "unit": "s",
+            "kappa": 0.004450747950559646,
             "floor": 0.010769715956615349,
             "flags": [
               "BelowFittedBand",
@@ -3554,6 +5353,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (output 7 tokens, measured 160 to 250)",
               "outside": "output 7 tokens, measured 160 to 250"
+            },
+            "estimate": {
+              "value": 0.010769715956615349,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.006675460009863984,
+                "hi": 0.017375099485996102,
+                "factor": 1.6133294096139432,
+                "spread": 0.6133294096139432,
+                "coverage": 0.8,
+                "calibration": "class",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.0116954354713378,
@@ -3565,6 +5378,7 @@
           "predicted": {
             "value": 0.013158390086100563,
             "unit": "s",
+            "kappa": 0.004450747950559646,
             "floor": 0.013158390086100563,
             "flags": [
               "BelowFittedBand",
@@ -3577,6 +5391,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.013158390086100563,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.009763584374895416,
+                "hi": 0.017733572324440963,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.014379157427937916,
@@ -3593,6 +5421,7 @@
           "predicted": {
             "value": 0.017880932881228485,
             "unit": "s",
+            "kappa": 0.004450747950559646,
             "floor": 0.017880932881228485,
             "flags": [
               "BelowFittedBand",
@@ -3605,6 +5434,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.017880932881228485,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.013267732279204133,
+                "hi": 0.024098146840371495,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.018875831485587583,
@@ -3621,6 +5464,7 @@
           "predicted": {
             "value": 0.019873981430742562,
             "unit": "s",
+            "kappa": 0.004450747950559646,
             "floor": 0.019873981430742562,
             "flags": [
               "BelowFittedBand",
@@ -3632,6 +5476,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.019873981430742562,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.014746583228987026,
+                "hi": 0.0267841798860299,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.019437915742793792,
@@ -3645,6 +5503,14 @@
         }
       ],
       "relaxationSeconds": 1.0412882272400326,
+      "rankMixture": {
+        "busiestRho": 0,
+        "relaxationSeconds": 0,
+        "admissionShare": 0,
+        "busiestRhoK": 0,
+        "admissionWait": 0,
+        "abstained": true
+      },
       "backlog": 14.254052007068907,
       "backlogWait": 0.040295138176675856
     },
@@ -3683,12 +5549,28 @@
               "AssumedPoissonArrivals",
               "AssumedArrivalCV2",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt cv 0.3, measured 0.0462 to 0.0721)",
               "outside": "prompt cv 0.3, measured 0.0462 to 0.0721"
+            },
+            "estimate": {
+              "value": 0.7015429398130526,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.5166068338522282,
+                "hi": 0.9526828995497186,
+                "factor": 1.3579823065478926,
+                "spread": 0.35798230654789265,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 0.796643244271256,
@@ -3717,12 +5599,28 @@
               "AssumedArrivalCV2",
               "PromptSpreadAbovePeak",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (p50, measured mean, p90, p95)",
               "outside": "p50, measured mean, p90, p95"
+            },
+            "estimate": {
+              "value": 0.6692412065490898,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.450719206248683,
+                "hi": 0.9937091349423499,
+                "factor": 1.484829572982159,
+                "spread": 0.484829572982159,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 0.756017098432453,
@@ -3754,12 +5652,28 @@
               "AssumedPoissonArrivals",
               "AssumedArrivalCV2",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt cv 0.3, measured 0.0462 to 0.0721)",
               "outside": "prompt cv 0.3, measured 0.0462 to 0.0721"
+            },
+            "estimate": {
+              "value": 0.9958014554090853,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.6671052941527108,
+                "hi": 1.4864528093039766,
+                "factor": 1.4927200610420144,
+                "spread": 0.4927200610420144,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 1.1526862934812714,
@@ -3786,12 +5700,28 @@
               "AssumedPoissonArrivals",
               "AssumedArrivalCV2",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt cv 0.3, measured 0.0462 to 0.0721)",
               "outside": "prompt cv 0.3, measured 0.0462 to 0.0721"
+            },
+            "estimate": {
+              "value": 1.120781339388645,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.7144988197516777,
+                "hi": 1.7580866139966154,
+                "factor": 1.5686258792956016,
+                "spread": 0.5686258792956016,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 1.3101657838141472,
@@ -3805,6 +5735,7 @@
           "predicted": {
             "value": 0.010769715956615349,
             "unit": "s",
+            "kappa": 0.0020240870765350183,
             "floor": 0.010769715956615349,
             "flags": [
               "BelowFittedBand",
@@ -3815,6 +5746,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (output 25 tokens, measured 160 to 250)",
               "outside": "output 25 tokens, measured 160 to 250"
+            },
+            "estimate": {
+              "value": 0.010769715956615349,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.006675460009863984,
+                "hi": 0.017375099485996102,
+                "factor": 1.6133294096139432,
+                "spread": 0.6133294096139432,
+                "coverage": 0.8,
+                "calibration": "class",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.010964291180476869,
@@ -3826,6 +5771,7 @@
           "predicted": {
             "value": 0.013158390086100563,
             "unit": "s",
+            "kappa": 0.0020240870765350183,
             "floor": 0.013158390086100563,
             "flags": [
               "BelowFittedBand",
@@ -3838,6 +5784,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.013158390086100563,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.009763584374895416,
+                "hi": 0.017733572324440963,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.015,
@@ -3854,6 +5814,7 @@
           "predicted": {
             "value": 0.017880932881228485,
             "unit": "s",
+            "kappa": 0.0020240870765350183,
             "floor": 0.017880932881228485,
             "flags": [
               "BelowFittedBand",
@@ -3866,6 +5827,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.017880932881228485,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.013267732279204133,
+                "hi": 0.024098146840371495,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "inRegion": false,
@@ -3876,6 +5851,7 @@
           "predicted": {
             "value": 0.019873981430742562,
             "unit": "s",
+            "kappa": 0.0020240870765350183,
             "floor": 0.019873981430742562,
             "flags": [
               "BelowFittedBand",
@@ -3887,13 +5863,35 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.019873981430742562,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.014746583228987026,
+                "hi": 0.0267841798860299,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "inRegion": false,
           "unscored": "fewRequests"
         }
       ],
-      "relaxationSeconds": 0.038452974202102516
+      "relaxationSeconds": 0.038452974202102516,
+      "rankMixture": {
+        "busiestRho": 0,
+        "relaxationSeconds": 0,
+        "admissionShare": 0,
+        "busiestRhoK": 0,
+        "admissionWait": 0,
+        "abstained": true
+      }
     },
     {
       "start": "2026-11-14T09:35:00Z",
@@ -3930,12 +5928,28 @@
               "AssumedPoissonArrivals",
               "AssumedArrivalCV2",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt cv 0.3, measured 0.0462 to 0.0721)",
               "outside": "prompt cv 0.3, measured 0.0462 to 0.0721"
+            },
+            "estimate": {
+              "value": 0.6997014087407881,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.5152507550112999,
+                "hi": 0.9501821329366252,
+                "factor": 1.3579823065478926,
+                "spread": 0.35798230654789265,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 0.7939653543211347,
@@ -3964,12 +5978,28 @@
               "AssumedArrivalCV2",
               "PromptSpreadAbovePeak",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (p50, measured mean, p90, p95)",
               "outside": "p50, measured mean, p90, p95"
+            },
+            "estimate": {
+              "value": 0.6682212897670577,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.4500323147692901,
+                "hi": 0.9921947323424078,
+                "factor": 1.484829572982159,
+                "spread": 0.484829572982159,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 0.7544998460807354,
@@ -4001,12 +6031,28 @@
               "AssumedPoissonArrivals",
               "AssumedArrivalCV2",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt cv 0.3, measured 0.0462 to 0.0721)",
               "outside": "prompt cv 0.3, measured 0.0462 to 0.0721"
+            },
+            "estimate": {
+              "value": 0.9917992169775325,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.6644241226886125,
+                "hi": 1.4804785877081243,
+                "factor": 1.4927200610420144,
+                "spread": 0.4927200610420144,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 1.1459653847636875,
@@ -4033,12 +6079,28 @@
               "AssumedPoissonArrivals",
               "AssumedArrivalCV2",
               "AssumedShape",
-              "HeldLine"
+              "HeldLine",
+              "RankMixtureAbstained"
             ],
             "validation": {
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (prompt cv 0.3, measured 0.0462 to 0.0721)",
               "outside": "prompt cv 0.3, measured 0.0462 to 0.0721"
+            },
+            "estimate": {
+              "value": 1.1150699055090147,
+              "unit": "s",
+              "source": "model",
+              "reason": "band not yet tested on held-out recordings: its cell has 5 recording clusters, so no fold that leaves one out had 5 to calibrate it",
+              "band": {
+                "lo": 0.7108577770052741,
+                "hi": 1.7491275110051416,
+                "factor": 1.5686258792956016,
+                "spread": 0.5686258792956016,
+                "coverage": 0.8,
+                "calibration": "untested",
+                "clusters": 5
+              }
             }
           },
           "bound": 1.3009333231382305,
@@ -4052,6 +6114,7 @@
           "predicted": {
             "value": 0.010769715956615349,
             "unit": "s",
+            "kappa": 0.001982563001461939,
             "floor": 0.010769715956615349,
             "flags": [
               "BelowFittedBand",
@@ -4062,6 +6125,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (output 26 tokens, measured 160 to 250)",
               "outside": "output 26 tokens, measured 160 to 250"
+            },
+            "estimate": {
+              "value": 0.010769715956615349,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.006675460009863984,
+                "hi": 0.017375099485996102,
+                "factor": 1.6133294096139432,
+                "spread": 0.6133294096139432,
+                "coverage": 0.8,
+                "calibration": "class",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.010966679067381005,
@@ -4073,6 +6150,7 @@
           "predicted": {
             "value": 0.013158390086100563,
             "unit": "s",
+            "kappa": 0.001982563001461939,
             "floor": 0.013158390086100563,
             "flags": [
               "BelowFittedBand",
@@ -4085,6 +6163,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.013158390086100563,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.009763584374895416,
+                "hi": 0.017733572324440963,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "measured": 0.015,
@@ -4101,6 +6193,7 @@
           "predicted": {
             "value": 0.017880932881228485,
             "unit": "s",
+            "kappa": 0.001982563001461939,
             "floor": 0.017880932881228485,
             "flags": [
               "BelowFittedBand",
@@ -4113,6 +6206,20 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.017880932881228485,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.013267732279204133,
+                "hi": 0.024098146840371495,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "inRegion": false,
@@ -4123,6 +6230,7 @@
           "predicted": {
             "value": 0.019873981430742562,
             "unit": "s",
+            "kappa": 0.001982563001461939,
             "floor": 0.019873981430742562,
             "flags": [
               "BelowFittedBand",
@@ -4134,13 +6242,35 @@
               "validated": false,
               "label": "OUTSIDE VALIDATED REGION (TPOT percentiles: never scored against a client)",
               "outside": "TPOT percentiles: never scored against a client"
+            },
+            "estimate": {
+              "value": 0.019873981430742562,
+              "unit": "s",
+              "source": "model",
+              "band": {
+                "lo": 0.014746583228987026,
+                "hi": 0.0267841798860299,
+                "factor": 1.3477007603820201,
+                "spread": 0.34770076038202014,
+                "coverage": 0.8,
+                "calibration": "pooled",
+                "clusters": 7
+              }
             }
           },
           "inRegion": false,
           "unscored": "fewRequests"
         }
       ],
-      "relaxationSeconds": 0.035934903166344276
+      "relaxationSeconds": 0.035934903166344276,
+      "rankMixture": {
+        "busiestRho": 0,
+        "relaxationSeconds": 0,
+        "admissionShare": 0,
+        "busiestRhoK": 0,
+        "admissionWait": 0,
+        "abstained": true
+      }
     }
   ],
   "summary": {
@@ -4913,5 +7043,55 @@
     "Each step is measured at its last cycle, over the rate window its histogram was read over (the router's, recorded with it; the engines' one minute): a step shorter than the window is measured over the window, so neighbouring steps share requests and are not independent. A step whose window reaches before the test, or over a change of replicas, is not judged. A percentile is scored with 50 requests or more at p50, 100 at p90 and 200 at p95 (50 for the mean); measured percentiles are interpolated inside the histogram's buckets, and one whose bucket is wider than 20% of its lower edge is too wide to place: the bucket, not the traffic, would set it. A prediction more than 20% beyond that bucket's nearer edge is a certain miss, scored against that edge, which understates the miss, and never within; one nearer is shown and not scored (unresolvable). The router's TPOT p90 and p95 are read from its TPOT histogram and, above their first edge, the decode engines' together, each at its sampling noise: the bracket both allow is the bucket, and a reading inside it (log survival linear in log TPOT) the measured figure. The verdict quotes the mean, the histogram's sum over its count.",
     "Median ratio is the middle step's predicted over measured; typical and worst-10% miss the median and p90 of the factor between them; under the upper bound the share measured at or under the planner's own upper estimate, where it gives one; within, the share inside 20%. A measured figure above the histogram's top bucket, or a prediction more than 20% under the coarse bucket the measured one fell in, counts as read low.",
     "In region: the figure falls within the conditions our own accuracy benchmarks cover (docs/guides/capacity-planner/accuracy.md)."
-  ]
+  ],
+  "rankMixture": {
+    "model": "rank-mixture-nl-line",
+    "experimental": true,
+    "abstained": "fit window under 12h0m0s: too short for its own checks; the fit window's own mean not priced (median ratio 0.792, outside 0.8-1.25)",
+    "assumed": "experimental TTFT model rank-mixture-nl-line (OUTSIDE VALIDATED REGION): limited-processor-sharing (K = 256) per rank on 2 ranks (busiest share 1.32 of the mean), S(x) = 0.0349 s + x / 1.851e+04 tok/s; no KV-deferral wait (not fitted); Z measured by part, not calibrated: overhead 0 s + 88 us x L (sigma 0), decode 0.0995 s + 0 us x L (sigma 0.478), router remainder 0 s + 0 us x L; KV-deferral and prompt slopes fitted on the 12 steps under busiest-rank utilization 0.9 (3 left out); shares read at the priced rate, the mean of the 5 of 15 fit steps nearest it",
+    "s0": 0.034948815559512875,
+    "v": 18509.815428906197,
+    "shares": [
+      0.6588319283151525,
+      0.3411680716848476
+    ],
+    "shareCv": 0.22187465575035256,
+    "evenWithinRows": 0,
+    "a0": 0.09953060583659157,
+    "beta": 0.00008803487271062747,
+    "betaOverhead": 0.00008803487271062747,
+    "betaDecode": 0,
+    "betaRemainder": 0,
+    "spread": 1,
+    "foldSpread": [],
+    "spreadDefaulted": true,
+    "fitP90": 1.2014776158300042,
+    "fitSteps": 15,
+    "queue": "limited-processor-sharing",
+    "slots": 256,
+    "zParts": {
+      "overheadA": 0,
+      "overheadB": 0.00008803487271062747,
+      "decodeA": 0.09953060583659157,
+      "decodeB": 0,
+      "remainderA": 0,
+      "remainderB": 0,
+      "overheadSigma": 0,
+      "decodeSigma": 0.4778269814874608
+    },
+    "fitMean": 0.7922719138274875,
+    "stratified": true
+  },
+  "models": {
+    "ttft": {
+      "model": "",
+      "class": "R=pd M=unknown A=unknown B=unknown P=none F=hi T=none N=multi X=same L=short",
+      "reason": "classic: v2nl-line without modes abstained (fit window under 12h0m0s: too short for its own checks; the fit window's own mean not priced (median ratio 0.792, outside 0.8-1.25))"
+    },
+    "tpot": {
+      "model": "",
+      "class": "R=pd M=unknown A=unknown B=unknown P=none F=hi T=none N=multi X=same L=short",
+      "reason": "classic: no TPOT model validated for this class"
+    }
+  }
 }

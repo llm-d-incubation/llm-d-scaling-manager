@@ -345,6 +345,11 @@ func mergePodInstances(group []domain.ReplicaMetrics) domain.ReplicaMetrics {
 	pod.IterationTokensBuckets = mergeBuckets(group, func(m domain.ReplicaMetrics) []domain.LengthBucket {
 		return m.IterationTokensBuckets
 	})
+	pod.PrefillTimeBuckets = mergeBuckets(group, func(m domain.ReplicaMetrics) []domain.LatencyBucket { return m.PrefillTimeBuckets })
+	pod.DecodeTimeBuckets = mergeBuckets(group, func(m domain.ReplicaMetrics) []domain.LatencyBucket { return m.DecodeTimeBuckets })
+	pod.KVTransferTimeBuckets = mergeBuckets(group, func(m domain.ReplicaMetrics) []domain.LatencyBucket {
+		return m.KVTransferTimeBuckets
+	})
 	pod.AvgQueueTime, pod.AvgQueueTimeKnown = mergeKnownMean(group, func(m domain.ReplicaMetrics) (float64, bool) {
 		return m.AvgQueueTime, m.AvgQueueTimeKnown
 	}, queueTimeCountRate)

@@ -136,6 +136,66 @@ type ModelConfig struct {
 	// num_experts_per_tok.
 	NumExperts      int `learnrec:"omitzero"`
 	ExpertsPerToken int `learnrec:"omitzero"`
+
+	// The sizes a weights count reads, recorded so that a study made later
+	// can price from the recording alone; nothing in the scaling manager
+	// reads them yet. Architectures is architectures; HiddenSize,
+	// IntermediateSize and VocabSize are hidden_size, intermediate_size and
+	// vocab_size; MoEIntermediateSize is moe_intermediate_size and
+	// NumSharedExperts n_shared_experts (num_shared_experts); QLoraRank,
+	// QKNopeHeadDim and VHeadDim are an MLA model's q_lora_rank,
+	// qk_nope_head_dim and v_head_dim.
+	Architectures       []string `learnrec:"omitzero"`
+	HiddenSize          int      `learnrec:"omitzero"`
+	IntermediateSize    int      `learnrec:"omitzero"`
+	VocabSize           int      `learnrec:"omitzero"`
+	MoEIntermediateSize int      `learnrec:"omitzero"`
+	NumSharedExperts    int      `learnrec:"omitzero"`
+	QLoraRank           int      `learnrec:"omitzero"`
+	QKNopeHeadDim       int      `learnrec:"omitzero"`
+	VHeadDim            int      `learnrec:"omitzero"`
+	// DType is the checkpoint's torch_dtype (dtype in newer configs), and
+	// QuantMethod and QuantBits its quantization_config's quant_method and
+	// bits, both from the first quantization_config that names a method;
+	// QuantBits is 0 where that config states no bits (compressed-tensors
+	// states them per group, which is not read). DType and QuantMethod are
+	// one of ModelConfigWords, OtherWord for
+	// a value not in it, so that a recording holds no word a config's author
+	// chose.
+	DType       string `learnrec:"omitzero"`
+	QuantMethod string `learnrec:"omitzero"`
+	QuantBits   int    `learnrec:"omitzero"`
+}
+
+// OtherWord is a model config's dtype or quantization method that is not one
+// of ModelConfigWords.
+const OtherWord = "other"
+
+// modelConfigDTypes and modelConfigQuantMethods are the dtypes and the
+// quantization methods a ModelConfig records by name: the ones public
+// Hugging Face configs state and vLLM serves.
+var (
+	modelConfigDTypes       = []string{"bfloat16", "float16", "float32", "float8_e4m3fn", "float8_e5m2"}
+	modelConfigQuantMethods = []string{"fp8", "compressed-tensors", "awq", "gptq", "bitsandbytes", "mxfp4",
+		"modelopt", "gguf", "fbgemm_fp8", "torchao", "quark", "hqq", "experts_int8"}
+)
+
+// ModelConfigWords is every word ModelConfig.DType and ModelConfig.QuantMethod
+// can hold.
+func ModelConfigWords() []string {
+	return slices.Concat(modelConfigDTypes, modelConfigQuantMethods, []string{OtherWord})
+}
+
+// knownWord is v when it is one of words, OtherWord when it is another
+// non-empty value, and "" for none.
+func knownWord(v string, words []string) string {
+	switch {
+	case v == "":
+		return ""
+	case slices.Contains(words, v):
+		return v
+	}
+	return OtherWord
 }
 
 // Read reports whether a config was read: given and understood.
@@ -310,7 +370,61 @@ func ParseModelConfig(data []byte, source string) ModelConfig {
 		}
 	}
 	m.Attention = attentionOf(c, &m)
+	readSizes(top, c, &m)
 	return m
+}
+
+// readSizes fills the sizes, the dtype and the quantization of m from c, the
+// language model's config, and top, the config as a whole. A multimodal
+// config states its architectures and quantization at the top, so those
+// prefer top. The dtype prefers the language model's own and falls back to
+// top's.
+func readSizes(top, c map[string]any, m *ModelConfig) {
+	m.Architectures = stringList(top["architectures"])
+	if len(m.Architectures) == 0 {
+		m.Architectures = stringList(c["architectures"])
+	}
+	for key, dst := range map[string]*int{
+		"hidden_size": &m.HiddenSize, "intermediate_size": &m.IntermediateSize, "vocab_size": &m.VocabSize,
+		"moe_intermediate_size": &m.MoEIntermediateSize, "q_lora_rank": &m.QLoraRank,
+		"qk_nope_head_dim": &m.QKNopeHeadDim, "v_head_dim": &m.VHeadDim,
+	} {
+		if n, ok := intKey(c, key); ok && n > 0 {
+			*dst = int(n)
+		}
+	}
+	for _, key := range []string{"n_shared_experts", "num_shared_experts"} {
+		if n, ok := intKey(c, key); ok && n > 0 {
+			m.NumSharedExperts = int(n)
+			break
+		}
+	}
+	m.DType = knownWord(firstString([]map[string]any{c, top}, "torch_dtype", "dtype"), modelConfigDTypes)
+	for _, cfg := range []map[string]any{top, c} {
+		q, _ := cfg["quantization_config"].(map[string]any)
+		s, _ := q["quant_method"].(string)
+		if s == "" {
+			continue
+		}
+		m.QuantMethod = knownWord(s, modelConfigQuantMethods)
+		if b, ok := intKey(q, "bits"); ok && b > 0 {
+			m.QuantBits = int(b)
+		}
+		break
+	}
+}
+
+// firstString is the first non-empty string any of keys holds, trying the
+// configs in order and, in each, the keys in order; "" where none does.
+func firstString(cfgs []map[string]any, keys ...string) string {
+	for _, cfg := range cfgs {
+		for _, key := range keys {
+			if s, ok := cfg[key].(string); ok && s != "" {
+				return s
+			}
+		}
+	}
+	return ""
 }
 
 // languageModelKeys are where a multimodal config nests its language model:
@@ -495,10 +609,11 @@ func intKey(c map[string]any, key string) (int64, bool) {
 	return int64(f), true
 }
 
-// stringList is v as a list of strings; nil where it is not one.
+// stringList is v as a list of strings; nil where it is not one, or is
+// empty.
 func stringList(v any) []string {
 	list, ok := v.([]any)
-	if !ok {
+	if !ok || len(list) == 0 {
 		return nil
 	}
 	out := make([]string, 0, len(list))

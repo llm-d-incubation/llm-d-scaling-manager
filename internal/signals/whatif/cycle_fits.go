@@ -51,10 +51,20 @@ type FitCycle struct {
 // in.RouterLatency, which the controller does not set on the input it hands
 // the v2 models.
 func FitCycleOf(in domain.AnalyzerInput, router *domain.RouterLatency, at time.Time, prefillVariant, decodeVariant string) FitCycle {
+	return FitCycleAcceptedAtMost(in, router, at, prefillVariant, decodeVariant, nil)
+}
+
+// FitCycleAcceptedAtMost is FitCycleOf with its decode cycle's accepted
+// drafts per step read against each variant's maxAccepted by
+// domain.AcceptedOverMax (DecodeCycleAcceptedAtMost): a row over it is
+// withheld, and no count is held at it. A nil maxAccepted is FitCycleOf.
+func FitCycleAcceptedAtMost(in domain.AnalyzerInput, router *domain.RouterLatency, at time.Time, prefillVariant, decodeVariant string,
+	maxAccepted MaxAccepted) FitCycle {
 	rate, known, engine := ArrivalOf(in)
 	in.RouterLatency = router
 	return FitCycle{At: at, Rate: rate, RateKnown: known, EngineRate: engine, Latency: true, Router: router,
-		Mixture: MixtureCycleOf(in, at, prefillVariant, decodeVariant), Decode: DecodeCycleOf(in, at, decodeVariant)}
+		Mixture: MixtureCycleOf(in, at, prefillVariant, decodeVariant),
+		Decode:  DecodeCycleAcceptedAtMost(in, at, decodeVariant, maxAccepted)}
 }
 
 // ArrivalOf is in's arrival rate and the rate its engines complete: rate is
@@ -109,12 +119,18 @@ func RouterTTFTOf(r *domain.RouterLatency) (mean, p90 float64, ok bool) {
 }
 
 // MixtureCyclesIn is the mixture cycle of each of cycles whose time is in
-// (from, to], in cycles' order.
+// (from, to], in cycles' order. A mixture cycle with no request-processing
+// map reads its router's buckets (MixtureCycle.RouterProcessingBuckets),
+// which a router kept without the histogram leaves nil.
 func MixtureCyclesIn(cycles []FitCycle, from, to time.Time) []MixtureCycle {
 	var out []MixtureCycle
 	for i := range cycles {
 		if at := cycles[i].At; at.After(from) && !at.After(to) {
-			out = append(out, cycles[i].Mixture)
+			m := cycles[i].Mixture
+			if m.RouterProcessingHist == nil && cycles[i].Router != nil {
+				m.RouterProcessingBuckets = cycles[i].Router.ProcessingBuckets
+			}
+			out = append(out, m)
 		}
 	}
 	return out

@@ -6,6 +6,7 @@ import (
 	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
 
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/config"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/constants"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/domain"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/engines/allocation"
@@ -103,6 +104,11 @@ func (e *Engine) reportPassiveChange(logger logr.Logger, va *llmdvariant.Variant
 		logger.Info("Passive mode left: the controller scales this variant again, under the HPA's own behavior", kv...)
 	case cur.mode != prev.mode && cur.mode.Passive():
 		logger.Info("Passive mode changed", append(kv, "previousMode", string(prev.mode))...)
+	}
+	if cur.source == config.PassiveSourceNoKEDA && prev.source != config.PassiveSourceNoKEDA {
+		logger.Info("Active refused: KEDA is not installed, so nothing would scale this variant, and it stays passive. "+
+			"Install KEDA (the controller restarts itself on the KEDA path once the CRD is served), "+
+			"then give the workload a ScaledObject with this scaler's trigger", kv...)
 	}
 	if cur.mode == passive.ObserveUnsafe && prev.mode != passive.ObserveUnsafe {
 		logger.Info("Passive observe is unsupported here: the ScaledObject's scalingModifiers formula names "+

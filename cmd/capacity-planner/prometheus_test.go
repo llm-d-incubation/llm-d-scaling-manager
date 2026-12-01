@@ -772,7 +772,9 @@ func TestPrometheus_HelpListsTheWindowFlags(t *testing.T) {
 	}
 	// windowFlags is every flag capture has but --prometheus, --namespace,
 	// --batch-cap, -o, --lmcache-namespace (which names where the optional
-	// series are checked, and only capture prints them) and --model-config
+	// series are checked, and only capture prints them),
+	// --record-engine-detail and --record-router-detail (what only a capture
+	// writes) and --model-config
 	// (which the answers take with --recording too, so it is not refused
 	// without --prometheus): a flag added to capture is refused without
 	// --prometheus.
@@ -782,7 +784,7 @@ func TestPrometheus_HelpListsTheWindowFlags(t *testing.T) {
 	for _, line := range strings.Split(text, "\n") {
 		if strings.HasPrefix(line, "  -") {
 			name, _, _ := strings.Cut(strings.TrimPrefix(line, "  -"), " ")
-			if !slices.Contains([]string{"prometheus", "namespace", "batch-cap", "o", "lmcache-namespace", modelConfigFlag}, name) {
+			if !slices.Contains([]string{"prometheus", "namespace", "batch-cap", "o", "lmcache-namespace", "record-engine-detail", "record-router-detail", modelConfigFlag}, name) {
 				got = append(got, name)
 			}
 		}

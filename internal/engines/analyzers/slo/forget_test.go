@@ -203,7 +203,7 @@ func TestForget_ReportsEachForgottenKey(t *testing.T) {
 func TestForget_EveryFieldIsClassified(t *testing.T) {
 	forgotten := []string{"lines", "seen", "args", "lineLogged", "accelerators", "imbalance", "decodeTTFT", "decodeTerms", "prompts", "joint", "models"}
 	kept := []string{"transients", "ownSettle", "ownSettled", "paths", "learnerReports", "forgottenReports"}
-	plumbing := []string{"router", "store", "now", "mu", "rec", "settle", "prefillEstimates"}
+	plumbing := []string{"router", "store", "now", "mu", "rec", "settle", "prefillEstimates", "fitMixtureWindow", "fitTPOTWindow", "classModels"}
 	plain := func(k reflect.Kind) bool {
 		switch k {
 		case reflect.Bool, reflect.String,

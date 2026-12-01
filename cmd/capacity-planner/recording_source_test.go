@@ -15,8 +15,25 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/learnrec"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/whatifapi"
 )
+
+// startWithSchema is the given start line with its schema set to schema.
+func startWithSchema(t *testing.T, line []byte, schema int) []byte {
+	t.Helper()
+	read, err := learnrec.Read(line)
+	require.NoError(t, err)
+	require.Len(t, read.Events, 1)
+	require.Equal(t, learnrec.KindStart, read.Events[0].Kind)
+	var start learnrec.Start
+	require.NoError(t, read.Events[0].DecodeData(&start))
+	start.Schema = schema
+	out, err := learnrec.Marshal(learnrec.Event{Seq: read.Events[0].Seq, Now: read.Events[0].Now,
+		Kind: learnrec.KindStart, Data: start})
+	require.NoError(t, err)
+	return append(out, '\n')
+}
 
 // gzipOf is b gzipped.
 func gzipOf(t *testing.T, b []byte) []byte {
@@ -43,7 +60,8 @@ func resolveRecording(src *servedSources, name string) (*whatifapi.Resolved, err
 // a rename with the same size and time, it is the file's identity that
 // moved. Through the API, nothing is cached under the stale id: the next
 // request reads the file as it now is, the id a new server gives it. Each
-// rewrite lands as the first pass (the check) opens, and as the second: one
+// rewrite lands as the first pass (the check) opens, and as the second (the
+// replay, which every other reader reads beside, and the last): one
 // under the check reads short or mixed, and the error is the change, not the
 // bytes it left (before, the check's own error, such as "not a learner
 // recording", for a file overwritten with gzip bytes).
@@ -83,6 +101,10 @@ func TestResolveRefusesARecordingChangedWhileRead(t *testing.T) {
 	}
 }
 
+// servePasses is how many passes the server reads a recording in: the
+// check, and the replay (answerFlags.readSeries).
+const servePasses = 2
+
 // changedAt is TestResolveRefusesARecordingChangedWhileRead for one rewrite,
 // made as pass at opens. readable is a rewrite every later pass reads to its
 // end: the change is then met only after the last.
@@ -103,7 +125,7 @@ func changedAt(t *testing.T, plain []byte, rewrite func(t *testing.T, path strin
 	assert.Equal(t, "rec.jsonl: the file changed while it was read: read it again once it is written", err.Error())
 	assert.True(t, whatifapi.IsInputError(err), "%T", err)
 	if at > 1 && readable {
-		assert.Greater(t, passes, at, "the change was met before the last pass")
+		assert.Equal(t, servePasses, passes, "the change was met before the last pass")
 	}
 
 	// Through the API: a 400, then the file as it now is.
@@ -147,6 +169,10 @@ func TestCheckErrorOrder(t *testing.T) {
 	crc := bytes.Clone(G)
 	crc[len(crc)-8] ^= 1
 	badSeq := bytes.Join([][]byte{bytes.Join(lines[:3], nil), bytes.Join(lines[4:], nil)}, nil)
+	schemaOf := func(schema int) []byte {
+		return bytes.Join([][]byte{startWithSchema(t, lines[0], schema), bytes.Join(lines[1:], nil)}, nil)
+	}
+	newer := schemaOf(learnrec.SchemaCurrent + 1)
 	const (
 		sameAsGz = "same content as gz"
 		read     = "read"
@@ -172,6 +198,14 @@ func TestCheckErrorOrder(t *testing.T) {
 		{"gz-two-members", append(gzipOf(t, half), gzipOf(t, rest)...), sameAsGz},
 		{"one-byte", []byte{0x1f}, "one-byte: not a learner recording: no start line"},
 		{"gz-header-only", G[:10], "gz-header-only: unexpected EOF"},
+		{"plain-newer-schema", newer, fmt.Sprintf("plain-newer-schema: learnrec: the recording's schema is %d; this build reads schemas %d to %d",
+			learnrec.SchemaCurrent+1, learnrec.SchemaBase, learnrec.SchemaCurrent)},
+		{"gz-newer-schema", gzipOf(t, newer), fmt.Sprintf("gz-newer-schema: learnrec: the recording's schema is %d; this build reads schemas %d to %d",
+			learnrec.SchemaCurrent+1, learnrec.SchemaBase, learnrec.SchemaCurrent)},
+		{"plain-schema-2", schemaOf(learnrec.SchemaTimings), read},
+		{"plain-newer-schema-bad-line", bytes.Join([][]byte{startWithSchema(t, lines[0], learnrec.SchemaCurrent+1),
+			bytes.Join(lines[1:3], nil), []byte("{broken\n"), bytes.Join(lines[3:], nil)}, nil),
+			"plain-newer-schema-bad-line: not a learner recording: learnrec: line 4: invalid character 'b' looking for beginning of object key string"},
 	}
 	dir := t.TempDir()
 	for _, c := range cases {

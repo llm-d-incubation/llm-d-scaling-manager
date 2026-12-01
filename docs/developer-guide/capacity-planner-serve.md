@@ -266,12 +266,51 @@ rounding. A file rewritten during a resolve is refused after the last pass
 (`recordingSource.unchanged`): its size, modification time or file identity
 moved, so nothing is cached under the first pass's content id.
 
-A recording is never held whole. `recordingSource` opens the file once and
-reads it in passes, gunzipped as it goes: `check` (every line, and the
-content hash), then `learnreplay.StateFrom` (resolve the model, replay to the
-cycle, with no recording of its own) and `learnreplay.SeriesFrom`. Each pass
-holds one line (`learnrec.Scanner`). `TestServeResolvesALargeRecordingWithoutHoldingIt`
-holds it to that. A plan whose client goes away stops between figures.
+A reopen is a lookup. `handleInputs` asks the resolver for the version of
+the bytes the source reads (`whatifapi.SourceIdentifier`;
+`servedSources.SourceVersion` in `serve_reopen.go`): for a recording file, its
+path, device and inode, size, modification time and the SHA-256 of its bytes
+on disk. The hash reads the whole file, so a reopen costs a read of it
+(about 100 ms for 133 MB, more for a larger file); at most two hash at once,
+and a hash stops when its request ends. After a resolve the version is checked
+again from the file's identity, size and time alone, so that a file that
+moved under the resolve is not kept; a rewrite that keeps all three is seen
+by the next reopen's hash. A request answered before on the same version is answered the same
+body from `Server.opens`, without a resolve, while the `inputsId` it names is
+still in the inputs cache. A version that moved, a Prometheus window (no
+version) and inputs the cache dropped are resolved as before. Opens of one
+version at once share one resolve (`openFlight`). A body is kept only when
+the version did not move under its resolve and its self-check was not cut
+short. A caller sharing a resolve whose own caller's client went away
+resolves again on its own, so that it is never answered a self-check stopped
+by another client. `TestServeReopenIsALookup`, `TestReopenIsALookup`,
+`TestConcurrentOpensShareOneResolve` and
+`TestSharedOpenOfAGoneCallerResolvesAgain` hold it.
+
+A recording is never held whole, and the server decodes it once.
+`recordingSource` opens the file once and reads it in two passes, gunzipped
+as it goes: `check` (every line, the content hash, and the model's cycles,
+counted by `learnreplay.ModelCounter`), then `learnreplay.StatesRead`: the
+replay to the cycle, with no recording of its own, and beside it, from each
+saturation Analyze input the replay decoded (`replayer.analyzedOf`), every
+series a plan of the model may read (`learnreplay.SeriesSet`: the series and
+the latency, and the experimental models' cycles where asked). Which
+variants a plan prices is known only from the state at the end, so the set
+keeps the series of every pair the model's first cycle names: every prefill
+variant (`""`) or one named on the prefill side, by one named on the decode
+side, up to 16 pairs. A pair of a name first seen later, or a set past 16,
+is read in a pass of its own, as before. Each pair costs what one reader's
+series cost, linear in the model's cycles: a P/D fleet of one variant a side
+holds two, where the parent read one (`TestSeriesSetHoldsItsPairsSeriesAlone`).
+The replay reads on past the cycle it stops at for the series. Events from
+the scanner are decoded without checking their JSON again
+(`learnrec.DecodeChecked`); the CLI decodes so too, and still reads a pass
+per reader. Each pass holds one line
+(`learnrec.Scanner`). `TestServeResolvesALargeRecordingWithoutHoldingIt`
+holds it to that, `TestServeDecodesARecordingOnce` holds the two passes and
+the decodes, and `TestStatesReadCollectsEveryReadersSeries` holds the set's
+series to each reader's own pass. A plan whose client goes away stops between
+figures.
 The HTTP server's timeouts are in `serve.go`: read 30 s, idle 2 minutes,
 write 10 minutes (`writeTimeout`). A handler that computes reads its body
 with `Server.readLongJSON`, which then moves the connection's write deadline
@@ -320,6 +359,60 @@ are bounded by count alone; their size in bytes was not measured.
 Measured on the goldens' recordings (`go test ./cmd/capacity-planner -run '^$' -bench
 Plan`), see [As built](../proposals/capacity-planner.md#as-built-phase-0).
 
+### Where a request's time goes: `Server-Timing`
+
+Every response from the API's routes carries a `Server-Timing` header
+(`whatifapi.Timing`, set by the handler's wrapper in `timing.go`). A request
+that `Authenticator.Wrap` or `LoopbackOnly` refuses never reaches the wrapper and
+carries none. The user-facing description is in the
+[API guide](../guides/capacity-planner/api.md#where-a-requests-time-went). Each entry is one stage's own time in
+milliseconds, with how often it ran as `desc="n=3"`: a stage inside another is
+taken out of the outer one, so the entries add up to `total`, the handler's time
+up to the header, and `other` is what no stage named.
+
+| Stage | Where |
+| --- | --- |
+| `version` | the reopen lookup's read of the source's version (`openKey`) |
+| `wait` | waiting on another request's call for the same key (`flight.doFor`) |
+| `resolve` | the resolve, outside the stages below (`resolveInputs`) |
+| `source`, `check`, `replay` | opening the source (or capturing a Prometheus window), the check pass, the replay pass (`Resolve`, `stateOf`) |
+| `fleets`, `series`, `costs`, `v2series` | the recorded fleet, the series, the cached-token cost, the experimental models' series (`resolved`, `experimentalSeries`) |
+| `fit-ttft`, `fit-tpot`, `selfcheck` | the experimental models' fits and the self-check |
+| `plan`, `search` | a plan not cached and a size's search, outside the stages they price |
+| `report` | the whole of `Reporter.Report` (`Server.report`): the pricer prices the report itself, not through `fleetFor`, `curves` or `limits`, so no stage is named inside it |
+| `curves`, `limits` | a curve set and a limit entry not cached: one each per `onCurves` and `onLimits` |
+| `corners` | a figure's band at the corners of V_P and f (`pricedFleet.corners`), on a fleet built through `fleetFor` |
+
+A cached plan names no `plan`, `curves` or `limits`. The browser's developer tools
+show the header under each request's timing. Some time falls to its parent
+stage, not to a stage of its own:
+
+- corners priced on a fleet not built through `fleetFor`: the mean fleet of a
+  percentile plan, the day plan, the backtest;
+- a fleet refused before pricing, which prices no corners: `pricedFleet.corners`
+  returns before its stage opens, so the check names no `corners`;
+- everything a report prices, which is `report`.
+
+The day plan, backtest, predict and compare routes name no stage of their own:
+what they price outside the stages above is `other`.
+
+The header costs little. Measured once, approximately, with a benchmark on a
+trivial handler that is not in the tree, idle, the wrapper adds about 0.9 µs, 14 allocations and 750 B per request (the
+`Timing`, its two maps, the context value and the header's formatting): under 1%
+of the cheapest real request, `GET /v1/sources` at about 0.1 ms. A stage costs
+161 ns and 2 allocations with a `Timing`, and 3.5 ns with none (the CLI). The
+busiest stage, `corners`, runs about 69 times per new fleet: about 11 µs against
+seconds of pricing.
+
+`BenchmarkPageSession` (`cmd/capacity-planner`) drives the page's requests in its
+order (`apitest.PageSession`) on the goldens' worked fleets, a fresh server each
+iteration, and reports each stage's milliseconds and the curve sets and limit
+entries priced per session; `-v` logs the first session's requests one per line:
+
+```bash
+go test ./cmd/capacity-planner -run '^$' -bench PageSession -benchtime 1x -v -timeout 40m
+```
+
 ## Tests
 
 | Test | Holds |
@@ -329,6 +422,10 @@ Plan`), see [As built](../proposals/capacity-planner.md#as-built-phase-0).
 | `TestSchemaIsPinned` (`internal/whatifapi`) | The key list. `-update` rewrites it. |
 | `TestPlanRefusalShape`, `apitest.CheckFigures` | No number beside a refusal, and no refusal written as 0, on every response. |
 | `TestCaching` | The same scenario is the same id and bytes; a rate move prices no curve and no limit; a target move prices limits only. |
+| `TestTimingChargesEachStageItsOwnTime`, `TestServerTimingOnEveryResponse` | Each stage is charged its own time alone, and every response, errors and the page included, carries a `Server-Timing` whose entries sum to its total. |
+| `TestServerTimingNamesTheWaitOfASharedOpen` (`internal/whatifapi`) | Opens of one source at once share one resolve: each caller that waited names `wait` once, for at least the time the call was held, the caller that ran it names none, and each caller's entries still sum to its total. |
+| `TestServerTimingNamesTheWaitOfASharedPlan` (`internal/whatifapi`) | The same on a plan two requests ask at once: the one that joined names `wait` and no `plan`, the one that priced names `plan` and no `wait`. |
+| `TestServerTimingAccountsForTheHandler`, `TestPageSessionCountsMatchTheHooks` | On a golden, an open, a plan and a reopen name their stages, their entries sum to the total, and the total is no more than the caller's time; an open and a plan of 50 ms or more also leave `other` under a quarter of the total, with the total at least half the caller's time (`-v` logs each margin); the page session's curve and limit counts are `TestCaching`'s hooks. |
 | `TestBucketEdgesPriceTheirOwnLines`, `TestBucketTargetsFollowTheEdges`, `TestServeBucketEdges` | A plan's edges give one line per edge, named by it and priced at it, the CLI's fleet at every curve point on the goldens' worked fleet; the limits do not move; bucket targets name the plan's buckets. |
 | `TestDefaultBucketEdgesAreNoEdges`, `TestBucketEdgesKeyTheScenario` | The default edges asked are the plan with none, byte for byte; other edges are another `scenarioId`, priced on their own. |
 | `TestSharedEdgeIsCached`, `TestLRUBoundedInBytes` | An edge two plans share is priced once; the plan and size caches drop the least used responses past their bytes. |

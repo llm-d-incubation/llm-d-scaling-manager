@@ -219,9 +219,11 @@ const (
 
 // Interval is an uncertainty band around a figure, Lo to Hi in the figure's
 // unit: the 10th to the 90th percentile of a block bootstrap (band.go), so it
-// need not be symmetric about the figure.
+// need not be symmetric about the figure. Blocks is the bootstrap's effective
+// sample size (LineResamples.Blocks), 0 where none was counted.
 type Interval struct {
 	Lo, Hi float64
+	Blocks int
 }
 
 // Bound names what set a rate. On a tie every bound is named, the
@@ -273,6 +275,16 @@ type Basis struct {
 	// line's fit rows held, where it is past them (the planner's
 	// BatchBeyondFit flag); nil where it is not, or either is unknown.
 	Batch *BatchBeyondFit
+	// LoopGain is a decode TPOT's loop gain at its rate (LoopGainAt), where
+	// the caller read it (the planner's --decode-loop-gain); nil otherwise.
+	LoopGain *LoopGain
+	// Kappa is the decode loop's condition number at the answer's rate,
+	// g/(1-g) with g the loop gain there (Kappa): how many times a relative
+	// error in the ITL line's slope the fill moves by. It is set on every
+	// forward decode figure (KneeRate, FillAtRate, SLOAtReplicas) and moves
+	// none of them; nil on an inverse one (RateForTPOT), on a TTFT, and
+	// where the gain is not under 1.
+	Kappa *float64
 }
 
 // BatchBeyondFit is a decode answer's batch past its line's fit, in

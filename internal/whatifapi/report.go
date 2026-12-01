@@ -64,6 +64,10 @@ type ReportRequest struct {
 	// Spare adds that many replicas of each role to a verdict's needed
 	// fleet (ReportNeeded.WithSpare); 0 to 64, absent for none.
 	Spare *int `json:"spare,omitempty"`
+	// Estimates puts an estimate beside every TTFT and TPOT figure of each
+	// shape's table (Figure.Estimate, slo.SwitchLatencyEstimates): absent,
+	// the server's default (Config.Estimates). No figure or verdict moves.
+	Estimates *bool `json:"estimates,omitempty"`
 }
 
 // ReportQuery is a ReportRequest checked and read into numbers: the question
@@ -182,16 +186,17 @@ const (
 // queues, and not from the figure. CellPastLowerBound is a rate at or past a
 // prefill knee priced from a lower bound of V_P, short of decode's knee: the
 // true knee may be higher, so the rate is not judged saturated.
-// CellUpperBound is a TTFT over its target that is only an upper bound,
-// priced from a lower bound of V_P (Figure.UpperBound): the true TTFT may
-// be lower, so the miss is not known (#369).
+// CellVPLowerBound is a TTFT over its target priced from a lower bound of
+// V_P (TTFTFromLowerBoundVP): its V_P terms read high, by an amount that can
+// be large near the knee, so the miss is not known. The figure is not a
+// bound either way (#515), so this is not judged, not judged met.
 const (
 	CellMet            = "met"
 	CellMissed         = "missed"
 	CellOnset          = "missed at onset"
 	CellSaturated      = "saturated"
 	CellPastLowerBound = "past a lower-bound knee"
-	CellUpperBound     = "at most, over target"
+	CellVPLowerBound   = "over target, V_P a lower bound"
 	CellUnknown        = "unknown"
 	CellNoTarget       = "no target"
 )
@@ -223,6 +228,9 @@ type ReportResponse struct {
 	// is priced with, as fitted on the source; absent unless asked
 	// (InputsRequest.TPOTModel, at-replicas --experimental-tpot=v2).
 	TPOTModel *TPOTModelInfo `json:"tpotModel,omitempty"`
+	// Models is which TTFT and TPOT models the tables price with, and why
+	// (SelectModelsFor).
+	Models *ModelSelections `json:"models,omitempty"`
 }
 
 // ReportShape is the fleet's answer at one request shape.
@@ -521,7 +529,7 @@ type ReportRow struct {
 // statistic its target is judged at (with no target, TTFT p90 and the
 // table's TPOT percentile; the TPOT mean where the percentile is refused:
 // TPOT.Statistic says which), and Mark, whether the SLO targets hold at the rate (CellMet,
-// CellMissed, CellOnset, CellSaturated, CellPastLowerBound, CellUpperBound, CellUnknown, CellNoTarget).
+// CellMissed, CellOnset, CellSaturated, CellPastLowerBound, CellVPLowerBound, CellUnknown, CellNoTarget).
 type ReportCell struct {
 	TTFT ReportStat `json:"ttft"`
 	TPOT ReportStat `json:"tpot"`
@@ -660,7 +668,9 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 	if !s.readLongJSON(w, r, &req, maxBody) {
 		return
 	}
+	endReport := StageOf(r.Context(), StageReport)
 	out, err := s.report(r.Context(), req)
+	endReport()
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -715,11 +725,22 @@ func (s *Server) report(ctx context.Context, req ReportRequest) (*ReportResponse
 		info := e.tpotModel.info
 		out.TPOTModel = &info
 	}
+	if e.doc.Models != nil {
+		m := e.doc.Models.PricedBy(out.TTFTModel, out.TPOTModel)
+		out.Models = &m
+	}
 	// The source's self-check was read before this report stated anything.
 	out.SelfCheck = e.doc.SelfCheck.RanWithout(&Stated{Assume: q.Assume, ArrivalCV2: q.ArrivalCV2})
 	out.WithholdOverOnMeasured(e.series, e.latency)
 	out.AttachKVSpread(e.series)
 	out.JudgeTrust()
+	estimates := s.estimates
+	if req.Estimates != nil {
+		estimates = *req.Estimates
+	}
+	if estimates {
+		e.measuredTrends().attachReport(out)
+	}
 	return out, nil
 }
 

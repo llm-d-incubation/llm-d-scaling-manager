@@ -56,6 +56,11 @@ type TTFTModelInfo struct {
 	MeasuredUpTo *float64 `json:"measuredUpTo,omitempty"`
 	// Fit is the model's fit, as a backtest's answer carries it.
 	Fit *RankMixtureReport `json:"fit,omitempty"`
+	// FellFrom is the model the class table chose, which abstained on the
+	// fit for FellWhy, before this one was fitted in its place without the
+	// variant's modes (TTFTModelOptions.Fallback); both absent otherwise.
+	FellFrom string `json:"fellFrom,omitempty"`
+	FellWhy  string `json:"fellWhy,omitempty"`
 }
 
 // HeldOutScore is the experimental model scored on the source's held-out
@@ -181,15 +186,22 @@ func (mm *mainMixture) computedAt(n int) (map[float64]float64, whatif.Flag, stri
 // the TTFT figure and its curve, so the page says which model priced.
 const TTFTModelNLLineLabel = TTFTModelLabel + " v2nl-line"
 
+// TTFTModelAggLabel names the aggregated model whatif.QueueRankMixtureAgg.
+const TTFTModelAggLabel = TTFTModelLabel + " v2agg"
+
 // ttftModelOf is the model a source is resolved with: the request's, else
-// the server's. An unknown model is the caller's error.
+// the server's; whatif.ModelOff asks for the classic model over the class
+// table (SelectModelsFor). An unknown model is the caller's error.
 func ttftModelOf(req, server string) (string, error) {
 	m := req
 	if m == "" {
 		m = server
 	}
-	if m != "" && m != string(whatif.QueueRankMixture) && m != string(whatif.QueueRankMixtureNLLine) {
-		return "", InputErrorf("ttftModel %q, want %q, %q or none", m, whatif.QueueRankMixture, whatif.QueueRankMixtureNLLine)
+	switch m {
+	case "", whatif.ModelOff, string(whatif.QueueRankMixture), string(whatif.QueueRankMixtureNLLine), string(whatif.QueueRankMixtureAgg):
+	default:
+		return "", InputErrorf("ttftModel %q, want %q, %q, %q, %q (the classic model) or none", m, whatif.QueueRankMixture, whatif.QueueRankMixtureNLLine,
+			whatif.QueueRankMixtureAgg, whatif.ModelOff)
 	}
 	return m, nil
 }
@@ -212,12 +224,17 @@ type TTFTModelOptions struct {
 	// (BacktestRequest.RankMixtureRemainderServer), on top of
 	// RemainderSpread.
 	RemainderServer bool
+	// Fallback is the model fitted, without the variant's modes, where
+	// Model abstains: the class table's chain (whatif.ClassModels
+	// TTFTFallback), "" none.
+	Fallback string
 }
 
 // switches is the backtest's switches the options turn on.
 func (o TTFTModelOptions) switches() rankMixtureSwitches {
 	return rankMixtureSwitches{stratified: o.Stratified, nlLine: o.Model == string(whatif.QueueRankMixtureNLLine),
-		kvHold: o.KVHold, remainderSpread: o.RemainderSpread, remainderServer: o.RemainderServer, minFitWindow: o.MinFitWindow}
+		kvHold: o.KVHold, remainderSpread: o.RemainderSpread, remainderServer: o.RemainderServer, minFitWindow: o.MinFitWindow,
+		agg: o.Model == string(whatif.QueueRankMixtureAgg)}
 }
 
 // moved says the options fit the model other than its defaults do, apart
@@ -236,18 +253,44 @@ func (o TTFTModelOptions) Check() error {
 	return checkRemainderServer(o.RemainderServer, o.RemainderSpread, o.Model)
 }
 
+// fitMainMixtureOf fits o's model on e (fitMainMixture), and, where it
+// abstains and o names a fallback, the fallback without the variant's
+// modes in its place: the class table's chain. Where the fallback abstains
+// too, its answer stands, naming the model it fell from, and the classic
+// figure and its band price.
+func fitMainMixtureOf(e *inputsEntry, o TTFTModelOptions) *mainMixture {
+	mm := fitMainMixture(e, o.switches())
+	if mm.info.Abstained == "" || o.Fallback == "" || o.Fallback == o.Model {
+		return mm
+	}
+	f := o
+	f.Model, f.KVHold, f.RemainderSpread, f.RemainderServer, f.Fallback = o.Fallback, false, false, false, ""
+	fm := fitMainMixture(e, f.switches())
+	fm.info.FellFrom, fm.info.FellWhy = mm.info.Model, mm.info.Abstained
+	return fm
+}
+
 // fitMainMixture fits the model sw names on e's cycles up to the cycle
 // answered, cut into DefaultBacktestStep steps, with the prefill engine's
 // max-num-seqs read from the source, as a backtest fits it on its fit
 // window (fitRankMixtureSteps).
 func fitMainMixture(e *inputsEntry, sw rankMixtureSwitches) *mainMixture {
 	label := TTFTModelLabel
-	if sw.nlLine {
+	switch {
+	case sw.agg:
+		label = TTFTModelAggLabel
+	case sw.nlLine:
 		label = TTFTModelNLLineLabel
 	}
 	mm := &mainMixture{info: TTFTModelInfo{Model: string(sw.model()), Experimental: true, Label: label}}
 	if p := e.doc.Fleet.Prefill; p != nil {
 		mm.prefill = p.Replicas
+	}
+	if sw.agg {
+		// The aggregated model's shares split a rate over the aggregated
+		// pods, the fleet's decode-role replicas.
+		mm.prefill = e.doc.Fleet.Decode.Replicas
+		sw.aggEngine = aggEngineOf(e.engine.Aggregated)
 	}
 	mm.hitAtCount, mm.hitModel = e.doc.PrefillHitAtCount, e.doc.PrefillHitModel
 	abstain := func(why string) *mainMixture {
@@ -256,7 +299,9 @@ func fitMainMixture(e *inputsEntry, sw rankMixtureSwitches) *mainMixture {
 		return mm
 	}
 	switch {
-	case e.doc.Fleet.Prefill == nil:
+	case sw.agg && e.doc.Fleet.Prefill != nil:
+		return abstain("the source has a prefill role: the aggregated model prices aggregated pods only")
+	case e.doc.Fleet.Prefill == nil && !sw.agg:
 		return abstain("the source has no prefill role")
 	case len(e.mixture) != len(e.series) || len(e.series) == 0:
 		return abstain("the source did not give the per-rank series")
@@ -316,6 +361,9 @@ func (mm *mainMixture) notPricedAt(k Knobs) string {
 	switch {
 	case !mm.priced():
 		return "the model abstained: " + mm.info.Abstained
+	case mm.rq.m.Step != nil:
+		// Not built yet: the plan's limits and curve are a prefill pool's.
+		return "the aggregated model prices the report's tables (at-replicas), not the plan's limits"
 	case mm.prefill <= 0 || k.Prefill <= 0:
 		return "the fleet has no prefill replica"
 	case (!mm.bucket && (k.PromptTokens != 0 || k.OutputTokens != 0)) || (k.PrefixHit != nil && !k.PrefixHitRead) || k.CachedTokenCost != nil:
@@ -570,6 +618,10 @@ func (mm *mainMixture) view(fl Fleet, k Knobs) *TTFTModelView {
 // rate up to the shape's lower knee. The verdict and the summary cells are
 // the planner's own, and the shape's assumed lines say so.
 func (mm *mainMixture) applyToReport(out *ReportResponse, q ReportQuery) {
+	if mm.priced() && mm.rq.m.Step != nil && !statesTTFTTerm(q.Assume) && q.ArrivalCV2 == nil {
+		mm.applyAggregated(out)
+		return
+	}
 	if !mm.priced() || out.Fleet.Prefill <= 0 || statesTTFTTerm(q.Assume) || q.ArrivalCV2 != nil {
 		return
 	}
@@ -640,13 +692,78 @@ func (mm *mainMixture) applyToReport(out *ReportResponse, q ReportQuery) {
 	}
 }
 
+// applyAggregated prices the report's TTFT tables with the aggregated
+// model (whatif.QueueRankMixtureAgg) on the report's aggregated pods (its
+// decode-role replicas): every rate of the measured shape, or the load's
+// where the report has no measured one, at the source's pooled load. A
+// rate past the aggregated knee is refused as saturated, in place of the
+// planner's refusal of aggregated TTFT; the verdict and the summary cells
+// are the planner's own.
+func (mm *mainMixture) applyAggregated(out *ReportResponse) {
+	if out.Fleet.Decode <= 0 || mm.prefill <= 0 {
+		return
+	}
+	scale := float64(mm.prefill) / float64(out.Fleet.Decode)
+	m := mm.rq.m.AtStep(mm.pooled)
+	var flags []string
+	for _, fl := range mm.modelFlags() {
+		flags = append(flags, string(fl))
+	}
+	for i := range out.Shapes {
+		sh := &out.Shapes[i]
+		// The source's own traffic: the measured shape, or the load's (an
+		// aggregated report carries only the load's).
+		if sh.Label != shapeMeasured && sh.Label != ShapeLoad {
+			continue
+		}
+		moved := false
+		for j := range sh.Table {
+			row := &sh.Table[j]
+			if !(row.Rate > 0) {
+				continue
+			}
+			for s := range row.TTFT {
+				st := &row.TTFT[s]
+				p, err := parseStatistic("ttft", st.Statistic)
+				if err != nil {
+					continue
+				}
+				v, _, u := m.Price(row.Rate*scale, mm.pooled.Computed, mm.pooled.Prompt, p)
+				switch {
+				case u != nil:
+					st.Figure = refusedFigure(&Refusal{Reason: string(u.Reason), Detail: u.Detail, Flags: slices.Clone(flags)})
+				case whatif.Finite(v):
+					st.Figure = Figure{Value: ptr(v), Unit: unitSeconds, Flags: slices.Clone(flags),
+						Extrapolated: mm.top > 0 && row.Rate*scale > mm.top*(1+1e-9)}
+				default:
+					continue
+				}
+				moved = true
+			}
+		}
+		if moved {
+			for _, fl := range flags {
+				if !slices.Contains(sh.Flags, fl) {
+					sh.Flags = append(sh.Flags, fl)
+				}
+			}
+			line := TTFTModelLabel + " (" + mm.info.Model + ") prices the table's TTFT on the aggregated pods, a rate past the " +
+				"aggregated knee refused as saturated"
+			if mm.info.Evidence != "" {
+				line += " (" + mm.info.Evidence + ")"
+			}
+			sh.Assumed = append(sh.Assumed, line+"; the verdict and the summary cells are the planner's own")
+		}
+	}
+}
+
 // ApplyTTFTModel fits the experimental TTFT model on res, a source resolved
 // with InputsRequest.TTFTModel, and prices out's TTFT tables with it as
 // POST /v1/report does: at-replicas --experimental-ttft=v2 or =v2nl-line,
 // fitted as o says (o.Stratified its --rank-mixture-stratified). It
 // returns the model as fitted, abstained or not.
 func ApplyTTFTModel(res *Resolved, out *ReportResponse, q ReportQuery, o TTFTModelOptions) *TTFTModelInfo {
-	mm := fitMainMixture(&inputsEntry{doc: res.Inputs, series: res.Series, latency: res.Latency, mixture: res.Mixture, engine: res.Engine}, o.switches())
+	mm := fitMainMixtureOf(&inputsEntry{doc: res.Inputs, series: res.Series, latency: res.Latency, mixture: res.Mixture, engine: res.Engine}, o)
 	mm.applyToReport(out, q)
 	info := mm.info
 	return &info

@@ -20,9 +20,10 @@ const (
 
 // The line check (docs/proposals/slo-capacity-planner.md, "Uncertainty"): does
 // the line an answer rests on predict the token rate the recording's replicas
-// reported? It is the analyzers' GPS check (itl.GPSErrorPct) over a window of
-// rows in place of one row, so that one noisy minute decides nothing, with the
-// sequences capped as every price caps them (CappedSequences): GPSErrorPct
+// reported? It reads each row by the analyzers' line rule (itl.LineRule) with
+// the planner's options (PlannerLineRule), over a window of rows in place of
+// one row, so that one noisy minute decides nothing. The planner's rule caps
+// the sequences as every price caps them (itl.CappedSequences): the zero rule
 // prices a cache, and a replica at its batch cap would read as a mismatch.
 
 // LineRow is one replica's reading at one cycle.
@@ -86,6 +87,14 @@ func (c LineCheck) Mismatch() bool {
 	return c.Ran() && c.MedianErrorPct > itl.DefaultGPSMismatchThresholdPct
 }
 
+// PlannerLineRule is the line rule a planner's line check reads a row by: the
+// analyzers' rule (itl.LineRule) with the sequences capped at the replica's
+// cap, replicaCap, as every price caps them, and the error signed. A cap of 0
+// or below caps nothing, as the analyzers' rule.
+func PlannerLineRule(replicaCap int64) itl.LineRule {
+	return itl.LineRule{MaxNumSeqs: float64(max(replicaCap, 0)), Signed: true}
+}
+
 // CheckLine prices each row off a ramp, in the band and no older than
 // MaxLineRowAge at now, on d's line, capacity and cap, at the row's own fill
 // and KV per request, against the rate it reported. A row the
@@ -94,6 +103,7 @@ func (c LineCheck) Mismatch() bool {
 // absence of evidence either way.
 func CheckLine(d Decode, rows []LineRow, now time.Time) LineCheck {
 	var c LineCheck
+	rule := PlannerLineRule(d.ReplicaCap)
 	var absolute, signed, kv []float64
 	for _, r := range rows {
 		if !(r.K >= itl.DefaultGPSMinKForVerification) || !(r.TokenRate > 0) || !Finite(r.TokenRate) || !(r.KVPerRequest > 0) {
@@ -110,13 +120,12 @@ func CheckLine(d Decode, rows []LineRow, now time.Time) LineCheck {
 			c.OnRamp++
 			continue
 		}
-		predicted := ReplicaTokenRate(d.Line, r.K, d.CapacityTokens, r.KVPerRequest, d.ReplicaCap)
-		if !(predicted > 0) {
+		e, ok := rule.ErrorPct(d.Line, r.K, d.CapacityTokens, r.KVPerRequest, r.TokenRate)
+		if !ok {
 			continue
 		}
-		e := 100 * (predicted - r.TokenRate) / r.TokenRate
 		absolute, signed, kv = append(absolute, math.Abs(e)), append(signed, e), append(kv, r.KVPerRequest)
-		if math.Abs(e) > itl.DefaultGPSMismatchThresholdPct {
+		if itl.LinePast(e) {
 			c.Past++
 		}
 		c.WorstErrorPct = max(c.WorstErrorPct, math.Abs(e))

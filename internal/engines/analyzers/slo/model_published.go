@@ -8,7 +8,6 @@ import (
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/constants"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/domain"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/metrics"
-	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/itl"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/learn"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/prefill"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
@@ -24,13 +23,22 @@ import (
 //   - TTFT, v2 (learner ttft-mixture): the rank mixture at the current rate
 //     and serving prefill pods (priceModelLocked).
 //   - TPOT, default (learner slo): the mean is the analyzer's ITL line at the
-//     decode variant's current fill, the p90 and p95 that mean times R_q, the
+//     decode variant's current fill (held up by the floor below the band
+//     under SwitchTPOTBelowBand, tpotMeansLocked), the p90 and p95 that mean
+//     times R_q, the
 //     capacity planner's default ratio read from the window's router TPOT
 //     histograms (whatif.TPOTRatioFromWindows).
 //   - TPOT, v2 (learner tpot-distribution): p90 and p95, the distribution's
 //     ratio times the same mean. The distribution is placed around the
 //     default's mean, so its mean is the default's and is not published
 //     twice.
+//
+// With SwitchClassTable, the v2 figures name the model that priced them
+// (the class table's, its fallback after it abstained), the source of the
+// figure (whatif.EstimateModel: a model's figure, never a trend), whether
+// the table's entry is provisional, and its reason, the planner's words
+// (whatif.ModelSelection.Reason); a class the table holds no model for has
+// no v2 figure. Without, they name none.
 //
 // Only a model observed on the analyzer's own cycle is published, so a
 // replay, which never observes, publishes what it did before.
@@ -86,9 +94,9 @@ func currentFill(rows []domain.ReplicaMetrics, variant string) (float64, bool) {
 
 // modelPredictions is the TTFT v2 and the TPOT figures of a model observed
 // this cycle (the default TTFT's are on its TTFT readings): lines is each
-// generating variant's ITL line, as priced this cycle. Nil for a model not
-// observed.
-func (a *Analyzer) modelPredictions(input domain.AnalyzerInput, lines map[string]itl.Model) []metrics.SLOPrediction {
+// generating variant's decode, its ITL line as priced this cycle
+// (decodeOf). Nil for a model not observed.
+func (a *Analyzer) modelPredictions(input domain.AnalyzerInput, lines map[string]whatif.Decode) []metrics.SLOPrediction {
 	a.mu.Lock()
 	w := a.modelObservedLocked(input.Namespace, input.ModelID)
 	if w == nil {
@@ -102,34 +110,44 @@ func (a *Analyzer) modelPredictions(input domain.AnalyzerInput, lines map[string
 		v2Ratio = [2]float64{w.tpot.fit.Ratio(0.9), w.tpot.fit.Ratio(0.95)}
 	}
 	defaultRatio := w.tpot.defaultRatio
+	// With the class table, each v2 figure names the model that priced it
+	// and why (named); without, none does.
+	ttftSel, tpotSel := w.ttft.sel, w.tpot.sel
+	classTable := a.classTable
+	means := a.tpotMeansLocked(w, input.ReplicaMetrics, lines)
 	a.mu.Unlock()
+	named := func(p metrics.SLOPrediction, sel whatif.ModelSelection) metrics.SLOPrediction {
+		if classTable {
+			p.Model, p.Source, p.Provisional, p.Reason = sel.Model, string(whatif.EstimateModel), sel.Provisional, sel.Reason
+		}
+		return p
+	}
 
 	var out []metrics.SLOPrediction
 	// The mean, p90, p95 and the objective's percentile where it is another
 	// (priceModel), in a fixed order.
 	for _, s := range slices.Sorted(maps.Keys(ttft)) {
 		if v := ttft[s]; whatif.Finite(v) {
-			out = append(out, metrics.SLOPrediction{Objective: constants.SLOObjectiveTTFT, Variant: prefillVariant, Statistic: s,
-				Learner: learn.TTFTMixture, Seconds: v})
+			out = append(out, named(metrics.SLOPrediction{Objective: constants.SLOObjectiveTTFT, Variant: prefillVariant, Statistic: s,
+				Learner: learn.TTFTMixture, Seconds: v}, ttftSel))
 		}
 	}
 	for _, vs := range input.VariantStates {
-		line, ok := lines[vs.VariantName]
+		mean, ok := means[vs.VariantName]
 		if !ok {
 			continue
 		}
-		k, kok := currentFill(input.ReplicaMetrics, vs.VariantName)
-		if !kok {
-			continue
-		}
-		mean := line.ITLAt(k)
 		if !(mean > 0) || !whatif.Finite(mean) {
 			continue
 		}
 		tpot := func(statistic, learner string, v float64) {
 			if v > 0 && !math.IsInf(v, 0) && !math.IsNaN(v) {
-				out = append(out, metrics.SLOPrediction{Objective: constants.SLOObjectiveTPOT, Variant: vs.VariantName,
-					Statistic: statistic, Learner: learner, Seconds: v})
+				p := metrics.SLOPrediction{Objective: constants.SLOObjectiveTPOT, Variant: vs.VariantName,
+					Statistic: statistic, Learner: learner, Seconds: v}
+				if learner == learn.TPOTDistribution {
+					p = named(p, tpotSel)
+				}
+				out = append(out, p)
 			}
 		}
 		tpot(constants.SLOStatisticMean, learn.SLO, mean)

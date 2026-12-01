@@ -74,7 +74,13 @@ func ValidModel(a, b float64) bool {
 //   - fewer than 2 observations are provided
 //   - k-spread across observations is zero (degenerate — no discriminating signal)
 //   - the fitted (A, B) fails ValidModel (inverted/flat/non-finite/non-positive-at-saturation)
+//
+// Where every observation carries its tokens (Admission.RowWeighted), each
+// is weighted by them (FitWeighted).
 func Fit(obs []Observation) (Model, bool) {
+	if w, ok := tokenWeights(obs); ok {
+		return FitWeighted(obs, w)
+	}
 	n := float64(len(obs))
 	if n < 2 {
 		return Model{}, false
@@ -101,4 +107,68 @@ func Fit(obs []Observation) (Model, bool) {
 	}
 
 	return Model{A: A, B: B}, true
+}
+
+// FitWeighted is Fit by weighted least squares: observation i weighs w[i].
+// The weights are scaled to a mean of one, so its refusals are Fit's on
+// equal weights, which give Fit's line. It refuses as Fit does, and where w
+// is not one finite positive weight an observation.
+//
+// A reading is a mean: its ITL averages the tokens its replica generated
+// over its window (Admission.RowWeighted), and a group's ITL the readings
+// in it (the line by sequences). Weighted by what each mean is over, the
+// line is the one through every token or reading, not through the means
+// as equals, where a sparse end group pulls the line off its busy centre.
+func FitWeighted(obs []Observation, w []float64) (Model, bool) {
+	if len(obs) < 2 || len(w) != len(obs) {
+		return Model{}, false
+	}
+	var total float64
+	for _, wi := range w {
+		if !(wi > 0) || math.IsInf(wi, 0) {
+			return Model{}, false
+		}
+		total += wi
+	}
+	n := float64(len(obs))
+	var sumW, sumK, sumITL, sumK2, sumKITL float64
+	for i, o := range obs {
+		wi := w[i] * n / total
+		sumW += wi
+		sumK += wi * o.K
+		sumITL += wi * o.ITLSec
+		sumK2 += wi * o.K * o.K
+		sumKITL += wi * o.K * o.ITLSec
+	}
+
+	denom := sumW*sumK2 - sumK*sumK
+	if math.Abs(denom) < 1e-12 {
+		return Model{}, false
+	}
+
+	A := (sumW*sumKITL - sumK*sumITL) / denom
+	B := (sumITL - A*sumK) / sumW
+
+	if !ValidModel(A, B) {
+		return Model{}, false
+	}
+
+	return Model{A: A, B: B}, true
+}
+
+// tokenWeights is each observation's tokens (Observation.tokens), and
+// whether every one carries them: a fit with a reading of unknown tokens
+// weighs every reading one.
+func tokenWeights(obs []Observation) ([]float64, bool) {
+	if len(obs) == 0 {
+		return nil, false
+	}
+	w := make([]float64, len(obs))
+	for i, o := range obs {
+		if !(o.tokens > 0) || math.IsInf(o.tokens, 0) {
+			return nil, false
+		}
+		w[i] = o.tokens
+	}
+	return w, true
 }

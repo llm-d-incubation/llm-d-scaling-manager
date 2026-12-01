@@ -7,7 +7,8 @@
 # target controls and the day plan marked stale when they change (check-planner-targets.mjs),
 # the colour tokens against WCAG 2.1 AA (check-planner-contrast.mjs), the boxes that show
 # the value the source learned (check-planner-learned.mjs), and the day plan while it runs
-# (check-planner-dayprogress.mjs).
+# (check-planner-dayprogress.mjs), and how a latency estimate and its band are printed
+# (check-planner-estimates.mjs).
 #
 # The page saves scenarios in the browser and imports them from files, and
 # both are untrusted when read back. The Go tests can only read the page's
@@ -42,3 +43,5 @@ node hack/check-planner-learned.mjs internal/whatifapi/page/scenario.js internal
   internal/whatifapi/page/planner.js internal/whatifapi/page/index.html
 node hack/check-planner-dayprogress.mjs internal/whatifapi/page/scenario.js internal/whatifapi/page/dayplan.js internal/whatifapi/page/backtest.js \
   internal/whatifapi/page/planner.js cmd/capacity-planner/testdata/day-plan-ols-sweep-json.golden
+node hack/check-planner-estimates.mjs internal/whatifapi/page/scenario.js internal/whatifapi/page/dayplan.js internal/whatifapi/page/backtest.js \
+  internal/whatifapi/page/planner.js

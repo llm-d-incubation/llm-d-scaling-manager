@@ -22,10 +22,42 @@ func Unmarshal(data []byte, v any) error {
 	if rv.Kind() != reflect.Pointer || rv.IsNil() {
 		return fmt.Errorf("learnrec: Unmarshal needs a non-nil pointer, got %T", v)
 	}
+	countChecked()
 	if !json.Valid(data) {
 		return errors.New("learnrec: not valid JSON")
 	}
+	countDecoded()
 	return decode(bytes.TrimSpace(data), rv.Elem())
+}
+
+// DecodeChecked is Unmarshal of data already checked as JSON: an event's
+// data, or a member of it, from a line a Scanner read, which checked the
+// whole line (canonicalEnvelope, else encoding/json). It decodes the same
+// value without checking the bytes again; a replay checks each line once.
+// Data that is not JSON after all is Unmarshal's, error and all.
+func DecodeChecked(data []byte, v any) (err error) {
+	rv := reflect.ValueOf(v)
+	if rv.Kind() != reflect.Pointer || rv.IsNil() {
+		return fmt.Errorf("learnrec: DecodeChecked needs a non-nil pointer, got %T", v)
+	}
+	defer func() {
+		// decodeAt reads valid JSON; bytes that are not may stop it out of
+		// their bounds. Read them as Unmarshal reads them. On valid JSON a
+		// panic is the decoder's own, and stays one.
+		if p := recover(); p != nil {
+			if json.Valid(data) {
+				panic(p)
+			}
+			rv.Elem().SetZero()
+			err = Unmarshal(data, v)
+		}
+	}()
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 {
+		return Unmarshal(data, v)
+	}
+	countDecoded()
+	return decode(trimmed, rv.Elem())
 }
 
 var nullJSON = []byte("null")

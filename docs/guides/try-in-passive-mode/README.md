@@ -17,7 +17,11 @@ setting is described in [the scaling policy](../../reference/scaling-policy.md#p
 
 - [ ] llm-d model servers in the namespace. No model yet? [Install a small
   llm-d model](../install-small-model/).
-- [ ] KEDA and a Prometheus, as for [any install](../install-in-namespace/#prerequisites).
+- [ ] A Prometheus, as for [any install](../install-in-namespace/#prerequisites).
+  KEDA is optional here: without it every model stays passive, and you
+  register the models with a label ([No KEDA in the
+  cluster](#3-register-the-models)). You need KEDA only to make a model
+  active.
 - [ ] `kubectl`, and the release files you installed from.
 
 <!-- guide:prerequisites start -->
@@ -55,8 +59,49 @@ yet; wait a minute and run it again.
 
 ### 3. Register the models
 
-The scaling manager sees a model only through a KEDA ScaledObject with its
-trigger. What you do depends on what scales the model today.
+With KEDA, the scaling manager sees a model only through a KEDA ScaledObject
+with its trigger. What you do depends on what scales the model today.
+
+**No KEDA in the cluster.** The controller finds no KEDA at start, so every
+model is passive and it registers the Deployments and LeaderWorkerSets
+labelled `scaling-manager.llmd.ai/observe=true` instead. Label each model's
+workload and name its model:
+
+<!-- guide:deploy.labelvars start -->
+```bash
+# The model's Deployment (or LeaderWorkerSet), and the model it serves.
+export WORKLOAD=deployment/<its Deployment>
+export MODEL_ID=<the model it serves>
+```
+<!-- guide:deploy.labelvars end -->
+
+<!-- guide:deploy.label start -->
+```bash
+# Register the workload with no KEDA. The bounds stand in for a ScaledObject's minReplicaCount and maxReplicaCount.
+kubectl annotate ${WORKLOAD} -n ${NAMESPACE} --overwrite \
+  scaling-manager.llmd.ai/model-id=${MODEL_ID} \
+  scaling-manager.llmd.ai/min-replicas=1 scaling-manager.llmd.ai/max-replicas=10
+kubectl label ${WORKLOAD} -n ${NAMESPACE} scaling-manager.llmd.ai/observe=true
+```
+<!-- guide:deploy.label end -->
+
+The controller reads the labels every 30 seconds. The mode is `hold`, and
+nothing moves the count but you. A `scaling-manager.llmd.ai/scaling-policy`
+annotation names the model's tier, as a trigger's `scalingPolicy` does. The
+controller status says why: its `kedaAbsent` key is present. Without KEDA
+the steps under [Make one model active](#make-one-model-active) do not apply:
+a model set active is refused and stays passive, and the log says `Active
+refused`. To scale, install KEDA: the controller asks for it every minute
+and, once it is served, restarts itself on the KEDA path, so you restart
+nothing. Then run `scaling-manager-admin.sh upgrade` without `--no-keda`
+to apply KEDA's side, and give the model a ScaledObject as below. It is a
+restart rather than a switch in place because the scaler's TLS mode and
+KEDA's copy of its client certificate are chosen at start.
+
+With `--self-check-interval` set, as on the one-manifest install, the
+controller status's `preflight.keda.crd` reads `ok: absent: passive only`
+while every model is passive. It fails, and `ready` names it, while the
+configuration sets a model active, since nothing would scale that model.
 
 **Scaled by hand, or not at all.** Create its ScaledObject as in
 [Register the workloads](../install-in-namespace/#register-the-workloads). Set

@@ -33,6 +33,7 @@ import (
 func MixtureCycleOf(in domain.AnalyzerInput, at time.Time, prefillVariant, decodeVariant string) MixtureCycle {
 	c := MixtureCycle{At: at, Computed: map[float64]float64{}, Prompt: map[float64]float64{}, Queue: map[float64]float64{}}
 	roles := rolesOf(in)
+	c.Aggregated = aggregatedOnly(roles)
 	var pw, pt, dw, dt float64
 	for _, rm := range in.ReplicaMetrics {
 		role := domain.CanonicalRole(roles[rm.VariantName])
@@ -43,6 +44,12 @@ func MixtureCycleOf(in domain.AnalyzerInput, at time.Time, prefillVariant, decod
 			}
 		case domain.RoleDecode:
 			if decodeVariant != "" && rm.VariantName != decodeVariant {
+				continue
+			}
+		case domain.RoleBoth:
+			// An aggregated pod is read as a rank only on a model with no
+			// prefill role: a P/D fleet's cycle is what it was.
+			if !c.Aggregated || (decodeVariant != "" && rm.VariantName != decodeVariant) {
 				continue
 			}
 		default:
@@ -77,7 +84,8 @@ func MixtureCycleOf(in domain.AnalyzerInput, at time.Time, prefillVariant, decod
 			c.Queue[b.UpperBound] += b.Rate
 		}
 		c.PrefillTTFTHist = addBuckets(c.PrefillTTFTHist, rm.TTFTBuckets)
-		if engines := rm.GroupEngines; len(engines) > 0 && engineRatesRead(engines) {
+		// An aggregated row is read by row: its decode side is the row's.
+		if engines := rm.GroupEngines; len(engines) > 0 && engineRatesRead(engines) && role != domain.RoleBoth {
 			for _, e := range engines {
 				r := rankOf(e.RequestRate,
 					e.AvgPrefillTime, e.AvgPrefillTimeKnown, e.AvgQueueTime, e.AvgQueueTimeKnown, e.AvgTTFT, e.AvgTTFTKnown,
@@ -98,6 +106,9 @@ func MixtureCycleOf(in domain.AnalyzerInput, at time.Time, prefillVariant, decod
 			r := rankOf(rate/float64(n), rm.AvgPrefillTime, rm.AvgPrefillTimeKnown, rm.AvgQueueTime, rm.AvgQueueTimeKnown,
 				rm.AvgTTFT, rm.AvgTTFTKnown, rm.PrefillComputedTokenRate/float64(n), rm.PrefillComputedTokenRateKnown, rm.AvgInputTokens)
 			r.setFrontend(api, n)
+			if role == domain.RoleBoth {
+				c.RankDecodes = append(c.RankDecodes, decodeSideOf(rm, n))
+			}
 			c.Ranks = append(c.Ranks, MixtureRankReading{Key: rm.PodName + "#" + strconv.Itoa(i), MixtureRank: r})
 		}
 	}
@@ -108,7 +119,7 @@ func MixtureCycleOf(in domain.AnalyzerInput, at time.Time, prefillVariant, decod
 		c.DecodeTTFT = dt / dw
 	}
 	if rl := in.RouterLatency; rl != nil {
-		c.RouterProcessingHist = addBuckets(nil, rl.ProcessingBuckets)
+		c.RouterProcessingHist = RouterProcessingHist(rl)
 		if rl.ProcessingCountRate > 0 && Finite(rl.ProcessingSumRate) && Finite(rl.ProcessingCountRate) {
 			c.RouterProcessingMean = rl.ProcessingSumRate / rl.ProcessingCountRate
 		}
@@ -117,6 +128,61 @@ func MixtureCycleOf(in domain.AnalyzerInput, at time.Time, prefillVariant, decod
 		}
 	}
 	return c
+}
+
+// aggregatedOnly says the model's variants hold an aggregated ("both")
+// role and no prefill role: its prefill runs inside the aggregated pods'
+// decode steps (QueueRankMixtureAgg).
+func aggregatedOnly(roles map[string]string) bool {
+	both := false
+	for _, r := range roles {
+		switch domain.CanonicalRole(r) {
+		case domain.RolePrefill:
+			return false
+		case domain.RoleBoth:
+			both = true
+		}
+	}
+	return both
+}
+
+// decodeSideOf is an aggregated rank's decode side from its row, read on
+// its n ranks: the ITL and KV fill are the row's (every rank of a pod runs
+// its steps), the generation rate is split evenly. A figure not read is 0,
+// or -1 for the KV fill and the accepted drafts.
+func decodeSideOf(rm domain.ReplicaMetrics, n int) RankDecode {
+	d := RankDecode{KVFill: -1, SpecPerStep: -1}
+	if rm.AvgITLKnown && Finite(rm.AvgITL) && rm.AvgITL > 0 {
+		d.ITL = rm.AvgITL
+	}
+	switch {
+	case rm.KvUsageMeanKnown && Finite(rm.KvUsageMean) && rm.KvUsageMean >= 0:
+		d.KVFill = rm.KvUsageMean
+	case rm.KvCacheUsageKnown && Finite(rm.KvCacheUsage) && rm.KvCacheUsage >= 0:
+		d.KVFill = rm.KvCacheUsage
+	}
+	if rm.SpecAcceptedPerStepKnown && Finite(rm.SpecAcceptedPerStep) && rm.SpecAcceptedPerStep >= 0 {
+		d.SpecPerStep = rm.SpecAcceptedPerStep
+	}
+	if rm.GenerationTokenRateKnown && Finite(rm.GenerationTokenRate) && rm.GenerationTokenRate > 0 {
+		d.GenRate = rm.GenerationTokenRate / float64(max(n, 1))
+	}
+	if Finite(rm.AvgOutputTokens) && rm.AvgOutputTokens > 0 {
+		d.Output = rm.AvgOutputTokens
+	}
+	return d
+}
+
+// RouterProcessingHist is the router's request-processing histogram in r,
+// as a mixture cycle holds it (MixtureCycle.RouterProcessingHist): bucket
+// rates by upper bound. Nil where r is nil or holds none. A window that keeps
+// the histogram once, as r's buckets, rebuilds the cycle's map with it
+// before a fit.
+func RouterProcessingHist(r *domain.RouterLatency) map[float64]float64 {
+	if r == nil {
+		return nil
+	}
+	return addBuckets(nil, r.ProcessingBuckets)
 }
 
 // apiServerReading is a row's or an engine's API-server figures with their
@@ -149,6 +215,26 @@ func (r *MixtureRank) setFrontend(a apiServerReading, n int) {
 // TPOT (learnreplay's CycleLatency.EngineTPOT): every decode and unsplit
 // row of decodeVariant, serving or not.
 func DecodeCycleOf(in domain.AnalyzerInput, at time.Time, decodeVariant string) DecodeCycle {
+	return DecodeCycleAcceptedAtMost(in, at, decodeVariant, nil)
+}
+
+// MaxAccepted is the draft tokens a step of variant's engine proposes at
+// most (capacity.EngineParams.SpeculativeTokens), and so the most it can
+// accept; 0 where the flags do not say.
+type MaxAccepted func(variant string) int
+
+// DecodeCycleAcceptedAtMost is DecodeCycleOf with each row's accepted
+// drafts per step read against its variant's maxAccepted by the ITL line's
+// rule (domain.AcceptedOverMax, as domain.ReplicaMetrics.ITLPerToken reads
+// it): a row over it by more than the rounding allowance gives no group, as
+// no step emits more than 1 + k tokens and its step time over an unknown
+// count of tokens is no token time; its output lengths and running
+// sequences are still read. Read as it is, or held at k, such a count
+// over-states the token rate, the direction that under-orders. A row within
+// the allowance is read as read, as the ITL line reads it. A nil
+// maxAccepted, or a variant whose flags state no k, reads every row as it
+// is, and is DecodeCycleOf.
+func DecodeCycleAcceptedAtMost(in domain.AnalyzerInput, at time.Time, decodeVariant string, maxAccepted MaxAccepted) DecodeCycle {
 	c := DecodeCycle{At: at, Output: map[float64]float64{}}
 	roles := rolesOf(in)
 	c.EngineTPOT = engineTPOTOf(in, roles, decodeVariant)
@@ -178,11 +264,19 @@ func DecodeCycleOf(in domain.AnalyzerInput, at time.Time, decodeVariant string) 
 		}
 		if rm.AvgITLKnown && Finite(rm.AvgITL) && rm.AvgITL > 0 && rm.RequestRateKnown && Finite(rm.RequestRate) && rm.RequestRate > 0 {
 			g := DecodeGroup{Rate: rm.RequestRate, TokenTime: rm.AvgITL}
-			if rm.SpecAcceptedPerStepKnown && Finite(rm.SpecAcceptedPerStep) && rm.SpecAcceptedPerStep >= 0 {
-				g.Accepted, g.AcceptedKnown = rm.SpecAcceptedPerStep, true
-				g.TokenTime = rm.AvgITL / (1 + rm.SpecAcceptedPerStep)
+			// As read (domain.ReplicaMetrics.AcceptedPerStep at 0), not held
+			// at k as the saturation analyzer's step budget holds it; over k
+			// by more than a rounding error, withheld. No count: kept, read as
+			// one token a step.
+			kept := true
+			if accepted, ok := rm.AcceptedPerStep(0); ok {
+				kept = maxAccepted == nil || !domain.AcceptedOverMax(accepted, maxAccepted(rm.VariantName))
+				g.Accepted, g.AcceptedKnown = accepted, true
+				g.TokenTime = rm.AvgITL / (1 + accepted)
 			}
-			c.Groups = append(c.Groups, g)
+			if kept {
+				c.Groups = append(c.Groups, g)
+			}
 		}
 		if engines := rm.GroupEngines; len(engines) > 0 {
 			for _, e := range engines {

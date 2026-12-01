@@ -29,7 +29,9 @@ import (
 // flow-control wait histogram, the router's request-processing histogram
 // with its _sum and _count, its render histogram's _sum and _count, and the
 // router's per-endpoint and per-producer series (routerEndpointQueries),
-// which only the recording reads.
+// which only the recording reads. With the recording's router-detail option
+// (RecordRouterDetail) it adds the router's per-request token histograms
+// (routerDetailQueries) too.
 func (c *ReplicaMetricsCollector) CollectRouterLatency(
 	ctx context.Context,
 	modelID, namespace string,
@@ -50,20 +52,53 @@ func (c *ReplicaMetricsCollector) CollectRouterLatency(
 			registration.QuerySLORouterPrefixBestAvailable)
 		queries = append(queries, routerEndpointQueries...)
 	}
+	if c.recordsRouterDetail() {
+		// The router's per-request token histograms: a recording's only
+		// with its router-detail option (RecordRouterDetail).
+		queries = append(queries, routerDetailQueries...)
+	}
 	return c.collectRouterLatency(ctx, modelID, namespace, queries, routerQueryType)
+}
+
+// routerDetailQueries are the router's per-request token histograms that a
+// recording issues only with its router-detail option on
+// (RecordRouterDetail): four more queries per namespace a cycle, through the
+// cycle's memo. They are in none of the lists above, so a cycle without the
+// option, recording or not, issues exactly what it did before they existed,
+// and a recording without it is written byte for byte as before. The placement
+// query the prefix histogram is joined by is a recording's already
+// (routerEndpointQueries). Read by nothing yet.
+var routerDetailQueries = []string{
+	registration.QuerySLORouterInputTokenBuckets,
+	registration.QuerySLORouterCachedTokenBuckets,
+	registration.QuerySLORouterOutputTokenBuckets,
+	registration.QuerySLORouterPrefixPredictedBuckets,
+}
+
+// RouterDetailQueries is routerDetailQueries: what a capture counts against
+// its query bound only when it asks them.
+func RouterDetailQueries() []string {
+	return slices.Clone(routerDetailQueries)
 }
 
 // CollectPredictionLatency is the router's latency as the slo analyzer's v2
 // models fit on it (docs/proposals/predicted-latency-in-controller.md): the
 // slo analyzer's three queries, the TTFT _sum and _count, and the TPOT
 // histogram, through the cycle's memo, so a model the slo analyzer or a
-// recording reads too costs nothing more. It is its own reading, never
-// handed to an analyzer: CollectRouterLatency answers them as it did before.
-// A failed query only it sent is counted under slo_model_inputs. Nil as
-// CollectRouterLatency is nil.
+// recording reads too costs nothing more. With processing it also asks the
+// router's request-processing histogram with its _sum and _count: what the
+// v2nl-line TTFT model's remainder spread draws the router's remainder from
+// (slo.SwitchV2RemainderSpread, whatif.RankMixtureSwitches RemainderSpread),
+// as the capacity planner reads it from a recording (whatif.FitCycleOf).
+// Nothing else the v2 models fit reads it, so the caller asks for it only
+// while the spread runs (slo.Analyzer.ReadsRouterProcessing). It is its own
+// reading, never handed to an analyzer: CollectRouterLatency answers them as
+// it did before. A failed query only it sent is counted under
+// slo_model_inputs. Nil as CollectRouterLatency is nil.
 func (c *ReplicaMetricsCollector) CollectPredictionLatency(
 	ctx context.Context,
 	modelID, namespace string,
+	processing bool,
 ) *domain.RouterLatency {
 	queries := []string{
 		registration.QuerySLORouterTTFTBuckets,
@@ -73,13 +108,26 @@ func (c *ReplicaMetricsCollector) CollectPredictionLatency(
 		registration.QuerySLORouterTTFTCount,
 		registration.QuerySLORouterTPOTBuckets,
 	}
+	if processing {
+		queries = append(queries, routerProcessingQueries...)
+	}
 	typeOf := func(q string) string {
-		if q == registration.QuerySLORouterTPOTBuckets && !c.RecordsTTFTInputs() {
+		if !c.RecordsTTFTInputs() && (q == registration.QuerySLORouterTPOTBuckets || slices.Contains(routerProcessingQueries, q)) {
 			return constants.QueryTypeSLOModelInputs
 		}
 		return routerQueryType(q)
 	}
 	return c.collectRouterLatency(ctx, modelID, namespace, queries, typeOf)
+}
+
+// routerProcessingQueries is the router's request-processing histogram and
+// its _sum and _count. Outside a recording only CollectPredictionLatency
+// asks them, so a failure of one is the v2 models', counted under
+// slo_model_inputs as the TPOT histogram's is.
+var routerProcessingQueries = []string{
+	registration.QuerySLORouterProcessingBuckets,
+	registration.QuerySLORouterProcessingSum,
+	registration.QuerySLORouterProcessingCount,
 }
 
 // collectRouterLatency issues queries for one model through the cycle's
@@ -129,19 +177,28 @@ func (c *ReplicaMetricsCollector) collectRouterLatency(
 	// mean of 0 -- a met TPOT -- whenever the _sum query alone failed.
 	out.TPOTSumRate, out.TPOTCountRate = routerMeanRates(results[registration.QuerySLORouterTPOTSum],
 		results[registration.QuerySLORouterTPOTCount], modelID)
-	// The recorded histograms ride along for a recording; only the capacity
-	// planner reads the processing one. Any one keeps the struct, so the recording holds it; the slo
-	// analyzer judges only what RouterLatency.Judgeable says is a reading,
-	// so it sees the same nil it always did.
+	// The recorded histograms ride along for a recording; the processing one
+	// is read by the capacity planner and, while its remainder spread runs,
+	// by the slo analyzer's v2 TTFT learner. Any one keeps the struct, so
+	// the recording holds it; the slo analyzer judges only what
+	// RouterLatency.Judgeable says is a reading, so it sees the same nil it
+	// always did.
 	out.TPOTBuckets = routerBuckets(results[registration.QuerySLORouterTPOTBuckets], modelID)
 	out.FlowControlWaitBuckets = routerBuckets(results[registration.QueryFlowControlWaitBuckets], modelID)
 	out.ProcessingBuckets, out.ProcessingSumRate, out.ProcessingCountRate = routerProcessing(results, modelID)
 	out.RenderSumRate, out.RenderCountRate = routerRender(results, modelID)
 	out.PrefixPredictedTokenRate, out.PrefixBestAvailableTokenRate = routerPrefixAffinity(results, modelID)
 	out.Endpoints, out.PrefixProducers = routerEndpoints(results, modelID)
+	// The router-detail histograms, nil whenever their queries were not
+	// asked (routerDetailQueries).
+	out.InputTokenBuckets = sortedBuckets[domain.LengthBucket](modelBuckets(results[registration.QuerySLORouterInputTokenBuckets], modelID))
+	out.CachedTokenBuckets = sortedBuckets[domain.LengthBucket](modelBuckets(results[registration.QuerySLORouterCachedTokenBuckets], modelID))
+	out.OutputTokenBuckets = sortedBuckets[domain.LengthBucket](modelBuckets(results[registration.QuerySLORouterOutputTokenBuckets], modelID))
+	out.PrefixPredictedBuckets = routerPrefixBuckets(results, modelID)
 	if !out.Judgeable() && out.TPOTBuckets == nil && out.FlowControlWaitBuckets == nil && out.ProcessingBuckets == nil &&
 		out.ProcessingCountRate == 0 && out.RenderCountRate == 0 && out.PrefixBestAvailableTokenRate == 0 &&
-		out.Endpoints == nil && out.PrefixProducers == nil {
+		out.Endpoints == nil && out.PrefixProducers == nil && out.InputTokenBuckets == nil &&
+		out.CachedTokenBuckets == nil && out.OutputTokenBuckets == nil && out.PrefixPredictedBuckets == nil {
 		return nil
 	}
 	return out
@@ -269,7 +326,7 @@ func routerQueryType(query string) string {
 	case registration.QuerySLORouterTTFTSum, registration.QuerySLORouterTTFTCount:
 		return constants.QueryTypeTTFTInputs
 	}
-	if slices.Contains(routerEndpointQueries, query) {
+	if slices.Contains(routerEndpointQueries, query) || slices.Contains(routerDetailQueries, query) {
 		return constants.QueryTypeLearnerRecording
 	}
 	return constants.QueryTypeRouterLatency
@@ -298,13 +355,20 @@ func routerMeanRates(sum, count *source.MetricResult, modelID string) (sumRate, 
 // reached under both labels summed into one bucket, sorted by bound. Nil when
 // the query failed or no bucket of the model was readable.
 func routerBuckets(result *source.MetricResult, modelID string) []domain.LatencyBucket {
+	return sortedBuckets[domain.LatencyBucket](modelBuckets(result, modelID))
+}
+
+// modelBuckets is one model's bucket rates of a router histogram by bound, a
+// model reached under both labels summed into one bucket. Empty when the
+// query failed or no bucket of the model was readable.
+func modelBuckets(result *source.MetricResult, modelID string) map[float64]float64 {
 	byBound := map[float64]float64{}
 	for _, v := range modelValues(result, modelID) {
 		if le, ok := bucketBound(v); ok {
 			byBound[le] += v.Value
 		}
 	}
-	return sortedBuckets[domain.LatencyBucket](byBound)
+	return byBound
 }
 
 // modelValues returns the finite, non-negative values of result that belong to

@@ -7,6 +7,7 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -84,8 +85,29 @@ func KSMQueries(namespace string) KSM {
 }
 
 // acceleratorNodeLabel is the node label the accelerator is read from, as
-// the engine reads it from a scale target's nodeSelector.
-const acceleratorNodeLabel = "nvidia.com/gpu.product"
+// the engine reads it from a scale target's nodeSelector, and
+// acceleratorMemoryNodeLabel the one its memory is read from, in MiB a GPU,
+// as the GPU inventory reads it: both are constants.VendorResources' NVIDIA
+// entry, which NVIDIA GPU Feature Discovery writes, so the capture and the
+// inventory cannot read different labels.
+var (
+	acceleratorNodeLabel       = nvidiaGPU.ProductLabel
+	acceleratorMemoryNodeLabel = nvidiaGPU.MemoryLabel
+)
+
+// nvidiaGPU is constants.VendorResources' NVIDIA entry.
+var nvidiaGPU = vendorGPU("NVIDIA")
+
+// vendorGPU is constants.VendorResources' entry for vendor. The table is the
+// code's own, so a vendor missing from it is a programming error.
+func vendorGPU(vendor string) constants.GpuInfo {
+	for _, g := range constants.VendorResources {
+		if g.Vendor == vendor {
+			return g
+		}
+	}
+	panic("whatifsource: constants.VendorResources has no " + vendor + " entry")
+}
 
 // pod is one Pod at one step.
 type pod struct {
@@ -148,6 +170,12 @@ type fleet struct {
 	// node's accelerator.
 	replicas  map[string]int
 	nodeAccel map[string]string
+	// nodeAccelMiB is each node's GPU memory in MiB (acceleratorMemoryNodeLabel).
+	nodeAccelMiB map[string]int
+	// modelConfig is the scaling-manager.llmd.ai/model-config annotation of
+	// each Deployment that kube-state-metrics exports it for: the served
+	// model's config.json, as the controller reads it from the scale target.
+	modelConfig map[string]string
 	// vllmVersion is the scaling-manager.llmd.ai/vllm-version annotation of
 	// each Deployment that kube-state-metrics exports it for.
 	vllmVersion map[string]string
@@ -170,7 +198,8 @@ func (f *fleet) replicaGPUs(p *pod) int {
 // fleetAt reads the fleet at the step api is set to.
 func fleetAt(ctx context.Context, api *windowAPI, namespace string, ksm bool, roleOf []RoleOf) (*fleet, error) {
 	f := &fleet{namespace: namespace, ksm: ksm, roleOf: roleOf, pods: map[string]*pod{},
-		named: map[string]*pod{}, replicas: map[string]int{}, nodeAccel: map[string]string{},
+		named: map[string]*pod{}, replicas: map[string]int{}, nodeAccel: map[string]string{}, nodeAccelMiB: map[string]int{},
+		modelConfig: map[string]string{},
 		vllmVersion: map[string]string{}, groupGPUs: map[string]int{}}
 	if !ksm {
 		return f, nil
@@ -271,9 +300,13 @@ func fleetAt(ctx context.Context, api *windowAPI, namespace string, ksm bool, ro
 		}
 	}
 	gpuLabel := model.LabelName(ksmLabelName(acceleratorNodeLabel))
+	memLabel := model.LabelName(ksmLabelName(acceleratorMemoryNodeLabel))
 	for _, s := range nodeLabelsV {
 		if accel := string(s.Metric[gpuLabel]); accel != "" {
 			f.nodeAccel[string(s.Metric["node"])] = accel
+		}
+		if mib, err := strconv.Atoi(string(s.Metric[memLabel])); err == nil && mib > 0 {
+			f.nodeAccelMiB[string(s.Metric["node"])] = mib
 		}
 	}
 	for _, s := range replicasV {
@@ -295,9 +328,13 @@ func fleetAt(ctx context.Context, api *windowAPI, namespace string, ksm bool, ro
 		}
 	}
 	versionLabel := model.LabelName(ksmAnnotationName(annotations.VLLMVersion))
+	configLabel := model.LabelName(ksmAnnotationName(annotations.ModelConfig))
 	for _, s := range annotationsV {
 		if d, v := string(s.Metric["deployment"]), string(s.Metric[versionLabel]); d != "" && v != "" {
 			f.vllmVersion[d] = v
+		}
+		if d, v := string(s.Metric["deployment"]), string(s.Metric[configLabel]); d != "" && v != "" {
+			f.modelConfig[d] = v
 		}
 	}
 	for name, p := range f.pods {

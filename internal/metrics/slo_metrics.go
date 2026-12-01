@@ -100,8 +100,10 @@ func registerSLOMetrics(registry prometheus.Registerer) error {
 			"seconds, at the objective's percentile, by the learner that priced it (slo, the analyzer's own). "+
 			"For a model the v2 models run for (passive, or the utilization share in shadow), also the mean, "+
 			"p90 and p95, and the v2 model's (ttft-mixture) beside them. "+constants.SLOTTFTPredictionCaveat+
-			" Absent when the model refuses the rate or llmsm_slo_ttft_reason is a refusal.",
-		ttftLabels(constants.LabelLearner))
+			" Absent when the model refuses the rate or llmsm_slo_ttft_reason is a refusal. With the class table "+
+			"(switch slo-class-table), a v2 figure names the model that priced it (model), its source (source) and "+
+			"whether the table's entry is provisional (provisional).",
+		ttftLabels(constants.LabelLearner, constants.LabelModel, constants.LabelSource, constants.LabelProvisional))
 	sloTTFTUnmet = gauge(constants.LLMSMSLOTTFTUnmet,
 		"SLO analyzer, shadow only: 1 when a prefill variant's current rate misses the TTFT target, "+
 			"including a rate at or over the prefill knee or the decode onset, and a target below the floor, "+
@@ -225,6 +227,27 @@ type SLOPrediction struct {
 	// (learn.SLO, TTFTMixture, TPOTDistribution).
 	Objective, Variant, Statistic, Learner string
 	Seconds                                float64
+	// Model is the model that priced a v2 figure, as the capacity planner's
+	// class table chose it (slo switch slo-class-table), Source the
+	// figure's estimate source (whatif.EstimateModel), Provisional whether
+	// the table's entry is provisional, and Reason the choice in the
+	// planner's words (whatif.ModelSelection.Reason). All zero without the
+	// switch, and on the analyzer's own figures; Reason is recorded, not
+	// published.
+	Model       string `learnrec:"omitzero"`
+	Source      string `learnrec:"omitzero"`
+	Provisional bool   `learnrec:"omitzero"`
+	Reason      string `learnrec:"omitzero"`
+}
+
+// predictedBy is the model, source and provisional label pairs of p's
+// series: empty values where p names no model.
+func predictedBy(p SLOPrediction) []string {
+	provisional := ""
+	if p.Provisional {
+		provisional = "true"
+	}
+	return []string{constants.LabelModel, p.Model, constants.LabelSource, p.Source, constants.LabelProvisional, provisional}
 }
 
 // SLOTTFTJointReading is the joint prefill and decode TTFT model of one
@@ -345,11 +368,11 @@ func PublishSLO(snap SLOModelSnapshot, now time.Time) {
 		tl := func(pairs ...string) prometheus.Labels {
 			return labels(append([]string{constants.LabelVariantName, t.Variant, constants.LabelStatistic, t.Statistic}, pairs...)...)
 		}
-		set(sloPredictedTTFT, tl(constants.LabelLearner, learn.SLO), t.Predicted)
+		set(sloPredictedTTFT, tl(append([]string{constants.LabelLearner, learn.SLO}, predictedBy(SLOPrediction{})...)...), t.Predicted)
 		for _, s := range constants.SLOPredictedStatistics {
 			if v, ok := t.Statistics[s]; ok && s != t.Statistic {
-				set(sloPredictedTTFT, labels(constants.LabelVariantName, t.Variant, constants.LabelStatistic, s,
-					constants.LabelLearner, learn.SLO), v)
+				set(sloPredictedTTFT, labels(append([]string{constants.LabelVariantName, t.Variant, constants.LabelStatistic, s,
+					constants.LabelLearner, learn.SLO}, predictedBy(SLOPrediction{})...)...), v)
 			}
 		}
 		set(sloTTFTReplicaRate, tl(), t.PerReplica)
@@ -399,8 +422,8 @@ func PublishSLO(snap SLOModelSnapshot, now time.Time) {
 		if g == nil {
 			continue
 		}
-		set(g, labels(constants.LabelVariantName, p.Variant, constants.LabelStatistic, p.Statistic, constants.LabelLearner, p.Learner),
-			p.Seconds)
+		set(g, labels(append([]string{constants.LabelVariantName, p.Variant, constants.LabelStatistic, p.Statistic,
+			constants.LabelLearner, p.Learner}, predictedBy(p)...)...), p.Seconds)
 	}
 
 	key := snap.Namespace + "/" + snap.ModelName

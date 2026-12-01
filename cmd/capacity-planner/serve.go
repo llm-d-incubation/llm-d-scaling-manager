@@ -63,6 +63,9 @@ type serveFlags struct {
 	// the main view of every source; rankMixtureNLLine is =v2nl-line, the
 	// same with the variant whatif.QueueRankMixtureNLLine.
 	experimentalTTFT, rankMixtureTTFT, rankMixtureNLLine bool
+	// rankMixtureAgg is =v2agg, the same with the aggregated model
+	// whatif.QueueRankMixtureAgg.
+	rankMixtureAgg bool
 	// rankMixtureStratified is --rank-mixture-stratified: the server's
 	// default for a request that does not say, nil the planner's
 	// (whatifapi.Config.NoRankMixtureStratified).
@@ -119,7 +122,7 @@ func runServe(ctx context.Context, args []string, out, warn io.Writer) error {
 	fs.StringVar(&f.allowedNamespaces, "allowed-namespaces", "", "the namespaces a prometheus source may read, comma-separated; default --namespace alone")
 	fs.BoolVar(&f.allInContainer, "listen-all-in-container", false, "in a container whose port is published to the host's loopback only (-p 127.0.0.1:8080:8080): allow --listen 0.0.0.0:PORT with --auth=none; never where the address is reachable from a network. Refused when KUBERNETES_SERVICE_HOST is set, a best-effort tripwire, not enforcement")
 	fs.StringVar(&f.audiences, "token-audiences", "", "with --auth=kubernetes, the audiences a TokenReview checks a token for, comma-separated; default the API server's")
-	fs.Var(experimentalTTFTValue{switches: &f.experimentalTTFT, v2: &f.rankMixtureTTFT, nlLine: &f.rankMixtureNLLine}, experimentalTTFTFlag, "price every request with the experimental TTFT model, as if each asked for experimentalTTFT: for a planner served to people who should see it without asking; =v2 instead prices every backtest with the rank-mixture TTFT model, as if each asked for ttftModel "+string(whatif.QueueRankMixture)+", and the main view of every source (plan, size, report). "+experimentalTTFTV2Usage+"; "+experimentalTTFTNLLineUsage+", as if each asked for ttftModel "+string(whatif.QueueRankMixtureNLLine))
+	fs.Var(experimentalTTFTValue{switches: &f.experimentalTTFT, v2: &f.rankMixtureTTFT, nlLine: &f.rankMixtureNLLine, agg: &f.rankMixtureAgg}, experimentalTTFTFlag, "price every request with the experimental TTFT model, as if each asked for experimentalTTFT: for a planner served to people who should see it without asking; =v2 instead prices every backtest with the rank-mixture TTFT model, as if each asked for ttftModel "+string(whatif.QueueRankMixture)+", and the main view of every source (plan, size, report). "+experimentalTTFTV2Usage+"; "+experimentalTTFTNLLineUsage+", as if each asked for ttftModel "+string(whatif.QueueRankMixtureNLLine)+"; "+experimentalTTFTAggUsage+", as if each asked for ttftModel "+string(whatif.QueueRankMixtureAgg))
 	fs.Var(optionalBool{&f.rankMixtureStratified, whatif.DefaultRankMixtureStratified}, rankMixtureStratifiedFlag, rankMixtureStratifiedUsage+"; a request's rankMixtureStratified overrides it")
 	f.replay.register(fs)
 	f.rankMixtureFit.registerModes(fs)
@@ -289,10 +292,14 @@ func (f *serveFlags) handler(fs *flag.FlagSet, warn io.Writer) (http.Handler, er
 	if err != nil {
 		return nil, err
 	}
-	if err := f.rankMixtureFit.check(f.rankMixtureTTFT, f.rankMixtureNLLine); err != nil {
+	// The shortest fit window and the fewest fit steps are the server's
+	// defaults for every model that prices, asked by a request or chosen by
+	// the class table as well as asked here: serve takes them without a
+	// model flag. The variant's modes still need =v2nl-line.
+	if err := f.rankMixtureFit.check(true, f.rankMixtureNLLine); err != nil {
 		return nil, err
 	}
-	if err := f.tpotFit.check(tpotModel != ""); err != nil {
+	if err := f.tpotFit.check(true); err != nil {
 		return nil, err
 	}
 	warnKVHoldAlone(warn, f.rankMixtureFit.kvHold, f.rankMixtureFit.remainderSpread)
@@ -302,11 +309,15 @@ func (f *serveFlags) handler(fs *flag.FlagSet, warn io.Writer) (http.Handler, er
 		MaxInputs: f.maxInputs, MaxInputsBytes: cacheBytes, NoRankMixtureStratified: !stratifiedOr(f.rankMixtureStratified),
 		RankMixtureKVHold: f.rankMixtureFit.kvHold, RankMixtureRemainderSpread: f.rankMixtureFit.remainderSpread,
 		RankMixtureRemainderServer: f.rankMixtureFit.remainderServer,
-		RankMixtureMinFitWindow:    f.rankMixtureFit.window(), TPOTDistMinFitSteps: f.tpotFit.steps()}
-	if f.rankMixtureTTFT {
-		cfg.TTFTModel = rankMixtureModel(f.rankMixtureNLLine)
-	}
-	cfg.TPOTModel = tpotModel
+		RankMixtureMinFitWindow:    f.rankMixtureFit.window(), TPOTDistMinFitSteps: f.tpotFit.steps(),
+		Estimates: plannerLatencyEstimates}
+	// A model flag given asks its model over the class table, as on the
+	// other commands (modelChoiceOf): =off, or a TTFT value that is not a
+	// rank mixture, the classic one.
+	given := givenOn(fs)
+	choice := modelChoiceOf(func(name string) bool { return given(name) || name == experimentalTPOTFlag && f.experimentalTPOT != "" },
+		f.rankMixtureTTFT, f.rankMixtureNLLine, f.rankMixtureAgg, tpotModel)
+	cfg.TTFTModel, cfg.TPOTModel = choice.asked()
 	if f.allowUpload {
 		// Built last, so that no check refusing the flags leaves its
 		// directory behind; the client below is the one step after it.

@@ -21,9 +21,11 @@ const (
 	ModelIDKey = "modelID"
 
 	// SourceKey marks an entry registered by something other than a KEDA
-	// call, with SourceRoleWriter its one value: a DisaggregatedSet role the
-	// role writer (internal/dsetwriter) registers and actuates itself. Such
-	// an entry has no ScaledObject, so the enricher leaves it alone.
+	// call: SourceRoleWriter, a DisaggregatedSet role the role writer
+	// (internal/dsetwriter) registers and actuates itself, or
+	// SourceWorkloadLabel, a labelled workload WorkloadSource registers when
+	// KEDA is absent. Such an entry has no ScaledObject, so the enricher
+	// leaves it alone.
 	SourceKey        = "scalingManagerSource"
 	SourceRoleWriter = "disaggregatedset-role-writer"
 

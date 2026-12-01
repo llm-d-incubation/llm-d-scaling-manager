@@ -76,7 +76,7 @@ it.
 | `vllm:external_prefix_cache_queries_total` | counter | | prompt tokens a KV connector was asked for; recorded | optional |
 | `vllm:prompt_tokens_cached_by_source_total` | counter | `source` | cached prompt tokens by the tier that supplied them (`device`, `host`, `disk`, `p2p`, `external_unspecified`); recorded (vLLM 0.32 and later) | optional |
 | `vllm:request_prefill_kv_computed_tokens_sum` | histogram sum | | computed prompt tokens per second: prefill capacity `V_P` | TTFT |
-| `vllm:request_prefill_kv_computed_tokens_bucket` | histogram buckets | `le` | prompt spread `cv` | optional |
+| `vllm:request_prefill_kv_computed_tokens_bucket` | histogram buckets | `le` | prompt spread `cv`; the share of computed prompts above the first histogram bound at or over the step budget (10000 for a budget of 8192), which also makes the budget read `binds` | optional |
 | `vllm:request_inference_time_seconds_sum` | histogram sum | | service time: the fixed prefill latency `a` | TTFT |
 | `vllm:request_inference_time_seconds_count` | histogram count | | service time | TTFT |
 | `vllm:time_to_first_token_seconds_sum` | histogram sum | | the engine's mean TTFT: the decode side of TTFT when no line prices it | optional |
@@ -90,10 +90,13 @@ it.
 | `vllm:request_time_per_output_token_seconds_bucket` | histogram buckets | `le` | the engine's TPOT distribution, recorded | optional |
 | `vllm:kv_block_reuse_gap_seconds_bucket` | histogram buckets | `le` | the time since a cached block's last use, at each prefix-cache hit: the prefix hit at another prefill count (`--prefill-hit-at-count`); recorded (with `--kv-cache-metrics`) | optional |
 | `vllm:kv_block_idle_before_evict_seconds_bucket` | histogram buckets | `le` | how long an evicted block sat unused: the cache's horizon, for the same; recorded (with `--kv-cache-metrics`) | optional |
-| `vllm:iteration_tokens_total_bucket` | histogram buckets | `le` | per engine iteration, the computed prompt tokens of the prefills it completed and the tokens it generated: whether the step budget (`--max-num-batched-tokens`) binds, reported beside the engine as `binds`, `does not bind` or `unknown`; recorded | optional |
+| `vllm:iteration_tokens_total_bucket` | histogram buckets | `le` | per engine iteration, the computed prompt tokens of the prefills it completed and the tokens it generated: whether the step budget (`--max-num-batched-tokens`) binds, reported beside the engine as `binds`, `does not bind` or `unknown`; recorded. It cannot see a budget filled by several prompts that are each shorter than it: see the note below the table | optional |
 | `vllm:nixl_xfer_time_seconds_sum` | histogram sum | | KV transfer time between prefill and decode | optional |
 | `vllm:nixl_xfer_time_seconds_count` | histogram count | | KV transfer time | optional |
 | `vllm:nixl_bytes_transferred_sum` | histogram sum | | bytes NIXL moved: with the transfer time above, a peer hit's load time per token; recorded | optional |
+| `vllm:request_prefill_time_seconds_bucket` | histogram buckets | `le` | prefill time distribution, queue wait excluded; recorded with `--record-engine-detail` only | optional |
+| `vllm:request_decode_time_seconds_bucket` | histogram buckets | `le` | decode time distribution, first token to last; recorded with `--record-engine-detail` only | optional |
+| `vllm:nixl_xfer_time_seconds_bucket` | histogram buckets | `le` | KV transfer time distribution, one observation per NIXL transfer; recorded with `--record-engine-detail` only | optional |
 | `vllm:kv_offload_load_bytes_total` | counter | | bytes an offload tier loaded into the GPU; recorded (vLLM 0.24 and later, with an `OffloadingConnector`) | optional |
 | `vllm:kv_offload_load_time_total` | counter | | seconds those loads took: a host, disk or peer hit's load time per token; recorded | optional |
 | `vllm:kv_offload_tiering_read_bytes_total` | counter | | bytes a tiering offload read from a peer or disk tier into its CPU tier; recorded (vLLM 0.28 and later) | optional |
@@ -104,6 +107,21 @@ it.
 | `http_request_duration_seconds_count` | histogram count | `handler` (no `model_name`) | as above; the `/render` calls a second | optional |
 | `vllm:num_preemptions_total` | counter | | preemptions | optional |
 | `vllm:spec_decode_num_accepted_tokens_total` | counter | | accepted draft tokens: TPOT per token under speculative decoding | optional |
+
+**What `does not bind` means.** The step budget is read as binding when at
+least 5% of engine iterations count more tokens than the budget, or at least
+5% of computed prompts are longer than the first histogram bound at or over
+it. That bound follows vLLM's 1-2-5 steps, so it is above the budget: 10000
+for a budget of 8192, 5000 for 2048. A prompt between the budget and that
+bound was chunked but is not counted. A budget above 16384, the last
+iteration bound, is read from the prompts alone: `binds` where they reach
+5%, `unknown` otherwise. Both readings only see prompts longer than the
+budget. A decode step never counts more than its budget, so on a decode pool,
+speculating or not, the class says nothing of the decode batch. The budget also binds when several prompts, each shorter than it,
+arrive together with the running decodes and fill every step. vLLM does not
+count the iterations that only ran a chunk of a prompt, and records no tokens
+scheduled per step, so that case reads `does not bind`. Read `does not bind`
+as "no prompt was longer than the budget", not as "the budget is free".
 
 ## SGLang
 
@@ -178,6 +196,10 @@ flow control and the router's own latency go unread.
 | `llm_d_epp_per_endpoint_queue_size` | gauge | `model_server_endpoint` (no model labels) | recorded: each Pod's queue as the router read it | optional |
 | `llm_d_epp_inflight_requests` | gauge | `endpoint_name`, `producer_name` (no model labels) | recorded: the requests the router holds in flight per Pod | optional |
 | `llm_d_epp_inflight_tokens` | gauge | `endpoint_name`, `producer_name` (no model labels) | recorded: their uncached prompt tokens | optional |
+| `llm_d_epp_request_input_tokens_bucket` | histogram buckets | `le` | prompt length per request, as the router saw it; recorded with `--record-router-detail` only | optional |
+| `llm_d_epp_request_cached_tokens_bucket` | histogram buckets | `le` | cached prompt tokens per request, as the model server reported them; recorded with `--record-router-detail` only | optional |
+| `llm_d_epp_request_output_tokens_bucket` | histogram buckets | `le` | output length per request; recorded with `--record-router-detail` only | optional |
+| `llm_d_epp_prefix_predicted_cached_tokens_bucket` | histogram buckets | `le`, `plugin_name`, `endpoint_role` (no model labels) | predicted cached tokens per request, per prefix producer; recorded with `--record-router-detail` only | optional |
 
 The request-processing and render series carry no model. A recording or a
 capture gives them to a model only where the router's TTFT names that model
@@ -209,6 +231,14 @@ than v0.9.0, which exports only `inference_extension_scheduler_attempts_total`
 (with `pod_name`) and `inference_pool_per_pod_queue_size`, records no
 per-Pod view, and the recording holds none. The planner reads none of
 these yet.
+
+A capture with `--record-router-detail` also keeps the router's per-request
+token histograms at every step: the prompt, the cached prompt and the output
+of each model's requests, and each prefix producer's predicted cached tokens,
+read from the router Pods that serve the model as above. They cost four more
+range queries, all in `--namespace`. The cached-token histogram is filled
+only when the model server reports cached tokens in its response's `usage`.
+The planner reads none of them yet.
 
 ## kube-state-metrics
 
@@ -245,10 +275,19 @@ second, give `--accelerator`.
 | `kube_pod_start_time` | gauge | | start time | optional |
 | `kube_pod_deletion_timestamp` | gauge | | a Pod being deleted, dropped | optional |
 | `kube_pod_container_resource_requests` | gauge | `resource="nvidia_com_gpu"` | GPUs per replica | optional |
-| `kube_node_labels` | gauge | `node`, `label_nvidia_com_gpu_product` (no `namespace`, no `pod`) | the accelerator; needs kube-state-metrics' `--metric-labels-allowlist=nodes=[nvidia.com/gpu.product]` | optional |
+| `kube_node_labels` | gauge | `node`, `label_nvidia_com_gpu_product`, `label_nvidia_com_gpu_memory` (no `namespace`, no `pod`) | the accelerator, and its memory in MiB; needs kube-state-metrics' `--metric-labels-allowlist=nodes=[nvidia.com/gpu.product,nvidia.com/gpu.memory]` | optional |
 | `kube_deployment_spec_replicas` | gauge | `deployment` (no `pod`) | desired replicas; variants parked at zero | optional |
 | `kube_pod_container_info` | gauge | `container`, `image_spec`, `image` | the vLLM release a `vllm-openai` image tag names | optional |
-| `kube_deployment_annotations` | gauge | `deployment`, `annotation_scaling_manager_llmd_ai_vllm_version` (no `pod`) | the vLLM release the annotation states; needs kube-state-metrics' `--metric-annotations-allowlist=deployments=[scaling-manager.llmd.ai/vllm-version]` | optional |
+| `kube_deployment_annotations` | gauge | `deployment`, `annotation_scaling_manager_llmd_ai_vllm_version`, `annotation_scaling_manager_llmd_ai_model_config` (no `pod`) | the vLLM release and the model config the annotations state; needs kube-state-metrics' `--metric-annotations-allowlist=deployments=[scaling-manager.llmd.ai/vllm-version,scaling-manager.llmd.ai/model-config]` | optional |
+
+`label_nvidia_com_gpu_memory` is the memory of one GPU, not of the node.
+`annotation_scaling_manager_llmd_ai_model_config` carries the whole
+`config.json` in one label value, 1 to 10 KB and more for a multimodal model.
+A Prometheus whose `label_value_length_limit` is below that fails the whole
+kube-state-metrics scrape, and a remote-write or receiver limit may drop it.
+Check the limit before you allowlist the annotation; where it is too low, give
+the capture `--model-config` instead
+([The model config and the GPU](../record-for-capacity-planner/README.md#the-model-config-and-the-gpu)).
 
 ## Cache tiers, offloading and KV transfer
 
@@ -452,9 +491,9 @@ Pod in `exported_namespace` and `exported_pod`. The capture selects them by
 set to select by `exported_pod` instead. That holds when Prometheus does not
 honor the exporter's labels (`honorLabels: false`, the default of the
 exporter's and the GPU Operator's ServiceMonitor). With `honorLabels: true`
-the GPU's Pod namespace stays in `namespace`: the capture then reads the
-DCGM series as absent, and the manual export needs
-`DCGM_SELECTOR="namespace='<NAMESPACE>'"`.
+the GPU's Pod namespace stays in `namespace` and there is no
+`exported_namespace`: the capture selects such a series by `namespace`, and
+the manual export needs `DCGM_SELECTOR="namespace='<NAMESPACE>'"`.
 
 Every DCGM series needs the exporter's Kubernetes Pod mapping, which puts
 the Pod's labels on it. The exporter renamed its fields in 4.9.0, with
@@ -510,14 +549,46 @@ the counter files the exporter ships: add them to a custom one.
 | `kube_pod_container_status_restarts_total` | kube-state-metrics; `container` | on by default | diagnostic | restarts in the window unseen |
 | `kube_pod_container_status_last_terminated_reason` | kube-state-metrics; `reason` | on by default | diagnostic | out-of-memory kills unseen |
 
+## Engine configuration
+
+A capture with `--record-engine-detail` also records each variant's engine
+configuration, once per change, from two series. Neither is required. Save
+both if you export a window by hand:
+
+- `llmsm_engine_config`: published by the scaling manager's controller,
+  one series per variant. Its labels are the flags it parsed off the
+  Deployment or LeaderWorkerSet: step budget
+  (`effective_max_batched_tokens`), batch cap (`max_num_seqs`), parallel
+  sizes (`tensor_parallel_size`, `pipeline_parallel_size`,
+  `data_parallel_size`), expert parallelism (`expert_parallel`), KV dtype
+  (`kv_cache_dtype`), KV connector (`kv_connector`), accelerator
+  (`accelerator`) and GPUs per replica (`gpus`). Present only where a
+  controller ran.
+- `vllm:cache_config_info`: published by every vLLM Pod. Its labels are the
+  engine's own cache configuration: block size, KV dtype, GPU blocks,
+  prefix caching.
+
+A short gap in either series, up to five minutes, does not start a new entry.
+A changed setting does.
+
+The planner still prices each variant from `--engine-args`. When
+`llmsm_engine_config` states a different step budget, batch cap, parallel
+size, expert parallelism, KV dtype or KV connector, the capture says so in
+its caveats, naming the variant and the settings.
+
+Chunked prefill is in neither series. The planner assumes it is on for every
+vLLM V1 engine, because V1 always chunks prefill: the scaling manager reads a
+V1 engine as chunked whatever `--enable-chunked-prefill` says. The P/D role
+is in neither either. It comes from the role map.
+
 ## Counts
 
 | Source | Series | required | TPOT | TTFT | optional |
 | --- | --- | --- | --- | --- | --- |
-| vLLM | 46 | 1 | 8 | 4 | 33 |
+| vLLM | 52 | 1 | 8 | 4 | 39 |
 | SGLang | 23 | 1 | 8 | 0 | 14 |
-| Router (EPP) | 22 | 0 | 1 | 2 | 19 |
+| Router (EPP) | 34 | 0 | 1 | 2 | 31 |
 | kube-state-metrics | 15 | 0 | 0 | 0 | 15 |
-| All | 106 | 2 | 17 | 6 | 81 |
+| All | 124 | 2 | 17 | 6 | 99 |
 
 A capture reads one engine's series, vLLM's or SGLang's, never both.

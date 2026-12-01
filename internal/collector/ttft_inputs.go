@@ -25,6 +25,9 @@ var ttftInputHistograms = []struct {
 	{registration.QueryKVReuseGapBuckets, func(d *podMetricData) *map[float64]float64 { return &d.kvReuseGapBuckets }},
 	{registration.QueryKVIdleBeforeEvictBuckets, func(d *podMetricData) *map[float64]float64 { return &d.kvIdleBeforeEvictBuckets }},
 	{registration.QueryIterationTokensBuckets, func(d *podMetricData) *map[float64]float64 { return &d.iterationTokensBuckets }},
+	{registration.QueryPrefillTimeBuckets, func(d *podMetricData) *map[float64]float64 { return &d.prefillTimeBuckets }},
+	{registration.QueryDecodeTimeBuckets, func(d *podMetricData) *map[float64]float64 { return &d.decodeTimeBuckets }},
+	{registration.QueryKVTransferTimeBuckets, func(d *podMetricData) *map[float64]float64 { return &d.kvTransferTimeBuckets }},
 }
 
 // ttftInputFigures are the TTFT model's per-pod figures read under

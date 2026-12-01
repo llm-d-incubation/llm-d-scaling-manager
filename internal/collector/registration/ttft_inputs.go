@@ -2,17 +2,21 @@ package registration
 
 import (
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/collector/source"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/constants"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/inferenceengine"
 )
 
 // The per-pod series the TTFT model learns from
 // (docs/proposals/analyzer-learner.md, 2.9). They are collected and recorded
-// (domain.ReplicaMetrics, "Recorded for the TTFT model"). Three are read:
+// (domain.ReplicaMetrics, "Recorded for the TTFT model"). Five are read:
 // the saturation analyzer's prefill observation takes QueryQueueMin's busy
 // minutes, and the slo analyzer's TTFT pricing and the what-if CLI take
-// QueryComputedTokensBuckets and QueryAvgKVTransferTime. Those three are
-// issued every cycle in a namespace with a TTFT target (collector
-// ReadTTFTInputsIn); the rest only while recording.
+// QueryComputedTokensBuckets and QueryAvgKVTransferTime; the slo analyzer's
+// joint TTFT window takes QueryAvgQueueTime and QueryAvgPrefillTime for its
+// queue-free minutes, and the saturation analyzer's prefill busy share
+// subtracts QueryAvgQueueTime where it is read. Those five are issued every
+// cycle in a namespace with a TTFT target (collector ReadTTFTInputsIn); the
+// rest only while recording.
 //
 // Each is namespace-scoped like every other replica query, grouped by
 // (model_name, instance, pod) and cut down to the model in Go. A histogram is
@@ -82,6 +86,19 @@ const (
 	// ranks as QueryQueueLength sums their peaks; SGLang num_queue_reqs, a
 	// max over duplicate series as its QueryQueueLength takes it.
 	QueryQueueMin = "queue_min"
+
+	// QueryPrefillTimeBuckets, QueryDecodeTimeBuckets and
+	// QueryKVTransferTimeBuckets are the per-request timing histograms per
+	// instance, over [1m]: vLLM request_prefill_time_seconds,
+	// request_decode_time_seconds and nixl_xfer_time_seconds. Each rank is
+	// read once however often its target is scraped (perPodBucketsOnce),
+	// then a pod's ranks are summed. Issued only by a recording with its
+	// timing option on (collector timingReplicaQueries). vLLM only:
+	// registered once, under the bare name, and an SGLang pod returns no
+	// series.
+	QueryPrefillTimeBuckets    = "prefill_time_buckets"
+	QueryDecodeTimeBuckets     = "decode_time_buckets"
+	QueryKVTransferTimeBuckets = "kv_transfer_time_buckets"
 
 	// TTFTInputWindow is the window of the [1m] queries above.
 	TTFTInputWindow = "1m"
@@ -234,4 +251,17 @@ func registerTTFTInputQueries(registry *source.QueryList) {
 		Params:      []string{source.ParamNamespace},
 		Description: "Engine tokens per iteration, histogram per pod (1m rate, one series per bucket) (vLLM only)",
 	})
+	for _, h := range []struct{ name, metric, what string }{
+		{QueryPrefillTimeBuckets, constants.VLLMRequestPrefillTimeSeconds + "_bucket", "Engine prefill time histogram"},
+		{QueryDecodeTimeBuckets, constants.VLLMRequestDecodeTimeSeconds + "_bucket", "Engine decode time histogram"},
+		{QueryKVTransferTimeBuckets, constants.VLLMNIXLXferTimeSeconds + "_bucket", "NIXL KV transfer time histogram"},
+	} {
+		registry.MustRegister(source.QueryTemplate{
+			Name:        h.name,
+			Type:        source.QueryTypePromQL,
+			Template:    perPodBucketsOnce(h.metric),
+			Params:      []string{source.ParamNamespace},
+			Description: h.what + " per pod (1m rate, one series per bucket) (vLLM only)",
+		})
+	}
 }

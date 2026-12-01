@@ -50,6 +50,13 @@ go test ./internal/engines/steadystate/ -run TestSaturationEngine \
 
 Three packages start an envtest API server and need `KUBEBUILDER_ASSETS`:
 `internal/controller`, `internal/actuator` and `internal/engines/steadystate`.
+In `internal/engines/steadystate`, `TestModelWindowStore_OnAnAPIServer` starts
+its own API server outside the Ginkgo suite and skips without
+`KUBEBUILDER_ASSETS`; run it with `-v` and check it reports `PASS`, not `SKIP`:
+
+```bash
+go test ./internal/engines/steadystate/ -run TestModelWindowStore_OnAnAPIServer -v
+```
 
 Always read the spec count. A focus that matches nothing runs 0 specs and
 exits 0. E2E specs also `Skip()` at runtime on environment flags (for example
@@ -262,6 +269,19 @@ What it writes:
   cap does not fit, it takes what is left, down to 64Ki, and deletes no
   recording with data. Only when less than 64Ki would be left do the older
   recordings with data go, oldest first, and the newest of them last.
+- With `LEARNER_RECORDING_TIMINGS=true` (or `--learner-recording-timings`),
+  vLLM's prefill-time, decode-time and NIXL transfer-time histograms on every
+  row (`PrefillTimeBuckets`, `DecodeTimeBuckets`, `KVTransferTimeBuckets`):
+  three more queries per namespace a cycle, and a larger recording. The start
+  line then names `Schema: 2`. Off by default; off, a recording is written as
+  before.
+- With `LEARNER_RECORDING_ROUTER_DETAIL=true` (or
+  `--learner-recording-router-detail`), the router's per-request prompt,
+  cached-prompt, output and predicted-cached token histograms on every router
+  latency (`InputTokenBuckets`, `CachedTokenBuckets`, `OutputTokenBuckets`,
+  `PrefixPredictedBuckets`): four more queries per namespace a cycle. The
+  start line then names `Schema: 3`, with or without the timings. Off by
+  default; off, a recording is written as before.
 - How long a recording lasts. The in-process acceptance run measured about
   1.7 KB per replica per cycle for each analyzer a model lists (each
   `Analyze` carries its input), before the TTFT inputs
@@ -2360,6 +2380,34 @@ it. Lines starting `PASSIVE-` in the `-v` output are the evidence: the
 replica timeline, the metrics, the HPA's own `desiredReplicas`, and the log
 lines.
 
+### Passive mode without KEDA (own cluster)
+
+Label `no-keda`, 4 specs in one container, in `passive_no_keda_test.go`.
+They check [passive mode without KEDA](../proposals/passive-without-keda.md)
+on a cluster that serves no KEDA, so they need a kind cluster of their own:
+`deploy-e2e-infra` with `SCALER_BACKEND=none` installs no KEDA, and a cluster
+an earlier run installed KEDA on fails the specs' first check.
+
+```bash
+CREATE_CLUSTER=true make test-e2e-no-keda-with-setup    # a fresh cluster, without KEDA
+# or, on a cluster deployed with SCALER_BACKEND=none make deploy-e2e-infra:
+make test-e2e-no-keda
+```
+
+The model's Deployment carries `scaling-manager.llmd.ai/observe=true` and
+its model ID, and its per-model entry says `passive: false` with thresholds
+that want one more replica. The specs check the controller status's
+`kedaAbsent`, the `Passive mode entered` line with `"source": "noKEDA"` and
+the `Active refused` line, `llmsm_passive_mode{mode="hold"}` and a
+`llmsm_desired_replicas` above the held count, `spec.replicas` held at 1 for
+the 90 s window, and the series gone once the label is removed. The suite's
+KEDA check is skipped for `SCALER_BACKEND=none`; the specs check the
+opposite themselves and fail, never skip, when `keda.sh/v1alpha1` is served.
+`-ginkgo.fail-on-empty` fails a filter that matches nothing. Lines starting
+`NO-KEDA-EVIDENCE` and `PASSIVE-` are the evidence. That KEDA installed
+changes nothing is what every other suite checks. CI runs them in the job
+`e2e-tests-no-keda`.
+
 ### Whole-node utilization-share specs (own cluster shape)
 
 Seven specs, label `utilization-share-wholenode`, put a large model whose
@@ -2859,6 +2907,7 @@ test, lint or e2e, so retarget it to `main` before review.
 | `ci-pr-checks.yaml` / `e2e-tests-smoke` | `make test-e2e-smoke-with-setup` on a fresh Kind cluster, then the release's blocking Trivy scan (fixable CRITICAL) of the image it built; skipped when a PR changes only docs or metadata | `CREATE_CLUSTER=true make test-e2e-smoke-with-setup` |
 | `ci-pr-checks.yaml` / `e2e-tests-full` | `make test-e2e-full-with-setup` with `SCALE_TO_ZERO_ENABLED=true`; returns early when no compiled file (Go, Makefile, `config/`, `test/`, workflows) changed | `CREATE_CLUSTER=true SCALE_TO_ZERO_ENABLED=true make test-e2e-full-with-setup` |
 | `ci-pr-checks.yaml` / `e2e-tests-passive` | `make test-e2e-passive-with-setup` with `SCALE_TO_ZERO_ENABLED=true`, in parallel with `e2e-tests-full`; same triggers, and returns early on the same rule | `CREATE_CLUSTER=true USE_SIMULATOR=true SCALE_TO_ZERO_ENABLED=true make test-e2e-passive-with-setup` |
+| `ci-pr-checks.yaml` / `e2e-tests-no-keda` | `make test-e2e-no-keda-with-setup` with `SCALER_BACKEND=none`, on a fresh cluster with no KEDA; same triggers as `e2e-tests-passive`, and returns early on the same rule | `CREATE_CLUSTER=true USE_SIMULATOR=true SCALER_BACKEND=none make test-e2e-no-keda-with-setup` |
 | `ci-signed-commits.yaml` / `signed-commits` | fails if any commit in the PR lacks a verified signature; in the merge queue a job of the same name reports, since the PR's commits were checked already | `git log --show-signature origin/main..HEAD` |
 
 On a push to `main`, only `lint-and-test`, `deploy-scripts-check`,
