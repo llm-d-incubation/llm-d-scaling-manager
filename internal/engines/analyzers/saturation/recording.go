@@ -153,8 +153,8 @@ func (a *SaturationAnalyzer) WithRecorder(rec *learnrec.Recorder) *SaturationAna
 // SwitchShareSplitCappedBacklog,
 // SwitchLowerBoundCapsRouterShare, SwitchDecodeOwesRouterBacklog,
 // SwitchMuAtStepBudget, SwitchPlannerCapAtStepBudget,
-// SwitchStepBudgetPromptReading, SwitchRoleWiseScaleDown and
-// SwitchDecodeAtPlannerFill; a name
+// SwitchStepBudgetPromptReading, SwitchRoleWiseScaleDown,
+// SwitchDecodeAtPlannerFill and SwitchDecodeDemandAtFillResidence; a name
 // it does not know is an error, and sets nothing. Never called on a
 // production path; a test holds that.
 func (a *SaturationAnalyzer) SetSwitchesForReplay(switches map[string]bool) error {
@@ -470,6 +470,11 @@ func (a *SaturationAnalyzer) switchFields() map[string]*bool {
 		// planner's reader answers, at the TPOT objective or the knee
 		// (decode_planner_fill.go). Off from the constructor, on in the planner.
 		SwitchDecodeAtPlannerFill: &a.decodeAtPlannerFill,
+		// A decode replica priced at that fill is charged the resident KV
+		// it holds there, by Little's law at the fill's residence
+		// (decode_demand_residence.go). Off from the constructor, on in the
+		// planner.
+		SwitchDecodeDemandAtFillResidence: &a.decodeDemandAtFillResidence,
 	}
 }
 

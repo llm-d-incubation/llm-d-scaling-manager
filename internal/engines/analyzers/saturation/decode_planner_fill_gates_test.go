@@ -52,26 +52,26 @@ func TestDecodeAtPlannerFill_Gates(t *testing.T) {
 	rm := fillGateRow()
 
 	assert.EqualValues(t, want, fillGateCycle(t, on, domain.RoleDecode, "", true).
-		decodePlannerCapacity(rm, 1250, 500, deploymentParams()), "premise: the fill prices a trusted decode line")
+		decodePlannerPrice(rm, 1250, 500, deploymentParams()).capacity, "premise: the fill prices a trusted decode line")
 	assert.Zero(t, fillGateCycle(t, map[string]bool{SwitchDecodeAtPlannerFill: false}, domain.RoleDecode, "", true).
-		decodePlannerCapacity(rm, 1250, 500, deploymentParams()), "switch off")
+		decodePlannerPrice(rm, 1250, 500, deploymentParams()).capacity, "switch off")
 	assert.Zero(t, fillGateCycle(t, on, domain.RolePrefill, "", true).
-		decodePlannerCapacity(rm, 1250, 500, deploymentParams()), "prefill")
+		decodePlannerPrice(rm, 1250, 500, deploymentParams()).capacity, "prefill")
 	assert.Zero(t, fillGateCycle(t, on, domain.RoleBoth, "", true).
-		decodePlannerCapacity(rm, 1250, 500, deploymentParams()), "aggregated")
+		decodePlannerPrice(rm, 1250, 500, deploymentParams()).capacity, "aggregated")
 	for _, why := range []string{itlBoundBorrowed, itlBoundOneSided, itlBoundDefaultB, itlBoundAboveBand} {
 		assert.Zero(t, fillGateCycle(t, on, domain.RoleDecode, why, true).
-			decodePlannerCapacity(rm, 1250, 500, deploymentParams()), why)
+			decodePlannerPrice(rm, 1250, 500, deploymentParams()).capacity, why)
 	}
 	assert.Zero(t, fillGateCycle(t, on, domain.RoleDecode, "", false).
-		decodePlannerCapacity(rm, 1250, 500, deploymentParams()), "no line resolved")
+		decodePlannerPrice(rm, 1250, 500, deploymentParams()).capacity, "no line resolved")
 	perStep := map[string]bool{SwitchDecodeAtPlannerFill: true, SwitchITLPerToken: false}
 	assert.Zero(t, fillGateCycle(t, perStep, domain.RoleDecode, "", true).
-		decodePlannerCapacity(rm, 1250, 500, mtpParams()), "a per-step line on a speculating engine")
+		decodePlannerPrice(rm, 1250, 500, mtpParams()).capacity, "a per-step line on a speculating engine")
 	noKV := rm
 	noKV.TotalKvCapacityTokens = 0
 	assert.Zero(t, fillGateCycle(t, on, domain.RoleDecode, "", true).
-		decodePlannerCapacity(noKV, 1250, 500, deploymentParams()), "no cache size")
+		decodePlannerPrice(noKV, 1250, 500, deploymentParams()).capacity, "no cache size")
 }
 
 // The batch cap the fill is held to is the step budget's, whatever the
@@ -86,7 +86,7 @@ func TestDecodeAtPlannerFill_HeldToTheStepBudget(t *testing.T) {
 		{SwitchDecodeAtPlannerFill: true, SwitchMuAtStepBudget: true},
 	} {
 		c := fillGateCycle(t, sw, domain.RoleDecode, "", true)
-		assert.InDelta(t, atBudget, c.decodePlannerCapacity(rm, 1250, 500, mtpParams()), 1, "%v", sw)
+		assert.InDelta(t, atBudget, c.decodePlannerPrice(rm, 1250, 500, mtpParams()).capacity, 1, "%v", sw)
 	}
 }
 
@@ -97,10 +97,10 @@ func TestDecodeAtPlannerFill_AnUnparsedCapAndABridgeLeaveTheK2(t *testing.T) {
 	unparsed := deploymentParams()
 	unparsed.Unresolved = []string{"max_num_seqs"}
 	require.True(t, unparsed.MaxNumSeqsUnresolved(), "premise")
-	assert.Zero(t, c.decodePlannerCapacity(fillGateRow(), 1250, 500, unparsed), "an unparsed cap")
+	assert.Zero(t, c.decodePlannerPrice(fillGateRow(), 1250, 500, unparsed).capacity, "an unparsed cap")
 	bridge := fillGateRow()
 	bridge.FromWarmPool = true
-	assert.Zero(t, c.decodePlannerCapacity(bridge, 1250, 500, deploymentParams()), "a bridge")
+	assert.Zero(t, c.decodePlannerPrice(bridge, 1250, 500, deploymentParams()).capacity, "a bridge")
 }
 
 // moeDPParams is a vLLM engine serving a MoE model with expert parallelism
@@ -131,17 +131,17 @@ func TestDecodeAtPlannerFill_TheBusiestRankPricesOnlyALineReadThere(t *testing.T
 	atBusiest := fillGateCycle(t, map[string]bool{SwitchDecodeAtPlannerFill: true, SwitchMoEBusiestRank: true},
 		domain.RoleDecode, "", true)
 	require.True(t, atBusiest.a.BusiestRankFillFor(moeDPParams()), "premise: the line is read at the busiest rank")
-	evenCap := atBusiest.decodePlannerCapacity(even, 1250, 500, moeDPParams())
+	evenCap := atBusiest.decodePlannerPrice(even, 1250, 500, moeDPParams()).capacity
 	require.Positive(t, evenCap)
-	assert.InDelta(t, float64(evenCap)/1.5, float64(atBusiest.decodePlannerCapacity(busy, 1250, 500, moeDPParams())), 2,
+	assert.InDelta(t, float64(evenCap)/1.5, float64(atBusiest.decodePlannerPrice(busy, 1250, 500, moeDPParams()).capacity), 2,
 		"the busiest rank's share")
 
 	onMean := fillGateCycle(t, map[string]bool{SwitchDecodeAtPlannerFill: true}, domain.RoleDecode, "", true)
 	require.False(t, onMean.a.BusiestRankFillFor(moeDPParams()), "premise: the line is read on the mean")
-	assert.Equal(t, onMean.decodePlannerCapacity(even, 1250, 500, moeDPParams()),
-		onMean.decodePlannerCapacity(busy, 1250, 500, moeDPParams()), "a mean line: the whole KV")
-	assert.Equal(t, atBusiest.decodePlannerCapacity(even, 1250, 500, deploymentParams()),
-		atBusiest.decodePlannerCapacity(busy, 1250, 500, deploymentParams()), "a dense engine: the whole KV")
+	assert.Equal(t, onMean.decodePlannerPrice(even, 1250, 500, moeDPParams()).capacity,
+		onMean.decodePlannerPrice(busy, 1250, 500, moeDPParams()).capacity, "a mean line: the whole KV")
+	assert.Equal(t, atBusiest.decodePlannerPrice(even, 1250, 500, deploymentParams()).capacity,
+		atBusiest.decodePlannerPrice(busy, 1250, 500, deploymentParams()).capacity, "a dense engine: the whole KV")
 }
 
 // A replica whose batch cap is unread (no engine parameters) is not priced at
@@ -149,9 +149,9 @@ func TestDecodeAtPlannerFill_TheBusiestRankPricesOnlyALineReadThere(t *testing.T
 // would drop the bound a learned k2 carries, so k1/k2 prices it.
 func TestDecodeAtPlannerFill_AnUnreadCapLeavesTheK2(t *testing.T) {
 	c := fillGateCycle(t, map[string]bool{SwitchDecodeAtPlannerFill: true}, domain.RoleDecode, "", true)
-	require.EqualValues(t, 225_888, c.decodePlannerCapacity(fillGateRow(), 1250, 500, deploymentParams()),
+	require.EqualValues(t, 225_888, c.decodePlannerPrice(fillGateRow(), 1250, 500, deploymentParams()).capacity,
 		"premise: with a cap the fill prices it")
-	assert.Zero(t, c.decodePlannerCapacity(fillGateRow(), 1250, 500, nil))
+	assert.Zero(t, c.decodePlannerPrice(fillGateRow(), 1250, 500, nil).capacity)
 }
 
 // A replica the planner's fill priced reads idle against min(k1, k2), not

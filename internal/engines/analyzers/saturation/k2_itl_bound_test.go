@@ -155,7 +155,7 @@ func priceBound(t *testing.T, rm domain.ReplicaMetrics, params *capacity.EngineP
 	cfg := &config.ScalingPolicy{KvCacheThreshold: 0.8, ScaleUpThreshold: 0.85, QueueLengthThreshold: 5}
 	rc := a.computeReplicaCapacity(rm, cfg, tuningOf(cfg), "test-model", "test-ns", 1, domain.RoleDecode, "H200",
 		outputKeys{k2: rm.AvgOutputTokens, mu: rm.AvgOutputTokens}, rm.AvgOutputTokens, rm.AvgInputTokens, 0,
-		whatif.DerivedMu{}, servedRates{}, false, false, replicaRouting{}, false, bound, 0, logr.FromContextOrDiscard(ctx))
+		whatif.DerivedMu{}, servedRates{}, false, false, replicaRouting{}, false, bound, plannerPrice{}, logr.FromContextOrDiscard(ctx))
 	require.NotNil(t, rc)
 	var p3 map[string]any
 	for _, e := range logs.FilterMessage("k2-decision").All() {

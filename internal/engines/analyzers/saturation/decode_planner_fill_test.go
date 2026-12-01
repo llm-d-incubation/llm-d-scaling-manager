@@ -39,7 +39,7 @@ func tpotFillPolicy(target time.Duration) *config.ScalingPolicy {
 func TestDecodeAtPlannerFill_TheFillIsThePlanners(t *testing.T) {
 	line := itl.Model{A: 0.04, B: 0.008}
 	cfg := tpotFillPolicy(32 * time.Millisecond)
-	fill, ok := plannerFill(line, cfg, 376_480, 1250, 500, 256, 0.032)
+	fill, ok := fillOn(plannerDecode(line, cfg, 376_480, 1250, 500, 256), 0.032)
 	require.True(t, ok)
 	assert.InDelta(t, 0.6, fill, 1e-9)
 
@@ -50,23 +50,23 @@ func TestDecodeAtPlannerFill_TheFillIsThePlanners(t *testing.T) {
 	require.True(t, ok)
 	assert.InDelta(t, want.Basis.Fill, fill, 1e-12, "the fill does not depend on the replicas")
 
-	fill, ok = plannerFill(line, cfg, 376_480, 1250, 500, 64, 0.032)
+	fill, ok = fillOn(plannerDecode(line, cfg, 376_480, 1250, 500, 64), 0.032)
 	require.True(t, ok)
 	assert.InDelta(t, 64*1250/376_480.0, fill, 1e-9, "the batch cap holds the fill")
 
 	knee, ok := whatif.KneeRate(whatif.Decode{Line: line, Band: whatif.FillBand{Lo: lo, Hi: hi}, CapacityTokens: 376_480,
 		KVPerRequest: 1250, OutputTokens: 500, ReplicaCap: 256, Replicas: 1}).(whatif.Answer)
 	require.True(t, ok)
-	fill, ok = plannerFill(line, cfg, 376_480, 1250, 500, 256, 0)
+	fill, ok = fillOn(plannerDecode(line, cfg, 376_480, 1250, 500, 256), 0)
 	require.True(t, ok)
 	assert.InDelta(t, knee.Basis.Fill, fill, 1e-12, "no target: the knee's fill")
 	assert.InDelta(t, 240*1250/376_480.0, fill, 1e-9)
-	_, ok = plannerFill(line, cfg, 376_480, 1250, 500, 0, 0)
+	_, ok = fillOn(plannerDecode(line, cfg, 376_480, 1250, 500, 0), 0)
 	assert.False(t, ok, "a zero cap is the reader's NoBatchCap")
 
-	_, ok = plannerFill(line, cfg, 376_480, 1250, 500, 256, 0.008)
+	_, ok = fillOn(plannerDecode(line, cfg, 376_480, 1250, 500, 256), 0.008)
 	assert.False(t, ok, "a target at the intercept is met at no fill")
-	_, ok = plannerFill(itl.Model{}, cfg, 376_480, 1250, 500, 256, 0.032)
+	_, ok = fillOn(plannerDecode(itl.Model{}, cfg, 376_480, 1250, 500, 256), 0.032)
 	assert.False(t, ok, "no line, no fill")
 }
 

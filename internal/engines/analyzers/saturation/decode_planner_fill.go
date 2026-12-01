@@ -25,7 +25,7 @@ import (
 // On, for a decode variant with a line of its own it may be held at
 // (k2ITLDistrust, the rule SwitchK2BatchAtITLTarget reads), a replica's
 // capacity is the KV it holds at the fill the planner's reader answers
-// (plannerFill), on a whatif.Decode of the variant's line, the policy's band,
+// (fillOn), on a whatif.Decode of the variant's line, the policy's band,
 // the fleet's KV per request and output length, and the replica's batch cap:
 //
 //   - with a TPOT objective (slo.tpot, the SLO analyzer listed), the fill
@@ -69,11 +69,33 @@ const SwitchDecodeAtPlannerFill = "decode-at-planner-fill"
 // replica.
 const boundPlannerFill = "planner-fill"
 
-// decodePlannerCapacity is the KV, in tokens, a decode replica holds at the
-// planner's fill (SwitchDecodeAtPlannerFill), or 0 where that does not price
-// it: the switch off, not decode, a line it may not be held at, a speculating
-// engine whose line is per step, or a fill the reader refuses. kvReq and
-// outputTokens are the fleet's shape, params the replica's engine.
+// plannerPrice is what the planner's reader priced a decode replica at
+// (decodePlannerPrice): the KV it holds at the fill, the fill, the Decode
+// the reader answered it on, and whether the line's fill is the busiest
+// rank's. The zero value is a replica the fill does not price.
+type plannerPrice struct {
+	// capacity is the KV, in tokens, the replica holds at fill: 0 where the
+	// fill does not price it.
+	capacity int64
+	fill     float64
+	decode   whatif.Decode
+	// atBusiestRank says the line is read at the busiest rank, so its fill
+	// axis is that rank's (BusiestRankFillFor) and decode's capacity the
+	// replica's KV over the busiest-to-mean ratio.
+	atBusiestRank bool
+	// residence is the ratio the replica's mean resident KV is charged at
+	// (decodeDemandResidence, SwitchDecodeDemandAtFillResidence), 0 where
+	// the switch does not charge it.
+	residence float64
+}
+
+// decodePlannerPrice is what a decode replica is priced at the planner's fill
+// (SwitchDecodeAtPlannerFill): the KV, in tokens, it holds there, the fill and
+// the Decode the reader answered it on (plannerPrice), or the zero value where
+// that does not price it: the switch off, not decode, a line it may not be
+// held at, a speculating engine whose line is per step, or a fill the reader
+// refuses. kvReq and outputTokens are the fleet's shape, params the replica's
+// engine.
 //
 // The batch cap is the one the derived k2 is priced at (pricingBatchCap, read
 // without stamping its use) over the replica's engine ranks, always held to
@@ -97,59 +119,68 @@ const boundPlannerFill = "planner-fill"
 // over the ranks answers a mean fill, which the replica's whole KV holds: its
 // readings already carry the busiest rank's step at that mean, so dividing
 // again would price the busiest rank twice.
-func (c *cycle) decodePlannerCapacity(rm domain.ReplicaMetrics, kvReq, outputTokens float64, params *capacity.EngineParams) int64 {
+func (c *cycle) decodePlannerPrice(rm domain.ReplicaMetrics, kvReq, outputTokens float64, params *capacity.EngineParams) plannerPrice {
 	if !c.a.decodeAtPlannerFill || rm.TotalKvCapacityTokens <= 0 {
-		return 0
+		return plannerPrice{}
 	}
 	variant := rm.VariantName
 	if domain.CanonicalRole(c.rolesByVariant[variant]) != domain.RoleDecode {
-		return 0
+		return plannerPrice{}
 	}
 	if why, ok := c.itlDistrust[variant]; !ok || why != "" {
-		return 0
+		return plannerPrice{}
 	}
 	if params.SpeculatesPerStep() && !c.a.itlPerToken {
-		return 0
+		return plannerPrice{}
 	}
 	if rm.FromWarmPool {
 		// A bridge's KV is the pool engine's, its line and cap the variant's.
-		return 0
+		return plannerPrice{}
 	}
 	batchCap := c.a.pricingBatchCapFor(c.input.Namespace, c.input.ModelID, variant, params,
 		c.cfg.EnableBatchCapLearning, false)
 	if batchCap.source == batchCapDefault && params.MaxNumSeqsUnresolved() {
 		// The flag is set and unreadable: the default stands in for a cap
 		// that may be lower.
-		return 0
+		return plannerPrice{}
 	}
 	batchCap = atStepBudget(batchCap, params, true)
 	if batchCap.perRank <= 0 {
-		return 0
+		return plannerPrice{}
 	}
 	replicaCap := batchCap.perRank * int64(rm.Ranks())
 	capacityTokens := float64(rm.TotalKvCapacityTokens)
+	atBusiest := false
 	if r, ok := rm.BusiestRankFillRatio(); ok && r > 1 && c.a.BusiestRankFillFor(params) {
 		capacityTokens /= r
+		atBusiest = true
 	}
-	fill, ok := plannerFill(c.itlModels[variant], c.cfg, capacityTokens, kvReq, outputTokens,
-		replicaCap, sloTPOTTarget(c.cfg))
+	d := plannerDecode(c.itlModels[variant], c.cfg, capacityTokens, kvReq, outputTokens, replicaCap)
+	fill, ok := fillOn(d, sloTPOTTarget(c.cfg))
 	if !ok {
-		return 0
+		return plannerPrice{}
 	}
-	return int64(fill * capacityTokens)
+	p := plannerPrice{capacity: int64(fill * capacityTokens), fill: fill, decode: d, atBusiestRank: atBusiest}
+	p.residence = c.decodeDemandResidence(rm, p, params)
+	return p
 }
 
-// plannerFill is the fill the planner's reader answers for a replica of
-// capacityTokens on line, the band the policy's: whatif.RateForTPOT's at a
-// mean TPOT of tpot seconds, or with no objective (tpot 0) whatif.KneeRate's.
-// ok is false where the reader refuses, or answers no fill in (0, 1].
-func plannerFill(line itl.Model, cfg *config.ScalingPolicy, capacityTokens, kvReq, outputTokens float64,
-	replicaCap int64, tpot float64) (float64, bool) {
+// plannerDecode is the whatif.Decode the planner's reader prices one replica
+// of capacityTokens on line at, the band the policy's.
+func plannerDecode(line itl.Model, cfg *config.ScalingPolicy, capacityTokens, kvReq, outputTokens float64,
+	replicaCap int64) whatif.Decode {
 	lo, hi := cfg.ITLBand()
-	d := whatif.Decode{
+	return whatif.Decode{
 		Line: line, Band: whatif.FillBand{Lo: lo, Hi: hi}, CapacityTokens: capacityTokens,
 		KVPerRequest: kvReq, OutputTokens: outputTokens, ReplicaCap: replicaCap, Replicas: 1,
 	}
+}
+
+// fillOn is the fill the planner's reader answers on d: whatif.RateForTPOT's
+// at a mean TPOT of tpot seconds, or with no objective (tpot 0)
+// whatif.KneeRate's. ok is false where the reader refuses, or answers no fill
+// in (0, 1].
+func fillOn(d whatif.Decode, tpot float64) (float64, bool) {
 	var res whatif.Result
 	if tpot > 0 && !math.IsInf(tpot, 0) {
 		res = whatif.RateForTPOT(d, whatif.RateQuery{Target: whatif.TPOTTarget{Seconds: tpot}, Headroom: 1})

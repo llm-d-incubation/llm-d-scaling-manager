@@ -31,7 +31,8 @@ func TestPlannerSwitches_OffFromTheConstructor(t *testing.T) {
 		SwitchPlannerCapAtStepBudget, SwitchPrefillVPFloorServed, SwitchPrefillVPServedUnqueued, SwitchPrefillVPWindowBest, SwitchPrefillVPAtServedWork, SwitchMoEBusiestRank,
 		SwitchITLBatchTerm, SwitchPrefillVPOccupancyPlateau, SwitchPrefillVPPromptCoverage, SwitchPrefillVPLoneRate, SwitchPrefillVPServiceLine, SwitchPrefillHitAtCount,
 		SwitchPrefillFLoadCurve, SwitchStepBudgetPromptReading, SwitchQueueDrainFluidAfterStart, SwitchITLLineRowWeighted,
-		SwitchFloorTrustOnShrinkingQueue, SwitchShareSplitCappedBacklog, SwitchRoleWiseScaleDown, SwitchDecodeAtPlannerFill} {
+		SwitchFloorTrustOnShrinkingQueue, SwitchShareSplitCappedBacklog, SwitchRoleWiseScaleDown, SwitchDecodeAtPlannerFill,
+		SwitchDecodeDemandAtFillResidence} {
 		require.Contains(t, fields, name)
 		assert.False(t, *fields[name], "%s is planner-only: off from the constructor", name)
 	}

@@ -1129,6 +1129,7 @@ decode
 decode-at-mu
 decode-at-planner-fill
 decode-burst-fill
+decode-demand-at-fill-residence
 decode-knee
 decode-landed-queue-needs-a-bound
 decode-only
@@ -1180,6 +1181,7 @@ deltaUtil
 demand
 demandBefore
 demandBeforeFloor
+demandBy
 demandHeld
 demandTokensPerSec
 denies
@@ -1440,6 +1442,7 @@ file
 filed
 files
 fill
+fill-residence
 fill-under-band
 filled
 filling
@@ -2725,6 +2728,7 @@ planned
 planner
 planner-cap-at-step-budget
 planner-fill
+plannerFill
 planning
 planningFrom
 plans
@@ -3072,6 +3076,7 @@ rescale
 reserve
 reserveGPUs
 reserved
+residenceRatio
 residency
 resident
 residentDemand
@@ -3180,6 +3185,7 @@ samples
 sanity
 sat
 saturated
+saturated-held
 saturated-throughput-low-confirmed
 saturated-throughput-not-priced
 saturated-throughput-refused

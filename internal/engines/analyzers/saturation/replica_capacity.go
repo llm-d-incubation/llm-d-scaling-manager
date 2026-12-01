@@ -89,10 +89,12 @@ func (a *SaturationAnalyzer) computeReplicaCapacity(
 	// itlBound is the fill at which the variant's ITL line reaches the TPOT
 	// objective, the bound on its k2 (k2ITLBound).
 	itlBound itlBatchBound,
-	// plannerCapacity is the KV the replica holds at the planner's fill
-	// (SwitchDecodeAtPlannerFill), 0 where that does not
-	// price it.
-	plannerCapacity int64,
+	// planner is what the planner's reader priced the replica at
+	// (SwitchDecodeAtPlannerFill): its capacity the KV the replica holds at
+	// the fill, 0 where that does not price it, and its residence the ratio
+	// its mean resident KV is charged at (SwitchDecodeDemandAtFillResidence),
+	// 0 where that does not charge it.
+	planner plannerPrice,
 	logger logr.Logger,
 ) *capacity.ReplicaCapacity {
 	if rm.TotalKvCapacityTokens <= 0 {
@@ -115,10 +117,19 @@ func (a *SaturationAnalyzer) computeReplicaCapacity(
 	if _, ok := instantKv(rm); ok && routing.kvFromInstant && rm.TotalKvCapacityTokens > 0 {
 		a.paths.add(pathInstantKV, 1)
 	}
-	replicaDemand := residentDemand + localQueueDemand
 
 	// k1: memory-bound capacity
 	k1 := memoryBound(rm.TotalKvCapacityTokens, config.KvCacheThreshold)
+
+	// A replica the planner's fill prices under k1 is charged the resident
+	// KV it would hold there (SwitchDecodeDemandAtFillResidence). One whose
+	// fill does not bind, k1 at or under it, keeps the peak: memory then sets
+	// its capacity, and memory is held at the peak.
+	demandBy := ""
+	if plannerCapacity := planner.capacity; plannerCapacity > 0 && plannerCapacity < k1 {
+		residentDemand, demandBy = residenceCharge(rm, planner, residentDemand, config, routing)
+	}
+	replicaDemand := residentDemand + localQueueDemand
 
 	// k2: compute-bound capacity
 	var engineParams *capacity.EngineParams
@@ -526,9 +537,9 @@ func (a *SaturationAnalyzer) computeReplicaCapacity(
 	// The planner's figure in place of the k1/k2 one, never above k1
 	// (SwitchDecodeAtPlannerFill). k2 is kept as it was: what the store files
 	// below, and the row's ComputeBoundCapacity, are unchanged.
-	pricedAtFill := plannerCapacity > 0
+	pricedAtFill := planner.capacity > 0
 	if pricedAtFill {
-		effectiveCapacity = min(k1, plannerCapacity)
+		effectiveCapacity = min(k1, planner.capacity)
 		bound = boundPlannerFill
 	}
 	// Per-replica, per-cycle diagnostics: two lines per replica per optimize
@@ -538,7 +549,7 @@ func (a *SaturationAnalyzer) computeReplicaCapacity(
 	// variant, at the default; hack/benchmark/dump_k2_decisions.py needs the
 	// controller at --v=3. replica-capacity-skipped is deliberately not among them: it reports a
 	// degradation rather than a decision.
-	logger.V(perReplicaLogLevel).Info("replica-capacity-decision",
+	decision := []any{
 		"modelID", modelID, "namespace", namespace, "variant", rm.VariantName, "pod", rm.PodName,
 		"k1MemoryBound", k1, "k2ComputeBound", k2, "k2Source", k2Priority.String(),
 		"effectiveCapacity", effectiveCapacity, "boundBy", bound,
@@ -548,7 +559,15 @@ func (a *SaturationAnalyzer) computeReplicaCapacity(
 		"engineRanks", rm.Ranks(), "busiestRankQueue", rm.BusiestRankQueue(),
 		"busiestRankKvUsage", rm.BusiestRankKvUsage(),
 		"requestRate", rm.RequestRate,
-		"saturatedThroughput", saturatedThroughput, "saturatedThroughputBucket", throughputBucket)
+		"saturatedThroughput", saturatedThroughput, "saturatedThroughputBucket", throughputBucket,
+	}
+	if demandBy != "" {
+		// Only where SwitchDecodeDemandAtFillResidence charged the replica,
+		// so the line is as shipped everywhere else.
+		decision = append(decision, "demandBy", demandBy, "residenceRatio", planner.residence,
+			"kvUsageMean", rm.KvUsageForITL(), "plannerFill", planner.fill)
+	}
+	logger.V(perReplicaLogLevel).Info("replica-capacity-decision", decision...)
 
 	// Update capacity store with live data, preserving EngineParams from any
 	// existing record (parsed from deployment args and needed for FindCompatible).

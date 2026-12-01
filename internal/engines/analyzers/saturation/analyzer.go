@@ -555,6 +555,10 @@ type SaturationAnalyzer struct {
 	// decodeAtPlannerFill is SwitchDecodeAtPlannerFill (decode_planner_fill.go): off
 	// from the constructor, on in the planner.
 	decodeAtPlannerFill bool
+	// decodeDemandAtFillResidence is SwitchDecodeDemandAtFillResidence
+	// (decode_demand_residence.go): off from the constructor, on in the
+	// planner.
+	decodeDemandAtFillResidence bool
 	// prefillFBusyMinutes is SwitchPrefillFBusyMinutes, and
 	// itlHoldSteadySlope SwitchITLHoldSteadySlope: off from the
 	// constructor, planner-only (learnreplay.PlannerSwitches).

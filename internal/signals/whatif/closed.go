@@ -415,6 +415,16 @@ func (d Decode) residence(itlSec float64) float64 {
 	return d.HeldBefore + d.steps()*itlSec
 }
 
+// ResidenceAt is a request's seconds on the replica at a step time of itlSec:
+// the residence Little's law reads in the fill at a rate and in the knee
+// (HeldBefore, then its steps). The controller's saturation analyzer reads it
+// to carry a resident KV read at today's step time to the step time at the
+// fill it prices (saturation.SwitchDecodeDemandAtFillResidence), so both
+// sides price a residence by one formula.
+func (d Decode) ResidenceAt(itlSec float64) float64 {
+	return d.residence(itlSec)
+}
+
 // steps is the output steps a request takes on the replica after
 // HeldBefore: OL with none, OL - 1 with one, since the decode engine's TTFT
 // that HeldBefore is read from ends at the first output token, so its step

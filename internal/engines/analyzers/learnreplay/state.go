@@ -700,6 +700,11 @@ type shapeSample struct {
 //     the planner's reader answers on the controller's inputs
 //     (whatif.RateForTPOT with a TPOT objective, whatif.KneeRate without),
 //     not at a learned k2 under it.
+//   - saturation.SwitchDecodeDemandAtFillResidence: a decode replica priced
+//     at that fill with a TPOT objective is charged its mean resident KV
+//     carried to the fill's residence (whatif.Decode.ResidenceAt), the
+//     resident KV the planner prices by Little's law, not its one-minute
+//     peak at today's residence.
 func PlannerSwitches() map[string]map[string]bool {
 	return map[string]map[string]bool{PackageSaturation: {
 		saturation.SwitchPrefillALowLoadPerRank:       true,
@@ -725,6 +730,7 @@ func PlannerSwitches() map[string]map[string]bool {
 		saturation.SwitchITLFloorBaselineHeld:         false,
 		saturation.SwitchRoleWiseScaleDown:            true,
 		saturation.SwitchDecodeAtPlannerFill:          true,
+		saturation.SwitchDecodeDemandAtFillResidence:  true,
 	}, PackageSLO: {
 		slo.SwitchTTFTHopUnqueued:           true,
 		slo.SwitchTTFTDecodeSpeculatingHeld: true,
