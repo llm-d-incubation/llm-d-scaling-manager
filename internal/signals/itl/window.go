@@ -8,9 +8,35 @@ import (
 // The window's defaults, as Tracker builds it.
 const (
 	// DefaultWindowMaxSize is the maximum number of (k, ITL) observations
-	// retained in the rolling window. When the window is full, the oldest
-	// observation is evicted on each new Add call.
+	// retained in a window bounded by readings (NewWindow). When the window
+	// is full, the oldest observation is evicted on each new Add call. A
+	// Tracker's windows are bounded by cycles instead (DefaultWindowCycles).
 	DefaultWindowMaxSize = 20
+
+	// DefaultWindowCycles is how many cycles a Tracker key's window spans:
+	// the readings of its latest DefaultWindowCycles cycles, a cycle being
+	// one Observe, the readings that share its timestamp.
+	//
+	// The window is a time series. Its full fit needs a spread in k that a
+	// balanced fleet has only ACROSS cycles -- two load levels its replicas
+	// each settled at (DefaultSteadyFor) -- and the what-if bootstrap
+	// resamples it by cycle. Bounded at DefaultWindowMaxSize readings
+	// instead, it held 20 / N cycles of an N-replica fleet, and one cycle of
+	// any fleet offering 20 rows or more: a decode fleet of 44 engine rows
+	// a cycle never reached a full fit, a data-parallel pod's ranks, at one
+	// fill in one cycle, read the slope flat and the intercept high, and the
+	// bootstrap had one block to draw from
+	// (llm-d-incubation/llm-d-scaling-manager#617). Twenty cycles is what a
+	// one-replica fleet always got.
+	DefaultWindowCycles = 20
+
+	// DefaultReadingsPerCycle is the most readings one cycle adds to a
+	// Tracker key's window. A cycle offering more is thinned to this many,
+	// spread across its replicas (thinCycle), so a large fleet's window
+	// still spans DefaultWindowCycles in bounded memory: at most
+	// DefaultWindowCycles * DefaultReadingsPerCycle readings a key. A fleet
+	// of up to this many rows a cycle keeps every row.
+	DefaultReadingsPerCycle = 20
 
 	// DefaultObservationMaxAge is the maximum age of an observation in the
 	// window. Observations older than this are dropped by Prune, which the
@@ -95,8 +121,9 @@ type Observation struct {
 // cycles to calibrate the linear ITL model: ITL(k) = A·k + B.
 //
 // Nothing clears the window when the workload shape changes: it is pruned by
-// age (Prune) and bounded in size, so a new shape replaces the old within
-// DefaultWindowMaxSize readings or DefaultObservationMaxAge.
+// age (Prune) and bounded in size -- in readings (NewWindow), or in cycles
+// with a cap on readings (NewCycleWindow) -- so a new shape replaces the old
+// within that bound or DefaultObservationMaxAge.
 // Observations outside the valid k range [minK, maxK] are dropped, and Add
 // reports each drop.
 //
@@ -104,11 +131,14 @@ type Observation struct {
 type Window struct {
 	observations []Observation
 	maxSize      int
-	maxAge       time.Duration
-	minSamples   int
-	minKSpread   float64
-	minK         float64
-	maxK         float64
+	// cycles is how many cycles the window spans (NewCycleWindow), 0 for a
+	// window bounded by readings alone.
+	cycles     int
+	maxAge     time.Duration
+	minSamples int
+	minKSpread float64
+	minK       float64
+	maxK       float64
 }
 
 // NewWindow creates a window with the given configuration.
@@ -124,6 +154,18 @@ func NewWindow(maxSize int, maxAge time.Duration, minSamples int, minKSpread, mi
 	}
 }
 
+// NewCycleWindow creates a window spanning the readings of its latest cycles
+// cycles, a cycle being the readings that share a timestamp, at most
+// perCycle of them each: maxSize is cycles * perCycle, the memory bound. The
+// owner adds no more than perCycle readings a cycle (Tracker.Observe thins a
+// cycle to DefaultReadingsPerCycle); a window that is offered more evicts
+// its oldest readings as a window bounded by readings does.
+func NewCycleWindow(cycles, perCycle int, maxAge time.Duration, minSamples int, minKSpread, minK, maxK float64) *Window {
+	w := NewWindow(cycles*perCycle, maxAge, minSamples, minKSpread, minK, maxK)
+	w.cycles = cycles
+	return w
+}
+
 // Add appends a (k, itl) observation if k is a non-NaN value in [minK, maxK]
 // and itl > 0. When the window is at capacity, the oldest observation is
 // evicted first. Returns true if the observation was dropped (NaN/out-of-range
@@ -134,17 +176,43 @@ func (w *Window) Add(k, itl float64, ts time.Time) bool {
 
 // add is Add for an observation whose settling mark is already set.
 func (w *Window) add(o Observation) bool {
-	if math.IsNaN(o.K) || o.K < w.minK || o.K > w.maxK {
-		return true // dropped: NaN or out of range
+	if !w.accepts(o) {
+		return true // dropped: NaN or out of range k, or an invalid ITL
 	}
-	if o.ITLSec <= 0 || math.IsNaN(o.ITLSec) {
-		return true // dropped: invalid
-	}
+	w.openCycle(o.Timestamp)
 	if len(w.observations) >= w.maxSize {
 		w.observations = w.observations[1:]
 	}
 	w.observations = append(w.observations, o)
 	return false
+}
+
+// accepts reports whether add keeps o: a non-NaN k in [minK, maxK] and a
+// positive, non-NaN ITL.
+func (w *Window) accepts(o Observation) bool {
+	return !math.IsNaN(o.K) && o.K >= w.minK && o.K <= w.maxK && o.ITLSec > 0 && !math.IsNaN(o.ITLSec)
+}
+
+// openCycle makes room for a reading taken at ts in a window bounded by
+// cycles: when ts is newer than the newest reading it opens a cycle, and
+// only the latest cycles-1 cycles before it are kept. A reading no newer
+// than the newest joins that reading's cycle.
+func (w *Window) openCycle(ts time.Time) {
+	obs := w.observations
+	if w.cycles <= 0 || len(obs) == 0 || !ts.After(obs[len(obs)-1].Timestamp) {
+		return
+	}
+	keep, seen, start := w.cycles-1, 0, len(obs)
+	for start > 0 {
+		if start == len(obs) || obs[start-1].Timestamp.Before(obs[start].Timestamp) {
+			if seen == keep {
+				break
+			}
+			seen++
+		}
+		start--
+	}
+	w.observations = obs[start:]
 }
 
 // Prune removes observations older than maxAge relative to now.

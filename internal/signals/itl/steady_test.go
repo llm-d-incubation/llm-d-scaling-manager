@@ -178,14 +178,19 @@ var _ = Describe("Tracker steady readings", func() {
 
 	// A heavier shape at the same fill: k holds at 0.6 while A steps from 0.08
 	// to 0.12, so every reading stays steady. The pinned fit prices every
-	// multi-replica fleet and should follow on the main window's 20 readings;
-	// fitted on the carried steady window (40 readings, 5 minutes) it takes
-	// about twice as long. The k-weighted mean takes 16, 8, 4 and 2 cycles
-	// here, as least squares did (17, 8, 4, 2). The weighted median took 10,
-	// 5, 2 and 1 and the interquartile mean 13, 6, 3 and 1, both by trimming
-	// the new level until it held most of the weight, and the median then
-	// answered the new A whole on one cycle, the same jump that made it flap
-	// between two shapes served side by side.
+	// multi-replica fleet and should follow on the main window's
+	// DefaultWindowCycles cycles; fitted on the carried steady window (twice
+	// that) it takes about twice as long. The window spans cycles, not
+	// readings, so a fleet follows in the same number of cycles whatever its
+	// size: 16 for one replica, 17 for more (the newest cycle's rows are its
+	// latest pods, so one cycle of the old shape is still in the k-weighted
+	// mean). Bounded at 20 readings it took 16, 8, 4 and 2: a large fleet
+	// followed faster only because its window was one cycle deep (issue
+	// llm-d-incubation/llm-d-scaling-manager#617). The weighted median took 10,
+	// 5, 2 and 1 and the interquartile mean 13, 6, 3 and 1 on that window,
+	// both by trimming the new level until it held most of the weight, and the
+	// median then answered the new A whole on one cycle, the same jump that
+	// made it flap between two shapes served side by side.
 	DescribeTable("follows a shape change at the same fill on the main window, not the carry",
 		func(replicas, cycles int) {
 			fleet := func(itl float64) []domain.ReplicaMetrics {
@@ -211,8 +216,8 @@ var _ = Describe("Tracker steady readings", func() {
 			}
 			Fail(fmt.Sprintf("%d replicas: A never reached 95%% of %.2f", replicas, after.A))
 		},
-		Entry("1 replica", 1, 16), Entry("2 replicas", 2, 8),
-		Entry("4 replicas", 4, 4), Entry("8 replicas", 8, 2),
+		Entry("1 replica", 1, 16), Entry("2 replicas", 2, 17),
+		Entry("4 replicas", 4, 17), Entry("8 replicas", 8, 17),
 	)
 
 	// The round-2 statistics review's probe: a stationary fleet whose
@@ -269,17 +274,12 @@ var _ = Describe("Tracker steady readings", func() {
 			for range 40 {
 				r = observe(fleet...)
 			}
-			// The window holds the newest 20 readings in replica order, so
-			// the slow replica's share of them is not exactly 1/replicas.
-			var slow, all float64
-			for i := range DefaultWindowMaxSize {
-				all++
-				if (40*replicas-DefaultWindowMaxSize+i)%replicas == 0 {
-					slow++
-				}
-			}
+			// The window holds whole cycles, so the slow replica is exactly
+			// 1/replicas of it. Bounded at 20 readings, its share was what the
+			// newest 20 rows happened to hold.
+			n := float64(replicas)
 			Expect(r.Tier).To(Equal(TierPinnedB))
-			Expect(r.Model.A).To(BeNumerically("~", (0.12*slow+0.08*(all-slow))/all, 1e-9))
+			Expect(r.Model.A).To(BeNumerically("~", (0.12+0.08*(n-1))/n, 1e-9))
 		},
 		Entry("1 of 3", 3), Entry("1 of 4", 4), Entry("1 of 5", 5), Entry("1 of 8", 8),
 	)
@@ -297,10 +297,15 @@ var _ = Describe("Tracker steady readings", func() {
 		Expect(r.Settling).To(Equal(10))
 		Expect(r.Tier).To(BeEmpty(), "two readings of p0 are too few, and there is no A to hold")
 
+		// From the third cycle p0's readings are DefaultMinSettledSamples,
+		// and the pinned fit is taken on them alone: the newcomers' are set
+		// aside however many there are.
 		for c := 1; c < int(DefaultSteadyFor/cycle); c++ {
 			r = observe(rows...)
 			Expect(r.Settling).To(Equal(10))
-			Expect(r.Tier).To(BeEmpty(), "cycle %d: the window is the newcomers' but for p0", c)
+			Expect(r.Tier).To(Equal(TierPinnedB), "cycle %d: p0's readings", c)
+			Expect(r.FitPods).To(HaveLen(1), "cycle %d: the line is p0's alone", c)
+			Expect(r.FitPods[0].Pod).To(Equal("p0"))
 		}
 		r = observe(rows...)
 		Expect(r.Settling).To(BeZero(), "the newcomers are past their settle")
@@ -363,7 +368,9 @@ var _ = Describe("Tracker steady readings", func() {
 			k := 0.6 + 0.15*float64(c%2)
 			observe(row("a", k, line.ITLAt(k)))
 		}
-		// "a" leaves; four replicas join and warm up, and fill the window.
+		// "a" leaves, and its readings age out; four replicas join and warm
+		// up, and fill the window.
+		now = now.Add(DefaultObservationMaxAge)
 		var r Reading
 		for c := range 6 {
 			rows := make([]domain.ReplicaMetrics, 4)

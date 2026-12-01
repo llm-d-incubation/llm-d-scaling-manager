@@ -57,7 +57,9 @@ func TestITLWindow_ANewRevisionClearsIt(t *testing.T) {
 		file(false)
 		cycle(after)
 		kept, _ := a.itlTracker.Baseline(key)
-		require.Equal(t, b, kept, "B moved")
+		// The same readings and more of them: B is refitted over every
+		// cycle the window spans, to the last bits.
+		require.InDelta(t, b, kept, 1e-12, "B moved")
 		return a.itlWindowLen(key), a.itlTracker.Readings(key).OLSLatched
 	}
 	held, latched := run(nil, "rev-2")

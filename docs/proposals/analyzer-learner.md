@@ -821,7 +821,7 @@ not cover a key.
 
 | learner | thresholds |
 | --- | --- |
-| ITL | OLS at 10 rows and spread 0.30; slope held under `minSettledSamples`; `steadyFor`; `idleRows`; `carry`; the KV band edges; the sequence cap and `itlBand.capMaxPreemptionRate`; `steadyGate.maxKDrift` (0.10); 20 / 40 rows (`edges/itl/steady-window-40-rows`); 30 min window |
+| ITL | OLS at 10 rows and spread 0.30; slope held under `minSettledSamples`; `steadyFor`; `idleRows`; `carry`; the KV band edges; the sequence cap and `itlBand.capMaxPreemptionRate`; `steadyGate.maxKDrift` (0.10); 20 / 40 cycles, 20 readings a cycle (`edges/itl/steady-window-40-cycles`, `window-20-per-cycle`); 30 min window |
 | k2 | queue threshold; joined 1 min; `rateFraction` of mu and of k2; `maxRise` at 1 min back; window 10; episode gap 24 h; eviction 7 d (`edges/k2/eviction-7d`, `eviction-nondefault`); the key boundaries |
 | borrowed k2 | 3 % KV; 30 min hold; 6 h relaxation; 20 % re-arm |
 | mu | half of served; `minMeasuredOfDerived`; 2 min confirm; `maxTokensOverCompletions`; `siblingMuTolerance`; the sibling yield's "full cache" line; the siblings' lower median's 50 % mass point; 2x stale agreement; `freshFor` / `lowHoldFor`; latch `maxRatio` / `returnRatio` |

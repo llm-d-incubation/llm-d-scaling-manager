@@ -131,6 +131,8 @@ func TestTheWiredAnalyzerReadsTheFleetAsABareOneDoes(t *testing.T) {
 		maxSamples = max(maxSamples, ws.SampleCount)
 	}
 	require.Positive(t, fits, "the scripted run never reached a full fit: the equality compares nothing")
-	require.Equal(t, 20, maxSamples, "the window never filled: the equality compares little")
+	// The window spans itl.DefaultWindowCycles cycles, not 20 readings:
+	// it holds at least what one cycle-deep window of 20 did.
+	require.GreaterOrEqual(t, maxSamples, 20, "the window never filled: the equality compares little")
 	t.Logf("%d cycles, %d full fits, window up to %d readings", neutralCycles, fits, maxSamples)
 }

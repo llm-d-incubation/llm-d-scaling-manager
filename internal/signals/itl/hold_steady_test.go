@@ -131,8 +131,13 @@ func TestTracker_AnUnsteadySlopeIsNotHeld(t *testing.T) {
 // The hold ends where every hold does: the plateau's A is held while the
 // ramp-down's readings are still in the window, and past SlopeHoldFor the
 // every-reading fit is taken again.
+//
+// The window spans DefaultWindowCycles cycles, so the plateau's steady
+// readings stay in it until they age out, and refit the plateau's A on every
+// idle cycle until then; the ramp's outlive them by its four cycles. The
+// hold is judged in that minute, so SlopeHoldFor is shorter than it.
 func TestTracker_ASteadySlopeHoldEnds(t *testing.T) {
-	adm := Admission{HoldsSteadySlope: true, SlopeHoldFor: 15 * time.Minute}
+	adm := Admission{HoldsSteadySlope: true, SlopeHoldFor: 30 * time.Second}
 	got := rampDown(NewTracker(), adm)
 	heldAt, refitAt := -1, -1
 	for i, r := range got {

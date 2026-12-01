@@ -662,19 +662,22 @@ func reviewEdgeCases() []propCase {
 	}
 }
 
-// probeCarry: a steady reading, then the main window filled with twenty
-// newer readings, then the window read s seconds after the steady one: the
-// steady window keeps it up to carry past the main window's oldest.
+// probeCarry: a steady reading, then the main window filled with
+// itl.DefaultWindowCycles newer cycles of a joiner whose fill swings by more
+// than the steady gate's drift (none of its readings steady), then the window
+// read s seconds after the steady one: the steady window keeps it up to carry
+// past the main window's oldest. Bounded at 20 readings, one cycle of twenty
+// joiners filled the main window; it spans cycles now (issue
+// llm-d-incubation/llm-d-scaling-manager#617).
 func probeCarry(tn config.AnalyzerTuning) probe {
 	return func(_ *rand.Rand, s float64) (bool, error) {
 		adm := itl.Admission{Steady: steadinessOf(tn)}
 		tr := itl.NewTracker()
 		tr.Observe(propITLKey, "v", fleetAt([]float64{0.4}), adm, propStart)
-		joiners := make([]domain.ReplicaMetrics, 0, 20)
-		for j := range 20 {
-			joiners = append(joiners, itlRow(fmt.Sprintf("j%d", j), 0.5, propITL(0.5)))
+		for c := 1; c <= itl.DefaultWindowCycles; c++ {
+			k := 0.3 + 0.3*float64(c%2)
+			tr.Observe(propITLKey, "v", []domain.ReplicaMetrics{itlRow("j", k, propITL(k))}, adm, propStart.Add(time.Duration(c)*time.Second))
 		}
-		tr.Observe(propITLKey, "v", joiners, adm, propStart.Add(propCycle))
 		r := tr.Observe(propITLKey, "v", nil, adm, propStart.Add(time.Duration(s)*time.Second))
 		return r.SteadyHeld == 1, nil
 	}

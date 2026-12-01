@@ -806,7 +806,8 @@ shape tracker's in `internal/signals/shape`; the analyzer's own in
 | `itl.DefaultKSat` | 0.85 | KV utilization at which μ_dec_sat is evaluated |
 | `DefaultBaselineITLSec` | 0.006 | B in tier-2 ITL model (H100 near-zero-load baseline) |
 | `DefaultQueueDrainFactor` | 2.0 | Bounds queueing time to ≤ factor × ITL(k_sat) × OL |
-| `itl.DefaultWindowMaxSize` | 20 | Max (k, ITL) pairs in the observation window, `k = KvUsageForITL()` |
+| `itl.DefaultWindowMaxSize` | 20 | Max (k, ITL) pairs in the analyzer's own observation window, `k = KvUsageForITL()` |
+| `itl.DefaultWindowCycles`, `itl.DefaultReadingsPerCycle` | 20, 20 | The shared tracker's window (its ITL line): the latest 20 cycles, at most 20 readings each |
 | `itl.DefaultObservationMaxAge` | 30m | Observations older than this are pruned (by the analyzer's `Prune` call) |
 | `itl.DefaultMinSamples` | 10 | Minimum samples for OLS Ready flag |
 | `itl.DefaultMinKSpread` | 0.30 | Minimum k-spread for OLS Ready flag |

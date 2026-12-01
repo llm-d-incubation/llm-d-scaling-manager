@@ -45,7 +45,7 @@ func TestTracker_AboveBandFallbackFitsAKeyThatNeverFitted(t *testing.T) {
 	if first != 3 {
 		t.Fatalf("the fallback's first line on cycle %d, want 3 (the tenth reading, three replicas a cycle)", first)
 	}
-	if !last.AboveBandFit || last.Tier != TierPinnedB || last.AboveBandHeld != min(24, DefaultWindowMaxSize) || last.Held != 0 {
+	if !last.AboveBandFit || last.Tier != TierPinnedB || last.AboveBandHeld != 24 || last.Held != 0 {
 		t.Fatalf("not the fallback's line: %+v", last)
 	}
 	// Every reading the same ITL, 55 ms: B pinned at it, a flat line there.

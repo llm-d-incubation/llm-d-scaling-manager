@@ -347,7 +347,9 @@ separate collector fix.
 4. **A confidence bound on `k`.** Price where the upper one-sided 90 % band of
    `ITL(k)` meets the target; it penalises extrapolation without a ratchet.
 5. **Count cycles, not replica readings.** 20 readings turn over in two cycles
-   on ten replicas.
+   on ten replicas. Done for the shared tracker in issue
+   llm-d-incubation/llm-d-scaling-manager#617: its window is the latest 20
+   cycles, at most 20 readings a cycle.
 6. **Every line is shape-specific.** On a `both` replica, ITL at a given `k`
    rises when prompts lengthen. A decode-only line moves too: the batch is
    `k·C ÷ KVreq`, so `A` moves with `KVreq` where per-sequence cost matters.

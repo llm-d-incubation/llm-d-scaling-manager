@@ -301,7 +301,7 @@ func noteLineSilence(ctx context.Context, state *variantState, r itl.Reading, re
 	state.summaryLogged, state.loggedAtCap, state.loggedCapSource = true, atCap, state.batchCapSource
 	ctrl.LoggerFrom(ctx).Info("throughput analyzer: ITL line", "namespace", namespace, "modelID", modelID,
 		"variant", variant, "silent", silent, "cause", cause, "source", reason,
-		"inBand", r.Offered-r.Capped, "aboveBand", r.AboveBand, "belowBand", r.BelowBand, "settling", r.Settling,
+		"inBand", r.Offered-r.Capped, "aboveBand", r.AboveBand, "belowBand", r.BelowBand, "thinned", r.Thinned, "settling", r.Settling,
 		"tierHeld", r.TierHeld, "rolloutHeld", state.rolloutHeld,
 		"held", r.Held, "aboveBandHeld", r.AboveBandHeld,
 		"atCap", r.Capped, "batchCap", state.batchCap, "batchCapSource", state.batchCapSource,

@@ -32,7 +32,7 @@ func (r Reading) Reasons() map[learn.Reason]int64 {
 	out := map[learn.Reason]int64{}
 	for reason, n := range map[learn.Reason]int{
 		reasonOffered: r.Offered, "not-ready": r.NotReady, "no-itl": r.NoITL, "no-k": r.NoK,
-		"below-band": r.BelowBand, "above-band": r.AboveBand, "capped": r.Capped,
+		"below-band": r.BelowBand, "above-band": r.AboveBand, "thinned": r.Thinned, "capped": r.Capped,
 		"unsteady": r.Unsteady, "settling": r.Settling,
 	} {
 		if n > 0 {

@@ -13,7 +13,7 @@ func TestTracker_ClearWindowKeepsTheInterceptAndTheSlope(t *testing.T) {
 	tr := NewTracker()
 	now := time.Date(2026, 11, 3, 12, 0, 0, 0, time.UTC)
 	tr.windows["k"] = NewWindow(DefaultWindowMaxSize, DefaultObservationMaxAge, DefaultMinSamples, DefaultMinKSpread, 0, 1)
-	tr.steady["k"] = NewWindow(DefaultSteadyWindowMaxSize, DefaultObservationMaxAge, DefaultMinSamples, DefaultMinKSpread, 0, 1)
+	tr.steady["k"] = newKeyWindow(DefaultSteadyWindowCycles)
 	tr.windows["other"] = NewWindow(DefaultWindowMaxSize, DefaultObservationMaxAge, DefaultMinSamples, DefaultMinKSpread, 0, 1)
 	for i := range 5 {
 		tr.windows["k"].Add(0.2+0.1*float64(i), 0.02, now)

@@ -79,8 +79,9 @@ func TestITLLine_EveryTransitionLogsOnce(t *testing.T) {
 	require.Len(t, logs, 4, "back: want one line: %s", buf)
 	require.Contains(t, logs[3], `"silent": false, "cause": ""`)
 	// The window kept its readings through the cycles that read nothing:
-	// 12 cycles and 1 more, three replicas each, capped at 20.
-	require.Contains(t, logs[3], `"held": 20, "aboveBandHeld": 0`)
+	// 12 cycles and 1 more, three replicas each, all inside the window's
+	// itl.DefaultWindowCycles cycles.
+	require.Contains(t, logs[3], `"held": 39, "aboveBandHeld": 0`)
 
 	shifted := steadyFleet()
 	for i := range shifted {

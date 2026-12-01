@@ -55,10 +55,11 @@ edges/itl/ols-min-spread
 edges/itl/ols-spread-reversals-bounded
 edges/itl/steady-for
 edges/itl/steady-for-nondefault
-edges/itl/steady-window-40-rows
+edges/itl/steady-window-40-cycles
 edges/itl/tier-dwell
 edges/itl/tier-safe-margin
-edges/itl/window-20-rows
+edges/itl/window-20-cycles
+edges/itl/window-20-per-cycle
 edges/itl/window-30-min
 edges/k2/episode-gap-24h
 edges/k2/eviction-7d

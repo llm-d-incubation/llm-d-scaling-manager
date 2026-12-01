@@ -611,7 +611,9 @@ instance and its own keys.
   counted in `Capped` (issue ev-shindin/llm-scaling-manager#287). `Observe` takes an `itl.Admission`:
   the policy's band (`analyzerTuning.itlBand.minObservableK`, `analyzerTuning.itlBand.maxObservableK`), the cap and
   the allowance. The zero value is the default band with no cap.
-- **The window** (`Window`) holds at most 20 readings for at most 30 minutes.
+- **The window** (`Window`) holds the readings of the latest 20 cycles, at
+  most 20 a cycle (a cycle offering more is thinned across its pods), for at
+  most 30 minutes (issue llm-d-incubation/llm-d-scaling-manager#617).
   Nothing clears it on a change of shape.
 - **The fit.** With 10 **steady** readings spanning 0.30 of `k`, a
   least-squares `Fit`, and its `B` remembered when positive. A reading is

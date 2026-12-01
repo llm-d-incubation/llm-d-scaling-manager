@@ -230,6 +230,9 @@ func (a *SaturationAnalyzer) noteITL(key string, replicas []domain.ReplicaMetric
 		"replicas", r.Considered, "offered", r.Offered, "held", r.Held,
 		"notReady", r.NotReady, "noITL", r.NoITL, "noK", r.NoK,
 		"belowBand", r.BelowBand, "aboveBand", r.AboveBand,
+		// In the band, and left out: the cycle had more readings than the
+		// window takes from one (itl.DefaultReadingsPerCycle).
+		"thinned", r.Thinned,
 		// Of the offered, the readings above the band taken because their
 		// replica was at its sequence cap (itl.Admission); batchCap is that
 		// cap per rank -- the flags' max_num_seqs, lowered by

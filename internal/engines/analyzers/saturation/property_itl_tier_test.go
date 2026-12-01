@@ -148,15 +148,24 @@ func tierProbeFleet() []float64 {
 	return ks
 }
 
+// tierPushCycles is how many cycles of ks tierAtOLS offers after the fleet's:
+// the main window's itl.DefaultWindowCycles and one more, 315 s, past the
+// steady window's carry (itl.DefaultSteadyCarry), so neither window holds a
+// reading of the fleet's. Its next cycle is tierPushCycles + 1.
+const tierPushCycles = itl.DefaultWindowCycles + 1
+
 // tierAtOLS is a tracker whose key stands at the full fit, whose steady window
-// then holds only ks, at scale times the line, four cycles of them having
-// pushed the fleet's readings out: the evidence the latch stands on.
+// then holds only ks, at scale times the line, tierPushCycles cycles of them
+// having pushed the fleet's readings out: the evidence the latch stands on.
+// The window spans cycles (issue llm-d-incubation/llm-d-scaling-manager#617):
+// four cycles of ks pushed the fleet out of a window of 20 readings, and push
+// none out of one of 20 cycles.
 func tierAtOLS(ks []float64, scale float64) (*itl.Tracker, error) {
 	tr := itl.NewTracker()
 	if r := tr.Observe(propITLKey, "v", tierProbeRows(tierProbeFleet(), 1), tierGuardAdm(), propStart); r.Tier != itl.TierOLS {
 		return nil, fmt.Errorf("the probe's fleet fitted %q", r.Tier)
 	}
-	for i := 1; i <= 4; i++ {
+	for i := 1; i <= tierPushCycles; i++ {
 		tr.Observe(propITLKey, "v", tierProbeRows(ks, scale), tierGuardAdm(), propStart.Add(time.Duration(i)*propCycle))
 	}
 	return tr, nil
@@ -181,7 +190,7 @@ func probeClearSpread(_ *rand.Rand, s float64) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	r := tr.Observe(propITLKey, "v", tierProbeRows(ks, 1), tierGuardAdm(), propStart.Add(5*propCycle))
+	r := tr.Observe(propITLKey, "v", tierProbeRows(ks, 1), tierGuardAdm(), propStart.Add((tierPushCycles+1)*propCycle))
 	return r.Tier == itl.TierOLS, nil
 }
 
@@ -194,7 +203,7 @@ func probeDwell(_ *rand.Rand, s float64) (bool, error) {
 		return false, err
 	}
 	var r itl.Reading
-	for at := 5 * propCycle; at <= time.Duration(s)*time.Second; at += propCycle {
+	for at := (tierPushCycles + 1) * propCycle; at <= time.Duration(s)*time.Second; at += propCycle {
 		r = tr.Observe(propITLKey, "v", tierProbeRows(ks, 1), tierGuardAdm(), propStart.Add(at))
 	}
 	return r.TierHeld, nil
@@ -208,10 +217,12 @@ func probeSafeMargin(_ *rand.Rand, x float64) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	// Two cycles at x, so the main window holds nothing else.
+	// The main window's cycles at x, so it holds nothing else: a second
+	// apart, so they end well inside the dwell.
 	var r itl.Reading
-	for i := 5; i <= 6; i++ {
-		r = tr.Observe(propITLKey, "v", tierProbeRows(ks, x), tierGuardAdm(), propStart.Add(time.Duration(i)*propCycle))
+	from := propStart.Add((tierPushCycles + 1) * propCycle)
+	for i := range itl.DefaultWindowCycles {
+		r = tr.Observe(propITLKey, "v", tierProbeRows(ks, x), tierGuardAdm(), from.Add(time.Duration(i)*time.Second))
 	}
 	return r.TierHeld, nil
 }

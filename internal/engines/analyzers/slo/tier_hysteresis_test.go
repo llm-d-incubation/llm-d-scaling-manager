@@ -53,7 +53,10 @@ func tierHeldOnEngine(t *testing.T, maxSeqs func(kvPerRequest float64) int64) it
 		r = step(tierReadings(true, 1))
 	}
 	require.Equal(t, itl.TierOLS, r.Tier, "the key never took the full fit")
-	for range 5 {
+	// The window spans itl.DefaultWindowCycles cycles: the wide readings
+	// leave it, and the steady ones with them, after that many narrow ones.
+	// Inside the tier dwell still (32 cycles, 8 minutes, of its 10).
+	for range itl.DefaultWindowCycles {
 		r = step(tierReadings(false, 1))
 	}
 	require.Less(t, r.SteadySpread, itl.DefaultClearKSpread, "the spread never collapsed")

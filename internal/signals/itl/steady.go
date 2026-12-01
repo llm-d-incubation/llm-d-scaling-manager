@@ -30,10 +30,12 @@ const DefaultMaxKDrift = 0.10
 // DefaultSteadyCarry is how long a steady reading may outlive the oldest
 // reading of the key's main window.
 //
-// The main window holds the latest DefaultWindowMaxSize readings, steady or
-// not, and a load step fills it with unsteady ones: every replica is held out
-// for DefaultSteadyFor, so N replicas add 8N unsteady rows at 15s cycles, the
-// whole window once N >= 3. Trimmed to that window, the steady window lost the
+// The main window holds the latest DefaultWindowCycles cycles, steady or
+// not. When it held the latest 20 readings instead, a load step filled it
+// with unsteady ones: every replica is held out for DefaultSteadyFor, so N
+// replicas add 8N unsteady rows at 15s cycles, the whole window once N >= 3
+// (issue llm-d-incubation/llm-d-scaling-manager#617 bounds it in cycles).
+// Trimmed to that window, the steady window lost the
 // old level's readings before any reading of the new level was steady, the two
 // levels were never in it together, and no fleet of two or more replicas ever
 // had the spread a full fit needs: B stayed DefaultBaselineSec on every
@@ -96,10 +98,11 @@ func (s Steadiness) withDefaults() Steadiness {
 	return s
 }
 
-// DefaultSteadyWindowMaxSize is how many steady readings a key keeps: twice
-// the main window, so the old level's readings are not all displaced by the
-// new level's first steady cycle on a fleet of up to about 30 replicas.
-const DefaultSteadyWindowMaxSize = 2 * DefaultWindowMaxSize
+// DefaultSteadyWindowCycles is how many cycles of steady readings a key
+// keeps: twice the main window, so the old level's readings are still there
+// when the new level's settle well past the main window's oldest. The carry
+// (DefaultSteadyCarry) bounds them in time as well.
+const DefaultSteadyWindowCycles = 2 * DefaultWindowCycles
 
 // kSample is one replica's k at one Observe.
 type kSample struct {

@@ -31,8 +31,10 @@ func restingRows(wide bool, scale float64) []domain.ReplicaMetrics {
 func TestITLResting_TheFitPricesItsKeyAndPublishesNothing(t *testing.T) {
 	r := oneSidedRig(t, nil)
 	lineAfter(t, r, 20, func(int) []domain.ReplicaMetrics { return restingRows(true, 1) })
-	// The wide pods gone, the window holds a spread only the latch keeps.
-	lineAfter(t, r, 6, func(int) []domain.ReplicaMetrics { return restingRows(false, 1) })
+	// The wide pods gone, the window holds a spread only the latch keeps:
+	// once their readings have left the main window's itl.DefaultWindowCycles
+	// cycles and the steady carry past it.
+	lineAfter(t, r, itl.DefaultWindowCycles+1, func(int) []domain.ReplicaMetrics { return restingRows(false, 1) })
 	require.Len(t, r.a.itlLines, 1, "premise: the line was published")
 	var physicsKey string
 	for k := range r.a.itlLines {

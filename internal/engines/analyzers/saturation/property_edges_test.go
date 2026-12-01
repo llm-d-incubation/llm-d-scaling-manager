@@ -107,9 +107,10 @@ func edgeCases() []propCase {
 		edgeCase("itl", "cap-preemption", tunedDefault, nil, edge3("a capped reading at preemption rate", probeCap(tuningDefault), 0, 0, 0.001, [3]bool{true, true, false})),
 		edgeCase("itl", "cap-preemption-nondefault", tunedPolicy, polOf(capped),
 			edge3("a capped reading at preemption rate", probeCap(capped), 0.049, 0.05, 0.051, [3]bool{true, true, false})),
-		edgeCase("itl", "window-20-rows", tunedDefault, nil, edge3("window holds every reading of", probeWindowRows, 19, 20, 21, [3]bool{true, true, false})),
+		edgeCase("itl", "window-20-cycles", tunedDefault, nil, edge3("window holds every cycle of", probeWindowRows, 19, 20, 21, [3]bool{true, true, false})),
+		edgeCase("itl", "window-20-per-cycle", tunedDefault, nil, edge3("window takes every reading of a cycle of", probeCycleReadings, 19, 20, 21, [3]bool{true, true, false})),
 		edgeCase("itl", "window-30-min", tunedDefault, nil, edge3("a reading kept at age min", probeWindowAge, 29.75, 30, 30.25, [3]bool{true, true, false})),
-		edgeCase("itl", "steady-window-40-rows", tunedDefault, nil, edge3("steady window holds every reading of", probeSteadyRows, 39, 40, 41, [3]bool{true, true, false})),
+		edgeCase("itl", "steady-window-40-cycles", tunedDefault, nil, edge3("steady window holds every cycle of", probeSteadyRows, 39, 40, 41, [3]bool{true, true, false})),
 		// k2.
 		edgeCase("k2", "queue-threshold", tunedDefault, nil, edge3("k2 learned at queue", probeK2Queue(0), 4, 5, 6, [3]bool{false, true, true})),
 		edgeCase("k2", "queue-threshold-nondefault", tunedPolicy, queuePol,
@@ -343,6 +344,21 @@ func probeCap(tn config.AnalyzerTuning) probe {
 
 // probeWindowRows: n readings over n cycles: the window holds all of them up
 // to its 20.
+// probeCycleReadings: one cycle of n replicas in the band: the window takes
+// every reading up to itl.DefaultReadingsPerCycle (20), and thins a cycle of
+// more to that many.
+func probeCycleReadings(_ *rand.Rand, n float64) (bool, error) {
+	ks := make([]float64, int(n))
+	for i := range ks {
+		ks[i] = 0.4 + 0.001*float64(i)
+	}
+	r := itl.NewTracker().Observe(propITLKey, "v", fleetAt(ks), itl.Admission{}, propStart)
+	if r.Offered+r.Thinned != int(n) {
+		return false, fmt.Errorf("precondition: %d offered and %d thinned of %d rows", r.Offered, r.Thinned, int(n))
+	}
+	return r.Held == int(n), nil
+}
+
 func probeWindowRows(_ *rand.Rand, n float64) (bool, error) {
 	tr := itl.NewTracker()
 	var r itl.Reading
@@ -840,18 +856,21 @@ func probePricingK(center float64) probe {
 
 // --- thresholds with no edge of their own until ev-shindin/llm-scaling-manager#495 ---
 
-// probeSteadyRows: n replicas spread over 0.40 of k on one cycle, every
-// reading steady: the steady window holds all of them up to its 40
-// (itl.DefaultSteadyWindowMaxSize, twice the main window's 20). One cycle,
-// so the carry past the main window plays no part.
+// probeSteadyRows: n cycles of one replica at a still fill, every reading
+// steady, five seconds apart: the steady window holds all of them up to its
+// 40 cycles (itl.DefaultSteadyWindowCycles, twice the main window's 20).
+// Five seconds, so the 40 cycles end inside the carry (itl.DefaultSteadyCarry)
+// and the carry plays no part.
 func probeSteadyRows(_ *rand.Rand, n float64) (bool, error) {
-	ks := make([]float64, int(n))
-	for i := range ks {
-		ks[i] = 0.25 + 0.40*float64(i)/float64(len(ks)-1)
-	}
-	r := observeOnce(tuningDefault, fleetAt(ks))
-	if r.Unsteady != 0 || r.Offered != int(n) {
-		return false, fmt.Errorf("precondition: %d readings offered, %d unsteady, want %d and 0", r.Offered, r.Unsteady, int(n))
+	lo, hi := (&config.ScalingPolicy{AnalyzerTuning: tuningDefault}).ITLBand()
+	adm := itl.Admission{MinK: lo, MaxK: hi, Steady: steadinessOf(tuningDefault), TierHysteresis: true}
+	tr := itl.NewTracker()
+	var r itl.Reading
+	for c := range int(n) {
+		r = tr.Observe(propITLKey, "v", fleetAt([]float64{0.45}), adm, propStart.Add(time.Duration(c)*5*time.Second))
+		if r.Unsteady != 0 || r.Offered != 1 {
+			return false, fmt.Errorf("precondition: cycle %d: %d readings offered, %d unsteady, want 1 and 0", c, r.Offered, r.Unsteady)
+		}
 	}
 	return r.SteadyHeld == int(n), nil
 }

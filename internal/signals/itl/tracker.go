@@ -1,6 +1,7 @@
 package itl
 
 import (
+	"hash/fnv"
 	"maps"
 	"math"
 	"slices"
@@ -163,6 +164,11 @@ type Reading struct {
 	// Offered counts the readings the window kept; BelowBand those it dropped
 	// for a k below the band's lower edge (an idle replica).
 	Considered, NotReady, NoITL, NoK, AboveBand, BelowBand, Offered int
+	// Thinned counts the readings in the band the window was not offered
+	// because the cycle had more than DefaultReadingsPerCycle (thinCycle).
+	// Each row is counted once: under Offered, Thinned, or why it was no
+	// reading.
+	Thinned int
 	// Capped counts the Offered readings above the band's upper edge, taken
 	// because their replica was at its sequence cap (Admission.atSequenceCap).
 	Capped int
@@ -327,12 +333,12 @@ func (t *Tracker) Observe(key, variant string, rows []domain.ReplicaMetrics, adm
 	if !ok {
 		// The windows span the whole cache: the band is the Admission's,
 		// applied below, where a capped replica's reading may pass it.
-		w = newKeyWindow(DefaultWindowMaxSize)
+		w = newKeyWindow(DefaultWindowCycles)
 		t.windows[key] = w
 	}
 	sw, ok := t.steady[key]
 	if !ok {
-		sw = newKeyWindow(DefaultSteadyWindowMaxSize)
+		sw = newKeyWindow(DefaultSteadyWindowCycles)
 		t.steady[key] = sw
 	}
 	traces, ok := t.traces[key]
@@ -345,6 +351,9 @@ func (t *Tracker) Observe(key, variant string, rows []domain.ReplicaMetrics, adm
 		aw, asw = t.aboveWindows(key)
 	}
 	seen := make(map[string]bool, len(rows))
+	// The cycle's readings, offered to the windows once every row is read,
+	// thinned to DefaultReadingsPerCycle each (thinCycle).
+	var inBand, above []pendingReading
 	for _, rm := range rows {
 		if rm.VariantName != variant {
 			continue
@@ -431,35 +440,53 @@ func (t *Tracker) Observe(key, variant string, rows []domain.ReplicaMetrics, adm
 			if aw == nil || !atOrPastKSat(k) {
 				break
 			}
-			dropped := aw.add(Observation{K: k, ITLSec: rm.AvgITL, Timestamp: now, settling: aboveSettling, pod: rm.PodName})
-			if !dropped && aboveSteady {
-				asw.add(Observation{K: k, ITLSec: rm.AvgITL, Timestamp: now, pod: rm.PodName})
+			o := Observation{K: k, ITLSec: rm.AvgITL, Timestamp: now, settling: aboveSettling, pod: rm.PodName}
+			if aw.accepts(o) {
+				above = append(above, pendingReading{o: o, steady: aboveSteady})
 			}
 		default:
-			// Add drops nothing the cases above let through but a k above a
-			// full cache, which the collector never reports; counted as
-			// above the band all the same.
-			if w.add(Observation{K: k, ITLSec: rm.AvgITL, Timestamp: now, settling: settling, pod: rm.PodName, tokens: adm.readingTokens(rm)}) {
+			// The window accepts everything the cases above let through but
+			// a k above a full cache, which the collector never reports;
+			// counted as above the band all the same.
+			o := Observation{K: k, ITLSec: rm.AvgITL, Timestamp: now, settling: settling, pod: rm.PodName, tokens: adm.readingTokens(rm)}
+			if !w.accepts(o) {
 				r.AboveBand++
-			} else {
-				r.Offered++
-				delete(t.restored, key)
-				if k > hi {
-					r.Capped++
-				}
-				switch {
-				case steady:
-					sw.add(Observation{K: k, ITLSec: rm.AvgITL, Timestamp: now, pod: rm.PodName, tokens: adm.readingTokens(rm)})
-				case settling:
-					r.Unsteady++
-					r.Settling++
-				default:
-					r.Unsteady++
-				}
+				break
 			}
+			inBand = append(inBand, pendingReading{o: o, steady: steady, capped: k > hi})
 		}
 		if trace != nil {
 			trace.note(k, now, s)
+		}
+	}
+	kept, thinned := thinCycle(inBand, DefaultReadingsPerCycle, now)
+	r.Thinned = thinned
+	for _, p := range kept {
+		w.add(p.o)
+		r.Offered++
+		delete(t.restored, key)
+		if p.capped {
+			r.Capped++
+		}
+		switch {
+		case p.steady:
+			o := p.o
+			o.settling = false
+			sw.add(o)
+		case p.o.settling:
+			r.Unsteady++
+			r.Settling++
+		default:
+			r.Unsteady++
+		}
+	}
+	keptAbove, _ := thinCycle(above, DefaultReadingsPerCycle, now)
+	for _, p := range keptAbove {
+		aw.add(p.o)
+		if p.steady {
+			o := p.o
+			o.settling = false
+			asw.add(o)
 		}
 	}
 	// A replica missing from this cycle starts over when it returns: what it
@@ -615,6 +642,48 @@ func (t *Tracker) Observe(key, variant string, rows []domain.ReplicaMetrics, adm
 	r.FloorBAt = floorBAt
 	r.FitRows, r.FitPods = len(c.read), fitPods(c.read)
 	return r
+}
+
+// pendingReading is a reading one Observe took, before it is offered to the
+// windows: steady says it goes to the steady window too, and capped that it
+// lies above the band, taken at its replica's sequence cap.
+type pendingReading struct {
+	o              Observation
+	steady, capped bool
+}
+
+// thinCycle is the readings of one cycle that its windows are offered: all
+// of them when there are at most perCycle, and otherwise perCycle of them,
+// spread evenly over the cycle's readings in pod order from an offset that
+// moves with the cycle, so that over a few cycles every replica is read.
+// thinned is how many it left out.
+//
+// The window spans DefaultWindowCycles cycles in at most
+// DefaultWindowCycles * perCycle readings, and a fleet's spread in k is
+// across cycles, not within one (DefaultWindowCycles), so a reading left out
+// costs the fit little. The offset is a hash of the cycle's time, not a
+// counter: a replay of the same cycles thins them the same way, and the
+// tracker keeps no state for it. Pod order, not row order, so the same
+// cycle is thinned the same way however its rows were listed.
+func thinCycle(rs []pendingReading, perCycle int, now time.Time) (kept []pendingReading, thinned int) {
+	n := len(rs)
+	if n <= perCycle {
+		return rs, 0
+	}
+	sort.SliceStable(rs, func(i, j int) bool { return rs[i].o.pod < rs[j].o.pod })
+	h := fnv.New64a()
+	var b [8]byte
+	ns := uint64(now.UnixNano())
+	for i := range b {
+		b[i] = byte(ns >> (8 * i))
+	}
+	_, _ = h.Write(b[:])
+	off := int(h.Sum64() % uint64(n))
+	kept = make([]pendingReading, 0, perCycle)
+	for j := range perCycle {
+		kept = append(kept, rs[(off+j*n/perCycle)%n])
+	}
+	return kept, n - perCycle
 }
 
 // heldFloorB is the B key's last pinned fit was pinned through when that was
@@ -1010,23 +1079,24 @@ func (t *Tracker) aboveWindows(key string) (all, steady *Window) {
 	all, ok := t.above[key]
 	if !ok {
 		// The band is the Admission's: these windows take what lies above it.
-		all = newKeyWindow(DefaultWindowMaxSize)
+		all = newKeyWindow(DefaultWindowCycles)
 		t.above[key] = all
 	}
 	steady, ok = t.aboveSteady[key]
 	if !ok {
-		steady = newKeyWindow(DefaultSteadyWindowMaxSize)
+		steady = newKeyWindow(DefaultSteadyWindowCycles)
 		t.aboveSteady[key] = steady
 	}
 	return all, steady
 }
 
-// newKeyWindow is one of a key's windows, holding up to size readings. It
-// spans the whole cache, [0, 1]: the band is the Admission's, applied in
-// Observe, where a capped replica's reading may pass it and a reading above
-// it may go to the above-band window.
-func newKeyWindow(size int) *Window {
-	return NewWindow(size, DefaultObservationMaxAge, DefaultMinSamples, DefaultMinKSpread, 0, 1)
+// newKeyWindow is one of a key's windows, spanning its latest cycles cycles
+// of up to DefaultReadingsPerCycle readings each. It spans the whole cache,
+// [0, 1]: the band is the Admission's, applied in Observe, where a capped
+// replica's reading may pass it and a reading above it may go to the
+// above-band window.
+func newKeyWindow(cycles int) *Window {
+	return NewCycleWindow(cycles, DefaultReadingsPerCycle, DefaultObservationMaxAge, DefaultMinSamples, DefaultMinKSpread, 0, 1)
 }
 
 // aboveBandLine is r with the above-band fallback's line, when obs and

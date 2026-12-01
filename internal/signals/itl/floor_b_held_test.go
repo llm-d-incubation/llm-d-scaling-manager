@@ -204,7 +204,7 @@ func TestTracker_ARestoredHeldBHoldsAfterARestart(t *testing.T) {
 		t.Fatalf("premise: the B is held; got %+v", before)
 	}
 	exported := tr.Slopes()["k"]
-	if exported.FloorB != floorTrue.B || !exported.FloorBAt.Equal(before.FloorBAt) || exported.FloorBAt.IsZero() {
+	if math.Abs(exported.FloorB-floorTrue.B) > 1e-12 || !exported.FloorBAt.Equal(before.FloorBAt) || exported.FloorBAt.IsZero() {
 		t.Fatalf("exported %+v, want B %g stamped %v", exported, floorTrue.B, before.FloorBAt)
 	}
 	at := start.Add(time.Duration(200) * 15 * time.Second)
@@ -278,7 +278,7 @@ func TestTracker_ASweepForgetsTheHeldB(t *testing.T) {
 	start := time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC)
 	tr := NewTracker()
 	rs := inBandFor(tr, heldAdm, floorTrue, 160, start)
-	if !rs[len(rs)-1].FloorBHeld || tr.Slopes()["k"].FloorB != floorTrue.B {
+	if !rs[len(rs)-1].FloorBHeld || math.Abs(tr.Slopes()["k"].FloorB-floorTrue.B) > 1e-12 {
 		t.Fatalf("premise: the B is held on the key's slope; got %+v", rs[len(rs)-1])
 	}
 	tr.Sweep(start.Add(4*time.Hour), func(string) bool { return true })
@@ -303,7 +303,7 @@ func TestTracker_ARolloutOrShapeMoveEndsTheHeldB(t *testing.T) {
 			t.Fatalf("%s: premise: the B is held; got %+v", name, rs[len(rs)-1])
 		}
 		drop(tr)
-		if got := tr.Slopes()["k"]; !got.FloorBGone || got.FloorB != floorTrue.B {
+		if got := tr.Slopes()["k"]; !got.FloorBGone || math.Abs(got.FloorB-floorTrue.B) > 1e-12 {
 			t.Errorf("%s: exported %+v, want B %g marked gone", name, got, floorTrue.B)
 		}
 		var r Reading

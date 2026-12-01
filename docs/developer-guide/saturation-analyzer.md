@@ -983,7 +983,8 @@ evidence:
 | --- | --- | --- |
 | `DefaultMinSamples` | 10 | a line through noise is not a line |
 | `DefaultMinKSpread` | 0.30 | samples clustered at one `k` fix an intercept, not a slope |
-| `DefaultWindowMaxSize` | 20 | |
+| `DefaultWindowCycles` | 20 | the window spans cycles, not readings: a fleet's spread in `k` is across cycles (issue llm-d-incubation/llm-d-scaling-manager#617) |
+| `DefaultReadingsPerCycle` | 20 | a cycle offering more is thinned to this many, spread across its pods, so memory stays bounded |
 | `DefaultObservationMaxAge` | 30m | |
 | `DefaultMinObservableK` | 0.15 | below this the engine is not batching |
 | `DefaultMaxObservableK` | 0.80 | above it, preemption makes ITL non-linear; a replica at its sequence cap is still read (below) |
