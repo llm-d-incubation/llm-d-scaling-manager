@@ -580,7 +580,7 @@ across.
 
 Phase 1 shipped in #409 (merged 2026-11-24, released in v0.13.0). It built
 more of the controller than the first phase plan named, and less of the
-kustomize work. This appendix was re-checked against `main` at `190a1da6`.
+kustomize work. This appendix was re-checked against `main` at `e6707541`.
 
 What was built: the release files and scripts (`deploy/release-manifests.sh`,
 `deploy/kubectl/scaling-manager-{admin,owner}.sh`, signed beside the
@@ -954,7 +954,7 @@ The same guides install everything else with kustomize.
 
 | piece | how the llm-d guides install it | source |
 | --- | --- | --- |
-| an autoscaler controller | a kustomize overlay in the guides repository over a **remote git-ref base** in the controller's repository (`github.com/llm-d/llm-d-workload-variant-autoscaler/config/overlays/namespace-scoped/kubernetes?ref=release-0.9`), with `namespace:`, a Deployment patch and an `images:` pin | [wva/controller/platform/k8s/kustomization.yaml](https://github.com/llm-d/llm-d/blob/main/guides/workload-autoscaling/wva/controller/platform/k8s/kustomization.yaml) |
+| an autoscaler controller | a kustomize overlay in the guides repository over a **remote git-ref base** in the controller's repository (pinned with `?ref=` to a release branch), with `namespace:`, a Deployment patch and an `images:` pin | [wva/controller/platform/k8s/kustomization.yaml](https://github.com/llm-d/llm-d/blob/main/guides/workload-autoscaling/wva/controller/platform/k8s/kustomization.yaml) |
 | ScaledObjects | checked-in overlays, each with a full `scaledobject.yaml` (KEDA's Prometheus trigger), applied with `kubectl kustomize <overlay> \| envsubst ... \| kubectl apply -f -` | [keda-epp README](https://github.com/llm-d/llm-d/blob/main/guides/workload-autoscaling/keda-epp/README.md) |
 | model-server monitoring | kustomize components with PodMonitors: `recipes/modelserver/components/monitoring` (decode, `decode-podmonitor.yaml`), `monitoring-pd` (P/D) and `monitoring-epd` | [the component](https://github.com/llm-d/llm-d/tree/main/guides/recipes/modelserver/components/monitoring) |
 | guide CI | a kustomize dry-run job covers every overlay of a tier-2 guide | [GUIDES-POLICY.md](https://github.com/llm-d/llm-d/blob/main/guides/GUIDES-POLICY.md) |
