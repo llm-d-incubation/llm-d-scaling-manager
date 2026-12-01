@@ -6,10 +6,10 @@
 
 The capacity planner learns only from what a fleet did. Where the fleet never went, it refuses or gives a bound. That is the right default, but it leaves the questions people ask most often unanswered:
 
-- **Where does a fleet that never queued saturate?** Its prefill speed is learned from busy minutes. A fleet that always had spare prefill gives only a lower bound on the knee ("at least N r/s"), and no TTFT past it.
+- **Where does a fleet that never queued saturate?** Its prefill speed is learned from busy minutes. A fleet that always had spare prefill gives only a lower bound on the knee ("at least N r/s"), and no TTFT past it. The opt-in `--prefill-vp-plateau` and `--prefill-vp-service-line` (#368) read the speed without a queue, but off by default and outside the validated region.
 - **What happens at load the fleet never saw?** Fitting on the light hours of a day and predicting the busiest quarter shows the problem: TPOT carries over (the mean within 20% on every held-out step), but TTFT does not, because the light hours hold no queue. The planner refuses rather than guess.
 - **What would another configuration do?** Other tensor or data parallelism, another GPU, another prefill-to-decode ratio, other replica counts. A recording at one configuration says little about another.
-- **What does routing change at another pod count?** Prefix-cache-aware routing gives a different hit rate with fewer or more pods (#384). A recording keeps the routing it ran with.
+- **What does routing change at another pod count?** Prefix-cache-aware routing gives a different hit rate with fewer or more pods (#384). A recording keeps the routing it ran with; the opt-in `--prefill-hit-at-count` estimates the hit at another count from a rule, not from the router.
 
 Two open simulators predict LLM serving without GPUs, and both cover the P/D stacks we size. Used carefully, either one could answer these questions where the planner has no data. Used carelessly, either one could turn a planner that says "I don't know" into one that is confidently wrong.
 
@@ -91,4 +91,4 @@ Phase 1 switches from measured to simulated at the edge of the data. A later ste
 ## Related
 
 - [Capacity planner](capacity-planner.md), and [what-if capacity: end-to-end TTFT](slo-capacity-planner-ttft.md) for the prefill speed and knee.
-- #384 (the prefix hit rate at another pod count), #387 (choosing the queue model by fit), #368 (prefill speed without a queue).
+- #384 (the prefix hit rate at another pod count, open), #387 (choosing the queue model by fit, closed as not planned), #368 (prefill speed without a queue, done).
