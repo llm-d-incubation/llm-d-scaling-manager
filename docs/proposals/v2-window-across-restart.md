@@ -1,7 +1,7 @@
 # The v2 fit window across a controller restart
 
-**Status:** proposed. The storage half is built in #584 (not merged when this
-was written), behind `slo-v2-window-evidence`, off. This note is the plan for
+**Status:** proposed. The storage half is built and merged (#584), behind
+`slo-v2-window-evidence`, off from the controller's constructor. This note is the plan for
 the rest: the planner side, the gaps #584 leaves, and when to turn it on.
 Tracked under #169 (convergence piece 3) and #540 (step 1, the evidence row).
 
@@ -155,7 +155,7 @@ passes.
 
 ## Order of work
 
-1. Merge #584 (switch off).
+1. Merge #584 (switch off). Done.
 2. The planner side and the two gaps, in one PR, the controller switch still
    off.
 3. The shadow run with a restart, then the flip.
