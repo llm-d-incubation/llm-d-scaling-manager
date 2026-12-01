@@ -407,7 +407,9 @@ const (
 	// ConfigMap that were rejected at its last load (labels: namespace,
 	// configmap). A rejected entry keeps the previous entry under its key in
 	// force when there was one; either way the ConfigMap does not say what is
-	// running, so any value above 0 needs fixing.
+	// running, so any value above 0 needs fixing. Under the settings
+	// ConfigMap's name it is the LLMSM_ANALYZER_SWITCHES names refused at
+	// start, wherever the value was set; absent when none was.
 	LLMSMConfigRejectedEntries = "llmsm_config_rejected_entries"
 
 	// LLMSMConfigUnknownKeys is the number of keys, across the entries of one
@@ -509,7 +511,8 @@ const (
 	// are serving that the target does not own".
 	LLMSMAnalyzerObservedReplicas = "llmsm_analyzer_observed_replicas"
 	// LLMSMConfigInfo is an info-style gauge that exposes the scaling manager configuration as labels.
-	// Labels: analyzer_name, limiter_enabled, scale_to_zero_enabled
+	// Labels: analyzer_name, limiter_enabled, scale_to_zero_enabled,
+	// analyzer_switches
 	LLMSMConfigInfo = "llmsm_config_info"
 
 	// LLMSMConfigOptimizationIntervalSeconds is a gauge that tracks the optimization interval in seconds.
@@ -1310,7 +1313,10 @@ const (
 	LabelAnalyzerName       = "analyzer_name"
 	LabelLimiterEnabled     = "limiter_enabled"
 	LabelScaleToZeroEnabled = "scale_to_zero_enabled"
-	LabelQueryType          = "query_type"
+	// LabelAnalyzerSwitches is the analyzer switches LLMSM_ANALYZER_SWITCHES
+	// turned on at start, sorted and comma-separated; "" when none.
+	LabelAnalyzerSwitches = "analyzer_switches"
+	LabelQueryType        = "query_type"
 	// LabelUnit names the unit of a metric value. Applied to
 	// llmsm_required_capacity and llmsm_spare_capacity, whose values are a
 	// "continuous" token magnitude. It is retained as a stable part of those

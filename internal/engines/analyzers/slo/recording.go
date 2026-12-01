@@ -130,6 +130,17 @@ func (a *Analyzer) SetSwitchesForReplay(switches map[string]bool) error {
 	return nil
 }
 
+// SwitchValues is each replay switch by name, and whether it is on.
+// Read only; the engine's tests read what LLMSM_ANALYZER_SWITCHES set.
+func (a *Analyzer) SwitchValues() map[string]bool {
+	fields := a.switchFields()
+	on := make(map[string]bool, len(fields))
+	for name, f := range fields {
+		on[name] = *f
+	}
+	return on
+}
+
 // switchFields is each replay switch by name, and the field it sets.
 func (a *Analyzer) switchFields() map[string]*bool {
 	return map[string]*bool{

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"k8s.io/apimachinery/pkg/util/validation"
 )
@@ -138,11 +139,35 @@ var advancedSettingKeys = []string{
 	"KEDA_HPA_REPAIR",
 	"DSET_ROLE_WRITER",
 	"LLMSM_POOL_SELECTED_SUPPLY",
+	AnalyzerSwitchesKey,
 }
 
 // advancedBoolSettingKeys are the advanced keys that take true or false
 // rather than a duration.
 var advancedBoolSettingKeys = []string{"LEARNED_STATE_SNAPSHOT", "KEDA_HPA_REPAIR", "DSET_ROLE_WRITER", "LLMSM_POOL_SELECTED_SUPPLY"}
+
+// AnalyzerSwitchesKey names the analyzer switches the controller sets at
+// start: a comma-separated list of entries (name, name=true or name=false),
+// empty by default. An advanced key, read only at start. The engine checks
+// each name against the switches the slo and saturation analyzers know
+// (internal/engines/steadystate/analyzer_switches.go); this package does not.
+const AnalyzerSwitchesKey = "LLMSM_ANALYZER_SWITCHES"
+
+// advancedListSettingKeys are the advanced keys that take a comma-separated
+// list rather than a duration; each is checked where it is read.
+var advancedListSettingKeys = []string{AnalyzerSwitchesKey}
+
+// ParseAnalyzerSwitches splits an AnalyzerSwitchesKey value into its entries,
+// in order, with blanks dropped and each name kept once.
+func ParseAnalyzerSwitches(v string) []string {
+	var out []string
+	for _, name := range strings.FieldsFunc(v, func(r rune) bool { return r == ',' || unicode.IsSpace(r) }) {
+		if !slices.Contains(out, name) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
 
 // Values of the utilizationShare setting.
 const (
@@ -307,14 +332,19 @@ func parseRestartSettings(data map[string]string, out map[string]string, reject 
 		if v == "" {
 			continue
 		}
-		if slices.Contains(advancedBoolSettingKeys, k) {
+		switch {
+		case slices.Contains(advancedBoolSettingKeys, k):
 			if _, err := strconv.ParseBool(v); err != nil {
 				reject(k, "%q is not true or false", v)
 				continue
 			}
-		} else if d, err := time.ParseDuration(v); err != nil || d <= 0 {
-			reject(k, "%q is not a positive Go duration with a unit, such as 30s or 168h", v)
-			continue
+		case slices.Contains(advancedListSettingKeys, k):
+			// Any list: its names are checked where they are read.
+		default:
+			if d, err := time.ParseDuration(v); err != nil || d <= 0 {
+				reject(k, "%q is not a positive Go duration with a unit, such as 30s or 168h", v)
+				continue
+			}
 		}
 		out[k] = v
 	}

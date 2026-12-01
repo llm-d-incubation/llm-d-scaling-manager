@@ -106,6 +106,10 @@ type infrastructureConfig struct {
 	// kedaMode is the keda setting (LLMSM_KEDA): auto, or absent to force
 	// the path without KEDA. Read at start; see KEDAMode.
 	kedaMode KEDAMode
+	// analyzerSwitches are the analyzer switches the engine turns on once,
+	// when it builds its analyzers (AnalyzerSwitchesKey). Empty by default:
+	// every switch stays at its constructor default.
+	analyzerSwitches []string
 }
 
 // tlsConfig holds TLS certificate paths
@@ -424,6 +428,23 @@ func (c *Config) KEDAHPARepairEnabled() bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.infrastructure.kedaHPARepair
+}
+
+// AnalyzerSwitches returns the analyzer switch names LLMSM_ANALYZER_SWITCHES
+// lists (AnalyzerSwitchesKey), in order, as a copy; empty when unset. Read
+// at start only. Thread-safe.
+func (c *Config) AnalyzerSwitches() []string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return slices.Clone(c.infrastructure.analyzerSwitches)
+}
+
+// SetAnalyzerSwitchesForTest sets LLMSM_ANALYZER_SWITCHES on a test
+// configuration.
+func SetAnalyzerSwitchesForTest(c *Config, names []string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.infrastructure.analyzerSwitches = slices.Clone(names)
 }
 
 // DSetRoleWriterEnabled reports whether the controller writes the replicas of

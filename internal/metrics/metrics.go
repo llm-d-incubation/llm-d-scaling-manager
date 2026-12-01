@@ -680,7 +680,7 @@ func InitMetrics(registry prometheus.Registerer) error {
 	configRejectedEntries = prometheus.NewGaugeVec(
 		prometheus.GaugeOpts{
 			Name: constants.LLMSMConfigRejectedEntries,
-			Help: "Entries of a scaling-policy ConfigMap rejected at its last load; a rejected entry keeps the previous one under its key, if any",
+			Help: "Entries of a scaling-policy ConfigMap rejected at its last load; a rejected entry keeps the previous one under its key, if any. Under the settings ConfigMap's name: LLMSM_ANALYZER_SWITCHES names refused at start",
 		},
 		configRejectedEntriesLabels,
 	)
@@ -759,7 +759,8 @@ func InitMetrics(registry prometheus.Registerer) error {
 	)
 
 	// Config info metric with labels
-	configInfoLabels := []string{constants.LabelAnalyzerName, constants.LabelLimiterEnabled, constants.LabelScaleToZeroEnabled}
+	configInfoLabels := []string{constants.LabelAnalyzerName, constants.LabelLimiterEnabled, constants.LabelScaleToZeroEnabled,
+		constants.LabelAnalyzerSwitches}
 	if controllerInstance != "" {
 		configInfoLabels = append(configInfoLabels, constants.LabelControllerInstance)
 	}
@@ -1900,8 +1901,10 @@ func (m *MetricsEmitter) RecordDecisionsLimitedTotalMetric(variantName, namespac
 }
 
 // SetConfigInfo sets the config info metric with the given analyzer name and feature flags.
+// analyzerSwitches are the analyzer switches turned on at start
+// (LLMSM_ANALYZER_SWITCHES), published sorted and comma-separated.
 // The metric value is always set to 1 (info-style metric).
-func SetConfigInfo(analyzerName string, limiterEnabled, scaleToZeroEnabled bool) {
+func SetConfigInfo(analyzerName string, limiterEnabled, scaleToZeroEnabled bool, analyzerSwitches []string) {
 	if configInfoGauge == nil {
 		return
 	}
@@ -1910,6 +1913,7 @@ func SetConfigInfo(analyzerName string, limiterEnabled, scaleToZeroEnabled bool)
 		constants.LabelAnalyzerName:       analyzerName,
 		constants.LabelLimiterEnabled:     strconv.FormatBool(limiterEnabled),
 		constants.LabelScaleToZeroEnabled: strconv.FormatBool(scaleToZeroEnabled),
+		constants.LabelAnalyzerSwitches:   strings.Join(slices.Sorted(slices.Values(analyzerSwitches)), ","),
 	}
 	if controllerInstance != "" {
 		labels[constants.LabelControllerInstance] = controllerInstance

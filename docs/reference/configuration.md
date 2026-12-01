@@ -68,7 +68,8 @@ controller by itself.
 | `keda` | `auto`, `absent` | `LLMSM_KEDA`, else `auto` | `LLMSM_KEDA`; `scaling-manager-admin.sh install --keda-absent` | restart. `auto` asks at start whether KEDA's ScaledObject CRD is served. `absent` runs [passive mode without KEDA](../guides/try-in-passive-mode/#3-register-the-models) even where KEDA is installed: every model passive, the labelled workloads registered, no ScaledObject read and no KEDA call answered. Any other value is rejected here, and stops the controller from starting when it comes from `LLMSM_KEDA` |
 
 It also takes the [advanced](configuration-advanced.md) keys
-`GLOBAL_OPT_INTERVAL`, `PROMETHEUS_METRICS_CACHE_*` and `LEARNED_STATE_*`
+`GLOBAL_OPT_INTERVAL`, `PROMETHEUS_METRICS_CACHE_*`, `LEARNED_STATE_*`, `KEDA_HPA_REPAIR`,
+`DSET_ROLE_WRITER`, `LLMSM_POOL_SELECTED_SUPPLY` and `LLMSM_ANALYZER_SWITCHES`
 under those names. They need a restart.
 
 **Live** keys take effect within a cycle. **Restart** keys are read at start:
