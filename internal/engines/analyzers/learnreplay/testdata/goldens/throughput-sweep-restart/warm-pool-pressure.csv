@@ -20,7 +20,7 @@ engine.Composite,2026-11-05T21:39:17.65379976Z,ns-01/model-02,variant-02,"{""Var
 engine.Composite,2026-11-05T21:39:32.669415541Z,ns-01/model-02,variant-01,"{""Variant"":""variant-01"",""SpareFraction"":0.05000187553921753,""NeedsScaleUp"":true}"
 engine.Composite,2026-11-05T21:39:32.669415541Z,ns-01/model-02,variant-02,"{""Variant"":""variant-02"",""SpareFraction"":0.6882321463472374,""NeedsScaleUp"":false}"
 engine.Composite,2026-11-05T21:39:47.691272372Z,ns-01/model-02,variant-01,"{""Variant"":""variant-01"",""SpareFraction"":0.050061263784351495,""NeedsScaleUp"":true}"
-engine.Composite,2026-11-05T21:39:47.691272372Z,ns-01/model-02,variant-02,"{""Variant"":""variant-02"",""SpareFraction"":0.717706870194569,""NeedsScaleUp"":false}"
+engine.Composite,2026-11-05T21:39:47.691272372Z,ns-01/model-02,variant-02,"{""Variant"":""variant-02"",""SpareFraction"":0.7177068701945691,""NeedsScaleUp"":false}"
 engine.Composite,2026-11-05T21:40:02.708427169Z,ns-01/model-02,variant-01,"{""Variant"":""variant-01"",""SpareFraction"":0.06979762239988252,""NeedsScaleUp"":true}"
 engine.Composite,2026-11-05T21:40:02.708427169Z,ns-01/model-02,variant-02,"{""Variant"":""variant-02"",""SpareFraction"":0.8337376492837131,""NeedsScaleUp"":false}"
 engine.Composite,2026-11-05T21:40:17.731726018Z,ns-01/model-02,variant-01,"{""Variant"":""variant-01"",""SpareFraction"":0.11925949275010916,""NeedsScaleUp"":true}"

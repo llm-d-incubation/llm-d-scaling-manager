@@ -94,9 +94,11 @@ var reviewed = map[reflect.Type]buckets{
 		// TakeDecodePacking does the same for what a TPOT objective made of
 		// each decode variant's k2 (k2_itl_bound.go), which the analyzer
 		// overwrites every analysis and nothing prices from.
+		// SwitchValues reads the replay switches as they are set, for the
+		// engine's tests of LLMSM_ANALYZER_SWITCHES; it changes nothing.
 		readers: []string{"Name", "Horizons", "BorrowTickGap", "PathCounts", "LearnerReports", "TakeLearnerReports",
 			"ITLReadings", "PricingBatchCap", "ITLOneSided", "ITLBandFloor", "PrefillEstimate", "TakeDecodePacking",
-			"BusiestRankFillFor"},
+			"BusiestRankFillFor", "SwitchValues"},
 		// WithSettleView hands k2 the engine's settle tracker; the replay hands
 		// it its own, observed from the settle events (settle.go).
 		builders: []string{"WithHorizons", "WithOptimizationInterval", "WithClock", "WithRecorder", "WithSettleView"},
@@ -108,13 +110,34 @@ var reviewed = map[reflect.Type]buckets{
 		// (2.5), which only a replay reads and nothing restores.
 		// TakeLearnerReports hands the line's reports to the engine's metrics
 		// and keeps none, as the saturation analyzer's does.
-		readers: []string{"Name", "StateTimeout", "SlopeHoldFor", "Judging", "PathCounts", "TakeLearnerReports"},
+		// ReadsModelInputs reads the v2 inputs switch, and
+		// ReadsRouterProcessing the remainder spread's, which says whether
+		// the engine asks the collector for its histogram. ObserveModelInputs
+		// (issue #440) feeds the v2 learners, whose figures no decision
+		// reads, and is not recorded: a recording clears no row, so its
+		// saturation Analyze inputs are the cycles the learners read, and
+		// ModelV2At replays them through the learners from those.
+		// ModelPrefillAsk is their would-be ask, published by the engine for
+		// passive and shadow models only; RefitModel refits them at once, for
+		// ModelV2At alone. KeepsModelWindows, ExportModelWindows and
+		// RestoreModelWindows (slo.SwitchV2WindowEvidence) carry the v2
+		// learners' window across a restart, and are not recorded either, for the same reason: no
+		// decision reads the window, so a replay across a restart starts it
+		// again, as a controller without the switch does. TPOTBelowBand reads
+		// the floor below the band the observed cycles kept for the TPOT mean,
+		// for TPOTBelowBandAt alone. SwitchValues reads the replay switches,
+		// as the saturation analyzer's does.
+		readers: []string{"Name", "StateTimeout", "SlopeHoldFor", "Judging", "PathCounts", "TakeLearnerReports",
+			"ReadsModelInputs", "ReadsRouterProcessing", "ObserveModelInputs", "ModelPrefillAsk", "RefitModel", "KeepsModelWindows",
+			"ExportModelWindows", "RestoreModelWindows", "TPOTBelowBand", "SwitchValues"},
 		// WithSettleView hands the slo line the engine's settle tracker; the
 		// replay hands it its own, as it does k2's (settle.go).
 		// WithPrefillEstimates hands it the saturation analyzer's prefill
 		// estimates; the replay hands it its own saturation analyzer.
+		// WithModelRefits sets the v2 learners' refit cadence; ModelV2At sets
+		// its own.
 		builders: []string{"WithClock", "WithStateTimeout", "WithSlopeHoldFor", "WithRecorder", "WithSettleView",
-			"WithOptimizationInterval", "WithPrefillEstimates"},
+			"WithOptimizationInterval", "WithPrefillEstimates", "WithModelRefits"},
 		seams: []string{"SetSwitchesForReplay"},
 	},
 	reflect.TypeFor[*throughput.ThroughputAnalyzer](): {
@@ -346,31 +369,51 @@ func TestSwitchHooks_NoProductionPathCallsThem(t *testing.T) {
 			}
 		}
 		seam := func(name string) bool { return name == "SetSwitchesForReplay" || name == "ReplaySwitchNames" }
+		// A reference, not only a call: a method value (h := a.SetSwitchesForReplay)
+		// reaches the hook as surely. A definition's own name is no reference.
+		defs := map[*ast.Ident]bool{}
+		for _, decl := range f.Decls {
+			if fn, ok := decl.(*ast.FuncDecl); ok {
+				defs[fn.Name] = true
+			}
+		}
+		// Every identifier counts: a selector's Sel (a.SetSwitchesForReplay)
+		// is one, as is a bare name in the defining package.
 		ast.Inspect(f, func(n ast.Node) bool {
-			if call, ok := n.(*ast.CallExpr); ok {
-				switch fn := call.Fun.(type) {
-				case *ast.SelectorExpr:
-					if seam(fn.Sel.Name) {
-						callers = append(callers, rel)
-					}
-				case *ast.Ident:
-					if seam(fn.Name) {
-						callers = append(callers, rel)
-					}
-				}
+			if id, ok := n.(*ast.Ident); ok && seam(id.Name) && !defs[id] {
+				callers = append(callers, filepath.ToSlash(rel))
 			}
 			return true
 		})
 		return nil
 	})
 	require.NoError(t, err)
-	// The walk reached the five hooks themselves, so it read the packages
-	// that define them, and the rest of the tree with them.
-	require.Equal(t, 5, defined, "the walk found %d SetSwitchesForReplay definitions in %d files", defined, files)
+	// The walk reached the six hooks themselves (saturation, slo, throughput,
+	// the capacity store, settle and the steady-state engine), so it read the
+	// packages that define them, and the rest of the tree with them.
+	require.Equal(t, 6, defined, "the walk found %d SetSwitchesForReplay definitions in %d files", defined, files)
 	// ReplaySwitchNames: saturation's, slo's, throughput's and settle's.
 	require.Equal(t, 4, namesDefined, "the walk found %d ReplaySwitchNames definitions", namesDefined)
-	assert.Empty(t, callers, "a production path calls a replay switch hook")
+	// One production path may: the controller's LLMSM_ANALYZER_SWITCHES,
+	// applied once when the engine builds its analyzers. The walk must find
+	// it there, or the exception is held open for code that is gone.
+	var others []string
+	allowed := 0
+	for _, c := range callers {
+		if c == controllerSwitchesFile {
+			allowed++
+			continue
+		}
+		others = append(others, c)
+	}
+	require.Positive(t, allowed, "%s no longer reaches the switch hooks: drop its exception", controllerSwitchesFile)
+	assert.Empty(t, others, "a production path calls a replay switch hook")
 }
+
+// controllerSwitchesFile is the one production file that may reach the replay
+// switch hooks: it turns on the switches LLMSM_ANALYZER_SWITCHES lists, once,
+// when the engine builds its analyzers.
+const controllerSwitchesFile = "internal/engines/steadystate/analyzer_switches.go"
 
 func moduleRoot(t *testing.T) string {
 	t.Helper()
@@ -429,7 +472,9 @@ func ttftInput() domain.AnalyzerInput {
 			TTFTBuckets: []domain.LatencyBucket{{UpperBound: 1, Rate: 2}, {UpperBound: inf, Rate: 2.5}},
 			TPOTSumRate: 0.0625, TPOTCountRate: 2.5,
 			TPOTBuckets:            []domain.LatencyBucket{{UpperBound: 0.05, Rate: 2.25}, {UpperBound: inf, Rate: 2.5}},
-			FlowControlWaitBuckets: []domain.LatencyBucket{{UpperBound: 0.01, Rate: 2}, {UpperBound: inf, Rate: 2.5}}},
+			FlowControlWaitBuckets: []domain.LatencyBucket{{UpperBound: 0.01, Rate: 2}, {UpperBound: inf, Rate: 2.5}},
+			ProcessingBuckets:      []domain.LatencyBucket{{UpperBound: 0.05, Rate: 1.5}, {UpperBound: inf, Rate: 2.5}},
+			ProcessingSumRate:      0.25, ProcessingCountRate: 2.5},
 		FlowControlPools: []domain.FlowControlPool{{WindowSeconds: 300,
 			EffectiveSaturation: 0.875, EffectiveSaturationKnown: true,
 			PrefillSaturation: 0.375, PrefillSaturationKnown: true, DecodeSaturation: 0.875, DecodeSaturationKnown: true,
@@ -460,7 +505,8 @@ var r1Goldens = append([]string{ttftThreePodsFixture, ttftSaturatedFixture, ttft
 var ttftFieldNames = []string{"QueueLengthKnown", "AvgServiceTimeKnown", "AvgTTFTKnown", "PromptTokensBuckets",
 	"OutputTokensBuckets", "TTFTBuckets", "AvgQueueTime", "AvgQueueTimeKnown", "QueueTimeBuckets", "AvgPrefillTime",
 	"AvgPrefillTimeKnown", "AvgKVTransferTime", "AvgKVTransferTimeKnown", "TPOTBuckets", "QueueMin", "QueueMinKnown",
-	"RouterLatency", "FlowControlWaitBuckets", "FlowControlPools", "EffectiveSaturation", "PrefillSaturation",
+	"RouterLatency", "FlowControlWaitBuckets", "ProcessingBuckets", "ProcessingSumRate", "ProcessingCountRate",
+	"FlowControlPools", "EffectiveSaturation", "PrefillSaturation",
 	"DecodeSaturation", "DispatchedRate", "OutcomesKnown"}
 
 // Part 3 (analyzer-learner.md, 2.9): every Analyze records the TTFT model's

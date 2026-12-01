@@ -1,0 +1,55 @@
+# The slo analyzer can keep each model's v2 latency window across a controller
+# restart, one ConfigMap per model in the controller's own namespace, when
+# LEARNED_STATE_SNAPSHOT is on and its window switch (slo-v2-window-evidence)
+# is on; the switch is off in this release, so nothing uses this Role yet.
+# The ConfigMaps are a fixed set of slots, scaling-manager-model-window-v1-0
+# to -15 (the analyzer keeps at most 16 windows at once), labelled
+# app.kubernetes.io/component=model-window. The manager Role reads and lists
+# ConfigMaps here; this Role writes them.
+#
+# A namespaced Role, so it installs in both scopes. update and delete are
+# limited to the slots by name, so no other ConfigMap in this namespace -- the
+# configuration, the learned state, the controller status -- can be changed
+# through it. create cannot be limited by name: the authorizer does not know
+# the name of an object that does not exist yet. delete is the cleanup of a
+# model whose window is no longer kept; its window's namespace is another
+# than this one, so an owner reference cannot do it.
+# internal/engines/steadystate/model_window_store_test.go holds this list to
+# the names the store writes.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  labels:
+    app.kubernetes.io/name: scaling-manager
+  name: model-window-role
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - configmaps
+  resourceNames:
+  - scaling-manager-model-window-v1-0
+  - scaling-manager-model-window-v1-1
+  - scaling-manager-model-window-v1-2
+  - scaling-manager-model-window-v1-3
+  - scaling-manager-model-window-v1-4
+  - scaling-manager-model-window-v1-5
+  - scaling-manager-model-window-v1-6
+  - scaling-manager-model-window-v1-7
+  - scaling-manager-model-window-v1-8
+  - scaling-manager-model-window-v1-9
+  - scaling-manager-model-window-v1-10
+  - scaling-manager-model-window-v1-11
+  - scaling-manager-model-window-v1-12
+  - scaling-manager-model-window-v1-13
+  - scaling-manager-model-window-v1-14
+  - scaling-manager-model-window-v1-15
+  verbs:
+  - update
+  - delete
+- apiGroups:
+  - ""
+  resources:
+  - configmaps
+  verbs:
+  - create

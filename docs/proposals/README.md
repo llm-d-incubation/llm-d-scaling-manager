@@ -105,6 +105,10 @@ Read the review first; the implementation design says what was built.
   model. Holds the live count when our trigger is alone; stays inert beside
   KEDA's own triggers so KEDA scales and we observe. Records the audit of what
   compares against the controller's own previous output.
+- **[Passive mode without KEDA](passive-without-keda.md)** — implemented. When
+  the KEDA CRD is absent the controller registers labelled Deployments and
+  LeaderWorkerSets itself, every model is passive, and active is refused with
+  a status; the one manifest applies without the `keda.sh` kinds.
 - **[Scaling a DisaggregatedSet](disaggregatedset.md)** — built. How the LWS
   project's prefill/decode object scales (independent roles, one `/scale` per
   role through `DisaggregatedSetRoleScaler`), what that means for us, the role
@@ -230,6 +234,12 @@ last; it is the unit change that makes the other two land.
   restore never makes a figure younger; leader-only writes, deletion flushes,
   off by default. Supersedes the Prometheus refit in ev-shindin/llm-scaling-manager#116, which cannot
   attribute old readings to a variant now that learned state is per variant.
+- **[Learned state: share the evidence, keep the estimates per consumer](shared-evidence-per-consumer-estimates.md)**
+  — proposed; nothing built. The snapshot holds the controller's estimates (a k2 biased low on purpose, held lines
+  and floor B, lower bounds), and the capacity planner inherits them. Split it into shared evidence (readings,
+  clocks, settle flags, tier, engine arguments) and estimates per consumer, sort the 18 `PlannerSwitches` into
+  evidence and estimator rows, reuse across variants by partial pooling instead of equality keys, and restore the
+  ITL windows at a restart (#520). Staged switches, with recordings and the `v1` snapshot byte-identical.
 - **[SLO tiers](slo-tiers.md)** — phase 0 (the analyzer, observing) and step
   2a (the TTFT curve's inputs, observed) built; nothing that changes a replica
   count is. A separate `slo` analyzer prices each variant at the fill where its
@@ -262,6 +272,21 @@ last; it is the unit change that makes the other two land.
   second source: calibrated on the fleet's own recording first, measured terms
   always winning, every simulated figure flagged. Phase 0 scores both
   simulators on our recordings before any planner code.
+- **[Capacity planner: fit in the background, price against a snapshot](capacity-planner-async-fit.md)**
+  — proposed; nothing built. Opening a source replays it on every open (1 to 4 s
+  on a lab recording, 7 minutes on a production day). Fits each source in the
+  background into an immutable snapshot keyed by the source and its fit options,
+  published in stages; prices the point before the band; pre-evaluates the knobs
+  around the one on screen while idle; and, in cluster, starts from #540's shared
+  evidence. The 202 while a fit runs is opt-in, so existing clients are unchanged.
+- **[Predicted latency and capacity in the controller](predicted-latency-in-controller.md)**
+  — proposed, skeleton built. The capacity planner's latency and capacity
+  figures carried into the analyzers that own each quantity, from shared
+  model code: per quantity, the signals, the learner (an existing one, or a
+  v2 mode of it), the owning analyzer, its series, the switch, and what waits
+  for the models' freeze; the parity test and the turn-on rule. Built,
+  switched off: the v2 inputs as collector signals, the shared builders, and
+  the slo analyzer's coverage series.
 - **[Record for the capacity planner from the controller](controller-recording.md)**
   — proposed. Makes the learner recorder an operator option: a live
   `plannerRecording` settings key over an always-mounted `emptyDir` (a PVC at

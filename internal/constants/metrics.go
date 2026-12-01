@@ -75,11 +75,27 @@ const (
 	// request_queue_time_seconds). Collected per pod as a [1m] mean
 	// (registration.QueryAvgPrefillTime, ReplicaMetrics.AvgPrefillTime) and
 	// recorded for the TTFT model of the what-if proposal
-	// (docs/proposals/slo-capacity-planner-ttft.md); no analyzer reads it yet.
+	// (docs/proposals/slo-capacity-planner-ttft.md), and read by the slo
+	// analyzer's joint TTFT window for its queue-free minutes.
 	// It is not a capacity: with batching, concurrent requests each report
 	// their own prefill duration, so the sum over-counts wall-clock and a
 	// per-request figure understates what the replica does.
 	VLLMRequestPrefillTimeSeconds = "vllm:request_prefill_time_seconds"
+
+	// VLLMRequestDecodeTimeSeconds is the time a request spent in the DECODE
+	// phase, from its first token to its last (vLLM v0.34
+	// vllm/v1/metrics/loggers.py). Its histogram is recorded per pod behind
+	// the recording's timing option (registration.QueryDecodeTimeBuckets,
+	// ReplicaMetrics.DecodeTimeBuckets); nothing reads it yet.
+	VLLMRequestDecodeTimeSeconds = "vllm:request_decode_time_seconds"
+
+	// VLLMNIXLXferTimeSeconds is the duration of one NIXL KV transfer, one
+	// observation per transfer handle (vLLM v0.34
+	// vllm/distributed/kv_transfer/kv_connector/v1/nixl/stats.py). Its mean
+	// is collected (registration.QueryAvgKVTransferTime) and its histogram
+	// recorded behind the recording's timing option
+	// (registration.QueryKVTransferTimeBuckets).
+	VLLMNIXLXferTimeSeconds = "vllm:nixl_xfer_time_seconds"
 
 	// VLLMTimePerOutputTokenSecondsSum tracks the sum of time per output token across all requests.
 	// Used with VLLMTimePerOutputTokenSecondsCount to calculate ITL (Inter-Token Latency).
@@ -392,7 +408,9 @@ const (
 	// ConfigMap that were rejected at its last load (labels: namespace,
 	// configmap). A rejected entry keeps the previous entry under its key in
 	// force when there was one; either way the ConfigMap does not say what is
-	// running, so any value above 0 needs fixing.
+	// running, so any value above 0 needs fixing. Under the settings
+	// ConfigMap's name it is the LLMSM_ANALYZER_SWITCHES names refused at
+	// start, wherever the value was set; absent when none was.
 	LLMSMConfigRejectedEntries = "llmsm_config_rejected_entries"
 
 	// LLMSMConfigUnknownKeys is the number of keys, across the entries of one
@@ -494,7 +512,8 @@ const (
 	// are serving that the target does not own".
 	LLMSMAnalyzerObservedReplicas = "llmsm_analyzer_observed_replicas"
 	// LLMSMConfigInfo is an info-style gauge that exposes the scaling manager configuration as labels.
-	// Labels: analyzer_name, limiter_enabled, scale_to_zero_enabled
+	// Labels: analyzer_name, limiter_enabled, scale_to_zero_enabled,
+	// analyzer_switches
 	LLMSMConfigInfo = "llmsm_config_info"
 
 	// LLMSMConfigOptimizationIntervalSeconds is a gauge that tracks the optimization interval in seconds.
@@ -1295,7 +1314,10 @@ const (
 	LabelAnalyzerName       = "analyzer_name"
 	LabelLimiterEnabled     = "limiter_enabled"
 	LabelScaleToZeroEnabled = "scale_to_zero_enabled"
-	LabelQueryType          = "query_type"
+	// LabelAnalyzerSwitches is the analyzer switches LLMSM_ANALYZER_SWITCHES
+	// turned on at start, sorted and comma-separated; "" when none.
+	LabelAnalyzerSwitches = "analyzer_switches"
+	LabelQueryType        = "query_type"
 	// LabelUnit names the unit of a metric value. Applied to
 	// llmsm_required_capacity and llmsm_spare_capacity, whose values are a
 	// "continuous" token magnitude. It is retained as a stable part of those
@@ -1334,6 +1356,12 @@ const (
 	// They run in a namespace with a TTFT target and while recording; the
 	// pricing is shadow, so a failure here never touches scaling either.
 	QueryTypeTTFTInputs = "ttft_inputs"
+	// QueryTypeSLOModelInputs is every query only the slo analyzer's v2
+	// latency models read (slo.SwitchV2Inputs): the per-pod inputs no other
+	// analyzer reads, and the router's TPOT histogram. A query a recording
+	// or a TTFT target issues too is counted under that type instead. The
+	// models are shadow, so a failure here never touches scaling.
+	QueryTypeSLOModelInputs = "slo_model_inputs"
 )
 
 // Value for the LabelUnit Prometheus label: the metric carries an absolute

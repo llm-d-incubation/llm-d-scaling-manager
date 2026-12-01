@@ -70,12 +70,7 @@ type Tracker struct {
 	// under Admission.BaselineFromFloor (below_band.go). Cleared with the
 	// key's window (clearWindowLocked), swept with the key, and aged out at
 	// DefaultObservationMaxAge.
-	belowBand map[string]*belowBandState
-}
-
-// belowBandState is a key's steady readings below the band.
-type belowBandState struct {
-	readings []Observation
+	belowBand map[string]*Evidence
 }
 
 // heldSlope is a key's last fitted A, when it was fitted, and the engine
@@ -133,7 +128,7 @@ func NewTracker() *Tracker {
 		aboveSteady: map[string]*Window{},
 		latches:     map[string]tierLatch{},
 		revisions:   map[string]revisionState{},
-		belowBand:   map[string]*belowBandState{},
+		belowBand:   map[string]*Evidence{},
 	}
 }
 
@@ -418,10 +413,12 @@ func (t *Tracker) Observe(key, variant string, rows []domain.ReplicaMetrics, adm
 			if adm.BaselineFromFloor && steady && rm.AvgITL > 0 && !math.IsInf(rm.AvgITL, 0) {
 				st := t.belowBand[key]
 				if st == nil {
-					st = &belowBandState{}
+					st = &Evidence{}
 					t.belowBand[key] = st
 				}
-				st.readings = keepBelowBand(st.readings, Observation{K: k, ITLSec: rm.AvgITL, Timestamp: now, pod: rm.PodName})
+				// The tracker does not read a reading's sequences yet: 0 is
+				// "not read" (BelowBandByCount).
+				st.KeepBelowBand(Observation{K: k, ITLSec: rm.AvgITL, Timestamp: now, pod: rm.PodName}, 0)
 			}
 		case k > hi && !adm.atSequenceCap(rm):
 			r.AboveBand++
@@ -442,7 +439,7 @@ func (t *Tracker) Observe(key, variant string, rows []domain.ReplicaMetrics, adm
 			// Add drops nothing the cases above let through but a k above a
 			// full cache, which the collector never reports; counted as
 			// above the band all the same.
-			if w.add(Observation{K: k, ITLSec: rm.AvgITL, Timestamp: now, settling: settling, pod: rm.PodName}) {
+			if w.add(Observation{K: k, ITLSec: rm.AvgITL, Timestamp: now, settling: settling, pod: rm.PodName, tokens: adm.readingTokens(rm)}) {
 				r.AboveBand++
 			} else {
 				r.Offered++
@@ -452,7 +449,7 @@ func (t *Tracker) Observe(key, variant string, rows []domain.ReplicaMetrics, adm
 				}
 				switch {
 				case steady:
-					sw.add(Observation{K: k, ITLSec: rm.AvgITL, Timestamp: now, pod: rm.PodName})
+					sw.add(Observation{K: k, ITLSec: rm.AvgITL, Timestamp: now, pod: rm.PodName, tokens: adm.readingTokens(rm)})
 				case settling:
 					r.Unsteady++
 					r.Settling++
@@ -497,8 +494,8 @@ func (t *Tracker) Observe(key, variant string, rows []domain.ReplicaMetrics, adm
 	var floor Observation
 	var haveFloor bool
 	if st := t.belowBand[key]; adm.BaselineFromFloor && st != nil {
-		st.readings = pruneBelowBand(st.readings, now)
-		floor, haveFloor = belowBandPoint(st.readings, lo)
+		st.PruneBelowBand(now)
+		floor, haveFloor = st.BelowBandPoint(lo)
 	}
 	t.mu.Unlock()
 
@@ -625,7 +622,7 @@ func (t *Tracker) Observe(key, variant string, rows []domain.ReplicaMetrics, adm
 // (Admission.HoldsFloorBaseline), and when it was read from the floor.
 //
 // The floor is read from readings at most DefaultObservationMaxAge old
-// (pruneBelowBand), so a fleet held inside the band longer than that, none of
+// (Evidence.PruneBelowBand), so a fleet held inside the band longer than that, none of
 // its replicas below it, reads no floor; without the hold its line went back
 // to DefaultBaselineSec, and its slope stepped up with no change in load
 // (issue llm-d-incubation/llm-d-scaling-manager#333). B is the engine's own
@@ -1540,13 +1537,24 @@ func (t *Tracker) RestoreSlope(key string, s Slope) {
 	}
 }
 
-// SetBaseline sets the key's intercept, of unknown age: one put back from a
-// stash carries no stamp.
+// SetBaseline sets the key's intercept, of unknown age: SetBaselineAt with a
+// zero stamp.
 func (t *Tracker) SetBaseline(key string, b float64) {
+	t.SetBaselineAt(key, b, time.Time{})
+}
+
+// SetBaselineAt sets the key's intercept and when it was last admitted: one
+// put back from a stash carries the stamp it was put aside with. A zero stamp
+// is an intercept of unknown age.
+func (t *Tracker) SetBaselineAt(key string, b float64, at time.Time) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.baselines[key] = b
-	delete(t.baselineAt, key)
+	if at.IsZero() {
+		delete(t.baselineAt, key)
+	} else {
+		t.baselineAt[key] = at
+	}
 }
 
 // WindowLen is how many readings the window filed under key holds, 0 when there

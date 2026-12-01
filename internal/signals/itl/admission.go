@@ -198,6 +198,28 @@ type Admission struct {
 	TierPrice TierPrice
 	// OLSLatched, on a refit only (Refit), is KeyReadings.OLSLatched.
 	OLSLatched bool
+	// RowWeighted weights each reading of the full fit (Fit) by its
+	// replica's generation token rate over the reading's window, where every
+	// reading of the fit carries one: a rate, not a count of tokens, the two
+	// in proportion only where every reading's window is as long. A
+	// reading's ITL is a mean over its tokens, so
+	// a quiet minute of a few tokens otherwise pulls the line as hard as a
+	// busy one (the expert review's ml-stats F3). Without it, or where any
+	// reading lacks its tokens, each reading weighs one, as before. The
+	// pinned fit is not changed. The saturation analyzer sets it under a
+	// planner-only switch (saturation.SwitchITLLineRowWeighted).
+	RowWeighted bool
+}
+
+// readingTokens is the weight a reading of rm takes in the full fit
+// (Observation.tokens): its generation token rate where known, and 0
+// without RowWeighted, so nothing else a reading holds changes.
+func (a Admission) readingTokens(rm domain.ReplicaMetrics) float64 {
+	if !a.RowWeighted || !rm.GenerationTokenRateKnown || !(rm.GenerationTokenRate > 0) ||
+		math.IsInf(rm.GenerationTokenRate, 0) {
+		return 0
+	}
+	return rm.GenerationTokenRate
 }
 
 // MaxNumSeqsSourceNone is Admission.MaxNumSeqsSource when no cap is stated:
@@ -222,7 +244,19 @@ type PolicyReader interface {
 // fitted within SlopeHoldFor, and not under other engine arguments. Arguments
 // unknown on either side are not a change, as the saturation analyzer's own
 // window reset (itlUnderArgs) treats them.
+//
+// An A fitted through a floor's B (heldSlope.floorB) is held only under
+// BaselineFromFloor. Live, a key without it never fits through a floor, but a
+// slope restored from a snapshot (RestoreSlope) can carry one: held, it
+// would price the line through the floor's B with the switch off, as the
+// capacity planner's replay did on every cycle of a restored recording
+// (issue llm-d-incubation/llm-d-scaling-manager#373). Nor is A paired with
+// another B (pin): it is the slope of the floor's line, not of the
+// default's, so it is not held at all.
 func (a Admission) mayHold(s heldSlope, now time.Time) bool {
+	if s.floorB > 0 && !a.BaselineFromFloor {
+		return false
+	}
 	if a.SlopeHoldFor > 0 && now.Sub(s.fittedAt) > a.SlopeHoldFor {
 		return false
 	}

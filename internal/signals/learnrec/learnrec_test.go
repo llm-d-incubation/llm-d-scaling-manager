@@ -220,3 +220,30 @@ func TestCodec_ARawKeepsItsBytes(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, string(b), string(again))
 }
+
+// panicsOnce is a recorded value whose read back panics the first time, as a
+// decoder's own bug would, and reads back after.
+type panicsOnce struct{ V int }
+
+var panicsOnceRead int
+
+func (p panicsOnce) RecordedValue() any { return p.V }
+
+func (p *panicsOnce) SetRecordedValue(v int) error {
+	panicsOnceRead++
+	if panicsOnceRead == 1 {
+		panic("the decoder's own")
+	}
+	p.V = v
+	return nil
+}
+
+// A panic in decoding data that is valid JSON is the decoder's own: it is
+// raised again, not read a second time through Unmarshal, which would hide
+// it behind a value decoded on the retry.
+func TestCodec_DecodeCheckedKeepsTheDecodersPanic(t *testing.T) {
+	panicsOnceRead = 0
+	var v struct{ P panicsOnce }
+	assert.PanicsWithValue(t, "the decoder's own", func() { _ = DecodeChecked([]byte(`{"P":1}`), &v) })
+	assert.Equal(t, 1, panicsOnceRead, "the data was decoded again")
+}

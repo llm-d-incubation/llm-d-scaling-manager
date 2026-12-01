@@ -24,6 +24,12 @@ hands the optimizer `namedResults[0]`, saturation's.
 | `internal/metrics` (`slo_metrics.go`) | `PublishSLO`, `SweepSLO`, `DeleteSLOModel` |
 | `internal/engines/steadystate` | the engine's calls into it (below) |
 
+The v2 TPOT model's decode cycle reads a row's accepted drafts per step
+against `num_speculative_tokens` under `spec-accepted-at-most-k`
+(`spec_accepted.go`). It is off from the constructor and on in the planner.
+The rule it shares with the ITL line is on
+[the saturation analyzer's page](saturation-analyzer.md#itl-per-accepted-token-speculative-decoding).
+
 The TTFT pricing's switches, each a `TTFTFleet` field and a replay switch:
 
 - `ProcessorSharing` (`slo-ttft-processor-sharing`, on): the prefill pods and
@@ -57,10 +63,19 @@ The TTFT pricing's switches, each a `TTFTFleet` field and a replay switch:
   stays off until a cluster staircase with several held steps past the onset
   passes
   ([the router stage](../proposals/slo-capacity-planner-ttft.md#as-built-the-router-stage)).
-  The analyzer has no switch for `TTFTFleet.RouterWaitInPrefill`, which the
-  capacity planner turns on by default (`whatif.DefaultRouterWaitInPrefill`,
-  #287), so past the prefill onset the planner's flag is `FlowControlWaitPriced`
-  where the analyzer's is `AboveFlowControlOnset`.
+- `RouterWaitInPrefill` (`slo-ttft-router-wait-in-prefill`, off from the
+  constructor; the CLI's `--router-wait-in-prefill`, on by default there,
+  `whatif.DefaultRouterWaitInPrefill`, #287): over the same range takes the
+  router's wait as already inside the processor-sharing prefill price
+  (`ttftInputs.routerWaitInPrefill`, `TTFTFleet.RouterWaitInPrefill`). No
+  figure moves; the flag is `FlowControlWaitPriced` in place of
+  `AboveFlowControlOnset`, the verdict is read from the figure, and the
+  published rate may pass the onset. Off, past the prefill onset the planner's
+  flag is `FlowControlWaitPriced` where the analyzer's is
+  `AboveFlowControlOnset`; on, the analyzer prices the planner's fleet as the
+  planner does at its defaults
+  (`TestTTFT_TheRouterWaitInPrefillSwitchIsThePlannersPrice`, issue #367).
+  Turning it on by default waits for a live check with the controller.
 - `PSOnsets` (`slo-ttft-ps-onsets`, off, the CLI's `--ps-onsets` default):
   places the prefill onset on the processor-sharing stage
   (`prefillPlan.psMeanScore`, `ttftPlan.placement`) at `Prefill.RunningCap`.
@@ -82,15 +97,33 @@ it. On:
 - V_P's rescale along the curve reads `I_eff + 2h`, `h` the cached tokens,
   not `I_eff` (`Prefill.shapedVP`, `attentionSpan`). Each computed token
   attends over the cached ones too: at 32k with a 75% hit a pod computes the
-  8k a fresh 8k prompt does, but V_P reads about 1.7x high without it. `h`
-  is `I_eff·hit/(1 − hit)`, from each side's measured hit rate, not the
-  whole prompt less `I_eff` (the two are read over different windows). It
-  needs both whole prompts known and a hit rate above
+  8k a fresh 8k prompt does, but V_P reads about 1.7x high without it.
+  Where the prefill rows read the computed prompt and the whole one, `h` is
+  each side's cached context, every tier's hits counted
+  (`pricedFleet.cachedContext`, `Prefill.CachedContextRead`, issue #383):
+  the question's from the computed-token hit of the same rows and minutes,
+  V_P's from `VPWholePromptTokens − VPPromptTokens`. A token served from a
+  host, disk or peer tier is a miss to the prefix-cache hit rate, yet the
+  prompt attends over it. A prompt netted from a whole one
+  (`--assume-input-tokens`, a backtest's step) reads `h` as the whole less
+  the netted one, so no token is both computed and cached, and only where
+  `slo-ttft-computed-hit` netted it by every tier's hit: netted by the
+  prefix-cache hit rate, a tier's tokens are priced as computed. Only where
+  they are not read is `h`
+  `I_eff·hit/(1 − hit)`, from each side's prefix-cache hit rate. It needs
+  both whole prompts known and a cached share above
   `MaterialPrefixHitMove` on either side; otherwise the rescale is as
   before.
 - The planner nets an assumed prompt by a stated hit rate (`--prefix-hit`),
   else the prefill variant's, not the decode variant's
   (`pricedFleet.effectivePrompt`).
+- A backtest's step is priced at the prompt its own prefill pods computed,
+  their computed tokens over their requests
+  (`whatifapi.Knobs.PrefillComputedTokens`, `pricedFleet.stepComputedPrompt`),
+  and `h` is its whole prompt less that. Off, the step's whole prompt is
+  netted by the fit's hit, so a step that hit, tested against a fit that did
+  not, is priced as if it computed the whole prompt. A step's hit at or under
+  `MaterialPrefixHitMove` moves nothing.
 - The KV transfer scales with the tokens it moves, the whole prompt less the
   decode variant's hits (`pricedFleet.transferPerToken`).
 
@@ -99,8 +132,11 @@ the hit rate V_P was read at (`VPWholePromptTokens`, `VPPromptHitRate`), and
 `VPShapeMoved` is raised where the hits moved (`Prefill.prefixMoved`): the
 hit rate by more than `MaterialPrefixHitMove` (0.1, stated, not measured),
 or the whole prompt by more than `MaxVPShapeRatio` with a hit rate above 0.1
-on either side. A state that recorded no whole prompt raises nothing new. No
-committed recording has a prefix hit, so no golden moves.
+on either side. With the switch on and the cached context read, the hit on
+each side is its cached share of the whole prompt, as the rescale prices it,
+not the prefix-cache hit rate: like with like (issue #383). A state that
+recorded no whole prompt raises nothing new. No committed recording has a
+prefix hit, so no golden moves.
 
 `ComputedHit` (`slo-ttft-computed-hit`, planner-only, off from the
 constructor) nets a whole prompt the planner prices for the prefill pods
@@ -119,6 +155,16 @@ showed, and V_P is read from that counter. Details:
 - A hit the question states (`--prefix-hit`, an `IL/OL/hit` shape) still
   governs. One the load's cycles filled in (`whatifapi.Knobs.PrefixHitRead`)
   does not.
+- The load's shape (`--shape load`, the report's default) is netted this way
+  with the switch off too (`pricedFleet.loadShapeRead`): its hit is the
+  decode variant's, which on a P/D fleet is not the prefill pods'. Its prompt
+  is then in computed tokens, so it keeps the served-work floor
+  (`pricedFleet.servedComputed`).
+- So is a whole prompt read from the source's own cycles with no hit stated
+  (`whatifapi.Knobs.PromptTokensRead`): a day plan's bucket at its own shape
+  (`readShape`) and a backtest's step. `loadShapeRead` is the one rule for
+  both. A stated prompt (`--assume-input-tokens`, a stated mix, a plan's
+  bucket edges) is netted as before.
 - It applies only where the computed-token hit or the hit it replaces is
   above `MaterialPrefixHitMove`. No committed recording has a hit, so it
   moves no golden.
@@ -172,14 +218,19 @@ price took that load as free.
   flagged `TierLoadUnmeasured`. A recording with no split by tier, where the
   computed-token hit is above `MaterialPrefixHitMove`, is flagged
   `TierSplitUnread`.
-- **The attention span (issue #311).** With `slo-ttft-prefix-attention` on
-  too, the span's cached context is the whole prompt less the computed one,
-  every tier's hits counted (`whatif.Prefill.CachedContextRead`): the
-  question's from the computed-token hit of the same rows and minutes, V_P's
-  from `VPWholePromptTokens − VPPromptTokens`. The prefix-cache hit rate sees
-  the GPU's hits alone.
+- **The attention span** is `slo-ttft-prefix-attention`'s, whether this
+  switch is on or not: its cached context counts every tier's hits (issue
+  #383).
 - No committed recording reads the cached tokens by tier, so the switch moves
   no golden.
+- **Not on by default (issue #386).** On a private production P/D recording
+  with a host and a peer tier, neither this switch nor `slo-ttft-tier-kv-wait`
+  reads a figure newly under 0.8 of measured, and the KV wait brings the 75%
+  time split's median mean TTFT closer to measured. At the 50%
+  split, whose figures rest on a lower-bound V_P and read high, both raise
+  the median error and take figures from within 20% to more than 20% over,
+  which the issue's rule forbids. `learnreplay.PlannerSwitches` says when they
+  go on.
 
 `CachedTokenCost` (`slo-ttft-cached-token-cost`, planner-only, off from the
 constructor) prices the load of a cached prompt token. A token served from a
@@ -453,7 +504,79 @@ The engine holds the analyzer as `sloAnalyzer`, an interface
   `slo-itl-own-settle-reads-a-long-gap-as-first-seen`; off, a model
   `EvictStale` did not evict reads the gap as an absence and settles;
 - `metrics.SweepSLO` every cycle, and `metrics.DeleteSLOModel` in
-  `pruneAnalyzerSeries` and `evictAllAnalyzerSeries`.
+  `pruneAnalyzerSeries` and `evictAllAnalyzerSeries`;
+- `restoreModelWindows` and `writeModelWindows`
+  (`internal/engines/steadystate/model_window_store.go`): the v2 learners'
+  windows, one ConfigMap per model. They run only with `LEARNED_STATE_SNAPSHOT`
+  on and `slo.SwitchV2WindowEvidence` on (`KeepsModelWindows`), which is off
+  from the constructor; off, they make no API call. The analyzer side is
+  `ExportModelWindows` and `RestoreModelWindows` (`model_window_evidence.go`):
+  a window is kept as `whatif.FitStep`s plus its last cycles, encoded by
+  `whatif.EncodeFitWindow` (format `v2w1`: packed, gzipped, base64). The
+  store wraps it in a `modelWindowDoc` (`version`, `writer`, `model` as
+  `namespace|model`, `window`) under the data key `v1` of one of
+  `modelWindowSlots` (`slo.ModelMaxWindows`, 16) slots,
+  `scaling-manager-model-window-v1-<i>`, whose annotations name the model.
+  The names are fixed so the Role can limit update and delete to them by
+  `resourceNames` (`TestModelWindowStore_RoleNamesTheSlots` holds the Role to
+  `modelWindowSlotNames`); create cannot be limited by name. What each slot
+  holds is `modelWindowStoreState.slots`: a model key, `slotFree`,
+  `slotOrphan`, `slotForeign` (not labelled, or written in another
+  namespace) or `slotCorrupt` (labelled, its `v1` document undecodable, of
+  another version, or naming no writer) (`modelWindowHolder`).
+  - **Restore.** On the first cycle the store lists the slots by label, with
+    their data: the only full list it makes. A list that fails is retried on
+    a backoff (`modelWindowRetry`: 1, 2, 4, 8, then 15 minutes), and nothing
+    is written until one succeeds. A document of another version, from
+    another namespace, or naming another model than its slot's annotations
+    is not handed over; nor is the older of two slots naming one model. The
+    analyzer then leaves out a window whose `Seen` (its last use, not the
+    document's `WrittenAt`) is older than `ModelWindow` or `StateTimeout`.
+    Each one left out is logged with its reason
+    (`ModelWindowsRestore.Reasons`), and its model starts empty. Each window
+    restored is marked written (`written`, its digest and `WrittenAt`), so
+    the first pass does not write it again.
+  - **Write.** At most one pass a minute. The store hands
+    `ExportModelWindows` its `due` test: a window is due when its digest
+    (variant pair, engine arguments, last step, step count) changed, so
+    about once per `ModelStep`, or after `learnedStateRefresh`, and not
+    while a failed write's backoff runs. The analyzer copies the windows due
+    under its lock and encodes them after releasing it; the others are
+    exported without their evidence, so the store still knows they are
+    kept. Each write is a get of the model's slot then a create or update,
+    retried on a conflict or a lost create (`retry.OnError`); a model with
+    no slot takes a free one, then one of a model no longer kept. A
+    Forbidden ends the pass. A document over `modelWindowMaxBytes`
+    (900 KiB), or over what other versions' documents leave of
+    `modelWindowMaxData` (960 KiB, `modelWindowBudget`), is not written and
+    never cut: the window stays in memory and the error is logged once. A
+    window that does not encode is not written, and its stored copy is
+    kept.
+  - **Cleanup.** At most once per `learnedStateRefresh` the store lists the
+    slots' metadata alone (`metav1.PartialObjectMetadataList`), and reads
+    afresh each slot that may hold a model the analyzer no longer exports
+    (deleted, forgotten, evicted, or not restored). It deletes only its own:
+    labelled as a slot, its `v1` document written in this namespace. A slot
+    holding another key too loses only `v1` (an update); one holding `v1`
+    alone is deleted with its UID and resourceVersion as preconditions. The
+    models live in other namespaces, so an owner reference cannot do it. A
+    `slotCorrupt` slot is freed by the sweep, or taken by a write, when
+    `reclaimable` says so: its annotations name no kept model (or the model
+    written), or it has stayed unreadable for `learnedStateRefresh`
+    (`modelWindowUnread.since`, in memory, so a restart restarts the clock);
+    never while its document decodes as another kept model's.
+  - **A v2 format.** The version is in both the slot names and the data key.
+    A v2 store takes new names (`scaling-manager-model-window-v2-<i>`), so
+    the Role's `resourceNames` change with it; a v2 controller ignores the
+    `v1-*` slots (not its slots), and they are removed by label
+    (`make undeploy-scaling-manager`, or the `kubectl delete -l` in
+    install-options).
+  - **Size.** A large P/D model's full window measured 326 KiB as a
+    document (`TestModelWindowEvidence_FitsAsTheCyclesFit` logs the
+    evidence size).
+  - **Tests.** `model_window_store_test.go` (fake client) and
+    `TestModelWindowStore_OnAnAPIServer` (envtest, run as a service account
+    bound to the rendered Roles only).
 
 The name `slo` is reserved: `reconcileExternalAnalyzers` does not run an
 external analyzer by that name.

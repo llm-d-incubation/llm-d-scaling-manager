@@ -102,7 +102,7 @@ func medianOf(xs []float64) float64 {
 }
 
 // rowsOf is the rows of variant that served, of the cycles from start on, and
-// those of them off a ramp by the line check's rule (lineSamples.onRamp), read
+// those of them off a ramp by the line check's rule (itl.BelowBandKeeper.OnRamp), read
 // over every cycle so that a row just after start has its past.
 func rowsOf(cycles []decodeCycle, start int, variant string) (served, still []domain.ReplicaMetrics) {
 	l := newLineSamples()
@@ -112,7 +112,7 @@ func rowsOf(cycles []decodeCycle, start int, variant string) (served, still []do
 			if rm.VariantName != variant || !rm.Ready || rm.FromWarmPool {
 				continue
 			}
-			ramp := l.onRamp(rm.PodName, fillAt{k: rm.KvUsageForITL(), kvReq: rowShape(rm).KVreq, at: c.at}, policy.ITLSteadiness())
+			ramp := l.below.OnRamp(rm.PodName, rm.KvUsageForITL(), rowShape(rm).KVreq, c.at, policy.ITLSteadiness())
 			if i < start {
 				continue
 			}

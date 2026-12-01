@@ -35,7 +35,7 @@ func TestSetConfigInfo(t *testing.T) {
 	}
 
 	// Set config info with different values
-	SetConfigInfo("saturation_analyzer_v2", true, false)
+	SetConfigInfo("saturation_analyzer_v2", true, false, []string{"slo-v2-nl-line", "slo-latency-estimates"})
 
 	// Verify the gauge
 	metrics, err := registry.Gather()
@@ -73,6 +73,11 @@ func TestSetConfigInfo(t *testing.T) {
 			if scaleToZeroEnabled != falseStr {
 				t.Errorf("Expected scale_to_zero_enabled 'false', got '%s'", scaleToZeroEnabled)
 			}
+
+			// The switches are published sorted, whatever order they came in.
+			if got := getLabelValue(m, constants.LabelAnalyzerSwitches); got != "slo-latency-estimates,slo-v2-nl-line" {
+				t.Errorf("Expected analyzer_switches 'slo-latency-estimates,slo-v2-nl-line', got '%s'", got)
+			}
 		}
 	}
 	if !found {
@@ -88,8 +93,8 @@ func TestSetConfigInfo_OnlyLatestConfigPresent(t *testing.T) {
 
 	// Set multiple different configurations
 	// Due to Reset(), only the last one should be present
-	SetConfigInfo("saturation_analyzer_v1", false, false)
-	SetConfigInfo("saturation_analyzer_v2", true, true)
+	SetConfigInfo("saturation_analyzer_v1", false, false, nil)
+	SetConfigInfo("saturation_analyzer_v2", true, true, nil)
 
 	// Verify only the last configuration is present
 	metrics, err := registry.Gather()
@@ -182,7 +187,7 @@ func TestConfigStateMetrics_NilSafety(t *testing.T) {
 	}()
 
 	// Should not panic when metrics are not initialized
-	SetConfigInfo("test_analyzer", true, false)
+	SetConfigInfo("test_analyzer", true, false, nil)
 	SetConfigOptimizationInterval(30.0)
 }
 
@@ -193,7 +198,7 @@ func TestConfigStateMetrics_AllMetricsRegistered(t *testing.T) {
 	}
 
 	// Set all config metrics
-	SetConfigInfo("saturation_analyzer_v2", true, true)
+	SetConfigInfo("saturation_analyzer_v2", true, true, nil)
 	SetConfigOptimizationInterval(60.0)
 
 	// Gather all metrics

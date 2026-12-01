@@ -201,6 +201,11 @@ type SaturationAnalyzer struct {
 	// fit, which a fleet the router balances rarely spans -- dropped, a
 	// rollback priced the engine that measured it at the default intercept.
 	itlBaselineStash map[string]float64
+	// itlBaselineStashAt is when each put-aside baseline was last admitted,
+	// keyed like itlBaselineStash, for the baselines whose stamp is known: a
+	// rollback takes the stamp back with the baseline, so its age stays known.
+	// Not exported: a stash a snapshot brings back is of unknown age.
+	itlBaselineStashAt map[string]time.Time
 	// throughputHeld is the hold a put-aside throughput window had given when
 	// a rollback took it back, keyed like the stash (heldMark); a re-roll that
 	// sets the same window aside again resumes it. Not exported: a restart in
@@ -539,10 +544,20 @@ type SaturationAnalyzer struct {
 	// SwitchPlannerCapAtStepBudget (step_budget_cap.go): both off from the
 	// constructor; the second is planner-only.
 	muAtStepBudget, plannerCapAtStepBudget bool
+	// stepBudgetPromptReading is SwitchStepBudgetPromptReading: off from the
+	// constructor, on in the planner (learnreplay.PlannerSwitches), and never
+	// read here (the planner reads the step-budget class).
+	stepBudgetPromptReading bool
 	// prefillFBusyMinutes is SwitchPrefillFBusyMinutes, and
 	// itlHoldSteadySlope SwitchITLHoldSteadySlope: off from the
 	// constructor, planner-only (learnreplay.PlannerSwitches).
 	prefillFBusyMinutes, itlHoldSteadySlope bool
+	// itlLineRowWeighted is SwitchITLLineRowWeighted: off from the
+	// constructor, planner-only (learnreplay.PlannerSwitches).
+	itlLineRowWeighted bool
+	// prefillFPooledMinutes is SwitchPrefillFPooledMinutes: off from the
+	// constructor, planner-only (learnreplay.PlannerSwitches).
+	prefillFPooledMinutes bool
 	// moeBusiestRank is SwitchMoEBusiestRank (moe_busiest_rank.go): off
 	// from the constructor, planner-only.
 	moeBusiestRank bool
@@ -558,6 +573,10 @@ type SaturationAnalyzer struct {
 	// planner-only; the analyzer accepts it for the planner's replay
 	// (learnreplay.StatesFrom reads it) and reads it nowhere.
 	itlLineAtFloor bool
+	// itlBandIntercept is SwitchITLBandIntercept: off from the
+	// constructor, planner-only; the analyzer accepts it for the planner's
+	// replay (learnreplay.StatesFrom reads it) and reads it nowhere.
+	itlBandIntercept bool
 	// tpotRatioCensored is SwitchTPOTRatioCensored: off from the
 	// constructor, and never read here (the planner reads R_q).
 	tpotRatioCensored bool
@@ -567,6 +586,16 @@ type SaturationAnalyzer struct {
 	// decodeBurstFill is SwitchDecodeBurstFill: off from the constructor,
 	// and never read here (the planner prices the fill a request sees).
 	decodeBurstFill bool
+	// backtestStepOutputDispersion is SwitchBacktestStepOutputDispersion:
+	// off from the constructor, on in the planner
+	// (learnreplay.PlannerSwitches), and never read here (the planner's
+	// backtest prices each step's output spread).
+	backtestStepOutputDispersion bool
+	// itlSequenceAxis is SwitchITLSequenceAxis, and itlAggregatedPrefillShare
+	// SwitchITLAggregatedPrefillShare: off from the constructor, listed off
+	// in the planner (learnreplay.PlannerSwitches), and never read here (the planner
+	// fits and prices the line by sequences, itl_sequence_axis.go).
+	itlSequenceAxis, itlAggregatedPrefillShare bool
 	// prefillVPFloorServed is SwitchPrefillVPFloorServed: off from the
 	// constructor, planner-only (learnreplay.PlannerSwitches).
 	prefillVPFloorServed bool
@@ -582,6 +611,23 @@ type SaturationAnalyzer struct {
 	// prefillVPOccupancyPlateau is SwitchPrefillVPOccupancyPlateau: off
 	// from the constructor, planner-only (learnreplay.PlannerSwitches).
 	prefillVPOccupancyPlateau bool
+	// prefillVPPromptCoverage is SwitchPrefillVPPromptCoverage: off from
+	// the constructor, planner-only (learnreplay.PlannerSwitches).
+	prefillVPPromptCoverage bool
+	// prefillVPLoneRate is SwitchPrefillVPLoneRate: off from the
+	// constructor, planner-only (learnreplay.PlannerSwitches).
+	prefillVPLoneRate bool
+	// prefillVPServiceLine is SwitchPrefillVPServiceLine: off from the
+	// constructor, so the controller and its slo analyzer never read it;
+	// planner-only (learnreplay.PlannerSwitches).
+	prefillVPServiceLine bool
+	// prefillFLoadCurve is SwitchPrefillFLoadCurve: off from the
+	// constructor, planner-only (the capacity planner's
+	// --prefill-f-load-curve).
+	prefillFLoadCurve bool
+	// prefillHitAtCount is SwitchPrefillHitAtCount: off from the
+	// constructor, planner-only; the analyzer holds it for the name.
+	prefillHitAtCount bool
 	// itlAdaptiveFloor is SwitchITLAdaptiveBandFloor (itl_band_floor.go):
 	// off from the constructor, planner-only. itlFills is each model's
 	// decode engine fills over the horizon, and itlBandFloors the floor
@@ -630,6 +676,10 @@ type SaturationAnalyzer struct {
 	// queue_drain.go): on from the constructor; a replay turns it off
 	// (SetSwitchesForReplay).
 	queuePricedAsDrain bool
+	// queueDrainFluid is SwitchQueueDrainFluidAfterStart (queueing review
+	// F7, queue_drain.go): planner-only, off from the constructor; a replay
+	// turns it on (SetSwitchesForReplay, learnreplay.PlannerSwitches).
+	queueDrainFluid bool
 	// prefillKeepsPrompts is SwitchPrefillKeepsRouterPrompts
 	// (llm-d-incubation/llm-d-scaling-manager#51, throughput_floor.go): on
 	// from the constructor; a replay turns it off (SetSwitchesForReplay).
@@ -655,6 +705,14 @@ type SaturationAnalyzer struct {
 	// (llm-d-incubation/llm-d-scaling-manager#54, throughput_floor.go): on
 	// from the constructor; a replay turns it off (SetSwitchesForReplay).
 	floorTrustCompleted bool
+	// floorTrustOnShrinking is SwitchFloorTrustOnShrinkingQueue
+	// (throughput_floor.go): off from the constructor, on in the planner
+	// (learnreplay.PlannerSwitches).
+	floorTrustOnShrinking bool
+	// shareSplitCappedBacklog is SwitchShareSplitCappedBacklog
+	// (throughput_floor.go): off from the constructor, and off in the
+	// planner, which runs no share split.
+	shareSplitCappedBacklog bool
 	// drainHaircut is FirstReadHaircut; a test sets another to measure what
 	// the haircut buys.
 	drainHaircut float64
@@ -809,6 +867,7 @@ func NewSaturationAnalyzer(store *capacity.Store) *SaturationAnalyzer {
 		itlTracker:             itl.NewTracker(),
 		itlArgs:                make(map[string]string),
 		itlBaselineStash:       make(map[string]float64),
+		itlBaselineStashAt:     make(map[string]time.Time),
 		throughputHeld:         make(map[string]heldMark),
 		itlLines:               make(map[string]learnedLine),
 		startSeconds:           make(map[string]float64),
@@ -1276,6 +1335,11 @@ func (a *SaturationAnalyzer) evictStaleHistory() Evicted {
 	for key := range a.itlBaselineStash {
 		if base, _, _ := strings.Cut(key, "#"); a.variantIsStale(base, now, variantTimeout) {
 			delete(a.itlBaselineStash, key)
+		}
+	}
+	for key := range a.itlBaselineStashAt {
+		if _, stashed := a.itlBaselineStash[key]; !stashed {
+			delete(a.itlBaselineStashAt, key)
 		}
 	}
 	// Belt and braces, and deliberately kept as such. Today

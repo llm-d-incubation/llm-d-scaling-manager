@@ -70,10 +70,16 @@ func (f *flight[V]) waiters(key string) int {
 // so a caller whose shared call ended with that call's context (its client
 // gone) while its own is live asks again. A caller that ran fn itself never
 // asks again: a deadline error fn returned while the caller's context is
-// live (a Pricer's own timeout) would otherwise run fn forever.
+// live (a Pricer's own timeout) would otherwise run fn forever. The time a
+// caller waited on another's call is its Timing's StageWait.
 func (f *flight[V]) doFor(ctx context.Context, key string, fn func() (V, error)) (V, error) {
+	t := timingOf(ctx)
 	for {
+		start := t.clock()
 		v, shared, err := f.doShared(key, fn)
+		if shared {
+			t.Add(StageWait, t.clock().Sub(start))
+		}
 		if shared && err != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) && ctx.Err() == nil {
 			continue
 		}

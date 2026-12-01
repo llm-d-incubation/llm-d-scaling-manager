@@ -16,7 +16,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/whatifapi"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/whatifapi/apitest"
 )
@@ -114,7 +113,10 @@ func wantOf(r *wireResult) whatifapi.Figure {
 	f := whatifapi.Figure{Value: fp(a.Value), BoundBy: a.Basis.BoundBy, Flags: a.Flags, Sensitivity: spanWant(a.Sensitivity, a.Unit == unitSeconds),
 		Validation: a.Validation}
 	if a.Band != nil {
-		f.Band = &whatifapi.Band{Lo: a.Band.Lo, Hi: a.Band.Hi}
+		f.Band = &whatifapi.FigureBand{Lo: a.Band.Lo, Hi: a.Band.Hi, Blocks: a.Band.Blocks}
+	}
+	if a.Kappa != nil {
+		f.Kappa = fp(*a.Kappa)
 	}
 	if a.Basis.Uncapped > 0 {
 		f.Uncapped = fp(a.Basis.Uncapped)
@@ -124,6 +126,9 @@ func wantOf(r *wireResult) whatifapi.Figure {
 	}
 	if a.Basis.PrefillOnlyRate > 0 {
 		f.PrefillOnlyRate = fp(a.Basis.PrefillOnlyRate)
+	}
+	if b := a.Basis.BatchBeyondFit; b != nil {
+		f.BatchBeyondFit = &whatifapi.BatchBeyondFit{Priced: b.Priced, Fitted: b.Fitted, Ranks: b.Ranks}
 	}
 	return f
 }
@@ -138,9 +143,6 @@ func wantTTFT(r *wireTTFTResult) whatifapi.Figure {
 	if a.Basis.Floor > 0 {
 		f.Floor = fp(a.Basis.Floor)
 	}
-	// The API marks a TTFT priced from a lower bound of V_P an upper bound
-	// (#369); the CLI's answer says so by its flags alone.
-	f.UpperBound = slices.Contains(a.Flags, string(whatif.VPLowerBound)) && !slices.Contains(a.Flags, string(whatif.AssumedVP))
 	return f
 }
 
@@ -275,6 +277,12 @@ func parityCases() []parityCase {
 				Assume: &whatifapi.Assume{PromptCV: fp(0.0577)},
 				SLO:    &whatifapi.SLORequest{TTFT: obj("p90", 1), TPOT: obj(statMean, 0.01)}}
 		}, replicasQuestion},
+		{"ttft-q32-load-aware-json", "q32.jsonl.gz", "", func(r float64) whatifapi.PlanRequest {
+			sent := &whatifapi.Traffic{Mix: &whatifapi.Mix{PromptTokens: 8000, OutputTokens: 200}, ArrivalCV2: fp(1)}
+			return whatifapi.PlanRequest{Fleet: &whatifapi.FleetKnob{Prefill: ip(2), Decode: ip(2)}, Traffic: at(r, sent),
+				Assume: &whatifapi.Assume{PromptCV: fp(0.0577), LoadAwareRouter: true},
+				SLO:    &whatifapi.SLORequest{TTFT: obj("p90", 1), TPOT: obj(statMean, 0.01)}}
+		}, replicasQuestion},
 		{"ttft-assume-a-json", "saturated.jsonl.gz", "", func(r float64) whatifapi.PlanRequest {
 			return whatifapi.PlanRequest{Traffic: at(r, nil), Assume: &whatifapi.Assume{A: fp(0.011)},
 				SLO: &whatifapi.SLORequest{TTFT: obj("p95", 1), TPOT: obj(statMean, 0.01)}}
@@ -304,7 +312,7 @@ func TestServeParityCoversEveryJSONGolden(t *testing.T) {
 	}
 	dayCovered := slices.Collect(maps.Keys(dayPlanParity()))
 	slices.Sort(dayCovered)
-	require.Len(t, days, 2, "the day plan's JSON goldens")
+	require.Len(t, days, 3, "the day plan's JSON goldens")
 	assert.Equal(t, days, dayCovered)
 	assert.Equal(t, backtestParity, backtests, "the backtest's JSON goldens")
 	cases := parityCases()
@@ -314,7 +322,7 @@ func TestServeParityCoversEveryJSONGolden(t *testing.T) {
 	}
 	slices.Sort(names)
 	slices.Sort(covered)
-	require.Len(t, names, 11, "the JSON goldens")
+	require.Len(t, names, 12, "the JSON goldens")
 	assert.Equal(t, names, covered)
 }
 

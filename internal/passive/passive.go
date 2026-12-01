@@ -7,6 +7,8 @@
 package passive
 
 import (
+	"slices"
+
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/config"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/constants"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/registry"
@@ -135,6 +137,32 @@ func (r *Resolver) Variant(namespace, name string) (Mode, bool) {
 		return Active, false
 	}
 	return res.Mode, true
+}
+
+// Refused lists the registered models the configuration sets active while
+// KEDA is absent: they stay passive, with source config.PassiveSourceNoKEDA.
+// Each is "namespace/model", sorted and distinct. Empty with KEDA present,
+// and for a nil Resolver or one without a Config or a Registry.
+func (r *Resolver) Refused() []string {
+	if r == nil || r.Config == nil || r.Registry == nil || !r.Config.KEDAAbsent() {
+		return nil
+	}
+	var out []string
+	for _, e := range r.Registry.Snapshot() {
+		model := e.Metadata[registry.ModelIDKey]
+		if model == "" {
+			continue
+		}
+		id := e.Namespace + "/" + model
+		if slices.Contains(out, id) {
+			continue
+		}
+		if _, source := r.Model(e.Namespace, model); source == config.PassiveSourceNoKEDA {
+			out = append(out, id)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // Clamp bounds a held count to the ScaledObject's envelope, as KEDA and the

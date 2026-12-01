@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/whatifapi"
 )
 
@@ -29,22 +30,58 @@ import (
 // request is priced once (planDay). A replay of a staircase takes seconds;
 // the commands below ask about the same few dozen times.
 var (
-	resolved   sync.Map // key: recording, model, variants -> func() (*whatifapi.Resolved, error)
+	resolved   sync.Map // key: resolveKey -> func() (resolvedDay, error)
 	planned    sync.Map // key: *Resolved and the request -> func() (*whatifapi.DayPlanResponse, error)
 	realResolv = resolveDay
 	realPlan   = planDay
 )
+
+// resolveKey names what resolve reads from a recording: the recording, the
+// inputs request the flags ask (the model, the variants, the self-check,
+// every switch and the experimental TTFT and TPOT models) and how those
+// models are fitted, and the class table, which chooses the models a source
+// is read with. Two command lines that resolve differently never share a
+// Resolved: one that left out the TPOT model handed a request another
+// model's decode series, or none.
+func resolveKey(f *dayPlanFlags) string {
+	in := f.inputs()
+	ttft, tpotSteps := f.fits(in)
+	b, err := json.Marshal(struct {
+		Recording string
+		Inputs    whatifapi.InputsRequest
+		TTFT      whatifapi.TTFTModelOptions
+		TPOTSteps int
+		Classes   string
+	}{f.recording, in, ttft, tpotSteps, fmt.Sprintf("%+v", whatif.ModelByClass)})
+	if err != nil {
+		panic(err)
+	}
+	return string(b)
+}
+
+// cachedResolve is resolve, once per resolveKey in cache, leaving f's
+// flags as the resolve left them: the models the class table chose, set on
+// every caller as on the first.
+func cachedResolve(cache *sync.Map, f *dayPlanFlags, resolve func(context.Context, *dayPlanFlags, io.Writer) (*whatifapi.Resolved, error)) (*whatifapi.Resolved, error) {
+	mine := *f
+	once, _ := cache.LoadOrStore(resolveKey(f), sync.OnceValues(func() (resolvedDay, error) {
+		g := mine
+		res, err := resolve(context.Background(), &g, io.Discard)
+		return resolvedDay{res: res, f: g}, err
+	}))
+	rd, err := once.(func() (resolvedDay, error))()
+	f.rankMixtureTTFT, f.rankMixtureNLLine, f.ttftFallback = rd.f.rankMixtureTTFT, rd.f.rankMixtureNLLine, rd.f.ttftFallback
+	f.rankMixtureFit.kvHold, f.rankMixtureFit.remainderSpread = rd.f.rankMixtureFit.kvHold, rd.f.rankMixtureFit.remainderSpread
+	f.tpotDistribution, f.tpotModel = rd.f.tpotDistribution, rd.f.tpotModel
+	return rd.res, err
+}
 
 func init() {
 	resolveDay = func(ctx context.Context, f *dayPlanFlags, warn io.Writer) (*whatifapi.Resolved, error) {
 		if f.recording == "" {
 			return realResolv(ctx, f, warn)
 		}
-		key := strings.Join([]string{f.recording, f.model, f.prefillVariant, f.decodeVariant}, "\x00")
-		once, _ := resolved.LoadOrStore(key, sync.OnceValues(func() (*whatifapi.Resolved, error) {
-			return realResolv(context.Background(), f, io.Discard)
-		}))
-		return once.(func() (*whatifapi.Resolved, error))()
+		return cachedResolve(&resolved, f, realResolv)
 	}
 	planDay = func(ctx context.Context, res *whatifapi.Resolved, req whatifapi.DayPlanRequest, schema string) (*whatifapi.DayPlanResponse, error) {
 		b, err := json.Marshal(req)
@@ -60,6 +97,13 @@ func init() {
 		}))
 		return once.(func() (*whatifapi.DayPlanResponse, error))()
 	}
+}
+
+// resolvedDay is one cached resolve of a day plan's source, with the
+// flags as the resolve left them.
+type resolvedDay struct {
+	res *whatifapi.Resolved
+	f   dayPlanFlags
 }
 
 // dayArgs are the day plan's golden question on the guide's sample
@@ -98,6 +142,12 @@ func TestDayPlanGolden(t *testing.T) {
 		{"day-plan-staircase-b-on", []string{"day-plan", "--recording", stair("ttft-staircase-b-on")}, 3},
 		{"day-plan-staircase-b-on-json", []string{"day-plan", "-o", "json", "--recording", stair("ttft-staircase-b-on")}, 3},
 		{"day-plan-staircase-b-off", []string{"day-plan", "--recording", stair("ttft-staircase-b-off")}, 3},
+		// Asked for the experimental models on a recording too short to fit
+		// them (under 12 h): each says it abstained, and the plan is the
+		// planner's own, figure for figure (TestDayPlanV2AbstainedIsTheDefault).
+		{"day-plan-staircase-b-on-v2", []string{"day-plan", "--recording", stair("ttft-staircase-b-on"), "--experimental-ttft=v2", "--experimental-tpot=v2"}, 3},
+		{"day-plan-staircase-b-on-v2-json", []string{"day-plan", "-o", "json", "--recording", stair("ttft-staircase-b-on"),
+			"--experimental-ttft=v2", "--experimental-tpot=v2"}, 3},
 	} {
 		t.Run(c.name, func(t *testing.T) { checkGolden(t, c.name, c.code, c.args) })
 	}
@@ -253,6 +303,9 @@ func dayPlanParity() map[string]struct {
 			Assume: &whatifapi.Assume{VP: fp(30000)}, MinRequests: minReq, Step: "5m0s"}},
 		"day-plan-staircase-b-on-json": {dayPlanFlags{recording: stair("ttft-staircase-b-on")}, whatifapi.DayPlanRequest{
 			MinRequests: minReq, Step: "5m0s"}},
+		"day-plan-staircase-b-on-v2-json": {dayPlanFlags{recording: stair("ttft-staircase-b-on"), rankMixtureTTFT: true,
+			tpotDistribution: true, tpotModel: whatif.TPOTRenewalLognormal},
+			whatifapi.DayPlanRequest{MinRequests: minReq, Step: "5m0s", ExperimentalModels: true}},
 	}
 }
 
@@ -261,15 +314,30 @@ func dayPlanParity() map[string]struct {
 func TestDayPlanAPIParity(t *testing.T) {
 	for golden, c := range dayPlanParity() {
 		t.Run(golden, func(t *testing.T) {
+			// The models the command line was asked for, read before it
+			// resolves: it sets the flags of the models the class table
+			// chose, which the API's inputs choose by the same table.
+			askTTFT, askTPOT := c.flags.rankMixtureTTFT, c.flags.tpotDistribution
 			res, err := resolveDay(context.Background(), &c.flags, io.Discard)
 			require.NoError(t, err)
 			h := whatifapi.New(whatifapi.Config{Resolver: stubResolver{res}, WhatifSchema: "schema-v" + strconv.Itoa(schemaVersion)}).Handler()
-			code, body := apiPost(t, h, "/v1/inputs", whatifapi.InputsRequest{})
+			// Inputs resolved for the models the command line fitted.
+			var ask whatifapi.InputsRequest
+			if askTTFT {
+				ask.TTFTModel = string(whatif.QueueRankMixture)
+			}
+			if askTPOT {
+				ask.TPOTModel = whatif.TPOTRenewalLognormal
+			}
+			code, body := apiPost(t, h, "/v1/inputs", ask)
 			require.Equal(t, 200, code, "%s", body)
 			var in whatifapi.InputsResponse
 			require.NoError(t, json.Unmarshal(body, &in))
 			req := c.req
 			req.InputsID = in.InputsID
+			// The command line prices a day plan with the models the class
+			// table chose (it sets their flags); the API, where the plan asks.
+			req.ExperimentalModels = req.ExperimentalModels || c.flags.rankMixtureTTFT || c.flags.tpotDistribution
 			code, body = apiPost(t, h, "/v1/dayplan", req)
 			require.Equal(t, 200, code, "%s", body)
 			var api whatifapi.DayPlanResponse
@@ -283,6 +351,88 @@ func TestDayPlanAPIParity(t *testing.T) {
 			assert.Equal(t, cli, api)
 			assert.NotEmpty(t, api.Buckets)
 		})
+	}
+}
+
+// Two day plans on one recording that differ only in the TPOT model each
+// get the source resolved for their own model, whichever is asked first: the
+// tests' resolve cache keys on the model, so a plan never reads another
+// model's decode series.
+func TestDayPlanResolveCacheKeepsEachTPOTModel(t *testing.T) {
+	stub := func(_ context.Context, f *dayPlanFlags, _ io.Writer) (*whatifapi.Resolved, error) {
+		return &whatifapi.Resolved{TPOTModel: f.inputs().TPOTModel}, nil
+	}
+	models := []string{whatif.TPOTRenewalLognormal, whatif.TPOTPerLengthMixture}
+	for _, order := range [][]string{models, {models[1], models[0]}} {
+		t.Run(strings.Join(order, "-then-"), func(t *testing.T) {
+			var cache sync.Map
+			for _, model := range order {
+				f := dayPlanFlags{recording: stair("ttft-staircase-b-on"), tpotDistribution: true, tpotModel: model}
+				res, err := cachedResolve(&cache, &f, stub)
+				require.NoError(t, err)
+				assert.Equal(t, model, res.TPOTModel, "a plan asking for %s was resolved for another model", model)
+			}
+		})
+	}
+}
+
+// Every flag that changes what resolve reads names another resolution, and
+// a flag that only shapes the plan, or a default given explicitly, does not.
+func TestDayPlanResolveKeyNamesEveryResolveInput(t *testing.T) {
+	// The test binary turns the self-check off by default
+	// (selfcheck_init_test.go), where --no-self-check moves nothing: on, as
+	// the CLI runs, it moves the inputs request.
+	was := defaultSelfCheck
+	defaultSelfCheck = true
+	t.Cleanup(func() { defaultSelfCheck = was })
+	base := func() dayPlanFlags {
+		return dayPlanFlags{recording: stair("ttft-staircase-b-on"), rankMixtureTTFT: true, tpotDistribution: true,
+			tpotModel: whatif.TPOTRenewalLognormal}
+	}
+	moved := map[string]func(*dayPlanFlags){
+		"recording":          func(f *dayPlanFlags) { f.recording = stair("ttft-staircase-b-off") },
+		"model":              func(f *dayPlanFlags) { f.model = "model-02" },
+		"prefill variant":    func(f *dayPlanFlags) { f.prefillVariant = "p" },
+		"decode variant":     func(f *dayPlanFlags) { f.decodeVariant = "d" },
+		"no self-check":      func(f *dayPlanFlags) { f.noSelfCheck = true },
+		"vp plateau":         func(f *dayPlanFlags) { f.vpPlateau = true },
+		"hit at count":       func(f *dayPlanFlags) { f.hitAtCount = true },
+		"vp service line":    func(f *dayPlanFlags) { f.vpServiceLine = true },
+		"f load curve":       func(f *dayPlanFlags) { f.fLoadCurve = true },
+		"decode loop gain":   func(f *dayPlanFlags) { f.decodeLoopGain = true },
+		"experimental ttft":  func(f *dayPlanFlags) { f.experimentalTTFT = true },
+		"no ttft model":      func(f *dayPlanFlags) { f.rankMixtureTTFT = false },
+		"ttft model v2nl":    func(f *dayPlanFlags) { f.rankMixtureNLLine = true },
+		"kv hold":            func(f *dayPlanFlags) { f.rankMixtureFit.kvHold = true },
+		"remainder spread":   func(f *dayPlanFlags) { f.rankMixtureFit.remainderSpread = true },
+		"remainder server":   func(f *dayPlanFlags) { f.rankMixtureFit.remainderServer = true },
+		"min fit window":     func(f *dayPlanFlags) { f.rankMixtureFit.minFitWindow = 2 * time.Hour },
+		"no tpot model":      func(f *dayPlanFlags) { f.tpotDistribution, f.tpotModel = false, "" },
+		"tpot model":         func(f *dayPlanFlags) { f.tpotModel = whatif.TPOTPerLengthMixture },
+		"tpot min fit steps": func(f *dayPlanFlags) { f.tpotFit.minFitSteps = 8 },
+	}
+	b := base()
+	keys := map[string]string{resolveKey(&b): "base"}
+	for name, move := range moved {
+		f := base()
+		move(&f)
+		k := resolveKey(&f)
+		if other, ok := keys[k]; ok {
+			t.Errorf("%s resolves under the key of %s", name, other)
+		}
+		keys[k] = name
+	}
+	same := map[string]func(*dayPlanFlags){
+		"bucket":                    func(f *dayPlanFlags) { f.bucket = "15m" },
+		"min requests":              func(f *dayPlanFlags) { f.minRequests = 5 },
+		"assume vp":                 func(f *dayPlanFlags) { f.assumeVP = 30000 },
+		"min fit window at default": func(f *dayPlanFlags) { f.rankMixtureFit.minFitWindow = whatif.MinSpreadFitWindow },
+		"min fit steps at default":  func(f *dayPlanFlags) { f.tpotFit.minFitSteps = whatifapi.MinTPOTDistFitSteps },
+	}
+	for name, move := range same {
+		f := base()
+		move(&f)
+		assert.Equal(t, resolveKey(&b), resolveKey(&f), "%s only shapes the plan, or is the default: the same resolution", name)
 	}
 }
 
@@ -308,9 +458,11 @@ func day24h() []whatifapi.SeriesSample {
 	return out
 }
 
-// dayRequest is the 24-hour plan's question.
+// dayRequest is the 24-hour plan's question. It sizes each bucket for its
+// p95, which the tests on it check, not the default p95 less counting noise
+// (#295): the day's jitter is not counting noise.
 func dayRequest() whatifapi.DayPlanRequest {
-	return whatifapi.DayPlanRequest{SLO: &whatifapi.SLORequest{TTFT: &whatifapi.Objective{Statistic: "p95", Target: fp(0.5)},
+	return whatifapi.DayPlanRequest{SizeFor: whatifapi.SizeForP95, SLO: &whatifapi.SLORequest{TTFT: &whatifapi.Objective{Statistic: "p95", Target: fp(0.5)},
 		TPOT: &whatifapi.Objective{Statistic: statMean, Target: fp(0.004)}}, Assume: &whatifapi.Assume{VP: fp(30000)}}
 }
 
@@ -556,4 +708,58 @@ func jsonStrict(b []byte, v any) error {
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
 	return dec.Decode(v)
+}
+
+// Asked for on a recording too short to fit them, the experimental models
+// abstain: the plan names each with why, and every figure, refusal and count
+// is the planner's own, under an id of its own. The flags are refused
+// without a recording, and a TPOT model the planner does not know is a usage
+// error.
+func TestDayPlanV2AbstainedIsTheDefault(t *testing.T) {
+	// The staircase is a P/D lab window, which the class table's short
+	// entry holds: without the table, only the flags ask.
+	withTable(t, nil)
+	plain, code := dayJSON(t, "--recording", stair("ttft-staircase-b-on"))
+	require.Equal(t, 3, code)
+	v2, code := dayJSON(t, "--recording", stair("ttft-staircase-b-on"), "--experimental-ttft=v2", "--experimental-tpot=v2")
+	require.Equal(t, 3, code)
+	assert.Nil(t, plain.TTFTModel)
+	assert.Nil(t, plain.TPOTModel)
+	require.NotNil(t, v2.TTFTModel)
+	require.NotNil(t, v2.TPOTModel)
+	assert.NotEmpty(t, v2.TTFTModel.Abstained, "the TTFT model abstains on a short window")
+	assert.NotEmpty(t, v2.TPOTModel.Abstained, "the TPOT model abstains on a short window")
+	assert.NotEqual(t, plain.DayPlanID, v2.DayPlanID)
+	assert.Equal(t, plain.Refused, v2.Refused)
+	assert.Equal(t, plain.Summary, v2.Summary)
+	assert.Equal(t, plain.Buckets, v2.Buckets)
+
+	_, code = runCmd(t, "day-plan", "--prometheus", "http://127.0.0.1:1", "--namespace", "x", "--experimental-ttft=v2")
+	assert.Equal(t, 2, code, "v2 fits its model on a recording")
+	_, code = runCmd(t, "day-plan", "--recording", stair("ttft-staircase-b-on"), "--experimental-tpot=v3")
+	assert.Equal(t, 2, code, "no TPOT model v3")
+}
+
+// A bucket a model priced marks its hour with the dagger, whatever zone
+// its start was read in, and the models' line counts what each priced.
+// No golden carries such a bucket: the public recordings are too short for
+// the models to fit.
+func TestDayPlanMarksTheHoursAModelPriced(t *testing.T) {
+	hour := time.Date(2026, 11, 6, 2, 0, 0, 0, time.UTC)
+	zoned := hour.Add(5 * time.Minute).In(time.FixedZone("x", 3600))
+	p := &whatifapi.DayPlanResponse{
+		Buckets: []whatifapi.DayBucket{
+			{Start: zoned, Status: whatifapi.BucketSized, Limit: &whatifapi.Figure{Flags: []string{string(whatif.RankMixtureTTFT)}}},
+			{Start: hour.Add(time.Hour), Status: whatifapi.BucketSized, Limit: &whatifapi.Figure{}},
+		},
+		TTFTModel: &whatifapi.TTFTModelInfo{Label: "Experimental TTFT model"},
+		TPOTModel: &whatifapi.TPOTModelInfo{Label: "Experimental TPOT model"},
+	}
+	p.Summary.Counts.Sized = 2
+	marked := experimentalHours(p)
+	assert.True(t, marked[hour.Unix()], "the hour of the bucket the model priced")
+	assert.False(t, marked[hour.Add(time.Hour).Unix()], "the hour of a bucket the planner priced")
+	text := dayModelsText(p)
+	assert.Contains(t, text, "Experimental TTFT model: priced 1 of the 2 sized buckets, each marked "+dagger)
+	assert.Contains(t, text, "Experimental TPOT model: priced 0 of the 2 sized buckets")
 }

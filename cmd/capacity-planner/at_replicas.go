@@ -57,9 +57,10 @@ func atReplicas(ctx context.Context, args []string, out, warn io.Writer) error {
 	fs.Lookup("headroom").Usage = "the operating point as a fraction of the fleet knee, in (0, 1); default the policy's scaleUpThreshold"
 	fs.Lookup("variant").Usage = "the decode variant to judge; required when the model has several (the refusal names them)"
 	var rf reportFlags
-	fs.Var(&rf.shapes, "shape", "a request shape to answer for, repeatable: measured (the default), load (the shape of the cycles the load judged at was read from), "+
-		"or IL/OL[/hit] in tokens, k for 1024 (8k/200, 1k/4k/0.3)")
-	fs.Var(&rf.loads, "load", "a rate the tables price, repeatable: 5r/s, 80% of the shape's fleet knee, seen, or seen x1.5 (a growth what-if with its own verdict); default 50%, 80%, 100% and seen")
+	fs.Var(&rf.shapes, "shape", "a request shape to answer for, repeatable: load (the default: the shape of the cycles the load judged at was read from, "+
+		"or measured where none read one), measured (the decode variant's latest cycles), or IL/OL[/hit] in tokens, k for 1024 (8k/200, 1k/4k/0.3)")
+	fs.Var(&rf.loads, "load", "a rate the tables price, repeatable: 5r/s, 80% of the shape's fleet knee, 64c (a mean of 64 requests in the system, "+
+		"translated into the rate that holds them), seen, or seen x1.5 (a growth what-if with its own verdict); default 50%, 80%, 100% and seen")
 	fs.StringVar(&rf.loadStatistic, "load-statistic", whatifapi.DefaultLoadStatistic,
 		"the statistic of the window's per-cycle arrival rate to judge at: mean, p95, peak, or p95-modulation (the p95 less the one-minute rate's counting noise, "+
 			"which the queueing model already prices)")
@@ -76,10 +77,12 @@ func atReplicas(ctx context.Context, args []string, out, warn io.Writer) error {
 	if err := f.check(fs); err != nil {
 		return err
 	}
+	warnKVHoldAlone(warn, f.rankMixtureFit.kvHold, f.rankMixtureFit.remainderSpread)
 	q, err := f.reportQuery(rf)
 	if err != nil {
 		return err
 	}
+	f.withLatency = true
 	st, err := f.readState(ctx)
 	if err != nil {
 		return err
@@ -100,12 +103,14 @@ func atReplicas(ctx context.Context, args []string, out, warn io.Writer) error {
 		return usagef("the model has %d decode variants (%s); name one with --variant%s", len(names), strings.Join(names, ", "),
 			noRoleHint(variants))
 	}
-	if _, err := f.prefillState(st); err != nil {
+	ps, err := f.prefillState(st)
+	if err != nil {
 		return err
 	}
 	s := &servedState{st: st, decodeVariant: variants[0].state.Variant, prefillVariant: f.prefillVariant, hint: f.hintSource(),
 		imbalanceAcrossCounts: f.imbalanceAcrossCounts, loadAwareRouter: f.loadAwareRouter, cachedCost: f.cachedCost,
-		experimentalTTFT: f.experimentalTTFT}
+		experimentalTTFT: f.experimentalTTFT, vpServiceLine: f.vpServiceLine, fLoadCurve: f.fLoadCurve,
+		decodeLoopGain: f.decodeLoopGain}
 	rep, err := buildReport(ctx, st, s, q)
 	if err != nil {
 		if whatifapi.IsInputError(err) {
@@ -114,8 +119,31 @@ func atReplicas(ctx context.Context, args []string, out, warn io.Writer) error {
 		return err
 	}
 	rep.SchemaVersion = whatifapi.SchemaVersion
+	sel := modelChoiceOf(givenIn(f.set), f.rankMixtureTTFT, f.rankMixtureNLLine, f.rankMixtureAgg, f.tpotModel).
+		selectModels(whatif.ClassOf(classSignalsOf(st, variants[0].state.Variant, ps)))
+	chose := sel
+	if f.recording == "" {
+		sel = withoutRecording(sel)
+	}
+	if on, nl, modes := byClassTTFT(sel); on {
+		f.rankMixtureTTFT, f.rankMixtureNLLine, f.ttftFallback = true, nl, sel.TTFT.Fallback
+		f.rankMixtureFit.kvHold, f.rankMixtureFit.remainderSpread = modes, modes
+	}
+	if m := byClassTPOT(sel); m != "" {
+		f.tpotDistribution, f.tpotModel = true, m
+	}
+	if f.rankMixtureTTFT || f.tpotDistribution {
+		if err := f.experimentalReport(ctx, rep, q); err != nil {
+			return err
+		}
+	}
+	rep.Models = chose.Shown(sel.PricedBy(rep.TTFTModel, rep.TPOTModel))
 	rep.Source.Recording = f.recording
 	rep.SelfCheck = f.checked
+	// As POST /v1/report: an over the router measured missing its TTFT
+	// target at the load judged is withheld.
+	rep.WithholdOverOnMeasured(f.series, f.latency)
+	rep.AttachKVSpread(f.series)
 	rep.JudgeTrust()
 	if f.output == outputJSON {
 		enc := json.NewEncoder(out)
@@ -271,8 +299,7 @@ func figureValue(f whatifapi.Figure) (float64, string, error) {
 	return 0, "", errNoFigure
 }
 
-// figText prints a figure in format, scaled, or what stands in its place;
-// "<=" before a figure that is an upper bound (whatifapi.Figure.UpperBound).
+// figText prints a figure in format, scaled, or what stands in its place.
 func figText(f whatifapi.Figure, format string, scale float64) string {
 	v, words, err := figureValue(f)
 	switch {
@@ -281,16 +308,7 @@ func figText(f whatifapi.Figure, format string, scale float64) string {
 	case words != "":
 		return words
 	}
-	return atMostText(f) + fmt.Sprintf(format, scale*v)
-}
-
-// atMostText is "<=" before a figure that is an upper bound, priced from a
-// lower bound of V_P (#369), "" otherwise.
-func atMostText(f whatifapi.Figure) string {
-	if f.UpperBound {
-		return "<="
-	}
-	return ""
+	return fmt.Sprintf(format, scale*v)
 }
 
 // windowText is the window a report was read from.
@@ -306,7 +324,7 @@ func windowText(s whatifapi.ReportSource) string {
 // color.
 var cellMarks = map[string]string{
 	whatifapi.CellMet: "ok", whatifapi.CellMissed: "MISS", whatifapi.CellOnset: "MISS*", whatifapi.CellSaturated: "SAT",
-	whatifapi.CellPastLowerBound: "LB", whatifapi.CellUpperBound: "UB", whatifapi.CellUnknown: "?", whatifapi.CellNoTarget: "",
+	whatifapi.CellPastLowerBound: "LB", whatifapi.CellVPLowerBound: "LV", whatifapi.CellUnknown: "?", whatifapi.CellNoTarget: "",
 }
 
 // shapeName is a shape's name in the summary and its section.
@@ -420,7 +438,7 @@ func summaryText(r *whatifapi.ReportResponse) string {
 	head = append(head, r.Loads...)
 	cells := make([][]string, 1, 1+len(r.Shapes))
 	cells[0] = head
-	lowerBound, upperBound := false, false
+	lowerBound, lowerBoundVP := false, false
 	for _, s := range r.Shapes {
 		row := []string{"  " + shapeName(s)}
 		for _, l := range r.Loads {
@@ -442,7 +460,7 @@ func summaryText(r *whatifapi.ReportResponse) string {
 			}
 			text := fmt.Sprintf("%s/%s @%.2f", cellText(c.TTFT.Figure, "%.0f"), tp, s.Table[i].Rate)
 			lowerBound = lowerBound || c.Mark == whatifapi.CellPastLowerBound
-			upperBound = upperBound || c.TTFT.UpperBound
+			lowerBoundVP = lowerBoundVP || c.Mark == whatifapi.CellVPLowerBound
 			if m := cellMarks[c.Mark]; m != "" {
 				text += " " + m
 			}
@@ -454,17 +472,14 @@ func summaryText(r *whatifapi.ReportResponse) string {
 	if tpot != whatifapi.ReportStatisticName(0) {
 		legend += fmt.Sprintf("; m the TPOT mean, where the %s is refused", tpot)
 	}
-	if upperBound {
-		legend += "; <= at most: a TTFT priced from a lower bound of V_P is an upper bound"
-	}
-	return legend + "\nmark = " + markLegend(r.SLO, lowerBound, upperBound) + "\n" + columns(cells)
+	return legend + "\nmark = " + markLegend(r.SLO, lowerBound, lowerBoundVP) + "\n" + columns(cells)
 }
 
 // markLegend says what a cell's mark judges: the SLO's own statistics, which
 // need not be the ones the cell prints.
-// lowerBound adds the LB mark where a cell carries it, and upperBound the UB
-// mark where a cell's TTFT is an upper bound.
-func markLegend(s whatifapi.ReportSLO, lowerBound, upperBound bool) string {
+// lowerBound adds the LB mark where a cell carries it, and lowerBoundVP the
+// LV mark (whatifapi.CellVPLowerBound).
+func markLegend(s whatifapi.ReportSLO, lowerBound, lowerBoundVP bool) string {
 	lb := ""
 	if lowerBound {
 		lb = ", LB at or past a prefill knee priced from a lower bound of V_P (the knee is at least that rate), so not judged saturated"
@@ -473,11 +488,28 @@ func markLegend(s whatifapi.ReportSLO, lowerBound, upperBound bool) string {
 		return "SAT saturated" + lb + " (no SLO target to judge)"
 	}
 	ub := ""
-	if upperBound && s.TTFT != nil {
-		ub = ", UB a TTFT over its target that is only an upper bound (V_P a lower bound), so the miss is not known"
+	if lowerBoundVP && s.TTFT != nil {
+		ub = ", LV a TTFT over its target priced from a lower bound of V_P, which can read it high, so the miss is not known"
 	}
 	return fmt.Sprintf("the SLO (%s) at that rate: ok met, MISS missed, MISS* missed past the prefill flow-control onset "+
 		"(the router queues) though the figure is within, SAT saturated%s%s, ? not judged", sloText(s), lb, ub)
+}
+
+// kvSpreadText is the decode KV spread the window measured, in words: the
+// busiest decode pod's fill over the pods' mean (each pod at its busiest
+// engine rank), of the fleet that ran. It is reported beside the KV fill
+// the model predicts, not priced into it.
+func kvSpreadText(k whatifapi.ReportKVSpread) string {
+	pods := fmt.Sprintf("%d decode pods", k.Pods.Min)
+	if k.Pods.Max != k.Pods.Min {
+		pods = fmt.Sprintf("%d-%d decode pods (median %g)", k.Pods.Min, k.Pods.Max, k.Pods.Median)
+	}
+	s := fmt.Sprintf("busiest pod's fill over the pods' mean, measured on the fleet that ran (%s), not priced: "+
+		"median %.2f, p95 %.2f, peak %.2f over %d cycles", pods, k.Median, k.P95, k.Peak, k.Cycles)
+	if k.AtLoad != nil {
+		s += fmt.Sprintf("; %.2f at the load judged (%d cycles)", *k.AtLoad, k.AtLoadCycles)
+	}
+	return s + fmt.Sprintf("; fill peak busiest %.3f, mean %.3f", k.BusiestFillPeak, k.MeanFillPeak)
 }
 
 // shapeText is one shape's detail.
@@ -509,6 +541,9 @@ func shapeText(b *strings.Builder, s whatifapi.ReportShape) {
 		}
 		fmt.Fprintf(b, "  %-14s%s\n", "KV pull", pull)
 	}
+	if k := d.KVSpread; k != nil {
+		fmt.Fprintf(b, "  %-14s%s\n", "KV spread", kvSpreadText(*k))
+	}
 	p := s.Utilization.Prefill
 	pre := fmt.Sprintf("utilization pooled %s, worst pod %s", figText(p.Pooled, "%.2f", 1), figText(p.WorstPod, "%.2f", 1))
 	if p.Imbalance > 0 {
@@ -531,15 +566,15 @@ func shapeText(b *strings.Builder, s whatifapi.ReportShape) {
 	}
 
 	c := s.Capacity
-	const capLayout = "  %-18s%-10s%-12s%s\n"
-	fmt.Fprintf(b, "%-20s%-10s%-12s%s\n", "capacity", "req/s", "out tok/s", "bound by")
+	const capLayout = "  %-18s%-10s%-12s%-12s%s\n"
+	fmt.Fprintf(b, "%-20s%-10s%-12s%-12s%s\n", "capacity", "req/s", "out tok/s", "in system", "bound by")
 	for _, row := range []struct {
 		label string
 		rate  whatifapi.ReportRate
 	}{{"prefill knee", c.PrefillKnee}, {"decode knee", c.DecodeKnee}, {"fleet knee", c.FleetKnee},
 		{fmt.Sprintf("operating (%s)", num(c.Headroom)), c.Operating}, {"max at SLO", c.MaxAtSLO}} {
 		if row.rate.Value == nil {
-			fmt.Fprintf(b, capLayout, row.label, figText(row.rate.Figure, "", 1), "", refusedDetail(row.rate.Figure))
+			fmt.Fprintf(b, capLayout, row.label, figText(row.rate.Figure, "", 1), "", "", refusedDetail(row.rate.Figure))
 			continue
 		}
 		tok := ""
@@ -551,12 +586,30 @@ func shapeText(b *strings.Builder, s whatifapi.ReportShape) {
 			// V_P is known only as a lower bound: the rate is at least this.
 			value, binds = ">="+value, binds+"; at least: V_P is a lower bound"
 		}
-		fmt.Fprintf(b, capLayout, row.label, value, tok, binds)
+		fmt.Fprintf(b, capLayout, row.label, value, tok, concurrencyText(row.rate.Concurrency), binds)
 		if row.rate.Validation != nil {
 			fmt.Fprintf(b, "  %-18s%s\n", "", row.rate.Validation.Label)
 		}
 	}
 	b.WriteString(tableText(s.Table))
+	b.WriteString(reportKappaNote(s))
+	for _, u := range s.Untranslated {
+		fmt.Fprintf(b, "  %s concurrent: no rate, %s\n", u.Load, u.Reason)
+	}
+	for _, row := range s.Table {
+		fc := row.FromConcurrency
+		switch {
+		case fc == nil:
+		case fc.AtKnee && c.FleetKnee.Value != nil && fc.Rate < *c.FleetKnee.Value:
+			fmt.Fprintf(b, "  %s: the fleet holds fewer requests than that at any rate it prices; a load kept at %s requests open runs at "+
+				"%.2f r/s, short of the knee, where the mean time in the system is first refused\n",
+				row.Load, whatifapi.ConcurrencyNumber(fc.Concurrency), fc.Rate)
+		case fc.AtKnee:
+			fmt.Fprintf(b, "  %s: the fleet holds fewer requests than that below its knee; a load kept at %s requests open saturates it "+
+				"at the knee's %.2f r/s, and more concurrency adds queueing, not throughput\n",
+				row.Load, whatifapi.ConcurrencyNumber(fc.Concurrency), fc.Rate)
+		}
+	}
 	b.WriteString("checks\n")
 	for _, ch := range s.Verdict.Checks {
 		state := "holds"
@@ -681,16 +734,34 @@ func tableText(rows []whatifapi.ReportRow) string {
 	if p := rows[0].TPOTPercentile; p != nil {
 		tpotHead = "TPOT mean/" + p.Statistic + " ms"
 	}
-	cells := [][]string{{"SLO vs load", "r/s", ttftHead, tpotHead, "e2e mean (sum)"}}
+	cells := [][]string{{"SLO vs load", "r/s", ttftHead, tpotHead, "e2e mean (sum)", "in system (mean)"}}
 	for _, row := range rows {
 		label := "  " + row.Label
 		if strings.HasPrefix(row.Label, "load seen") && row.ShareOfKnee != nil {
 			label = fmt.Sprintf("  %s (%.0f%%)", row.Label, 100**row.ShareOfKnee)
 		}
 		cells = append(cells, []string{label, fmt.Sprintf("%.2f", row.Rate), statsText(row.TTFT, "%.1f"),
-			tpotText(row), figText(row.E2EMeanSum, "%.2f s", 1)})
+			tpotText(row), figText(row.E2EMeanSum, "%.2f s", 1), concurrencyText(row.Concurrency)})
 	}
 	return columns(cells)
+}
+
+// concurrencyText is a mean concurrency in a column: the requests in the
+// system on average, "unbounded" at or past the knee, "not known" at or
+// past a knee known only as a lower bound (the true knee may be higher),
+// "-" where refused otherwise (the latency columns say why).
+func concurrencyText(c *whatifapi.Concurrency) string {
+	switch {
+	case c == nil:
+		return ""
+	case c.Unbounded:
+		return "unbounded"
+	case c.Fleet.Refused != nil && c.Fleet.Refused.Reason == string(whatif.PastLowerBoundKnee):
+		return "not known"
+	case c.Fleet.Value == nil:
+		return "-"
+	}
+	return whatifapi.ConcurrencyNumber(*c.Fleet.Value)
 }
 
 // statsText is a row's figures at its statistics, "/" between them; one
@@ -748,11 +819,11 @@ func columns(cells [][]string) string {
 	return b.String()
 }
 
-// cellText is a summary cell's figure in ms, "<=" before an upper bound; a
-// refusal is "-", its reason is in the shape's table.
+// cellText is a summary cell's figure in ms; a refusal is "-", its reason is
+// in the shape's table.
 func cellText(f whatifapi.Figure, format string) string {
 	if f.Value == nil {
 		return "-"
 	}
-	return atMostText(f) + fmt.Sprintf(format, 1000**f.Value)
+	return fmt.Sprintf(format, 1000**f.Value)
 }

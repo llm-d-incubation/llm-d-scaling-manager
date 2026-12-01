@@ -67,6 +67,9 @@ llmsm_missing_prereqs() {
         #   scaling-manager-learned-state-*  the learned-state snapshot
         #                       (LEARNED_STATE_SNAPSHOT); without it a restart
         #                       starts every model's learned capacity cold.
+        #   scaling-manager-model-window-*  the slo analyzer's v2 windows, one
+        #                       ConfigMap per model; without it a restart
+        #                       starts every model's v2 window empty.
         case "$name" in
             scaling-manager-kueue-reader-*)
                 echo "OPTIONAL $kind/$name|the Kueue quota source (a quota limiter entry with kueue.enabled)"
@@ -79,6 +82,9 @@ llmsm_missing_prereqs() {
                 continue ;;
             scaling-manager-learned-state-role|scaling-manager-learned-state-rolebinding)
                 echo "OPTIONAL $kind/$name|the learned-state snapshot (LEARNED_STATE_SNAPSHOT), kept across controller restarts"
+                continue ;;
+            scaling-manager-model-window-role|scaling-manager-model-window-rolebinding)
+                echo "OPTIONAL $kind/$name|the slo analyzer's v2 latency windows (LEARNED_STATE_SNAPSHOT), one ConfigMap per model, kept across controller restarts"
                 continue ;;
             scaling-manager-controller-status-role|scaling-manager-controller-status-rolebinding)
                 echo "OPTIONAL $kind/$name|the controller-status ConfigMap (the policy version and modes the controller is running with)"

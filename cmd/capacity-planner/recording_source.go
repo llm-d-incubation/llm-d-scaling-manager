@@ -12,6 +12,7 @@ import (
 
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/engines/analyzers/learnreplay"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/learnrec"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/whatifapi"
 )
 
 // recordingSource is a recording read in passes, never held whole: a file,
@@ -33,6 +34,14 @@ type recordingSource struct {
 	// passes.
 	passes int
 	onPass func(pass int)
+	// observe, when set, is given each event check reads, in order: a
+	// reader that would otherwise read every line in a pass of its own
+	// (learnreplay.ModelCounter).
+	observe func(learnrec.RawEvent)
+	// start is the start line check decoded to check its schema, set once
+	// check passes and nil before: the replay that follows reads it rather
+	// than decoding the line again (learnreplay.ReadOptions.Start).
+	start *learnrec.Start
 }
 
 // memoryRecording is the source of a recording held in memory.
@@ -106,6 +115,18 @@ func openRecording(path string, regularOnly bool) (*recordingSource, error) {
 	return s, nil
 }
 
+// openRecordingCycles is openRecording's source of the file at path, read
+// with only the cycles the set holds where it is not nil
+// (learnreplay.CyclesOf).
+func openRecordingCycles(path string, cycles *whatifapi.CycleSet) (*recordingSource, error) {
+	src, err := openRecording(path, false)
+	if err != nil || cycles == nil {
+		return src, err
+	}
+	src.open = learnreplay.CyclesOf(src.open, cycles.Keeps)
+	return src, nil
+}
+
 // Close closes the file under the source, if any.
 func (s *recordingSource) Close() error {
 	if s == nil || s.file == nil {
@@ -170,11 +191,29 @@ func (s *recordingSource) check(name, path string) error {
 	tee := io.TeeReader(rc, h)
 	sc := learnrec.NewScanner(tee)
 	events, start := 0, false
+	// schema is why the start line's schema does not read in this build
+	// (learnrec.Start.CheckSchema), reported after any read error.
+	var schema error
+	var decoded *learnrec.Start
+	s.start = nil
 	for sc.Scan() {
 		if events == 0 {
 			start = sc.Event().Kind == learnrec.KindStart
+			if start {
+				// The scanner checked the line: the start is decoded
+				// once, here, and the replay reads it (s.start).
+				var st learnrec.Start
+				if err := learnrec.DecodeChecked(sc.Event().Data, &st); err != nil {
+					schema = fmt.Errorf("start: %w", err)
+				} else if schema = st.CheckSchema(); schema == nil {
+					decoded = &st
+				}
+			}
 		}
 		events++
+		if s.observe != nil {
+			s.observe(sc.Event())
+		}
 	}
 	// The rest is read whatever stopped the scan: what follows a torn tail
 	// is summed too, and a file that does not read is that error, before
@@ -192,7 +231,10 @@ func (s *recordingSource) check(name, path string) error {
 		return usagef("%s: %v", path, rest)
 	case !start:
 		return usagef("%s: not a learner recording: no start line", name)
+	case schema != nil:
+		return usagef("%s: %v", name, schema)
 	}
 	copy(s.sum[:], h.Sum(nil))
+	s.start = decoded
 	return nil
 }

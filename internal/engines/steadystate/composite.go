@@ -143,6 +143,7 @@ func composeSignal(
 	result.RoleDemand = maps.Clone(sat.Result.RoleDemand)
 	result.HeldRoleDemand = maps.Clone(sat.Result.HeldRoleDemand)
 	result.HotRankDemand = maps.Clone(sat.Result.HotRankDemand)
+	result.RoleSplitDemand = maps.Clone(sat.Result.RoleSplitDemand)
 	result.RoleStartSeconds = maps.Clone(sat.Result.RoleStartSeconds)
 	result.RoleStartSeeded = maps.Clone(sat.Result.RoleStartSeeded)
 	result.VariantBusiestQueueLoad = maps.Clone(sat.Result.VariantBusiestQueueLoad)
@@ -352,7 +353,8 @@ type rolePricing struct {
 //     bridge PRC of a variant it prices (WarmPoolPerReplicaCapacity) moves by
 //     the same ratio, so warm-pool supply stays in the unit of its pressure.
 //     The model's TotalDemand moves with the role, the role's variants share
-//     it in saturation's proportions, and HeldRoleDemand is dropped.
+//     it in saturation's proportions, and HeldRoleDemand and RoleSplitDemand
+//     are dropped.
 //
 // Scale-up follows the chosen frame alone: when the analyzers rate a role's
 // accelerators differently, a variant the chosen frame grows may leave another
@@ -402,6 +404,9 @@ func priceRole(result *domain.AnalyzerResult, role string, dSat float64, vs []va
 	target := chosen.demand
 	delete(result.HeldRoleDemand, role)
 	delete(result.HotRankDemand, role)
+	// The split claim is saturation's queue cap on saturation's demand; in
+	// another analyzer's frame the role's demand is that frame's.
+	delete(result.RoleSplitDemand, role)
 	if result.RoleDemand == nil {
 		result.TotalDemand = target
 	} else {

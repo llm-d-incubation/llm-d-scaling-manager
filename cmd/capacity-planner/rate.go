@@ -275,14 +275,14 @@ func writeRateText(out io.Writer, st *learnreplay.State, variants []pricedVarian
 			}
 			basis := r.Basis.Tier
 			if r.Band != nil {
-				basis += fmt.Sprintf(" [%.1f .. %.1f]", r.Band.Lo, r.Band.Hi)
+				basis += fmt.Sprintf(" [%.1f .. %.1f%s]", r.Band.Lo, r.Band.Hi, fewBlocksText(*r.Band))
 			}
 			fmt.Fprintf(&b, layout, role, rateText(r.Value), by, strings.TrimSpace(basis)+"; "+a.pv.rateValidation(r).String())
 		case whatif.Unanswerable:
 			fmt.Fprintf(&b, "%-9s%s\n", role, refusedText(r))
 		}
 		fmt.Fprintf(&b, "%-9sshape %s\n", "", a.pv.shapeText())
-		fmt.Fprintf(&b, "%-9sengine %s\n", "", engineRowText(a.pv.state.Params))
+		fmt.Fprintf(&b, "%-9sengine %s\n", "", engineRowText(&a.pv.state))
 		checkRow(&b, "%-9sline check %s\n", "", a.pv)
 		itlBRow(&b, "%-9sITL B %s\n", "", a.pv)
 		if a.fleet != nil {

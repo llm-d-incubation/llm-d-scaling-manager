@@ -39,7 +39,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"strconv"
 	"sync"
 	"time"
 
@@ -67,18 +66,19 @@ const (
 	// manager owns a role's replicas; "force" takes them over (see Writer.apply).
 	OptInAnnotation = "scaling-manager.llmd.ai/role-writer"
 	// ModelIDAnnotation is the model the set serves, as the engine reports it
-	// (--served-model-name). Required.
-	ModelIDAnnotation = "scaling-manager.llmd.ai/model-id"
+	// (--served-model-name). Required. The names are registry's, shared with
+	// registry.WorkloadSource.
+	ModelIDAnnotation = registry.ModelIDAnnotation
 	// MinReplicasAnnotation is the fewest groups of every Static role while
 	// the model runs: an integer of 0 or more, default 1. A model parks at
 	// zero whatever it says.
-	MinReplicasAnnotation = "scaling-manager.llmd.ai/min-replicas"
+	MinReplicasAnnotation = registry.MinReplicasAnnotation
 	// MaxReplicasAnnotation is the most groups of every Static role: an
 	// integer of 1 or more and at least the minimum, default 10.
-	MaxReplicasAnnotation = "scaling-manager.llmd.ai/max-replicas"
+	MaxReplicasAnnotation = registry.MaxReplicasAnnotation
 	// ScalingPolicyAnnotation names the scaling policy tier, as the trigger's
 	// scalingPolicy does. Optional.
-	ScalingPolicyAnnotation = "scaling-manager.llmd.ai/scaling-policy"
+	ScalingPolicyAnnotation = registry.ScalingPolicyAnnotation
 )
 
 // FieldManager is the server-side apply field manager the writer applies as.
@@ -113,11 +113,6 @@ const DefaultDecisionTTL = 3 * time.Minute
 // Writer.ScaleDownWindow is unset: the HPA's default (behavior.scaleDown.
 // stabilizationWindowSeconds 300), which a KEDA-scaled role gets.
 const DefaultScaleDownWindow = 5 * time.Minute
-
-const (
-	defaultMin = 1
-	defaultMax = 10
-)
 
 var setGVK = schema.FromAPIVersionAndKind(constants.DisaggregatedSetAPIVersion, constants.DisaggregatedSetKind)
 
@@ -154,6 +149,12 @@ type Writer struct {
 	Namespaces []string
 	// AllNamespaces scans every namespace, for a cluster-scoped install.
 	AllNamespaces bool
+	// NamespacesFunc, when set, returns the namespaces to scan on each pass,
+	// in place of Namespaces and AllNamespaces: on the one-manifest install,
+	// the managed namespaces that hold the per-namespace grant
+	// (GrantedNamespaces), so the writer needs no patch on every set in the
+	// cluster. An error skips the pass.
+	NamespacesFunc func(ctx context.Context) ([]string, error)
 	// Interval between passes, and DecisionTTL, past which a positive
 	// decision no longer speaks for its role (the external scaler's rule).
 	Interval, DecisionTTL time.Duration
@@ -236,6 +237,13 @@ func (w *Writer) Pass(ctx context.Context) {
 	namespaces := w.Namespaces
 	if w.AllNamespaces {
 		namespaces = []string{metav1.NamespaceAll}
+	}
+	if w.NamespacesFunc != nil {
+		var err error
+		if namespaces, err = w.NamespacesFunc(ctx); err != nil {
+			ctrl.LoggerFrom(ctx).Error(err, "Cannot tell which namespaces hold the role writer's grant; skipping this pass")
+			return
+		}
 	}
 	seen := map[roleKey]bool{}
 	for _, ns := range namespaces {
@@ -410,18 +418,7 @@ func EntryName(set, role string) string { return TargetName(set, role) + "-llmsm
 // can use -- not an integer, a negative minimum, a maximum below 1, or a
 // minimum above the maximum.
 func Bounds(set *unstructured.Unstructured) (lo, hi int32, err error) {
-	lo, err = annotationInt(set, MinReplicasAnnotation, defaultMin, 0)
-	if err != nil {
-		return 0, 0, err
-	}
-	hi, err = annotationInt(set, MaxReplicasAnnotation, defaultMax, 1)
-	if err != nil {
-		return 0, 0, err
-	}
-	if lo > hi {
-		return 0, 0, fmt.Errorf("%s %d is above %s %d", MinReplicasAnnotation, lo, MaxReplicasAnnotation, hi)
-	}
-	return lo, hi, nil
+	return registry.Bounds(set.GetAnnotations())
 }
 
 func (w *Writer) reconcile(ctx context.Context, set *unstructured.Unstructured, seen map[roleKey]bool) {
@@ -731,18 +728,4 @@ func (w *Writer) event(set *unstructured.Unstructured, kind, reason, msg string)
 	if w.Recorder != nil {
 		w.Recorder.Event(set, kind, reason, msg)
 	}
-}
-
-// annotationInt reads annotation key of set as a count of at least floor:
-// def when absent, an error when present and not such a count.
-func annotationInt(set *unstructured.Unstructured, key string, def, floor int32) (int32, error) {
-	v, ok := set.GetAnnotations()[key]
-	if !ok {
-		return def, nil
-	}
-	n, err := strconv.ParseInt(v, 10, 32)
-	if err != nil || n < int64(floor) {
-		return 0, fmt.Errorf("%s is %q, not an integer of %d or more", key, v, floor)
-	}
-	return int32(n), nil
 }

@@ -64,6 +64,22 @@ var _ = Describe("CheckLine", func() {
 		Expect(low.SignedErrorPct).To(BeNumerically("~", -50, 1e-6))
 	})
 
+	It("reads each row by the analyzers' line rule, capped and signed (PlannerLineRule)", func() {
+		Expect(PlannerLineRule(d.ReplicaCap)).To(Equal(itl.LineRule{MaxNumSeqs: 1000, Signed: true}))
+		Expect(PlannerLineRule(-1)).To(Equal(itl.LineRule{Signed: true}), "no cap reads as none")
+		for _, factor := range []float64{0.5, 1 / 1.1, 1, 2} {
+			c := check(rows(5, factor))
+			want, ok := PlannerLineRule(d.ReplicaCap).ErrorPct(d.Line, 0.5, d.CapacityTokens, kvReq, rate(0.5, factor))
+			Expect(ok).To(BeTrue())
+			Expect(c.SignedErrorPct).To(Equal(want))
+			past := 0
+			if itl.LinePast(want) {
+				past = 5
+			}
+			Expect(c.Past).To(Equal(past))
+		}
+	})
+
 	It("reads the threshold as the analyzers do: 15% is not past it", func() {
 		on := check(rows(5, 1/1.15))
 		Expect(on.MedianErrorPct).To(BeNumerically("~", 15, 1e-9))

@@ -55,6 +55,27 @@ type Options struct {
 	// at least twice the cap, so one recording can be kept while the next
 	// is written, and no larger than the volume under Dir.
 	DirBytes int64
+	// Timings adds the per-request timing histograms to every row
+	// (SchemaTimings): three more queries per namespace a cycle. Off by
+	// default; off, a recording is written as before.
+	Timings bool
+	// RouterDetail adds the router's per-request token histograms to every
+	// router latency (SchemaRouterDetail): four more queries per namespace
+	// a cycle. Off by default; off, a recording is written as before.
+	RouterDetail bool
+}
+
+// SchemaFor is the schema a recording made with o is written under: the
+// newest schema whose content an option adds, or 0, so the start line names
+// none and reads as SchemaBase, with neither Timings nor RouterDetail.
+func (o Options) SchemaFor() int {
+	switch {
+	case o.RouterDetail:
+		return SchemaRouterDetail
+	case o.Timings:
+		return SchemaTimings
+	}
+	return 0
 }
 
 // withDefaults is opts with the defaults filled in.

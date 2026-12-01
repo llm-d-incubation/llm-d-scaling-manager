@@ -262,7 +262,7 @@ func TestTTFTSamples_ReadsServingRowsOnly(t *testing.T) {
 	tokens, _, _, _ := s.prompts["pre"].Prompt()
 	assert.InDelta(t, 2000, tokens, 1e-9)
 	require.NotNil(t, s.shares["pre"])
-	assert.Equal(t, 1, s.shares["pre"].pods)
+	assert.Equal(t, 1, s.shares["pre"].Pods())
 }
 
 // f_raw is the busiest pod over the mean, a pod with no rate counting as one

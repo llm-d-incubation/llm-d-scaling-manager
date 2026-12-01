@@ -20,7 +20,9 @@ const (
 	// Poisson, which over-promises on bursty traffic.
 	AssumedPoissonArrivals whatif.Flag = "AssumedPoissonArrivals"
 	// PromptSpreadClamped is a measured prompt spread with mass past the
-	// histogram's last bound, or above whatif.PromptCVStop: priced at that stop.
+	// histogram's last bound and no context window to hold it under (the
+	// variant's --max-model-len unread, or at or under that bound), or above
+	// whatif.PromptCVStop: priced at that stop.
 	PromptSpreadClamped whatif.Flag = "PromptSpreadClamped"
 	// FlowControlMismatch is a declared slo.flowControl the router's series
 	// contradict: priced as declared.
@@ -93,6 +95,8 @@ type ttftInputs struct {
 	// processorSharing is SwitchTTFTProcessorSharing, routerWait
 	// SwitchTTFTRouterWait.
 	processorSharing, routerWait bool
+	// routerWaitInPrefill is SwitchTTFTRouterWaitInPrefill.
+	routerWaitInPrefill bool
 	// psOnsets is SwitchTTFTPSOnsets, decodeGateCharge
 	// SwitchTTFTDecodeGateCharge.
 	psOnsets, decodeGateCharge bool
@@ -180,7 +184,8 @@ func ttftFleet(in ttftInputs, pods int) (whatif.TTFTFleet, []whatif.Flag) {
 	p.PromptCV, p.PromptCVAssumed, p.PromptMaxRatio = in.spread.CV, in.spread.Assumed, in.spread.MaxRatio
 	p.TransferSecondsPerToken = in.transfer
 	fl := whatif.TTFTFleet{Prefill: p, Decode: in.decode, FlowControl: in.flow, ProcessorSharing: in.processorSharing,
-		PriceRouterWait: in.routerWait, PSOnsets: in.psOnsets, ChargeDecodeGate: in.decodeGateCharge}
+		PriceRouterWait: in.routerWait, RouterWaitInPrefill: in.routerWaitInPrefill, PSOnsets: in.psOnsets,
+		ChargeDecodeGate: in.decodeGateCharge}
 	if in.decode == nil {
 		fl.DecodeTTFT = in.decodeTTFT
 	} else {
@@ -235,31 +240,20 @@ func flowControlState(p *config.SLOPolicy, seriesSeen bool) (whatif.FlowControl,
 // rows. A row with no rate counts as a pod that computed nothing, which reads
 // high, the permitted side. False with fewer than two such rows or no rate on
 // any.
+//
+// It is prefill.RawShareOf, the planner's reading too; the analyzer's option
+// is the settle view, which the planner reads none of.
 func rawShare(rows []domain.ReplicaMetrics, view *prefill.Settle, now time.Time) (float64, bool) {
-	var sum, busiest float64
-	n := 0
-	for _, rm := range rows {
-		if !prefill.Serving(rm) || !view.Settled(rm, now) {
-			continue
-		}
-		n++
-		if r := rm.PrefillComputedTokenRate; rm.PrefillComputedTokenRateKnown && whatif.Finite(r) && r > 0 {
-			sum += r
-			busiest = max(busiest, r)
-		}
-	}
-	if n < 2 || !(sum > 0) {
-		return 0, false
-	}
-	return busiest * float64(n) / sum, true
+	return prefill.RawShareOf(rows, view, now)
 }
 
 // imbalanceWindow is a prefill variant's raw shares over the last
-// whatif.TTFTWindowCycles cycles at its current Ready count.
+// whatif.TTFTWindowCycles cycles at its current Ready count: the planner's
+// window (prefill.ShareWindow), keyed by the analyzer's count, with the clock
+// it was last seen at.
 type imbalanceWindow struct {
-	pods   int
-	shares []float64
-	seen   time.Time
+	prefill.ShareWindow
+	seen time.Time
 }
 
 // shareWindow is what f reads of an imbalance window.
@@ -276,24 +270,14 @@ func (a *Analyzer) noteShare(key string, pods int, share float64, ok bool, now t
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	w := a.imbalance[key]
-	if w == nil || w.pods != pods {
-		w = &imbalanceWindow{pods: pods}
+	if w == nil {
+		w = &imbalanceWindow{}
 		a.imbalance[key] = w
 	}
 	w.seen = now
-	if ok {
-		w.shares = append(w.shares, share)
-		if len(w.shares) > whatif.TTFTWindowCycles {
-			w.shares = w.shares[1:]
-		}
-	}
-	out := shareWindow{full: len(w.shares) == whatif.TTFTWindowCycles}
-	for i, s := range w.shares {
-		out.largest = max(out.largest, s)
-		if i == 0 || s < out.least {
-			out.least = s
-		}
-	}
+	w.Note(pods, share, ok, whatif.TTFTWindowCycles)
+	var out shareWindow
+	out.largest, out.least, out.full = w.Read(whatif.TTFTWindowCycles)
 	return out
 }
 
@@ -366,6 +350,7 @@ func (a *Analyzer) noteTransfer(key, accelerator, args string, rows []domain.Rep
 	if d := a.decodeTTFT[key]; d != nil {
 		w = &d.transfer
 	}
+	w.PullWork = a.ttftPullWork
 	w.Under(accelerator, args)
 	w.Observe(now, rows)
 	return w.Reading()

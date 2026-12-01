@@ -49,7 +49,7 @@ and under **Inputs**; the API puts it in `refused`.
 | `TargetBelowFloor` | The target is under what any number of replicas reaches. | Raise the target. More replicas do not help. |
 | `DecodeTTFTUnderLoad` | Decode has no ITL line, so TTFT uses the decode engine's measured TTFT. That TTFT was measured while requests waited on decode capacity, so it is a queue, not a floor. | For a recording, answer at the cycle the message names: the **Cycle** box (API `source.cycle`). For a Prometheus window, end the window at the time the message names (API `source.to`). On the CLI these are `--cycle` and `--to`. |
 | `Saturated` | The rate is at or past the lower knee. | Lower the rate, or add replicas of the role whose knee is lower. |
-| `PastLowerBoundKnee` | The rate is at or past a prefill knee priced from a V_P that is only a lower bound (the prefill Pods queued for compute only at a light load), so the true knee may be higher. The planner gives no TTFT there and does not call it saturated: `at-replicas` marks the cell `LB` and judges no verdict on that knee (NOT JUDGED, the knee "at least" its rate). Past decode's knee it still reads `Saturated`. Below that knee the TTFT is priced, but only as an upper bound (`<=`, `upperBound`): over its target it is marked `UB`, and the verdict is NOT JUDGED, not UNDER-PROVISIONED. In a backtest such a step is counted `upperBound` and not scored where the fleet measured at most 20% over it; where it measured more, the bound broke and the step is scored, read low. A V_P from the occupancy plateau that has not flattened (`--prefill-vp-plateau`, flagged `VPFromPlateau` too) is such a lower bound. | Record a window in which the prefill Pods queue under load, or assume V_P (**Assume a term**, API `assume.vp`). |
+| `PastLowerBoundKnee` | The rate is at or past a prefill knee priced from a V_P that is only a lower bound (the prefill Pods queued for compute only at a light load), so the true knee may be higher. The planner gives no TTFT there and does not call it saturated: `at-replicas` marks the cell `LB` and judges no verdict on that knee (NOT JUDGED, the knee "at least" its rate). Past decode's knee it still reads `Saturated`. Below that knee the TTFT is priced from that lower bound and flagged `VPLowerBound`; it is no bound either way, as only its V_P terms read high: over its target it is marked `LV`, and the verdict is NOT JUDGED, not UNDER-PROVISIONED. In a backtest such a step is scored apart (`vpLowerBound`) unless it read more than 20% low, which is a miss; the score counts how many read under the measured figure, and the self-check fails the TTFT where more than half did. A V_P from the occupancy plateau that has not flattened (`--prefill-vp-plateau`, flagged `VPFromPlateau` too) is such a lower bound. | Record a window in which the prefill Pods queue under load, or assume V_P (**Assume a term**, API `assume.vp`). |
 | `AboveDecodeOnset`, `FlowControlUnknown` | With router flow control on, the rate is at the decode gate's onset, or the onsets cannot be placed. | Lower the rate; record with the router's series ([metrics](metrics.md#router-epp)). |
 | `WindowGapAtPeak` (at-replicas load, day-plan bucket) | A gap in the window at least 2 minutes long (the time between the cycles either side of it, less one cycle; any gap, not only the largest) borders its busiest stretch: a cycle either side of the gap lies in the busiest 2 minutes or is the busiest cycle (at-replicas), or in the busiest sized bucket (day-plan). The gap could hide minutes busier than any the window holds, so the load, or that bucket's need, could read low. at-replicas does not judge the observed load (`NOT JUDGED`, exit 3); day-plan does not size that bucket, takes its need from the next busiest, and exits 3. | Capture the window again so that it holds the gap's minutes. Or, for at-replicas, state the load you plan for with `--load-seen` (API `loadSeen`), which is never refused; for a day plan from Prometheus, plan a window without the gap (`--from` and `--to`). A model parked at zero also leaves a gap, though nothing was lost there: state the load. |
 | `ReplicaBoundReached` (size) | No fleet within **Search up to** serves the rate. | Raise **Search up to** (API `maxReplicas`, at most 64), lower the rate, or raise the target that binds. |
@@ -88,7 +88,7 @@ that point.
 | `SGLangNoMixedChunk` | An aggregated SGLang Pod without `--enable-mixed-chunk`. Each prefill step stalls every running sequence. | Add `--enable-mixed-chunk`. |
 | `ExtensibleKVCache` | vLLM v0.34's extensible KV cache. The KV capacity read at start-up can grow later. | Record after the cache has grown, or turn it off. |
 | `DefaultBatchCapBelowRelease` | The arguments set no `--max-num-seqs`, so the planner priced 256. This vLLM release runs 1024 on this accelerator, so the decode figures can ask for up to 4x too many replicas. | Set `--max-num-seqs` on the engine, or pass `--batch-cap`. |
-| `BatchBeyondFit` | The shape asked holds less than half the KV per request of the rows the ITL line came from, and the batch priced is larger than any those rows held. ITL also rises with the batch's tokens, which the line does not carry to a new shape. | Record a window at this shape. |
+| `BatchBeyondFit` | Not an engine setting, and only on the figures it applies to. At the figure's load a decode Pod (each engine rank, on a Pod of several data-parallel ranks) runs more sequences than the most the rows the ITL line was fitted on held (for a held line, the rows of the fit it was held from), at any prompt or output length. ITL also rises with the batch, which the line does not carry, so TPOT may read low and the decode knee high. The flags line says both batches: "the decode line was fitted on up to N sequences a pod; this load runs about M". | Record a window that runs this many sequences a Pod. |
 
 ## The planner and the controller disagree on TPOT
 
@@ -108,6 +108,12 @@ readings, in a window whose replicas also ran below the band: a borrowed or
 default line, or one with no readings below the band, is read at the band's
 bottom by both. A figure read below the band carries `BelowFittedBand`.
 
+The planner never reads the line under the lowest ITL its replicas showed below
+the band, the floor. That floor stands for the number of requests a replica ran
+when it was read, and for more. A figure the floor would hold up, at fewer
+requests a replica than any of those readings, is held instead to the floor
+extended down to its own count, and carries `ExtrapolatedBelowFloor`.
+
 ## API errors
 
 | You see | Fix |
@@ -123,6 +129,7 @@ bottom by both. A figure read below the band carries `BelowFittedBand`.
 | `503` with `PlanBudgetExceeded` | The plan took longer than `--plan-budget` (default 5m) and was stopped. Untick "Show if all traffic were bucket b", use fewer bucket edges, or restart the server with a larger `--plan-budget` (at most 9m). [Details](api.md#the-plan-budget). |
 | `503` "the request ended before it was priced" | The client went away or timed out. Ask again. |
 | `500` | A server error; the message, or with `--auth=kubernetes` the server's stderr, says what. |
+| `504`, or the connection closes with no answer, while a long recording loads | A proxy in front of the planner gave up first: an OpenShift Route and oauth-proxy wait 30 s by default. Raise both to 31m ([Long recordings load slowly](in-cluster.md#long-recordings-load-slowly)). The planner itself lets a request run 30 minutes. |
 
 ## A recording is refused: engine rows do not stand for the fleet
 

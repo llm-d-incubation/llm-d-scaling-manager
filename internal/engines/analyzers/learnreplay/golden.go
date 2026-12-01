@@ -990,6 +990,9 @@ func readAnalyzerUse(recording []byte, head int) (analyzerUse, error) {
 	if err := read.Events[0].DecodeData(&u.start); err != nil {
 		return analyzerUse{}, err
 	}
+	if err := u.start.CheckSchema(); err != nil {
+		return analyzerUse{}, err
+	}
 	u.optional = []optionalAnalyzer{
 		{name: analyzerSLO, kind: slo.KindAnalyze, built: u.start.SLO != nil},
 		{name: analyzerThroughput, kind: throughput.KindAnalyze, built: u.start.Throughput},

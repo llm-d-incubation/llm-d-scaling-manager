@@ -2,10 +2,12 @@ package saturation
 
 import (
 	"slices"
+	"time"
 
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/domain"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/fleet"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/shape"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
 )
 
 // The one shape the whole fleet is serving this cycle, out of readings that
@@ -247,4 +249,45 @@ func fleetPrefixHitRate(replicas []domain.ReplicaMetrics, rolesByVariant map[str
 		// to whichever replica happened to report something. Bounded because a
 		// hit rate is a fraction.
 		fleet.ZeroIsAReading(), fleet.Within(0, 1))
+}
+
+// fleetComputedHitRate is the prefill role's prefix discount as its engines
+// computed it this cycle: the planner's computed hit
+// (whatif.PromptWindow.ComputedHit) over the role's rows, one less the
+// computed prompt tokens over the whole prompt tokens of the same minute.
+// ok is false where no prefill row reads both, so the caller keeps the GPU
+// hit rate. One figure for the role, as fleetPrefixHitRate is, for the same
+// reason: it buckets a key.
+//
+// It is the discount prefill's throughput is keyed and converted at, not
+// the GPU prefix-cache hit rate, because the two differ wherever a cache
+// the GPU hit rate does not count serves prompts: a KV connector or an
+// offload tier's hit reads there as a miss (domain.ReplicaMetrics, the
+// cache tiers), while PrefillComputedTokenRate counts only what the engine
+// computed. A prefill mu is computed tokens over the effective prompt
+// length (saturatedCompletionRate), so a discount that misses those hits
+// overstates the length and understates mu by the same factor, and the
+// throughput floor orders that factor more replicas. Measured on a P/D
+// production day with an offload tier: a GPU hit rate of 0.885 against
+// 0.967 computed, an effective prompt of 10,017 tokens against 2,878, a mu
+// of 1.07 req/s on pods each completing 2.8 to 3.6 req/s, and a prefill
+// floor of 13 to 23 replicas on a fleet of 5 that served its TTFT. The
+// capacity planner prices prefill on the computed tokens per request
+// (whatif.PromptWindow.Prompt, over PromptWindowCycles cycles): the same
+// discount, read here over one cycle.
+//
+// The scheduler queue's prefill charge and the served bound take the same
+// rate: the floor divides that charge by mu, and the quotient is a replica
+// count only while both carry one discount
+// (prefill_hitrate_symmetry_test.go).
+func fleetComputedHitRate(replicas []domain.ReplicaMetrics, rolesByVariant map[string]string) (float64, bool) {
+	rows := make([]domain.ReplicaMetrics, 0, len(replicas))
+	for _, rm := range replicas {
+		if domain.CanonicalRole(rolesByVariant[rm.VariantName]) == domain.RolePrefill {
+			rows = append(rows, rm)
+		}
+	}
+	var w whatif.PromptWindow
+	w.Note(rows, 0, time.Time{})
+	return w.ComputedHit()
 }

@@ -64,6 +64,9 @@ type utilizationShareState struct {
 	// swinging is, per group, the roles last logged as planned on their mean
 	// need: a role's entry and exit are logged (reportSwinging).
 	swinging map[string]map[string]bool
+	// withheld is, per group, the reasons its planner last withheld a
+	// transfer for, comma-joined: logged when they change (reportWithheld).
+	withheld map[string]string
 	// history is the need history store's memory; it outlives the ledgers.
 	history shareHistoryState
 
@@ -99,6 +102,11 @@ type utilizationShareState struct {
 	// planned is the models (namespace/modelID) the evaluation in progress
 	// plans, whose pass placements the node picture does not count.
 	planned map[string]bool
+	// wouldBe is, for every variant a group planned in shadow this cycle
+	// (shadow mode, or a group holding a passive model), the target the share
+	// would set it to (shareWouldBe), keyed namespace/variant. Only the
+	// suggested/provided series read it; nil when no group planned in shadow.
+	wouldBe map[string]int
 }
 
 // resetActuation forgets every ledger. A transfer's donor marks stay on its
@@ -109,6 +117,7 @@ func (st *utilizationShareState) resetActuation() {
 	// A rebuilt ledger logs its cap state afresh.
 	st.headroomCapped = nil
 	st.swinging = nil
+	st.withheld = nil
 	// A first cycle's outcomes not yet counted go with their ledger: the group
 	// labels they would be counted under are gone, and a rebuilt ledger counts
 	// its own.
@@ -134,7 +143,7 @@ func (e *Engine) evaluateUtilizationShare(ctx context.Context, requests []alloca
 	scaleTargets map[string]scaletarget.ScaleTargetAccessor) (overrides map[string]utilizationShareOverride) {
 	logger := ctrl.LoggerFrom(ctx).WithName("utilization-share")
 	st := &e.utilizationShare
-	st.planned = nil
+	st.planned, st.wouldBe = nil, nil
 	// The optimizer must never cost the cycle it rides on: a bug here loses
 	// this cycle's report and leaves today's decisions, not the controller.
 	defer func() {
@@ -142,7 +151,7 @@ func (e *Engine) evaluateUtilizationShare(ctx context.Context, requests []alloca
 			logger.Error(fmt.Errorf("panic: %v\n%s", r, debug.Stack()),
 				"Utilization share: evaluation failed; skipping it this cycle")
 			metrics.PublishUtilizationShare(nil)
-			overrides = nil
+			overrides, st.wouldBe = nil, nil
 		}
 	}()
 
@@ -295,6 +304,11 @@ func (e *Engine) evaluateUtilizationShare(ctx context.Context, requests []alloca
 			if act.evaluation != nil {
 				ev = *act.evaluation
 			}
+		} else {
+			if st.wouldBe == nil {
+				st.wouldBe = map[string]int{}
+			}
+			maps.Copy(st.wouldBe, shareWouldBe(g, ev))
 		}
 		scope := g.Scope
 		if scope == "" {
@@ -445,6 +459,7 @@ func (e *Engine) dropVanishedGroups(ctx context.Context, logger logr.Logger, see
 		delete(st.uncounted, k)
 		delete(st.headroomCapped, k)
 		delete(st.swinging, k)
+		delete(st.withheld, k)
 		st.forgetShareHistory(k)
 	}
 }
