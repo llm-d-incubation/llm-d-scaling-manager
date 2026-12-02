@@ -424,14 +424,35 @@ func (k ClassCell) Matches(c ModelClass) bool {
 // TTFT abstains on the fit, priced without the modes, before the classic
 // figure and its fallback band: the chain v2, then v2nl-line, then the band.
 type ClassModels struct {
-	Cell         ClassCell
-	TTFT         string
-	TPOT         string
-	Evidence     string
+	Cell     ClassCell
+	TTFT     string
+	TPOT     string
+	Evidence string
+	// TPOTEvidence, when set, is what the TPOT verdict cites in place of
+	// Evidence: an entry whose two latencies rest on different evidence.
+	// It is provisional as Evidence is (ValidateModelTable).
+	TPOTEvidence string
 	Provisional  bool
 	TTFTNoModes  bool
 	TTFTFallback string
 }
+
+// tpotEvidence is what e's TPOT verdict cites: TPOTEvidence, else Evidence.
+func (e ClassModels) tpotEvidence() string {
+	if e.TPOTEvidence != "" {
+		return e.TPOTEvidence
+	}
+	return e.Evidence
+}
+
+// TPOTClientCV is the R=pd,L=long entry's TPOT evidence: the TPOT mean on
+// cross-validation over held-out windows (time, load and cross-day folds), scored with
+// the ITL window bounded in cycles (issue
+// llm-d-incubation/llm-d-scaling-manager#617). Its bars were fixed before
+// the folds were run: the median fold's mean within 20% at least 0.80 in
+// every fold kind, and no p90 under-read on any fold.
+const TPOTClientCV = ProvisionalPrefix + " client CV (TPOT mean within 20% at the median fold: time 1.000, load 1.000, " +
+	"cross-day 0.884; no p90 under-read on any fold)"
 
 // ProvisionalPrefix starts a provisional entry's Evidence.
 const ProvisionalPrefix = "provisional:"
@@ -464,6 +485,7 @@ var ModelByClass = []ClassModels{{
 	TTFTFallback: string(QueueRankMixtureNLLine),
 	Evidence: ProvisionalPrefix + " DEV evidence, not a scored verdict (A4.1 part 1: cross-day TTFT mean median 1.06, 93% within 20%; " +
 		"TPOT p90 2 against 317 certain misses)",
+	TPOTEvidence: TPOTClientCV,
 }, {
 	Cell: MustClassCell("R=pd,L=short"), TTFT: string(QueueRankMixtureNLLine), TTFTNoModes: true, Provisional: true,
 	Evidence: ProvisionalPrefix + " DEV evidence. v2 abstains on short windows; v2nl-line without modes covers them (production " +
@@ -520,6 +542,12 @@ func ValidateModelTable(table []ClassModels) error {
 		}
 		if e.Provisional != strings.HasPrefix(e.Evidence, ProvisionalPrefix) {
 			return fmt.Errorf("entry %d (%s): provisional %t, but its evidence %q", i, cell, e.Provisional, e.Evidence)
+		}
+		if e.TPOTEvidence != "" && e.TPOT == "" {
+			return fmt.Errorf("entry %d (%s): TPOT evidence cited, but no TPOT verdict", i, cell)
+		}
+		if e.TPOTEvidence != "" && e.Provisional != strings.HasPrefix(e.TPOTEvidence, ProvisionalPrefix) {
+			return fmt.Errorf("entry %d (%s): provisional %t, but its TPOT evidence %q", i, cell, e.Provisional, e.TPOTEvidence)
 		}
 	}
 	return nil
@@ -599,14 +627,15 @@ func modelWords(m string) string {
 // latency's entries.
 func SelectModels(c ModelClass, askedTTFT, askedTPOT string, table []ClassModels) (ttft, tpot ModelSelection) {
 	var at int
-	ttft, at = selectOne(c, askedTTFT, table, "TTFT", func(e ClassModels) string { return e.TTFT })
+	ttft, at = selectOne(c, askedTTFT, table, "TTFT", func(e ClassModels) string { return e.TTFT },
+		func(e ClassModels) string { return e.Evidence })
 	if at >= 0 && ttft.Model != "" {
 		ttft.NoModes, ttft.Fallback = table[at].TTFTNoModes, table[at].TTFTFallback
 		if ttft.NoModes {
 			ttft.Reason = strings.Replace(ttft.Reason, modelWords(ttft.Model), ttft.words(), 1)
 		}
 	}
-	tpot, _ = selectOne(c, askedTPOT, table, "TPOT", func(e ClassModels) string { return e.TPOT })
+	tpot, _ = selectOne(c, askedTPOT, table, "TPOT", func(e ClassModels) string { return e.TPOT }, ClassModels.tpotEvidence)
 	return ttft, tpot
 }
 
@@ -642,8 +671,9 @@ func (s ModelSelection) FellBack(why, fwhy string) ModelSelection {
 // selectOne is one latency's choice: name is the latency, "TTFT" or
 // "TPOT". A classic reason names no model: no entry holds one for the
 // class, or the entry holds the classic one.
-// The entry's index is returned too, -1 where none chose.
-func selectOne(c ModelClass, asked string, table []ClassModels, name string, column func(ClassModels) string) (ModelSelection, int) {
+// The entry's index is returned too, -1 where none chose. evidence is what
+// the latency's verdict cites.
+func selectOne(c ModelClass, asked string, table []ClassModels, name string, column, evidence func(ClassModels) string) (ModelSelection, int) {
 	s := ModelSelection{Class: c.String()}
 	if asked != "" {
 		s.Asked = true
@@ -677,6 +707,6 @@ func selectOne(c ModelClass, asked string, table []ClassModels, name string, col
 		s.Model = m
 		s.Reason = fmt.Sprintf("%s, validated for class cell %s", modelWords(m), e.Cell)
 	}
-	s.Reason += " (" + e.Evidence + ")"
+	s.Reason += " (" + evidence(e) + ")"
 	return s, best
 }

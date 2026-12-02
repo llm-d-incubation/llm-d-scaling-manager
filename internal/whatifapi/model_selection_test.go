@@ -41,9 +41,8 @@ func TestSelectModelsFor_TheProvisionalEntryReachesTheAnswer(t *testing.T) {
 	assert.Equal(t, whatif.TPOTRenewalLognormal, wire.TPOT.Model)
 	assert.Contains(t, wire.TTFT.Class, "R=pd")
 	assert.Contains(t, wire.TTFT.Class, "L=long")
-	for _, s := range []string{wire.TTFT.Reason, wire.TPOT.Reason} {
-		assert.Contains(t, s, "for class cell R=pd,L=long (provisional: DEV evidence, not a scored verdict (A4.1 part 1:")
-	}
+	assert.Contains(t, wire.TTFT.Reason, "for class cell R=pd,L=long (provisional: DEV evidence, not a scored verdict (A4.1 part 1:")
+	assert.Contains(t, wire.TPOT.Reason, "for class cell R=pd,L=long (provisional: client CV (")
 	assert.True(t, wire.TTFT.Provisional)
 	assert.True(t, wire.TPOT.Provisional)
 

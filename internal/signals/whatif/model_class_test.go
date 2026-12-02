@@ -48,7 +48,7 @@ func TestModelByClass_TheProvisionalEntry(t *testing.T) {
 	assert.Equal(t, "v2 for class cell R=pd,L=long ("+why+")", ttft.Reason)
 	assert.Equal(t, TPOTRenewalLognormal, tpot.Model)
 	assert.True(t, tpot.Provisional)
-	assert.Equal(t, "TPOT v2 for class cell R=pd,L=long ("+why+")", tpot.Reason)
+	assert.Equal(t, "TPOT v2 for class cell R=pd,L=long ("+TPOTClientCV+")", tpot.Reason)
 
 	lab := pdSignals()
 	lab.To = lab.From.Add(3 * time.Hour)
