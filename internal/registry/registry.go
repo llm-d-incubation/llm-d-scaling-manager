@@ -431,6 +431,22 @@ func (r *Registry) Len() int {
 	return len(r.m)
 }
 
+// Touch refreshes a live entry's LastSeen and changes nothing else: its
+// metadata and its target read stay. It reports whether the entry was live;
+// an expired or unknown one is not revived. WorkloadSource keeps its
+// entries with it while their list fails.
+func (r *Registry) Touch(namespace, name string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	e, ok := r.m[key(namespace, name)]
+	now := r.now()
+	if !ok || (!e.Streaming && now.Sub(e.LastSeen) > r.ttl) {
+		return false
+	}
+	e.LastSeen = now
+	return true
+}
+
 // Forget removes an entry outright. Used when a call proves the object is gone
 // (a NotFound on the targeted read), where waiting out the TTL would keep a
 // deleted workload in the fleet the optimizer is balancing.

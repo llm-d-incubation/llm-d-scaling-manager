@@ -84,6 +84,9 @@ func TestServeV2Models_EveryBacktestRunsThem(t *testing.T) {
 // golden (TestBacktestAPIParity), no source reads the models' series, and
 // a request that does not ask carries neither model.
 func TestServeV2Models_OffByDefault(t *testing.T) {
+	// The q32 warm-up is a P/D lab window, which the class table's short
+	// entry holds: without the table, the flags alone decide.
+	withTable(t, nil)
 	off := servedV2Backtest(t, serveFlags{}, "", "")
 	assert.Nil(t, off.RankMixture)
 	assert.Nil(t, off.TPOTDistribution)

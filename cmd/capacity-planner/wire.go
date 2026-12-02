@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/engines/analyzers/learnreplay"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/balance"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/whatifapi"
 )
@@ -138,12 +139,18 @@ type wireTTFT struct {
 	FixedLatencyLearned *float64 `json:"fixedLatencyLearned,omitempty"`
 	Imbalance           float64  `json:"imbalance,omitempty"`
 	ImbalanceSource     string   `json:"imbalanceSource,omitempty"`
-	PromptTokens        float64  `json:"promptTokens,omitempty"`
-	PromptSource        string   `json:"promptSource,omitempty"`
-	PromptFromCycle     int      `json:"promptFromCycle,omitempty"`
-	PromptToCycle       int      `json:"promptToCycle,omitempty"`
-	PromptCV            float64  `json:"promptCV,omitempty"`
-	PromptCVSource      string   `json:"promptCVSource,omitempty"`
+	// ImbalanceCurveFloor and ImbalanceCurveExcess are f against the load
+	// priced (--prefill-f-load-curve, whatif.Prefill.ImbalanceCurveFloor),
+	// fitted over ImbalanceCurveMinutes minutes; absent where none is.
+	ImbalanceCurveFloor   float64 `json:"imbalanceCurveFloor,omitempty"`
+	ImbalanceCurveExcess  float64 `json:"imbalanceCurveExcess,omitempty"`
+	ImbalanceCurveMinutes int     `json:"imbalanceCurveMinutes,omitempty"`
+	PromptTokens          float64 `json:"promptTokens,omitempty"`
+	PromptSource          string  `json:"promptSource,omitempty"`
+	PromptFromCycle       int     `json:"promptFromCycle,omitempty"`
+	PromptToCycle         int     `json:"promptToCycle,omitempty"`
+	PromptCV              float64 `json:"promptCV,omitempty"`
+	PromptCVSource        string  `json:"promptCVSource,omitempty"`
 	// PromptCVRead is the histogram's figure an --assume-prompt-cv stands in
 	// place of, and ArrivalCV2 Ca^2 from --arrival-cv2: absent with neither.
 	PromptCVRead   *float64 `json:"promptCVRead,omitempty"`
@@ -192,7 +199,11 @@ type wireTTFT struct {
 	RouterHopSource             string   `json:"routerHopSource,omitempty"`
 	DecodePerStep               float64  `json:"decodePerStep,omitempty"`
 	FlowControl                 string   `json:"flowControl,omitempty"`
-	Assumed                     []string `json:"assumed"`
+	// RouterPolicy is what the router scores, read from its series
+	// (learnreplay.State.RouterPolicy); absent where the source holds none
+	// of them. It sets no price: --load-aware-router still does.
+	RouterPolicy *balance.RouterPolicy `json:"routerPolicy,omitempty"`
+	Assumed      []string              `json:"assumed"`
 }
 
 // wireInputs is what a variant was priced from.
@@ -373,11 +384,19 @@ type wireResult struct {
 
 // wireAnswer is whatif.Answer on the wire.
 type wireAnswer struct {
-	Value float64       `json:"value"`
-	Unit  string        `json:"unit"`
-	Band  *wireInterval `json:"band,omitempty"`
-	Basis wireBasis     `json:"basis"`
-	Flags []string      `json:"flags"`
+	Value float64   `json:"value"`
+	Unit  string    `json:"unit"`
+	Band  *wireBand `json:"band,omitempty"`
+	// Kappa is the decode loop's condition number at the figure's rate,
+	// g/(1-g) with g the loop gain (whatif.Kappa): a relative error in the
+	// ITL line's slope moves the fill about kappa times as much, and the
+	// TPOT read there as much or, with a KV pull, up to once more. On every
+	// forward decode figure (the knee, the operating
+	// rate and the TPOTs); absent on an inverse one, on a TTFT, and where
+	// the gain is not under 1. It moves no figure.
+	Kappa *float64  `json:"kappa,omitempty"`
+	Basis wireBasis `json:"basis"`
+	Flags []string  `json:"flags"`
 	// Sensitivity is the figure's span at V_P and f either way, absent on a
 	// figure that does not rest on them.
 	Sensitivity *wireSensitivity `json:"sensitivity,omitempty"`
@@ -479,6 +498,9 @@ type wireBasis struct {
 	// BatchBeyondFit is the batch the answer's fill runs past the most the
 	// decode line's fit rows held, where it is (flag BatchBeyondFit).
 	BatchBeyondFit *wireBatchBeyondFit `json:"batchBeyondFit,omitempty"`
+	// LoopGain is a decode TPOT's loop gain at its rate, with
+	// --decode-loop-gain (flag DecodeLoopGain where it is high).
+	LoopGain *whatifapi.LoopGain `json:"loopGain,omitempty"`
 }
 
 // wireBatchBeyondFit is whatif.BatchBeyondFit on the wire, in sequences an
@@ -515,6 +537,14 @@ type wireInterval struct {
 	Hi float64 `json:"hi"`
 }
 
+// wireBand is a result's bootstrap band, Lo to Hi, with Blocks, its
+// effective sample size (whatif.Interval).
+type wireBand struct {
+	Lo     float64 `json:"lo"`
+	Hi     float64 `json:"hi"`
+	Blocks int     `json:"blocks,omitempty"`
+}
+
 // The units a result's value is in.
 const (
 	unitRate    = "r/s"
@@ -530,7 +560,10 @@ func toWire(r whatif.Result, unit string) *wireResult {
 			BoundBy: []string{}, Tier: v.Basis.Tier,
 		}}
 		if v.Band != nil {
-			a.Band = &wireInterval{Lo: v.Band.Lo, Hi: v.Band.Hi}
+			a.Band = &wireBand{Lo: v.Band.Lo, Hi: v.Band.Hi, Blocks: v.Band.Blocks}
+		}
+		if k := v.Basis.Kappa; k != nil {
+			a.Kappa = ptrTo(*k)
 		}
 		for _, b := range v.Basis.BoundBy {
 			a.Basis.BoundBy = append(a.Basis.BoundBy, string(b))
@@ -540,6 +573,9 @@ func toWire(r whatif.Result, unit string) *wireResult {
 		}
 		if b := v.Basis.Batch; b != nil {
 			a.Basis.BatchBeyondFit = &wireBatchBeyondFit{Priced: b.Priced, Fitted: b.Fitted, Ranks: b.Ranks}
+		}
+		if g := v.Basis.LoopGain; g != nil {
+			a.Basis.LoopGain = whatifapi.LoopGainOf(*g)
 		}
 		for _, f := range v.Flags {
 			a.Flags = append(a.Flags, string(f))
@@ -639,7 +675,7 @@ func inputsOf(f *answerFlags, pv pricedVariant) *wireInputs {
 			OutputDispersion: pv.outputDispersion},
 		BatchCap: pv.perRank, BatchCapSource: pv.state.BatchCapSource,
 		Ranks: max(pv.state.Ranks, 1), Replicas: pv.decode.Replicas, ReplicasFrom: "recording",
-		Engine: engineOf(pv.state.Params),
+		Engine: engineOf(&pv.state),
 	}
 	if pv.assumedIL {
 		in.Shape.InputSource = shapeAssumed

@@ -50,7 +50,9 @@ const (
 	// SourceDCGM is the NVIDIA DCGM exporter. Its series carry the
 	// exporter's own namespace in namespace, and the GPU's Pod in
 	// exported_namespace and exported_pod: they are selected by
-	// exported_namespace.
+	// exported_namespace. A Prometheus that honors the exporter's labels
+	// keeps the GPU's Pod namespace in namespace and writes no
+	// exported_namespace; such a series is selected by namespace.
 	SourceDCGM = "dcgm"
 )
 
@@ -143,14 +145,16 @@ var OptionalSeriesList = []OptionalSeries{
 	{Name: "vllm:kv_offload_tiering_lookup_async_delay_seconds_count", Source: SourceVLLM, Tier: TierDiagnostic},
 	{Name: "vllm:kv_offload_load_size_bucket", Source: SourceVLLM, Tier: TierDiagnostic},
 	// vLLM: how long a cached prefix lives in the GPU cache
-	// (--kv-cache-metrics).
+	// (--kv-cache-metrics). The reuse-gap and idle-before-evict buckets are
+	// also recorded: the capacity planner prices the prefix hit at another
+	// prefill count from them (prefill.FitHitModel).
 	{Name: "vllm:kv_block_lifetime_seconds_bucket", Source: SourceVLLM, Tier: TierDiagnostic},
 	{Name: "vllm:kv_block_lifetime_seconds_sum", Source: SourceVLLM, Tier: TierDiagnostic},
 	{Name: "vllm:kv_block_lifetime_seconds_count", Source: SourceVLLM, Tier: TierDiagnostic},
-	{Name: "vllm:kv_block_idle_before_evict_seconds_bucket", Source: SourceVLLM, Tier: TierDiagnostic},
+	{Name: "vllm:kv_block_idle_before_evict_seconds_bucket", Source: SourceVLLM, Tier: TierCachedFleet},
 	{Name: "vllm:kv_block_idle_before_evict_seconds_sum", Source: SourceVLLM, Tier: TierDiagnostic},
 	{Name: "vllm:kv_block_idle_before_evict_seconds_count", Source: SourceVLLM, Tier: TierDiagnostic},
-	{Name: "vllm:kv_block_reuse_gap_seconds_bucket", Source: SourceVLLM, Tier: TierDiagnostic},
+	{Name: "vllm:kv_block_reuse_gap_seconds_bucket", Source: SourceVLLM, Tier: TierCachedFleet},
 	{Name: "vllm:kv_block_reuse_gap_seconds_sum", Source: SourceVLLM, Tier: TierDiagnostic},
 	{Name: "vllm:kv_block_reuse_gap_seconds_count", Source: SourceVLLM, Tier: TierDiagnostic},
 	// vLLM: the decode host cache, every series of the family, whose names
@@ -192,10 +196,10 @@ var OptionalSeriesList = []OptionalSeries{
 	{Name: "llm_d_epp_request_cached_tokens_sum", Source: SourceRouter, Tier: TierCachedFleet},
 	{Name: "llm_d_epp_request_cached_tokens_count", Source: SourceRouter, Tier: TierCachedFleet},
 	{Name: "llm_d_epp_request_cached_tokens_bucket", Source: SourceRouter, Tier: TierCachedFleet},
-	{Name: "llm_d_epp_prefix_predicted_cached_tokens_sum", Source: SourceRouter, Tier: TierDiagnostic},
+	{Name: "llm_d_epp_prefix_predicted_cached_tokens_sum", Source: SourceRouter, Tier: TierCachedFleet},
 	{Name: "llm_d_epp_prefix_predicted_cached_tokens_count", Source: SourceRouter, Tier: TierDiagnostic},
 	{Name: "llm_d_epp_prefix_best_predicted_cached_tokens_sum", Source: SourceRouter, Tier: TierDiagnostic},
-	{Name: "llm_d_epp_prefix_best_available_cached_tokens_sum", Source: SourceRouter, Tier: TierDiagnostic},
+	{Name: "llm_d_epp_prefix_best_available_cached_tokens_sum", Source: SourceRouter, Tier: TierCachedFleet},
 	{Name: "llm_d_epp_prefix_prompt_tokens_sum", Source: SourceRouter, Tier: TierDiagnostic},
 	// llm-d router: how much cache affinity the routing gives up under
 	// load, and the prefix indexer.
@@ -245,7 +249,9 @@ var OptionalSeriesList = []OptionalSeries{
 	{Name: "llm_d_epp_flow_control_request_queue_duration_seconds_count", Source: SourceRouter, Tier: TierOutsideEngines, By: "outcome"},
 	// Prefill capacity without a queue: the tokens each engine step takes,
 	// the spread of prefill time, and the compute each GPU does
-	// (--enable-mfu-metrics) and the DCGM exporter sees.
+	// (--enable-mfu-metrics) and the DCGM exporter sees. The tokens-per-iteration
+	// buckets are also recorded: the planner reads from them whether the
+	// step budget binds (capacity.ReadStepBudgetBinding).
 	{Name: "vllm:iteration_tokens_total_bucket", Source: SourceVLLM, Tier: TierPrefillCapacity},
 	{Name: "vllm:iteration_tokens_total_sum", Source: SourceVLLM, Tier: TierPrefillCapacity},
 	{Name: "vllm:iteration_tokens_total_count", Source: SourceVLLM, Tier: TierPrefillCapacity},
@@ -321,15 +327,13 @@ func optionalFor(engine inferenceengine.Engine) []OptionalSeries {
 // series' count, and a prefix's count of every series it starts. All are
 // instant vectors, answered at every step of the window like the capture's
 // own queries. A DCGM series is selected by the namespace of the GPU's Pod,
-// not the exporter's.
+// not the exporter's: exported_namespace, or namespace on a series with no
+// exported_namespace (honorLabels: true).
 func OptionalQuery(s OptionalSeries, namespace string) string {
-	match := s.namespaceLabel() + `="` + source.EscapePromQLValue(namespace) + `"`
-	if s.Match != "" {
-		match += "," + s.Match
-	}
-	sel := s.Name + "{" + match + "}"
-	if s.Prefix {
-		sel = `{__name__=~"` + source.EscapePromQLValue(regexp.QuoteMeta(s.Name)) + `.+",` + match + "}"
+	ns := source.EscapePromQLValue(namespace)
+	sel := s.selector(s.namespaceLabel() + `="` + ns + `"`)
+	if s.Source == SourceDCGM {
+		sel += " or " + s.selector(`namespace="`+ns+`",exported_namespace=""`)
 	}
 	if !s.counter() {
 		return "count(" + sel + ")"
@@ -338,6 +342,18 @@ func OptionalQuery(s OptionalSeries, namespace string) string {
 		return "sum by (" + s.By + ") (" + sel + ")"
 	}
 	return "sum(" + sel + ")"
+}
+
+// selector is the series selector of s under the namespace matcher match:
+// its name, or every name a prefix starts, with its own matchers.
+func (s OptionalSeries) selector(match string) string {
+	if s.Match != "" {
+		match += "," + s.Match
+	}
+	if s.Prefix {
+		return `{__name__=~"` + source.EscapePromQLValue(regexp.QuoteMeta(s.Name)) + `.+",` + match + "}"
+	}
+	return s.Name + "{" + match + "}"
 }
 
 // checkOptional checks every optional series of the capture's engine over

@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -15,7 +16,8 @@ import (
 )
 
 // An engine's row of a LeaderWorkerSet group (domain.EngineRows) carries
-// only what domain.EngineReading keeps, and its group's identity; every
+// only what domain.EngineReading keeps, and what it takes from its group
+// (its identity and its request lengths); every
 // other field reads zero. The line reads its rows through this package
 // (Observe, Admission, the settle), the saturation analyzer's itlRows (the
 // per-token reading) and settlerow.Key, and through the ReplicaMetrics
@@ -28,9 +30,34 @@ import (
 const modulePath = "github.com/llm-d-incubation/llm-d-scaling-manager/"
 
 // engineIdentity is what an engine's row takes from its group
-// (EngineReading.rowOf).
+// (EngineReading.rowOf): its identity, and the group's request lengths, its
+// mean prompt and output, E[O^2] and prefix-cache hit (RowShape reads them).
 var engineIdentity = []string{"PodName", "VariantName", "Namespace", "ModelID", "Ready", "ReadySince",
-	"FromWarmPool", "Revision"}
+	"FromWarmPool", "Revision",
+	"AvgInputTokens", "AvgOutputTokens", "AvgOutputTokensSquared", "AvgOutputTokensSquaredKnown", "PrefixCacheHitRate"}
+
+// setNonZero sets v, a field of a row, to a value other than its zero, and
+// reports whether it knows v's kind.
+func setNonZero(v reflect.Value) bool {
+	switch v.Kind() {
+	case reflect.String:
+		v.SetString("x")
+	case reflect.Bool:
+		v.SetBool(true)
+	case reflect.Int, reflect.Int32, reflect.Int64:
+		v.SetInt(2)
+	case reflect.Float64:
+		v.SetFloat(1.5)
+	case reflect.Struct:
+		if v.Type() != reflect.TypeFor[time.Time]() {
+			return false
+		}
+		v.Set(reflect.ValueOf(time.Unix(1, 0)))
+	default:
+		return false
+	}
+	return true
+}
 
 func TestEngineRows_CarryEveryFieldTheLineReads(t *testing.T) {
 	cfg := &packages.Config{Mode: packages.NeedName | packages.NeedSyntax | packages.NeedTypes |
@@ -152,19 +179,33 @@ func TestEngineRows_CarryEveryFieldTheLineReads(t *testing.T) {
 	}
 	require.Contains(t, read, "AvgITL", "precondition: the walk reads the ITL")
 
-	kept := slices.Clone(engineIdentity)
-	er := reflect.TypeFor[domain.EngineReading]()
-	for i := range er.NumField() {
-		kept = append(kept, er.Field(i).Name)
+	// The engine's row itself, read through domain.EngineRows: a group row
+	// with the fields it lends set, and an engine with every field it keeps
+	// set. A field the line reads that is zero there is carried by neither,
+	// a field EngineReading keeps that rowOf drops included.
+	var group domain.ReplicaMetrics
+	gv := reflect.ValueOf(&group).Elem()
+	for _, name := range engineIdentity {
+		require.True(t, setNonZero(gv.FieldByName(name)), "precondition: the group's %s is set", name)
 	}
+	var engine domain.EngineReading
+	ev := reflect.ValueOf(&engine).Elem()
+	for i := range ev.NumField() {
+		require.True(t, setNonZero(ev.Field(i)), "precondition: EngineReading.%s is set", ev.Type().Field(i).Name)
+	}
+	group.GroupEngines = []domain.EngineReading{engine}
+	rows := domain.EngineRows([]domain.ReplicaMetrics{group})
+	require.Len(t, rows, 1, "precondition: the group reads as its one engine's row")
+	row := reflect.ValueOf(rows[0])
 	var missing []string
 	for name := range read {
-		if !slices.Contains(kept, name) {
+		if row.FieldByName(name).IsZero() {
 			missing = append(missing, name)
 		}
 	}
 	slices.Sort(missing)
 	assert.Empty(t, missing, "ReplicaMetrics fields the line reads that an engine's row does not carry: "+
-		"add them to domain.EngineReading (and EngineReadingOf, rowOf)")
+		"add them to domain.EngineReading (and EngineReadingOf, rowOf), or take them from the group in rowOf "+
+		"and name them in engineIdentity")
 	t.Logf("the line reads %d ReplicaMetrics fields through %d methods and %d functions", len(read), len(seen), len(followed))
 }

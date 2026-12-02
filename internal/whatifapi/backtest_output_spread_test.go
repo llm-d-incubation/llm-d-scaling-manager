@@ -1,11 +1,15 @@
 package whatifapi
 
 import (
+	"math"
+	"slices"
 	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/fleet"
 )
 
 // A backtest step states its own output spread, D = E[O^2]/E[O]^2 over its
@@ -64,4 +68,26 @@ func TestOutputDispersionOf_PoolsTheStepsCycles(t *testing.T) {
 	assert.Zero(t, outputDispersionOf([]SeriesSample{cyc(1, 100, 1e4), cyc(1, 300, 0)}))
 	assert.InDelta(t, 1, outputDispersionOf([]SeriesSample{cyc(1, 100, 1e4), {Rate: 5}}), 1e-9)
 	assert.Zero(t, outputDispersionOf(nil))
+}
+
+// A step's own D is the planner's measured shape's pool, fleet.OutputPool
+// (learnreplay's TestParity_TheMeasuredSpreadIsTheSharedPool), with the
+// step's option, every cycle read, and its weights: the cycle's rate, a
+// cycle with none weighing almost nothing. The planner's pool would read the
+// step's read cycles where the step reads none.
+func TestParity_TheStepsSpreadIsThePlannersPool(t *testing.T) {
+	cyc := func(rate, ol, sq float64) SeriesSample {
+		return SeriesSample{Rate: rate, OutputTokens: ol, OutputTokensSquared: sq, HasShape: true}
+	}
+	samples := []SeriesSample{cyc(6, 100, 2e4), cyc(0, 300, 1.5e5), {Rate: 9}, cyc(3, 200, 5e4)}
+	want, ok := fleet.OutputPool{EveryCycleRead: true}.Dispersion([]fleet.OutputCycle{
+		{Weight: 6, Mean: 100, Squared: 2e4}, {Weight: 1e-9, Mean: 300, Squared: 1.5e5}, {Weight: 3, Mean: 200, Squared: 5e4}})
+	require.True(t, ok)
+	assert.Equal(t, math.Round(want/outputDispersionGrid)*outputDispersionGrid, outputDispersionOf(samples),
+		"the shared pool, byte for byte, on the step's grid")
+
+	unread := append(slices.Clone(samples), cyc(1, 100, 0))
+	assert.Zero(t, outputDispersionOf(unread), "the step's option: one unread cycle, no D")
+	_, ok = fleet.OutputPool{}.Dispersion([]fleet.OutputCycle{{Weight: 6, Mean: 100, Squared: 2e4}, {Weight: 1, Mean: 100}})
+	assert.True(t, ok, "the planner's pool reads the read cycles")
 }

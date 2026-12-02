@@ -72,7 +72,7 @@ them and an uninstall removes only its own.
 | Secret `scaling-manager-epp-metrics-token` | a **non-expiring** token the controller uses to scrape the EPP. On OpenShift also `scaling-manager-metrics-scraper-token`, which the ServiceMonitor scrapes with; it grants only `get /metrics` |
 | ConfigMap `scaling-manager-metrics-server-ca` | **OpenShift only**: the CA the ServiceMonitor checks the controller's certificate with |
 | The ServiceMonitor | the stock `admin` ClusterRole does not grant `monitoring.coreos.com` |
-| Roles `scaling-manager-manager-role`, `scaling-manager-leader-election-role`, `scaling-manager-utilization-share-history-role`, `scaling-manager-controller-status-role`, `scaling-manager-learned-state-role` + RoleBindings | RBAC forbids granting what you do not hold |
+| Roles `scaling-manager-manager-role`, `scaling-manager-leader-election-role`, `scaling-manager-utilization-share-history-role`, `scaling-manager-controller-status-role`, `scaling-manager-learned-state-role`, `scaling-manager-model-window-role` + RoleBindings | RBAC forbids granting what you do not hold |
 | RoleBinding `scaling-manager-policy-reader-<hash>` in `scaling-manager-policy` | only when `scaling-manager-policy` exists; lets the controller read the cluster policy |
 | NetworkPolicy `scaling-manager-external-scaler` | admits the scaler port `:9090` from KEDA's namespace only ([when it is written](#the-scaler-networkpolicy)) |
 | Prometheus | Kubernetes only, and only if the cluster has none |

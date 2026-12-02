@@ -610,6 +610,9 @@ jobs:
       - name: Run make guides-check
         run: make guides-check
 
+      - name: Check the controller image in the release docs
+        run: bash deploy/ci-pr-checks/tools-pin.sh --controller pr
+
       # The pool Pod is described in config/warmpool and COPIED into
       # deploy/warmpool.sh by a generator, so the script needs no repo, no yq
       # and no kustomize at run time. The copy is what drifts: it once lost the
@@ -1029,6 +1032,116 @@ jobs:
           DELETE_CLUSTER: "false"
         run: |
           make test-e2e-passive-with-setup
+
+      # Disk left at the end of the run, pass or fail, and the lowest free
+      # space the job reached (sampled since Free runner disk).
+      - name: Disk usage after the e2e run
+        if: ${{ always() && steps.decide.outputs.run == 'true' }}
+        run: deploy/ci-pr-checks/disk-report.sh
+
+  # Passive mode without KEDA (make test-e2e-no-keda-with-setup,
+  # docs/developer-guide/testing.md): a kind cluster with no KEDA, where the
+  # controller registers a labelled Deployment and scales nothing.
+  e2e-tests-no-keda:
+    runs-on: ubuntu-latest
+    needs: [lint-and-test, check-code-changes]
+    if: >-
+      !cancelled() && needs.lint-and-test.result == 'success'
+      && (github.event_name == 'pull_request'
+      || (github.event_name == 'workflow_dispatch' && inputs.run_full_tests))
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+
+      # The same rule as e2e-tests-full's step of this name: skip only when
+      # every changed file is outside the compiled surface.
+      - name: Decide whether the no-KEDA e2e is needed
+        id: decide
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -u
+          if [ "${{ github.event_name }}" != 'pull_request' ]; then
+            echo 'Manual dispatch asked for the full suite.'
+            echo 'run=true' >> $GITHUB_OUTPUT
+            exit 0
+          fi
+          changed="$(git diff --name-only "$BASE_SHA" "$HEAD_SHA" 2>/dev/null)"
+          if [ -z "$changed" ]; then
+            echo 'Could not read the changed-file list; running the no-KEDA e2e.'
+            echo 'run=true' >> $GITHUB_OUTPUT
+            exit 0
+          fi
+          echo "$changed" | sed 's/^/  /'
+          if echo "$changed" | grep -qE '(\.go|go\.mod|go\.sum|Dockerfile|Makefile)$|^(config|test)/|^\.github/workflows/|^deploy/ci-pr-checks/'; then
+            echo 'Compiled surface touched -- running the no-KEDA e2e.'
+            echo 'run=true' >> $GITHUB_OUTPUT
+          else
+            echo 'Every changed file is outside the compiled surface; skipping the no-KEDA e2e.'
+            echo 'run=false' >> $GITHUB_OUTPUT
+          fi
+
+      # Two PRs failed e2e setup on a nearly full disk (43 MB and 89 MB free)
+      # with only "grafana not ready" in the log. Free the toolchains no e2e
+      # job uses and log df, so the next disk failure reads as one.
+      - name: Free runner disk
+        if: steps.decide.outputs.run == 'true'
+        run: deploy/ci-pr-checks/free-disk.sh
+
+      - name: Extract Go version from go.mod
+        if: steps.decide.outputs.run == 'true'
+        run: sed -En 's/^go (.*)$/GO_VERSION=\1/p' go.mod >> $GITHUB_ENV
+
+      - name: Set up Go with cache
+        if: steps.decide.outputs.run == 'true'
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: "${{ env.GO_VERSION }}"
+          cache-dependency-path: ./go.sum
+
+      - name: Install dependencies
+        if: steps.decide.outputs.run == 'true'
+        run: go mod download
+
+      - name: Install Kind
+        if: steps.decide.outputs.run == 'true'
+        run: deploy/ci-pr-checks/install-kind.sh
+
+      - name: Set up Docker Buildx
+        if: steps.decide.outputs.run == 'true'
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build the scaling manager image locally
+        if: steps.decide.outputs.run == 'true'
+        id: build-image
+        env:
+          CHECKOUT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: deploy/ci-pr-checks/build-scaling-manager-image-local.sh
+
+      # SCALER_BACKEND none installs no KEDA; the specs fail if it is served.
+      # The scaler serves plaintext with no KEDA, so no E2E_EXPECT_SCALER_TLS.
+      - name: Run the passive-without-KEDA e2e
+        if: steps.decide.outputs.run == 'true'
+        shell: bash
+        env:
+          ENVIRONMENT: kind-emulator
+          # Drop the host Docker copy of each image pre-loaded into kind.
+          KIND_PRUNE_HOST_IMAGES: "true"
+          USE_SIMULATOR: "true"
+          CREATE_CLUSTER: "true"
+          SCALER_BACKEND: none
+          LLM_D_ROUTER_VERSION: "v1.0.0"
+          IMG: ${{ steps.build-image.outputs.image }}
+          SKIP_BUILD: "true"
+          DELETE_CLUSTER: "false"
+        run: |
+          make test-e2e-no-keda-with-setup
 
       # Disk left at the end of the run, pass or fail, and the lowest free
       # space the job reached (sampled since Free runner disk).

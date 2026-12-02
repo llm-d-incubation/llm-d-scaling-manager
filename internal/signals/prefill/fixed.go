@@ -520,6 +520,10 @@ func (est *Estimate) curveBound() {
 	est.VPAboveSlopeBound = est.VP > 0 && est.SlopeBound > 0 && est.VP > est.SlopeBound
 }
 
+// OLS is ols, for a trend outside this package (whatif.FitTrend): the
+// least-squares line through the points, NaN for both when x does not vary.
+func OLS(xs, ys []float64) (intercept, slope float64) { return ols(xs, ys) }
+
 // ols is the least-squares line y = intercept + slope*x through the points;
 // NaN when x does not vary.
 func ols(xs, ys []float64) (intercept, slope float64) {

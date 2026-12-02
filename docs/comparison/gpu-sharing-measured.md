@@ -12,6 +12,7 @@
 documents, how llm-d's recipes and the scaling manager share GPUs. This page is
 the experiment that tests it on real GPUs: what ran, what the first pair
 showed, and where arm A is not exactly what llm-d documents.
+llm-d-scaling-manager is not affiliated with or endorsed by llm-d.
 
 ## In short
 

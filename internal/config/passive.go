@@ -49,6 +49,10 @@ const (
 	// replaces the controller's own `default` entry's passive and the
 	// LLMSM_PASSIVE flag.
 	PassiveSourceSettings = "settings"
+	// PassiveSourceNoKEDA is a model the configuration sets active while
+	// KEDA is absent (Config.KEDAAbsent): active is refused, since nothing
+	// would actuate it, and the model stays passive.
+	PassiveSourceNoKEDA = "noKEDA"
 )
 
 // ResolvePassive reports whether a model is passive -- observed, never scaled
@@ -76,10 +80,23 @@ const (
 //
 // modelID "" (a warm pool's trigger, which serves no model) skips layer 1.
 // A nil cfg is active, from the flag's default.
+//
+// With KEDA absent (Config.KEDAAbsent) every model is passive: one the
+// layers make passive reports its layer, and one they make active is
+// refused and reports PassiveSourceNoKEDA.
 func ResolvePassive(cfg *Config, namespace, modelID string, tiers []string) (bool, string) {
 	if cfg == nil {
 		return false, PassiveSourceFlag
 	}
+	passive, source := resolvePassive(cfg, namespace, modelID, tiers)
+	if !passive && cfg.KEDAAbsent() {
+		return true, PassiveSourceNoKEDA
+	}
+	return passive, source
+}
+
+// resolvePassive is ResolvePassive by the configured layers alone.
+func resolvePassive(cfg *Config, namespace, modelID string, tiers []string) (bool, string) {
 	policies := cfg.ScalingPolicyConfigForNamespace(namespace)
 	if modelID != "" {
 		if o, ok := FindModelOverride(policies, modelID, namespace); ok && o.Passive != nil {

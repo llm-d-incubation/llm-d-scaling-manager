@@ -19,6 +19,9 @@ import (
 // under 12 h, the model abstains: the plan's TTFT line is the planner's,
 // point for point, and the plan says the model was not used and why.
 func TestMainViewV2_RequestAsksAndTheDefaultStandsWhereItAbstains(t *testing.T) {
+	// The q32 warm-up is a P/D lab window, which the class table's short
+	// entry holds: without the table, only the request asks.
+	withTable(t, nil)
 	f := serveFlags{recordings: q32Dir, listen: "127.0.0.1:0", auth: whatifapi.AuthNone, noSelfCheck: true}
 	h, err := f.handler(newFlags("serve", io.Discard), io.Discard)
 	require.NoError(t, err)
@@ -57,6 +60,8 @@ func TestMainViewV2_RequestAsksAndTheDefaultStandsWhereItAbstains(t *testing.T) 
 // says so in its answer; where it abstains, every other figure is the
 // answer without the flag. The other answer commands refuse =v2.
 func TestAtReplicasV2(t *testing.T) {
+	// As above: without the table, only the flag asks.
+	withTable(t, nil)
 	args := []string{"at-replicas", "--recording", q32Recording, "--ttft", "2s@p90", "-o", "json"}
 	off, offCode := runCmd(t, args...)
 	on, onCode := runCmd(t, append(args, "--"+experimentalTTFTFlag+"="+experimentalTTFTV2)...)
@@ -68,6 +73,8 @@ func TestAtReplicasV2(t *testing.T) {
 	require.NotNil(t, b.TTFTModel)
 	assert.NotEmpty(t, b.TTFTModel.Abstained)
 	b.TTFTModel = nil
+	// The models block says which model priced and why: asked here.
+	a.Models, b.Models = nil, nil
 	assert.Equal(t, a, b)
 
 	out, code := runCmd(t, "slo-to-rate", "--recording", q32Recording, "--"+experimentalTTFTFlag+"="+experimentalTTFTV2)

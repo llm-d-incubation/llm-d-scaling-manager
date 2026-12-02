@@ -22,6 +22,35 @@ type MixtureRank struct {
 	PrefillTime, QueueTime, TTFT float64
 	// Computed and Prompt are its mean computed and whole prompt, tokens.
 	Computed, Prompt float64
+	// Frontend is its pod's API-server time outside the engine on a
+	// generation request (domain.ReplicaMetrics.AvgFrontendTime), Render
+	// the pod's mean /render handler time, seconds, and RenderRate the
+	// rank's share of the pod's /render requests a second; each 0 where not
+	// recorded (a measured frontend of exactly 0 reads as not recorded).
+	// Only RankMixtureOptions.RemainderServer reads them.
+	Frontend, Render, RenderRate float64
+}
+
+// RankDecode is an aggregated rank's decode side (QueueRankMixtureAgg,
+// rank_mixture_agg.go): ITL its mean inter-token latency (the step time),
+// seconds; KVFill its KV-cache fill, a share in [0, 1], -1 not read;
+// GenRate its generation tokens a second; SpecPerStep the draft tokens
+// accepted per step, -1 not read (no speculative decoding recorded); and
+// Output its mean output, tokens. It is held beside the ranks
+// (MixtureCycle.RankDecodes, MixtureStep.RankDecodes), not in MixtureRank,
+// so that a prefill rank, and a window that does not fit the aggregated
+// model, carries nothing for it.
+type RankDecode struct {
+	ITL, KVFill, GenRate, SpecPerStep, Output float64
+}
+
+// rankDecode is decodes[i]: every figure 0 where decodes holds none for
+// rank i (a prefill rank's).
+func rankDecode(decodes []RankDecode, i int) RankDecode {
+	if i < len(decodes) {
+		return decodes[i]
+	}
+	return RankDecode{}
 }
 
 // MixtureStep is one step of a fleet, as the model fits and prices it.
@@ -31,6 +60,9 @@ type MixtureStep struct {
 	Rate float64
 	// Ranks is the prefill ranks that served in the step.
 	Ranks []MixtureRank
+	// RankDecodes is each aggregated rank's decode side, in Ranks' order;
+	// nil on a prefill pool's step.
+	RankDecodes []RankDecode
 	// Computed, Prompt and Queue are the prefill ranks' pooled cumulative
 	// histograms: computed tokens, whole prompt tokens and queue time
 	// (seconds), upper bound to rate.
@@ -52,6 +84,21 @@ type MixtureStep struct {
 	// reads them.
 	RouterProcessingHist map[float64]float64
 	RouterProcessingMean float64
+	// RouterRenderMean is the router's mean render call (its token
+	// producer's /render request to a prefill pod), seconds, inside its
+	// request processing; 0 where not recorded. Only
+	// RankMixtureOptions.RemainderServer reads it.
+	RouterRenderMean float64
+	// Aggregated says the ranks are aggregated pods, serving prefill and
+	// decode on one engine (MixtureCycle.Aggregated); only
+	// QueueRankMixtureAgg prices such a step.
+	Aggregated bool
+	// Arrival is the router's arrival rate over the step, requests a
+	// second, and ArrivalKnown says it was read: the load an aggregated
+	// step is priced at (rank_mixture_agg.go). The ranks' Rate is what they
+	// completed, which stops rising at the knee; the arrivals do not.
+	Arrival      float64
+	ArrivalKnown bool
 }
 
 // minRankRate is the least rate a rank's means are read at: below it a
@@ -223,20 +270,36 @@ const (
 // probability p = P(q>0.3) exp(0.3/m); each is then a line in the ranks'
 // mean utilization rate/n (S0 + xbar/V). FITTED, not derived.
 func FitKVDeferral(steps []MixtureStep, s0, v float64, ranks int) (KVDeferral, error) {
+	if ranks == 0 {
+		return KVDeferral{}, errors.New("the queue-time histograms do not read the 0.3 s and 1 s edges over two utilizations")
+	}
+	return fitKVDeferralAt(steps, func(st MixtureStep) (float64, bool) {
+		return st.Rate / float64(ranks) * (s0 + st.xbar()/v), true
+	})
+}
+
+// fitKVDeferralAt is FitKVDeferral with each step's utilization read by
+// rhoOf (ok false leaves the step out): the lines in whatever utilization
+// the model prices at.
+func fitKVDeferralAt(steps []MixtureStep, rhoOf func(MixtureStep) (float64, bool)) (KVDeferral, error) {
 	var rhos, ps, ms []float64
 	for _, st := range steps {
 		total, ok1 := st.Queue[math.Inf(1)]
 		lo, ok2 := st.Queue[kvEdgeLo]
 		hi, ok3 := st.Queue[kvEdgeHi]
-		if !ok1 || !ok2 || !ok3 || !(total > 0) || ranks == 0 {
+		if !ok1 || !ok2 || !ok3 || !(total > 0) {
 			continue
 		}
 		p3, p1 := 1-lo/total, 1-hi/total
 		if !(p3 > p1 && p1 > 0) {
 			continue
 		}
+		rho, ok := rhoOf(st)
+		if !ok {
+			continue
+		}
 		m := (kvEdgeHi - kvEdgeLo) / math.Log(p3/p1)
-		rhos = append(rhos, st.Rate/float64(ranks)*(s0+st.xbar()/v))
+		rhos = append(rhos, rho)
 		ps = append(ps, min(p3*math.Exp(kvEdgeLo/m), 1))
 		ms = append(ms, m)
 	}
@@ -334,6 +397,21 @@ type RankMixtureOptions struct {
 	// (rank_mixture_modes.go). Both are modes of FitRankMixtureNL, each
 	// off by default; FitRankMixture does not read them.
 	KVHold, RemainderSpread bool
+	// RemainderServer draws the router's remainder from the pods' API
+	// servers and the router's own work on the remainder spread's shape
+	// (rank_mixture_server.go); a mode of FitRankMixtureNL on top of
+	// RemainderSpread, off by default, and nothing without it.
+	RemainderServer bool
+	// Agg is the aggregated pods' engine flags as read, where the fit is
+	// QueueRankMixtureAgg's (FitRankMixtureAgg); nil otherwise.
+	Agg *AggEngine
+	// IdentSpread is the identifiability rule for v2's spread in place of
+	// a minimum fit window (RankMixtureSwitches.IdentSpread): where the
+	// folds do not solve for the spread (SpreadAtBound, or a fold at
+	// MaxSpread), the spread is 1 and the fit says so
+	// (RankMixtureFit.SpreadUnidentified) instead of abstaining. Off by
+	// default; FitRankMixtureNL does not read it.
+	IdentSpread bool
 }
 
 // MinSpreadFitWindow is the shortest fit window the planner calibrates the
@@ -399,11 +477,32 @@ type pricedStep struct {
 // drawSteps draws every step at m (A0 and Spread are applied later).
 func drawSteps(m RankMixture, steps []MixtureStep) []pricedStep {
 	out := make([]pricedStep, 0, len(steps))
+	var w []float64
 	for _, st := range steps {
-		d, u := m.Draws(st.Rate, st.Computed, st.Prompt, DefaultMixtureDraws)
+		d, u := m.atStep(st).Draws(st.Rate, st.Computed, st.Prompt, DefaultMixtureDraws)
+		// A step's weights are its ranks' shares over the draws per rank:
+		// where they are the last step's, the steps share them, read only.
+		if sameBits(d.W, w) {
+			d.W = w
+		} else if d.W != nil {
+			w = d.W
+		}
 		out = append(out, pricedStep{d: d, mean: st.RouterMean, p90: st.RouterP90, beta: m.Beta, priceError: u != nil})
 	}
 	return out
+}
+
+// sameBits says a and b hold the same bits, element by element.
+func sameBits(a, b []float64) bool {
+	if len(a) != len(b) || len(a) == 0 {
+		return false
+	}
+	for i := range a {
+		if math.Float64bits(a[i]) != math.Float64bits(b[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 // a0Of is the location: the median over the steps of the measured mean less
@@ -493,6 +592,17 @@ type RankMixtureFit struct {
 	// SpreadFloored says the fitted spread was under
 	// RankMixtureOptions.SpreadFloor and is priced at it.
 	SpreadFloored bool
+	// SpreadUnidentified says the folds did not solve for the spread and,
+	// with RankMixtureOptions.IdentSpread, it is 1, not calibrated.
+	SpreadUnidentified bool
+}
+
+// spreadUnsolved says the spread s the folds gave is the bisection's bound,
+// not a solution: the pooled spread at its bound, or a fold's at MaxSpread.
+// RankMixtureFitted.Identified makes the same check on the report, which
+// keeps no atBound.
+func spreadUnsolved(s float64, atBound bool, folds []float64) bool {
+	return atBound || s >= MaxSpread || slices.ContainsFunc(folds, func(f float64) bool { return f >= MaxSpread })
 }
 
 // fold is one self-check fold: its parameters fitted on what came before
@@ -601,6 +711,9 @@ func FitRankMixture(steps []MixtureStep, o RankMixtureOptions) (RankMixture, Ran
 	}
 	if !ok {
 		return RankMixture{}, RankMixtureFit{}, errors.New("the self-check folds price no step with a measured mean and p90")
+	}
+	if o.IdentSpread && !o.NoSpread && m.Beta > 0 && spreadUnsolved(s, atBound, diag.FoldSpread) {
+		s, atBound, diag.SpreadUnidentified = 1, false, true
 	}
 	if s < o.SpreadFloor {
 		s, diag.SpreadFloored = o.SpreadFloor, true

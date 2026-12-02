@@ -73,6 +73,9 @@ func Export(recording []byte, opts ExportOptions) ([]byte, *ExportReport, error)
 	if err := events[0].DecodeData(&start); err != nil {
 		return nil, nil, fmt.Errorf("learnreplay: export: start: %w", err)
 	}
+	if err := start.CheckSchema(); err != nil {
+		return nil, nil, fmt.Errorf("learnreplay: export: %w", err)
+	}
 	rep.Commit = start.Commit
 
 	key := opts.Key

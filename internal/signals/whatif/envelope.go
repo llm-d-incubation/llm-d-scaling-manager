@@ -290,6 +290,15 @@ type Envelope struct {
 	OutsideFlags map[Flag]string `json:"outsideFlags"`
 	// Never says, by kind, why a kind no row names has none.
 	Never map[FigureKind]string `json:"never"`
+	// EstimateBands are the calibrated bands of the latency estimates
+	// (EstimateBand, slo.SwitchLatencyEstimates): held-out quantiles by
+	// source and class. A cell none calibrates is left out.
+	EstimateBands []EstimateBandRow `json:"estimateBands,omitempty"`
+	// EstimateBandRoles is every serving role (AxisRole's values) of the
+	// recordings the estimate bands were calibrated on, pooled rows
+	// included. A figure of a role not named takes a pooled band that holds
+	// no recording of its role, and its estimate says so.
+	EstimateBandRoles []string `json:"estimateBandRoles,omitempty"`
 }
 
 //go:embed envelope.json
@@ -330,6 +339,22 @@ func ParseEnvelope(raw []byte) (Envelope, error) {
 		case r.Spread == SpreadPercentiles && r.Independent() < MinPercentileLevels:
 			return Envelope{}, fmt.Errorf("envelope: row %d: a p10-p90 over %d independent readings: under %d is a min-max",
 				i, r.Independent(), MinPercentileLevels)
+		}
+	}
+	for i, r := range e.EstimateBands {
+		switch {
+		case !slices.Contains([]EstimateSource{EstimateModel, EstimateTrend, EstimateBound, EstimateNearKnee}, r.Source):
+			return Envelope{}, fmt.Errorf("envelope: estimate band %d: source %q", i, r.Source)
+		case r.Source == EstimateBound && r.Bound == "" || (r.Source == EstimateModel || r.Source == EstimateTrend) && r.Bound != "":
+			return Envelope{}, fmt.Errorf("envelope: estimate band %d: a bound names its side, and only a bound", i)
+		case r.Source == EstimateNearKnee && r.Bound != "" && r.Bound != AtLeast:
+			return Envelope{}, fmt.Errorf("envelope: estimate band %d: a near-knee band is the value's or its floor's, from below", i)
+		case (r.Axis == "") != (r.Value == ""):
+			return Envelope{}, fmt.Errorf("envelope: estimate band %d: an axis names its value, and a value its axis", i)
+		case r.Family != EstimateTTFT && r.Family != EstimateTPOT:
+			return Envelope{}, fmt.Errorf("envelope: estimate band %d: family %q", i, r.Family)
+		case !(r.Q >= 0) || math.IsInf(r.Q, 0) || !(r.Coverage > 0 && r.Coverage < 1) || r.Figures < 1:
+			return Envelope{}, fmt.Errorf("envelope: estimate band %d: a quantile at least 0, a coverage in (0, 1) and figures are required", i)
 		}
 	}
 	return e, nil

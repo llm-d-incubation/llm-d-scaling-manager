@@ -269,6 +269,16 @@ func (c *Config) SettingsRestartChanged(s Settings) []string {
 		}
 	}
 	for _, k := range advancedSettingKeys {
+		if k == AnalyzerSwitchesKey {
+			// A list: the same entries in another order or spacing are
+			// the same setting.
+			now := slices.Sorted(slices.Values(ParseAnalyzerSwitches(effective(s.Restart, k))))
+			then := slices.Sorted(slices.Values(ParseAnalyzerSwitches(effective(c.settings.atStart, k))))
+			if !slices.Equal(now, then) {
+				out = append(out, k)
+			}
+			continue
+		}
 		if !sameSettingValue(effective(s.Restart, k), effective(c.settings.atStart, k)) {
 			out = append(out, k)
 		}

@@ -108,6 +108,14 @@ var ModelInputs = []ModelInput{
 		router: func(r *domain.RouterLatency) bool { return r.TPOTCountRate > 0 }},
 }
 
+// InputRouterProcessingHistogram is the router's request-processing
+// histogram, the input the v2nl-line remainder spread draws the router's
+// remainder from (RankMixtureSwitches RemainderSpread). It is not in
+// ModelInputs: only that mode reads it, and without it the mode draws the
+// remainder as its line and still prices. The slo analyzer reports it
+// missing, under this name, only while it runs the mode.
+const InputRouterProcessingHistogram = "router-processing-histogram"
+
 // anyEngine says one engine of rm's LeaderWorkerSet group reads what read
 // asks; false for a row of no group.
 func anyEngine(rm domain.ReplicaMetrics, read func(domain.EngineReading) bool) bool {

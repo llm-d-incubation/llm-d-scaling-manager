@@ -51,8 +51,10 @@ CASES="$WORK/cases"
 cat > "$CASES" <<'EOF'
 admin install --prometheus-url https://prometheus.monitoring.svc:9090
 admin install --prometheus-url https://prometheus.monitoring.svc:9090 --prometheus-ca prometheus-ca.crt --keda-namespace keda-system --watch-namespaces team-a,team-b
+admin install --prometheus-url https://prometheus.monitoring.svc:9090 --no-keda
 admin upgrade
 admin upgrade --keda-namespace keda-system
+admin upgrade --no-keda
 admin move --keda-namespace keda-system
 admin namespaces team-a,team-b
 admin namespaces --all
@@ -60,6 +62,7 @@ admin set passive=false utilizationShare=shadow
 admin grant-epp team-a team-a-epp
 admin status
 admin uninstall --keda-namespace keda-system
+admin uninstall --no-keda
 owner monitor team-a
 owner network team-a
 owner register team-a
@@ -149,6 +152,7 @@ refuse "install with an empty --watch-namespaces (leave it out for every namespa
 refuse "set with a quote in a value" 2 "$ADMIN" set 'limiter=a"b'
 refuse "set without =" 2 "$ADMIN" set passive
 refuse "an unknown admin command" 2 "$ADMIN" deploy
+refuse "move with --no-keda (it takes over an install that has KEDA)" 2 "$ADMIN" move --no-keda
 refuse "install with no scaling-manager.yaml in --dir" 2 "$ADMIN" --dir "$WORK/empty" install --prometheus-url https://p:9090
 refuse "the owner script never deploys the manager" 2 "$OWNER" install team-a
 refuse "an unknown grant" 2 "$OWNER" grant cluster-admin team-a

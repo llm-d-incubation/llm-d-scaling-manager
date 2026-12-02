@@ -310,6 +310,19 @@ try {
   delete state.inputs.ttftModel;
   state.inputs.tpotModel = {model: "renewal-lognormal", label: "Experimental TPOT model"};
   check("a TPOT model: the day plan asks for it", run("dayRequest()").experimentalModels === true);
+
+  // A model a provisional entry of the class table chose is labelled with
+  // what the entry rests on; a validated or asked one, and inputs with no
+  // models block (every latency classic), carry no such label.
+  const provisional = {model: "rank-mixture", class: "R=pd L=long", provisional: true,
+    reason: "v2 for class cell R=pd,L=long (provisional: DEV evidence, not a scored verdict)"};
+  state.inputs.models = {ttft: provisional, tpot: {model: "", class: "R=pd L=long", reason: "classic: no TPOT model validated for this class"}};
+  check("provisional: the TTFT caption says so", run(`provisionalNote("ttft")`) === " Model: " + provisional.reason + ".", run(`provisionalNote("ttft")`));
+  check("a classic latency carries no provisional label", run(`provisionalNote("tpot")`) === "", run(`provisionalNote("tpot")`));
+  state.inputs.models.ttft = {...provisional, provisional: false, reason: "rank-mixture, asked"};
+  check("an asked model carries no provisional label", run(`provisionalNote("ttft")`) === "", run(`provisionalNote("ttft")`));
+  delete state.inputs.models;
+  check("no models block: no label and no reason", run(`provisionalNote("ttft")`) === "" && run(`modelsReason("tpot")`) === "");
 } catch (e) {
   failures.push("threw: " + (e && e.stack || e));
 }

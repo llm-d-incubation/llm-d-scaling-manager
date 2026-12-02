@@ -20,8 +20,9 @@ const PathK2ObsAdmitted = "k2-obs-admitted"
 // the sample already there and is not counted.
 const PathMuSampleWritten = "mu-sample-written"
 
-// PathMuYieldServed counts cycles a measured mu gave way to the derived one
-// because a Ready replica served more than maxRatio times it.
+// PathMuYieldServed counts cycles a measured mu gave way because a Ready
+// replica served more than maxRatio times it: to the derived one, or, on a
+// prefill key with none, to what that replica served (servedOverMeasured).
 const PathMuYieldServed = "mu-yield-served"
 
 // PathMuYieldSibling counts cycles a measured mu gave way to what its full

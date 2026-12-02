@@ -13,6 +13,7 @@ import (
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/engines/analyzers/learnreplay"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/prefill"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/whatifapi"
 )
 
 // The TTFT half of both questions (docs/proposals/slo-capacity-planner.md,
@@ -100,12 +101,6 @@ func hoursWords(d time.Duration) string {
 	return fmt.Sprintf("%.1f h", d.Hours())
 }
 
-// kneeAtServedWork is a prefill knee priced from a lower bound of V_P and
-// raised to the computed-token work the fleet's prefill pods sustained at the
-// pod count priced (servedKneeFloor): at least the rate that work serves at
-// the prompt priced.
-const kneeAtServedWork whatif.Flag = "KneeAtServedWork"
-
 // vpAtServedWork is a V_P raised for the TTFT with a knee floored at the
 // served work (atServedWork, saturation.SwitchPrefillVPAtServedWork): the
 // TTFT is priced from the V_P that knee implies, still a lower bound.
@@ -189,7 +184,7 @@ func (t ttftQuestion) label() string {
 
 // routerWaitGivesWay turns *inPrefill off when --price-router-wait is set and
 // --router-wait-in-prefill is not: the latter is on by default
-// (whatif.DefaultRouterWaitInPrefill), and asking for router v0.11.0's gate
+// (plannerRouterWaitInPrefill), and asking for router v0.11.0's gate
 // stage is asking for the other router's model, not for both. Set together,
 // the two stay on and are refused ("set one"). answer and backtest call it
 // once their flags are parsed.
@@ -380,6 +375,10 @@ type pricedFleet struct {
 	// the fleet's prefill count (priceHitAtCount); nil where it priced none.
 	hitAtCountOn bool
 	hitAtCount   *prefill.HitAtCount
+	// hitModel is the reuse-gap law fitted on the prompt window with the
+	// switch on (whatif.PromptWindow.HitModel); nil where the recording
+	// holds no KV residency histograms.
+	hitModel *prefill.HitModel
 	// servedWork is the prefill pods' sustained computed-token work by pod
 	// count over the whole window (learnreplay.PrefillState
 	// .ServedComputedWindow) whatever the prompt
@@ -399,6 +398,10 @@ type pricedFleet struct {
 	// computed-token hit): the floor under a lower-bound knee
 	// (servedKneeFloor).
 	servedComputed map[int]float64
+	// servedUnsteady is, by pod count, served work that was not sustained
+	// (learnreplay.PrefillState.ServedUnsteady), read with servedComputed:
+	// the knee is flagged whatif.ServedWorkUnsteady instead of floored.
+	servedUnsteady map[int]bool
 	// cachedTokenCost is slo.SwitchTTFTCachedTokenCost, as the replay read
 	// it (PrefillState.CachedTokenCost): priceCachedLoad.
 	cachedTokenCost bool
@@ -414,6 +417,9 @@ type pricedFleet struct {
 	stated    []string
 	prefillTP int
 	in        wireTTFT
+	// timing is the request the corners are charged to
+	// (whatifapi.StageCorners), nil outside one.
+	timing *whatifapi.Timing
 }
 
 // label names a fleet's rows, when more than one decode variant is priced.
@@ -534,6 +540,9 @@ var processorSharing = true
 func (f *answerFlags) readFleet(st *learnreplay.State, ps *learnreplay.PrefillState, q ttftQuestion, pv *pricedVariant) *pricedFleet {
 	pf := &pricedFleet{pv: pv, q: q.q, flags: []whatif.Flag{assumedPoisson}, model: st.ModelID, stated: f.statedOutside(),
 		in: wireTTFT{Percentile: q.q, TargetSeconds: q.seconds, Assumed: []string{}}}
+	if rp := st.RouterPolicy; rp.Cycles > 0 {
+		pf.in.RouterPolicy = &rp
+	}
 	if pv != nil {
 		pf.in.DecodeVariant = pv.state.Variant
 		// Before any refusal: decode is priced on a stated B whether or not
@@ -860,6 +869,7 @@ func (f *answerFlags) prefillInputs(pf *pricedFleet, ps *learnreplay.PrefillStat
 		}
 	}
 	pf.in.Imbalance = max(p.Imbalance, 1)
+	pf.routerPolicyNote(f.loadAwareRouter)
 	if f.loadAwareRouter {
 		p.LoadAwareRouter = true
 		p.ImbalanceUtilization = whatif.ImbalanceUtilizationAt(ps.Estimate, p.Replicas, p.VP)
@@ -867,6 +877,10 @@ func (f *answerFlags) prefillInputs(pf *pricedFleet, ps *learnreplay.PrefillStat
 			pf.assume("f %s held to %.2f utilization, then falling to 1 at the pooled prefill knee (--load-aware-router)",
 				num(p.Imbalance), p.ImbalanceUtilization)
 		}
+	}
+	if f.fLoadCurve && f.fixedImbalance == 0 {
+		// The sensitivity to f prices the f it states, not the curve's.
+		pf.priceFLoadCurve(ps, &p)
 	}
 	return p, nil
 }
@@ -926,13 +940,13 @@ func (f *answerFlags) prefillShape(pf *pricedFleet, ps *learnreplay.PrefillState
 				// The load's prompt is then in the tokens the prefill pods
 				// computed, read off the counter their served work is, so
 				// the knee keeps its floor at that work, as measured.
-				pf.servedComputed = ps.ServedComputed
+				pf.servedComputed, pf.servedUnsteady = ps.ServedComputed, ps.ServedUnsteady
 			}
 		}
 		pf.stepComputedPrompt(f.inputTokens, f.prefillComputed)
 	case ps.PromptTokens > 0:
 		p.PromptTokens, pf.in.PromptSource = ps.PromptTokens, shapeMeasured
-		pf.servedComputed = ps.ServedComputed
+		pf.servedComputed, pf.servedUnsteady = ps.ServedComputed, ps.ServedUnsteady
 		pf.in.PromptFromCycle, pf.in.PromptToCycle = ps.PromptFromCycle, ps.PromptToCycle
 		if hit, ok := pf.prefillHit(); ok {
 			p.WholePromptTokens, p.PromptHitRate = pf.prefillServed.InputTokens, hit
@@ -1381,6 +1395,24 @@ const (
 	flowControlOff = "off"
 )
 
+// routerPolicyNote says where the router's policy as its series read it
+// (wireTTFT.RouterPolicy) contradicts --load-aware-router, stated is the
+// flag's value. The flag still prices f; nothing is said where the series
+// do not decide whether the router scores load.
+func (pf *pricedFleet) routerPolicyNote(stated bool) {
+	if pf.in.RouterPolicy == nil {
+		return
+	}
+	aware, detected := pf.in.RouterPolicy.LoadAwareRouter()
+	switch {
+	case !detected || aware == stated:
+	case stated:
+		pf.assume("--load-aware-router stated, but the router's series read it not load-aware (%s)", pf.in.RouterPolicy.Policy)
+	default:
+		pf.assume("f priced without --load-aware-router, but the router's series read it load-aware (%s)", pf.in.RouterPolicy.Policy)
+	}
+}
+
 // describe is the fleet's inputs, in a line.
 func (pf *pricedFleet) describe() {
 	p := pf.fleet.Prefill
@@ -1412,6 +1444,9 @@ func (pf *pricedFleet) describe() {
 		fmt.Fprintf(&b, "; decode engine TTFT %.1f ms at %s tokens, measured", 1000*pf.fleet.DecodeTTFT.Seconds, num(round(pf.fleet.DecodeTTFT.PromptTokens)))
 	default:
 		b.WriteString("; decode side omitted")
+	}
+	if rp := pf.in.RouterPolicy; rp != nil {
+		fmt.Fprintf(&b, "; router %s (from its series)", rp.Policy)
 	}
 	pf.inputsText = b.String()
 }
@@ -1622,44 +1657,15 @@ func (pf *pricedFleet) knee() whatif.Result {
 	return pf.servedKneeFloor(withSpan(price(pf.atServedWork(pf.fleet)), pf.corners(price)))
 }
 
-// servedKneeFloor is r, a prefill knee, raised to the rate the computed-token
-// work the fleet's prefill pods sustained serves at the prompt priced, where
-// r rests on a lower bound of V_P (whatif.VPLowerBound) and that is higher:
-// work / E[I_eff] at the pod count priced, flagged kneeAtServedWork. A pod
-// computes no faster than its capacity, so the work the pods kept up over
-// learnreplay.ServedWorkWindow is work they can do, and the knee is at least
-// the rate it serves; both sides are read off the engines' computed-token
-// counter, so no model of the prompt stands between them. A knee priced from
-// a V_P that is no lower bound is left as priced: a window that served past
-// it contradicts the model (#297), which a floor would hide. Only the knee is
-// raised: a TTFT is priced from V_P as before, and a rate between the two
-// knees is past the priced one (whatif.PastLowerBoundKnee).
+// servedKneeFloor is r, a prefill knee, raised to the computed-token work
+// the fleet's prefill pods sustained (whatif.ServedKneeFloor), at the work
+// the replay kept (servedComputed, servedUnsteady). A V_P stated with
+// --assume-vp is priced as given: its knee is not floored.
 func (pf *pricedFleet) servedKneeFloor(r whatif.Result) whatif.Result {
-	a, ok := r.(whatif.Answer)
-	p := pf.fleet.Prefill
-	if !ok || pf.assumedVP || !a.HasFlag(whatif.VPLowerBound) || !(p.PromptTokens > 0) {
+	if pf.assumedVP {
 		return r
 	}
-	work := pf.servedComputed[p.Replicas]
-	floor := work / p.PromptTokens
-	if !whatif.Finite(floor) || !(floor > a.Value) {
-		return r
-	}
-	// The span over V_P and f: no lower than the floor, which is measured
-	// work, not a V_P swept; its high side as priced where that is higher.
-	span := &whatif.Sensitivity{Lo: floor, Hi: floor}
-	if a.Sensitivity != nil && a.Sensitivity.Refused == "" {
-		span.Hi = max(floor, a.Sensitivity.Hi)
-	}
-	a.Value = floor
-	a.Flags = append(slices.Clone(a.Flags), kneeAtServedWork)
-	a.Sensitivity = span
-	if a.Basis.TTFT != nil {
-		basis := *a.Basis.TTFT
-		basis.KneeRate = floor
-		a.Basis.TTFT = &basis
-	}
-	return a
+	return whatif.ServedKneeFloor(r, pf.fleet.Prefill, pf.servedComputed, pf.servedUnsteady)
 }
 
 // corners is the question asked of the fleet at each corner of the V_P and f
@@ -1668,6 +1674,7 @@ func (pf *pricedFleet) corners(price func(whatif.TTFTFleet) whatif.Result) []wha
 	if pf.refused != nil {
 		return nil
 	}
+	defer pf.timing.Stage(whatifapi.StageCorners)()
 	fleets := whatif.SensitivityFleets(pf.atServedWork(pf.fleet))
 	out := make([]whatif.Result, len(fleets))
 	for i, fl := range fleets {
@@ -1890,10 +1897,10 @@ func (o operatingTTFT) writeRows(b *strings.Builder) {
 	pf := o.fleet
 	if k, ok := o.knee.(whatif.Answer); ok {
 		rate, basis := rateText(k.Value), pf.kneeBasis(k.Value)
-		if k.HasFlag(kneeAtServedWork) {
+		if k.HasFlag(whatif.KneeAtServedWork) {
 			basis = servedWorkWords(k.Value, pf.fleet.Prefill.PromptTokens) + "; " + pf.verdict(pf.kneeValidation(k))
 		}
-		if k.HasFlag(kneeAtServedWork) || pf.fleet.Prefill.VPServedOnly && !pf.assumedVP {
+		if k.HasFlag(whatif.KneeAtServedWork) || pf.fleet.Prefill.VPServedOnly && !pf.assumedVP {
 			// As at-replicas prints a lower-bound knee (#280): at least its
 			// rate. A knee from another lower bound prints as before.
 			rate, basis = ">="+rate, basis+"; at least: V_P is a lower bound"

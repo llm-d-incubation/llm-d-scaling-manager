@@ -716,6 +716,39 @@ A fit is refused unless it is usable (`ValidModel`): `A` and `B` finite,
 `A > 1e-12` (a flat or falling line is not this physics), and
 `A x 0.85 + B > 0`.
 
+### Where an unlabelled variant's role comes from
+
+Discovery reads a variant's role from its scale target's `llm-d.ai/role`
+label (`variantmeta.RoleFromScaleTarget`); no label, or a value that is not
+`prefill`, `decode` or `both`, reads `both`. With the engine switch
+`SwitchRolesFromSignals` (`engine-roles-from-signals`, issue #502,
+`internal/engines/steadystate/role_signals.go`) on, `assembleModelData` reads
+such a variant's role from its pods' engine signals instead, with the
+classifier the capacity planner reads a capture's roles with
+(`domain.RoleTally`, `domain.ResolveRole`): decode computes no prompt tokens
+or moves KV through NIXL, both computes prompts and generates, and prefill
+makes about one token a request, read only beside a decode variant of the same
+model or where the pod's own KV moves. The switch is **off by default**; off,
+nothing changes.
+
+On, a variant the signals read is priced as its role, not as `both`:
+
+- read decode, it fits and is priced from its ITL line, where an aggregated
+  line is only reported (`itlLineReportOnly`); read prefill, it fits none;
+- its ITL line's learned-state key carries the role (`itlLineKeyForRole`,
+  `|both` for an aggregated variant), so a variant whose role changes files its
+  line under another key;
+- a model with any variant not `both` takes the P/D path
+  (`collectV2ModelRequest`'s `disaggregated`).
+
+The engine keeps an unlabelled variant's last decided role for
+`roleMemoryTTL` (30 minutes) through cycles whose signals decide nothing, so
+an idle decode cycle does not read `both`. A label always wins; a
+disagreement is logged at Info once when it starts, at debug after.
+`replicas_not_arriving.go` reads the same role (`variantRole`). The
+scale-from-zero engine reads labels only (`candidates.go`, `model_group.go`):
+it runs at zero replicas, where there is no engine to read.
+
 ### Which roles fit a line
 
 `itlLineRole` (`itl_aggregated.go`) decides which variants fit a line:
@@ -874,6 +907,22 @@ spelling (`EngineParams.SpeculativeTokens`); unstated, no bound applies. An
 over-read `E` over-states the token rate, the direction that under-orders,
 which is why a count above it is withheld rather than clamped. On an SGLang
 engine (`domain.ITLStep.PerToken`) every row is read as it is.
+
+The bound and its rounding allowance are one rule, `domain.AcceptedOverMax`
+(`domain.AcceptedRoundingAllowance`). A count within the allowance is read as
+read, not held at `num_speculative_tokens`.
+
+The v2 TPOT model's decode cycle (`whatif.DecodeCycleAcceptedAtMost`) and the
+planner's line rows (`itl.RowSequences`) read `E` by the same rule
+under `spec-accepted-at-most-k`. They read `E` as read
+(`domain.ReplicaMetrics.AcceptedPerStep` at 0), not held at k as the step
+budget holds it. Over `num_speculative_tokens` by more than the allowance,
+the row gives no token time, and its sequence count falls back to the running
+gauge. The switch is on in the planner (`learnreplay.PlannerSwitches`) and off
+from the slo analyzer's constructor, where such a row is still read as it is.
+These two and the ITL line are the readers of the rule. The planner's TTFT
+decode term reads a speculating row's count on its own
+(`prefill/decode_term.go`), outside it.
 
 A withheld reading counts as `noITL` in `itl-window`, which an idle replica
 reads too, so `noteITLWithheld` logs `itl-withheld` with the reason once when
@@ -1072,10 +1121,12 @@ measured p90 interpolated in its bucket.
 `saturation.SwitchMoEBusiestRank` (`moe-dp-busiest-rank`, issue
 llm-d-incubation/llm-d-scaling-manager#312) is planner-only, off, and
 replay-only: no CLI flag or API field sets it, and it is not in
-`learnreplay.PlannerSwitches`. vLLM runs the data-parallel ranks of an
-expert-parallel MoE engine in lockstep, so a pod steps at its busiest rank,
-while its balancer evens out request counts, not KV. On, for a vLLM variant
-with expert parallelism over more than one local data-parallel rank
+`learnreplay.PlannerSwitches`. vLLM runs the data-parallel ranks of a MoE
+engine in lockstep, with or without expert parallelism, so a pod steps at its
+busiest rank, while its balancer evens out request counts, not KV. On, for a
+vLLM variant whose MoE class (`capacity.EngineParams.MoEClass`, issue
+llm-d-incubation/llm-d-scaling-manager#503) is `moe-tensor-parallel` or
+`moe-expert-parallel`, over more than one local data-parallel rank
 (`SaturationAnalyzer.BusiestRankFillFor`), `fitLines` hands the ITL tracker
 its rows with each fill carried to the busiest rank (`busiestRankRows`, the
 fill times `domain.ReplicaMetrics.BusiestRankFillRatio`, at most 1), so the
@@ -1609,7 +1660,11 @@ above the derived figure (`measuredYieldsToDerived`, `muChoice`):
   2x it this cycle (latched down to 1.6x): that replica sustains what it
   serves (`servedBounds`,
   `TestMuChoice_ALowMeasurementAServedRateContradictsYields`). With no line
-  there is nothing to yield to, and the measurement stands.
+  there is nothing to yield to, and the measurement stands, except on
+  prefill, which never has a line: there the measurement yields to the
+  highest rate a Ready replica served, by the same 2x and 1.6x latch
+  (`servedOverMeasured`, bucket `served-max`, reason
+  `yield-served-no-derived`, `TestServedOverMeasured_LatchesAtTheReturnRatio`).
 - **Its full siblings serve more.** A measurement under
   `SiblingMuTolerance` (0.8) of the lower median rate served by the
   variant's Ready replicas with a full cache, queued ones included, yields
@@ -1956,7 +2011,14 @@ owe different halves of the same request:
 | single role | — | `inputTokens + outputTokens` |
 
 The two hit rates are not the same figure: prefill is discounted at **its own**
-role's hit rate, because prefill is where the prefix cache lives.
+role's hit rate, because prefill is where the prefix cache lives. That rate is
+the role's computed hit (`fleetComputedHitRate`: one less the computed prompt
+tokens over the whole prompt tokens, the capacity planner's
+`whatif.PromptWindow.ComputedHit`), which counts an offload tier's and a KV
+connector's hits as well as the GPU's; the GPU prefix-cache hit rate only where
+no prefill row reads the computed tokens. The throughput key, mu's conversion,
+the served bound and this charge all take it, so the floor's quotient is a
+replica count.
 
 `withExpectedOutputTokens` fills `avgOutput` for output-generating replicas
 reporting none, so a cold fleet does not price its queue at zero — `mu` divides
@@ -2434,7 +2496,7 @@ passed through `prefillBounds`). Nothing sizes from it.
 
 | Figure | From | Refused |
 | --- | --- | --- |
-| `V_P`, computed tokens/s | busy minutes (median of at least 5 over the last 30 minutes, `prefill.BusyWindow`; a minute is busy when the row's `QueueMin` was read and is above zero, the pod's KV is not full and decode is not back-pressuring; a lower bound, `DataParallelRanks`, when any came from a multi-rank pod; switch `prefill-busy-minutes`), else the peak under a queue sustained over 3 minutes, else the back-pressure bound (at least 2 readings). The last two are lower bounds; with the planner-only switch `prefill-vp-floor-served` (`prefill.Cycle.VPFloorServed`) a lower bound is raised to the highest rate a pod sustained over 3 minutes, queued or not (`Estimate.VPServedPeak`, `VPFlooredAtServed`); with the planner-only switch `prefill-vp-served-unqueued` (`prefill.Cycle.VPServedUnqueued`), where no source has a reading, that served peak is `V_P` itself (`prefill.SourceServedPeak`, a lower bound with `VPLowerBoundReason` `NeverQueued`), from which the planner prices the knee only (`whatif.Prefill.VPServedOnly` refuses every TTFT). With the planner-only switch `prefill-vp-occupancy-plateau` (`prefill.Cycle.VPOccupancyPlateau`, `prefill/plateau.go`), a `V_P` refused for want of a queue, or a lower bound under it, is read from the plateau of a row's served computed tokens against its requests in prefill per engine (completions a second times `AvgPrefillTime`, over the ranks): source `occupancy-plateau`, `V_P` where the curve flattened (within 10% over 1.5x of occupancy, 15 minutes, every minute at 1 or more), a lower bound where it was still rising (`Estimate.VPPlateau`, `VPPlateauFlat`, `VPPlateauSpan`, `VPPlateauMinutes`). With the planner-only switch `prefill-vp-lone-rate` (`prefill.Cycle.VPLoneRate`, `prefill/lonerate.go`), a `V_P` refused for want of a queue, or a lower bound, is read from light load: the median of a row's computed tokens a request over `AvgPrefillTime`, times its ranks, over at least 10 minutes at under 0.3 requests in prefill per engine and within 30% of the prompt the cycle carries; source `lone-rate`, taken only where the served peak is at most 10% over it, recorded otherwise as a lower bound (`Estimate.VPLone`, `VPLoneMinutes`, `VPLoneIsVP`). With the planner-only switch `prefill-vp-service-line` (`prefill.Cycle.VPServiceLine`, `prefill/serviceline.go`), a `V_P` refused for want of a queue, or a lower bound at or under it, is read from the prefill service line: each timed minute's `AvgPrefillTime` inverted for processor sharing, `S = T/(1 + x)` with `x` the requests in prefill per engine, fitted by least squares against the computed tokens a request, `S(x) = s0 + x/V`, over at least 30 minutes whose prompts spread 1.5x between the 10th and 90th percentiles, with a slope above zero whose standard error is at most 10% of it and `s0` at 0 or above; `V_P = ranks * E[x] / (s0 + E[x]/V)` at the minutes' mean computed prompt, source `service-line`, not a bound (`Estimate.VPLine`, `VPLineS0`, `VPLineSlope`, `VPLineMinutes`, `VPLineRefused`). With the planner-only switch `prefill-vp-prompt-coverage` (`prefill.Cycle.VPPromptCoverage`), `V_P` carries the 10th and 90th percentiles of the effective prompts of the minutes it rests on (`Estimate.VPPromptLow`, `VPPromptHigh`); the what-if model flags a price at a mean prompt more than 1.2x outside them `VPPromptNotCovered` (out of region) and prices no TTFT from it. `QueueMin` is collected in a namespace with a TTFT target and while a learner recording is on, so elsewhere in a default production install only the peak under a queue is live; the bound needs `enablePrefillThroughputBound` | `NoPrefillCapacity`, logged with `queuedMinutes` (over the 6 h kept), `longestQueuedRun` and `busyMinutes` (over the 30-minute window; not comparable with `queuedMinutes`) to say which source fell short, with `busyMinutesOn`, `queueMinPods` and `kvFullPods`; `SGLangNoComputedTokens` on SGLang |
+| `V_P`, computed tokens/s | busy minutes (median of at least 5 over the last 30 minutes, `prefill.BusyWindow`; a minute is busy when the row's `QueueMin` was read and is above zero, the pod's KV is not full and decode is not back-pressuring; a lower bound, `DataParallelRanks`, when any came from a multi-rank pod; switch `prefill-busy-minutes`), else the peak under a queue sustained over 3 minutes, else the back-pressure bound (at least 2 readings). The last two are lower bounds; with the planner-only switch `prefill-vp-floor-served` (`prefill.Cycle.VPFloorServed`) a lower bound is raised to the highest rate a pod sustained over 3 minutes, queued or not (`Estimate.VPServedPeak`, `VPFlooredAtServed`); with the planner-only switch `prefill-vp-served-unqueued` (`prefill.Cycle.VPServedUnqueued`), where no source has a reading, that served peak is `V_P` itself (`prefill.SourceServedPeak`, a lower bound with `VPLowerBoundReason` `NeverQueued`), from which the planner prices the knee only (`whatif.Prefill.VPServedOnly` refuses every TTFT). With the planner-only switch `prefill-vp-occupancy-plateau` (`prefill.Cycle.VPOccupancyPlateau`, `prefill/plateau.go`), a `V_P` refused for want of a queue, or a lower bound under it, is read from the plateau of a row's served computed tokens against its requests in prefill per engine (completions a second times `AvgPrefillTime`, over the ranks): source `occupancy-plateau`, `V_P` where the curve flattened (within 10% over 1.5x of occupancy, 15 minutes, every minute at 1 or more), a lower bound where it was still rising (`Estimate.VPPlateau`, `VPPlateauFlat`, `VPPlateauSpan`, `VPPlateauMinutes`). With the planner-only switch `prefill-vp-lone-rate` (`prefill.Cycle.VPLoneRate`, `prefill/lonerate.go`), a `V_P` refused for want of a queue, or a lower bound, is read from light load: the median of a row's computed tokens a request over `AvgPrefillTime`, times its ranks, over at least 10 minutes at under 0.3 requests in prefill per engine and within 30% of the prompt the cycle carries; source `lone-rate`, taken only where the served peak is at most 10% over it, recorded otherwise as a lower bound (`Estimate.VPLone`, `VPLoneMinutes`, `VPLoneIsVP`). With the planner-only switch `prefill-vp-service-line` (`prefill.Cycle.VPServiceLine`, `prefill/serviceline.go`), a `V_P` refused for want of a queue, or a served peak (`NeverQueued`) at or under it, is read from the prefill service line (a `V_P` read under a queue, a lower bound or not, stands): each timed minute's `AvgPrefillTime` inverted for processor sharing, `S = T/(1 + x)` with `x` the requests in prefill per engine, fitted by least squares against the computed tokens a request, `S(x) = s0 + x/V`, over at least 30 minutes whose prompts spread 1.5x between the 10th and 90th percentiles, with a slope above zero whose standard error is at most 10% of it and `s0` at 0 or above; `V_P = ranks * E[x] / (s0 + E[x]/V)` at the minutes' mean computed prompt, source `service-line`, not a bound (`Estimate.VPLine`, `VPLineS0`, `VPLineSlope`, `VPLineMinutes`, `VPLineRefused`). With the planner-only switch `prefill-vp-prompt-coverage` (`prefill.Cycle.VPPromptCoverage`), `V_P` carries the 10th and 90th percentiles of the effective prompts of the minutes it rests on (`Estimate.VPPromptLow`, `VPPromptHigh`); the what-if model flags a price at a mean prompt more than 1.2x outside them `VPPromptNotCovered` (out of region) and prices no TTFT from it. `QueueMin` is collected in a namespace with a TTFT target and while a learner recording is on, so elsewhere in a default production install only the peak under a queue is live; the bound needs `enablePrefillThroughputBound` | `NoPrefillCapacity`, logged with `queuedMinutes` (over the 6 h kept), `longestQueuedRun` and `busyMinutes` (over the 30-minute window; not comparable with `queuedMinutes`) to say which source fell short, with `busyMinutesOn`, `queueMinPods` and `kvFullPods`; `SGLangNoComputedTokens` on SGLang |
 | `a`, seconds | an untrimmed fit of `AvgServiceTime` against the effective prompt (`PrefillComputedTokenRate / RequestRate`) over low-load minutes (no queue, occupancy at most 0.1, prompt steady within 10% of every reading in the last 2 minutes, with at least one there), plus the least `AvgTTFT - AvgServiceTime`. `1/slope` is logged as `slopeBound`, an upper bound on `V_P` for validation only. On `ols-sweep`: intercept 8.36 ms, overhead 2.68 ms, `a` 11.04 ms, `slopeBound` about 520k tok/s | aggregated, fewer than 5 minutes, prompts spanning less than 1.5x between the second shortest and the second longest (so each end holds two minutes), one prompt length throughout (`NoPromptVariance`), a non-positive slope or intercept |
 | `f` | the busiest pod's share of computed tokens over the mean, less the expected max of `N_p` Poisson counts, over minutes with at least 100 requests a pod on average; median of at least 5. It reads low on a real imbalance at few requests (2:1:1:1 reads about 1.50 for 1.6 at 100 a pod) and high on equal pods with variable prompts (about 1.03 at `Cs²` = 1); `imbalance.go` says why. Above 10,000 requests a pod the Poisson excess is its normal approximation (within 0.33% of the exact sum there, up to 64 pods), so its cost does not grow with the rate | `OnePod`, `NoComputedTokens`, `TooFewImbalanceMinutes` |
 

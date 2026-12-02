@@ -84,6 +84,10 @@
 //	                       passive key when that is set, which is live;
 //	                       otherwise the LLMSM_PASSIVE this process read at
 //	                       start. Absent until set.
+//	kedaAbsent             present when the KEDA ScaledObject CRD was not
+//	                       served at start: every model is passive, and the
+//	                       models are registered from labelled workloads.
+//	                       Says how to switch to active. Absent with KEDA.
 //	passiveAtStart         "true" or "false": the LLMSM_PASSIVE this process
 //	                       read at start, whatever the settings say. It is
 //	                       read only then, so a value that differs from
@@ -260,6 +264,9 @@ const (
 	// KeyPassiveDefault is the controller-wide passive switch in force,
 	// "true" or "false".
 	KeyPassiveDefault = "passiveDefault"
+	// KeyKEDAAbsent carries why every model is passive when the KEDA
+	// ScaledObject CRD was not served at start. Absent with KEDA.
+	KeyKEDAAbsent = "kedaAbsent"
 	// KeyResolvedAccelerators is the accelerator types the steady-state
 	// engine resolved in its last cycle, sorted and joined by ",": "" when it
 	// had no active model or resolved none, absent before its first cycle.
@@ -905,6 +912,15 @@ func (p *Publisher) SetPassiveDefault(passive bool) {
 		return
 	}
 	p.update(func(d map[string]string) { d[KeyPassiveDefault] = strconv.FormatBool(passive) })
+}
+
+// SetKEDAAbsent records why every model is passive: the KEDA ScaledObject
+// CRD was not served at start. Called once, only when it was not.
+func (p *Publisher) SetKEDAAbsent(detail string) {
+	if p == nil {
+		return
+	}
+	p.update(func(d map[string]string) { d[KeyKEDAAbsent] = detail })
 }
 
 // SetResolvedAccelerators records the accelerator types the steady-state

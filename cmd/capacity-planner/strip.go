@@ -140,8 +140,22 @@ func stripLatency(r io.Reader, w io.Writer, gz bool) (stripStats, error) {
 			if rl, ok := input["RouterLatency"].(map[string]any); ok {
 				// The router's window is what the latency will be measured
 				// over, where it measures TTFT; else the engines' minute is.
+				// The prefix producers' cached tokens and the per-endpoint
+				// load are no latency: they stay, for the prefix
+				// duplication and the load across Pods, and so do the
+				// router's per-request token histograms.
+				kept := map[string]any{}
 				if b, _ := rl["TTFTBuckets"].([]any); len(b) > 0 {
-					input["RouterLatency"] = map[string]any{"WindowSeconds": rl["WindowSeconds"]}
+					kept["WindowSeconds"] = rl["WindowSeconds"]
+				}
+				for _, k := range []string{"PrefixPredictedTokenRate", "PrefixBestAvailableTokenRate", "Endpoints", "PrefixProducers",
+					"InputTokenBuckets", "CachedTokenBuckets", "OutputTokenBuckets", "PrefixPredictedBuckets"} {
+					if v, ok := rl[k]; ok {
+						kept[k] = v
+					}
+				}
+				if len(kept) > 0 {
+					input["RouterLatency"] = kept
 				} else {
 					delete(input, "RouterLatency")
 				}

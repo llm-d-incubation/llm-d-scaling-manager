@@ -15,6 +15,7 @@ shape measured: IL 8003 OL 200, prefix hit 0.00 (measured, cycles 269-288)
 utilization at the load judged
   decode        KV fill 0.024 (band top 0.8), slots 10 of 333, wait p 0.000
   KV pull       utilization 0.402 per decode pod, mean wait 40.5 ms: the larger mean wait in TTFT sits on the decode pods
+  KV spread     busiest pod's fill over the pods' mean, measured on the fleet that ran (2 decode pods), not priced: median 1.06, p95 1.24, peak 2.00 over 279 cycles; fill peak busiest 0.821, mean 0.812
   prefill       utilization pooled 0.40, worst pod 0.40 (f 1)
   verdict       RIGHT-SIZED: at the stated load of 20.0 r/s, the fleet holds every target with headroom; decode: no spare: 3 decode if the decode knee reads 99% high; prefill: no spare (52.9% under its operating point).
 capacity            req/s     out tok/s   in system   bound by
@@ -29,12 +30,13 @@ SLO vs load        r/s    TTFT p50/90 ms  TPOT mean/p90 ms            e2e mean (
   80% of knee      39.98  407.0/1553.9    5.21/TPOT bucket too wide   1.60 s          64
   100% of knee     49.97  saturated       11.16/TPOT bucket too wide  saturated       unbounded
   load seen (40%)  20.00  118.4/538.9     2.52/TPOT bucket too wide   0.71 s          14
+  condition: kappa 17.0 at the decode knee, 5.7 at 100% of knee, past 4: a 1% error in the ITL line's slope moves the fill there about kappa% and the TPOT as much or more, so these figures rest mostly on the slope
 checks
   2 prefill + 3 decode  holds: 20.00 r/s within 0.85 x the fleet knee 49.97 r/s = 42.48 r/s; TTFT p90 538.9 ms meets 2000.0 ms; TPOT mean 2.5 ms meets 30.0 ms
   2 prefill + 2 decode  holds: 20.00 r/s within 0.85 x the fleet knee 36.98 r/s = 31.44 r/s; TTFT p90 674.2 ms meets 2000.0 ms; TPOT mean 3.4 ms meets 30.0 ms
   1 prefill + 3 decode  does not hold: 20.00 r/s within 0.85 x the fleet knee 25.00 r/s = 21.25 r/s; TTFT p90 1284.3 ms is within 2000.0 ms but misses: the rate is above the prefill flow-control onset, where the router queues; TPOT mean 2.5 ms meets 30.0 ms
 assumed: V_P 200000 tok/s (--assume-vp); a 20ms (--assume-a); prompt cv 2 (no computed-prompt histogram); router hop 20 ms (no fit: NoRouterMean); --assume-router-hop supplies one; flow-control thresholds 5 and 0.8 (upstream defaults); Poisson arrivals
-flags: UnvalidatedTTFT; AssumedVP; AssumedPromptSpread; ExtrapolatedFill; BatchBeyondFit; RouterHopAssumed; SpreadBeyondProcessorSharing; BelowFittedBand; KVBoundSlots; AssumedPoissonArrivals; AssumedA; PromptSpreadAbovePeak; CoarseTPOTBucket; HostBoundTPOTTail; AboveFlowControlOnset; ExtrapolatedBelowFloor
+flags: UnvalidatedTTFT; AssumedVP; AssumedPromptSpread; ExtrapolatedFill; BatchBeyondFit; RouterHopAssumed; SpreadBeyondProcessorSharing; BelowFittedBand; KVBoundSlots; AssumedPoissonArrivals; AssumedA; ExtrapolatedBelowFloor; PromptSpreadAbovePeak; CoarseTPOTBucket; HostBoundTPOTTail; AboveFlowControlOnset
 
 not validated:
   - decode knee: outside its validated region (see its label); inside the region the q32 staircase measured (1000-token prompts, 1000 out, Ca^2 1) it read at most +3%, and outside it, on the 0.6B goldens, 43% to 99% high (docs/proposals/slo-capacity-planner.md, Measured on the goldens)

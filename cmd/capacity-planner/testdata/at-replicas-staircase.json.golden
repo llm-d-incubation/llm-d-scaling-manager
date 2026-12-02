@@ -33,7 +33,9 @@
       "gpuMemoryUtilization": 0.9,
       "gpuMemoryUtilizationSource": "not recorded",
       "blockSize": 128,
-      "blockSizeSource": "not recorded"
+      "blockSizeSource": "not recorded",
+      "attention": "unknown",
+      "moe": "unknown"
     },
     "decodeEngine": {
       "engine": "vllm",
@@ -43,7 +45,9 @@
       "gpuMemoryUtilization": 0.9,
       "gpuMemoryUtilizationSource": "not recorded",
       "blockSize": 128,
-      "blockSizeSource": "not recorded"
+      "blockSizeSource": "not recorded",
+      "attention": "unknown",
+      "moe": "unknown"
     }
   },
   "load": {
@@ -128,6 +132,21 @@
             "utilization": 1.25551564245402,
             "unpriced": "ttftRefused",
             "setsTTFT": false
+          },
+          "kvSpread": {
+            "cycles": 279,
+            "median": 1.0624834176292275,
+            "p95": 1.2359758322199517,
+            "peak": 2,
+            "pods": {
+              "median": 2,
+              "min": 2,
+              "max": 2
+            },
+            "atLoad": 1.0173653157990623,
+            "atLoadCycles": 15,
+            "busiestFillPeak": 0.8209333039841514,
+            "meanFillPeak": 0.8121628740429624
           }
         },
         "prefill": {
@@ -172,9 +191,11 @@
           "value": 36.98725986715774,
           "unit": "r/s",
           "band": {
-            "lo": 36.71032379763491,
-            "hi": 42.95215868005853
+            "lo": 36.98725986715774,
+            "hi": 43.831620524423634,
+            "blocks": 4
           },
+          "kappa": 17.036295518905618,
           "boundBy": [
             "band top"
           ],
@@ -226,7 +247,7 @@
           "binds": "0.85 x fleet knee (scaleUpThreshold)",
           "concurrency": {
             "fleet": {
-              "value": 94.66604394328964,
+              "value": 94.66604393247923,
               "unit": "requests"
             },
             "prefill": {
@@ -244,11 +265,11 @@
           }
         },
         "maxAtSLO": {
-          "value": 29.70756999222337,
+          "value": 29.70756999335191,
           "unit": "r/s",
           "sensitivity": {
-            "lo": 29.079168813383017,
-            "hi": 29.89501459522385
+            "lo": 29.079168813677917,
+            "hi": 29.895014596855468
           },
           "boundBy": [
             "TTFT p90, end to end"
@@ -267,23 +288,23 @@
             "ExtrapolatedFill",
             "BatchBeyondFit"
           ],
-          "outputTokensPerSecond": 5941.147946642053,
+          "outputTokensPerSecond": 5941.147946867747,
           "binds": "TTFT p90, end to end",
           "concurrency": {
             "fleet": {
-              "value": 62.725951388993046,
+              "value": 62.725951401917946,
               "unit": "requests"
             },
             "prefill": {
-              "value": 2.9292694452101857,
+              "value": 2.929269445484446,
               "unit": "requests"
             },
             "decode": {
-              "value": 40.961653751293966,
+              "value": 40.96165375774135,
               "unit": "requests"
             },
             "decodePerPod": {
-              "value": 20.480826875646983,
+              "value": 20.480826878870676,
               "unit": "requests"
             }
           }
@@ -348,9 +369,11 @@
             "value": 0.0031531536576163205,
             "unit": "s",
             "band": {
-              "lo": 0.003072972705812775,
-              "hi": 0.003175853175294609
+              "lo": 0.0009531551002790756,
+              "hi": 0.006559368492105396,
+              "blocks": 4
             },
+            "kappa": 0.894937541917558,
             "floor": 0.003072972705812775,
             "flags": [
               "BelowFittedBand",
@@ -418,9 +441,11 @@
               "value": 0.0031531536576163205,
               "unit": "s",
               "band": {
-                "lo": 0.003072972705812775,
-                "hi": 0.003175853175294609
+                "lo": 0.0009531551002790756,
+                "hi": 0.006559368492105396,
+                "blocks": 4
               },
+              "kappa": 0.894937541917558,
               "floor": 0.003072972705812775,
               "flags": [
                 "BelowFittedBand",
@@ -438,11 +463,11 @@
           "ttft": [
             {
               "statistic": "p50",
-              "value": 0.21508641112362786,
+              "value": 0.21508641111114746,
               "unit": "s",
               "sensitivity": {
-                "lo": 0.16943850897467938,
-                "hi": 0.47265857970142666
+                "lo": 0.16943850896502383,
+                "hi": 0.472658579675795
               },
               "floor": 0.05751910677833362,
               "flags": [
@@ -461,11 +486,11 @@
             },
             {
               "statistic": "p90",
-              "value": 1.9453040091712384,
+              "value": 1.945304008773421,
               "unit": "s",
               "sensitivity": {
-                "lo": 1.8541226605433114,
-                "hi": 2.2309577526519475
+                "lo": 1.8541226601616392,
+                "hi": 2.2309577522059794
               },
               "floor": 0.3410091209416446,
               "flags": [
@@ -486,9 +511,11 @@
             "value": 0.0068097159061292385,
             "unit": "s",
             "band": {
-              "lo": 0.004681310750101914,
-              "hi": 0.006982160621668877
+              "lo": 0,
+              "hi": 0.011860825044918116,
+              "blocks": 4
             },
+            "kappa": 3.0924064354264353,
             "floor": 0.003072972705812775,
             "flags": [
               "BelowFittedBand",
@@ -507,12 +534,12 @@
             }
           },
           "e2eMeanSum": {
-            "value": 2.074558223659909,
+            "value": 2.0745582236547713,
             "unit": "s"
           },
           "concurrency": {
             "fleet": {
-              "value": 61.38577930244656,
+              "value": 61.38577930229454,
               "unit": "requests"
             },
             "prefill": {
@@ -531,11 +558,11 @@
           "cell": {
             "ttft": {
               "statistic": "p90",
-              "value": 1.9453040091712384,
+              "value": 1.945304008773421,
               "unit": "s",
               "sensitivity": {
-                "lo": 1.8541226605433114,
-                "hi": 2.2309577526519475
+                "lo": 1.8541226601616392,
+                "hi": 2.2309577522059794
               },
               "floor": 0.3410091209416446,
               "flags": [
@@ -556,9 +583,11 @@
               "value": 0.0068097159061292385,
               "unit": "s",
               "band": {
-                "lo": 0.004681310750101914,
-                "hi": 0.006982160621668877
+                "lo": 0,
+                "hi": 0.011860825044918116,
+                "blocks": 4
               },
+              "kappa": 3.0924064354264353,
               "floor": 0.003072972705812775,
               "flags": [
                 "BelowFittedBand",
@@ -791,5 +820,23 @@
     "TTFT is not a bound, and is validated only where its figure says so: at the assumed prompt cv 2 it read 1.1x to 4.1x the router's percentile on the P2 recordings; at the sent spread (cv 0.06) up to 33% under it. V_P ASSUMED. a ASSUMED.",
     "e2e mean is a sum, TTFT mean + (OL - 1) x TPOT mean, not a percentile; in system is the rate times it (Little's law), the requests in the system on average"
   ],
-  "exitCode": 0
+  "exitCode": 0,
+  "ttftModel": {
+    "model": "rank-mixture-nl-line",
+    "experimental": true,
+    "label": "Experimental TTFT model v2nl-line",
+    "abstained": "the experimental TTFT model rank-mixture-nl-line fits against the router's measured TTFT mean and p90 and the prefill ranks' own rates on stationary steps: of the fit window's 16 steps, 16 read no router TTFT, 0 no prefill rank's rate and 0 were not stationary"
+  },
+  "models": {
+    "ttft": {
+      "model": "",
+      "class": "R=pd M=unknown A=unknown B=unknown P=none F=none T=none N=multi X=unknown L=short",
+      "reason": "classic: v2nl-line without modes abstained (the experimental TTFT model rank-mixture-nl-line fits against the router's measured TTFT mean and p90 and the prefill ranks' own rates on stationary steps: of the fit window's 16 steps, 16 read no router TTFT, 0 no prefill rank's rate and 0 were not stationary)"
+    },
+    "tpot": {
+      "model": "",
+      "class": "R=pd M=unknown A=unknown B=unknown P=none F=none T=none N=multi X=unknown L=short",
+      "reason": "classic: no TPOT model validated for this class"
+    }
+  }
 }

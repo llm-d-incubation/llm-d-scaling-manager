@@ -63,7 +63,8 @@ func (e *Engine) stopLearnerRecording() {
 func (e *Engine) beginCollectorCycle(
 	modelGroups map[string][]llmdvariant.Variant,
 ) {
-	e.ReplicaMetricsCollector.BeginRecordingCycle(e.learnRec.Active())
+	e.ReplicaMetricsCollector.BeginRecordingCycleWith(e.learnRec.Active(), e.LearnerRecording.Timings)
+	e.ReplicaMetricsCollector.RecordRouterDetail(e.LearnerRecording.RouterDetail)
 	e.ReplicaMetricsCollector.ReadTTFTInputsIn(e.ttftNamespaces(modelGroups))
 	e.ReplicaMetricsCollector.ReadPredictionInputsIn(e.predictionNamespaces(modelGroups))
 }
@@ -95,7 +96,7 @@ func (e *Engine) recordLearners(rec *learnrec.Recorder) {
 	e.learnRec = rec
 	e.learnRecStarted = true
 	e.attachLearnerRecorder(rec)
-	start := learnrec.Start{Commit: learnrec.Commit()}
+	start := learnrec.Start{Commit: learnrec.Commit(), Schema: e.LearnerRecording.SchemaFor()}
 	if e.capacityStore != nil {
 		start.StoreRecords = e.capacityStore.Len()
 	}

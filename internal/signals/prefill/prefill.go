@@ -213,6 +213,14 @@ type Cycle struct {
 	// minutes only (busiestMinutes), not from every minute
 	// (saturation.SwitchPrefillFBusyMinutes).
 	FBusyMinutes bool
+	// FLoadCurve fits f against the load at each pod count
+	// (Estimate.FCurveByPods, fLoadCurves;
+	// saturation.SwitchPrefillFLoadCurve).
+	FLoadCurve bool
+	// FPooledMinutes pools consecutive minutes under MinRequestsPerPodMinute
+	// requests a pod until they carry it, so a fleet of long prompts learns f
+	// (imbalance_pool.go; saturation.SwitchPrefillFPooledMinutes).
+	FPooledMinutes bool
 	// VPFloorServed raises a lower-bound V_P to the highest computed-token
 	// rate a pod was seen to sustain, queued or not (Estimate.floorAtServed;
 	// saturation.SwitchPrefillVPFloorServed).
@@ -247,7 +255,8 @@ type Cycle struct {
 	// prefill time, inverted for processor sharing, against its computed
 	// tokens a request, S(x) = s0 + x/V, priced with s0 in the capacity at
 	// the minutes' mean computed prompt, where V_P is refused for want of a
-	// queue or is a lower bound under it (serviceline.go;
+	// queue or is the served peak of a fleet that never queued, under it
+	// (serviceline.go;
 	// saturation.SwitchPrefillVPServiceLine).
 	VPServiceLine bool
 	// ALowLoadByRate reads a minute as low load, for the fit of a, by its
@@ -457,6 +466,12 @@ type Estimate struct {
 	// no entry, where no f is given.
 	FLoad       float64
 	FLoadByPods map[int]float64
+	// FCurveByPods is f against the load at each pod count, fitted over
+	// every minute kept at that count (fLoadCurves), with
+	// Cycle.FLoadCurve; nil without it. A count with too few minutes, or
+	// whose fit is not identified, has an entry all the same: a reader asks
+	// FLoadCurve.Identified.
+	FCurveByPods map[int]FLoadCurve
 	// FMultiRank is a kept minute with a row of more than one engine rank: a
 	// data-parallel pod, or an LWS group whose every Pod runs an engine,
 	// collapsed to one row. f is then the spread across rows; the spread
@@ -548,6 +563,8 @@ type keyState struct {
 	pods     map[string]*podState
 	f        []fSample
 	lastSeen time.Time
+	// pool is the minutes pooled toward the next f (Cycle.FPooledMinutes).
+	pool fPool
 	// bestQueued is the best peak under a queue the key has read since its
 	// first cycle, with the last minute of its run, kept past Retention for
 	// Cycle.VPWindowBest; bestQueuedOK says one was read.
@@ -690,11 +707,11 @@ func (o *Observer) Observe(c Cycle) Estimate {
 			s.lone, s.loneOK = loneSpeed(rm, ieff)
 		}
 		ps.add(s)
-		shares = append(shares, share{rate: s.rate, rateOK: s.rateOK, requests: rr, requestsOK: rrOK, multiRank: s.multiRank})
+		shares = append(shares, share{pod: rm.PodName, rate: s.rate, rateOK: s.rateOK, requests: rr, requestsOK: rrOK, multiRank: s.multiRank})
 	}
 	ks.prune(c.Now)
 
-	ks.noteImbalance(shares, allAdmitted, c.Now)
+	ks.noteImbalance(shares, allAdmitted, c.FPooledMinutes, c.Now)
 	est.capacity(ks, c, sglang)
 	est.plateauFill(ks, c)
 	if c.VPLoneRate {
@@ -715,6 +732,9 @@ func (o *Observer) Observe(c Cycle) Estimate {
 	}
 	est.curveBound()
 	est.imbalance(ks, shares, serving, c.FBusyMinutes)
+	if c.FLoadCurve {
+		est.FCurveByPods = fLoadCurves(ks.f)
+	}
 	if !c.VPPromptCoverage || est.VPRefused != "" {
 		est.VPPromptLow, est.VPPromptHigh = 0, 0
 	}

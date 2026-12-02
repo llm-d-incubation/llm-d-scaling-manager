@@ -16,6 +16,18 @@ deploy:
     run: |
       kubectl get configmap scaling-manager-controller-status -n ${CONTROLLER_NAMESPACE} \
         -o jsonpath='{.data.passiveDefault}{"\n"}'
+  labelvars:
+    note: The model's Deployment (or LeaderWorkerSet), and the model it serves.
+    run: |
+      export WORKLOAD=deployment/<its Deployment>
+      export MODEL_ID=<the model it serves>
+  label:
+    note: Register the workload with no KEDA. The bounds stand in for a ScaledObject's minReplicaCount and maxReplicaCount.
+    run: |
+      kubectl annotate ${WORKLOAD} -n ${NAMESPACE} --overwrite \
+        scaling-manager.llmd.ai/model-id=${MODEL_ID} \
+        scaling-manager.llmd.ai/min-replicas=1 scaling-manager.llmd.ai/max-replicas=10
+      kubectl label ${WORKLOAD} -n ${NAMESPACE} scaling-manager.llmd.ai/observe=true
   observevars:
     note: The model KEDA scales today, its ScaledObject, and the model it serves.
     run: |

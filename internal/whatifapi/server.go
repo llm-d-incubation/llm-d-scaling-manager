@@ -28,6 +28,9 @@ const (
 	defaultPlans  = 512
 	defaultCurves = 256
 	defaultSizes  = 128
+	// defaultOpens is the inputs requests answered that are kept for a
+	// reopen; each is answered again only while its inputs entry is held.
+	defaultOpens = 4 * defaultInputs
 )
 
 // defaultResponseBytes bounds the plan and the size responses kept, each
@@ -87,10 +90,12 @@ type Config struct {
 	// TTFTModel and TPOTModel are the experimental models a backtest that
 	// names none is priced with (BacktestRequest.TTFTModel, TPOTModel), and
 	// the main view of a source whose inputs request names none
-	// (InputsRequest.TTFTModel, TPOTModel): "" is the planner's own. The
-	// CLI's serve sets them with
-	// --experimental-ttft=v2 and --experimental-tpot=v2; its Resolver then
-	// gives the cycles they read (Resolved.Mixture, Decode).
+	// (InputsRequest.TTFTModel, TPOTModel): "" is the model the fleet's
+	// class earns (whatif.ModelByClass), whatif.ModelOff the planner's own
+	// over that table. The CLI's serve sets them with
+	// --experimental-ttft=v2 and --experimental-tpot=v2 (=off for
+	// whatif.ModelOff); its Resolver then gives the cycles they read
+	// (Resolved.Mixture, Decode).
 	TTFTModel, TPOTModel string
 	// NoRankMixtureStratified prices the rank mixture with each rank's
 	// service moments read from its own draws where a request does not say
@@ -109,18 +114,37 @@ type Config struct {
 	// --rank-mixture-min-fit-window.
 	RankMixtureKVHold, RankMixtureRemainderSpread bool
 	RankMixtureMinFitWindow                       time.Duration
+	// RankMixtureRemainderServer turns the variant's remainder server on
+	// where the request does not, for a request whose remainder spread is
+	// on. The CLI's serve sets it with --rank-mixture-remainder-server.
+	RankMixtureRemainderServer bool
 	// TPOTDistMinFitSteps is the fewest fit steps the TPOT distribution
 	// fits on where a backtest or a source's request names none: 0 is
 	// MinTPOTDistFitSteps. The CLI's serve sets it with
 	// --tpot-dist-min-fit-steps.
 	TPOTDistMinFitSteps int
+	// Estimates puts an estimate beside every TTFT and TPOT figure a plan
+	// or a backtest that does not say asks for (Figure.Estimate): the CLI's
+	// serve sets it from slo.SwitchLatencyEstimates in
+	// learnreplay.PlannerSwitches. No figure moves.
+	Estimates bool
 }
 
 // DefaultPlanBudget is the plan budget a server has when its Config names
 // none: a cold plan of the worked recording takes under 20 s, and it ends
-// well before capacity-planner serve's 10-minute write timeout (serve refuses
-// a --plan-budget past 9 minutes).
+// well before LongRequestDeadline (capacity-planner serve refuses a
+// --plan-budget past 9 minutes).
 const DefaultPlanBudget = 5 * time.Minute
+
+// LongRequestDeadline is how long a request that computes (POST /v1/inputs,
+// /v1/plan, /v1/size, /v1/report, /v1/dayplan, /v1/backtest, /v1/predict and
+// /v1/compare) may run once its body is read: the connection's write
+// deadline moves to it, past the server's own write timeout. A replay of a
+// 24 h recording with every model fitted takes over 5 minutes on an idle
+// 22-CPU node and about twice that on a busy one, and the server's 10-minute
+// write timeout cut the connection before the answer. The other routes keep
+// the server's timeouts.
+const LongRequestDeadline = 30 * time.Minute
 
 // ReasonPlanBudgetExceeded is the reason an ErrorResponse gives for a plan
 // stopped at the server's plan budget.
@@ -174,6 +198,12 @@ type Server struct {
 	sizeFlight  flight[[]byte]
 	curveFlight flight[*curveSet]
 	limitFlight flight[*limitEntry]
+	// opens is each inputs request answered from a source with a version
+	// (SourceIdentifier), by the request and the version: the body it was
+	// answered and the inputs id it keeps, so that a reopen is a lookup.
+	// openFlight resolves each such key once at a time.
+	opens      *lru[*openEntry]
+	openFlight flight[[]byte]
 	// onCurves and onLimits, when set, are called each time a curve set or a
 	// limit entry is priced: the caching tests count them.
 	onCurves, onLimits func()
@@ -188,6 +218,9 @@ type Server struct {
 	// uploadDeadline how long it may take in all (uploadDeadline).
 	uploadIdle     time.Duration
 	uploadDeadline time.Duration
+	// longDeadline is how long a request that computes may run once its body
+	// is read (LongRequestDeadline).
+	longDeadline time.Duration
 	// ttftModel and tpotModel are Config's.
 	ttftModel, tpotModel string
 	// noStratified is Config.NoRankMixtureStratified.
@@ -197,6 +230,10 @@ type Server struct {
 	// RankMixtureMinFitWindow.
 	kvHold, remainderSpread bool
 	minFitWindow            time.Duration
+	// remainderServer is Config.RankMixtureRemainderServer.
+	remainderServer bool
+	// estimates is Config.Estimates.
+	estimates bool
 	// tpotMinFitSteps is Config.TPOTDistMinFitSteps.
 	tpotMinFitSteps int
 }
@@ -230,7 +267,21 @@ type inputsEntry struct {
 	tpotModel *mainTPOT
 	// bytes is the entry's weight in the inputs cache (Resolved.Bytes).
 	bytes int
+	// trends keeps the source's measured trends the plans' latency
+	// estimates read (measuredTrends), once per kept entry; nil for an
+	// entry made for one answer.
+	trends *trendsCache
 }
+
+// openEntry is an inputs request answered: the body, and the inputs id the
+// body names, which must still be held for the body to be answered again.
+type openEntry struct {
+	id   string
+	body []byte
+}
+
+// openBytes is an answered request's weight in the cache.
+func openBytes(e *openEntry) int { return len(e.body) }
 
 // entryBytes is an inputs entry's weight in the cache.
 func entryBytes(e *inputsEntry) int { return e.bytes }
@@ -258,12 +309,13 @@ func New(c Config) *Server {
 	}
 	return &Server{resolver: c.Resolver, whatifSchema: c.WhatifSchema, plannerVersion: c.PlannerVersion, selfCheck: c.SelfCheck, inputs: newWeighedLRU(defaultInputs, inputsBytes, entryBytes),
 		plans: newWeighedLRU(defaultPlans, defaultResponseBytes, bodyBytes), sizes: newWeighedLRU(defaultSizes, defaultResponseBytes, bodyBytes),
-		searches: newLRU[*SizeResponse](defaultSizes), curves: newLRU[*curveSet](defaultCurves), limits: newLRU[*limitEntry](defaultCurves),
+		searches: newLRU[*SizeResponse](defaultSizes), opens: newWeighedLRU(defaultOpens, defaultResponseBytes, openBytes), curves: newLRU[*curveSet](defaultCurves), limits: newLRU[*limitEntry](defaultCurves),
 		planSlots: make(chan struct{}, plans), inputSlots: make(chan struct{}, inputs), planBudget: budget,
 		uploader: c.Uploader, uploadMax: uploadMax, uploadSlots: make(chan struct{}, 1), uploadIdle: uploadIdle, uploadDeadline: uploadDeadline,
-		ttftModel: c.TTFTModel, tpotModel: c.TPOTModel, noStratified: c.NoRankMixtureStratified,
+		longDeadline: LongRequestDeadline, ttftModel: c.TTFTModel, tpotModel: c.TPOTModel, noStratified: c.NoRankMixtureStratified,
 		kvHold: c.RankMixtureKVHold, remainderSpread: c.RankMixtureRemainderSpread, minFitWindow: c.RankMixtureMinFitWindow,
-		tpotMinFitSteps: c.TPOTDistMinFitSteps}
+		remainderServer: c.RankMixtureRemainderServer,
+		tpotMinFitSteps: c.TPOTDistMinFitSteps, estimates: c.Estimates}
 }
 
 // stratified is whether the rank mixture is priced with stratified service
@@ -285,8 +337,11 @@ func acquire(slots chan struct{}) bool {
 	}
 }
 
-// Handler is the API's routes. The caller wraps it in authentication where
-// the bind needs it (Authenticator.Wrap), or in LoopbackOnly.
+// Handler is the API's routes, each response they write with a Server-Timing
+// header naming the time its stages took (Timing). A request the caller's
+// wrapper refuses never reaches the routes and carries none. The caller wraps it in
+// authentication where the bind needs it (Authenticator.Wrap), or in
+// LoopbackOnly.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/inputs", s.handleInputs)
@@ -305,7 +360,7 @@ func (s *Server) Handler() http.Handler {
 		writeError(w, http.StatusNotFound, fmt.Errorf("%s %s: no such endpoint; the server serves POST /v1/inputs, POST /v1/plan, POST /v1/size, POST /v1/report, POST /v1/dayplan, GET /v1/sources, POST /v1/recordings and the page at /",
 			r.Method, r.URL.Path))
 	})
-	return mux
+	return timed(mux, time.Now)
 }
 
 // handleSources is GET /v1/sources: the sources the resolver reads, or none
@@ -338,17 +393,105 @@ func (s *Server) handleSources(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleInputs is POST /v1/inputs: the source resolved, kept under its id,
-// and answered with the caller's own source.
+// and answered with the caller's own source. A request answered before from
+// the same version of its source (SourceIdentifier) is answered the same
+// bytes without resolving it again, while the inputs they name are held;
+// requests for one version at once share one resolve.
 func (s *Server) handleInputs(w http.ResponseWriter, r *http.Request) {
 	var req InputsRequest
-	if !readJSON(w, r, &req) {
+	if !s.readLongJSON(w, r, &req, maxBody) {
 		return
 	}
-	if !acquire(s.inputSlots) {
-		writeErr(w, errBusy)
+	var body []byte
+	var err error
+	endVersion := StageOf(r.Context(), StageVersion)
+	key, version := s.openKey(r.Context(), req, "")
+	endVersion()
+	if key == "" {
+		body, _, _, err = s.resolveInputs(r.Context(), req)
+	} else if b, ok := s.reopened(key); ok {
+		body = b
+	} else {
+		body, err = s.openFlight.doFor(r.Context(), key, func() ([]byte, error) {
+			if b, ok := s.reopened(key); ok {
+				return b, nil
+			}
+			ctx := r.Context()
+			b, id, keep, err := s.resolveInputs(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			if err := ctx.Err(); err != nil {
+				// This caller's client is gone, and the body may say so (a
+				// self-check stopped by it): the callers that share it ask
+				// again, on their own (flight.doFor).
+				return nil, err
+			}
+			// Kept only under the version the resolve read: a source that
+			// moved between the version and the resolve is resolved again
+			// next time. The check reads the source's marks alone where they
+			// did not move: a rewrite that keeps them, or a source that moved
+			// and came back, is not seen here, and the next reopen's version
+			// is read in full.
+			endAgain := StageOf(ctx, StageVersion)
+			again, _ := s.openKey(ctx, req, version)
+			endAgain()
+			if keep && again == key {
+				s.opens.add(key, &openEntry{id: id, body: b})
+			}
+			return b, nil
+		})
+	}
+	if err != nil {
+		writeErr(w, err)
 		return
+	}
+	writeBody(w, body)
+}
+
+// openKey is the key an inputs request is answered again under, the request
+// and its source's version, and the version; "" where the source has none.
+// previous is SourceIdentifier's.
+func (s *Server) openKey(ctx context.Context, req InputsRequest, previous string) (key, version string) {
+	si, ok := s.resolver.(SourceIdentifier)
+	if !ok || req.Source != nil && req.Source.Cycles != nil {
+		return "", ""
+	}
+	version, ok = si.SourceVersion(ctx, req, previous)
+	if !ok {
+		return "", ""
+	}
+	return contentID("open", struct {
+		Request InputsRequest
+		Version string
+	}{req, version}), version
+}
+
+// reopened is the body a request was answered under key, while the inputs
+// it names are held, so that a plan on its id finds them; the entry is
+// marked used, as the resolve that kept it marked it.
+func (s *Server) reopened(key string) ([]byte, bool) {
+	o, ok := s.opens.get(key)
+	if !ok {
+		return nil, false
+	}
+	if _, ok := s.inputs.get(o.id); !ok {
+		return nil, false
+	}
+	return o.body, true
+}
+
+// resolveInputs resolves one inputs request on one of the server's input
+// slots (errBusy with none free), keeps its entry under its inputs id, and
+// returns the body to answer, that id, and whether the body may be answered
+// again to the same request on the same version of the source (keep).
+func (s *Server) resolveInputs(ctx context.Context, req InputsRequest) ([]byte, string, bool, error) {
+	if !acquire(s.inputSlots) {
+		return nil, "", false, errBusy
 	}
 	defer func() { <-s.inputSlots }()
+	defer StageOf(ctx, StageResolve)()
+	cut := false
 	check := s.selfCheck
 	if req.SelfCheck != nil {
 		check = *req.SelfCheck
@@ -356,29 +499,52 @@ func (s *Server) handleInputs(w http.ResponseWriter, r *http.Request) {
 	req.SelfCheck = &check
 	model, err := ttftModelOf(req.TTFTModel, s.ttftModel)
 	if err != nil {
-		writeErr(w, err)
-		return
+		return nil, "", false, err
 	}
 	tpotModel, err := tpotModelOf(req.TPOTModel, s.tpotModel)
 	if err != nil {
-		writeErr(w, err)
-		return
+		return nil, "", false, err
 	}
+	// "off" asks for the classic model over the class table: the table
+	// reads it, and the source is read with no model.
+	askedTTFT, askedTPOT := model, tpotModel
+	model, tpotModel = pricedModel(model), pricedModel(tpotModel)
 	req.TTFTModel, req.TPOTModel = model, tpotModel
 	tpotSteps, err := s.tpotMinFitStepsOf(req)
 	if err != nil {
-		writeErr(w, err)
-		return
+		return nil, "", false, err
 	}
 	opts, err := s.mainTTFTOptions(req)
 	if err != nil {
-		writeErr(w, err)
-		return
+		return nil, "", false, err
 	}
-	res, err := s.resolver.Resolve(r.Context(), req)
+	res, err := s.resolver.Resolve(ctx, req)
 	if err != nil {
-		writeErr(w, err)
-		return
+		return nil, "", false, err
+	}
+	// A model neither the request nor the server asked for is the one the
+	// fleet's class earns (whatif.ModelByClass): the source is read again
+	// with it, as if asked, since its series are read only then.
+	sel := SelectModelsFor(ClassOfInputs(&res.Inputs), askedTTFT, askedTPOT)
+	if byClass(&req, sel) {
+		model, tpotModel = req.TTFTModel, req.TPOTModel
+		if tpotSteps, err = s.tpotMinFitStepsOf(req); err == nil {
+			opts, err = s.mainTTFTOptions(req)
+		}
+		if err == nil {
+			res, err = s.resolver.Resolve(ctx, req)
+		}
+		if err != nil {
+			return nil, "", false, err
+		}
+	}
+	if !sel.TTFT.Asked && sel.TTFT.Model != "" {
+		// The table's chain, and a variant it prices without its modes,
+		// which takes none of the server's.
+		opts.Fallback = sel.TTFT.Fallback
+		if sel.TTFT.NoModes {
+			opts.KVHold, opts.RemainderSpread, opts.RemainderServer = false, false, false
+		}
 	}
 	doc := res.Inputs
 	doc.SchemaVersion, doc.WhatifSchema = SchemaVersion, s.whatifSchema
@@ -394,8 +560,10 @@ func (s *Server) handleInputs(w http.ResponseWriter, r *http.Request) {
 			TTFTModel string
 		}{res.Content, model})
 		opts.Stratified = stratified
-		mm = fitMainMixture(&inputsEntry{doc: doc, series: res.Series, latency: res.Latency, mixture: res.Mixture, engine: res.Engine},
-			opts.switches())
+		endFit := StageOf(ctx, StageFitTTFT)
+		mm = fitMainMixtureOf(&inputsEntry{doc: doc, series: res.Series, latency: res.Latency, mixture: res.Mixture, engine: res.Engine},
+			opts)
+		endFit()
 		info := mm.info
 		doc.TTFTModel = &info
 	}
@@ -406,7 +574,9 @@ func (s *Server) handleInputs(w http.ResponseWriter, r *http.Request) {
 			Content              any
 			TTFTModel, TPOTModel string
 		}{res.Content, model, tpotModel})
-		mt = fitMainTPOT(&inputsEntry{doc: doc, series: res.Series, latency: res.Latency, decode: res.Decode, engine: res.Engine}, tpotSteps)
+		endFit := StageOf(ctx, StageFitTPOT)
+		mt = fitMainTPOT(&inputsEntry{doc: doc, series: res.Series, latency: res.Latency, decode: res.Decode, engine: res.Engine}, tpotModel, tpotSteps)
+		endFit()
 		info := mt.info
 		doc.TPOTModel = &info
 	}
@@ -433,30 +603,52 @@ func (s *Server) handleInputs(w http.ResponseWriter, r *http.Request) {
 			MinFitWindow            time.Duration
 		}{doc.InputsID, opts.KVHold, opts.RemainderSpread, opts.MinFitWindow})
 	}
+	if model != "" && opts.Fallback != "" {
+		// And so is the model with the table's fallback behind it.
+		doc.InputsID = contentID("inputs", struct {
+			ID       string
+			Fallback string
+		}{doc.InputsID, opts.Fallback})
+	}
+	if model != "" && opts.RemainderServer {
+		// And so is the remainder drawn from the pods' API servers, hashed
+		// apart so every inputsId without it stays as it was.
+		doc.InputsID = contentID("inputs", struct {
+			ID              string
+			RemainderServer bool
+		}{doc.InputsID, true})
+	}
+	// The models as fitted: one that abstained is named as the classic one
+	// that priced in its place; none where neither latency chose a model.
+	doc.Models = sel.Shown(sel.PricedBy(doc.TTFTModel, doc.TPOTModel))
 	if check && (doc.Source.Kind == SourceRecording || doc.Source.Kind == SourcePrometheus) {
 		// The self-check is bounded as a plan is; out of time it is not run,
 		// and the inputs are still answered.
-		sctx, cancel := context.WithTimeoutCause(r.Context(), s.planBudget, errPlanBudget)
+		sctx, cancel := context.WithTimeoutCause(ctx, s.planBudget, errPlanBudget)
+		endCheck := StageOf(ctx, StageSelfCheck)
 		doc.SelfCheck = SelfCheckOf(sctx, res, SelfCheckInfo{PlannerVersion: s.plannerVersion, TPOTModel: tpotModel})
+		endCheck()
+		// A self-check cut short by the budget or the request's end is this
+		// answer's, not the source's: it is not answered again.
+		cut = sctx.Err() != nil
 		cancel()
 	}
 	// The entry kept is the first caller's, but each caller is answered with
 	// its own source: two recordings of the same bytes share an id, not a
 	// name.
-	s.inputs.add(doc.InputsID, &inputsEntry{id: doc.InputsID, doc: doc, pricer: res.Pricer, series: res.Series, latency: res.Latency,
-		config: res.Config, bytes: res.Bytes, mixture: res.Mixture, decode: res.Decode, engine: res.Engine, ttftModel: mm, tpotModel: mt})
+	s.inputs.add(doc.InputsID, withTrendsCache(&inputsEntry{id: doc.InputsID, doc: doc, pricer: res.Pricer, series: res.Series, latency: res.Latency,
+		config: res.Config, bytes: res.Bytes, mixture: res.Mixture, decode: res.Decode, engine: res.Engine, ttftModel: mm, tpotModel: mt}))
 	body, err := marshal(doc)
 	if err != nil {
-		writeErr(w, err)
-		return
+		return nil, "", false, err
 	}
-	writeBody(w, body)
+	return body, doc.InputsID, !cut, nil
 }
 
 // handlePlan is POST /v1/plan: the scenario priced, or its cached bytes.
 func (s *Server) handlePlan(w http.ResponseWriter, r *http.Request) {
 	var req PlanRequest
-	if !readJSON(w, r, &req) {
+	if !s.readLongJSON(w, r, &req, maxBody) {
 		return
 	}
 	body, err := s.plan(r.Context(), req)
@@ -518,7 +710,9 @@ func (s *Server) planOnce(ctx context.Context, req PlanRequest, held bool) ([]by
 			}
 			defer func() { <-s.planSlots }()
 		}
+		endPlan := StageOf(ctx, StagePlan)
 		out, err := s.planWithin(ctx, &planner{s: s, e: e, sc: sc})
+		endPlan()
 		if err != nil {
 			return nil, err
 		}
@@ -565,15 +759,24 @@ func LoopbackOnly(next http.Handler) http.Handler {
 	})
 }
 
-// readJSON reads the request body into v strictly: a media type other than
-// application/json (none included, so that no form a page posts across sites
-// is read) is 415; an unknown field, a second value, or a body past maxBody
-// is a 400.
-func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
-	return readJSONUpTo(w, r, v, maxBody)
+// readLongJSON is readJSONUpTo for a request that computes: once the body is
+// read, within the server's read timeout, the connection's write deadline
+// moves to longDeadline from now (LongRequestDeadline). The read deadline is
+// left alone: once the body is read the server clears it, and its read of
+// the idle connection ends the request's context when the client leaves. A
+// recorder in a test has no connection to set a deadline on.
+func (s *Server) readLongJSON(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
+	if !readJSONUpTo(w, r, v, limit) {
+		return false
+	}
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(s.longDeadline))
+	return true
 }
 
-// readJSONUpTo is readJSON with a body of at most limit bytes.
+// readJSONUpTo reads the request body into v strictly: a media type other
+// than application/json (none included, so that no form a page posts across
+// sites is read) is 415; an unknown field, a second value, or a body past
+// limit bytes (maxBody for most routes) is a 400.
 func readJSONUpTo(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
 	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
 		writeError(w, http.StatusUnsupportedMediaType, fmt.Errorf("content type %q, want application/json", r.Header.Get("Content-Type")))

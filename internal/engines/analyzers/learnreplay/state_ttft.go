@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/domain"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/balance"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/prefill"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
 )
@@ -84,8 +85,8 @@ type PrefillState struct {
 	RawShare, RawShareLeast float64
 	RawShareFull            bool
 	// ServedComputed is, at each pod count, the highest mean computed-token
-	// rate the variant's serving pods sustained over ServedWorkWindow in the
-	// last prefill.Retention (servedWork.peaks): work the pods were seen to
+	// rate the variant's serving pods sustained over prefill.ServedWorkWindow
+	// in the last prefill.Retention (prefill.ServedWork.Peaks): work the pods were seen to
 	// compute, a lower bound on what that many can. Read only with
 	// saturation.SwitchPrefillVPServedUnqueued on; nil otherwise.
 	ServedComputed map[int]float64
@@ -98,8 +99,15 @@ type PrefillState struct {
 	// (prefill.HitAtCountOf). Off unless the replay's options turn it on.
 	HitAtCount bool
 	// ServedComputedWindow is ServedComputed over the whole window replayed,
-	// read with VPAtServedWork alone (servedWork.windowPeaks); nil otherwise.
+	// read with VPAtServedWork alone (prefill.ServedWork.WindowPeaks); nil
+	// otherwise.
 	ServedComputedWindow map[int]float64
+	// ServedUnsteady is, by pod count, whether the prefill pods served a
+	// stretch of prefill.ServedWorkWindow there, since prefill.Retention, whose
+	// backlog was read and grew, and ServedComputed holds none that did not
+	// (prefill.ServedWork.PeaksUnsteady): served work not sustained, which floors no
+	// knee. A backlog not read gives no entry. Read with ServedComputed.
+	ServedUnsteady map[int]bool
 	// WindowFrom and At are the replay's first cycle and the cycle read, for
 	// the age of a V_P read before the samples kept
 	// (prefill.Estimate.VPLearnedAt).
@@ -144,33 +152,22 @@ type DecodeTTFTState struct {
 	Term whatif.DecodeTerm
 }
 
-// shareWindow is a prefill variant's raw shares at its current pod count. A
-// new count restarts it; a cycle that reads no share leaves it as it is, so
-// an idle tail forgets nothing.
+// shareWindow is a prefill variant's raw shares at its current serving pod
+// count over the last whatif.TTFTWindowCycles cycles, in prefill.ShareWindow.
+// The slo analyzer keys the same window by its Ready count; this one is keyed
+// by the serving count.
 type shareWindow struct {
-	pods   int
-	shares []float64
+	prefill.ShareWindow
 }
 
 // note folds in a cycle's share at pods.
 func (w *shareWindow) note(pods int, share float64, ok bool) {
-	if w.pods != pods {
-		w.pods, w.shares = pods, nil
-	}
-	if ok {
-		w.shares = keepLast(w.shares, share, whatif.TTFTWindowCycles)
-	}
+	w.Note(pods, share, ok, whatif.TTFTWindowCycles)
 }
 
 // read is the window's largest and least, and whether it is full.
 func (w *shareWindow) read() (largest, least float64, full bool) {
-	for i, s := range w.shares {
-		largest = max(largest, s)
-		if i == 0 || s < least {
-			least = s
-		}
-	}
-	return largest, least, len(w.shares) == whatif.TTFTWindowCycles
+	return w.Read(whatif.TTFTWindowCycles)
 }
 
 // ttftSamples is the windows of the rows a TTFT question reads, by variant.
@@ -215,7 +212,7 @@ type ttftSamples struct {
 	hopWindowMeans bool
 	// served is each prefill variant's served work, kept with servedOn
 	// (saturation.SwitchPrefillVPServedUnqueued; PrefillState.ServedComputed).
-	served   map[string]*servedWork
+	served   map[string]*prefill.ServedWork
 	servedOn bool
 	// vpAtServed is saturation.SwitchPrefillVPAtServedWork
 	// (PrefillState.VPAtServedWork).
@@ -223,20 +220,25 @@ type ttftSamples struct {
 	// hitAtCount is saturation.SwitchPrefillHitAtCount
 	// (PrefillState.HitAtCount).
 	hitAtCount bool
+	// router is the model's router policy cycles (State.RouterPolicy).
+	router balance.RouterPolicyWindow
 }
 
 // servedWorkOf is variant v's served work: its peaks over prefill.Retention
 // (PrefillState.ServedComputed), and with vpAtServed its peaks over the
-// whole window (PrefillState.ServedComputedWindow). nil where none is kept.
-func (t *ttftSamples) servedWorkOf(v string) (peaks, window map[int]float64) {
+// whole window (PrefillState.ServedComputedWindow), and the counts whose
+// served work was not sustained (PrefillState.ServedUnsteady). nil where
+// none is kept.
+func (t *ttftSamples) servedWorkOf(v string) (peaks, window map[int]float64, unsteady map[int]bool) {
 	w := t.served[v]
 	if w == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if t.vpAtServed {
-		window = w.windowPeaks()
+		window = w.WindowPeaks()
 	}
-	return w.peaks(), window
+	peaks, unsteady = w.PeaksUnsteady()
+	return peaks, window, unsteady
 }
 
 // newTTFTSamples returns empty windows; hopUnqueued is
@@ -245,7 +247,7 @@ func newTTFTSamples(hopUnqueued bool) *ttftSamples {
 	return &ttftSamples{hopUnqueued: hopUnqueued, prompts: map[string]*whatif.PromptWindow{}, shares: map[string]*shareWindow{},
 		engineTTFT: map[string][]whatif.DecodeTTFT{}, backlogs: map[string]*backlogTrack{},
 		transfers: map[string]*prefill.TransferWindow{},
-		terms:     map[string]*prefill.DecodeTermWindow{}, joint: prefill.NewJointWindow(), served: map[string]*servedWork{}}
+		terms:     map[string]*prefill.DecodeTermWindow{}, joint: prefill.NewJointWindow(), served: map[string]*prefill.ServedWork{}}
 }
 
 // noteJoint folds one cycle's prefill and decode rows into the model's joint
@@ -356,8 +358,10 @@ func (b *backlogTrack) note(d *decodeRows, cycle int, at time.Time, read bool) i
 
 // prefillRows is one prefill variant's readings in one cycle.
 type prefillRows struct {
-	pods, rated           int
-	sum, busiest          float64
+	// share is the cycle's pods and their rates, as f's raw share reads
+	// them (prefill.RawShare).
+	share                 prefill.RawShare
+	queue, queueRead      int
 	computedRate, reqRate float64
 }
 
@@ -367,6 +371,7 @@ func positive(x float64) bool { return whatif.Finite(x) && x > 0 }
 
 // note takes one cycle's rows, read at at.
 func (t *ttftSamples) note(in domain.AnalyzerInput, cycle int, at time.Time) {
+	t.router.Note(balance.RouterCycleOf(in, at))
 	roles := rolesOf(in)
 	pre := map[string]*prefillRows{}
 	decode := map[string]*decodeRows{}
@@ -384,13 +389,14 @@ func (t *ttftSamples) note(in domain.AnalyzerInput, cycle int, at time.Time) {
 		}
 		v := rm.VariantName
 		if p := pre[v]; p != nil {
-			p.pods++
-			if !rm.PrefillComputedTokenRateKnown || !positive(rm.PrefillComputedTokenRate) {
+			rated := p.share.Add(rm)
+			if rm.QueueLengthKnown {
+				p.queueRead++
+				p.queue += rm.QueueLength
+			}
+			if !rated {
 				continue
 			}
-			p.rated++
-			p.sum += rm.PrefillComputedTokenRate
-			p.busiest = max(p.busiest, rm.PrefillComputedTokenRate)
 			if rm.RequestRateKnown && rm.RequestRate > 0 {
 				p.computedRate += rm.PrefillComputedTokenRate
 				p.reqRate += rm.RequestRate
@@ -419,13 +425,15 @@ func (t *ttftSamples) note(in domain.AnalyzerInput, cycle int, at time.Time) {
 			w = &shareWindow{}
 			t.shares[v] = w
 		}
-		share, ok := rawShare(p.pods, p.sum, p.busiest)
-		w.note(p.pods, share, ok)
+		share, ok := p.share.Share()
+		w.note(p.share.Pods, share, ok)
 		if t.servedOn {
 			if t.served[v] == nil {
-				t.served[v] = &servedWork{}
+				t.served[v] = &prefill.ServedWork{}
 			}
-			t.served[v].note(servedWorkSample{at: at, pods: p.pods, sum: p.sum, ok: p.pods > 0 && p.rated == p.pods})
+			pods := p.share.Pods
+			t.served[v].Note(prefill.ServedWorkSample{At: at, Pods: pods, Sum: p.share.Sum, OK: pods > 0 && p.share.Rated == pods,
+				Queue: p.queue, QueueOK: pods > 0 && p.queueRead == pods})
 		}
 		if p.computedRate > 0 {
 			allComputed += p.computedRate
@@ -435,6 +443,7 @@ func (t *ttftSamples) note(in domain.AnalyzerInput, cycle int, at time.Time) {
 			t.prompts[v] = &whatif.PromptWindow{}
 		}
 		t.prompts[v].Note(rowsOfVariant(in.ReplicaMetrics, v), cycle, at)
+		t.prompts[v].NoteRouterPrefix(cycle, in.RouterLatency)
 	}
 	for v, d := range decode {
 		var slot whatif.DecodeTTFT
@@ -507,16 +516,6 @@ func (t *ttftSamples) noteTerm(in domain.AnalyzerInput, now time.Time, args func
 	}
 }
 
-// rawShare is one cycle's f_raw: the busiest of pods over the mean, a pod with
-// no rate counting as one that computed nothing, which reads high, the
-// permitted side. False with fewer than two pods or no rate on any.
-func rawShare(pods int, sum, busiest float64) (float64, bool) {
-	if pods < 2 || !(sum > 0) {
-		return 0, false
-	}
-	return busiest * float64(pods) / sum, true
-}
-
 // rowsOfVariant is rows of the variant.
 func rowsOfVariant(rows []domain.ReplicaMetrics, variant string) []domain.ReplicaMetrics {
 	var out []domain.ReplicaMetrics
@@ -556,7 +555,7 @@ func (r *replayer) fillTTFT(st *State, in domain.AnalyzerInput, t *ttftSamples) 
 		ps.PSByEngine = t.psByEngine
 		ps.VPAtServedWork = t.vpAtServed
 		ps.HitAtCount = t.hitAtCount
-		ps.ServedComputed, ps.ServedComputedWindow = t.servedWorkOf(v)
+		ps.ServedComputed, ps.ServedComputedWindow, ps.ServedUnsteady = t.servedWorkOf(v)
 		ps.CachedTokenCost = t.cachedTokenCost
 		ps.Estimate, ps.EstimateRead = estimateAt(r.sat.PrefillEstimate, in.Namespace, in.ModelID, v, st.At)
 		st.Prefill = append(st.Prefill, ps)
@@ -583,6 +582,7 @@ func (r *replayer) fillTTFT(st *State, in domain.AnalyzerInput, t *ttftSamples) 
 		}
 	}
 	st.FlowControlSeries = in.FlowControlSeries()
+	st.RouterPolicy = t.router.Policy()
 	st.Joint, st.JointRate = t.joint.Estimate(), in.ArrivalRate
 	for _, rm := range in.ReplicaMetrics {
 		if !prefill.Serving(rm) {

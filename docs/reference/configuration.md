@@ -67,7 +67,8 @@ controller by itself.
 | `dsetRoleWriter` | `true`, `false` | `DSET_ROLE_WRITER`, else `false` | `DSET_ROLE_WRITER` | restart. Needs the role writer's grant |
 
 It also takes the [advanced](configuration-advanced.md) keys
-`GLOBAL_OPT_INTERVAL`, `PROMETHEUS_METRICS_CACHE_*` and `LEARNED_STATE_*`
+`GLOBAL_OPT_INTERVAL`, `PROMETHEUS_METRICS_CACHE_*`, `LEARNED_STATE_*`, `KEDA_HPA_REPAIR`,
+`DSET_ROLE_WRITER`, `LLMSM_POOL_SELECTED_SUPPLY` and `LLMSM_ANALYZER_SWITCHES`
 under those names. They need a restart.
 
 **Live** keys take effect within a cycle. **Restart** keys are read at start:
@@ -323,6 +324,7 @@ first measurement, so a figure of the right order is enough.
 | `variantCost` | Trigger | `10.0` | Relative cost of one replica. Only the ratio between one model's variants matters | live |
 | `llm-d.ai/max-num-seqs` | Annotation, Deployment or LeaderWorkerSet | none | A batch cap the controller cannot read from the engine's arguments ([batch cap](scaling-policy.md#the-batch-cap-llm-daimax-num-seqs-and-enablebatchcaplearning)) | live |
 | `scaling-manager.llmd.ai/vllm-version` | Annotation, Deployment or LeaderWorkerSet | read from a `vllm-openai` image tag, else unknown | The vLLM release the engine runs, for an image whose tag does not say. It decides the defaults of the sizing flags the engine is not given ([vLLM versions](vllm-versions.md)) | live |
+| `scaling-manager.llmd.ai/model-config` | Annotation, Deployment or LeaderWorkerSet | none: attention kind and MoE class unknown | The served model's Hugging Face `config.json`, as its JSON. The controller does not mount the weights, so this is how it reads the model's attention kind (full, sliding window, MLA, hybrid) and whether it routes through experts. Read into the engine parameters and reported; nothing is priced from it yet. You set it (`kubectl annotate`, or in the manifest), and it is not tied to the checkpoint the engine serves: update it with the model. An unreadable value is logged once (`The model-config annotation could not be read`) and leaves both classes unknown | reported only |
 | `llm-d.ai/forget-learned-state` | Annotation, Deployment or LeaderWorkerSet | none | Drop what was learned for this variant, for example after a model change. Acted on once per value; change the value to ask again | live |
 
 ### Warm pool

@@ -1,7 +1,6 @@
 package whatif
 
 import (
-	"cmp"
 	"fmt"
 	"math"
 	"math/rand/v2"
@@ -210,7 +209,21 @@ type RankMixture struct {
 	// QueueRankMixtureNLLine (RankMixtureOptions, rank_mixture_modes.go);
 	// KV.RhoHold and Parts.Remainder.Shape say whether each applies.
 	KVHold, RemainderSpread bool
+	// RemainderServer says the fit was asked for the remainder server
+	// (RankMixtureOptions.RemainderServer, rank_mixture_server.go):
+	// Parts.Remainder.Server says whether it applies, and
+	// RemainderServerOff why not, "" where it does.
+	RemainderServer    bool
+	RemainderServerOff string
+	// Step is an aggregated pod's step cost (QueueRankMixtureAgg,
+	// rank_mixture_agg.go): set, each rank's prompt is served inside the
+	// decode steps it shares, and a rate whose step-time equation has no
+	// root is refused as saturated; nil is a prefill rank's line.
+	Step *StepCost
 }
+
+// noKVDeferral is the assumed line's words for a KV-deferral wait not fitted.
+const noKVDeferral = "no KV-deferral wait (not fitted)"
 
 // MaxRelaxationShare is the largest relaxation time, as a share of the step
 // priced, at which the pointwise-stationary approximation is taken to hold.
@@ -239,6 +252,10 @@ type RankMixtureChecks struct {
 	// KVOutside says the ranks' mean utilization is outside the range the
 	// KV-deferral lines were fitted over.
 	KVOutside bool
+	// RemainderRestPastFit says the rate is past the fit window's top with
+	// the remainder server's unmeasured rest over MaxRemainderRestShare
+	// (rank_mixture_server.go).
+	RemainderRestPastFit bool
 }
 
 // Flags is the checks as figure flags, for a step of stepSeconds (0 skips
@@ -254,6 +271,9 @@ func (c RankMixtureChecks) Flags(stepSeconds float64) []Flag {
 	if c.KVOutside {
 		out = append(out, KVDeferralOutside)
 	}
+	if c.RemainderRestPastFit {
+		out = append(out, RemainderRestPastFit)
+	}
 	return out
 }
 
@@ -264,10 +284,22 @@ const (
 	RankMixtureTTFT Flag = "RankMixtureTTFT"
 	// RankMixtureShortFitWindow is on every TTFT priced by the experimental
 	// model, or its variant, fitted on a window shorter than
-	// MinSpreadFitWindow because the caller lowered the minimum: the
+	// MinSpreadFitWindow, because the caller lowered the minimum or fitted
+	// under the identifiability rule (RankMixtureSwitches.IdentSpread): the
 	// window's own checks read fewer loads and hours than the default
 	// asks.
 	RankMixtureShortFitWindow Flag = "RankMixtureShortFitWindow"
+	// RankMixtureSpreadUnidentified is on every TTFT priced by v2 under
+	// the identifiability rule (RankMixtureSwitches.IdentSpread) where its
+	// self-check folds did not solve for the spread: the spread is 1, not
+	// calibrated.
+	RankMixtureSpreadUnidentified Flag = "RankMixtureSpreadUnidentified"
+	// RankMixtureLoadExtrapolated is a TTFT priced by v2 under the
+	// identifiability rule at a rate, scaled to the fit's prefill pods,
+	// above the highest step rate its fit window fitted
+	// (RankMixtureReport.FitTopRate): priced all the same, past the loads
+	// the fit saw.
+	RankMixtureLoadExtrapolated Flag = "RankMixtureLoadExtrapolated"
 	// RankMixtureAbstained is a TTFT the planner priced itself where the
 	// experimental model was asked for and abstained: an identifiability
 	// check failed, and the model prices nothing it cannot identify.
@@ -285,9 +317,12 @@ const (
 )
 
 // cumHist is a cumulative histogram as a sampler: the buckets that hold
-// requests, each with its range and the cumulative share at its end.
+// requests, each with its range and the cumulative share at its end, and
+// the logarithm of its lower edge and of its upper over its lower (lnLo,
+// lnSpan; read by ppf, which would otherwise take them on every draw).
 type cumHist struct {
-	lo, hi, cum []float64
+	lo, hi, cum  []float64
+	lnLo, lnSpan []float64
 }
 
 // newCumHist reads b, upper bound to cumulative rate (+Inf the total). ok
@@ -329,6 +364,10 @@ func newCumHist(b map[float64]float64) (cumHist, bool) {
 	for i := range h.cum {
 		h.cum[i] /= total
 	}
+	h.lnLo, h.lnSpan = make([]float64, len(h.lo)), make([]float64, len(h.lo))
+	for i, lo := range h.lo {
+		h.lnLo[i], h.lnSpan[i] = math.Log(lo), math.Log(h.hi[i])-math.Log(lo)
+	}
 	return h, true
 }
 
@@ -346,7 +385,7 @@ func (h cumHist) ppf(u float64) float64 {
 	if lo <= 1 {
 		return lo + v*(hi-lo)
 	}
-	return math.Exp(math.Log(lo) + v*(math.Log(hi)-math.Log(lo)))
+	return math.Exp(h.lnLo[b] + v*h.lnSpan[b])
 }
 
 // RankMixtureDraws is the model's requests at one rate: each the queue and
@@ -387,12 +426,22 @@ func (m RankMixture) Draws(rate float64, computed, prompt map[float64]float64, n
 	if n <= 0 {
 		n = DefaultMixtureDraws
 	}
+	var load aggLoad
+	if m.Step != nil {
+		var why string
+		if load, why = m.Step.loadOf(computed, prompt); why != "" {
+			u := refuse(NoPrefillCapacity, why)
+			return RankMixtureDraws{}, &u
+		}
+	}
 	shares := m.sharesAt(rate)
 	per := max(n/len(shares), 50)
 	pooledES, pooledCS2 := 0.0, 0.0
 	if m.Stratified {
 		per = stratifiedPer(per, len(shares))
-		pooledES, pooledCS2 = m.serviceMoments(hx)
+		if m.Step == nil {
+			pooledES, pooledCS2 = m.serviceMoments(hx)
+		}
 	}
 	rng := rand.New(rand.NewPCG(mixtureSeed, uint64(len(shares))))
 	out := RankMixtureDraws{QP: make([]float64, 0, per*len(shares)), L: make([]float64, 0, per*len(shares)),
@@ -401,13 +450,27 @@ func (m RankMixture) Draws(rate float64, computed, prompt map[float64]float64, n
 	var rhoSum float64
 	for i, p := range shares {
 		lam := rate * p
+		// An aggregated rank's step: its time tStep and the decode part td of
+		// it, the step a prompt rides in (rank_mixture_agg.go).
+		var tStep, td float64
+		if m.Step != nil {
+			var why string
+			if tStep, td, why = m.Step.solve(lam, load); why != "" {
+				u := refuse(Saturated, fmt.Sprintf("rank %d of %d at %.4g r/s: %s", i+1, len(shares), rate, why))
+				return RankMixtureDraws{}, &u
+			}
+		}
 		var es, es2 float64
 		for j := range s {
 			u := rng.Float64()
 			if m.Stratified {
 				u = (float64(j) + u) / float64(per)
 			}
-			s[j] = m.S0 + hx.ppf(u)/m.V
+			if m.Step != nil {
+				s[j] = m.Step.service(hx.ppf(u), td, m.V)
+			} else {
+				s[j] = m.S0 + hx.ppf(u)/m.V
+			}
 			es += s[j]
 			es2 += s[j] * s[j]
 		}
@@ -420,7 +483,11 @@ func (m RankMixture) Draws(rate float64, computed, prompt map[float64]float64, n
 		out.Checks.Rho = append(out.Checks.Rho, rho)
 		rhoSum += rho
 		if !(rho < 1) {
-			u := refuse(Saturated, fmt.Sprintf("rank %d of %d is saturated at %.4g r/s (utilization %.3g)", i+1, len(shares), rate, rho))
+			why := fmt.Sprintf("rank %d of %d is saturated at %.4g r/s (utilization %.3g)", i+1, len(shares), rate, rho)
+			if m.Step != nil {
+				why += ": its prompts' service fills the pod's steps, the aggregated knee"
+			}
+			u := refuse(Saturated, why)
 			return RankMixtureDraws{}, &u
 		}
 		pK, wait := 0.0, 0.0
@@ -467,12 +534,20 @@ func (m RankMixture) Draws(rate float64, computed, prompt map[float64]float64, n
 			if m.KV.Known && rng.Float64() < pd {
 				t += rng.ExpFloat64() * md
 			}
+			if m.Step != nil {
+				// An aggregated request arrives during a step in progress
+				// and waits out its residual, uniform on the step.
+				t += rng.Float64() * tStep
+			}
 			out.QP = append(out.QP, t)
 			out.L = append(out.L, hl.ppf(rng.Float64()))
 			out.W = append(out.W, w)
 		}
 	}
 	out.Z = m.Parts.draws(out.L)
+	if m.Parts != nil && m.Parts.Remainder.Server.restPastFit(rate) {
+		out.Checks.RemainderRestPastFit = true
+	}
 	if m.KV.Known {
 		mean := rhoSum / float64(len(shares))
 		out.Checks.KVOutside = mean < m.KV.RhoLo || mean > m.KV.RhoHi
@@ -540,16 +615,33 @@ func gammaDraw(rng *rand.Rand, shape, scale float64) float64 {
 
 // Stats is the draws' TTFT at Z = a0 + sb L (sb the spread times beta): the
 // mean, and each quantile of qs.
+//
+// A quantile is the first draw, in TTFT order, at which the running sum of
+// the weights reaches q times their total. It is read by selection where
+// that is provably the sort's draw, and by the sort elsewhere, with the same
+// bits (rank_mixture_quantile.go says when).
 func (d RankMixtureDraws) Stats(a0, sb float64, qs ...float64) (mean float64, quantiles []float64) {
-	type pt struct{ y, w float64 }
-	ps := make([]pt, len(d.QP))
+	var buf *[]drawPoint
+	var ps []drawPoint
+	if len(qs) > 0 {
+		buf = drawPointPool.Get().(*[]drawPoint)
+		ps = slices.Grow((*buf)[:0], len(d.QP))
+		defer func() {
+			*buf = ps[:0]
+			drawPointPool.Put(buf)
+		}()
+	}
 	var tw float64
+	selectable := true
 	for i := range d.QP {
 		y := a0 + d.QP[i] + sb*d.L[i]
 		if d.Z != nil {
 			y = d.QP[i] + d.Z[i]
 		}
-		ps[i] = pt{y, d.W[i]}
+		if buf != nil {
+			ps = append(ps, drawPoint{y, d.W[i]})
+			selectable = selectable && !math.IsNaN(y) && d.W[i] >= 0
+		}
 		mean += y * d.W[i]
 		tw += d.W[i]
 	}
@@ -560,18 +652,31 @@ func (d RankMixtureDraws) Stats(a0, sb float64, qs ...float64) (mean float64, qu
 	if len(qs) == 0 {
 		return mean, nil
 	}
-	slices.SortFunc(ps, func(a, b pt) int { return cmp.Compare(a.y, b.y) })
 	quantiles = make([]float64, len(qs))
-	for k, q := range qs {
-		target, acc := q*tw, 0.0
-		quantiles[k] = ps[len(ps)-1].y
-		for _, p := range ps {
-			acc += p.w
-			if acc >= target {
-				quantiles[k] = p.y
+	sorted := !selectable
+	if selectable {
+		tol := selectTolerance(len(ps), tw)
+		for k, q := range qs {
+			v, ok := weightedQuantile(ps, q*tw, tol)
+			if !ok {
+				sorted = true
 				break
 			}
+			quantiles[k] = v
 		}
+	}
+	if sorted {
+		// Selection moved the points, and the sort's order among equal
+		// TTFTs follows the order it is given: rebuild them in draw order.
+		ps = ps[:0]
+		for i := range d.QP {
+			y := a0 + d.QP[i] + sb*d.L[i]
+			if d.Z != nil {
+				y = d.QP[i] + d.Z[i]
+			}
+			ps = append(ps, drawPoint{y, d.W[i]})
+		}
+		sortedQuantiles(ps, tw, qs, quantiles)
 	}
 	return mean, quantiles
 }
@@ -594,6 +699,9 @@ func (m RankMixture) Price(rate float64, computed, prompt map[float64]float64, q
 
 // Assumed is the model's parameters in words, for an answer's assumed line.
 func (m RankMixture) Assumed() string {
+	if m.Step != nil {
+		return m.assumedAgg()
+	}
 	if m.Parts != nil {
 		return m.assumedNL()
 	}
@@ -601,7 +709,7 @@ func (m RankMixture) Assumed() string {
 	if len(m.Shares) > 0 {
 		busiest = m.Shares[0] * float64(len(m.Shares))
 	}
-	kv := "no KV-deferral wait (not fitted)"
+	kv := noKVDeferral
 	if m.KV.Known {
 		kv = fmt.Sprintf("KV-deferral wait p_d = %.3g + %.3g rho, m_d = %.3g + %.3g rho s (fitted over rho %.3g-%.3g)",
 			m.KV.P0, m.KV.P1, m.KV.M0, m.KV.M1, m.KV.RhoLo, m.KV.RhoHi)

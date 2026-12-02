@@ -280,7 +280,12 @@ try {
     typeof dayModelsText === "function" ? dayModelsText(v2) : "no dayModelsText");
   v2.ttftModel.abstained = "spread not calibrated";
   check("an abstained model is said", typeof dayModelsText === "function" && /abstained \(spread not calibrated\); the planner's own/.test(dayModelsText(v2)));
-  check("no model, nothing said or marked", typeof dayModelsText === "function" && dayModelsText(plan) === "" && !/\u2020/.test(dayBucketsTable(plan)));
+  // The golden's class takes a model from the class table: take it off.
+  const none = copy(plan);
+  delete none.ttftModel;
+  delete none.tpotModel;
+  delete none.models;
+  check("no model, nothing said or marked", typeof dayModelsText === "function" && dayModelsText(none) === "" && !/\u2020/.test(dayBucketsTable(none)));
   // Another experimental flag (a plateau V_P) is no model the plan was
   // asked for: named in the flags column, not marked, as the command's
   // hours table does not mark it.

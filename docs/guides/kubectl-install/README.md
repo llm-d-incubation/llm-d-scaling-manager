@@ -86,7 +86,10 @@ bash scaling-manager-admin.sh install --prometheus-url https://prometheus.monito
    KEDA's namespace and labels that namespace `scaling-manager.llmd.ai/keda=true`
    (the scaler's NetworkPolicy admits it by that label), and writes the
    settings ConfigMap: `prometheusURL`, `kedaNamespace`, `caFromSecret`,
-   `watchNamespaces`.
+   `watchNamespaces`. On a cluster without KEDA, add `--no-keda`: it skips
+   KEDA's side, and the controller observes the workloads labelled
+   `scaling-manager.llmd.ai/observe=true`, every model passive
+   ([passive mode without KEDA](../try-in-passive-mode/#3-register-the-models)).
 
    With GitOps, keep the commands, not a copy of the files:
 

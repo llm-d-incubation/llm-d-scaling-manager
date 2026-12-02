@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -64,6 +65,10 @@ type servedSources struct {
 	// onOpen, when set, is called with a recording's path after the path is
 	// checked and before the file is opened: a test's hook to swap the file.
 	onOpen func(path string)
+	// hashes bounds the versions hashed at once (SourceVersion), made once
+	// by hashOnce.
+	hashes   versionSlots
+	hashOnce sync.Once
 }
 
 // apiError is a CLI error as the API's: a usage or input error is the
@@ -82,11 +87,15 @@ func (s *servedSources) Resolve(ctx context.Context, req whatifapi.InputsRequest
 	f := answerFlags{question: "serve", cycle: "last", model: req.Model, variant: req.DecodeVariant, prefillVariant: req.PrefillVariant,
 		serveSelfCheck: req.SelfCheck != nil && *req.SelfCheck,
 		seed:           whatif.DefaultResampling().Seed, vpPlateau: req.PrefillVPPlateau, hitAtCount: req.PrefillHitAtCount,
-		vpServiceLine:    req.PrefillVPServiceLine,
+		vpServiceLine: req.PrefillVPServiceLine, fLoadCurve: req.PrefillFLoadCurve, decodeLoopGain: req.DecodeLoopGain,
 		experimentalTTFT: req.ExperimentalTTFT || s.experimentalTTFT, set: map[string]bool{}, warn: s.warn, priceRouterWait: whatif.DefaultPriceRouterWait,
-		routerWaitInPrefill: whatif.DefaultRouterWaitInPrefill, psOnsets: whatif.DefaultPSOnsets, chargeDecodeGate: whatif.DefaultChargeDecodeGate, imbalanceAcrossCounts: whatif.DefaultPlannerImbalanceAcrossCounts, loadAwareRouter: whatif.DefaultPlannerLoadAwareRouter}
+		routerWaitInPrefill: plannerRouterWaitInPrefill, psOnsets: whatif.DefaultPSOnsets, chargeDecodeGate: whatif.DefaultChargeDecodeGate, imbalanceAcrossCounts: plannerImbalanceAcrossCounts, loadAwareRouter: whatif.DefaultPlannerLoadAwareRouter}
 
 	s.replay.apply(&f)
+	// Every reader of the source reads the replay's own pass: the check and
+	// the replay are the only two.
+	f.readSeries = &learnreplay.SeriesWant{Latency: true, Mixture: s.rankMixture || req.TTFTModel != "",
+		Decode: s.tpotDistribution || req.TPOTModel != ""}
 	src := whatifapi.SourceRequest{Kind: whatifapi.SourcePrometheus}
 	if req.Source != nil {
 		src = *req.Source
@@ -124,7 +133,9 @@ func (s *servedSources) Resolve(ctx context.Context, req whatifapi.InputsRequest
 	default:
 		return nil, whatifapi.InputErrorf("source.kind %q, want %s or %s", src.Kind, whatifapi.SourcePrometheus, whatifapi.SourceRecording)
 	}
+	endSource := whatifapi.StageOf(ctx, whatifapi.StageSource)
 	name, data, err := f.recordingSource(ctx)
+	endSource()
 	if err != nil {
 		return nil, hidePath(apiError(err), hide, info.Name)
 	}
@@ -145,7 +156,10 @@ func (s *servedSources) Resolve(ctx context.Context, req whatifapi.InputsRequest
 	res, err := s.resolved(ctx, &f, st, data, info)
 	var serr error
 	if err == nil {
-		serr = s.experimentalSeries(data, res, req.TTFTModel != "", req.TPOTModel != "")
+		endV2 := whatifapi.StageOf(ctx, whatifapi.StageV2Series)
+		serr = s.experimentalSeries(data, f.seriesSet, res, req.TTFTModel != "", req.TPOTModel != "")
+		endV2()
+		res.TPOTModel = req.TPOTModel
 	}
 	// The series, and the experimental models' after it, are the last
 	// passes: a file changed under them is refused, and nothing is kept
@@ -166,21 +180,23 @@ func (s *servedSources) Resolve(ctx context.Context, req whatifapi.InputsRequest
 
 // experimentalSeries reads, where serve prices every backtest with an
 // experimental model (--experimental-ttft=v2, --experimental-tpot=v2), the
-// cycles that model reads and the engines' flags it takes, in a pass of
-// their own over data: the CLI's backtest reads the same (rankMixture,
-// tpotDistribution). Neither changes the inputs' content id. ttftModel and
-// tpotModel say the request asked for the experimental TTFT or TPOT model
-// (whatifapi.InputsRequest.TTFTModel, TPOTModel), which read the same
-// series.
-func (s *servedSources) experimentalSeries(data *recordingSource, res *whatifapi.Resolved, ttftModel, tpotModel bool) error {
+// cycles that model reads and the engines' flags it takes: the CLI's
+// backtest reads the same (rankMixture, tpotDistribution). Neither changes
+// the inputs' content id. ttftModel and tpotModel say the request asked for
+// the experimental TTFT or TPOT model (whatifapi.InputsRequest.TTFTModel,
+// TPOTModel), which read the same series. The cycles are the ones the
+// replay's own pass collected (set), and are read in a pass of their own
+// over data only where set does not hold them.
+func (s *servedSources) experimentalSeries(data *recordingSource, set *learnreplay.SeriesSet, res *whatifapi.Resolved, ttftModel, tpotModel bool) error {
 	if s.rankMixture || ttftModel {
-		if err := rankMixtureFrom(data.open, res); err != nil {
+		if err := rankMixtureOf(set, data.open, res); err != nil {
 			return err
 		}
 		res.Engine.PrefillSlots = prefillSlotsOf(res)
+		res.Engine.Aggregated = aggEngineOf(res)
 	}
 	if s.tpotDistribution || tpotModel {
-		if err := decodeSeriesFrom(data.open, res); err != nil {
+		if err := decodeSeriesOf(set, data.open, res); err != nil {
 			return err
 		}
 		res.Engine.DecodeSlots, res.Engine.SpecTokens = decodeEngineOf(res)
@@ -385,7 +401,9 @@ func (s *servedSources) resolved(ctx context.Context, f *answerFlags, st *learnr
 	if q.q == 0 {
 		q = ttftQuestion{q: 0.9}
 	}
+	endFleets := whatifapi.StageOf(ctx, whatifapi.StageFleets)
 	fleets, err := f.ttftFleets(st, q, variants)
+	endFleets()
 	if err != nil {
 		return nil, apiError(err)
 	}
@@ -396,7 +414,9 @@ func (s *servedSources) resolved(ctx context.Context, f *answerFlags, st *learnr
 	}
 	content := strings.Join([]string{hex.EncodeToString(sum[:]), st.Namespace, st.ModelID, strconv.Itoa(st.Cycle), prefill,
 		variants[0].state.Variant, f.prefillVariant, f.variant}, "\x00")
-	series, latency, err := seriesAndLatencyOf(data.open, st, learnreplay.SeriesVariants{Prefill: prefill, Decode: variants[0].state.Variant})
+	endSeries := whatifapi.StageOf(ctx, whatifapi.StageSeries)
+	series, latency, err := f.seriesAndLatency(data.open, st, learnreplay.SeriesVariants{Prefill: prefill, Decode: variants[0].state.Variant})
+	endSeries()
 	if err != nil {
 		return nil, apiError(err)
 	}
@@ -406,8 +426,9 @@ func (s *servedSources) resolved(ctx context.Context, f *answerFlags, st *learnr
 		return nil, whatifapi.InputErrorf("%s; the planner reads a replica as its engine rows, so it prices nothing from this recording; %s", why, engineRowsFix)
 	}
 	pricer := &servedState{st: st, decodeVariant: f.variant, prefillVariant: f.prefillVariant, hint: f.hintSource(),
-		imbalanceAcrossCounts: whatif.DefaultPlannerImbalanceAcrossCounts, loadAwareRouter: whatif.DefaultPlannerLoadAwareRouter,
-		experimentalTTFT: f.experimentalTTFT, vpServiceLine: f.vpServiceLine}
+		imbalanceAcrossCounts: plannerImbalanceAcrossCounts, loadAwareRouter: whatif.DefaultPlannerLoadAwareRouter,
+		experimentalTTFT: f.experimentalTTFT, vpServiceLine: f.vpServiceLine, fLoadCurve: f.fLoadCurve,
+		decodeLoopGain: f.decodeLoopGain}
 	res := &whatifapi.Resolved{
 		Inputs:  inputsDoc(f, st, &variants[0], ps, fleets[0], info),
 		Content: content,
@@ -416,6 +437,8 @@ func (s *servedSources) resolved(ctx context.Context, f *answerFlags, st *learnr
 		Latency: latency,
 	}
 	res.Config = runConfigOf(st, variants[0].state.Variant, prefill)
+	class := classSignalsOf(st, variants[0].state.Variant, ps)
+	res.Inputs.ClassSignals = &class
 	if f.selfCheckOn() {
 		res.Folds, res.PlannerVersion = f.foldFits(variants[0].state.Variant, f.prefillVariant), selfCheckVersion()
 		res.Content += "\x00self-check"
@@ -435,12 +458,25 @@ func (s *servedSources) resolved(ctx context.Context, f *answerFlags, st *learnr
 		res.Inputs.PrefillVPServiceLine = true
 		res.Content += "\x00" + vpServiceLineFlag
 	}
+	if f.fLoadCurve {
+		// Another replay, so other inputs: never the id of the default's.
+		res.Inputs.PrefillFLoadCurve = true
+		res.Content += "\x00" + fLoadCurveFlag
+	}
+	if f.decodeLoopGain {
+		// Other figures (flags and loop gains), so other inputs: never the
+		// id of the default's.
+		res.Inputs.DecodeLoopGain = true
+		res.Content += "\x00" + decodeLoopGainFlag
+	}
 	if f.experimentalTTFT {
 		// Another replay, so other inputs: never the id of the default's.
 		res.Inputs.ExperimentalTTFT = true
 		res.Content += "\x00" + experimentalTTFTFlag
 	}
+	endCosts := whatifapi.StageOf(ctx, whatifapi.StageCosts)
 	f.fitCachedCosts(ctx, ps, res, pricer)
+	endCosts()
 	res.Bytes = heapEstimate(sizeOf(pricer) + sizeOf(series) + sizeOf(latency) + sizeOf(res.Inputs))
 	return res, nil
 }
@@ -469,6 +505,13 @@ type servedState struct {
 	// prefillVPServiceLine): the state was replayed with it, and every
 	// fleet read states it (statedOutside).
 	vpServiceLine bool
+	// fLoadCurve is --prefill-f-load-curve (the request's
+	// prefillFLoadCurve): the state was replayed with it, f is priced
+	// against the load, and every fleet read states it (statedOutside).
+	fLoadCurve bool
+	// decodeLoopGain is --decode-loop-gain (the request's decodeLoopGain):
+	// every decode TPOT a fleet prices carries its loop gain.
+	decodeLoopGain bool
 }
 
 // seconds is x seconds as a duration, to the nanosecond.
@@ -496,8 +539,9 @@ func (s *servedState) fleetAtImbalance(k whatifapi.Knobs, fixedF float64) (*serv
 	f := answerFlags{fixedImbalance: fixedF, question: rateQuestion, cycle: "last", variant: s.decodeVariant, prefillVariant: s.prefillVariant, hint: s.hint, hintSet: true,
 		seed: whatif.DefaultResampling().Seed, set: map[string]bool{"ttft": true, "headroom": true}, warn: io.Discard,
 		decode: k.Decode, prefill: k.Prefill, headroom: k.Headroom, priceRouterWait: whatif.DefaultPriceRouterWait,
-		routerWaitInPrefill: whatif.DefaultRouterWaitInPrefill, psOnsets: whatif.DefaultPSOnsets, chargeDecodeGate: whatif.DefaultChargeDecodeGate, imbalanceAcrossCounts: s.imbalanceAcrossCounts, loadAwareRouter: s.loadAwareRouter,
-		experimentalTTFT: s.experimentalTTFT, vpServiceLine: s.vpServiceLine}
+		routerWaitInPrefill: plannerRouterWaitInPrefill, psOnsets: whatif.DefaultPSOnsets, chargeDecodeGate: whatif.DefaultChargeDecodeGate, imbalanceAcrossCounts: s.imbalanceAcrossCounts, loadAwareRouter: s.loadAwareRouter,
+		experimentalTTFT: s.experimentalTTFT, vpServiceLine: s.vpServiceLine, fLoadCurve: s.fLoadCurve,
+		decodeLoopGain: s.decodeLoopGain}
 	set := func(name string) { f.set[name] = true }
 	if k.PromptTokens > 0 {
 		f.inputTokens, f.inputTokensRead = k.PromptTokens, k.PromptTokensRead
@@ -639,6 +683,16 @@ func (sf *servedFleet) WithTPOTRatio(r whatifapi.ModelRatio) whatifapi.Fleet {
 	c.ratio = resolvedRatio{ratio: whatif.TPOTRatio{Value: r.Value}, flags: append([]whatif.Flag{r.Flag}, r.More...)}
 	c.model = &r
 	c.assumed = append(slices.Clone(sf.assumed), r.Assumed)
+	return &c
+}
+
+// WithTiming is sf charging the corners of its bands to t
+// (whatifapi.TimedFleet). Only the timing differs: every figure is the same.
+func (sf *servedFleet) WithTiming(t *whatifapi.Timing) whatifapi.Fleet {
+	pf := *sf.pf
+	pf.timing = t
+	c := *sf
+	c.pf = &pf
 	return &c
 }
 

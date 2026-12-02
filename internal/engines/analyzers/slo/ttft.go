@@ -73,6 +73,26 @@ const SwitchTTFTProcessorSharing = "slo-ttft-processor-sharing"
 // stage").
 const SwitchTTFTRouterWait = "slo-ttft-router-wait"
 
+// SwitchTTFTRouterWaitInPrefill is the replay switch for
+// whatif.TTFTFleet.RouterWaitInPrefill: on, the router's wait past the
+// prefill flow-control onset is taken as already inside the
+// processor-sharing prefill price, as the capacity planner's
+// --router-wait-in-prefill (on by default there,
+// whatif.DefaultRouterWaitInPrefill) and the planner API's
+// assume.routerWait inPrefill take it. The figure does not move: where the
+// switch takes (processor sharing at a prompt spread up to
+// whatif.MaxPSPromptCV, a rate up to whatif.MaxRouterWaitKneeShare of the
+// prefill knee), the TTFT is flagged FlowControlWaitPriced in place of
+// AboveFlowControlOnset and read by its figure (whatif.TTFTMeets), and the
+// published rate may stand past the onset. Off, as before, the wait is
+// flagged AboveFlowControlOnset and is a miss however low the figure. Off
+// from the constructor, so the controller's verdict does not move until a
+// live check with the controller turns it on; a replay turns it on (issue
+// llm-d-incubation/llm-d-scaling-manager#367). Measured on llm-d-router
+// v1.0.0 only (#287); on v0.11.0 the figure reads short past the onset. With
+// SwitchTTFTRouterWait on too, the gate stage takes, as in the planner.
+const SwitchTTFTRouterWaitInPrefill = "slo-ttft-router-wait-in-prefill"
+
 // SwitchTTFTPSOnsets is the replay switch for whatif.TTFTFleet.PSOnsets: on,
 // the prefill flow-control onset is placed on the processor-sharing stage
 // the price runs on, a pod's prompts past its running cap counted as
@@ -528,15 +548,24 @@ func (a *Analyzer) ttftDecode(input domain.AnalyzerInput, fleet fleetReading, li
 	if !itl.ValidModel(line.A, line.B) || !whatif.Finite(line.B) || !(line.B > 0) {
 		return nil
 	}
+	// BelowBand is left unset on purpose: the controller's TTFT prices a
+	// fill below the band at the band's bottom; only the planner reads the
+	// line there (TestTTFTDecode_OnlyAMeasuredLinePrices holds it). The
+	// TPOT mean reads it under SwitchTPOTBelowBand (tpot_mean.go).
+	dec := a.decodeOf(input, fleet, v, d)
+	return &dec
+}
+
+// decodeOf is variant v's decode as its pricing d left it: its line, band
+// and tier, the fleet's capacity, KV per request and output length, and its
+// batch cap over its engine ranks. BelowBand is left unset.
+func (a *Analyzer) decodeOf(input domain.AnalyzerInput, fleet fleetReading, v string, d pricingDetail) whatif.Decode {
 	params := a.engineParams(input.Namespace, input.ModelID, v)
 	batchCap, _ := a.pricedBatchCap(params)
-	return &whatif.Decode{
-		Line: line, Band: d.band, CapacityTokens: fleet.capacityTokens(v, params),
+	return whatif.Decode{
+		Line: d.line.Model, Band: d.band, CapacityTokens: fleet.capacityTokens(v, params),
 		KVPerRequest: fleet.shape.KVreq, OutputTokens: fleet.shape.AvgOutputTokens,
 		ReplicaCap: batchCap * fleet.engineRanks(v), Replicas: fleet.ready[v], Tier: d.line.Tier,
-		// BelowBand is left unset on purpose: the controller prices a fill
-		// below the band at the band's bottom; only the planner reads the
-		// line there (TestTTFTDecode_OnlyAMeasuredLinePrices holds it).
 	}
 }
 
@@ -649,6 +678,9 @@ func (a *Analyzer) priceTTFTVariants(logger logr.Logger, input domain.AnalyzerIn
 	joint := a.noteJoint(input, fleet, prefills, decodes, prefillRows, decodeRows, arrival, term, now)
 
 	view := &prefill.Settle{View: a.settleView(), Model: utils.GetNamespacedKey(input.Namespace, input.ModelID)}
+	// A model the v2 models run for publishes the mean, p90 and p95 beside
+	// the objective's percentile (model_published.go).
+	statistics := a.modelObserved(input.Namespace, input.ModelID)
 	var out []metrics.SLOTTFTReading
 	var asks map[string]int
 	for _, v := range prefills {
@@ -674,7 +706,7 @@ func (a *Analyzer) priceTTFTVariants(logger logr.Logger, input domain.AnalyzerIn
 			transfer: a.transferPerToken(transfer, decodeRows, prompt), decode: decode, decodeVariant: decodeVariant,
 			transferHeld: a.ttftMeasuredTransfer && a.ttftQuietTransfer && transfer.Held,
 			decodeTTFT:   measured, term: term, legacyDecodeSum: !a.ttftDecodeTerm, flow: flow, mismatch: mismatch,
-			processorSharing: a.ttftProcessorSharing, routerWait: a.ttftRouterWait,
+			processorSharing: a.ttftProcessorSharing, routerWait: a.ttftRouterWait, routerWaitInPrefill: a.ttftRouterWaitInPrefill,
 			psOnsets: a.ttftPSOnsets, decodeGateCharge: a.ttftDecodeGateCharge,
 			acrossCounts: a.ttftImbalanceAcrossCounts, aFromJoint: aFromJoint,
 		}
@@ -691,11 +723,15 @@ func (a *Analyzer) priceTTFTVariants(logger logr.Logger, input domain.AnalyzerIn
 				asks[v] = n
 			}
 		}
-		out = append(out, metrics.SLOTTFTReading{
+		reading := metrics.SLOTTFTReading{
 			Variant: v, Statistic: statistic, Predicted: p.published(), PerReplica: p.perReplica,
 			Unmet: p.unmet, VPSource: vpSource(est), Reason: p.reason, Refused: p.currentRefusal(),
 			Flags: publishedFlags(p.flags), Joint: joint.reading(),
-		})
+		}
+		if statistics && !math.IsNaN(reading.Predicted) {
+			reading.Statistics = defaultTTFTStatistics(in, arrival)
+		}
+		out = append(out, reading)
 		logTTFT(logger, input, v, in, p, arrival, target)
 		logJoint(logger, input, v, joint)
 	}

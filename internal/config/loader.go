@@ -156,6 +156,7 @@ func setLoaderDefaults(v *viper.Viper) {
 	v.SetDefault("LLMSM_LIMITED_MODE", false)
 	v.SetDefault("LLMSM_STICKY_SCALE_DOWN", true)
 	v.SetDefault("LLMSM_POOL_SELECTED_SUPPLY", true)
+	v.SetDefault(AnalyzerSwitchesKey, "")
 	v.SetDefault("LLMSM_PASSIVE", false)
 	v.SetDefault("SCALE_FROM_ZERO_ENGINE_MAX_CONCURRENCY", 10)
 	// Matches config/base/manager/manager-configmap.yaml so a deployment without
@@ -253,6 +254,7 @@ func loadConfig(cfg *Config, flagSet *flag.FlagSet, configFilePath string, setti
 		kedaHPARepair:        v.GetBool("KEDA_HPA_REPAIR"),
 		dsetRoleWriter:       v.GetBool("DSET_ROLE_WRITER"),
 		kedaNamespace:        v.GetString("LLMSM_KEDA_NAMESPACE"),
+		analyzerSwitches:     ParseAnalyzerSwitches(v.GetString(AnalyzerSwitchesKey)),
 	}
 
 	cfg.tls = tlsConfig{

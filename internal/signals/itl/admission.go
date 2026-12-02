@@ -198,6 +198,28 @@ type Admission struct {
 	TierPrice TierPrice
 	// OLSLatched, on a refit only (Refit), is KeyReadings.OLSLatched.
 	OLSLatched bool
+	// RowWeighted weights each reading of the full fit (Fit) by its
+	// replica's generation token rate over the reading's window, where every
+	// reading of the fit carries one: a rate, not a count of tokens, the two
+	// in proportion only where every reading's window is as long. A
+	// reading's ITL is a mean over its tokens, so
+	// a quiet minute of a few tokens otherwise pulls the line as hard as a
+	// busy one (the expert review's ml-stats F3). Without it, or where any
+	// reading lacks its tokens, each reading weighs one, as before. The
+	// pinned fit is not changed. The saturation analyzer sets it under a
+	// planner-only switch (saturation.SwitchITLLineRowWeighted).
+	RowWeighted bool
+}
+
+// readingTokens is the weight a reading of rm takes in the full fit
+// (Observation.tokens): its generation token rate where known, and 0
+// without RowWeighted, so nothing else a reading holds changes.
+func (a Admission) readingTokens(rm domain.ReplicaMetrics) float64 {
+	if !a.RowWeighted || !rm.GenerationTokenRateKnown || !(rm.GenerationTokenRate > 0) ||
+		math.IsInf(rm.GenerationTokenRate, 0) {
+		return 0
+	}
+	return rm.GenerationTokenRate
 }
 
 // MaxNumSeqsSourceNone is Admission.MaxNumSeqsSource when no cap is stated:

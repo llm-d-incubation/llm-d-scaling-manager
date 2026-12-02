@@ -185,6 +185,8 @@ func TestAtReplicasTPOTV2(t *testing.T) {
 	}
 	assert.Positive(t, priced)
 	b.TPOTModel = nil
+	// The models block says which model priced and why: asked here.
+	a.Models, b.Models = nil, nil
 	assert.Equal(t, a, b, "every other figure is the answer without the flag")
 
 	for _, bad := range [][]string{

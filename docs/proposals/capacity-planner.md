@@ -839,6 +839,10 @@ points at five corners each: every price is an optimised union bound, whose
 processor-sharing tail reads incomplete gamma functions. So the page should
 load the curves once per fleet, move the rate on drag, and price a target on
 release (the fallback under [Risks](#risks)). A faster price is engine work.
+Measured again on 2026-11-28 with the page's full request order, opening a
+source and fitting the experimental models dominate: a proposal to fit in the
+background and price against a snapshot is
+[Fit in the background, price against a snapshot](capacity-planner-async-fit.md).
 
 ## As built (phase 1)
 
@@ -1185,10 +1189,63 @@ abstained, or the TPOT model alone at a mean TPOT target, leaves the plan
 at each bucket's own shape, as unasked), and a stated shape keeps its
 rule: every bucket at the stated shape, the planner's own. The error is a
 bucket whose requests are longer or shorter than the day's: it is sized as
-if they were the day's. Feeding each bucket its own histograms, within the
-shapes the fit saw, is the follow-up; it needs the backtest's validation
-before a day plan takes it. The TPOT model still prices a p90 or p95 TPOT
+if they were the day's. The TPOT model still prices a p90 or p95 TPOT
 target, not the mean.
+
+**Decision: each bucket at its own histograms, within the fit's range.**
+The window's shape misses where it matters most: a busy hour whose prefix
+hit is lower than the day's computes more tokens a request at the same
+prompt length, and the window's shape under-prices its prefill. So the
+plan prices each bucket as a backtest prices a test step, from its own
+measured histograms: the TTFT model draws from the bucket's prompt and
+computed-token histograms (its own prefix hit; with `PrefillHitAtCount`,
+that hit moved to each count). The planner's own terms take the bucket's
+observed prompt and output lengths over the same window, on the 5% grid. The TPOT
+model keeps its ratio at the window's output lengths and decode spread,
+around the planner's mean TPOT at the bucket's own output length: on the
+held-out steps of a time-split backtest, its ratio at each step's own
+output lengths put the measured p95 in its histogram bucket less often
+than at the window's, so it gains nothing from the bucket's own.
+
+One five-minute bucket's computed-token tail is too noisy to price on, so
+the histograms are read over a window centred on the bucket, grown a
+bucket each side at a time until it holds 16000 requests and spans an
+hour, and no further than 2 hours (`ShapeFewRequests` past it). The
+thresholds come from the noise of the bucket's prefill price, read on the
+fit part of a time-split day only (never its held-out part): the gap
+between the prices of the window's two interleaved halves (alternate
+2-minute blocks) against the hour-to-hour change of the price. The window
+is the shortest whose median change is four times its median noise; the
+requests, the fewest at which the noise's 90th percentile is under that
+median change. The rules were set before the data were read. The noise
+and the change are close at every size (their ratio 3 to 4.5), so the hour
+is a soft choice.
+
+A bucket is priced at its own shape only inside what the fit served: its
+mean prompt and computed tokens within the TTFT model's fit steps'
+rate-weighted 5th to 95th percentiles (percentiles, so one odd step does
+not widen the range), and its computed-token p90 at most the largest
+step's (a tail the fit never served is outside even at an in-range mean);
+with fewer than 20 fit steps there is no range. The range is not widened.
+A margin was looked for on the fit part alone, split again in time: at
+no margin did own histograms price that split's held-out steps closer than
+the pooled ones on the median, so none is taken. On the outer split the
+steps just outside the range still priced closer from their own histograms,
+so the range is conservative there; widening it on that evidence would be
+tuning on the held-out steps. Outside, the bucket is priced at the window's shape, flagged
+`WindowShape` and `ShapeOutsideFit`, and `shape.model.outsideFit` names
+what lies outside and the range. The fallback is a pricing choice, not a
+refusal: the models' `notPricedAt` gains no reason.
+
+A bucket priced at its own histograms needs its own sizer, since its
+neighbour's histograms differ even at the same mean, and the model's
+prefill limit is a bisection of some forty priced rates a fleet. To bound
+the searches, buckets whose shape so read (the planner's prompt and output
+lengths, the mean computed tokens and computed-token p90) agrees on the 5%
+grid share the first one's sizer, as buckets of nearly one observed shape
+share the planner's; and a bucket's model keeps every TTFT it priced, by
+prefill count and rate, since its sizer prices the same rates at many
+decode counts.
 
 ## Decisions
 
@@ -1226,3 +1283,5 @@ None.
 - [SLO tiers](slo-tiers.md): the SLO analyzer, its configuration and the
   metrics the Grafana row reads.
 - [Capturing a window for what-if](../developer-guide/capacity-planner-capture.md).
+- [Fit in the background, price against a snapshot](capacity-planner-async-fit.md):
+  the page's latencies measured per interaction, and a background fitter.

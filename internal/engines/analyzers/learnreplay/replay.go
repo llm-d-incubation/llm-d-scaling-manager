@@ -87,10 +87,22 @@ type Options struct {
 	// (StateAt) reads its slo switches for its own windows too
 	// (PlannerSwitches), on any recording.
 	sloOptional bool
+	// series, when set, is given every saturation Analyze input of the
+	// recording, as decoded once for the replay (replayer.analyzedOf): those
+	// the replay applies, before it applies each, and, past the event the
+	// replay stops after, every one to the end (StatesRead).
+	series *SeriesSet
+	// start, when set, is the recording's start line as the caller decoded
+	// it (ReadOptions.Start): the replay builds from it, and does not decode
+	// the line's data again.
+	start *learnrec.Start
 }
 
 // build makes the analyzers and the store a recording's start describes.
 func build(start learnrec.Start, now time.Time, opts Options, rec *learnrec.Recorder) (*replayer, error) {
+	if err := start.CheckSchema(); err != nil {
+		return nil, err
+	}
 	if start.StoreRecords != 0 {
 		return nil, fmt.Errorf("learnreplay: the recording started with %d capacity records; a recording starts at a controller start, with an empty store", start.StoreRecords)
 	}

@@ -11,6 +11,10 @@ kubectl apply --server-side -n keda-system -f ./scaling-manager-keda.yaml
 kubectl label namespace keda-system scaling-manager.llmd.ai/keda=true --overwrite
 kubectl create secret generic scaling-manager-prometheus-ca -n scaling-manager-system --from-file=ca.crt=prometheus-ca.crt --dry-run=client -o yaml | kubectl apply --server-side --field-manager=scaling-manager-admin -f -
 kubectl create configmap scaling-manager-settings -n scaling-manager-system --from-literal=prometheusURL=https://prometheus.monitoring.svc:9090 --from-literal=kedaNamespace=keda-system --from-literal=caFromSecret=true --from-literal=watchNamespaces=team-a,team-b --dry-run=client -o yaml | kubectl apply --server-side --field-manager=scaling-manager-admin -f -
+$ scaling-manager-admin.sh --print install --prometheus-url https://prometheus.monitoring.svc:9090 --no-keda
+# The install without KEDA: the manifest and the settings. Every model passive, from the workloads labelled scaling-manager.llmd.ai/observe=true, until KEDA is installed
+kubectl apply --server-side -f ./scaling-manager.yaml
+kubectl create configmap scaling-manager-settings -n scaling-manager-system --from-literal=prometheusURL=https://prometheus.monitoring.svc:9090 --dry-run=client -o yaml | kubectl apply --server-side --field-manager=scaling-manager-admin -f -
 $ scaling-manager-admin.sh --print upgrade
 kubectl apply --server-side -f ./scaling-manager.yaml
 kubectl apply --server-side -n keda -f ./scaling-manager-keda.yaml
@@ -19,6 +23,8 @@ $ scaling-manager-admin.sh --print upgrade --keda-namespace keda-system
 kubectl apply --server-side -f ./scaling-manager.yaml
 kubectl apply --server-side -n keda-system -f ./scaling-manager-keda.yaml
 kubectl label namespace keda-system scaling-manager.llmd.ai/keda=true --overwrite
+$ scaling-manager-admin.sh --print upgrade --no-keda
+kubectl apply --server-side -f ./scaling-manager.yaml
 $ scaling-manager-admin.sh --print move --keda-namespace keda-system
 # Over an smt install made with --scope cluster: --force-conflicts takes the controller Deployment over from smt, this once.
 kubectl apply --server-side --force-conflicts -f ./scaling-manager.yaml
@@ -51,3 +57,13 @@ kubectl delete -f ./scaling-manager.yaml --ignore-not-found --wait=true --timeou
 # What a moved smt install left beside the manifest, labelled with the same instance.
 kubectl delete servicemonitor,serviceaccount,secret,configmap -A -l app.kubernetes.io/instance=scaling-manager-system --ignore-not-found
 kubectl delete clusterrolebinding,clusterrole,clustertriggerauthentication -l app.kubernetes.io/instance=scaling-manager-system --ignore-not-found
+$ scaling-manager-admin.sh --print uninstall --no-keda
+# Sharing to shadow first, and wait until the controller runs it, so no transfer mark stays on a pod.
+kubectl patch configmap scaling-manager-settings -n scaling-manager-system --type merge -p '{"data":{"utilizationShare":"shadow"}}'
+kubectl wait '--for=jsonpath={.data.utilizationShare}=shadow' configmap/scaling-manager-controller-status -n scaling-manager-system --timeout=60s
+kubectl delete rolebinding,role,podmonitor,networkpolicy -A -l app.kubernetes.io/instance=scaling-manager-system --ignore-not-found
+kubectl delete clusterrolebinding -l app.kubernetes.io/instance=scaling-manager-system,scaling-manager.llmd.ai/grant=epp-tokenreview --ignore-not-found
+kubectl delete -f ./scaling-manager.yaml --ignore-not-found --wait=true --timeout=300s
+# What a moved smt install left beside the manifest, labelled with the same instance.
+kubectl delete servicemonitor,serviceaccount,secret,configmap -A -l app.kubernetes.io/instance=scaling-manager-system --ignore-not-found
+kubectl delete clusterrolebinding,clusterrole -l app.kubernetes.io/instance=scaling-manager-system --ignore-not-found

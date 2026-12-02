@@ -10,7 +10,7 @@ most installs need are on that page.
 Manager ConfigMap keys can also be set as environment variables of the same
 name on the controller Deployment. All of these need a restart.
 `GLOBAL_OPT_INTERVAL`, the `PROMETHEUS_METRICS_CACHE_*` keys, the
-`LEARNED_STATE_*` keys, `KEDA_HPA_REPAIR`, `DSET_ROLE_WRITER` and `LLMSM_POOL_SELECTED_SUPPLY` can also be set, under the same names, in the
+`LEARNED_STATE_*` keys, `KEDA_HPA_REPAIR`, `DSET_ROLE_WRITER`, `LLMSM_POOL_SELECTED_SUPPLY` and `LLMSM_ANALYZER_SWITCHES` can also be set, under the same names, in the
 [settings ConfigMap](configuration.md#the-settings-configmap), which wins.
 
 | Name | Where set | Default | Change it when |
@@ -24,6 +24,7 @@ name on the controller Deployment. All of these need a restart.
 | `PROMETHEUS_METRICS_CACHE_TTL`, `_CLEANUP_INTERVAL`, `_FETCH_INTERVAL` | Manager ConfigMap | `30s`, `1m`, `30s` | your scrape interval is longer than 30 s |
 | `PROMETHEUS_METRICS_CACHE_FRESH_THRESHOLD`, `_STALE_THRESHOLD`, `_UNAVAILABLE_THRESHOLD` | Manager ConfigMap | `1m`, `2m`, `5m` | the same |
 | `LLMSM_POOL_SELECTED_SUPPLY` | Environment or settings (same name), read at start | `true` | you need the counting from before v0.12.0: every replica of a variant counts as supply, and nothing is held, whether or not an InferencePool selects it. Off, a canary served outside the pool autoscales again ([what it does](../concepts/steady-state-engine.md#3-the-scaling-signal)) |
+| `LLMSM_ANALYZER_SWITCHES` | Environment or settings (same name), read at start | empty | you run a passive controller to compare its figures with the capacity planner's, and need the planner's analyzer switches on ([below](#analyzer-switches)) |
 | `LLMSM_STICKY_SCALE_DOWN` | Environment | `true` | you are comparing behaviour: off, a model idling near the boundary flips N and N-1 |
 | `LLMSM_LIMITED_MODE` | Environment | `false` | the controller may not read Nodes |
 | `SCALE_FROM_ZERO_ENGINE_MAX_CONCURRENCY` | Environment | `10` | many models wake from zero at once |
@@ -41,6 +42,46 @@ name on the controller Deployment. All of these need a restart.
 | `--rest-client-timeout` | Flag | `60s` | a slow API server times out |
 | `--external-scaler-bind-address` | Flag | `:9090` | the port is taken |
 | `--external-scaler-client-san` | Flag | any identity the client CA signed | you want to accept only named KEDA identities |
+
+### Analyzer switches
+
+Some analyzer changes ship turned off in the controller until a live run
+validates them, and the capacity planner runs with a different set of them.
+`LLMSM_ANALYZER_SWITCHES` sets named switches in the controller at start, so
+a passive controller can run with the planner's switches and its figures can
+be compared with the planner's.
+
+- **Value**: entries separated by commas or spaces. An entry is a switch name,
+  which turns it on, or `name=true` or `name=false`, with no spaces around
+  `=`: a space there refuses the whole list. For example
+  `slo-v2-nl-line,slo-v2-kv-hold,saturation-itl-baseline-from-floor=false`.
+  A switch no entry names keeps its default. Empty (the default) changes
+  nothing.
+- **Names**: any switch of the saturation or slo analyzer. The planner's set
+  is `learnreplay.PlannerSwitches` in
+  `internal/engines/analyzers/learnreplay/state.go`. The controller logs the
+  switches it set at start, and lists every accepted name when it refuses one.
+- **Refused entries**: an unknown name, a value other than `true` or `false`
+  (lowercase),
+  or a name listed both on and off. The controller logs each one as an error
+  at start and counts them on `llmsm_config_rejected_entries`, under the
+  settings ConfigMap's name (`scaling-manager-settings` unless
+  `SETTINGS_CONFIG_MAP_NAME` changes it), whether the value came from that
+  ConfigMap or from the environment. The other entries still apply. An entry
+  is checked only at start: a bad entry added to the ConfigMap while the
+  controller runs is refused at the next restart.
+- **Check it**: `llmsm_config_info` carries the switches set in its
+  `analyzer_switches` label, sorted, a switch set off as `name=false`.
+- **Recordings**: a learner recording does not say which switches were set.
+  The capacity planner replays it with its own switches, whatever the
+  controller ran with.
+- **Restart** the controller after a change. The switches are set once, when
+  it starts.
+
+Experimental, for shadow runs: run the controller with `passive: "true"` until
+the switches have been validated. A switch can change the replica counts the
+controller suggests, and an active controller writes them; the controller
+logs a warning when switches are set and it is not passive by default.
 
 ### Warm-pool flags
 

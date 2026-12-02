@@ -103,6 +103,10 @@ type infrastructureConfig struct {
 	// (LLMSM_KEDA_NAMESPACE: --keda-namespace, or the kedaNamespace
 	// setting). Empty: a person writes the copy.
 	kedaNamespace string
+	// analyzerSwitches are the analyzer switches the engine turns on once,
+	// when it builds its analyzers (AnalyzerSwitchesKey). Empty by default:
+	// every switch stays at its constructor default.
+	analyzerSwitches []string
 }
 
 // tlsConfig holds TLS certificate paths
@@ -129,6 +133,9 @@ type featureFlagsConfig struct {
 	limitedModeEnabled          bool
 	scaleFromZeroMaxConcurrency int
 	passive                     bool
+	// kedaAbsent is set at start when the KEDA ScaledObject CRD is not
+	// served (SetKEDAAbsent): every model is then passive.
+	kedaAbsent bool
 }
 
 // ScalingPolicySet represents saturation scaling configuration
@@ -418,6 +425,23 @@ func (c *Config) KEDAHPARepairEnabled() bool {
 	return c.infrastructure.kedaHPARepair
 }
 
+// AnalyzerSwitches returns the analyzer switch names LLMSM_ANALYZER_SWITCHES
+// lists (AnalyzerSwitchesKey), in order, as a copy; empty when unset. Read
+// at start only. Thread-safe.
+func (c *Config) AnalyzerSwitches() []string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return slices.Clone(c.infrastructure.analyzerSwitches)
+}
+
+// SetAnalyzerSwitchesForTest sets LLMSM_ANALYZER_SWITCHES on a test
+// configuration.
+func SetAnalyzerSwitchesForTest(c *Config, names []string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.infrastructure.analyzerSwitches = slices.Clone(names)
+}
+
 // DSetRoleWriterEnabled reports whether the controller writes the replicas of
 // Static DisaggregatedSet roles itself (DSET_ROLE_WRITER). Thread-safe.
 func (c *Config) DSetRoleWriterEnabled() bool {
@@ -505,6 +529,23 @@ func (c *Config) PassiveDefault() bool {
 		return *c.settings.live.Passive
 	}
 	return c.features.passive
+}
+
+// SetKEDAAbsent records that the KEDA ScaledObject CRD is not served, as
+// read once at start (crd.DetectKEDA). Every model is then passive
+// (ResolvePassive), whatever the configuration says. Thread-safe.
+func (c *Config) SetKEDAAbsent(absent bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.features.kedaAbsent = absent
+}
+
+// KEDAAbsent reports whether the KEDA ScaledObject CRD was found absent at
+// start (SetKEDAAbsent). Thread-safe.
+func (c *Config) KEDAAbsent() bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.features.kedaAbsent
 }
 
 // PassiveAtStart reports the LLMSM_PASSIVE read at start from the flags, the

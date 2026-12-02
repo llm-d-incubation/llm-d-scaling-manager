@@ -1398,6 +1398,9 @@ test-e2e-smoke: ## Run smoke e2e tests
 # recipe, for its Prometheus port-forward, by overriding the two variables below.
 E2E_FULL_LABEL_FILTER ?= full && !smoke && !flaky && !kueue-borrow && !passive
 E2E_FULL_GINKGO_ARGS  ?=
+# The scaler backend the suite is told the cluster runs: none for
+# test-e2e-no-keda, whose cluster has no KEDA.
+E2E_FULL_SCALER_BACKEND ?= keda
 .PHONY: test-e2e-full
 test-e2e-full: ## Run full e2e test suite
 	@echo "Running e2e specs matching: $(E2E_FULL_LABEL_FILTER)"
@@ -1440,7 +1443,7 @@ test-e2e-full: ## Run full e2e test suite
 	USE_SIMULATOR=$(USE_SIMULATOR) \
 	SCALE_TO_ZERO_ENABLED=$(SCALE_TO_ZERO_ENABLED) \
 	DEPLOY_ALERTING_RULES=$(DEPLOY_ALERTING_RULES) \
-	SCALER_BACKEND=keda \
+	SCALER_BACKEND=$(E2E_FULL_SCALER_BACKEND) \
 	KEDA_NAMESPACE=$(E2E_KEDA_NAMESPACE) \
 	MODEL_ID=$(MODEL_ID) \
 	go test ./test/e2e/ -timeout $(E2E_GO_TIMEOUT) -v -ginkgo.v -ginkgo.timeout=$(E2E_TIMEOUT) \
@@ -1590,6 +1593,26 @@ test-e2e-passive: ## Run the passive-mode e2e specs
 test-e2e-passive-with-setup: ## Deploy e2e infra, then run the passive-mode specs
 	DEPLOY_LWS=true SCALER_BACKEND=keda $(MAKE) deploy-e2e-infra
 	$(MAKE) test-e2e-passive
+
+# Runs only the passive-without-KEDA specs (label no-keda), on a cluster with
+# no KEDA (docs/proposals/passive-without-keda.md): the controller registers
+# a labelled Deployment, publishes its passive series, refuses active and
+# scales nothing. They fail, never skip, when KEDA is served. Needs the
+# simulator's --fake-metrics and Prometheus, as test-e2e-passive does.
+# -ginkgo.fail-on-empty fails a filter that matches nothing.
+.PHONY: test-e2e-no-keda
+test-e2e-no-keda: ## Run the passive-without-KEDA e2e specs (a cluster with no KEDA)
+	$(MAKE) test-e2e-full E2E_FULL_LABEL_FILTER="no-keda" E2E_FULL_GINKGO_ARGS="-ginkgo.fail-on-empty" \
+		E2E_FULL_SCALER_BACKEND=none USE_SIMULATOR=true
+
+# Deploys the e2e infra with no KEDA (SCALER_BACKEND=none) and runs the
+# no-keda specs. Use a fresh kind cluster (make create-kind-cluster): one an
+# earlier deploy-e2e-infra installed KEDA on fails the specs' first check. It
+# never deletes the cluster.
+.PHONY: test-e2e-no-keda-with-setup
+test-e2e-no-keda-with-setup: ## Deploy e2e infra without KEDA, then run the passive-without-KEDA specs
+	SCALER_BACKEND=none $(MAKE) deploy-e2e-infra
+	$(MAKE) test-e2e-no-keda
 
 # Installs the scaling manager from the rendered release files with kubectl
 # only (test/release-manifests/e2e.sh), on a kind cluster whose prerequisites
@@ -3000,9 +3023,11 @@ benchmark-enable-v2-saturation: ## Enable the scaling manager saturation V2 anal
 	$(MAKE) benchmark-restart-controller BENCHMARK_NAMESPACE=$(BENCHMARK_NAMESPACE)
 
 .PHONY: benchmark-restart-controller
-# The learned-state snapshot is deleted too: with LEARNED_STATE_SNAPSHOT on, a
-# restart restores what the controller learned, the state this target exists to
-# clear. It is deleted with no controller running. During a rolling restart a
+# The learned-state snapshot is deleted too, and the slo analyzer's v2 windows
+# (one ConfigMap per model, label app.kubernetes.io/component=model-window): with
+# LEARNED_STATE_SNAPSHOT on, a restart restores what the controller learned,
+# the state this target exists to clear. They are deleted with no controller
+# running. During a rolling restart a
 # replica that never read it -- an old non-leader taking the lease, or a new
 # pod -- writes it again, and the next leader then restores that.
 benchmark-restart-controller: ## Restart the scaling manager controller to flush learned state (e.g., k2 history between runs)
@@ -3024,6 +3049,7 @@ benchmark-restart-controller: ## Restart the scaling manager controller to flush
 	pods=$$($$K get pods -l "$$selector" -o name); \
 	if [ -n "$$pods" ]; then $$W wait --for=delete $$pods --timeout=$(LLMSM_ROLLOUT_TIMEOUT); fi; \
 	$$K delete configmap scaling-manager-learned-state --ignore-not-found; \
+	$$K delete configmap -l app.kubernetes.io/component=model-window,app.kubernetes.io/part-of=scaling-manager --ignore-not-found; \
 	$$K scale $(LLMSM_CONTROLLER_DEPLOY) --replicas=$$replicas; \
 	$$W rollout status $(LLMSM_CONTROLLER_DEPLOY) --timeout=$(LLMSM_ROLLOUT_TIMEOUT)
 
@@ -3704,9 +3730,7 @@ lint-deploy-scripts: ## Run bash -n for deploy/install.sh, deploy/lib/*.sh, and 
 	@echo "Checking no doc applies the sample scaling policy over an install..."
 	@# The sample has no limiters: applying it removes the GPU limit.
 	@bash hack/check-policy-apply-docs.sh
-	@echo "Checking the docs pin the tools image of the release their newTag names..."
-	@# The v0.12.2 tag pinned v0.12.1's tools digest in every install guide: the
-	@# digest exists only after the run builds the image, and nothing said so.
+	@echo "Checking the docs pin the tools and controller images of the release their newTag names..."
 	@bash -n deploy/ci-pr-checks/tools-pin.sh
 	@bash hack/check-tools-pin.sh
 	@echo "Checking only the highest final release tag moves latest..."

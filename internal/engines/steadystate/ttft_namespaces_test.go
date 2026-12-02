@@ -86,7 +86,7 @@ func TestTTFTNamespaces_OneModelIsEnough(t *testing.T) {
 }
 
 // The engine opens the collector's cycle with those namespaces: their
-// collection asks the three queries with no recording on, and the record-only
+// collection asks the five queries with no recording on, and the record-only
 // ones stay off.
 func TestBeginCollectorCycle_NamesTheTTFTNamespaces(t *testing.T) {
 	src := &askedSource{}
@@ -97,8 +97,9 @@ func TestBeginCollectorCycle_NamesTheTTFTNamespaces(t *testing.T) {
 	defer e.ReplicaMetricsCollector.EndCycle()
 	_, err := e.ReplicaMetricsCollector.CollectReplicaMetrics(context.Background(), "m", "ns", nil, nil, nil)
 	assert.NoError(t, err)
-	for _, q := range []string{registration.QueryQueueMin, registration.QueryComputedTokensBuckets, registration.QueryAvgKVTransferTime} {
+	for _, q := range []string{registration.QueryQueueMin, registration.QueryComputedTokensBuckets, registration.QueryAvgKVTransferTime,
+		registration.QueryAvgQueueTime, registration.QueryAvgPrefillTime} {
 		assert.Equal(t, 1, src.asked[q], q)
 	}
-	assert.Zero(t, src.asked[registration.QueryAvgPrefillTime], "record-only")
+	assert.Zero(t, src.asked[registration.QueryPromptTokensBuckets], "record-only")
 }

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "whatifSchema": "schema-v3",
-  "dayPlanId": "sha256:fbb92641d008a1042019440dc124195df579a0ba00a64cc8a8a66391ac1ec890",
+  "dayPlanId": "sha256:1396bc82b54cdb92a0c6ed6218d4bcf1aeaf675da4440cbffcc586243fe9a793",
   "inputsId": "sha256:273982439b94fabac4555dd8d9408e900f40c912f397d57bfa091731dd41ca2e",
   "banner": "TTFT model UNVALIDATED. Not a bound, and which way it errs depends on the prompt spread. At the assumed cv 2 (flags AssumedPromptSpread, SpreadBeyondProcessorSharing) it reads high: over the router at 13 of 14 points, worst 3.15x at p90 and 4.13x at p95. At the spread actually sent it reads low: under at 9 of 14, worst 33% under.",
   "from": "2026-11-06T02:15:00Z",
@@ -67,9 +67,11 @@
         "value": 15.558621050610526,
         "unit": "r/s",
         "band": {
-          "lo": 18.167214717191346,
-          "hi": 21.256048595718926
+          "lo": 18.304260059541797,
+          "hi": 21.692473956973192,
+          "blocks": 4
         },
+        "kappa": 17.02542207455829,
         "boundBy": [
           "band top"
         ],
@@ -91,9 +93,11 @@
         "value": 31.117242101221052,
         "unit": "r/s",
         "band": {
-          "lo": 36.33442943438269,
-          "hi": 42.51209719143785
+          "lo": 36.60852011908359,
+          "hi": 43.384947913946384,
+          "blocks": 4
         },
+        "kappa": 17.02542207455829,
         "boundBy": [
           "band top"
         ],
@@ -150,9 +154,11 @@
         "value": 31.117242101221052,
         "unit": "r/s",
         "band": {
-          "lo": 36.33442943438269,
-          "hi": 42.51209719143785
+          "lo": 36.60852011908359,
+          "hi": 43.384947913946384,
+          "blocks": 4
         },
+        "kappa": 17.02542207455829,
         "boundBy": [
           "band top"
         ],
@@ -174,9 +180,11 @@
         "value": 31.117242101221052,
         "unit": "r/s",
         "band": {
-          "lo": 36.33442943438269,
-          "hi": 42.51209719143785
+          "lo": 36.60852011908359,
+          "hi": 43.384947913946384,
+          "blocks": 4
         },
+        "kappa": 17.02542207455829,
         "boundBy": [
           "band top"
         ],
@@ -231,9 +239,11 @@
         "value": 31.117242101221052,
         "unit": "r/s",
         "band": {
-          "lo": 36.33442943438269,
-          "hi": 42.51209719143785
+          "lo": 36.60852011908359,
+          "hi": 43.384947913946384,
+          "blocks": 4
         },
+        "kappa": 17.02542207455829,
         "boundBy": [
           "band top"
         ],
@@ -255,9 +265,11 @@
         "value": 31.117242101221052,
         "unit": "r/s",
         "band": {
-          "lo": 36.33442943438269,
-          "hi": 42.51209719143785
+          "lo": 36.60852011908359,
+          "hi": 43.384947913946384,
+          "blocks": 4
         },
+        "kappa": 17.02542207455829,
         "boundBy": [
           "band top"
         ],
@@ -312,9 +324,11 @@
         "value": 31.117242101221052,
         "unit": "r/s",
         "band": {
-          "lo": 36.33442943438269,
-          "hi": 42.51209719143785
+          "lo": 36.60852011908359,
+          "hi": 43.384947913946384,
+          "blocks": 4
         },
+        "kappa": 17.02542207455829,
         "boundBy": [
           "band top"
         ],
@@ -336,9 +350,11 @@
         "value": 31.117242101221052,
         "unit": "r/s",
         "band": {
-          "lo": 36.33442943438269,
-          "hi": 42.51209719143785
+          "lo": 36.60852011908359,
+          "hi": 43.384947913946384,
+          "blocks": 4
         },
+        "kappa": 17.02542207455829,
         "boundBy": [
           "band top"
         ],
@@ -393,9 +409,11 @@
         "value": 31.117242101221052,
         "unit": "r/s",
         "band": {
-          "lo": 36.33442943438269,
-          "hi": 42.51209719143785
+          "lo": 36.60852011908359,
+          "hi": 43.384947913946384,
+          "blocks": 4
         },
+        "kappa": 17.02542207455829,
         "boundBy": [
           "band top"
         ],
@@ -417,9 +435,11 @@
         "value": 31.117242101221052,
         "unit": "r/s",
         "band": {
-          "lo": 36.33442943438269,
-          "hi": 42.51209719143785
+          "lo": 36.60852011908359,
+          "hi": 43.384947913946384,
+          "blocks": 4
         },
+        "kappa": 17.02542207455829,
         "boundBy": [
           "band top"
         ],
@@ -474,9 +494,11 @@
         "value": 31.117242101221052,
         "unit": "r/s",
         "band": {
-          "lo": 36.33442943438269,
-          "hi": 42.51209719143785
+          "lo": 36.60852011908359,
+          "hi": 43.384947913946384,
+          "blocks": 4
         },
+        "kappa": 17.02542207455829,
         "boundBy": [
           "band top"
         ],
@@ -498,9 +520,11 @@
         "value": 31.117242101221052,
         "unit": "r/s",
         "band": {
-          "lo": 36.33442943438269,
-          "hi": 42.51209719143785
+          "lo": 36.60852011908359,
+          "hi": 43.384947913946384,
+          "blocks": 4
         },
+        "kappa": 17.02542207455829,
         "boundBy": [
           "band top"
         ],
@@ -555,9 +579,11 @@
         "value": 46.67586315183158,
         "unit": "r/s",
         "band": {
-          "lo": 54.50164415157404,
-          "hi": 63.76814578715678
+          "lo": 54.91278017862539,
+          "hi": 65.07742187091957,
+          "blocks": 4
         },
+        "kappa": 17.02542207455829,
         "boundBy": [
           "band top"
         ],
@@ -579,9 +605,11 @@
         "value": 31.117242101221052,
         "unit": "r/s",
         "band": {
-          "lo": 36.33442943438269,
-          "hi": 42.51209719143785
+          "lo": 36.60852011908359,
+          "hi": 43.384947913946384,
+          "blocks": 4
         },
+        "kappa": 17.02542207455829,
         "boundBy": [
           "band top"
         ],
@@ -636,9 +664,11 @@
         "value": 46.67586315183158,
         "unit": "r/s",
         "band": {
-          "lo": 54.50164415157404,
-          "hi": 63.76814578715678
+          "lo": 54.91278017862539,
+          "hi": 65.07742187091957,
+          "blocks": 4
         },
+        "kappa": 17.02542207455829,
         "boundBy": [
           "band top"
         ],
@@ -660,9 +690,11 @@
         "value": 31.117242101221052,
         "unit": "r/s",
         "band": {
-          "lo": 36.33442943438269,
-          "hi": 42.51209719143785
+          "lo": 36.60852011908359,
+          "hi": 43.384947913946384,
+          "blocks": 4
         },
+        "kappa": 17.02542207455829,
         "boundBy": [
           "band top"
         ],
@@ -717,9 +749,11 @@
         "value": 46.67586315183158,
         "unit": "r/s",
         "band": {
-          "lo": 54.50164415157404,
-          "hi": 63.76814578715678
+          "lo": 54.91278017862539,
+          "hi": 65.07742187091957,
+          "blocks": 4
         },
+        "kappa": 17.02542207455829,
         "boundBy": [
           "band top"
         ],
@@ -741,9 +775,11 @@
         "value": 31.117242101221052,
         "unit": "r/s",
         "band": {
-          "lo": 36.33442943438269,
-          "hi": 42.51209719143785
+          "lo": 36.60852011908359,
+          "hi": 43.384947913946384,
+          "blocks": 4
         },
+        "kappa": 17.02542207455829,
         "boundBy": [
           "band top"
         ],
@@ -798,9 +834,11 @@
         "value": 46.67586315183158,
         "unit": "r/s",
         "band": {
-          "lo": 54.50164415157404,
-          "hi": 63.76814578715678
+          "lo": 54.91278017862539,
+          "hi": 65.07742187091957,
+          "blocks": 4
         },
+        "kappa": 17.02542207455829,
         "boundBy": [
           "band top"
         ],
@@ -822,9 +860,11 @@
         "value": 31.117242101221052,
         "unit": "r/s",
         "band": {
-          "lo": 36.33442943438269,
-          "hi": 42.51209719143785
+          "lo": 36.60852011908359,
+          "hi": 43.384947913946384,
+          "blocks": 4
         },
+        "kappa": 17.02542207455829,
         "boundBy": [
           "band top"
         ],
@@ -879,9 +919,11 @@
         "value": 46.67586315183158,
         "unit": "r/s",
         "band": {
-          "lo": 54.50164415157404,
-          "hi": 63.76814578715678
+          "lo": 54.91278017862539,
+          "hi": 65.07742187091957,
+          "blocks": 4
         },
+        "kappa": 17.02542207455829,
         "boundBy": [
           "band top"
         ],
@@ -903,9 +945,11 @@
         "value": 31.117242101221052,
         "unit": "r/s",
         "band": {
-          "lo": 36.33442943438269,
-          "hi": 42.51209719143785
+          "lo": 36.60852011908359,
+          "hi": 43.384947913946384,
+          "blocks": 4
         },
+        "kappa": 17.02542207455829,
         "boundBy": [
           "band top"
         ],
@@ -960,9 +1004,11 @@
         "value": 46.67586315183158,
         "unit": "r/s",
         "band": {
-          "lo": 54.50164415157404,
-          "hi": 63.76814578715678
+          "lo": 54.91278017862539,
+          "hi": 65.07742187091957,
+          "blocks": 4
         },
+        "kappa": 17.02542207455829,
         "boundBy": [
           "band top"
         ],
@@ -984,9 +1030,11 @@
         "value": 31.117242101221052,
         "unit": "r/s",
         "band": {
-          "lo": 36.33442943438269,
-          "hi": 42.51209719143785
+          "lo": 36.60852011908359,
+          "hi": 43.384947913946384,
+          "blocks": 4
         },
+        "kappa": 17.02542207455829,
         "boundBy": [
           "band top"
         ],
@@ -1041,9 +1089,11 @@
         "value": 46.67586315183158,
         "unit": "r/s",
         "band": {
-          "lo": 54.50164415157404,
-          "hi": 63.76814578715678
+          "lo": 54.91278017862539,
+          "hi": 65.07742187091957,
+          "blocks": 4
         },
+        "kappa": 17.02542207455829,
         "boundBy": [
           "band top"
         ],
@@ -1065,9 +1115,11 @@
         "value": 31.117242101221052,
         "unit": "r/s",
         "band": {
-          "lo": 36.33442943438269,
-          "hi": 42.51209719143785
+          "lo": 36.60852011908359,
+          "hi": 43.384947913946384,
+          "blocks": 4
         },
+        "kappa": 17.02542207455829,
         "boundBy": [
           "band top"
         ],
@@ -1122,9 +1174,11 @@
         "value": 46.67586315183158,
         "unit": "r/s",
         "band": {
-          "lo": 54.50164415157404,
-          "hi": 63.76814578715678
+          "lo": 54.91278017862539,
+          "hi": 65.07742187091957,
+          "blocks": 4
         },
+        "kappa": 17.02542207455829,
         "boundBy": [
           "band top"
         ],
@@ -1146,9 +1200,11 @@
         "value": 31.117242101221052,
         "unit": "r/s",
         "band": {
-          "lo": 36.33442943438269,
-          "hi": 42.51209719143785
+          "lo": 36.60852011908359,
+          "hi": 43.384947913946384,
+          "blocks": 4
         },
+        "kappa": 17.02542207455829,
         "boundBy": [
           "band top"
         ],
@@ -1202,9 +1258,11 @@
         "value": 46.67586315183158,
         "unit": "r/s",
         "band": {
-          "lo": 54.50164415157404,
-          "hi": 63.76814578715678
+          "lo": 54.91278017862539,
+          "hi": 65.07742187091957,
+          "blocks": 4
         },
+        "kappa": 17.02542207455829,
         "boundBy": [
           "band top"
         ],
@@ -1226,9 +1284,11 @@
         "value": 31.117242101221052,
         "unit": "r/s",
         "band": {
-          "lo": 36.33442943438269,
-          "hi": 42.51209719143785
+          "lo": 36.60852011908359,
+          "hi": 43.384947913946384,
+          "blocks": 4
         },
+        "kappa": 17.02542207455829,
         "boundBy": [
           "band top"
         ],
@@ -1283,9 +1343,11 @@
         "value": 15.558621050610526,
         "unit": "r/s",
         "band": {
-          "lo": 18.167214717191346,
-          "hi": 21.256048595718926
+          "lo": 18.304260059541797,
+          "hi": 21.692473956973192,
+          "blocks": 4
         },
+        "kappa": 17.02542207455829,
         "boundBy": [
           "band top"
         ],
@@ -1307,9 +1369,11 @@
         "value": 31.117242101221052,
         "unit": "r/s",
         "band": {
-          "lo": 36.33442943438269,
-          "hi": 42.51209719143785
+          "lo": 36.60852011908359,
+          "hi": 43.384947913946384,
+          "blocks": 4
         },
+        "kappa": 17.02542207455829,
         "boundBy": [
           "band top"
         ],
@@ -1455,6 +1519,24 @@
     }
   },
   "searched": 5,
+  "ttftModel": {
+    "model": "rank-mixture-nl-line",
+    "experimental": true,
+    "label": "Experimental TTFT model v2nl-line",
+    "abstained": "the experimental TTFT model rank-mixture-nl-line fits against the router's measured TTFT mean and p90 and the prefill ranks' own rates on stationary steps: of the fit window's 16 steps, 16 read no router TTFT, 0 no prefill rank's rate and 0 were not stationary"
+  },
+  "models": {
+    "ttft": {
+      "model": "",
+      "class": "R=pd M=unknown A=unknown B=unknown P=none F=none T=none N=multi X=unknown L=short",
+      "reason": "classic: v2nl-line without modes abstained (the experimental TTFT model rank-mixture-nl-line fits against the router's measured TTFT mean and p90 and the prefill ranks' own rates on stationary steps: of the fit window's 16 steps, 16 read no router TTFT, 0 no prefill rank's rate and 0 were not stationary)"
+    },
+    "tpot": {
+      "model": "",
+      "class": "R=pd M=unknown A=unknown B=unknown P=none F=none T=none N=multi X=unknown L=short",
+      "reason": "classic: no TPOT model validated for this class"
+    }
+  },
   "notes": [
     "Steady state: each bucket is sized as if its rate held. A replica must be Ready when its bucket starts, so it starts one lead time before (prefill 122 s learned, decode 107 s learned): held is each role's most need over the bucket and every bucket that starts within its lead after it ends, and the held replica-hours count each scale-up's replicas from one lead before their bucket. The verdicts judge the need, not the held fleet.",
     "Each bucket is sized for the p95 less counting noise (the p95 less a steady one-minute rate's Poisson spread, var - share x mean/60, the share of it readings closer than a minute hold) of its cycles' rates. A p95 needs 20 cycles in the bucket; with fewer the bucket is sized for its mean, which is less conservative (FewCyclesForP95).",
@@ -1462,6 +1544,7 @@
     "An hour's need, and the peak, is a fleet that holds every sized bucket in it, priced again at each bucket's rate and shape: the cheapest of the buckets' own fleets that holds them all, in the order a bucket's need is chosen, else each role's most over them. It is not searched for the cheapest: a smaller mix may hold them too. The busiest bucket's own fleet is given beside it (busiest); it need not hold a bucket of a lower rate but longer requests.",
     "A bucket with fewer than 30 requests is not sized (too little data); a bucket no cycle fell in has no data.",
     "Had is the median serving pods of the priced prefill and decode variants over the bucket's cycles; the rate is the model's. A bucket in which another variant also served is flagged OtherVariantsServed. The prefix hit rate is reported, not priced.",
+    "Experimental TTFT model v2nl-line (rank-mixture-nl-line) asked: it abstained on this source (the experimental TTFT model rank-mixture-nl-line fits against the router's measured TTFT mean and p90 and the prefill ranks' own rates on stationary steps: of the fit window's 16 steps, 16 read no router TTFT, 0 no prefill rank's rate and 0 were not stationary), so the planner's own prices every bucket.",
     "Where prefill is not priced, decode is sized on its own limit alone: a lower bound (at least). The fleet's limit, which decode admission can hold down, is not priced."
   ],
   "gaps": {

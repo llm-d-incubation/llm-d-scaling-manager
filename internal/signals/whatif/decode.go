@@ -110,12 +110,11 @@ func PriceTPOT(band FillBand, line itl.Model, targetSeconds float64) Pricing {
 // data-parallel ranks the replica runs, since capacityTokens is the whole
 // replica's KV. Capping a pod of eight ranks at one rank's 256 priced it at
 // an eighth of what it serves (issue ev-shindin/llm-scaling-manager#150).
+//
+// It is itl.CappedSequences, the cap the line rule's rate (itl.LineRule)
+// reads too.
 func CappedSequences(k, capacityTokens, kvPerRequest, replicaCap float64) float64 {
-	seqs := itl.Sequences(k, capacityTokens, kvPerRequest)
-	if replicaCap > 0 {
-		seqs = min(seqs, replicaCap)
-	}
-	return seqs
+	return itl.CappedSequences(k, capacityTokens, kvPerRequest, replicaCap)
 }
 
 // ReplicaTokenRate is the generation tokens per second one replica sustains at
@@ -125,20 +124,11 @@ func CappedSequences(k, capacityTokens, kvPerRequest, replicaCap float64) float6
 //
 // maxNumSeqs is the REPLICA's cap: the engine's max_num_seqs times the
 // data-parallel ranks the replica runs. A maxNumSeqs of 0 caps nothing.
+//
+// It is itl.LineRule's TokenRate at that cap: the rate the line check
+// (CheckLine) holds a row against is the rate every answer prices.
 func ReplicaTokenRate(line itl.Model, k, capacityTokens, kvPerRequest float64, maxNumSeqs int64) float64 {
-	seqs := CappedSequences(k, capacityTokens, kvPerRequest, float64(max(maxNumSeqs, 0)))
-	if !(seqs > 0) {
-		return 0
-	}
-	itlSec := line.ITLAt(k)
-	if !(itlSec > 0) {
-		return 0
-	}
-	rate := seqs / itlSec
-	if !Finite(rate) {
-		return 0
-	}
-	return rate
+	return itl.LineRule{MaxNumSeqs: float64(max(maxNumSeqs, 0))}.TokenRate(line, k, capacityTokens, kvPerRequest)
 }
 
 // ReachableFill is the fill a replica can actually reach at k: k itself, unless

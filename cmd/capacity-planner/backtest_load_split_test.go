@@ -56,7 +56,7 @@ func TestBacktestSplitsOneRecordingByLoad(t *testing.T) {
 	assert.LessOrEqual(t, judged, ls.TestSteps)
 
 	src := &servedSources{warn: io.Discard, recordings: q32Dir}
-	h := whatifapi.New(whatifapi.Config{Resolver: src, WhatifSchema: "schema-v" + strconv.Itoa(schemaVersion)}).Handler()
+	h := whatifapi.New(whatifapi.Config{Resolver: src, WhatifSchema: "schema-v" + strconv.Itoa(schemaVersion), Estimates: plannerLatencyEstimates}).Handler()
 	code, body := apiPost(t, h, "/v1/inputs", whatifapi.InputsRequest{Source: &whatifapi.SourceRequest{Kind: whatifapi.SourceRecording,
 		Name: filepath.Base(q32Recording)}})
 	require.Equal(t, 200, code, "%s", body)

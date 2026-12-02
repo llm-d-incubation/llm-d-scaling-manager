@@ -535,7 +535,15 @@ func (c *ReplicaMetricsCollector) attributeInstance(
 		ExternalPrefixCacheQueryTokenRate:      data.externalQueryRate,
 		ExternalPrefixCacheQueryTokenRateKnown: data.externalQueryRateKnown,
 		CachedTokenRateBySource:                sortedSources(data.cachedBySource),
+		KVReuseGapBuckets:                      sortedBuckets[domain.LatencyBucket](data.kvReuseGapBuckets),
+		KVIdleBeforeEvictBuckets:               sortedBuckets[domain.LatencyBucket](data.kvIdleBeforeEvictBuckets),
+		IterationTokensBuckets:                 sortedBuckets[domain.LengthBucket](data.iterationTokensBuckets),
 		KVTransferRates:                        sortedTransfers(data.kvTransfers),
+		// The timing histograms, as read (domain.ReplicaMetrics, "Recorded
+		// for the TTFT model's parts").
+		PrefillTimeBuckets:    sortedBuckets[domain.LatencyBucket](data.prefillTimeBuckets),
+		DecodeTimeBuckets:     sortedBuckets[domain.LatencyBucket](data.decodeTimeBuckets),
+		KVTransferTimeBuckets: sortedBuckets[domain.LatencyBucket](data.kvTransferTimeBuckets),
 		Metadata: &domain.ReplicaMetricsMetadata{
 			CollectedAt:     collectedAt,
 			Age:             freshnessAge,
@@ -555,6 +563,9 @@ func (c *ReplicaMetricsCollector) attributeInstance(
 		metric.LandedQueueLength = data.landedQueue
 		metric.MaxRankLandedQueueLength = data.maxRankLandedQueue
 	}
+	// The API server's own time, as read (domain.ReplicaMetrics
+	// AvgFrontendTime, AvgRenderTime, RenderRate).
+	data.frontend.setFrontend(&metric)
 
 	return metric, pairedAs, place, true
 }

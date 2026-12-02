@@ -18,10 +18,14 @@ const FLAG_WORDS = {
   ExperimentalTTFT: ["Priced with the experimental TTFT model (experimentalTTFT, --experimental-ttft): processor sharing by engine config, router hop from window means, prefill speed raised to the served work. For demonstration, not validated, so every figure on it is outside the validated region.", "the default model: leave experimentalTTFT off"],
   RankMixtureTTFT: ["Priced with the experimental rank-mixture TTFT model (--experimental-ttft=v2): limited processor sharing per prefill rank, mixed over the ranks' measured shares, a fitted KV-deferral wait and a cost per prompt token. Not validated, so every figure reads outside the validated region.", "a validated run of the model"],
   RankMixtureAbstained: ["The experimental rank-mixture model was asked for and abstained: one of its identifiability checks failed, so this TTFT is the planner's own.", "a fit window that identifies the model: 12 h or more, prompts that spread, each rank's own rate and max-num-seqs recorded"],
-  RankMixtureShortFitWindow: ["The experimental TTFT model was fitted on a window shorter than 12 hours, because the minimum was lowered (--rank-mixture-min-fit-window): its own checks read fewer hours and loads than the default asks.", "a recording of 12 hours or more"],
+  RankMixtureShortFitWindow: ["The experimental TTFT model was fitted on a window shorter than 12 hours, because the minimum was lowered (--rank-mixture-min-fit-window) or the identifiability rule was on (--rank-mixture-ident-spread): its own checks read fewer hours and loads than the default asks.", "a recording of 12 hours or more"],
   LimitedPSHeavyTraffic: ["A prefill rank's utilization is above 0.9, where the limited processor sharing approximation is not taken to hold.", "fewer requests a rank, or more ranks"],
   RelaxationLong: ["The busiest prefill rank takes more than a tenth of the step to settle, so the step's rate is not one it ran at steadily.", "a longer step, or a lighter load"],
   KVDeferralOutside: ["The ranks' utilization is outside the range the KV-deferral wait was fitted over.", "a fit window that covers this load"],
+  RankMixtureSpreadUnidentified: ["The experimental TTFT model's self-check folds did not solve for its spread, so it was priced at a spread of 1 instead of abstaining (--rank-mixture-ident-spread).", "a fit window whose loads identify the spread"],
+  RankMixtureLoadExtrapolated: ["The experimental TTFT model priced this step at a rate above the highest rate its fit window was fitted at: priced all the same, past the loads the fit saw.", "a fit window that reaches this load"],
+  AggregatedAtCompletions: ["The aggregated model priced this step at what the pods completed, because the step read no router arrival rate: a load past the knee reads there as one at about the knee, and is not refused.", "a recording with the router's arrival rate"],
+  RemainderRestPastFit: ["Most of the router's remainder is a part no series measures, and this rate is past the fit window's top: that part is a line read over the fit window's loads only.", "a fit window that covers this load"],
   TPOTDistribution: ["Priced with the experimental per-request TPOT distribution (--experimental-tpot=v2): lognormal around the planner's mean TPOT, spread by the decode replicas' differences and by how few speculative steps a short request takes. Not validated, so every figure reads outside the validated region.", "a validated run of the model"],
   TPOTDistributionShortFit: ["The experimental TPOT distribution was fitted on fewer than 24 five-minute steps, because the minimum was lowered (--tpot-dist-min-fit-steps): its renewal coefficient and self-check folds read fewer steps than the default asks.", "a fit window of two hours or more"],
   TPOTDistributionAbstained: ["The experimental TPOT distribution was asked for and did not price: max-num-seqs was not read, sequences would wait for a slot, the fit window was too short, or its spread was not identified. This percentile is the planner's own.", "a fit window of two hours or more with the router's TPOT histogram, the decode pods' output lengths and max-num-seqs recorded"],
@@ -64,7 +68,7 @@ const FLAG_WORDS = {
   TierUnstable: ["Resamples fit the ITL line at another tier and move the answer by more than 5%.", "more steady readings"],
   LineNearGate: ["The ITL line sits near the tracker's gate; the answer does not care which side (informational).", "nothing"],
   ExtrapolatedFill: ["The fill is above the highest fill the ITL line was read at: extrapolated.", "readings at higher load"],
-  ExtrapolatedBelowFloor: ["Each replica runs fewer sequences than any reading of the floor below the band ran: TPOT is held to that floor extended down to this count, an extrapolation.", "readings at this light a load"],
+  ExtrapolatedBelowFloor: ["Each replica runs fewer sequences than any reading of the floor below the band ran: the figure is held to that floor extended down to this count, an extrapolation.", "readings at this light a load"],
   AssumedShape: ["Priced at a prompt or output length you set, not the measured one.", "price at the current mix"],
   ExtrapolatedShape: ["The request shape is outside the prompt and output lengths the source saw: the figures extrapolate the learned lines past the traffic they were fitted on.", "a source that served this shape"],
   DecodeOnly: ["The prefill side is not priced: the report judged decode alone, gives no fleet rate at the SLO, and never calls the fleet over-provisioned.", "a learned or assumed prefill speed (--assume-vp)"],
@@ -78,9 +82,12 @@ const FLAG_WORDS = {
   AFromEngineTiming: ["a, the fixed latency, was fitted from the engine's own prefill timing on a fleet too busy for low-load minutes, not from quiet minutes.", "a low-load window that fits a"],
   AssumedITLB: ["The decode ITL line's intercept B, its latency per token with the cache empty, is the value you typed or the one the floor below the band gives, not a measured one; the slope was refitted through it.", "a recording whose decode line measured its own B (a full fit)"],
   BusiestRankFill: ["The decode ITL line, its band and every fill named were read at the busiest rank of a data-parallel MoE engine, whose ranks step in lockstep; a replica holds the sequences of its mean fill, the busiest rank's over the ratio read.", "a recording of the engine at data parallelism one, or the switch off"],
+  ITLSequenceAxis: ["The decode KV fill of this fleet cannot carry the ITL line (latent attention, a batch cap that binds before the KV, or a cache that never fills into the band), so the decode ITL was read from a line against the running sequences a pod holds, at the KV a request holds as priced.", "a fleet whose KV fill spans the ITL band"],
+  ITLPrefillShare: ["The aggregated pods' decode line was fitted with the prefill they interleave taken out, and stretched at the prefill share of the rate priced, from the pods' own low-load prefill cost a token.", "a fleet whose pods serve one role"],
   ITLBatchTerm: ["The decode ITL was read as the line plus a term that grows with the batch per engine rank past a roofline, fitted on the line's residuals over the running request counts.", "a recording whose rows cannot tell the term from the line's slope"],
   VPFromEarlierInWindow: ["V_P is a peak under a prefill queue read earlier in the recording than the 6 hours the controller keeps; the assumed line says when. It is a lower bound.", "a prefill queue in the last 6 hours"],
   KneeAtServedWork: ["The prefill knee rests on a lower bound of V_P and was raised to the rate the prefill pods' sustained computed-token work serves at the prompt priced: the knee is at least that rate.", "a V_P learned under a prefill queue, or --assume-vp"],
+  ServedWorkUnsteady: ["The prefill knee rests on a lower bound of V_P and was not raised: the prefill pods served at this count only with their backlog growing, which is not a rate they hold.", "five minutes at this prefill count with the prefill backlog steady"],
   VPAtServedWork: ["V_P was raised for the TTFT with a prefill knee floored at the prefill pods' sustained work: the TTFT is priced from the V_P that knee rests on, still a lower bound.", "a V_P learned under a prefill queue, or --assume-vp"],
   PSByEngineConfig: ["The prefill queue was priced as processor sharing because the prefill engine's flags say it shares its steps: chunked prefill with several prompts at once.", "slo-ttft-ps-by-engine off, or flags that say otherwise"],
   PSSlotsExceeded: ["At this rate the busiest prefill pod likely holds more prompts than it runs at once, so the price is the larger of processor sharing's and first come's.", "a rate further under the knee"],
@@ -105,6 +112,7 @@ const FLAG_WORDS = {
   SGLangNoMixedChunk: ["An aggregated SGLang pod without --enable-mixed-chunk: a prefill step stalls every running sequence.", "--enable-mixed-chunk"],
   ExtensibleKVCache: ["vLLM's extensible KV cache: the KV capacity read at start-up can grow while the engine runs.", "--no-enable-extensible-kv-cache, or a recording of the grown cache"],
   DefaultBatchCapBelowRelease: ["The batch cap priced is the parser's default of 256, but this vLLM release runs 1024 on this accelerator: the decode figures can ask for up to 4 times too many replicas.", "--max-num-seqs on the engine, or --batch-cap"],
+  DecodeLoopGain: ["The KV fill this load holds feeds the decode ITL back into itself (the loop gain), so a slope 5% off moves this TPOT by a quarter or more: the figure is priced all the same, but it rests on the slope.", "a lower load, or a recording measured at this load"],
   BatchBeyondFit: ["At this load a decode pod runs more sequences than the most the rows its ITL line was fitted on held: ITL also rises with the batch, which the line does not carry, so TPOT may read low and the decode knee high. The figure is priced all the same.", "a recording that runs this many sequences a pod"],
 };
 
@@ -177,10 +185,53 @@ function fmtNum(v) {
   return String(Number(v.toPrecision(4)));
 }
 
-// figPlain is a figure as plain text: the number, or "refused (reason)".
+// figPlain is a figure as plain text: the number, or "refused (reason)". A
+// figure whose estimate is a bound (a TTFT near an uncertain knee) is the
+// bound, "≥ x", never its own value as a point.
 function figPlain(f, fmt) {
   const v = val(f);
-  return v != null ? fmt(v) : "not estimated" + (f && f.refused ? " (" + plainReasonWord(f.refused) + ")" : "");
+  if (v != null && f.estimate && f.estimate.bound && typeof f.estimate.value === "number") return estimatePlain(f.estimate, fmt);
+  if (v != null && f.estimate && f.estimate.source === "model-near-knee") return fmt(v) + ", near an uncertain knee: " + estimatePlain(f.estimate, fmt);
+  if (v != null) return fmt(v) + estimateBandPlain(f.estimate);
+  if (f && f.estimate && typeof f.estimate.value === "number") return estimatePlain(f.estimate, fmt);
+  return "not estimated" + (f && f.refused ? " (" + plainReasonWord(f.refused) + ")" : "");
+}
+
+// ESTIMATE_SOURCE is each estimate source in plain words (Figure.estimate).
+const ESTIMATE_SOURCE = {model: "model", trend: "trend fit of the measured steps",
+  bound: "past the load measured: the trend at its edge", "model-near-knee": "model near an uncertain knee"};
+
+// estimateBandPlain is an estimate's band as "±40 %" for a point, or the
+// side a bound's band reaches: "" with none. A "±" is printed only where
+// the band carries a spread, a point's: a bound's band is one-sided. A
+// band too wide to plan on (band.wide) is named so, as a range, and an
+// at-most bound with one is said not to be reliable.
+function estimateBandPlain(e) {
+  const b = e && e.band;
+  if (!b) return "";
+  const cov = Math.round(b.coverage * 100) + " %";
+  const times = "×" + fmtNum(b.factor);
+  if (e.bound === "atLeast") return " (" + cov + ": at least " + fmtSec(b.lo) + (b.wide ? "; band too wide to plan on" : "") + ")";
+  if (e.bound === "atMost") {
+    if (b.wide) return ", not reliable: held-out figures exceeded such a bound by up to " + times;
+    return " (" + cov + ": at most " + fmtSec(b.hi) + ")";
+  }
+  if (b.wide) return " (band too wide to plan on: between " + fmtSec(b.lo) + " and " + fmtSec(b.hi) + ")";
+  if (typeof b.spread !== "number") return "";
+  return " ±" + Math.round(b.spread * 100) + " %";
+}
+
+// estimatePlain is a refused figure's estimate in plain words: "≈ 2.1 s
+// ±40 % (trend fit of the measured steps; model refused: no prefill speed
+// learned)", "≥" or "≤" for a bound.
+function estimatePlain(e, fmt) {
+  const sign = e.bound === "atLeast" ? "≥ " : e.bound === "atMost" ? "≤ " : "≈ ";
+  const why = [ESTIMATE_SOURCE[e.source] || e.source];
+  if (e.modelRefused) why.push("model refused: " + plainReasonWord({reason: e.modelRefused}));
+  if (e.band && e.band.calibration === "own-fit") why.push("band from the recording's own steps only");
+  if (e.band && e.band.calibration === "untested") why.push("band not yet tested on held-out recordings");
+  if (!e.band) why.push("no calibrated band");
+  return sign + fmt(e.value) + estimateBandPlain(e) + " (" + why.join("; ") + ")";
 }
 
 // figText is figPlain escaped, for HTML.
@@ -1528,8 +1579,13 @@ function renderAtTarget() {
   const p = state.plan, rate = fmtRate(p.limits.chosen.rate);
   const at = (fig, target) => {
     const v = val(fig);
+    if (v == null && fig && fig.estimate && typeof fig.estimate.value === "number") {
+      return `<span class="miss" title="${esc(fig.estimate.reason || "")}">not priced at ${rate}; estimated ${esc(estimatePlain(fig.estimate, fmtSec))}</span>`;
+    }
     if (v == null) return `<span class="miss">not known at ${rate}: ${esc(fig && fig.refused ? plainReasonWord(fig.refused) : "not estimated")}</span>`;
-    return `<span class="${v <= target ? "ok" : "miss"}">${fmtSec(v)} at ${rate}, ${v <= target ? "meets it" : "misses"}.</span>`;
+    const near = fig.estimate && fig.estimate.source === "model-near-knee"
+      ? ` Near an uncertain knee: ${esc(estimatePlain(fig.estimate, fmtSec))}.` : "";
+    return `<span class="${v <= target ? "ok" : "miss"}">${fmtSec(v)} at ${rate}, ${v <= target ? "meets it" : "misses"}.${near}</span>`;
   };
   el("ttftat").innerHTML = at(p.ttft.line.atRate.figure, p.ttft.line.target) + targetNote("ttft", "TTFT", PAGE_TTFT, p.ttft.line.target);
   el("tpotat").innerHTML = p.tpot ? at(p.tpot.atRate.figure, p.tpot.target) + targetNote("tpot", "TPOT", PAGE_TPOT, p.tpot.target) : "";
@@ -1842,9 +1898,10 @@ function renderTTFT() {
   // The caption quotes the score at the chart's own statistic: the page's
   // check where it ran, else the held-out mean, saying where the rest is.
   const scored = state.bt ? btVerdictCard(state.bt, t.statistic, state.k.tpotStat)[0] : null;
-  el("ttftcap").textContent = buckets.length ? BUCKET_NOTE : !t.model ? "" :
+  el("ttftcap").textContent = buckets.length ? BUCKET_NOTE : !t.model ? modelsReason("ttft") :
     scored && scored.chip.startsWith(`TTFT ${t.statistic} `) ? `${t.model.label}: held-out ${scored.chip} (Check the planner).` :
     ttftModelNote(Object.assign({}, t.model, {rightEnd: "", measuredUpTo: null})) + (t.statistic !== "mean" ? " " + (state.bt ? `The check in Check the planner gave no TTFT ${t.statistic} score.` : fullCheckNotRun(t.statistic)) : "");
+  if (!buckets.length && t.model) el("ttftcap").textContent += provisionalNote("ttft");
   chart(el("ttftchart"), {W: 640, H: 340, xmax, ymax, series, target: t.line.target, belowFloor, floor: belowFloor ? floor : null,
     rate, dots, markers, knee, kneeLB: pkLB && knee === ps.value, onset, pinTarget, clip: "clip-ttft", ytitle: `TTFT ${t.statistic}`});
   el("ttftlegend").innerHTML = legend(series, onset != null);
@@ -1855,12 +1912,29 @@ function renderTTFT() {
     `<div>Floor: ${figText(t.line.floor, fmtSec)}</div>`;
 }
 
+// modelsReason is which model priced one latency ("ttft" or "tpot") and
+// why, as the inputs say it (inputs.models: asked, earned by the fleet's
+// class, or classic), "" where they do not.
+function modelsReason(key) {
+  const m = state.inputs && state.inputs.models && state.inputs.models[key];
+  return m && m.reason ? `Model: ${m.reason}.` : "";
+}
+
+// provisionalNote is the inputs' reason for one latency ("ttft" or "tpot")
+// where a provisional entry of the class table chose its model, " " before
+// it; "" otherwise. The caption that names the model then says what the
+// entry rests on.
+function provisionalNote(key) {
+  const m = state.inputs && state.inputs.models && state.inputs.models[key];
+  return m && m.provisional ? " " + modelsReason(key) : "";
+}
+
 // TPOT_CAP is the TPOT figure's caption, as the page is served.
 const TPOT_CAP = "Time per output token on the decode replicas, for the mix.";
 
 function renderTPOT() {
   const p = state.plan, t = p.tpot;
-  el("tpotcap").textContent = TPOT_CAP + (t && t.model ? " " + tpotModelNote(t.model) : "");
+  el("tpotcap").textContent = TPOT_CAP + (t && t.model ? " " + tpotModelNote(t.model) + provisionalNote("tpot") : modelsReason("tpot") ? " " + modelsReason("tpot") : "");
   if (!t) {
     el("tpottitle").textContent = "TPOT";
     el("tpotchart").innerHTML = "";

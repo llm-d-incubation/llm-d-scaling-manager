@@ -199,6 +199,19 @@ type AnalyzerResult struct {
 	// role in HeldRoleDemand cannot.
 	HotRankDemand map[string]float64
 
+	// RoleSplitDemand is, for each role whose engine queue is growing and
+	// was charged in full, the demand with each engine queue capped at what
+	// its replica drains over the drain horizon: RoleDemand (TotalDemand,
+	// keyed by RoleBoth, on a model that is not disaggregated) less what
+	// charging the whole queue added. A request waiting in one engine is
+	// served by that engine alone, so a split of a budget too small for every
+	// role's demand reads this, not RoleDemand, which keeps the full charge
+	// for scale-up. Nil when no role has one, and always with the saturation
+	// switch share-split-capped-backlog off. A held role (HeldRoleDemand) has
+	// none. Left out of a recording while nil (omitzero), so a recording made
+	// before it reads back unchanged.
+	RoleSplitDemand map[string]float64 `learnrec:"omitzero"`
+
 	// RoleStartSeconds is, for each role with a measured variant, how long a
 	// new replica of its slowest measured variant took to become Ready, in
 	// seconds (nil or absent when none is measured). The slowest, not the

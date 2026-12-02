@@ -1,14 +1,17 @@
 # Predicted latency and capacity in the controller
 
-**Status:** proposed; layer skeleton built (issue #440, refs #169). Built:
-the models' inputs as collector signals, the shared per-cycle input builders
-in the signals layer, the v2 latency learners registered by name in the slo
-analyzer, and the slo analyzer's coverage series -- running for passive and
-share-shadow models, switched off for active ones. The fits and predictions
-wait for the models' freeze (planned for 2026-12-06).
-
-**Audience:** contributors to the controller, its analyzers and the capacity
-planner.
+**Status:** built for passive and shadow models (issue #440, refs #169),
+with the models in their current, pre-freeze forms. Built: the models'
+inputs as collector signals; the fit cores shared by the capacity planner
+and the controller in the signals layer; the two v2 learners in the slo
+analyzer (observe, admit, fit, validate, hold, forget, report); the
+predicted TTFT and TPOT, mean, p90 and p95, default and v2 side by side;
+the v2 would-be prefill ask of passive and shadow models; the parity test
+against the planner; the cost measured. Not built: the learned-state
+snapshot of the v2 fits, the #169 knee modes, and v2 figures for active
+models (the switch exists, nothing turns it on). The frozen forms (planned
+for 2026-12-06) change the fit cores in `internal/signals/whatif`, not
+their callers.
 
 ## What and why
 
@@ -49,12 +52,12 @@ forget annotation through `learn.Learners`.
 
 ## Mapping, per quantity
 
-| Planner quantity | Signals (collector -> signals layer) | Learner | Owning analyzer | Series (existing / new) | Switch | After the freeze |
+| Planner quantity | Signals (collector -> signals layer) | Learner | Owning analyzer | Series (existing / new) | Switch | Built, or left |
 | --- | --- | --- | --- | --- | --- | --- |
 | TTFT, default model (mean, objective percentile) | scaling + TTFT-target queries; prefill observation (`signals/prefill`) | existing: `V_P`, `a`, `f` (`signals/prefill`), decode term, router hop | slo | existing `llmsm_slo_predicted_ttft_seconds{statistic}`, `llmsm_slo_ttft_reason`, `_refused`, `_flag`, `_vp_source` | existing TTFT switches | publish `mean`, `p90`, `p95` for every fleet shape the model prices (today: the objective's percentile, prefill variants of P/D) |
-| TTFT, v2 rank mixture | five per-pod queries + router TTFT mean (below); `whatif.MixtureCycleOf` | **v2 mode of the TTFT learner**: `learn.TTFTMixture` (registered by name, learns nothing yet) | slo | existing `llmsm_slo_predicted_ttft_seconds`, beside the default under the existing `learner` label; new `llmsm_slo_model_coverage`, `llmsm_slo_model_input_missing` | on for passive and share-shadow models; `slo-v2-inputs` for active (built, off) | fit (admit steady steps, robust fit, held-out validate, hold/forget), price, persist the fit in the learned-state snapshot |
-| TPOT, default model (mean, `R_q` percentile) | scaling queries | existing: the slo analyzer's ITL line (`learn.SLO`), the TPOT percentile ratio | slo | existing `llmsm_slo_predicted_itl_seconds`, `llmsm_slo_fill`; new `llmsm_slo_predicted_tpot_seconds{statistic,learner="slo"}` (registered, unset) | existing | publish mean, p90, p95 |
-| TPOT, v2 renewal lognormal | output-length histogram, ITL, running, accepted drafts, router TPOT histogram; `whatif.DecodeCycleOf` | **v2 mode of the TPOT ratio**: `learn.TPOTDistribution` (registered by name) | slo | `llmsm_slo_predicted_tpot_seconds{learner="tpot-distribution"}`, same coverage series | as the TTFT v2 row | fit `C` on the router's buckets, price p90/p95 around the default mean, persist `C` |
+| TTFT, v2 rank mixture | five per-pod queries + router TTFT mean (below); `whatif.MixtureCycleOf` | **v2 mode of the TTFT learner**: `learn.TTFTMixture` (built) | slo | existing `llmsm_slo_predicted_ttft_seconds`, beside the default under the existing `learner` label; new `llmsm_slo_model_coverage`, `llmsm_slo_model_input_missing` | on for passive and share-shadow models; `slo-v2-inputs` for active (built, off) | fit (admit steady steps, robust fit, held-out validate, hold/forget), price, persist the fit in the learned-state snapshot |
+| TPOT, default model (mean, `R_q` percentile) | scaling queries | existing: the slo analyzer's ITL line (`learn.SLO`), the TPOT percentile ratio | slo | existing `llmsm_slo_predicted_itl_seconds`, `llmsm_slo_fill`; new `llmsm_slo_predicted_tpot_seconds{statistic,learner="slo"}` (built) | existing | publish mean, p90, p95 |
+| TPOT, v2 renewal lognormal | output-length histogram, ITL, running, accepted drafts, router TPOT histogram; `whatif.DecodeCycleOf` | **v2 mode of the TPOT ratio**: `learn.TPOTDistribution` (built) | slo | `llmsm_slo_predicted_tpot_seconds{learner="tpot-distribution"}`, same coverage series | as the TTFT v2 row | fit `C` on the router's buckets, price p90/p95 around the default mean, persist `C` |
 | Would-be sizing under v2 | the v2 rows | the v2 learners | slo (ask), then the optimizer as today | existing `llmsm_replicas_suggested` / `_provided` with #441's `mode` (`passive`, `shadow`), plus the existing `learner` label | passive and share-shadow models only | what the v2 models would ask for, where nothing is applied; active sizing reads only the default |
 | Decode knee (KV, batch, fill; ITL line) | scaling queries | existing: k2, ITL line, mu (`learn.K2`, `ITL`, `Mu`) | saturation | existing `llmsm_learned_state_k2_*`, `llmsm_itl_line_*`, `llmsm_itl_seconds_at_pricing_k`, `llmsm_pricing_k`, `llmsm_service_rate_per_replica`, `llmsm_kv_cache_tokens_capacity` | existing | where the planner's knee differs (#169 items 1, 3), a mode of the existing learner, behind a saturation switch |
 | Prefill knee (`V_P` and its sources) | prefill observation | existing: `V_P` (`signals/prefill`) | slo (TTFT) and saturation (prefill floor) | existing `llmsm_slo_ttft_vp_source`, `llmsm_slo_ttft_replica_requests_per_second` | existing | `f` per pod count (#169 item 5) as a mode of the existing learner |
@@ -113,7 +116,7 @@ The engine decides per model, each cycle, after `observePassive`:
 
 | Model's mode | v2 inputs collected and coverage published | Sizing |
 | --- | --- | --- |
-| passive (`llmsm_passive_mode` not `active`) | yes, by default | would-be only, as today; v2's would-be ask published after the freeze |
+| passive (`llmsm_passive_mode` not `active`) | yes, by default | would-be only, as today; v2's would-be prefill ask on `llmsm_replicas_suggested{learner="ttft-mixture"}` |
 | any, while the utilization share plans in shadow | yes, by default | would-be only |
 | active | only with `slo-v2-inputs` on | the default models, until the turn-on evidence passes |
 
@@ -130,7 +133,10 @@ failure counting (`query_type="slo_model_inputs"`, which
 `LLMSMMetricsCollectionFailing` leaves out). Each is an existing record-only
 or TTFT-target query; the v2 models add a third condition under which it is
 issued. The router's TTFT mean and TPOT histogram come from the same router
-queries through `CollectPredictionLatency`.
+queries through `CollectPredictionLatency`. While `slo-v2-remainder-spread`
+runs, it also asks the router's request-processing histogram with its _sum
+and _count (three more queries per namespace); a router that exports none
+is reported as the missing input `router-processing-histogram`.
 
 The values these queries fill are read today by other analyzers when present
 (`AvgQueueTime` and `AvgPrefillTime` by the saturation analyzer's busy-share
@@ -151,56 +157,64 @@ the role (or the router) read this cycle. It lives beside the models, so the
 planner can report the same names for a recording. The slo analyzer publishes
 `llmsm_slo_model_input_missing{objective,signal}` and the one-hot
 `llmsm_slo_model_coverage{objective,reason}` (`priced`, `abstained`,
-`signal-missing`, `window-short`, `not-built`). A failed query reads the same
+`signal-missing`, `window-short`, `model-limit`). A failed query reads the same
 as a series not exported: missing, never zero.
 
 ### Cost per cycle on a large fleet
 
-Measured in what is issued, for a fleet of `M` models over `N` namespaces and
-`P` serving pods, on a 15 s cycle:
+Measured on the largest window a learner keeps (13 hours at a 15 s cycle:
+3,120 cycles) of a P/D model with eight prefill ranks, four decode replicas
+and 20-bucket histograms, under a load that rises and falls, so that every
+fit runs to its end (`internal/engines/analyzers/slo/model_cost_test.go`;
+one core of a 22-core laptop, other work running):
 
-- **Queries.** At most five per-pod range queries per namespace (fewer where a
-  TTFT target or a recording issues some already) and one router histogram
-  query per namespace, through the cycle memo: `6N` queries a cycle, not
-  `6M`. 20 namespaces: 120 queries a cycle, 8 a second, beside the scaling
-  queries already issued.
-- **Series returned.** The three histograms return one series per bucket
-  per pod: vLLM's prompt-token, computed-token and queue-time histograms hold
-  about 20 bounds each, so about `60 P` series a cycle, plus `2 P` for the two
-  means and about `15 M` for the router's TPOT buckets. 1,000 pods and 100
-  models: about 63,500 samples a cycle, the size of the record-only set a
-  learner recording already issues.
-- **Fits** (after the freeze). One refit per model per 5-minute step, budget
-  200 ms CPU: 100 models, 20 s CPU per 5 minutes, about 7 % of one core.
-  Pricing per cycle, budget 5 ms per model: 0.5 s per cycle for 100 models,
-  off the optimize goroutine's decision path (it runs after the decision).
-- **Memory** (after the freeze). The learners' windows: a `MixtureCycle` is a
-  few hundred bytes plus one rank per prefill engine; a 24 h window at 15 s is
-  5,760 cycles, under 10 MB for a large P/D model, bounded by the learners'
-  window like every other learner's.
+| what | measured | how often | 100 such models |
+| --- | --- | --- | --- |
+| TTFT refit (rank mixture, folds, held-out score) | 2.7 s | every 30 min per model, in the background, one model at a time | 270 s per 30 min: 15 % of one core, never on the decision path |
+| TPOT refit and the default R_q | 0.05 s | with the TTFT refit | 5 s per 30 min |
+| pricing: the mean, p90, p95 and the objective's percentile from one set of draws, and the prefill ask | 25 ms | at most once a minute per model | 2.5 s per minute, about 0.6 s per 15 s cycle, on the engine's loop |
+| the window | 12 MiB per model, 13 MiB with the remainder spread | held | 1.3 GiB; held for 16 models at most (`ModelMaxWindows`): 208 MiB |
+| queries | `6N` a cycle, `N` the namespaces | every cycle | 120 a cycle for 20 namespaces |
 
-A refit over budget is abandoned and the reason reads `abstained`, so the
-cost cannot grow with a slow fit.
+The budgets the first draft set (200 ms per refit, 5 ms per pricing, 10 MB
+per model) do not hold for the rank mixture on a large P/D model: a refit
+calibrates the spread on two folds by bisection, each probe drawing 16,000
+requests per step, and the window keeps every cycle's histograms.
+So the refits run every 30 minutes instead of every 5, in the background,
+one model at a time (a refit over 5 s spaces the next one twice as far),
+and a model is priced at most once a minute. The memory is the open cost.
+The window keeps the prefill pods' computed-token, prompt and queue-time
+histograms as exact-sized buckets rather than maps
+(`whatif.MixtureCycle.Compact`, which the fit pools to the same step), and
+no aggregated rank's decode side; the decode side's output lengths are
+still a map. Holding the window as pooled steps would cut it further, at
+the price of a change to the fit cores' inputs that the parity test would
+then hold. Until then the analyzer keeps the windows of at most 16
+models at once (`ModelMaxWindows`): the v2 models run for every passive
+model, and for every model with the utilization share in shadow, and 100
+windows would not fit in the controller's 512 MiB limit
+(`config/base/manager`). A model past the bound reads coverage
+`model-limit` until a window is freed. A model whose policy does not list
+the `slo` analyzer is not observed at all: its `Analyze`, which publishes the
+figures, does not run, so a window would cost a slot for nothing.
 
 ## Packages and import direction
 
 | Code | Layer | Status |
 | --- | --- | --- |
 | model math (rank mixture, TPOT distribution, queues, inversions) | `internal/signals/whatif` (32) | shared already |
-| per-cycle builders `MixtureCycleOf`, `DecodeCycleOf` | `internal/signals/whatif` | **moved** verbatim from `learnreplay`; the planner's series call them |
-| input registry `ModelInputs`, `MissingModelInputs` | `internal/signals/whatif` | **new**, beside the builders |
-| learner names `learn.TTFTMixture`, `learn.TPOTDistribution` | `internal/signals/learn` | **new**, on neither `Learners` nor `Reporters` until each learns and forgets |
-| v2 learner registration, `ObserveModelInputs`, `SwitchV2Inputs` | `internal/engines/analyzers/slo` (40) | **new**, switched off |
-| fits (`fitRankMixture`, `fitTPOTDist`, `fitMainMixture`, `fitMainTPOT`) | `internal/whatifapi` | after the freeze: move the fit cores into `signals/whatif` as learner fits the slo analyzer and `whatifapi` both call |
-| default models' fleet (`servedState`, `servedFleet`, `ttft.go`) | `cmd/capacity-planner` (package `main`) | after the freeze: read from the analyzers' learners through read-only views ([what-if capacity, Packaging](slo-capacity-planner.md#packaging)); nothing is copied |
+| per-cycle builders `MixtureCycleOf`, `DecodeCycleOf`, `FitCycleOf`; `ArrivalOf` | `internal/signals/whatif` | moved from `learnreplay`; the planner's series call them |
+| fit cores `FitRankMixtureCycles`, `FitTPOTDistCycles`, `FitMixtureWindow`, `FitTPOTWindow`, their reports, `LatencyHist`, `RouterTTFTOf`, `MixtureBacklog` | `internal/signals/whatif` | **moved** from `whatifapi`; the planner's backtest and main view call them through thin adapters (`fitCycles`) |
+| engine slots `EngineParams.PrefillSlots`, `DecodeSlots` | `internal/signals/capacity` (30) | moved from `cmd/capacity-planner` |
+| input registry `ModelInputs`, `MissingModelInputs` | `internal/signals/whatif` | new, beside the builders |
+| v2 learners (`model_learners.go`), their publication (`model_published.go`), `ObserveModelInputs`, `ModelPrefillAsk`, `RefitModel` | `internal/engines/analyzers/slo` (40) | new |
+| `ModelV2At` (a recording through the v2 learners) | `internal/engines/analyzers/learnreplay` | new, for the parity test |
+| default models' fleet (`servedState`, `servedFleet`, `ttft.go`) | `cmd/capacity-planner` (package `main`) | unchanged: read from the analyzers' learners through read-only views ([what-if capacity, Packaging](slo-capacity-planner.md#packaging)) |
 
-`whatifapi` imports no analyzer and must stay so; after the move the slo
-analyzer (40) imports `signals/whatif` (32), never `whatifapi`.
+`whatifapi` imports no analyzer; the slo analyzer (40) imports
+`signals/whatif` (32), never `whatifapi`.
 
 ## Per-cycle flow
-
-Built (running for passive and share-shadow models; switched off for active
-ones):
 
 1. `beginCollectorCycle`, after `observePassive`, names every namespace
    holding a model the v2 models run for: passive, the share in shadow, or
@@ -208,48 +222,86 @@ ones):
 2. Each model's collection keeps its full rows; the analyzers get the cleared
    ones.
 3. After `prepareModelData`, the engine hands the slo analyzer the kept rows
-   (cut to the pods the analyzers read), the variant states and the router
-   reading (`ObserveModelInputs`, an optional interface as
-   `TakeLearnerReports` is).
-4. The analyzer reports missing inputs per objective and publishes coverage;
-   with every input present the reason is `not-built`.
-5. A model no longer reconciled has its series deleted (the engine's prune,
-   and `metrics.DeleteSLOModel`).
-
-After the freeze, inside the two learners:
-
-- **Observe and admit.** Each cycle's `MixtureCycle` / `DecodeCycle` is a
-  reading; a step (5 minutes, `whatifapi.DefaultBacktestStep`) is admitted
-  when stationary (the planner's backlog test) and settled
-  ([settled replicas](analyzer-learner.md#4-settled-replicas)).
-- **Fit.** Refit once per step boundary on the window of admitted steps,
-  untrimmed after exclusion by state ([analyzer-learner, 5](analyzer-learner.md#5-fits-exclude-by-state-then-fit-untrimmed));
-  price every cycle with the last fit. Budget: 200 ms CPU per refit per
-  model, 5 ms per pricing; a refit over budget is abandoned and the reason
-  reads `abstained`.
-- **Validate.** The planner's held-out folds (the TPOT model's
-  bucket-inside score, the TTFT model's within-20% share) run on the window;
-  a fit that fails them is held, not used.
-- **Keep, hold, forget.** Keys by prefill/decode pair; forgotten on the
-  annotation and the variant timeout like every learner; each joins
-  `learn.Learners` and `Reporters` then.
-- **Persist.** The fitted parameters join the learned-state snapshot under
-  their learner names, so a restart prices at once; until a window refills,
-  `window-short`.
+   (cut to the pods the analyzers read), the variant states, the arrival
+   rate, the model's policy and the router reading (`ObserveModelInputs`).
+4. The analyzer builds the cycle (`whatif.FitCycleOf`) for the model's one
+   prefill and one decode variant, admits it unless nothing served, trims
+   the window to `ModelWindow` (13 h), and, every `ModelRefitEvery`
+   (30 min), starts a refit in the background, one model at a time.
+5. A refit fits both models on the window cut into `ModelStep` (5 min)
+   steps, with the engine flags the capacity store holds (prefill
+   `--max-num-seqs` and chunked prefill; decode `--max-num-seqs` and
+   speculative tokens). A fit is used where it passes the planner's checks
+   and at least half its held-out steps (TTFT: within 20 % of the router's
+   mean; TPOT: the p90 in the measured bucket); a refit that does not pass
+   holds the fit in use for an hour (`ModelHoldFor`). Two switches, off from
+   the constructor and on in the planner's replay, tighten this gate:
+   `slo-v2-empty-gate-abstains` fails a fit whose folds scored no step (off,
+   such a fit passes), and `slo-v2-held-out-fold-spread` fits each TTFT
+   fold, spread included, as the learner would fit its steps alone (off,
+   the folds are scored at the window's spread, which was calibrated on the
+   steps they score). A fold under 12 h takes the default spread, so on the
+   learner's 13 h window both folds do. Three more switches, also off from
+   the constructor and on in the planner's replay, fit the planner's default
+   TTFT: `slo-v2-nl-line` fits the variant v2nl-line in place of v2, and
+   `slo-v2-kv-hold` and `slo-v2-remainder-spread` turn on its KV-deferral
+   hold and its remainder spread (inert without `slo-v2-nl-line`). Only
+   with `slo-v2-remainder-spread` on is the router's processing histogram
+   asked for and kept in the window, once per cycle.
+6. At most once a minute (`ModelPriceEvery`) the fit in use prices the
+   current rate at the serving prefill pods (mean, p90, p95, the objective's
+   percentile) and the prefill ask: the least pods, up to four times those
+   serving, at which the objective's percentile meets the target.
+7. Coverage is published: `priced`, `abstained`, `window-short` (under 12 h
+   for the TTFT model, 2 h for the TPOT model), `signal-missing`, or
+   `model-limit` (the analyzer keeps the windows of `ModelMaxWindows`, 16,
+   models at once).
+8. In `Analyze`, for a model observed on this cycle only (so a replay
+   publishes what it did before), the slo analyzer publishes the default's
+   TTFT mean, p90 and p95 beside its objective's percentile, the v2 TTFT,
+   the default TPOT (its ITL line at the current fill, times R_q for the
+   percentiles), the v2 TPOT p90 and p95 around the same mean, and the
+   learners' reports. With `slo-tpot-below-band` (off from the constructor,
+   on in the planner's replay) the mean is read as the planner reads its
+   own (`whatif.Decode.MeanTPOT`, #169 item 3): the line held up by the
+   floor below the band, the floor kept by sequence count included, read
+   from the readings below the band each observed cycle keeps by the
+   planner's admission (`itl.BelowBandKeeper`). The readings live in the
+   model's window and start again with it; a pod unread for 30 minutes
+   (the line's horizon) is forgotten, and starts on a ramp if it returns.
+9. When the decisions are applied, the engine adds the v2 prefill ask of a
+   passive or shadow model to `llmsm_replicas_suggested` under
+   `learner="ttft-mixture"`: the higher of the analyzers' own and the ask.
+10. A model no longer reconciled has its series deleted (the engine's
+    prune, and `metrics.DeleteSLOModel`); its window goes on the forget
+    annotation, a change of its variant pair or engine arguments, and the
+    state timeout.
 
 ## Parity with the planner
 
-By construction: the planner's replay (`learnreplay`) builds its cycles with
-the same `whatif` builders, and after the freeze runs the same learners
-through the slo analyzer it already replays. The test:
+By construction, and tested. The planner's at-replicas and the slo
+analyzer's learners build their cycles with the same builder
+(`whatif.FitCycleOf`) and fit them with the same cores
+(`whatif.FitMixtureWindow`, `whatif.FitTPOTWindow`).
+`cmd/capacity-planner/v2_parity_test.go`
+(`TestV2Parity_ControllerAndPlannerAgreeOnTheRecording`):
 
-1. Replay a golden recording through `learnreplay` with the v2 switches on.
-2. At cycle `N`, read the slo analyzer's v2 figures.
-3. Run `capacity-planner at-replicas --recording R --cycle N
-   --experimental-ttft=v2 --experimental-tpot=v2`; compare equal to the last
-   bit.
-4. Negative control: drop one input on the controller side only (the router's
-   TPOT histogram); the test fails.
+1. Replay the public q32 warm-up recording through `learnreplay.ModelV2At`,
+   which feeds a slo analyzer each of the model's cycles as the engine feeds
+   a passive model, and refits at the cycle asked.
+2. Fit the planner's experimental models on the same recording at the same
+   cycle, as `at-replicas --experimental-ttft=v2 --experimental-tpot=v2`
+   does.
+3. Compare, at the last cycle and at cycle 400: the TPOT fit report, its
+   p90 and p95 ratios and the highest load served, and the TTFT fit report
+   and its abstention, equal to the last bit.
+4. Negative control: drop the router's TPOT histogram on the controller
+   side only; the TPOT fit moves.
+
+The q32 warm-up is 2.4 hours, so the TTFT model fits and then abstains
+(its spread is calibrated on 12 hours) on both sides alike: the fitted
+parameters are compared, the priced TTFT is not. No public recording holds
+12 hours of a P/D fleet with its per-rank series yet.
 
 ## Turn-on rule
 
@@ -265,36 +317,61 @@ separate decision with its own replay and GPU validation, as #169 requires;
 until then every active decision is the default models', and a passive or
 shadow model's v2 sizing is would-be only.
 
+## Planner-only rules
+
+Some of the planner's fit switches are not carried to the controller yet.
+Each is planner-only, off in the slo analyzer's TTFT learner
+(`modelMixtureSwitches`), with no slo switch that turns it on, and carrying
+it is tracked under #169:
+
+- The aggregated model (`whatif.RankMixtureSwitches.Agg`,
+  `--experimental-ttft=v2agg`, `ttftModel` `rank-mixture-agg`). It has no
+  score yet, so it is not carried until a scored pass on aggregated
+  recordings. `whatif.MixtureCycleOf` reads both-role rows as ranks on a
+  model with no prefill role, in the controller too; v2 refuses such a
+  window, and `TestModelLearners_TheAggregatedModelIsOff` holds the
+  learner to that.
+- v2's identifiability rule for the spread
+  (`whatif.RankMixtureSwitches.IdentSpread`,
+  `backtest --rank-mixture-ident-spread`). It failed the A4 check on lab P/D
+  recordings, so it is not carried until it passes.
+  `TestModelLearners_TheIdentSpreadRuleIsOff` holds it off in the learner.
+
 ## What waits for the Dec 6 freeze
 
-- The two learners' fits, validation, hold/forget and snapshot keys, and
-  their joining `learn.Learners`.
-- The predicted figures (`mean`, `p90`, `p95`) on
-  `llmsm_slo_predicted_ttft_seconds` and `llmsm_slo_predicted_tpot_seconds`,
-  default and v2 side by side under `learner`. The `learner` label joins the
-  existing TTFT series in that change, with its first v2 value, so no
-  existing series changes its labels before there is a second value to tell
-  apart.
-- The v2 would-be ask of passive and share-shadow models on
-  `llmsm_replicas_suggested` / `_provided` (#441's `mode`), under `learner`.
-- Moving the fit cores from `whatifapi` into `signals/whatif`.
+- The frozen forms of the two models: they change the fit cores in
+  `internal/signals/whatif` and, where a model adds or drops a signal,
+  `whatif.ModelInputs` and `predictionReadReplicaQueries`, in the same
+  change. The parity test holds the controller to them.
+- The v2 window across a restart, so a restart prices at once rather than
+  after the window refills (12 hours for the TTFT model). Built behind
+  `slo-v2-window-evidence`, off from the constructor: the window keeps each
+  closed 5-minute step as the one `whatif.FitStep` the fits read of it, and
+  only its last steps as cycles; one ConfigMap per model stores it
+  (`scaling-manager-model-window-v1-<slot>`, about 326 KiB for a large P/D model's
+  full window, too large to sit beside the `v1` document), and a restart
+  restores it and refits. These are readings, not fits: the evidence row of
+  `shared-evidence-per-consumer-estimates.md`, step 1. Its turn-on evidence
+  is a shadow run scoring the steps' fits against the cycles' per class.
+- v2 figures for active models (`slo-v2-inputs`), and any active sizing
+  with them: the turn-on rule below.
 - The #169 modes of the k2, ITL, mu and `V_P` learners for the knees.
-- The final input list: a signal a frozen model adds or drops changes
-  `whatif.ModelInputs` and, for a new per-pod series,
-  `predictionReadReplicaQueries`, in the same change.
-- The parity test and the held-out turn-on run.
 
 ## Entities added
 
 | Name | Kind | Why an existing one could not carry it |
 | --- | --- | --- |
 | `slo.SwitchV2Inputs` (`slo-v2-inputs`) | switch, in the existing slo switch registry | active models need an explicit, off-by-default enable flippable on evidence, and no existing switch gates these inputs. Passive and shadow follow the existing passive and share modes, with no switch. A controller flag was tried first and dropped in favour of the registry |
-| `learner` label on `llmsm_slo_predicted_tpot_seconds` (and on the TTFT series after the freeze) | existing label | no new label: `learner` already names the learner behind a series (`learn.Report`); a `model` label was considered and dropped, as it reads as `model_name` |
+| `learner` label on `llmsm_slo_predicted_tpot_seconds`, `llmsm_slo_predicted_ttft_seconds` and `llmsm_replicas_suggested` | existing label | no new label: `learner` already names the learner behind a series (`learn.Report`); a `model` label was considered and dropped, as it reads as `model_name`. On `llmsm_replicas_suggested` the analyzers' own ask carries it empty, which PromQL reads as absent, so no existing query changes |
 | `whatif.MixtureCycleOf`, `whatif.DecodeCycleOf` | functions (moved, not new) | existed unexported in `learnreplay`, which the controller cannot import below the analyzers; moved verbatim to the signals layer |
 | `whatif.ModelInputs`, `MissingModelInputs` | signal registry | presence bits say whether one field was read; nothing lists which fields a model needs, and the planner needs the same list |
 | `learn.TTFTMixture`, `learn.TPOTDistribution` | learner names | the v2 fits differ from the TTFT (`V_P`) and TPOT-ratio learners in what they fit; they are modes of those, but each needs its own report and forget key |
 | `predictionReadReplicaQueries`, `PredictionRows`, `CollectPredictionLatency`, `ReadPredictionInputsIn` | collector query class and accessors | the existing classes (scaling, TTFT target, record-only) are each issued under one condition; the v2 inputs are a union of two of them under a third. The kept rows exist because clearing is the only way to issue them without moving a decision |
 | `query_type="slo_model_inputs"` | label value of an existing counter | a failure must not raise the collection alert, as `ttft_inputs` and `learner_recording` do not |
+| `whatif.FitCycle`, `FitCycleOf`, `MixtureWindowFit`, `TPOTWindowFit` | types and functions of the shared fit cores | the cores were keyed to the planner's inputs entry, which the analyzers cannot import; one per-cycle record both callers build is what makes their figures the same |
+| `slo.ModelFit`, `RefitModel`, `WithModelRefits`, `learnreplay.ModelV2At` | test and replay entry points | the parity test needs the learners' fit at a given cycle of a recording; nothing in the controller calls them |
+| `ModelPrefillAsk` and the engine's `v2Gaps` | the v2 would-be ask, read by the replica-gap step | #441's series carry the would-be figures of passive and shadow models; the v2 ask is one more figure of the same family, told apart by `learner` |
+| `statistic` values `mean`, `p95` on `llmsm_slo_predicted_ttft_seconds` | label values | the series had the objective's percentile only; #440 asks for the mean, p90 and p95 |
 | `llmsm_slo_model_coverage`, `llmsm_slo_model_input_missing` | series in the slo family | `llmsm_slo_ttft_reason` is per prefill variant and the default model's; coverage is per model and objective, and covers TPOT |
 | `llmsm_slo_predicted_tpot_seconds` | series in the slo family | asked for by #440 beside `llmsm_slo_predicted_ttft_seconds`; `llmsm_slo_predicted_itl_seconds` is ITL at the priced fill, not a TPOT statistic |
 | `modelInputsObserver` | optional interface in the engine | the engine holds the slo analyzer as `sloStateKeeper`, whose test doubles would all have to grow the methods; an optional interface is how `TakeLearnerReports` is taken |

@@ -56,6 +56,9 @@ import (
 // different remedies: a mismatch on a borrowed line says those two
 // configurations are not really alike and names who to look at, while a
 // mismatch on an own line says this variant's own fit has drifted.
+//
+// The comparison is the line rule the planner's line check reads its rows by
+// (itl.LineRule), at lineMismatchRule.
 func (a *SaturationAnalyzer) noteLineMismatch(model itl.Model, params *capacity.EngineParams,
 	rm domain.ReplicaMetrics, role string, kvReq float64, borrowedFrom string,
 	logger logr.Logger) {
@@ -63,19 +66,26 @@ func (a *SaturationAnalyzer) noteLineMismatch(model itl.Model, params *capacity.
 		return
 	}
 	capacityTokens := whatif.CapacityTokens(params, rm.Ranks(), rm.TotalKvCapacityTokens)
-	errPct, ok := itl.GPSErrorPct(model, rm.KvUsageInstant, capacityTokens,
+	errPct, ok := lineMismatchRule.ErrorPct(model, rm.KvUsageInstant, capacityTokens,
 		kvReq, rm.GenerationTokenRate)
-	if !ok || errPct <= itl.DefaultGPSMismatchThresholdPct {
+	if !ok || !itl.LinePast(errPct) {
 		return
 	}
 	logger.V(logging.DEFAULT).Info("itl-gps-mismatch",
 		"namespace", rm.Namespace, "variant", rm.VariantName, "pod", rm.PodName,
 		"k", rm.KvUsageInstant, "observedGPS", rm.GenerationTokenRate,
-		"predictedGPS", itl.TokenRate(model, rm.KvUsageInstant, capacityTokens, kvReq),
+		"predictedGPS", lineMismatchRule.TokenRate(model, rm.KvUsageInstant, capacityTokens, kvReq),
 		"errPct", errPct, "thresholdPct", itl.DefaultGPSMismatchThresholdPct,
 		"lineBorrowed", borrowedFrom != "", "from", borrowedFrom,
 		"gates", false)
 }
+
+// lineMismatchRule is the controller's line rule: the zero itl.LineRule,
+// the sequences uncapped and the error unsigned. The planner's
+// (whatif.PlannerLineRule) caps the sequences at the replica's batch cap and
+// keeps the sign. The two are pinned side by side in
+// TestParity_TheLineCheckIsOneRule.
+var lineMismatchRule = itl.LineRule{}
 
 // pricingK is the fill mu is priced at under cfg: whatif.PricingK over the
 // tier's two thresholds and the band its line is fitted over. A nil cfg has

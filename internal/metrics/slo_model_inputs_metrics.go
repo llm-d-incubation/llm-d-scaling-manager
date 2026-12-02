@@ -38,13 +38,14 @@ func registerSLOModelInputMetrics(registry prometheus.Registerer) error {
 	sloPredictedTPOT = gauge(constants.LLMSMSLOPredictedTPOTSeconds,
 		"SLO analyzer, shadow only: the TPOT predicted for a decode variant at its current load, in seconds, by "+
 			"statistic (mean, p90, p95) and by the learner that priced it (slo, the analyzer's own; "+
-			"tpot-distribution, the v2 model), side by side. Not published yet: the TPOT models are priced in the "+
-			"analyzer after the models are frozen.",
+			"tpot-distribution, the v2 model), side by side, for a model the v2 models run for (passive, or the utilization share in shadow). "+
+			"With the class table (switch slo-class-table), a v2 figure names the model that priced it (model), its source "+
+			"(source) and whether the table's entry is provisional (provisional).",
 		withInstance(constants.LabelNamespace, constants.LabelModelName, constants.LabelVariantName, constants.LabelStatistic,
-			constants.LabelLearner))
+			constants.LabelLearner, constants.LabelModel, constants.LabelSource, constants.LabelProvisional))
 	sloModelCoverage = gauge(constants.LLMSMSLOModelCoverage,
 		"SLO analyzer, shadow only (switch slo-v2-inputs): 1 for why an objective's v2 latency model stands where it "+
-			"does for a model, 0 for the others: priced, abstained, signal-missing, window-short, not-built.",
+			"does for a model, 0 for the others: priced, abstained, signal-missing, window-short, model-limit.",
 		withInstance(constants.LabelNamespace, constants.LabelModelName, constants.LabelObjective, constants.LabelReason))
 	sloModelInputMissing = gauge(constants.LLMSMSLOModelInputMissing,
 		"SLO analyzer, shadow only (switch slo-v2-inputs): 1 for each input of an objective's v2 latency model the "+

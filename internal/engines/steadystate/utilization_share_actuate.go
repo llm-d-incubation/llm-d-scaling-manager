@@ -458,6 +458,7 @@ func (e *Engine) actuateUtilizationShare(ctx context.Context, logger logr.Logger
 		}
 	}
 	out.withheld = plan.Withheld
+	st.reportWithheld(logger, key, plan.Withheld)
 	out.claimable = shareClaimable(l, g, held)
 	out.releasing, out.filling = countInFlight(l)
 	return out
@@ -1242,6 +1243,43 @@ func (e *Engine) holdFillTimeout(tm allocation.ShareTimings) time.Duration {
 		}
 	}
 	return tm.ReleaseTimeout
+}
+
+// reportWithheld logs the reasons group key's planner withheld a transfer
+// for (SharePlan.Withheld) when the set of them changes, with this cycle's
+// counts, and once when none is left. They were metrics only: on run 10 of
+// the GPU-sharing experiment a group read "rebalancing" with a replica to
+// move for 13 minutes, one model three replicas short, and no log line said
+// which rule held the move. The reasons are the group's: the plan does not
+// say which role each was withheld from.
+func (st *utilizationShareState) reportWithheld(logger logr.Logger, key string, withheld map[string]int) {
+	var reasons []string
+	counts := map[string]int{}
+	for _, r := range slices.Sorted(maps.Keys(withheld)) {
+		if withheld[r] > 0 {
+			reasons = append(reasons, r)
+			counts[r] = withheld[r]
+		}
+	}
+	now := strings.Join(reasons, ",")
+	was, seen := st.withheld[key]
+	if was == now {
+		return
+	}
+	switch {
+	case now != "":
+		logger.Info("Utilization share: transfers withheld", "reasons", reasons, "counts", counts)
+	case seen:
+		logger.Info("Utilization share: no transfer withheld")
+	}
+	if now == "" {
+		delete(st.withheld, key)
+		return
+	}
+	if st.withheld == nil {
+		st.withheld = map[string]string{}
+	}
+	st.withheld[key] = now
 }
 
 // reportSwinging logs each role of group key that starts, or stops, being

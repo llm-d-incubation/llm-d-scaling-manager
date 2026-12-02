@@ -14,6 +14,8 @@ import (
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/registry"
 )
 
 // KEDA versions, as the installer judges them (deploy/lib/scaler_runtime.sh).
@@ -40,15 +42,49 @@ const kedaOperatorSelector = "app.kubernetes.io/name=keda-operator"
 // kedaOperatorDeployment is the operator Deployment's name in KEDA's chart.
 const kedaOperatorDeployment = "keda-operator"
 
-// checkKEDACRD: the ScaledObject CRD is installed.
+// kedaInstallFix is the fix of a keda.crd FAIL.
+const kedaInstallFix = "install KEDA 2.21 or later: https://keda.sh/docs/latest/deploy/"
+
+// passiveOnly reports whether the running controller observes without KEDA
+// and no model asks for more: the other keda.* checks then do not apply.
+func (s *state) passiveOnly() bool {
+	if s.env.NoKEDA == nil {
+		return false
+	}
+	inForce, refused := s.env.NoKEDA()
+	return inForce && len(refused) == 0
+}
+
+// passiveOnlyReason is why the other keda.* checks do not apply when
+// passiveOnly holds.
+const passiveOnlyReason = "KEDA is absent and every model is passive (see keda.crd)"
+
+// checkKEDACRD: the ScaledObject CRD is installed. On a controller that runs
+// passive without KEDA (Env.NoKEDA), an absent CRD passes while every model
+// is passive, and fails naming the models the configuration sets active.
 func checkKEDACRD(ctx context.Context, s *state) ([]Result, string) {
 	const crd = "scaledobjects.keda.sh"
 	obj, err := s.env.Dynamic.Resource(crdGVR).Get(ctx, crd, metav1.GetOptions{})
 	if err != nil {
 		absent, why := readVerdict(err, "CustomResourceDefinition "+crd)
 		if absent {
+			var inForce bool
+			var refused []string
+			if s.env.NoKEDA != nil {
+				inForce, refused = s.env.NoKEDA()
+			}
+			switch {
+			case inForce && len(refused) == 0:
+				return []Result{{Status: Pass, Detail: "absent: passive only. CustomResourceDefinition " + crd +
+					" is not served, so every model is passive and the controller registers the workloads labelled " +
+					registry.ObserveLabel + "=true; install KEDA to scale a model, and the controller restarts itself on the KEDA path"}}, ""
+			case inForce:
+				return []Result{{Status: Fail, Detail: "absent, and the configuration sets active " + strings.Join(refused, ", ") +
+					": KEDA is not installed, so nothing scales them and they stay passive",
+					Fix: kedaInstallFix + "; or set them passive"}}, ""
+			}
 			return []Result{{Status: Fail, Detail: "CustomResourceDefinition " + crd + " is absent: KEDA is not installed",
-				Fix: "install KEDA 2.21 or later: https://keda.sh/docs/latest/deploy/"}}, ""
+				Fix: kedaInstallFix}}, ""
 		}
 		return []Result{{Status: Unknown, Detail: why}}, ""
 	}
@@ -78,6 +114,9 @@ func servedVersions(obj *unstructured.Unstructured) []string {
 // namespaced one may not list Deployments, so it reads keda-operator by name in
 // the namespace KEDA serves external metrics from.
 func checkKEDAVersion(ctx context.Context, s *state) ([]Result, string) {
+	if s.passiveOnly() {
+		return nil, passiveOnlyReason
+	}
 	var d *appsv1.Deployment
 	list, err := s.env.Kube.AppsV1().Deployments(metav1.NamespaceAll).List(ctx, metav1.ListOptions{LabelSelector: kedaOperatorSelector})
 	switch {
@@ -136,6 +175,9 @@ func checkKEDAVersion(ctx context.Context, s *state) ([]Result, string) {
 // on a mismatch, since it cannot see an edited file; the live policy after the
 // install fails on one.
 func checkKEDANetworkPolicy(ctx context.Context, s *state) ([]Result, string) {
+	if s.passiveOnly() {
+		return nil, passiveOnlyReason
+	}
 	ns := s.env.Namespace
 	keda, kind, why := s.kedaNamespace(ctx)
 	switch kind {
@@ -275,6 +317,9 @@ func scalerAdmits(np *networkingv1.NetworkPolicy) ([]string, int) {
 // After the install the controller reports a refused handshake as
 // scalerUnreachable in its status ConfigMap, which this reads.
 func checkKEDAMTLS(ctx context.Context, s *state) ([]Result, string) {
+	if s.passiveOnly() {
+		return nil, passiveOnlyReason
+	}
 	ns := s.env.Namespace
 	keda, kind, _ := s.kedaNamespace(ctx)
 	if kind != kedaNSFound {

@@ -176,12 +176,18 @@ var _ = BeforeSuite(func() {
 		g.Expect(pods.Items).NotTo(BeEmpty(), "Prometheus pod not found")
 	}).Should(Succeed(), "Prometheus should be running")
 
-	By("Verifying KEDA is available (ScaledObject CRD)")
-	Eventually(func(g Gomega) {
-		gvr := schema.GroupVersionResource{Group: "keda.sh", Version: "v1alpha1", Resource: "scaledobjects"}
-		_, err := dynamicClient.Resource(gvr).Namespace(cfg.LLMDNamespace).List(ctx, metav1.ListOptions{Limit: 1})
-		g.Expect(err).NotTo(HaveOccurred(), "KEDA ScaledObject CRD should be installed")
-	}, time.Duration(cfg.EventuallyShortSec)*time.Second, time.Duration(cfg.PollIntervalSec)*time.Second).Should(Succeed(), "KEDA should be available")
+	if cfg.ScalerBackend == "none" {
+		// make test-e2e-no-keda: the cluster has no KEDA, and the specs it
+		// runs check that themselves (passive_no_keda_test.go).
+		By("Skipping the KEDA check: SCALER_BACKEND=none")
+	} else {
+		By("Verifying KEDA is available (ScaledObject CRD)")
+		Eventually(func(g Gomega) {
+			gvr := schema.GroupVersionResource{Group: "keda.sh", Version: "v1alpha1", Resource: "scaledobjects"}
+			_, err := dynamicClient.Resource(gvr).Namespace(cfg.LLMDNamespace).List(ctx, metav1.ListOptions{Limit: 1})
+			g.Expect(err).NotTo(HaveOccurred(), "KEDA ScaledObject CRD should be installed")
+		}, time.Duration(cfg.EventuallyShortSec)*time.Second, time.Duration(cfg.PollIntervalSec)*time.Second).Should(Succeed(), "KEDA should be available")
+	}
 
 	By("Restarting the scaling manager controller so the suite starts from a clean analyzer state")
 	// The capacity knowledge store is in-memory and accumulates learned per-replica

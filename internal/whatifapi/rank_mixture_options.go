@@ -47,8 +47,9 @@ func checkMinFitWindow(s, model string) error {
 
 // rankMixtureDefaults sets on req, a backtest whose TTFTModel the server
 // has already defaulted, the server's switches it does not set: the
-// shortest fit window wherever a model is asked, and the variant's modes
-// where the variant is.
+// shortest fit window wherever a model is asked, but not to a request that
+// asks for the identifiability rule (RankMixtureIdentSpread), which
+// replaces that minimum; and the variant's modes where the variant is.
 func (s *Server) rankMixtureDefaults(req *BacktestRequest) {
 	if req.TPOTModel != "" && req.TPOTDistMinFitSteps == 0 {
 		req.TPOTDistMinFitSteps = s.tpotMinFitSteps
@@ -56,12 +57,13 @@ func (s *Server) rankMixtureDefaults(req *BacktestRequest) {
 	if req.TTFTModel == "" {
 		return
 	}
-	if req.RankMixtureMinFitWindow == "" && s.minFitWindow > 0 {
+	if req.RankMixtureMinFitWindow == "" && s.minFitWindow > 0 && !req.RankMixtureIdentSpread {
 		req.RankMixtureMinFitWindow = s.minFitWindow.String()
 	}
 	if req.TTFTModel == string(whatif.QueueRankMixtureNLLine) {
 		req.RankMixtureKVHold = req.RankMixtureKVHold || s.kvHold
 		req.RankMixtureRemainderSpread = req.RankMixtureRemainderSpread || s.remainderSpread
+		req.RankMixtureRemainderServer = req.RankMixtureRemainderServer || (s.remainderServer && req.RankMixtureRemainderSpread)
 	}
 }
 
@@ -69,9 +71,18 @@ func (s *Server) rankMixtureDefaults(req *BacktestRequest) {
 // already defaulted): the request's switches, else the server's, checked
 // as a backtest checks them. Stratified is the caller's to set.
 func (s *Server) mainTTFTOptions(req InputsRequest) (TTFTModelOptions, error) {
-	o := TTFTModelOptions{Model: req.TTFTModel, KVHold: req.RankMixtureKVHold, RemainderSpread: req.RankMixtureRemainderSpread}
+	o := TTFTModelOptions{Model: req.TTFTModel, KVHold: req.RankMixtureKVHold, RemainderSpread: req.RankMixtureRemainderSpread,
+		RemainderServer: req.RankMixtureRemainderServer}
 	if err := checkMinFitWindow(req.RankMixtureMinFitWindow, req.TTFTModel); err != nil {
 		return o, err
+	}
+	// The modes are defaulted before they are checked, as a backtest's are
+	// (rankMixtureDefaults): the remainder server asked for with the
+	// server's remainder spread is not refused for want of the request's.
+	if req.TTFTModel == string(whatif.QueueRankMixtureNLLine) {
+		o.KVHold = o.KVHold || s.kvHold
+		o.RemainderSpread = o.RemainderSpread || s.remainderSpread
+		o.RemainderServer = o.RemainderServer || (s.remainderServer && o.RemainderSpread)
 	}
 	if err := o.Check(); err != nil {
 		return o, err
@@ -83,11 +94,17 @@ func (s *Server) mainTTFTOptions(req InputsRequest) (TTFTModelOptions, error) {
 	if req.RankMixtureMinFitWindow == "" {
 		o.MinFitWindow = s.minFitWindow
 	}
-	if req.TTFTModel == string(whatif.QueueRankMixtureNLLine) {
-		o.KVHold = o.KVHold || s.kvHold
-		o.RemainderSpread = o.RemainderSpread || s.remainderSpread
-	}
 	return o, nil
+}
+
+// checkRemainderServer refuses rankMixtureRemainderServer without the
+// variant and its remainder spread, whose shape it is drawn on.
+func checkRemainderServer(server, spread bool, model string) error {
+	if server && (model != string(whatif.QueueRankMixtureNLLine) || !spread) {
+		return InputErrorf("rankMixtureRemainderServer draws on the remainder spread of ttftModel %q: give it with that model "+
+			"and rankMixtureRemainderSpread", whatif.QueueRankMixtureNLLine)
+	}
+	return nil
 }
 
 // MinTPOTDistFitStepsFloor is the fewest fit steps the TPOT distribution
