@@ -110,7 +110,8 @@ func (a *Analyzer) SlopeHoldFor() time.Duration { return a.slopeHoldFor }
 // SwitchTTFTDecodeSpeculatingHeld, SwitchTTFTJointInputs,
 // SwitchTTFTPromptSupport, SwitchSpecAcceptedAtMostK,
 // SwitchKVPerRequestOutputDispersion, SwitchV2Inputs,
-// SwitchV2EmptyGateAbstains, SwitchV2HeldOutFoldSpread, SwitchLatencyEstimates,
+// SwitchV2EmptyGateAbstains, SwitchV2HeldOutFoldSpread, SwitchV2ShareLoadCurve,
+// SwitchLatencyEstimates,
 // SwitchV2NLLine, SwitchV2KVHold, SwitchV2RemainderSpread,
 // SwitchClassTable, SwitchV2WindowEvidence, SwitchTPOTBelowBand and
 // SwitchOnlineLatency; a name it
@@ -264,6 +265,9 @@ func (a *Analyzer) switchFields() map[string]*bool {
 		// (model_learners.go). Off from the constructor.
 		SwitchV2EmptyGateAbstains: &a.v2EmptyGateAbstains,
 		SwitchV2HeldOutFoldSpread: &a.v2HeldOutFoldSpread,
+		// v2's share profile at the load asked (model_learners.go). Off
+		// from the constructor.
+		SwitchV2ShareLoadCurve: &a.v2ShareLoadCurve,
 		// The capacity planner's latency estimates beside a refused figure
 		// (latency_estimates.go). Off from the constructor.
 		SwitchLatencyEstimates: &a.latencyEstimates,

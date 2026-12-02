@@ -229,6 +229,11 @@ type rankMixtureSwitches struct {
 	// (whatif.RankMixtureSwitches.IdentSpread):
 	// BacktestRequest.RankMixtureIdentSpread.
 	identSpread bool
+	// shareLoadCurve prices v2's share profile at the load asked
+	// (whatif.RankMixtureSwitches.ShareLoadCurve):
+	// BacktestRequest.RankMixtureShareLoadCurve, the planner's default
+	// where absent (whatif.DefaultRankMixtureShareLoadCurve).
+	shareLoadCurve bool
 	// agg fits the aggregated model whatif.QueueRankMixtureAgg
 	// (BacktestRequest.TTFTModel) on the aggregated pods' engine flags
 	// aggEngine (BacktestRequest.AggregatedEngine).
@@ -248,6 +253,7 @@ func rankMixtureSwitchesOf(req BacktestRequest) rankMixtureSwitches {
 		remainderServer: req.RankMixtureRemainderServer,
 		minFitWindow:    minFitWindowOf(req.RankMixtureMinFitWindow),
 		identSpread:     req.RankMixtureIdentSpread,
+		shareLoadCurve:  stratifiedOf(req.RankMixtureShareLoadCurve, whatif.DefaultRankMixtureShareLoadCurve),
 		agg:             req.TTFTModel == string(whatif.QueueRankMixtureAgg),
 		aggEngine:       aggEngineOf(req.AggregatedEngine)}
 }
@@ -285,7 +291,8 @@ func (sw rankMixtureSwitches) options(slots int) whatif.RankMixtureOptions {
 func (sw rankMixtureSwitches) shared() whatif.RankMixtureSwitches {
 	return whatif.RankMixtureSwitches{FitSteps: sw.fitSteps, Stratified: sw.stratified, NLLine: sw.nlLine,
 		KVHold: sw.kvHold, RemainderSpread: sw.remainderSpread, RemainderServer: sw.remainderServer, MinFitWindow: sw.minFitWindow,
-		Agg: sw.agg, Engine: sw.aggEngine, HeldOutFoldSpread: whatif.DefaultRankMixtureHeldOutFoldSpread, IdentSpread: sw.identSpread}
+		Agg: sw.agg, Engine: sw.aggEngine, HeldOutFoldSpread: whatif.DefaultRankMixtureHeldOutFoldSpread, IdentSpread: sw.identSpread,
+		ShareLoadCurve: sw.shareLoadCurve}
 }
 
 // stratifiedOf is a request's rankMixtureStratified: the value where it

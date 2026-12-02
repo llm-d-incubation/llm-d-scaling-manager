@@ -797,6 +797,17 @@ In a cluster, add both to the StatefulSet's `args`
   ([accuracy](accuracy.md)), and is refused with
   `--rank-mixture-min-fit-window`; `serve` does not take it, and it is off
   by default because it failed its check on P/D.
+- **The busiest rank at the load asked.** v2 reads the busiest rank's
+  share over the mean against the requests a second a rank on the fit
+  window's steps, fitted as `1 + c u^-k`, and prices the share profile at
+  the load asked, held inside the loads the window read. Where the share
+  does not fall with the load, or the window holds too few steps or too
+  narrow a load range, v2 keeps one profile, the window's mean, and the
+  assumed line says why. On by default, provisional: it passed a
+  cross-validation on production recordings of one P/D fleet at one pod
+  count. `backtest --rank-mixture-share-load-curve=false` prices the mean
+  profile at every load; `serve`, `at-replicas` and `day-plan` follow the
+  default.
 - **All of them at once.** On a production recording of 12 hours or more:
 
   ```bash

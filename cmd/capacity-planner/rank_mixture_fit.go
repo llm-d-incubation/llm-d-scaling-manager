@@ -28,6 +28,15 @@ const rankMixtureIdentSpreadUsage = "with --experimental-ttft=v2, fit the spread
 	"not abstain for it; a TTFT priced above the fit window's rates is flagged RankMixtureLoadExtrapolated; refused with " +
 	"--rank-mixture-min-fit-window, whose minimum it replaces; off by default"
 
+// rankMixtureShareLoadCurveFlag is backtest's flag for v2's share profile
+// at the load asked (whatifapi.BacktestRequest.RankMixtureShareLoadCurve).
+const rankMixtureShareLoadCurveFlag = "rank-mixture-share-load-curve"
+
+// rankMixtureShareLoadCurveUsage is its help.
+const rankMixtureShareLoadCurveUsage = "where v2 prices, asked or chosen by class, read the ranks' share profile at the load asked: " +
+	"the busiest rank's share over the mean fitted as 1 + c u^-k against the requests a second a rank on the fit window's steps, " +
+	"held inside the loads they read; the mean profile where it is not identified, and the assumed line says why"
+
 // rankMixtureMinFitWindowFlag is the shortest fit window's flag.
 const rankMixtureMinFitWindowFlag = "rank-mixture-min-fit-window"
 

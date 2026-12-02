@@ -73,13 +73,20 @@ func controllerV2With(t *testing.T, recording string, cycle int, switches map[st
 // spread is calibrated on) for the same reason. Two cycles: the last, and
 // one inside the recording, where the TPOT window is shorter.
 //
+// The controller is fitted with v2's share profile at the load as the
+// planner's default reads it (slo.SwitchV2ShareLoadCurve at
+// whatif.DefaultRankMixtureShareLoadCurve): off from the controller's
+// constructor, it is adopted there by an explicit flip (#169), and the two
+// agree once it is.
+//
 // Negative control: dropping the router's TPOT histogram on the controller
 // side alone moves the TPOT fit, so the comparison reads the inputs and not
 // only the code.
 func TestV2Parity_ControllerAndPlannerAgreeOnTheRecording(t *testing.T) {
+	asPlanner := map[string]bool{slo.SwitchV2ShareLoadCurve: whatif.DefaultRankMixtureShareLoadCurve}
 	for _, cycle := range []int{0, 400} {
 		ttft, tpot := plannerV2At(t, q32Recording, cycle)
-		got := controllerV2At(t, q32Recording, cycle, nil)
+		got := controllerV2With(t, q32Recording, cycle, asPlanner, nil)
 
 		require.NotNil(t, tpot.Fit)
 		require.NotNil(t, got.TPOT.Fitted)

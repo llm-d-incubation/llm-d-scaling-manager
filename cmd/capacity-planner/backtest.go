@@ -99,6 +99,11 @@ type backtestFlags struct {
 	// identifiability rule for its spread
 	// (whatifapi.BacktestRequest.RankMixtureIdentSpread).
 	rankMixtureIdentSpread bool
+	// rankMixtureShareLoadCurve is --rank-mixture-share-load-curve, v2's
+	// share profile at the load asked
+	// (whatifapi.BacktestRequest.RankMixtureShareLoadCurve): nil is the
+	// default (whatif.DefaultRankMixtureShareLoadCurve).
+	rankMixtureShareLoadCurve *bool
 	// fitWindow is --rank-mixture-min-fit-window and tpotFit
 	// --tpot-dist-min-fit-steps (rank_mixture_fit.go).
 	fitWindow rankMixtureFit
@@ -175,6 +180,8 @@ func runBacktest(ctx context.Context, args []string, out, warn io.Writer) error 
 		"(its line where not, as off); off by default")
 	fs.BoolVar(&f.rankMixtureRemainderServer, rankMixtureRemainderServerFlag, false, rankMixtureRemainderServerUsage)
 	fs.BoolVar(&f.rankMixtureIdentSpread, rankMixtureIdentSpreadFlag, false, rankMixtureIdentSpreadUsage)
+	fs.Var(optionalBool{&f.rankMixtureShareLoadCurve, whatif.DefaultRankMixtureShareLoadCurve}, rankMixtureShareLoadCurveFlag,
+		rankMixtureShareLoadCurveUsage)
 	f.fitWindow.registerWindow(fs)
 	f.tpotFit.register(fs)
 	fs.StringVar(&f.experimentalTPOT, experimentalTPOTFlag, "", experimentalTPOTUsage)
@@ -368,6 +375,7 @@ func (f *backtestFlags) rankMixtureRequest(req *whatifapi.BacktestRequest, fit *
 	req.RankMixtureRemainderServer = f.rankMixtureRemainderServer
 	req.RankMixtureMinFitWindow = f.fitWindow.windowField()
 	req.RankMixtureIdentSpread = f.rankMixtureIdentSpread
+	req.RankMixtureShareLoadCurve = f.rankMixtureShareLoadCurve
 	req.TTFTFallback = f.ttftFallback
 }
 

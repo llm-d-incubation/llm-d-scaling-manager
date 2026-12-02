@@ -253,6 +253,10 @@ type Analyzer struct {
 	// (learnreplay.PlannerSwitches).
 	v2EmptyGateAbstains bool
 	v2HeldOutFoldSpread bool
+	// v2ShareLoadCurve is SwitchV2ShareLoadCurve (model_learners.go): off
+	// from the constructor; the planner's replay sets it to the planner's
+	// default (learnreplay.PlannerSwitches).
+	v2ShareLoadCurve bool
 	// latencyEstimates is SwitchLatencyEstimates (latency_estimates.go):
 	// off from the constructor; the planner's replay turns it on
 	// (learnreplay.PlannerSwitches). Analyze reads it only to band the

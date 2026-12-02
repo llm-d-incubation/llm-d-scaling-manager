@@ -112,6 +112,10 @@ type RankMixtureReport struct {
 	IdentSpread        bool    `json:"identSpread,omitempty"`
 	SpreadUnidentified bool    `json:"spreadUnidentified,omitempty"`
 	FitTopRate         float64 `json:"fitTopRate,omitempty"`
+	// ShareLoadCurve is the busiest share's curve against the load per
+	// rank, where the switch fitted one (RankMixtureSwitches.ShareLoadCurve);
+	// absent without it.
+	ShareLoadCurve *RankMixtureShareCurve `json:"shareLoadCurve,omitempty"`
 	// FellFrom is the model the class table chose, which abstained on the
 	// fit for FellWhy, before this one was fitted in its place without the
 	// variant's modes (the table's chain); both absent otherwise.
@@ -242,6 +246,18 @@ type RankMixtureKV struct {
 	RhoHold float64 `json:"rhoHold,omitempty"`
 }
 
+// RankMixtureShareCurve is the fitted ShareLoadCurve: the busiest share
+// over the mean 1 + c u^-k at u requests a second a rank, held to
+// [uLo, uHi], from rows fit steps; refused says why it is not priced.
+type RankMixtureShareCurve struct {
+	C       float64 `json:"c"`
+	K       float64 `json:"k"`
+	ULo     float64 `json:"uLo"`
+	UHi     float64 `json:"uHi"`
+	Rows    int     `json:"rows"`
+	Refused string  `json:"refused,omitempty"`
+}
+
 // RankMixtureSwitches are the rank mixture's fit switches, each independent
 // of the others. The zero value is every switch off; the planner turns
 // Stratified on unless asked not to (DefaultRankMixtureStratified).
@@ -290,7 +306,29 @@ type RankMixtureSwitches struct {
 	// reads it from its switch (slo.SwitchV2HeldOutFoldSpread), off from the
 	// constructor.
 	HeldOutFoldSpread bool
+	// ShareLoadCurve prices v2's share profile at the load asked, off the
+	// fit window's busiest share against the load per rank
+	// (RankMixtureOptions.ShareLoadCurve). v2 only: the variant reads its
+	// shares at the load already (SharesAtLoad), and the aggregated model
+	// does not read it. The planner's default is
+	// DefaultRankMixtureShareLoadCurve; the slo analyzer's v2 learner reads
+	// it from its switch (slo.SwitchV2ShareLoadCurve), off from the
+	// constructor.
+	ShareLoadCurve bool
 }
+
+// DefaultRankMixtureShareLoadCurve is the planner's
+// RankMixtureSwitches.ShareLoadCurve: on, provisional: client CV. On a
+// pre-registered cross-validation of three day-long recordings of one P/D
+// fleet (time, load and cross-day folds), it priced the mean TTFT within
+// 20 % no worse than one profile in every fold kind, read no p90 newly
+// under what was measured beyond 0.02, priced no fewer steps, and read
+// better on the load folds (the share within 20 % at the median fold 0.958
+// against 0.955) and across days (p90 plus p95 misses 0.997 against 1.028).
+// One pod count only, so a count the recording did not run is not tested;
+// held-out days confirm or reverse it. The controller keeps it off
+// (slo.SwitchV2ShareLoadCurve, off from the constructor).
+const DefaultRankMixtureShareLoadCurve = true
 
 // DefaultRankMixtureHeldOutFoldSpread is the planner's
 // RankMixtureSwitches.HeldOutFoldSpread: on. Off, the held-out mean is
@@ -313,7 +351,7 @@ func (sw RankMixtureSwitches) Options(slots int) RankMixtureOptions {
 	o := RankMixtureOptions{Slots: slots, MinSpreadSpan: sw.FitWindow(),
 		SpreadFloor: MinSpread, CleanFitSteps: sw.FitSteps, SharesAtLoad: sw.FitSteps,
 		StratifiedMoments: sw.Stratified, KVHold: sw.KVHold, RemainderSpread: sw.RemainderSpread,
-		RemainderServer: sw.RemainderServer}
+		RemainderServer: sw.RemainderServer, ShareLoadCurve: sw.ShareLoadCurve && !sw.NLLine && !sw.Agg}
 	if sw.IdentSpread && !sw.NLLine && !sw.Agg {
 		o.MinSpreadSpan, o.IdentSpread = 0, true
 	}
@@ -496,6 +534,9 @@ func fitRankMixtureSteps(t mixtureStepTally, buckets, slots int, sw RankMixtureS
 		for _, st := range steps {
 			r.FitTopRate = max(r.FitTopRate, st.Rate)
 		}
+	}
+	if c := m.ShareCurve; c.Rows > 0 || c.Refused != "" {
+		r.ShareLoadCurve = &RankMixtureShareCurve{C: c.C, K: c.K, ULo: c.ULo, UHi: c.UHi, Rows: c.Rows, Refused: c.Refused}
 	}
 	if slots <= 0 {
 		r.Queue = string(QueueProcessorSharing)
