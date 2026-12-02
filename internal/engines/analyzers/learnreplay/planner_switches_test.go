@@ -38,7 +38,7 @@ func TestPlannerSwitches_StateAtTurnsThemOn(t *testing.T) {
 	require.NoError(t, a.SetSwitchesForReplay(got[PackageSaturation]))
 	offSLO := map[string]bool{slo.SwitchV2MeasuredShape: true, slo.SwitchV2FitP90Closure: true, slo.SwitchV2KVWaitMean: true,
 		slo.SwitchV2PerRequestSlope: true, slo.SwitchV2SlowestPod: true, slo.SwitchV2Structural: true,
-		slo.SwitchV2StructuralLevel: true}
+		slo.SwitchV2StructuralLevel: true, slo.SwitchPrefillCountBracket: true}
 	assert.True(t, whatif.DefaultPlannerStructuralLevel, "on in the planner's backtests")
 	assert.False(t, got[PackageSLO][slo.SwitchV2StructuralLevel], "and off in the replay that prices fleets")
 	for name, on := range got[PackageSLO] {

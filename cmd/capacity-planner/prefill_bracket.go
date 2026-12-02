@@ -19,8 +19,8 @@ const prefillBracketFlag = "prefill-count-bracket"
 
 // prefillBracketUsage is the flag's help, on every command that takes it.
 const prefillBracketUsage = "where V_P is only a lower bound, give the prefill count as a bracket: the upper end sized with V_P at that bound " +
-	"(the served peak, which cannot under-ask), and the point, the TTFT model's count, else the count at which the source's own TTFT trend " +
-	"meets the target, with its 80% band. Nothing sized moves. Default the planner's switch (provisional: client CV)"
+	"(the served peak), and the point, the TTFT model's count, else the count at which the source's own TTFT trend " +
+	"meets the target, with its 80% band. Nothing sized moves. Not validated: off by default (the planner's switch)"
 
 // plannerPrefillBracket is --prefill-count-bracket's default:
 // slo.SwitchPrefillCountBracket in PlannerSwitches.

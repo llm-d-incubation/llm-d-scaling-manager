@@ -675,6 +675,20 @@ recordings that did saturate it read the speed above what the queue measured
 figure reads OUTSIDE VALIDATED REGION. The same commands take it, and
 `POST /v1/inputs` takes `prefillVPEngineRate` ([API](api.md)).
 
+**The prefill count as a bracket (`--prefill-count-bracket`).** Where the
+prefill pods never queued, the planner knows only how fast they were seen to
+work, so it cannot say how many it needs. With this flag, `day-plan` and
+`serve` give the count as two ends. The safe end is the count sized as if
+the pods could go no faster than they were seen to: it asks at least what is
+needed where the model is right. The likely count is the TTFT model's, else the count at which the
+measured TTFT trend meets the target, with its 80% band. The page draws the
+two ends as a range on the prefill chart, and each row of the fleets table
+says whether its prefill count is below, inside or at the safe end of the
+bracket. Nothing the plan sizes moves. On P/D fleets only. It is off by
+default and not validated: on its check the safe end did not always ask
+more than the fleet that ran where TTFT missed its target
+([API](api.md#the-prefill-bracket)).
+
 **f against the load (`--prefill-f-load-curve`, lab-validated only).** The
 busiest prefill pod's extra share is largest at a light load. This flag fits
 f, the imbalance, against the tokens a pod computes a second at each prefill

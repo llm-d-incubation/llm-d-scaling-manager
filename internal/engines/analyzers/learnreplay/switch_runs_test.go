@@ -228,6 +228,10 @@ var replaySwitches = withMoves(staircaseSwitchMoves, map[string][]string{
 	// analyzer's own cycle publishes, and no golden replay observes one. No
 	// golden moves; its unit tests hold it (heldBy).
 	slo.SwitchLatencyEstimates: nil,
+	// The capacity planner's prefill count bracket. Analyze reads it
+	// nowhere; only the planner's day plan and size do. No golden moves;
+	// its unit tests hold it (heldBy).
+	slo.SwitchPrefillCountBracket: nil,
 	// The planner's default TTFT recipe in the v2 TTFT learner: v2nl-line,
 	// the KV-deferral hold and the remainder spread. Only a refit of the v2
 	// learners reads them, and no golden replay refits one. No golden
@@ -2507,6 +2511,13 @@ var heldBy = map[string][]heldTest{
 		{"../slo", "TestLatencyEstimates_TheV2FiguresCarryThePlannersBand"},
 		{"../../../whatifapi", "TestBacktestEstimates_OnlyWithTheSwitch"},
 		{"../../../whatifapi", "TestPlanEstimates_OnlyWithTheSwitch"},
+	},
+	// The first holds it off from the constructor and on in a replay; the
+	// others run a day plan and a size with it off and on, and assert both.
+	slo.SwitchPrefillCountBracket: {
+		{"../slo", "TestPrefillCountBracket_OffFromTheConstructor"},
+		{"../../../whatifapi", "TestDayPlanBracketWhereVPIsALowerBound"},
+		{"../../../whatifapi", "TestSizeCarriesTheBracket"},
 	},
 	// The first runs each switch off from the constructor and on and
 	// asserts the fit it asks for; the others hold what each does.

@@ -671,7 +671,7 @@ function panelBracketText(b) {
   if (!b) return "";
   const side = b.pointBound === "atMost" ? "at most " : b.pointBound === "atLeast" ? "at least " : "";
   const band = b.pointBand ? `, ${Math.round(b.pointBand.coverage * 100)}% band ${b.pointBand.lo}–${b.pointBand.hi}${b.pointBand.wide ? " (too wide to plan on)" : ""}` : "";
-  const upper = b.upper > 0 ? `; upper ${b.upperAtLeast ? "≥ " : ""}${b.upper}, sized at the served peak (cannot under-ask)` : "; no upper end: the served peak prices no count";
+  const upper = b.upper > 0 ? `; upper ${b.upperAtLeast ? "≥ " : ""}${b.upper}, sized at the served peak` : "; no upper end: the served peak prices no count";
   return `bracket ${b.lo}–${b.hi}: point ${side}${b.point}, ${PANEL_BRACKET_POINT[b.pointSource] || b.pointSource}${band}${upper}`;
 }
 

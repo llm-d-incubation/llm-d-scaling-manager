@@ -41,7 +41,8 @@ const (
 // Lo and Hi, rather than one figure. Upper is the count the planner's own
 // TTFT model sizes with V_P pinned at that lower bound (VP), as --assume-vp
 // pins it: V_P at or under the true one prices a count at or over the true
-// one, so it cannot under-ask where the model is right at the true V_P.
+// one, so it asks at least the true count where the served peak is at
+// most the true V_P and the model is right there.
 // UpperAtLeast says no count within the bound serves the rate at that V_P:
 // Upper is the bound, and the need at least that. Point is the count the
 // plan's experimental TTFT model sized (PointSource "model"), else the one
@@ -152,7 +153,7 @@ func (b *bracketer) bracket(ctx context.Context, in bracketInputs) (*PrefillBrac
 		reasons = append(reasons, fmt.Sprintf("upper end: at least %d, the bound: no count within it serves the rate with V_P at its lower bound, %.0f tokens/s", upper.n, b.vp))
 	default:
 		out.Upper = upper.n
-		reasons = append(reasons, fmt.Sprintf("upper end %d: the planner's own TTFT model with V_P at its lower bound, %.0f tokens/s (the served peak): it cannot under-ask where the model is right at the true V_P", upper.n, b.vp))
+		reasons = append(reasons, fmt.Sprintf("upper end %d: the planner's own TTFT model with V_P at its lower bound, %.0f tokens/s (the served peak): at least the true count where the served peak is at most the true V_P and the model is right there", upper.n, b.vp))
 	}
 	switch {
 	case in.priced != nil && in.byModel:
@@ -336,9 +337,9 @@ func bracketNotes(buckets []DayBucket) []string {
 	if n == 0 {
 		return nil
 	}
-	return []string{fmt.Sprintf("Prefill bracket (provisional: client CV): V_P is only a lower bound, so %d bucket(s) give the prefill count as two ends. "+
-		"The upper end is the count the planner's own TTFT model sizes with V_P at that lower bound (the served peak): it cannot under-ask where the "+
-		"model is right at the true V_P. The point is the plan's TTFT model's count where it sized prefill (%d), else the count at which the "+
+	return []string{fmt.Sprintf("Prefill bracket (not validated): V_P is only a lower bound, so %d bucket(s) give the prefill count as two ends. "+
+		"The upper end is the count the planner's own TTFT model sizes with V_P at that lower bound (the served peak): at least the true count where the "+
+		"served peak is at most the true V_P and the model is right there. The point is the plan's TTFT model's count where it sized prefill (%d), else the count at which the "+
 		"source's own measured TTFT trend meets the target, with its 80%% band (%d), else the upper end (%d).",
 		n, by[BracketPointModel], by[BracketPointTrend], by[BracketPointServedPeak])}
 }

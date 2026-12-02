@@ -744,7 +744,7 @@ func (sf *servedFleet) LowerBoundVP() (float64, bool) {
 		return 0, false
 	}
 	p := sf.pf.fleet.Prefill
-	if p.VPAssumed || !(p.VPLowerBound || p.VPServedOnly) || !(p.VP > 0) {
+	if p.VPAssumed || (!p.VPLowerBound && !p.VPServedOnly) || !(p.VP > 0) {
 		return 0, false
 	}
 	return p.VP, true

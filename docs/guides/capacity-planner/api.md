@@ -191,6 +191,7 @@ Any other path is a 404.
 | `--replay-window D` | With `--replay`: the window the Live graphs draw, ending at the cursor. Default `6h`. |
 | `--replay-start D` | With `--replay`: where the cursor starts, past the first cycle. Default `--replay-window`. |
 | `--ttft-target T[@STAT]`, `--tpot-target T[@STAT]` | The SLO a source whose scaling policy sets none starts from on the page and the panel, such as `8s@p90` and `50ms`: the inputs' `policy.ttft` and `policy.tpot` carry it with `from` `server`. The TTFT statistic is `p90` and the TPOT one the mean where none is named. A source's own policy wins, and anyone on the page can still set another target. Not given, the page starts at TTFT p90 1 s and TPOT mean 50 ms. |
+| `--prefill-count-bracket[=false]` | The default of a day plan's and a size's `prefillBracket`: [the prefill bracket](#the-prefill-bracket). Default the planner's switch `slo-prefill-count-bracket`. |
 | `--experimental-tpot=v2` | Every backtest that names no `tpotModel` is priced with `renewal-lognormal`, and every source is loaded as if it asked for `tpotModel` `renewal-lognormal` (the main view's TPOT p90 and p95). `=v2-mix` does the same with `renewal-lognormal-per-length`, the per-length mixture. Experimental, not validated. See [The v2 TPOT curve](page-and-commands.md#the-v2-tpot-curve). Not given, each source takes the TPOT model its class earns; `=off` serves the classic percentiles over that table. |
 
 No request can name a host or a file path: the Prometheus URL is a flag, and a
@@ -596,6 +597,7 @@ decode is sized alone, and the missing target adds nothing to `refused`.
 | `minRequests` | 30 | A bucket with fewer requests is `tooLittleData`, not sized. |
 | `experimentalModels` | false | Require the experimental TTFT and TPOT models the inputs were resolved with (`ttftModel`, `tpotModel` in `POST /v1/inputs`, the class table's choice, or a server started with `--experimental-ttft=v2` or `--experimental-tpot=v2`): inputs resolved with no model are refused (400). Left false, the plan is priced with whatever models the inputs carry all the same, as a plan and a size on those inputs are, so the day plan, the fleets table and the What-if agree; with none, the planner's own. `classicModels: true` prices it with the planner's own whatever the inputs carry; asked with `experimentalModels`, it is refused (400). Where the TTFT model prices a TTFT the planner refuses, prefill is sized on it, each such bucket's `limit` flagged `RankMixtureTTFT`. Where a model prices a target the plan asks, each bucket is sized at its own rate and at its own request shape, read over a window around it of at least 16000 requests and an hour (at most 2 hours; `shape.model` gives the window and its mean prompt and computed tokens and computed-token p90, and `shape.promptTokens` and `outputTokens` are then the window's): the TTFT model draws from that window's prompt and computed-token histograms, so a bucket's own prefix hit is priced; the TPOT model keeps its ratio at the window's output lengths, around the planner's mean at the bucket's own. A bucket whose shape lies outside what the TTFT model's fit steps served (mean prompt or computed tokens outside their rate-weighted 5th to 95th percentile, or a computed-token p90 above the largest step's) is sized at the window's shape, flagged `WindowShape` and `ShapeOutsideFit` (`shape.model.outsideFit` says which and the range); one whose window cannot reach 16000 requests is too, flagged `WindowShape` and `ShapeFewRequests`; a note counts each. A bucket at a stated shape or term is the planner's own, and the TPOT model prices a p90 or p95 target, not the mean; a note says, per model, why each bucket it did not price is the planner's. |
 | `controllerReplay` | none | Replay mode only: also return what the controller, replayed over the recording played back, ordered. `shipped` runs it with its defaults; `planner` with the planner's switches. Anything else is a 400. See [the replayed controller](#the-replayed-controller). |
+| `prefillBracket` | the server's (`--prefill-count-bracket`) | Where V_P is only a lower bound, give each bucket's prefill count as a bracket (`buckets[].prefillBracket`). See [the prefill bracket](#the-prefill-bracket). `POST /v1/size` takes it too. |
 
 A term the source cannot price at any rate is not a bucket's refusal. The plan
 probes each shape once at one replica a role: a TPOT it cannot price
@@ -637,6 +639,7 @@ bucket when the stated length lies outside what the buckets observed.
 | `lead`, `buckets[].held`, `hours[].held`, `summary.heldReplicaHours`, `summary.heldGpuHours` | With a scale-up lead for either role: `lead.prefill` and `lead.decode` (`seconds`, `source`: `request`, `learned`, `seeded` or `none`, and for a lead from the source's start, `terms`: `detectionSeconds`, `startSeconds` with `startStatistic` `p90` or `estimate`, and `warmUpSeconds`); a bucket's `held`, each role's most need over the bucket and every bucket that starts within the role's lead after it ends (a bucket not sized can hold the replicas of one after it); an hour's, each role's most held over its buckets; and the held replica-hours and GPU-hours, each scale-up's replicas counted from one lead before their bucket. All absent with no lead, but `lead` is present when one is asked, even at 0. |
 | `notes` | What it does not price: the steady state each bucket is sized at, the scale-up lead it holds ahead, and the prefix hit rate `shape.prefixHitRate` shows, the decode rows', which is not a hit of the prefill pods: a bucket's whole prompt is netted by the prefill pods' computed-token hit, and with the replay's `slo-ttft-prefix-attention` switch on its prefill work is the prompt those pods computed over the bucket's own cycles (the window's where `shape.model` gives the lengths), as a backtest's step's is. A note names the source's gaps when its cycles do not cover its span. |
 | `gaps` | The source's gaps, as the report's `source.gaps`. |
+| `buckets[].prefillBracket` | The bucket's prefill count as a bracket, where V_P is only a lower bound and `prefillBracket` is on: [the prefill bracket](#the-prefill-bracket). Absent otherwise. |
 
 ```bash
 curl -s http://127.0.0.1:8080/v1/dayplan -H 'Content-Type: application/json' -d '{
@@ -644,6 +647,37 @@ curl -s http://127.0.0.1:8080/v1/dayplan -H 'Content-Type: application/json' -d 
   "slo": {"ttft": {"statistic": "p95", "target": 0.5}, "tpot": {"statistic": "mean", "target": 0.004}},
   "assume": {"vp": 30000}}' | jq '.summary'
 ```
+
+### The prefill bracket
+
+A prefill fleet that never queued for capacity shows only how fast its pods
+were seen to work (the served peak), not how fast they can work, so the
+planner cannot price its TTFT and leaves prefill unsized. With
+`prefillBracket` on, each such bucket, and a size, gives the prefill count
+as two ends instead of one figure, in `prefillBracket`:
+
+| Key | What it is |
+| --- | --- |
+| `label` | Always `bracket`: two ends, never one count. |
+| `lo`, `hi` | The ends, `1 <= lo <= hi`: the lower and the higher of `point` and `upper`. |
+| `upper`, `upperAtLeast` | The safe end: the count the planner's own TTFT model sizes with V_P pinned at the served peak (`vp`), as `assume.vp` would. Where the true V_P is at least that, and the model is right there, this count asks at least what is needed. `upperAtLeast` says no count within `maxReplicas` serves the rate at that V_P. Absent where the target is under the TTFT floor the served peak prices: the reason says so, and the bracket is the point alone. |
+| `point`, `pointSource`, `pointBound`, `pointBand` | The likely count: the experimental TTFT model's where it sized prefill (`model`); else the count at which the source's own measured TTFT trend meets the target (`trend`), with its 80% band in replicas and the side a bound holds; else the upper end (`served-peak`). |
+| `vp`, `reason` | The served peak the upper end is priced at, and how each end was read, in words. |
+
+Nothing the plan sizes moves: `needed` stays as priced, and where prefill
+was not sized the bracket carries the count. A V_P learned from a queue, or
+one stated in `assume.vp`, gives no bracket. The page draws the bracket as a
+range on the prefill replica chart, and judges each row of the fleets table
+against both ends. The bracket is P/D only: on an aggregated fleet prefill
+runs inside the decode pods and the day plan does not size it yet.
+
+It is off by default (`--prefill-count-bracket` turns it on) and not
+validated. On its pre-registered check the served peak, read on the minutes
+a saturated lab fleet did not queue, came out 2.5% above the speed its queue
+measured, so the safe end is not safe by construction; and on production days
+the safe end was at or under the fleet that ran in some buckets whose measured
+TTFT missed the target at a light load, where prefill capacity does not set
+TTFT.
 
 ## The backtest
 

@@ -90,7 +90,7 @@ func intPtr(n int) *int { return &n }
 // 12 steps at loads per prefill pod 1 to 8, each 3% off the line.
 func stubTrends(t *testing.T) *trendSet {
 	t.Helper()
-	var ps []whatif.TrendPoint
+	ps := make([]whatif.TrendPoint, 0, 12)
 	for i := range 12 {
 		x := 1 + 7*float64(i)/11
 		ps = append(ps, whatif.TrendPoint{X: x, Y: (0.1 + 0.02*x) * (1 + 0.03*float64(1-2*(i%2)))})

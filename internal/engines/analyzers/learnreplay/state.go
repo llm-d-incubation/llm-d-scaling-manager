@@ -638,6 +638,21 @@ type shapeSample struct {
 // high prices a knee past the measured one, so it stays off until a reader
 // shows no V_P above a saturated lab fleet's.
 //
+// slo.SwitchPrefillCountBracket is listed and off, here as in the
+// controller's constructor (issue llm-d-incubation/llm-d-scaling-manager#169:
+// the controller's counterpart, a prefill ask bounded by the served-peak
+// count, waits on this one). It gives the prefill count as a bracket where
+// V_P is only a lower bound: the count sized with V_P pinned at the served
+// peak, and the class-table TTFT model's count or the measured TTFT trend's.
+// Nothing the planner sizes moves with it; day-plan and serve turn it on with
+// --prefill-count-bracket. It failed its pre-registered check: the served
+// peak on the unqueued minutes of ttft-saturated read 1.025 of the busy
+// minutes' V_P, so the safe end is not safe by construction; and on the
+// production days it was scored on, the upper end was at or under the fleet
+// that ran in 12 buckets whose measured TTFT missed a target set at the
+// day's median, at 27 to 72% of the peak load, where TTFT is not set by
+// prefill capacity.
+//
 // saturation.SwitchPrefillHitAtCount is planner-only and not listed (issue
 // llm-d-incubation/llm-d-scaling-manager#384): it prices the prefix hit at a
 // prefill count other than the fit's, the floor hit x N'/N at fewer pods and
@@ -827,8 +842,8 @@ func PlannerSwitches() map[string]map[string]bool {
 		slo.SwitchTPOTBelowBand:     true,
 		slo.SwitchOnlineLatency:     true,
 
-		// The prefill count bracket, off until its pre-registration scores
-		// (prefill-bracket-prereg).
+		// The prefill count bracket, off: it failed its pre-registered
+		// check (above).
 		slo.SwitchPrefillCountBracket: false,
 	}}
 }
