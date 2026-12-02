@@ -58,17 +58,17 @@ func TestThinCycle_SpreadsAcrossPodsAndRotates(t *testing.T) {
 		return out
 	}
 	t0 := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
-	if kept, thinned := thinCycle(mk(20, false), 20, t0); len(kept) != 20 || thinned != 0 {
+	if kept, thinned := thinCycle(mk(20, false), t0); len(kept) != 20 || thinned != 0 {
 		t.Fatalf("20 readings at a cap of 20: kept %d, thinned %d", len(kept), thinned)
 	}
 	read := map[string]bool{}
 	for c := range 8 {
 		now := t0.Add(time.Duration(c) * 15 * time.Second)
-		kept, thinned := thinCycle(mk(44, false), 20, now)
+		kept, thinned := thinCycle(mk(44, false), now)
 		if len(kept) != 20 || thinned != 24 {
 			t.Fatalf("cycle %d: kept %d, thinned %d, want 20 and 24", c, len(kept), thinned)
 		}
-		again, _ := thinCycle(mk(44, true), 20, now)
+		again, _ := thinCycle(mk(44, true), now)
 		seen := map[string]bool{}
 		for i := range kept {
 			if kept[i].o.pod != again[i].o.pod {

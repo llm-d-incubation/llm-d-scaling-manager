@@ -459,7 +459,7 @@ func (t *Tracker) Observe(key, variant string, rows []domain.ReplicaMetrics, adm
 			trace.note(k, now, s)
 		}
 	}
-	kept, thinned := thinCycle(inBand, DefaultReadingsPerCycle, now)
+	kept, thinned := thinCycle(inBand, now)
 	r.Thinned = thinned
 	for _, p := range kept {
 		w.add(p.o)
@@ -480,7 +480,7 @@ func (t *Tracker) Observe(key, variant string, rows []domain.ReplicaMetrics, adm
 			r.Unsteady++
 		}
 	}
-	keptAbove, _ := thinCycle(above, DefaultReadingsPerCycle, now)
+	keptAbove, _ := thinCycle(above, now)
 	for _, p := range keptAbove {
 		aw.add(p.o)
 		if p.steady {
@@ -653,19 +653,20 @@ type pendingReading struct {
 }
 
 // thinCycle is the readings of one cycle that its windows are offered: all
-// of them when there are at most perCycle, and otherwise perCycle of them,
-// spread evenly over the cycle's readings in pod order from an offset that
-// moves with the cycle, so that over a few cycles every replica is read.
-// thinned is how many it left out.
+// of them when there are at most DefaultReadingsPerCycle, and otherwise that
+// many, spread evenly over the cycle's readings in pod order from an offset
+// that moves with the cycle, so that over a few cycles every replica is
+// read. thinned is how many it left out.
 //
-// The window spans DefaultWindowCycles cycles in at most
-// DefaultWindowCycles * perCycle readings, and a fleet's spread in k is
-// across cycles, not within one (DefaultWindowCycles), so a reading left out
-// costs the fit little. The offset is a hash of the cycle's time, not a
+// The window spans DefaultWindowCycles cycles in at most DefaultWindowCycles
+// * DefaultReadingsPerCycle readings, and a fleet's spread in k is across
+// cycles, not within one (DefaultWindowCycles), so a reading left out costs
+// the fit little. The offset is a hash of the cycle's time, not a
 // counter: a replay of the same cycles thins them the same way, and the
 // tracker keeps no state for it. Pod order, not row order, so the same
 // cycle is thinned the same way however its rows were listed.
-func thinCycle(rs []pendingReading, perCycle int, now time.Time) (kept []pendingReading, thinned int) {
+func thinCycle(rs []pendingReading, now time.Time) (kept []pendingReading, thinned int) {
+	const perCycle = DefaultReadingsPerCycle
 	n := len(rs)
 	if n <= perCycle {
 		return rs, 0
@@ -1090,13 +1091,13 @@ func (t *Tracker) aboveWindows(key string) (all, steady *Window) {
 	return all, steady
 }
 
-// newKeyWindow is one of a key's windows, spanning its latest cycles cycles
-// of up to DefaultReadingsPerCycle readings each. It spans the whole cache,
+// newKeyWindow is one of a key's windows, spanning its latest n cycles of up
+// to DefaultReadingsPerCycle readings each. It spans the whole cache,
 // [0, 1]: the band is the Admission's, applied in Observe, where a capped
 // replica's reading may pass it and a reading above it may go to the
 // above-band window.
-func newKeyWindow(cycles int) *Window {
-	return NewCycleWindow(cycles, DefaultReadingsPerCycle, DefaultObservationMaxAge, DefaultMinSamples, DefaultMinKSpread, 0, 1)
+func newKeyWindow(n int) *Window {
+	return NewCycleWindow(n, DefaultReadingsPerCycle, DefaultObservationMaxAge, DefaultMinSamples, DefaultMinKSpread, 0, 1)
 }
 
 // aboveBandLine is r with the above-band fallback's line, when obs and
