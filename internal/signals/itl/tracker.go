@@ -497,9 +497,13 @@ func (t *Tracker) Observe(key, variant string, rows []domain.ReplicaMetrics, adm
 	baseline, stored := t.baselines[key]
 	var floor Observation
 	var haveFloor bool
+	floorSE := -1.0
 	if st := t.belowBand[key]; adm.BaselineFromFloor && st != nil {
 		st.PruneBelowBand(now)
 		floor, haveFloor = st.BelowBandPoint(lo)
+		if haveFloor && adm.FloorInterceptIdentified {
+			floorSE = belowBandSpread(st.below, lo)
+		}
 	}
 	t.mu.Unlock()
 
@@ -524,7 +528,13 @@ func (t *Tracker) Observe(key, variant string, rows []domain.ReplicaMetrics, adm
 		baseline = DefaultBaselineSec
 		pinned, havePinned := pinnedReadings(obs, steadyObs)
 		if haveFloor && havePinned {
-			if b, ok := floorIntercept(pinned, floor); ok {
+			intercept := floorIntercept
+			if adm.FloorInterceptIdentified {
+				intercept = func(p []Observation, f Observation) (float64, bool) {
+					return floorInterceptIdentified(p, f, floorSE)
+				}
+			}
+			if b, ok := intercept(pinned, floor); ok {
 				baseline, floorB, floorBAt = b, b, now
 			}
 		}

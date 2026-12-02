@@ -166,6 +166,13 @@ type Admission struct {
 	// arguments, ends it. Without it, as before, a cycle with no floor pins
 	// the default. The saturation analyzer sets it under its own switch.
 	HoldsFloorBaseline bool
+	// FloorInterceptIdentified, with BaselineFromFloor, takes the floor
+	// intercept where the slope it rests on stands out of the readings'
+	// noise (floorInterceptIdentified), in place of where the pinned
+	// readings' mean fill is floorMinGap times the floor's or more. Without
+	// it, as before, the ratio. The saturation analyzer sets it under its
+	// own switch.
+	FloorInterceptIdentified bool
 	// FloorCapsLearnedB, with BaselineFromFloor, reads the floor below the
 	// band as the bound on B it is (each reading there is B plus A times its
 	// small fill): a learned B above the floor read this cycle is

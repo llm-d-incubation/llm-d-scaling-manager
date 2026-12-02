@@ -135,6 +135,12 @@ func (a *SaturationAnalyzer) analyze(ctx context.Context, input domain.AnalyzerI
 	c.observePrefill()
 	c.settleShape(caps)
 
+	c.rateFactor = 1
+	if sized, rate, ok := a.noteSizedRate(input, a.now()); ok {
+		c.sizedRate, c.rateFactor = sized, sizedRateFactor(sized, rate)
+		c.logger.Info("sized-rate", "modelID", input.ModelID, "namespace", input.Namespace,
+			"rate", rate, "sizedRate", sized, "factor", c.rateFactor)
+	}
 	d := c.priceDemand(caps)
 	total, held, hotRank, split := c.applyFloorAndHolds(caps, d)
 
@@ -212,6 +218,10 @@ type cycle struct {
 	// planner's reader reads its line down to (noteDecodeBelowBand). Nil
 	// with SwitchDecodeAtPlannerFill off.
 	fillBelowBand map[string]whatif.BelowBand
+	// sizedRate is the trailing window's sized arrival rate and rateFactor
+	// what the resident demand is scaled by (SwitchDemandAtSizedRate,
+	// noteSizedRate); 0 and 1 with the switch off.
+	sizedRate, rateFactor float64
 	// busiestRatios is, per variant whose line is read at its busiest rank,
 	// the busiest/mean rank fill ratio its KV is divided by
 	// (noteBusiestRatios). Nil with SwitchMoEBusiestRank off.
@@ -631,8 +641,9 @@ func (c *cycle) fitLines() {
 			SlopeHoldFor: c.a.Horizons().BucketRetention, Args: windowArgs(params),
 			TierHysteresis: c.a.tierHysteresisOn(), BaselineFromFloor: c.a.baselineFromFloorOn(),
 			HoldsFloorBaseline: c.a.floorBaselineHeldOn(), FloorCapsLearnedB: c.a.floorCapsLearnedBOn(),
-			HoldsSteadySlope: c.a.itlHoldSteadySlope,
-			RowWeighted:      c.a.itlLineRowWeighted}
+			FloorInterceptIdentified: c.a.floorInterceptIdentifiedOn(),
+			HoldsSteadySlope:         c.a.itlHoldSteadySlope,
+			RowWeighted:              c.a.itlLineRowWeighted}
 		// When each replica's settle began: the engine's settle tracker
 		// (itl_settle.go).
 		c.a.itlSettleAdmission(&adm, c.input.Namespace, c.input.ModelID)
@@ -1139,6 +1150,9 @@ func (c *cycle) priceDemand(caps []capacity.ReplicaCapacity) demandParts {
 	variantCapacities := c.a.aggregateByVariant(caps, c.input.ReplicaMetrics,
 		c.input.VariantStates, c.input.ModelID, c.input.Namespace, c.cfg.KvCacheThreshold,
 		!c.cfg.EnableLearnedStateReuse, modelFactor, c.logger)
+	// At the rate the planner sizes for (SwitchDemandAtSizedRate); the
+	// router's queue, added below, is work waiting, and is not scaled.
+	scaleToSizedRate(variantCapacities, c.rateFactor)
 	pricedFromLine := variantsPricedFromBorrowedLine(caps)
 	for i := range variantCapacities {
 		vc := &variantCapacities[i]
@@ -1263,7 +1277,14 @@ func (c *cycle) applyFloorAndHolds(caps []capacity.ReplicaCapacity, d demandPart
 	if c.input.SchedulerQueue != nil {
 		eppQueued = float64(c.input.SchedulerQueue.QueueSize)
 	}
-	total, cut := c.a.applyThroughputFloorSplit(c.input, c.cfg, caps, d.variants,
+	// The floor divides the rate the demand is sized at by mu
+	// (SwitchDemandAtSizedRate): the scheduler's rate only, as a completion
+	// rate standing in for it would turn off the floor's start projection.
+	floorInput := c.input
+	if c.sizedRate > 0 && floorInput.ArrivalRate > 0 {
+		floorInput.ArrivalRate = c.sizedRate
+	}
+	total, cut := c.a.applyThroughputFloorSplit(floorInput, c.cfg, caps, d.variants,
 		total, d.roleDemand, d.queueByRole, eppQueued, c.shapeChanged, c.logger)
 
 	// While decode is saturated, prefill's DEMAND is not a reading of prefill

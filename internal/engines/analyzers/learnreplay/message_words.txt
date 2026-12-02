@@ -1205,6 +1205,7 @@ deleted
 deletion
 deltaUtil
 demand
+demand-at-sized-rate
 demandBefore
 demandBeforeFloor
 demandHeld
@@ -1802,6 +1803,7 @@ itl-baseline-stamped
 itl-batch-term
 itl-fit
 itl-fit-declined
+itl-floor-intercept-identified
 itl-gps-mismatch
 itl-hold-steady-slope
 itl-idle-needs-evidence
@@ -3445,6 +3447,9 @@ singular
 sit
 size
 sized
+sized-rate
+sizedRate
+sizedRates
 sizedSeconds
 sizes
 skipped

@@ -72,6 +72,34 @@ const SwitchITLFloorBaselineHeld = "saturation-itl-floor-baseline-held"
 // its rule, so it stays off on both sides.
 const SwitchITLFloorCapsLearnedB = "saturation-itl-floor-caps-learned-b"
 
+// SwitchITLFloorInterceptIdentified is the replay switch for when the floor
+// intercept of SwitchITLBaselineFromFloor is taken
+// (itl.Admission.FloorInterceptIdentified).
+//
+// Off, as before, the intercept is taken only where the pinned readings'
+// mean fill is at least twice the floor's. On a fleet whose replicas sit just
+// above the band's bottom that ratio is about 1.4: on a client day the floor
+// (14.1-15.3 ms at a fill of 0.12-0.15) was refused for 79 minutes, the line
+// stayed on the 6 ms default B, and the planner fill did not price decode
+// until a floor happened to read at half the mean fill. Later refusals of the
+// same kind sent 10 % of the day's cycles back to k2.
+//
+// On, the intercept is taken where the line's rise from the floor to the
+// readings' mean is at least two standard errors, read from the readings'
+// own scatter and the floor's own rank spread: a narrow fill spread is
+// accepted on quiet readings, refused on noisy ones. Nothing without
+// SwitchITLBaselineFromFloor, so nothing in the capacity planner, which runs
+// that switch off. A model change: off from the constructor, until it passes
+// a scored check.
+const SwitchITLFloorInterceptIdentified = "itl-floor-intercept-identified"
+
+// floorInterceptIdentifiedOn reports SwitchITLFloorInterceptIdentified.
+func (a *SaturationAnalyzer) floorInterceptIdentifiedOn() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.itlFloorIdentified
+}
+
 // baselineFromFloorOn reports SwitchITLBaselineFromFloor.
 func (a *SaturationAnalyzer) baselineFromFloorOn() bool {
 	a.mu.Lock()

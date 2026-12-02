@@ -682,6 +682,17 @@ type SaturationAnalyzer struct {
 	// llm-d-incubation/llm-d-scaling-manager#333, itl_baseline_floor.go): on
 	// from the constructor; a replay turns it off (SetSwitchesForReplay).
 	itlFloorBaselineHeld bool
+	// itlFloorIdentified is SwitchITLFloorInterceptIdentified
+	// (itl_baseline_floor.go): off from the constructor; a replay turns it
+	// on (SetSwitchesForReplay).
+	itlFloorIdentified bool
+	// demandAtSizedRate is SwitchDemandAtSizedRate (sized_rate.go): off
+	// from the constructor; a replay turns it on (SetSwitchesForReplay).
+	demandAtSizedRate bool
+	// sizedRates is, per namespace|model, the arrival rates of the trailing
+	// window SwitchDemandAtSizedRate sizes for (noteSizedRate). Written only
+	// with the switch on.
+	sizedRates map[string]*sizedRateMemo
 	// itlFloorCapsLearnedB is SwitchITLFloorCapsLearnedB
 	// (itl_baseline_floor.go): off from the constructor, and off in the
 	// capacity planner.
@@ -900,6 +911,7 @@ func NewSaturationAnalyzer(store *capacity.Store) *SaturationAnalyzer {
 		hotRankHeld:            make(map[string]hotRankMemo),
 		decodeOwing:            make(map[string]*decodeOwingMemo),
 		decodeFillReads:        make(map[string]*decodeFillMemo),
+		sizedRates:             make(map[string]*sizedRateMemo),
 		k2Settle:               make(map[string]*settleMemo),
 		fleetShape:             make(map[string]*shapeMemo),
 		itlTracker:             itl.NewTracker(),
@@ -1598,6 +1610,11 @@ func (a *SaturationAnalyzer) evictStaleHistory() Evicted {
 	// A P/D decode's evidence for SwitchDecodeOwesRouterBacklog: past
 	// decodeOwingMaxAge it is not read, so it goes with the model.
 	maps.DeleteFunc(a.decodeOwing, func(_ string, m *decodeOwingMemo) bool {
+		return now.Sub(m.seen) > variantTimeout
+	})
+	// The trailing arrival rates SwitchDemandAtSizedRate sizes for go with
+	// the model.
+	maps.DeleteFunc(a.sizedRates, func(_ string, m *sizedRateMemo) bool {
 		return now.Sub(m.seen) > variantTimeout
 	})
 	// What the planner fill reads beyond the rows goes with the model.

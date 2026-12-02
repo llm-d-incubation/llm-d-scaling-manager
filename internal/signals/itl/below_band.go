@@ -186,3 +186,111 @@ func floorIntercept(pinned []Observation, floor Observation) (float64, bool) {
 	}
 	return b, true
 }
+
+// floorRiseZ is how many standard errors the rise from the floor to the
+// pinned readings' mean must clear for the line through them to be read
+// (floorInterceptIdentified): two, a rise told from no rise at about 95 %.
+const floorRiseZ = 2.0
+
+// floorInterceptIdentified is floorIntercept's B, accepted by whether the
+// slope it rests on is identified in the readings' own noise, not by the
+// fixed floorMinGap ratio (Admission.FloorInterceptIdentified).
+//
+// The line runs through the floor (floor.K, floor.ITLSec) and the pinned
+// readings' mean point (kbar, ybar). Its slope is the rise ybar - floor.ITLSec
+// over kbar - floor.K, and the rise carries the error of the floor, floorSE
+// (belowBandSpread), and of the mean: the readings' scatter about that line
+// over the root of the independent readings among them (independentReadings).
+// The intercept is taken where the rise is at least floorRiseZ of their
+// combined standard error. The slope is then known to be above zero, and its
+// error moves B by at most half of A times the floor's fill, the bias of
+// pinning B at the floor's ITL itself. A narrow fill spread is accepted where
+// the readings are quiet enough to read a slope across it, and refused where
+// they are not; floorMinGap refused a fleet whose mean sat 1.4 times the
+// floor's fill whatever its noise.
+//
+// ok is false with fewer than three usable readings, a mean fill not above
+// the floor's, a floorSE that is negative or not finite, a rise under the
+// bar, or an intercept not in (0, floor.ITLSec].
+func floorInterceptIdentified(pinned []Observation, floor Observation, floorSE float64) (float64, bool) {
+	use := make([]Observation, 0, len(pinned))
+	var k, y float64
+	for _, o := range pinned {
+		if !(o.K > 0) || !(o.ITLSec > 0) || math.IsInf(o.K, 0) || math.IsInf(o.ITLSec, 0) {
+			continue
+		}
+		use = append(use, o)
+		k += o.K
+		y += o.ITLSec
+	}
+	n := len(use)
+	if n < 3 || !(floorSE >= 0) || math.IsInf(floorSE, 0) {
+		return 0, false
+	}
+	kbar, ybar := k/float64(n), y/float64(n)
+	if !(kbar > floor.K) {
+		return 0, false
+	}
+	rise := ybar - floor.ITLSec
+	slope := rise / (kbar - floor.K)
+	var ss float64
+	for _, o := range use {
+		r := o.ITLSec - ybar - slope*(o.K-kbar)
+		ss += r * r
+	}
+	meanSE := math.Sqrt(ss/float64(n-2)) / math.Sqrt(float64(independentReadings(use)))
+	if !(rise > 0) || !(rise >= floorRiseZ*math.Hypot(floorSE, meanSE)) {
+		return 0, false
+	}
+	b := floor.ITLSec - slope*floor.K
+	if !(b > 0) || b > floor.ITLSec || math.IsInf(b, 0) {
+		return 0, false
+	}
+	return b, true
+}
+
+// independentReadings is how many of readings carry errors of their own: one
+// per replica a minute. A reading is a replica's mean ITL over a one-minute
+// window, read every cycle, so readings of one replica closer than a minute
+// share most of their tokens and their errors; counted one each, they would
+// shrink the mean's standard error by the root of the overlap. At least 1.
+func independentReadings(readings []Observation) int {
+	type slot struct {
+		pod    string
+		minute int64
+	}
+	seen := make(map[slot]bool, len(readings))
+	for _, o := range readings {
+		seen[slot{o.pod, o.Timestamp.Unix() / 60}] = true
+	}
+	return max(len(seen), 1)
+}
+
+// belowBandSpread is the standard error of the floor below the band, the
+// BelowBandQuantile quantile of the readings under lo (belowBandPoint), read
+// without assuming a distribution: half the ITL spread between the readings
+// one standard error of rank either side of it, sqrt(m p (1-p)) on m
+// independent readings (independentReadings), carried to the readings' own
+// ranks. -1 with too few readings for a floor.
+func belowBandSpread(readings []Observation, lo float64) float64 {
+	under := make([]Observation, 0, len(readings))
+	for _, o := range readings {
+		if o.K < lo {
+			under = append(under, o)
+		}
+	}
+	n := len(under)
+	i := belowBandIndex(n)
+	if i < 0 {
+		return -1
+	}
+	s := make([]float64, n)
+	for j, o := range under {
+		s[j] = o.ITLSec
+	}
+	slices.Sort(s)
+	m := float64(independentReadings(under))
+	p := BelowBandQuantile
+	off := int(math.Ceil(math.Sqrt(m*p*(1-p)) * float64(n) / m))
+	return (s[min(i+off, n-1)] - s[max(i-off, 0)]) / 2
+}

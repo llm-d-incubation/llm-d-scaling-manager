@@ -415,6 +415,15 @@ func (a *SaturationAnalyzer) switchFields() map[string]*bool {
 		// (itl_baseline_floor.go). Off from the constructor and in the
 		// capacity planner.
 		SwitchITLFloorCapsLearnedB: &a.itlFloorCapsLearnedB,
+		// The floor intercept taken where its slope stands out of the
+		// readings' noise, not at a fixed fill ratio (itl_baseline_floor.go).
+		// Off from the constructor and in the capacity planner.
+		SwitchITLFloorInterceptIdentified: &a.itlFloorIdentified,
+		// The decode and prefill demand sized at the trailing window's p95
+		// less counting noise, the statistic the planner sizes a bucket for
+		// (sized_rate.go). Off from the constructor and in the capacity
+		// planner.
+		SwitchDemandAtSizedRate: &a.demandAtSizedRate,
 		// Issue ev-shindin/llm-scaling-manager#467: the ITL line priced one-sided at the sequence cap
 		// while B is unlearned (itl_one_sided.go).
 		SwitchITLOneSidedAtCap: &a.itlOneSidedAtCap,

@@ -1209,19 +1209,42 @@ func (q *dayQuestion) sizedRate(r *DayRate, samples []SeriesSample) (string, flo
 	case q.sizeFor == SizeForP95 && n >= MinPercentileCycles:
 		return SizeForP95, r.P95
 	case q.sizeFor == SizeForP95Modulation && n >= MinPercentileCycles:
-		rates := make([]float64, n)
-		for i, x := range samples {
-			rates[i] = x.Rate
-		}
-		// The bucket's readings overlap where they are closer than the
-		// rate's window: only the share of the noise they hold comes out.
-		m := ModulationP95Every(rates, r.Mean, r.P95, sampleStep(samples, 0).Seconds())
+		m := p95ModulationOf(samples, *r)
 		r.P95Modulation = &m
 		return SizeForP95Modulation, m
 	case q.sizeFor == SizeForMax:
 		return SizeForMax, r.Max
 	}
 	return SizeForMean, r.Mean
+}
+
+// P95ModulationRate is the rate a bucket of samples is sized for by default
+// (SizeForP95Modulation, sizedRate): the p95 of their rates less counting
+// noise, or their mean where they are fewer than MinPercentileCycles. 0 with
+// no samples. The saturation analyzer sizes its demand at it over its
+// trailing window (saturation.SwitchDemandAtSizedRate), so that the
+// controller and the day plan size the same statistic of the same rates.
+func P95ModulationRate(samples []SeriesSample) float64 {
+	if len(samples) == 0 {
+		return 0
+	}
+	r := rateOf(samples)
+	if len(samples) < MinPercentileCycles {
+		return r.Mean
+	}
+	return p95ModulationOf(samples, r)
+}
+
+// p95ModulationOf is the p95 less counting noise of samples' rates, r their
+// rateOf.
+func p95ModulationOf(samples []SeriesSample, r DayRate) float64 {
+	rates := make([]float64, len(samples))
+	for i, x := range samples {
+		rates[i] = x.Rate
+	}
+	// The bucket's readings overlap where they are closer than the rate's
+	// window: only the share of the noise they hold comes out.
+	return ModulationP95Every(rates, r.Mean, r.P95, sampleStep(samples, 0).Seconds())
 }
 
 // The terms a DayRefusal names.

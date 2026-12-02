@@ -1500,6 +1500,11 @@ var earlierSeams = withMoves(kvAboveContextSeamMoves, withMoves(queueDrainSeamMo
 	// them (heldBy).
 	saturation.SwitchRoleWiseScaleDown:   nil,
 	saturation.SwitchDecodeAtPlannerFill: nil,
+	// The demand at the planner's sized rate and the floor intercept taken
+	// where its slope is identified: off from the constructor, so every
+	// golden replay runs them off. Their unit tests hold them (heldBy).
+	saturation.SwitchDemandAtSizedRate:           nil,
+	saturation.SwitchITLFloorInterceptIdentified: nil,
 	// llm-d-incubation/llm-d-scaling-manager#302 holds the derived mu, and
 	// the planner's batch cap, to the batch the step budget runs: both off
 	// from the constructor, so every golden replay runs them off, and off
@@ -1916,6 +1921,19 @@ var heldBy = map[string][]heldTest{
 		{"../saturation", "TestDecodeAtPlannerFill_TheFillIsThePlanners"},
 		{"../saturation", "TestDecodeAtPlannerFill_ThroughAnalyze"},
 		{"../saturation", "TestDecodeAtPlannerFill_OnlyDecode"},
+	},
+	// The demand at the planner's sized rate, and the floor intercept taken
+	// where its slope is identified: off from the constructor and in the
+	// planner, and each runs on and off.
+	saturation.SwitchDemandAtSizedRate: {
+		{"../saturation", "TestRecipeRateAndFloorSwitches_OffFromTheConstructor"},
+		{"../saturation", "TestDemandAtSizedRate_ThroughAnalyze"},
+		{"../saturation", "TestDemandAtSizedRate_TheWindow"},
+	},
+	saturation.SwitchITLFloorInterceptIdentified: {
+		{"../saturation", "TestRecipeRateAndFloorSwitches_OffFromTheConstructor"},
+		{"../../../signals/itl", "TestTracker_FloorInterceptIdentifiedOnANarrowSpread"},
+		{"../../../signals/itl", "TestFloorInterceptIdentified_TheBar"},
 	},
 	// llm-d-incubation/llm-d-scaling-manager#312: off from the constructor,
 	// and the reading, the planner's rows and its price run on and off.

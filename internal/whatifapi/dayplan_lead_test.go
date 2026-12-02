@@ -216,12 +216,17 @@ func TestDayPlanSizedForP95Modulation(t *testing.T) {
 	assert.Equal(t, ModulationP95Every(rates, b.Rate.Mean, b.Rate.P95, 15), *b.SizedRate, "the bucket's own cycles 15 s apart, at its mean and p95")
 	assert.Equal(t, 1, p.Summary.Counts.SizedForP95Modulation)
 	assert.Zero(t, p.Summary.Counts.SizedForP95)
+	// The reader the saturation analyzer sizes its demand at
+	// (saturation.SwitchDemandAtSizedRate) is the bucket's own.
+	assert.Equal(t, *b.SizedRate, P95ModulationRate(s))
+	assert.Zero(t, P95ModulationRate(nil))
 
 	// Of 19 cycles it is sized for its mean, flagged as the p95 is.
 	res.Series = s[:19]
 	p, err = DayPlan(t.Context(), res, DayPlanRequest{SizeFor: SizeForP95Modulation}, "schema-v3")
 	require.NoError(t, err)
 	assert.Equal(t, SizeForMean, p.Buckets[0].SizedFor)
+	assert.Equal(t, *p.Buckets[0].SizedRate, P95ModulationRate(s[:19]), "and so is the reader")
 	assert.Contains(t, p.Buckets[0].Flags, FlagFewCyclesForP95)
 
 	// The p95 asked carries no p95Modulation.
