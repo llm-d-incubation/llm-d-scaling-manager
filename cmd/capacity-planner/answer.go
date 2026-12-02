@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,10 +17,12 @@ import (
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/config"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/domain"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/engines/analyzers/learnreplay"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/engines/analyzers/slo"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/inferenceengine"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/itl"
-	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/learnrec"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/shape"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/whatifapi"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/whatifsource"
 )
 
@@ -37,10 +38,58 @@ const (
 	outputJSON = "json"
 )
 
+// The planner's TTFT defaults that the SLO analyzer reads as replay switches,
+// read from learnreplay.PlannerSwitches so that one list says what is on for
+// the planner. Each flag overrides its own default for the figure it prices.
+var (
+	// plannerRouterWaitInPrefill is --router-wait-in-prefill's default:
+	// slo.SwitchTTFTRouterWaitInPrefill in PlannerSwitches
+	// (whatif.DefaultRouterWaitInPrefill).
+	plannerRouterWaitInPrefill = learnreplay.PlannerSwitches()[learnreplay.PackageSLO][slo.SwitchTTFTRouterWaitInPrefill]
+	// plannerImbalanceAcrossCounts is --imbalance-across-counts' default:
+	// slo.SwitchTTFTImbalanceAcrossCounts in PlannerSwitches
+	// (whatif.DefaultPlannerImbalanceAcrossCounts).
+	plannerImbalanceAcrossCounts = learnreplay.PlannerSwitches()[learnreplay.PackageSLO][slo.SwitchTTFTImbalanceAcrossCounts]
+	// plannerLatencyEstimates puts an estimate beside every TTFT and TPOT
+	// figure serve's plans and every backtest price
+	// (whatifapi.Config.Estimates, BacktestRequest.Estimates):
+	// slo.SwitchLatencyEstimates in PlannerSwitches.
+	plannerLatencyEstimates = learnreplay.PlannerSwitches()[learnreplay.PackageSLO][slo.SwitchLatencyEstimates]
+)
+
 // answerFlags are the flags both questions take: where to read the fleet,
 // and what to assume about it.
 type answerFlags struct {
 	recording, cycle, model, variant, output string
+	// noSelfCheck is --no-self-check; serveSelfCheck the server's request
+	// to self-check (selfCheckOn). folds is the states read at the folds'
+	// cuts, and checked the self-check the answer prints with it.
+	noSelfCheck, serveSelfCheck bool
+	folds                       map[int]*learnreplay.State
+	checked                     *whatifapi.SelfCheck
+	// withLatency asks readState to keep each cycle's series and measured
+	// latency, in series and latency (at-replicas withholds an over the
+	// router measured missing, as POST /v1/report does).
+	withLatency bool
+	series      []whatifapi.SeriesSample
+	latency     []whatifapi.LatencySample
+	// readSeries, when set, has stateOf read the recording in two passes:
+	// the check, which counts the model's cycles too, and the replay, which
+	// collects the series readSeries names in its own pass, every line
+	// decoded once (learnreplay.StatesRead), into seriesSet. The server sets
+	// it; the CLI reads a pass per reader.
+	readSeries *learnreplay.SeriesWant
+	seriesSet  *learnreplay.SeriesSet
+	// cachedCost is phi as fitted on the source (fitCachedCosts), nil where
+	// none was; cachedPhi is the phi priced, and cachedPhiSet says it was
+	// stated by the fit's own pass (whatifapi.Knobs.CachedTokenCost), not
+	// fitted.
+	cachedCost   *whatifapi.CachedTokenCost
+	cachedPhi    float64
+	cachedPhiSet bool
+	// regularOnly refuses a --recording that is no regular file rather than
+	// read it whole: the server's (openRecording).
+	regularOnly bool
 	// hint, when hintSet, is the words a refusal names a calm cycle in, set
 	// by a caller that prices for another source (the server, the report);
 	// else they follow the CLI's own source (hintSource).
@@ -51,22 +100,58 @@ type answerFlags struct {
 	inputTokens, outputTokens float64
 	headroom, tpotRatio       float64
 	seed                      uint64
+	// assumeITLB is --assume-itl-b: the decode line's intercept B, a
+	// duration or "floor", where the recording measured none (itl_b.go).
+	assumeITLB string
 	// ttft, ttftPercentile, assumeVP, assumePromptCV, arrivalCV2, prefill and
 	// prefillVariant are the TTFT half's flags (ttft.go); inputBucket only
 	// refuses per-bucket answers.
 	ttft, ttftPercentile, prefillVariant, inputBucket string
 	assumeVP, assumePromptCV, arrivalCV2              float64
-	assumeRouterHop                                   time.Duration
-	prefill                                           int
-	set                                               map[string]bool
+	// statedPromptMaxRatio is the bound of the histogram a stated cv was
+	// read from (whatifapi.Knobs.PromptMaxRatio): a backtest's step. No
+	// flag sets it; 0 is none.
+	statedPromptMaxRatio float64
+	// stepOutputDispersion is a backtest step's own output spread
+	// (whatifapi.Knobs.OutputDispersion), priced in place of the fit's on
+	// saturation.SwitchBacktestStepOutputDispersion. No flag sets it; 0 is
+	// none.
+	stepOutputDispersion float64
+	assumeRouterHop      time.Duration
+	prefill              int
+	set                  map[string]bool
+	// inputTokensRead says inputTokens was read from the source's cycles (a
+	// day plan's bucket, a backtest's step), not stated
+	// (whatifapi.Knobs.PromptTokensRead).
+	inputTokensRead bool
 	// prefixHit is a stated prefix-cache hit rate, nil the measured one (a
 	// report shape, at-replicas --shape).
 	prefixHit *float64
+	// prefixHitRead says prefixHit was read from the source (the load
+	// cycles, --shape load), not stated (whatifapi.Knobs.PrefixHitRead).
+	prefixHitRead bool
+	// prefillComputed is the prompt a backtest step's prefill pods computed
+	// a request (whatifapi.Knobs.PrefillComputedTokens), read beside the
+	// whole prompt inputTokens; 0 none. No flag sets it, and it is priced
+	// only with slo.SwitchTTFTPrefixAttention on (stepComputedPrompt).
+	prefillComputed float64
 	// assumeA is --assume-a, a TTFT flag (ttft.go).
 	assumeA time.Duration
+	// assumeTransferBase is --assume-transfer-base, a TTFT flag (ttft.go,
+	// transferPerToken): the KV transfer's fixed part per request; 0, the
+	// default, prices none, as before.
+	assumeTransferBase time.Duration
+	// flowControl is --flow-control, a TTFT flag (ttft.go): the router's flow
+	// control stated, on or off, in place of its inference from the queue series.
+	flowControl string
 	// priceRouterWait is --price-router-wait, a TTFT flag (ttft.go): opt-in,
 	// off by default.
 	priceRouterWait bool
+	// routerWaitInPrefill is --router-wait-in-prefill, a TTFT flag (ttft.go):
+	// on by default (plannerRouterWaitInPrefill), measured on router
+	// v1.0.0 only; --price-router-wait turns it off unless it is set too
+	// (routerWaitGivesWay).
+	routerWaitInPrefill bool
 	// psOnsets is --ps-onsets, chargeDecodeGate --charge-decode-gate and
 	// prefillRunningCap --prefill-running-cap, TTFT flags (ttft.go): off by
 	// default, as in the SLO analyzer.
@@ -75,6 +160,69 @@ type answerFlags struct {
 	// engineTPOT says R_q was read from the engine's TPOT histogram
 	// (tpotRatioFor).
 	engineTPOT bool
+	// imbalanceAcrossCounts is --imbalance-across-counts, a TTFT flag
+	// (ttft.go): on by default (plannerImbalanceAcrossCounts),
+	// where the SLO analyzer's is off.
+	imbalanceAcrossCounts bool
+	// loadAwareRouter is --load-aware-router, a TTFT flag (ttft.go): f
+	// falls to 1 at the pooled prefill knee (whatif.Prefill.LoadAwareRouter);
+	// off by default (whatif.DefaultPlannerLoadAwareRouter).
+	loadAwareRouter bool
+	// vpPlateau is --prefill-vp-plateau: the replay reads V_P from the
+	// occupancy plateau (replayOptions); off by default.
+	vpPlateau bool
+	// hitAtCount is --prefill-hit-at-count: the replay turns
+	// saturation.SwitchPrefillHitAtCount on (replayOptions); off by default.
+	hitAtCount bool
+	// vpServiceLine is --prefill-vp-service-line: the replay turns
+	// saturation.SwitchPrefillVPServiceLine on (replayOptions); off by default.
+	vpServiceLine bool
+	// fLoadCurve is --prefill-f-load-curve: the replay turns
+	// saturation.SwitchPrefillFLoadCurve on (replayOptions), and f is priced
+	// against the load (f_load_curve.go); off by default.
+	fLoadCurve bool
+	// decodeLoopGain is --decode-loop-gain: every decode TPOT carries its
+	// loop gain, and one that amplifies its line's slope is flagged
+	// (decode_loop_gain.go); off by default.
+	decodeLoopGain bool
+	// experimentalTTFT is --experimental-ttft: the replay turns the TTFT
+	// model's off-by-default switches on (replayOptions); off by default.
+	experimentalTTFT bool
+	// rankMixtureTTFT is --experimental-ttft=v2: at-replicas prices its
+	// tables' TTFT with the experimental rank-mixture model, fitted on the
+	// recording (experimental_ttft_v2.go); refused elsewhere.
+	// rankMixtureNLLine is its =v2nl-line: the variant
+	// (whatif.QueueRankMixtureNLLine) in place of v2, rankMixtureTTFT set
+	// too.
+	rankMixtureTTFT, rankMixtureNLLine bool
+	// rankMixtureAgg is its =v2agg: the aggregated model
+	// (whatif.QueueRankMixtureAgg), rankMixtureTTFT set too.
+	rankMixtureAgg bool
+	// ttftFallback is the TTFT model fitted where the one the class table
+	// chose abstains (whatif.ClassModels.TTFTFallback), "" none.
+	ttftFallback string
+	// rankMixtureStratified is --rank-mixture-stratified, read with
+	// rankMixtureTTFT (whatifapi.ApplyTTFTModel): nil is the default
+	// (whatif.DefaultRankMixtureStratified).
+	rankMixtureStratified *bool
+	// rankMixtureFit is the variant's modes and the shortest fit window
+	// (rank_mixture_fit.go), read with rankMixtureTTFT.
+	rankMixtureFit rankMixtureFit
+	// tpotFit is --tpot-dist-min-fit-steps (rank_mixture_fit.go), read
+	// with tpotDistribution.
+	tpotFit tpotDistFit
+	// experimentalTPOT is --experimental-tpot (=v2): at-replicas prices its
+	// tables' TPOT p90 and p95 with the experimental per-request TPOT
+	// distribution, fitted on the recording (experimental_tpot.go); refused
+	// elsewhere. tpotDistribution is it read, and tpotModel the distribution
+	// it names (experimentalTPOTOf).
+	experimentalTPOT string
+	tpotDistribution bool
+	tpotModel        string
+	// fixedImbalance, above zero, is f at every prefill count above one,
+	// assumed: the report's sensitivity to f (fSensitivity). No flag sets
+	// it.
+	fixedImbalance float64
 	// window is the --prometheus mode's flags, capture's own, and its
 	// namespace the --namespace both modes take; captured is the window
 	// read, once it is. question names the command, and warn is where a
@@ -95,9 +243,11 @@ type capturedWindow struct {
 
 func (f *answerFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&f.recording, "recording", "", "a learner recording (.jsonl or .jsonl.gz) to answer from; this or --prometheus is required")
+	fs.BoolVar(&f.noSelfCheck, "no-self-check", false, "do not check the planner on the recording beside the answer")
 	fs.StringVar(&f.cycle, "cycle", "last", "the model's cycle to answer at: a number from 1, or last")
 	fs.StringVar(&f.model, "model", "", "the model to answer for; empty takes the recording's only model")
 	fs.StringVar(&f.window.namespace, "namespace", "", "the model's namespace; empty matches any (with --prometheus, the namespace to capture: required)")
+	fs.StringVar(&f.window.modelConfig, modelConfigFlag, "", modelConfigUsage)
 	fs.StringVar(&f.variant, "variant", "", "price this decode variant only; empty prices every decode variant")
 	fs.IntVar(&f.decode, "decode", 0, "decode replicas to price; 0 takes the recorded count")
 	fs.Int64Var(&f.batchCap, "batch-cap", 0, "batch cap per engine rank; 0 takes the one the analyzer priced at "+
@@ -106,6 +256,8 @@ func (f *answerFlags) register(fs *flag.FlagSet) {
 	fs.Float64Var(&f.outputTokens, "assume-output-tokens", 0, "mean output length to price at, in place of the recorded one (flagged)")
 	fs.Float64Var(&f.headroom, "headroom", 0, "the operating point as a fraction of the knee; default the policy's scaleUpThreshold")
 	fs.Float64Var(&f.tpotRatio, "assume-tpot-ratio", 0, "R_q, a TPOT percentile over its mean, assumed rather than learned (flagged)")
+	fs.StringVar(&f.assumeITLB, "assume-itl-b", "", "the decode line's intercept B (12ms), or floor for B from the floor read below the band, "+
+		"where the recording measured none (PinnedDefaultB); the slope is refitted through it (flagged AssumedITLB)")
 	fs.Uint64Var(&f.seed, "seed", whatif.DefaultResampling().Seed, "the seed of the bands' bootstrap")
 	fs.StringVar(&f.output, "o", outputText, "output: text or json")
 	fs.StringVar(&f.output, "output", outputText, "output: text or json (the same as -o)")
@@ -113,16 +265,36 @@ func (f *answerFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&f.ttftPercentile, "ttft-percentile", "", "the TTFT percentile, in percent (90); on replicas-to-slo, default the policy's, else 90")
 	fs.Float64Var(&f.assumeVP, "assume-vp", 0, "V_P, a prefill pod's prompt tokens per second, in place of the learned one (flagged)")
 	fs.Float64Var(&f.assumePromptCV, "assume-prompt-cv", 0, "the prompt's coefficient of variation, 0 to 3, in place of the measured one or the default 2 (flagged)")
+	fs.StringVar(&f.flowControl, "flow-control", "", "the router's flow control, on or off, in place of its inference from the queue series (flagged as stated)")
 	fs.Float64Var(&f.arrivalCV2, "arrival-cv2", 0, "Ca^2, the arrivals' squared coefficient of variation at the prefill queue, in place of Poisson's 1 (flagged)")
 	fs.DurationVar(&f.assumeRouterHop, "assume-router-hop", 0, "the hop between the router and the engines (8ms), in place of the learned or default one (flagged)")
 	fs.IntVar(&f.prefill, "prefill", 0, "prefill replicas to price; 0 takes the recorded count")
 	fs.StringVar(&f.prefillVariant, "prefill-variant", "", "the prefill variant to price, when the model has several")
 	fs.DurationVar(&f.assumeA, "assume-a", 0, "a, the fixed latency one request pays on a prefill pod (11ms), in place of the learned one (flagged)")
-	fs.BoolVar(&f.priceRouterWait, "price-router-wait", whatif.DefaultPriceRouterWait, "opt-in, validated at one staircase step: price the flow-control gate past the prefill onset, its wait at the router and behind the burst it releases to one prefill pod (FlowControlWaitPriced); off, the wait is flagged AboveFlowControlOnset, a miss")
+	fs.DurationVar(&f.assumeTransferBase, "assume-transfer-base", 0, "replicas-to-slo and slo-to-rate only: the fixed part of the KV transfer per request, e.g. 20ms; the rest of the measured transfer scales with the tokens moved. Held at the measured transfer; ignored with none. Default 0: all of it scales (named on the assumed line)")
+	fs.BoolVar(&f.priceRouterWait, "price-router-wait", whatif.DefaultPriceRouterWait, "opt-in, validated at one staircase step: price the flow-control gate past the prefill onset, its wait at the router and behind the burst it releases to one prefill pod (FlowControlWaitPriced), for router v0.11.0; set, it turns the default --router-wait-in-prefill off")
+	fs.BoolVar(&f.routerWaitInPrefill, "router-wait-in-prefill", plannerRouterWaitInPrefill, "on by default, measured on router v1.0.0 only: take the router's wait past the prefill onset, up to 0.9 of the prefill knee, as inside the processor-sharing prefill price, so the figure stands (FlowControlWaitPriced) and a rate answer may pass the onset; on router v0.11.0 it reads short where the gate collapses, so set =false there (off, the wait is flagged AboveFlowControlOnset, a miss); --price-router-wait turns it off")
 	fs.BoolVar(&f.psOnsets, "ps-onsets", whatif.DefaultPSOnsets, "experimental, unvalidated: place the prefill flow-control onset on the processor-sharing model, the prompts past --prefill-running-cap counted as waiting")
 	fs.IntVar(&f.prefillRunningCap, "prefill-running-cap", 0, "with --ps-onsets, the most prompts a prefill pod computes at once (about max_num_batched_tokens over the prompt); 0 (unknown, the default) takes the lower of processor sharing at 1 and first come")
 	fs.BoolVar(&f.chargeDecodeGate, "charge-decode-gate", whatif.DefaultChargeDecodeGate, "experimental, unvalidated, slo-to-rate only: charge the time the decode flow-control gate is closed below its onset to the rate answer")
 	fs.StringVar(&f.inputBucket, "input-bucket", "", "not supported: per-bucket answers are the planner's M1")
+	fs.BoolVar(&f.loadAwareRouter, "load-aware-router", whatif.DefaultPlannerLoadAwareRouter, "state that the router scores each pod's queue (llm-d's EPP queue scorer): f is held to the load it was learned at, then falls to 1 at full load, so the prefill knee is the pooled one less the margin and f prices only the latency below it; off by default, because no recording says what the router scores")
+	fs.BoolVar(&f.vpPlateau, vpPlateauFlag, false, vpPlateauUsage)
+	fs.BoolVar(&f.hitAtCount, hitAtCountFlag, false, hitAtCountUsage)
+	fs.BoolVar(&f.vpServiceLine, vpServiceLineFlag, false, vpServiceLineUsage)
+	fs.BoolVar(&f.fLoadCurve, fLoadCurveFlag, false, fLoadCurveUsage)
+	fs.BoolVar(&f.decodeLoopGain, decodeLoopGainFlag, false, decodeLoopGainUsage)
+	fs.Var(experimentalTTFTValue{switches: &f.experimentalTTFT, v2: &f.rankMixtureTTFT, nlLine: &f.rankMixtureNLLine, agg: &f.rankMixtureAgg}, experimentalTTFTFlag,
+		experimentalTTFTUsage+". On at-replicas, =v2 instead prices the tables' TTFT with the experimental rank-mixture model, fitted on "+
+			"the --recording, and "+experimentalTTFTNLLineUsage)
+	fs.Var(optionalBool{&f.rankMixtureStratified, whatif.DefaultRankMixtureStratified}, rankMixtureStratifiedFlag, rankMixtureStratifiedUsage)
+	f.rankMixtureFit.registerModes(fs)
+	f.rankMixtureFit.registerWindow(fs)
+	f.tpotFit.register(fs)
+	fs.StringVar(&f.experimentalTPOT, experimentalTPOTFlag, "", "at-replicas only: =v2 prices the measured shape's (--shape measured) TPOT p90 and p95 with an "+
+		"experimental per-request TPOT distribution fitted on the --recording, around the planner's own mean; every percentile it prices "+
+		"is flagged TPOTDistribution and reads OUTSIDE VALIDATED REGION")
+	fs.BoolVar(&f.imbalanceAcrossCounts, "imbalance-across-counts", plannerImbalanceAcrossCounts, fmt.Sprintf("at a prefill count P1 has not learned, price f off a curve fitted to the counts it learned; with none learned, and with =false, max(%g, f) (flagged AssumedImbalance either way)", whatif.ImbalanceFloor))
 	f.window.registerWindow(fs)
 	fs.Lookup("prometheus").Usage = "answer from a window of this Prometheus (base URL), captured and generated in memory, in place of --recording"
 	fs.Lookup("from").Usage = "with --prometheus, the window's start: RFC 3339 or Unix seconds, to the millisecond (required)"
@@ -133,13 +305,33 @@ func (f *answerFlags) register(fs *flag.FlagSet) {
 func (f *answerFlags) check(fs *flag.FlagSet) error {
 	f.set = map[string]bool{}
 	fs.Visit(func(fl *flag.Flag) { f.set[fl.Name] = true })
+	routerWaitGivesWay(f.set, f.priceRouterWait, &f.routerWaitInPrefill)
 	if err := f.checkSource(); err != nil {
 		return err
 	}
 	if err := f.checkTTFT(); err != nil {
 		return err
 	}
+	model, err := experimentalTPOTOf(f.experimentalTPOT)
+	if err != nil {
+		return err
+	}
+	f.tpotDistribution, f.tpotModel = model != "", model
+	if err := f.rankMixtureFit.check(f.rankMixtureTTFT, f.rankMixtureNLLine); err != nil {
+		return err
+	}
+	if err := f.tpotFit.check(f.tpotDistribution); err != nil {
+		return err
+	}
 	switch {
+	case f.tpotDistribution && f.question != reportQuestion:
+		return usagef("--%s=%s is backtest's, day-plan's, serve's and at-replicas'", experimentalTPOTFlag, experimentalTPOTV2)
+	case f.tpotDistribution && f.recording == "":
+		return usagef("--%s=%s fits the model on a --recording", experimentalTPOTFlag, experimentalTPOTV2)
+	case f.rankMixtureTTFT && f.question != reportQuestion:
+		return usagef("--%s=%s is backtest's, day-plan's, predict's, serve's and at-replicas'", experimentalTTFTFlag, f.rankMixtureValue())
+	case f.rankMixtureTTFT && f.recording == "":
+		return usagef("--%s=%s fits the model on a --recording", experimentalTTFTFlag, f.rankMixtureValue())
 	case f.output != outputText && f.output != outputJSON:
 		return usagef("-o %q, want text or json", f.output)
 	case f.decode < 0:
@@ -150,6 +342,11 @@ func (f *answerFlags) check(fs *flag.FlagSet) error {
 		return usagef("--assume-input-tokens %g, want a finite length of at least 0", f.inputTokens)
 	case f.set["assume-output-tokens"] && !(f.outputTokens > 0 && finite(f.outputTokens)):
 		return usagef("--assume-output-tokens %g, want a finite length above 0", f.outputTokens)
+	}
+	if f.set["assume-itl-b"] {
+		if _, _, err := parseAssumeITLB(f.assumeITLB); err != nil {
+			return err
+		}
 	}
 	if _, err := f.cycleNumber(); err != nil {
 		return err
@@ -182,6 +379,8 @@ func (f *answerFlags) checkSource() error {
 // --batch-cap is then the engine's batch cap the window is captured with,
 // as capture's is (windowOptions), and the engine prices at it, so the
 // answer is the one capture, generate and --recording give, flag for flag.
+// A stated cap is taken as given: it is not held to the step budget
+// (saturation.SwitchPlannerCapAtStepBudget holds the analyzer's).
 func (f *answerFlags) pricedBatchCap() int64 {
 	if f.prometheus() {
 		return 0
@@ -211,59 +410,128 @@ func (f *answerFlags) cycleNumber() (int, error) {
 	return n, nil
 }
 
+// engineRowsFix is what an operator does about a recording whose engine rows
+// do not stand for the fleet (whatifapi.EngineRowsShort): the troubleshooting
+// guide's row says the same.
+const engineRowsFix = "scrape every rank's engine metrics and record again (capacity-planner troubleshooting guide)"
+
 // readState replays the recording to the cycle asked for: the --recording
 // file, or with --prometheus the window captured and generated in memory
 // (windowRecording). A file that cannot be read or is no recording, and a
-// model or a cycle the recording does not hold, are input errors; a
-// recording that fails inside the analyzers, or a replay cancelled, is an
-// internal one.
+// model or a cycle the recording does not hold, and a recording whose engine
+// rows do not stand for the fleet (whatifapi.EngineRowsShort), are input
+// errors; a recording that fails inside the analyzers, or a replay
+// cancelled, is an internal one.
 func (f *answerFlags) readState(ctx context.Context) (*learnreplay.State, error) {
-	name, data, err := f.recordingData(ctx)
+	name, src, err := f.recordingSource(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return f.stateOf(ctx, name, data)
+	defer func() { _ = src.Close() }()
+	st, err := f.stateOf(ctx, name, src)
+	if err != nil {
+		return nil, err
+	}
+	// The variants asked; an empty name counts every variant of the role,
+	// rows and replicas alike, where the server counts the variant it
+	// resolved. Both compare a role's rows with its own replicas.
+	sq, sv := learnreplay.StateQuery{Namespace: st.Namespace, ModelID: st.ModelID}, learnreplay.SeriesVariants{Prefill: f.prefillVariant, Decode: f.variant}
+	var cycles []learnreplay.CycleSample
+	var lat []learnreplay.CycleLatency
+	if f.withLatency {
+		cycles, lat, err = learnreplay.SeriesWithLatencyFrom(src.open, sq, sv)
+	} else {
+		cycles, err = learnreplay.SeriesFrom(src.open, sq, sv)
+	}
+	if cerr := src.unchanged(); cerr != nil {
+		return nil, cerr
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	series := seriesSamplesOf(cycles)
+	if f.withLatency {
+		f.series, f.latency = series, latencySamplesOf(lat)
+	}
+	if why := whatifapi.EngineRowsShort(series); why != "" {
+		// Every per-replica rate and knee would read low by the ranks the
+		// rows leave out (issue llm-d-incubation/llm-d-scaling-manager#331).
+		return nil, usagef("%s: %s; the planner reads a replica as its engine rows, so it answers nothing from this recording; %s", name, why, engineRowsFix)
+	}
+	f.checkRecording(ctx, st, src)
+	return st, nil
 }
 
-// stateOf is readState on a recording already read: data, gunzipped, and the
-// name its errors call it by.
-func (f *answerFlags) stateOf(ctx context.Context, name string, data []byte) (*learnreplay.State, error) {
-	rec, err := learnrec.Read(data)
-	if err != nil {
-		return nil, usagef("%s: not a learner recording: %v", name, err)
-	}
-	if len(rec.Events) == 0 || rec.Events[0].Kind != learnrec.KindStart {
-		return nil, usagef("%s: not a learner recording: no start line", name)
-	}
+// stateOf is readState on a recording already opened: src, and the name its
+// errors call it by. It checks the recording first (recordingSource.check),
+// which sums it, and that the file did not change under its passes
+// (recordingSource.unchanged), before any error a changed file would cause:
+// a file rewritten under the check pass itself reads short or mixed, and
+// that is the change, not the bytes it left.
+func (f *answerFlags) stateOf(ctx context.Context, name string, src *recordingSource) (*learnreplay.State, error) {
 	cycle, _ := f.cycleNumber()
-	st, err := learnreplay.StateAt(ctx, data, learnreplay.Options{},
-		learnreplay.StateQuery{Namespace: f.window.namespace, ModelID: f.model, Cycle: cycle})
-	var q *learnreplay.QueryError
+	q := learnreplay.StateQuery{Namespace: f.window.namespace, ModelID: f.model, Cycle: cycle}
+	var ro learnreplay.ReadOptions
+	if f.readSeries != nil {
+		// The check reads every line: it counts the model's cycles as it
+		// goes, and the replay is the only other pass.
+		ro = learnreplay.ReadOptions{Models: learnreplay.NewModelCounter(q), Series: f.readSeries}
+		src.observe = ro.Models.Observe
+	}
+	endCheck := whatifapi.StageOf(ctx, whatifapi.StageCheck)
+	err := src.check(name, f.recording)
+	endCheck()
+	src.observe = nil
+	if err != nil {
+		if cerr := src.unchanged(); cerr != nil {
+			return nil, cerr
+		}
+		return nil, err
+	}
+	// The check decoded the start line: the replay reads it from there.
+	ro.Start = src.start
+	endReplay := whatifapi.StageOf(ctx, whatifapi.StageReplay)
+	st, err := f.readStates(ctx, src.open, q, ro)
+	endReplay()
+	if cerr := src.unchanged(); cerr != nil {
+		return nil, cerr
+	}
+	var qe *learnreplay.QueryError
 	switch {
-	case errors.As(err, &q):
+	case errors.As(err, &qe):
 		return nil, usagef("%s: %v", name, err)
 	case err != nil:
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}
+	if !f.prometheus() {
+		// A --prometheus window carries the config in its capture already.
+		m, err := f.answerModelConfig()
+		if err != nil {
+			return nil, err
+		}
+		applyModelConfig(st, m, f.warn)
+	}
 	return st, nil
 }
 
-// recordingData is the recording to answer from, gunzipped, and the name
-// errors call it by: the --recording file, or the window --prometheus
-// names, captured and generated in memory.
-func (f *answerFlags) recordingData(ctx context.Context) (string, []byte, error) {
+// recordingSource is the recording to answer from, and the name errors call
+// it by: the --recording file, read in passes, or the window --prometheus
+// names, captured and generated in memory. The caller closes it. With
+// regularOnly (the server), a --recording that is no regular file is
+// refused (openRecording).
+func (f *answerFlags) recordingSource(ctx context.Context) (string, *recordingSource, error) {
 	if f.prometheus() {
 		data, err := f.windowRecording(ctx)
-		return redactedURL(f.window.prometheus), data, err
+		if err != nil {
+			return "", nil, err
+		}
+		return redactedURL(f.window.prometheus), memoryRecording(data), nil
 	}
-	data, err := os.ReadFile(f.recording)
+	src, err := openRecording(f.recording, f.regularOnly)
 	if err != nil {
 		return "", nil, usageError{err}
 	}
-	if data, err = gunzipped(data); err != nil {
-		return "", nil, usagef("%s: %v", f.recording, err)
-	}
-	return f.recording, data, nil
+	return f.recording, src, nil
 }
 
 // windowRecording is the recording `capacity-planner capture` and then `capacity-planner
@@ -319,11 +587,11 @@ func (f *answerFlags) captureAndGenerate(ctx context.Context) ([]byte, error) {
 func (f *answerFlags) sourceLine(st *learnreplay.State) string {
 	o := f.captured
 	if o == nil {
-		return ""
+		return selfCheckText(f.checked)
 	}
 	return fmt.Sprintf("answered for %s/%s from %s, %s to %s every %s (captured and generated in memory)\n",
 		st.Namespace, st.ModelID, redactedURL(f.window.prometheus),
-		o.from.Format(time.RFC3339), o.to.Format(time.RFC3339), o.step)
+		o.from.Format(time.RFC3339), o.to.Format(time.RFC3339), o.step) + selfCheckText(f.checked)
 }
 
 // prometheus reports whether the flags ask to answer from Prometheus
@@ -351,21 +619,157 @@ type pricedVariant struct {
 	// the analyzer's.
 	perRank int64
 	cycle   int
-	decode  whatif.Decode
-	shape   shape.Shape
+	// cycles is how many cycles the recording holds: a cycle before the
+	// last has later ones to answer at.
+	cycles int
+	decode whatif.Decode
+	shape  shape.Shape
+	// outputDispersion is the output spread D the shape was priced at as
+	// read, 0 where none was (shape.Shape holds 1 there): the fit's, or a
+	// backtest step's own (saturation.SwitchBacktestStepOutputDispersion).
+	outputDispersion float64
 	// check is the line against the recording's rows, the zero value with no
 	// line.
 	check whatif.LineCheck
 	// assumedIL and assumedOL say which lengths the flags assumed.
 	assumedIL, assumedOL bool
+	// ilRead says the assumed prompt was read from the source, not stated
+	// (answerFlags.inputTokensRead).
+	ilRead bool
 	// assumedHit says the prefix-hit rate was stated.
 	assumedHit bool
-	flags      []whatif.Flag
-	lines      whatif.LineResamples
+	// hitRead says that hit was read from the source, not stated
+	// (answerFlags.prefixHitRead).
+	hitRead bool
+	// kvSource says where the decode KV per request came from (residentKV).
+	kvSource string
+	// bandFloor is the ITL band floor the replay adapted to the fleet's fill
+	// (learnreplay.State.ITLBandFloor), and bandPolicyFloor the policy's it
+	// replaced; 0 where the policy's stood.
+	bandFloor, bandPolicyFloor float64
+	flags                      []whatif.Flag
+	// notes are the engine configurations the decode model does not cover
+	// (engineNotes), each also in flags.
+	notes []engineNote
+	lines whatif.LineResamples
+	// model is the model served, and stated the pricing flags set that put
+	// every figure outside the envelope (statedOutside).
+	model  string
+	stated []string
+	// itlB is what --assume-itl-b did to the line (assumeIntercept), and api
+	// says the question came through the API, whose words a hint uses.
+	itlB interceptAssumption
+	api  bool
+	// loopGain is --decode-loop-gain: each TPOT priced at a rate carries its
+	// loop gain (withLoopGain).
+	loopGain bool
+}
+
+// Where the decode KV per request came from (pricedVariant.residentKV), as
+// the inputs carry it.
+const (
+	// kvMeasured is the KV a running request held on the recording's rows.
+	kvMeasured = "measured"
+	// kvMeasuredScaled is that reading scaled to the lengths asked.
+	kvMeasuredScaled = "measured, scaled to the shape asked"
+	// kvContext is no reading: the whole context, IL + D x OL/2.
+	kvContext = "context, no resident reading"
+	// kvDiscountFloor is a reading below the shape's prefix-hit discount,
+	// priced at the discount.
+	kvDiscountFloor = "measured below the prefix-hit discount, priced at it"
+	// kvAboveContext marks a reading above shape.AboveContextFactor times the
+	// whole context, priced as read: an engine's own KV beyond the context (an
+	// indexer's keys, a draft model's KV) is real, but a reader should see it.
+	kvAboveContext = ", above the context"
+	// kvSGLangContext is an SGLang reading above the whole context, priced at
+	// the context.
+	kvSGLangContext = "measured above the context on SGLang, priced at the context"
+)
+
+// residentKV is the KV one running request holds on the decode side, as the
+// decode line is priced at, and sets kvSource.
+//
+// A prefix-cache hit saves compute, but on the decode side the whole context
+// is resident: a hit saves KV only where another running request holds the
+// same blocks (saturation's prefix_cache_kv.go). So the shape's KVreq, IL x
+// (1 - hit) + D x OL/2, is never the price. The price is the measured KV per
+// running request (learnreplay.ResidentKV), which also counts what the engine
+// holds beyond the context (an indexer's keys, a draft model's KV) and so is
+// not capped at it. A shape the flags state scales the reading by the ratio
+// of its context to the measured one's, keeping the measured overhead factor.
+// With no reading, the whole context, IL + D x OL/2. The reading is priced by
+// shape.PriceResident, the rule the controller's analyzer shares
+// (saturation.SwitchKVPerRequestAboveContext).
+//
+// A reading is held above the discount, as the controller's analyzer holds
+// it (withResidentKV): below it is requests part way through their prefill,
+// or a spread of output lengths D under-states, not more sharing than the hit
+// rate allows, and pricing it would raise the knee.
+//
+// On SGLang a reading is held at the whole context: SGLang publishes the
+// busiest rank's usage and running count against the pod's whole capacity
+// (prefix_cache_kv.go), so on data-parallel attention it over-reads by about
+// the rank count, and the knee would come out that many times low.
+//
+// Not gated by count as the analyzer's reading is: few requests read a prefix
+// they truly share high, each carrying the whole of it, so a window of low
+// concurrency on a shared prefix prices the knee low, at most by 1/(1 - hit).
+// That errs towards more replicas; a reading above shape.AboveContextFactor
+// times the context says so in its source.
+func (pv *pricedVariant) residentKV() float64 {
+	whole := pv.shape.Context()
+	r, m := pv.state.Resident, pv.state.Shape
+	// The reading is of the fit's traffic, so its context is at the fit's
+	// spread, which a backtest step may price over with its own
+	// (saturation.SwitchBacktestStepOutputDispersion).
+	measured := shape.New(m.InputTokens, m.OutputTokens, 0).WithOutputDispersion(m.OutputDispersion).KVreq
+	var kv float64
+	switch {
+	case !r.Read() || !(measured > 0):
+		pv.kvSource = kvContext
+		return whole
+	case pv.assumedIL || pv.assumedOL:
+		pv.kvSource, kv = kvMeasuredScaled, r.PerRequest*whole/measured
+	default:
+		pv.kvSource, kv = kvMeasured, r.PerRequest
+	}
+	sglang := pv.state.Params != nil && pv.state.Params.Engine == inferenceengine.EngineSGLang
+	kv, how := pv.shape.PriceResident(kv, sglang)
+	switch how {
+	case shape.ResidentAtDiscount:
+		pv.kvSource = kvDiscountFloor
+	case shape.ResidentHeldAtContext:
+		pv.kvSource = kvSGLangContext
+	case shape.ResidentAboveContext:
+		pv.kvSource += kvAboveContext
+	}
+	return kv
 }
 
 // assumed reports a shape the flags assumed, in part or whole.
 func (pv pricedVariant) assumed() bool { return pv.assumedIL || pv.assumedOL || pv.assumedHit }
+
+// noRoleHint is what to add to "the model has N decode variants" when every
+// one of them reads as both roles (an empty role reads as both), which is what
+// a capture gives a P/D fleet when it could not tell the roles apart. Naming
+// one would then price a prefill variant as decode; the fix is the role map.
+func noRoleHint(variants []pricedVariant) string {
+	for _, pv := range variants {
+		if domain.CanonicalRole(pv.state.Role) != domain.RoleBoth {
+			return ""
+		}
+	}
+	return fmt.Sprintf("; all %d were recorded as serving both roles. For a P/D fleet, record again with each Pod's role "+
+		"(capture --role-of, or a role label such as llm-d.ai/role)", len(variants))
+}
+
+// residenceUnread is a P/D decode figure priced, on
+// saturation.SwitchDecodeResidencePull, without the KV pull in its residence:
+// the decode engine read no finite TTFT, read it with requests waiting on
+// decode capacity, whose wait holds no KV, or read it in a window whose
+// decode backlog is unread (always, on an engine without
+// num_requests_waiting_by_reason).
+const residenceUnread whatif.Flag = "ResidenceUnread"
 
 // decodeVariants is the variants a question prices: every variant that is not
 // prefill (decode, and aggregated, whose line prices decode too), or the one
@@ -381,10 +785,13 @@ func (f *answerFlags) decodeVariants(st *learnreplay.State) ([]pricedVariant, er
 		if f.variant != "" && vs.Variant != f.variant {
 			continue
 		}
-		pv := pricedVariant{state: vs, cycle: st.Cycle}
+		pv := pricedVariant{state: vs, cycle: st.Cycle, cycles: st.Cycles, model: st.ModelID, stated: f.statedOutside(),
+			api: f.hintSource() == hintAPIRecording || f.hintSource() == hintAPIPrometheus}
+		f.assumeIntercept(&pv)
+		vs = pv.state
 		il, ol := vs.Shape.InputTokens, vs.Shape.OutputTokens
 		if f.set["assume-input-tokens"] {
-			il, pv.assumedIL = f.inputTokens, true
+			il, pv.assumedIL, pv.ilRead = f.inputTokens, true, f.inputTokensRead
 		}
 		if f.set["assume-output-tokens"] {
 			ol, pv.assumedOL = f.outputTokens, true
@@ -393,9 +800,16 @@ func (f *answerFlags) decodeVariants(st *learnreplay.State) ([]pricedVariant, er
 		// length is asked: as the prompt's cv (prefillShape).
 		hit := vs.Shape.PrefixHitRate
 		if f.prefixHit != nil {
-			hit, pv.assumedHit = *f.prefixHit, true
+			hit, pv.assumedHit, pv.hitRead = *f.prefixHit, true, f.prefixHitRead
 		}
-		pv.shape = shape.New(il, ol, hit).WithOutputDispersion(vs.Shape.OutputDispersion)
+		d := vs.Shape.OutputDispersion
+		if st.StepOutputDispersion && f.stepOutputDispersion >= 1 {
+			// A backtest step's own spread, as its lengths are its own
+			// (saturation.SwitchBacktestStepOutputDispersion): the fit's
+			// last minutes may have carried other traffic.
+			d = f.stepOutputDispersion
+		}
+		pv.shape, pv.outputDispersion = shape.New(il, ol, hit).WithOutputDispersion(d), d
 		replicas := vs.Replicas
 		if f.decode > 0 {
 			replicas = f.decode
@@ -406,16 +820,64 @@ func (f *answerFlags) decodeVariants(st *learnreplay.State) ([]pricedVariant, er
 		}
 		perRank := pv.perRank
 		pv.decode = whatif.Decode{
-			Line: vs.Line, Band: band, CapacityTokens: vs.CapacityTokens,
-			KVPerRequest: pv.shape.KVreq, OutputTokens: pv.shape.AvgOutputTokens,
+			Line: vs.Line, Band: band, CapacityTokens: busiestRankCapacity(vs),
+			KVPerRequest: pv.residentKV(), OutputTokens: pv.shape.AvgOutputTokens,
 			ReplicaCap: perRank * int64(max(vs.Ranks, 1)), Replicas: replicas, Tier: vs.Tier,
-			BelowBand: whatif.BelowBand{Read: true, LeastITL: vs.BelowBandITL},
+			// A typed B is a guess: the line is not read below the band from
+			// it. A B from the floor puts the line through the floor itself.
+			BelowBand: whatif.BelowBand{Read: !pv.itlB.Applied || pv.itlB.Source == itlBFromFloor, LeastITL: vs.BelowBandITL,
+				LeastSequences: vs.BelowBandLeastSequences, ByCount: vs.BelowBandByCount},
+			AssumedB: pv.itlB.Applied,
+		}
+		if st.DecodeResidencePull && domain.CanonicalRole(vs.Role) == domain.RoleDecode && slices.ContainsFunc(st.Variants, func(v learnreplay.VariantState) bool {
+			return domain.CanonicalRole(v.Role) == domain.RolePrefill
+		}) {
+			// A P/D decode holds the KV from the pull: the decode engine's
+			// TTFT at the prompt priced (saturation.SwitchDecodeResidencePull).
+			// One read with requests waiting on decode capacity is a queue,
+			// and a waiting request holds no KV; a window whose decode rows
+			// did not say why they waited (BacklogUnread) may be one. Neither
+			// is priced, nor is an unread or non-finite TTFT, and the
+			// figures say so (residenceUnread). An aggregated variant
+			// prefills its own prompt and holds no pull.
+			if et := vs.DecodeTTFT.EngineTTFT; et.Waiting == 0 && !vs.DecodeTTFT.BacklogUnread &&
+				whatif.Finite(et.At(pv.shape.ILeff)) && et.At(pv.shape.ILeff) > 0 {
+				pv.decode.HeldBefore = et.At(pv.shape.ILeff)
+			} else {
+				pv.flags = append(pv.flags, residenceUnread)
+			}
+		}
+		if st.DecodeBurstFill && f.set["arrival-cv2"] && f.arrivalCV2 > 1 {
+			// Clustered arrivals put more sequences beside a request than
+			// the time average (saturation.SwitchDecodeBurstFill): its
+			// TPOT is read at that fill, from the Ca^2 stated, and says so.
+			// The decode admission chain stays Poisson (DecodeAdmission):
+			// its wait probability is not raised with the fill.
+			pv.decode.ArrivalCV2 = f.arrivalCV2
+			pv.flags = append(pv.flags, assumedArrivalCV2)
+		}
+		if pv.applySequenceAxis(st) {
+			vs = pv.state
+		}
+		if t := batchTerm(vs, pv.itlB.Applied); !t.IsZero() {
+			pv.decode.Batch = t
+			pv.flags = append(pv.flags, itlBatchTerm)
 		}
 		if pv.assumed() {
 			pv.flags = append(pv.flags, whatif.AssumedShape)
 		}
-		if vs.Shape.OutputDispersion == 0 {
+		if pv.itlB.Applied {
+			pv.flags = append(pv.flags, assumedITLB)
+		}
+		if d == 0 {
 			pv.flags = append(pv.flags, whatif.OutputSpreadUnread)
+		}
+		if vs.BusiestRankFill {
+			pv.flags = append(pv.flags, busiestRankFill)
+		}
+		if st.ITLBandFloor > 0 {
+			pv.bandFloor, pv.bandPolicyFloor = st.ITLBandFloor, st.ITLBandPolicyFloor
+			pv.flags = append(pv.flags, adaptedBandFloor)
 		}
 		switch vs.Tier {
 		case whatif.TierBorrowed:
@@ -429,9 +891,22 @@ func (f *answerFlags) decodeVariants(st *learnreplay.State) ([]pricedVariant, er
 				pv.flags = append(pv.flags, lineMismatch)
 			}
 		}
+		pv.loopGain = f.decodeLoopGain
+		pv.notes = pv.engineNotes()
+		for _, n := range pv.notes {
+			pv.flags = append(pv.flags, n.flag)
+		}
 		if vs.Refitted {
-			pv.lines = whatif.BootstrapLines(vs.Readings, whatif.Refit{Tier: vs.Tier, Line: vs.Line,
-				Baseline: vs.Baseline, MinSettled: vs.MinSettled, OneSided: vs.OneSided}, f.resampling())
+			fit := whatif.Refit{Tier: vs.Tier, Line: vs.Line, Baseline: vs.Baseline, MinSettled: vs.MinSettled, OneSided: vs.OneSided,
+				BelowBandITL: vs.BelowBandITL, HoldB: pv.itlB.Applied && pv.itlB.Source == itlBStated,
+				DrawB: vs.BandIntercept}
+			if vs.LineAtFloor {
+				// Each resample lifted by the line's rule
+				// (saturation.SwitchITLLineAtFloor), whether or not
+				// the line itself was.
+				fit.Floor = whatif.LineFloor{ITL: vs.BelowBandITL, Fill: vs.BelowBandFill}
+			}
+			pv.lines = whatif.BootstrapLines(vs.Readings, fit, f.resampling())
 		}
 		out = append(out, pv)
 	}
@@ -439,6 +914,74 @@ func (f *answerFlags) decodeVariants(st *learnreplay.State) ([]pricedVariant, er
 		return nil, usagef("--variant %q: no decode variant of that name at this cycle", f.variant)
 	}
 	return out, nil
+}
+
+// busiestRankFill is a decode line read at the busiest engine rank of a
+// data-parallel MoE engine (learnreplay.VariantState.BusiestRankFill): every
+// fill the answer names is that rank's, and the replica holds the sequences
+// of its mean fill, that fill over the busiest/mean ratio read.
+const busiestRankFill whatif.Flag = "BusiestRankFill"
+
+// busiestRankCapacity is the KV capacity a decode variant is priced at: its
+// own, or, for a line read at the busiest rank of a data-parallel MoE engine
+// (learnreplay.VariantState.BusiestRankFill), its own over the busiest/mean
+// rank fill ratio read. The line and the band are the busiest rank's, and
+// the sequences a replica holds at a busiest-rank fill k are those of the
+// mean fill k/ratio: the band's top prices the mean at Hi/ratio, where the
+// busiest rank reaches Hi (issue llm-d-incubation/llm-d-scaling-manager#312).
+// Without a ratio read the rows read the mean (BusiestRankKvUsageForITL), and
+// it is the whole capacity: optimistic by the spread no row showed.
+//
+// The ratio is of the ranks' one-minute peaks, so it is a lower bound on the
+// busiest/mean ratio of the moment where the hottest rank changes inside the
+// minute: the price stays optimistic by the difference.
+func busiestRankCapacity(vs learnreplay.VariantState) float64 {
+	if vs.BusiestRankFill && vs.BusiestRankRatio > 1 {
+		return vs.CapacityTokens / vs.BusiestRankRatio
+	}
+	return vs.CapacityTokens
+}
+
+// busiestRankAssumed is what a report and a TTFT answer list as assumed for
+// a decode line read at the busiest rank (busiestRankFill): the flag and the
+// ratio its capacity was priced at, as the text's flags line gives them; ""
+// for a line read on the mean.
+func (pv pricedVariant) busiestRankAssumed() string {
+	if !pv.state.BusiestRankFill {
+		return ""
+	}
+	return fmt.Sprintf("%s (%s)", busiestRankFill, busiestRankWords(pv.state.BusiestRankRatio))
+}
+
+// capacitySource is where a decode variant's priced capacity came from, for
+// the inputs the page shows: "" for the variant's own, or the busiest/mean
+// rank ratio it was divided by (busiestRankCapacity).
+func (pv pricedVariant) capacitySource() string {
+	if pv.state.BusiestRankFill && pv.state.BusiestRankRatio > 1 {
+		return fmt.Sprintf("the variant's over the busiest/mean rank fill ratio %.2f", pv.state.BusiestRankRatio)
+	}
+	return ""
+}
+
+// itlBatchTerm is a decode priced with the ITL term past the roofline the
+// replay fitted (saturation.SwitchITLBatchTerm, whatif.Decode.Batch): the ITL
+// at every priced fill is the line's plus that term at the batch it holds.
+const itlBatchTerm whatif.Flag = "ITLBatchTerm"
+
+// batchTerm is the batch term past the roofline a decode variant is priced
+// with: the one the replay fitted (saturation.SwitchITLBatchTerm), on the
+// line it was fitted against, and none on another. A stated intercept
+// (statedB) refits the line, and a line lifted to its floor
+// (saturation.SwitchITLLineAtFloor) is not the one whose residuals the term
+// was read on. Nor is a line read at the busiest engine rank
+// (saturation.SwitchMoEBusiestRank): the term's rows are each pod's mean
+// fill and running requests per rank, so their residuals against the
+// busiest rank's line are not the batch's cost.
+func batchTerm(vs learnreplay.VariantState, statedB bool) whatif.BatchTerm {
+	if statedB || vs.LineLift > 0 || vs.BusiestRankFill {
+		return whatif.BatchTerm{}
+	}
+	return vs.BatchFit.Term
 }
 
 // resampling is the bands' bootstrap: the page's, from --seed.
@@ -468,14 +1011,19 @@ func (pv pricedVariant) observedFillMax() (float64, bool) {
 	return hi, ok
 }
 
-// qualify adds the variant's own flags to an answer, and ExtrapolatedFill
-// when its fill lies above every reading; a NoLine refusal on a variant that
+// qualify adds the variant's own flags to an answer, ExtrapolatedFill when
+// its fill lies above every reading, and BatchBeyondFit when the batch at
+// that fill is past the most the line's fit rows held; a NoLine refusal on a variant that
 // learned no line says so by the cycle.
 func (pv pricedVariant) qualify(r whatif.Result) whatif.Result {
 	a, ok := r.(whatif.Answer)
 	if !ok {
 		if u, ok := r.(whatif.Unanswerable); ok && u.Reason == whatif.NoLine && pv.state.Line.IsZero() {
-			u.Detail = fmt.Sprintf("no ITL line learned by cycle %d", pv.cycle)
+			u.Detail = fmt.Sprintf("no ITL line learned by cycle %d", pv.cycle) + pv.noLineHint()
+			return u
+		}
+		if u, ok := r.(whatif.Unanswerable); ok && u.Reason == whatif.PinnedDefaultB {
+			u.Detail += pv.pinnedDefaultBHint()
 			return u
 		}
 		return r
@@ -486,8 +1034,18 @@ func (pv pricedVariant) qualify(r whatif.Result) whatif.Result {
 			flags = append(flags, fl)
 		}
 	}
-	if top, ok := pv.observedFillMax(); ok && a.Basis.Fill > top && !slices.Contains(flags, whatif.ExtrapolatedFill) {
+	// The line is read at the fill a request sees, above Basis.Fill where
+	// arrivals cluster (decode-burst-fill), so that is the fill checked.
+	if top, ok := pv.observedFillMax(); ok && pv.decode.SeenFill(a.Basis.Fill) > top && !slices.Contains(flags, whatif.ExtrapolatedFill) {
 		flags = append(flags, whatif.ExtrapolatedFill)
+	}
+	// The batch at that fill, against the most the line's fit rows held:
+	// the figure is printed as priced, and flagged.
+	if b, ok := pv.beyondFit(pv.decode.SeenFill(a.Basis.Fill)); ok {
+		if !slices.Contains(flags, batchBeyondFit) {
+			flags = append(flags, batchBeyondFit)
+		}
+		a.Basis.Batch = &b
 	}
 	a.Flags = flags
 	return a
@@ -502,6 +1060,12 @@ func (pv pricedVariant) band(r whatif.Result, value func(whatif.Decode) whatif.R
 	return whatif.BandAnswer(a, pv.lines, func(line itl.Model) (float64, bool) {
 		d := pv.decode
 		d.Line = line
+		if !d.Batch.UsableWith(line) {
+			// A resample too low for the term fitted on the point line is
+			// read on the line alone, not dropped: a dropped low-B resample
+			// would narrow the band on its optimistic side.
+			d.Batch = whatif.BatchTerm{}
+		}
 		got, ok := value(d).(whatif.Answer)
 		return got.Value, ok
 	})
@@ -526,14 +1090,90 @@ func (f *answerFlags) headroomFor(p *config.ScalingPolicy) float64 {
 // the engine's is the answer (whatif.EngineTPOTRatio): it says more than that
 // no histogram exists. Any other refusal of the router's stands: it says that
 // data is wrong. A refusal comes back as the Result the percentile answers
-// with.
+// with. A coarse R_q is refused per variant where that variant's decode step
+// is host-bound (onHostBound).
 func (f *answerFlags) tpotRatioFor(st *learnreplay.State, q float64) (whatif.TPOTRatio, []whatif.Flag, *whatif.Unanswerable) {
 	if f.set["assume-tpot-ratio"] {
 		return whatif.TPOTRatio{Value: f.tpotRatio, Assumed: true}, nil, nil
 	}
+	return f.tpotRatioRead(st, q)
+}
+
+// hostBoundRefusal refuses a TPOT percentile priced on vs where its R_q was
+// read off coarse buckets (whatif.CoarseTPOTBucket) and the variant's decode
+// step is host-bound: its line's intercept B measured (whatif.MeasuredIntercept,
+// not the least ITL above the band) and, with its floor below the band where
+// one was read, under hostBoundITL. The bucket grid then sets R_q, and the
+// tail it stands for is host jitter the line does not model: on the 0.6B
+// staircase the planner priced p90 TPOT at the mean while the fleet measured
+// a p90 1.3x and a p95 1.6x its mean (#291). Nil where it prices: an
+// assumed or refused R_q, fine buckets, or a line with no measured
+// intercept says nothing about the host. pv's line where --assume-itl-b
+// stated its intercept is the operator's, not a reading: onHostBound skips
+// it.
+func hostBoundRefusal(vs learnreplay.VariantState, r resolvedRatio) *whatif.Unanswerable {
+	if r.refused != nil || r.ratio.Assumed || !slices.Contains(r.flags, whatif.CoarseTPOTBucket) {
+		return nil
+	}
+	if vs.Tier == whatif.TierAboveBand || !whatif.MeasuredIntercept(vs.Tier, vs.Line) || !(vs.Line.B > 0) {
+		return nil
+	}
+	b := max(vs.Line.B, vs.BelowBandITL)
+	if b >= hostBoundITL {
+		return nil
+	}
+	hist := "router's"
+	if slices.Contains(r.flags, whatif.EngineTPOTHistogram) {
+		hist = "engine's"
+	}
+	return &whatif.Unanswerable{Reason: whatif.TPOTBucketTooWide,
+		Detail: fmt.Sprintf("the decode step is host-bound (the line's intercept and floor at most %.2f ms, under %.0f ms) and the %s TPOT histogram's "+
+			"q bucket is coarse: its tail is host jitter the line does not model, and the bucket grid would set the percentile; "+
+			"pass --assume-tpot-ratio for a flagged answer, or ask for the mean", b*1000, hostBoundITL*1000, hist)}
+}
+
+// onHostBound is res, a TPOT percentile priced on pv at R_q, refused where
+// pv's decode step is host-bound (hostBoundRefusal). Only a figure is
+// replaced: a refusal the library gave (Saturated, AboveDecodeOnset and the
+// rest) says more about the fleet than the histogram does, and stands. The
+// refusal carries no flags of its own; onRatio adds the read's.
+func onHostBound(res whatif.Result, pv pricedVariant, r resolvedRatio) whatif.Result {
+	if _, ok := res.(whatif.Answer); !ok || pv.itlB.Applied {
+		return res
+	}
+	if u := hostBoundRefusal(pv.state, r); u != nil {
+		return *u
+	}
+	return res
+}
+
+// tpotRatioRead is R_q as the histograms read it (tpotRatioFor). Where the
+// censored fit reads the router's buckets (saturation.SwitchTPOTRatioCensored),
+// it reads inside a coarse bucket rather than at its edge, so a coarse
+// engine's edge reading does not replace it: the switch is the remedy for
+// the coarse grid. A fine engine reading is a measurement where the fit is a
+// model of one, and stands as without the switch, so the switch never
+// refuses (hostBoundRefusal) what it priced off. Where the fit does not
+// read, the router's edge reading falls back to the engine's as without the
+// switch.
+func (f *answerFlags) tpotRatioRead(st *learnreplay.State, q float64) (whatif.TPOTRatio, []whatif.Flag, *whatif.Unanswerable) {
+	f.engineTPOT = false
 	r, flags, refused := whatif.TPOTRatio{}, []whatif.Flag(nil), &whatif.Unanswerable{Reason: whatif.NoTPOTHistogram,
 		Detail: "the recording carries no TPOT histogram; pass --assume-tpot-ratio for a flagged answer"}
-	if len(st.TPOTWindows) > 0 {
+	switch {
+	case len(st.TPOTWindows) > 0 && st.TPOTRatioCensored:
+		var fitted bool
+		r, flags, refused, fitted = whatif.TPOTRatioCensoredFit(st.TPOTWindows, q)
+		if fitted {
+			if slices.Contains(flags, whatif.CoarseTPOTBucket) && len(st.EngineTPOTWindows) > 0 {
+				if er, eflags, erefused := whatif.EngineTPOTRatio(st.EngineTPOTWindows, q); erefused == nil && !slices.Contains(eflags, whatif.CoarseTPOTBucket) {
+					f.engineTPOT = true
+					return er, eflags, nil
+				}
+			}
+			return r, flags, refused
+		}
+	case len(st.TPOTWindows) > 0:
 		r, flags, refused = whatif.TPOTRatioFromWindows(st.TPOTWindows, q)
 	}
 	coarse := refused == nil && slices.Contains(flags, whatif.CoarseTPOTBucket)
@@ -717,7 +1357,7 @@ func footer(st *learnreplay.State, variants []pricedVariant) string {
 // shapeText is the shape a variant was priced at and where each length came
 // from, and the spread of its output lengths where one was read.
 func (pv pricedVariant) shapeText() string {
-	if d := pv.state.Shape.OutputDispersion; d > 0 {
+	if d := pv.outputDispersion; d > 0 {
 		return fmt.Sprintf("%s, output spread D %.3f (measured)", pv.lengthsText(), d)
 	}
 	return pv.lengthsText()
@@ -789,11 +1429,11 @@ func wantsJSON(args []string) bool {
 
 // asJSONError writes err, a command's error before any answer was written,
 // as a JSON error object when args asked for JSON, and ends with its exit
-// code. Any other error, and an exit status (the output already written),
-// passes through.
+// code. Any other error, an exit status (the output already written), and a
+// run stopped by its context (a signal: execute says so) pass through.
 func asJSONError(question string, args []string, out io.Writer, err error) error {
 	var s exitStatus
-	if err == nil || errors.As(err, &s) || !wantsJSON(args) {
+	if err == nil || errors.As(err, &s) || errors.Is(err, context.Canceled) || !wantsJSON(args) {
 		return err
 	}
 	code := exitCode(err)

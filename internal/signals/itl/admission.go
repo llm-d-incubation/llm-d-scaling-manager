@@ -144,6 +144,28 @@ type Admission struct {
 	// first built it, before its review exempted them (aboveBandSettling).
 	// Only negative controls set it.
 	AboveBandWaitsAfterRestart bool
+	// BaselineFromFloor pins a key with no learned B through the floor read
+	// below the band in place of DefaultBaselineSec, once the key holds
+	// BelowBandMinReadings readings there (Reading.PinnedAtFloor): the
+	// BelowBandFloor quantile, read at its own fill, and the line through
+	// it and the mean of the pinned fit's readings (floorIntercept). A
+	// reading below the band is kept only from a replica past its settle
+	// whose fill held still (the steady gate), so a load step is not read as
+	// the floor. OneSidedAboveKSat is set against the pinned fit as it is
+	// against the default. A learned B ends it. Without it, as before, the
+	// default. The saturation analyzer sets it under its own switch (issue
+	// llm-d-incubation/llm-d-scaling-manager#169).
+	BaselineFromFloor bool
+	// HoldsFloorBaseline, with BaselineFromFloor, keeps the B a key's last
+	// pinned fit read from its floor for the cycles that read none: the
+	// floor's readings age out at DefaultObservationMaxAge, and a fleet held
+	// inside the band longer than that would go back to DefaultBaselineSec
+	// with no change in load (Tracker.heldFloorB, issue
+	// llm-d-incubation/llm-d-scaling-manager#333). A newer floor or a full
+	// fit replaces it; a pinned reading under it, or other engine
+	// arguments, ends it. Without it, as before, a cycle with no floor pins
+	// the default. The saturation analyzer sets it under its own switch.
+	HoldsFloorBaseline bool
 	// TierHysteresis latches the key's tier: the full fit is taken at the
 	// set values (DefaultMinSamples, DefaultMinKSpread), kept down to the
 	// clear values (DefaultClearMinSamples, DefaultClearKSpread), and within
@@ -151,12 +173,53 @@ type Admission struct {
 	// that prices DefaultTierSafeMargin more (tier_latch.go). Without it, as
 	// before, each cycle chooses alone.
 	TierHysteresis bool
+	// HoldsSteadySlope keeps a key's last A, when it was fitted on steady
+	// readings, in place of a pinned fit on every reading: the fit the
+	// window falls back to once fewer than DefaultMinSamples of its readings
+	// are steady (pinnedReadings). That fallback is for a fleet that has not
+	// settled yet. On a fleet that has, it is a ramp-down's readings: the
+	// minute's ITL still covers the load that just stopped while its mean
+	// fill falls, so each reads a steep slope, and the fit took them once
+	// the steady ones had aged out (issue
+	// llm-d-incubation/llm-d-scaling-manager#266). The hold ends where every
+	// hold does (SlopeHoldFor, Args), and a fit on steady readings replaces
+	// it; until then a fleet whose load keeps moving, such as a saturated
+	// one, keeps the A of its last steady fit, even where its slope has
+	// since risen and the held line prices under it; unlike the tier
+	// latch's hold, this one has no safe-side margin. A declined every-reading
+	// fit is still declined, not held. A key never fitted on steady
+	// readings holds nothing. Without it, as before, the fallback refits.
+	// The saturation analyzer sets it under a planner-only switch
+	// (saturation.SwitchITLHoldSteadySlope).
+	HoldsSteadySlope bool
 	// TierPrice is what a targeted line's price reads of the engine
 	// (PricedRate). The slo analyzer sets it; a line priced at a fixed fill
 	// has no need of it.
 	TierPrice TierPrice
 	// OLSLatched, on a refit only (Refit), is KeyReadings.OLSLatched.
 	OLSLatched bool
+	// RowWeighted weights each reading of the full fit (Fit) by its
+	// replica's generation token rate over the reading's window, where every
+	// reading of the fit carries one: a rate, not a count of tokens, the two
+	// in proportion only where every reading's window is as long. A
+	// reading's ITL is a mean over its tokens, so
+	// a quiet minute of a few tokens otherwise pulls the line as hard as a
+	// busy one (the expert review's ml-stats F3). Without it, or where any
+	// reading lacks its tokens, each reading weighs one, as before. The
+	// pinned fit is not changed. The saturation analyzer sets it under a
+	// planner-only switch (saturation.SwitchITLLineRowWeighted).
+	RowWeighted bool
+}
+
+// readingTokens is the weight a reading of rm takes in the full fit
+// (Observation.tokens): its generation token rate where known, and 0
+// without RowWeighted, so nothing else a reading holds changes.
+func (a Admission) readingTokens(rm domain.ReplicaMetrics) float64 {
+	if !a.RowWeighted || !rm.GenerationTokenRateKnown || !(rm.GenerationTokenRate > 0) ||
+		math.IsInf(rm.GenerationTokenRate, 0) {
+		return 0
+	}
+	return rm.GenerationTokenRate
 }
 
 // MaxNumSeqsSourceNone is Admission.MaxNumSeqsSource when no cap is stated:
@@ -181,7 +244,19 @@ type PolicyReader interface {
 // fitted within SlopeHoldFor, and not under other engine arguments. Arguments
 // unknown on either side are not a change, as the saturation analyzer's own
 // window reset (itlUnderArgs) treats them.
+//
+// An A fitted through a floor's B (heldSlope.floorB) is held only under
+// BaselineFromFloor. Live, a key without it never fits through a floor, but a
+// slope restored from a snapshot (RestoreSlope) can carry one: held, it
+// would price the line through the floor's B with the switch off, as the
+// capacity planner's replay did on every cycle of a restored recording
+// (issue llm-d-incubation/llm-d-scaling-manager#373). Nor is A paired with
+// another B (pin): it is the slope of the floor's line, not of the
+// default's, so it is not held at all.
 func (a Admission) mayHold(s heldSlope, now time.Time) bool {
+	if s.floorB > 0 && !a.BaselineFromFloor {
+		return false
+	}
 	if a.SlopeHoldFor > 0 && now.Sub(s.fittedAt) > a.SlopeHoldFor {
 		return false
 	}

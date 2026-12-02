@@ -40,6 +40,7 @@
         },
         "capacityTokens": 1162240,
         "kvPerRequest": 10777.874445030275,
+        "kvPerRequestSource": "context, no resident reading",
         "shape": {
           "inputTokens": 10770.115567753704,
           "inputSource": "measured",
@@ -66,26 +67,28 @@
           "gpuMemoryUtilization": 0.9,
           "gpuMemoryUtilizationSource": "not recorded",
           "blockSize": 128,
-          "blockSizeSource": "not recorded"
+          "blockSizeSource": "not recorded",
+          "attention": "unknown",
+          "moe": "unknown"
         }
       },
       "results": {
         "knee": {
           "refused": {
             "reason": "NoLine",
-            "detail": "no ITL line learned by cycle 105"
+            "detail": "no ITL line learned by cycle 105; the line needs a window in which decode's KV-cache use spans 0.30 or more between 0.15 and 0.80 full: record a busier window"
           }
         },
         "operatingRate": {
           "refused": {
             "reason": "NoLine",
-            "detail": "no ITL line learned by cycle 105"
+            "detail": "no ITL line learned by cycle 105; the line needs a window in which decode's KV-cache use spans 0.30 or more between 0.15 and 0.80 full: record a busier window"
           }
         },
         "meanTPOT": {
           "refused": {
             "reason": "NoLine",
-            "detail": "no ITL line learned by cycle 105"
+            "detail": "no ITL line learned by cycle 105; the line needs a window in which decode's KV-cache use spans 0.30 or more between 0.15 and 0.80 full: record a busier window"
           }
         }
       }
@@ -102,7 +105,9 @@
           "gpuMemoryUtilization": 0.9,
           "gpuMemoryUtilizationSource": "not recorded",
           "blockSize": 128,
-          "blockSizeSource": "not recorded"
+          "blockSizeSource": "not recorded",
+          "attention": "unknown",
+          "moe": "unknown"
         },
         "percentile": 0.9,
         "rate": 6.917093122652196,
@@ -111,7 +116,10 @@
         "replicasFrom": "recording",
         "vp": 130000,
         "vpSource": "assumed",
-        "fixedLatencySeconds": 0.011579102043789449,
+        "wholePromptTokens": 10920.73884349273,
+        "promptHitRate": 0,
+        "vpLearned": 11338.380000000001,
+        "fixedLatencySeconds": 0.014432285034633677,
         "fixedLatencySource": "learned",
         "imbalance": 1,
         "imbalanceSource": "one pod",
@@ -157,17 +165,22 @@
             "sensitivity": {
               "lo": 6.917093122652196,
               "hi": 9.358420107117677
+            },
+            "validation": {
+              "validated": false,
+              "label": "OUTSIDE VALIDATED REGION (arrivals not measured (Poisson assumed), measured at Ca^2 0.8 to 1.25)",
+              "outside": "arrivals not measured (Poisson assumed), measured at Ca^2 0.8 to 1.25"
             }
           }
         },
         "ttft": {
           "answer": {
-            "value": 4.752942320485787,
+            "value": 4.755795503476631,
             "unit": "s",
             "basis": {
               "fill": 0,
               "kneeRate": 8.137756614884937,
-              "floor": 0.45427486135652967,
+              "floor": 0.4571280443473739,
               "uncapped": 0,
               "boundBy": [],
               "tier": ""
@@ -182,12 +195,13 @@
               "AssumedPoissonArrivals"
             ],
             "parts": {
-              "independent": 4.752942320485787,
-              "pooled": 4.608934125978665,
+              "independent": 4.755795503476631,
+              "pooled": 4.611787308969509,
               "decodeShare": 0,
               "engineWait": 1.7408565206723094,
               "kvPullWait": 0,
-              "ownPrefill": 0.13446309173830542,
+              "kvPullUtilization": 0,
+              "ownPrefill": 0.13731627472914967,
               "decodeWait": 0,
               "firstStep": 0,
               "decodeEngine": 0.07385067939758301,
@@ -201,9 +215,14 @@
               "decodeKnee": 0
             },
             "sensitivity": {
-              "lo": 2.396292728904328,
-              "hi": 4.752942320485787,
+              "lo": 2.399145911895172,
+              "hi": 4.755795503476631,
               "refused": "Saturated"
+            },
+            "validation": {
+              "validated": false,
+              "label": "OUTSIDE VALIDATED REGION (prompt spread not measured (cv 2 assumed), measured at cv 0.0462 to 0.0721)",
+              "outside": "prompt spread not measured (cv 2 assumed), measured at cv 0.0462 to 0.0721"
             }
           }
         }
@@ -211,5 +230,5 @@
     }
   ],
   "exitCode": 3,
-  "note": "estimate from no readings of the line's own of a 105-cycle recording, not a guarantee; see basis (-o json); TTFT is UNVALIDATED until a fresh frozen run passes, and is not a bound: at the assumed prompt cv 2 it read 1.1x to 4.1x the router's percentile on the P2 recordings; at the sent spread (cv 0.06) up to 33% under it. V_P ASSUMED."
+  "note": "estimate from no readings of the line's own of a 105-cycle recording, not a guarantee; see basis (-o json); TTFT is not a bound, and is validated only where its figure says so: at the assumed prompt cv 2 it read 1.1x to 4.1x the router's percentile on the P2 recordings; at the sent spread (cv 0.06) up to 33% under it. V_P ASSUMED."
 }

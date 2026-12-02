@@ -107,6 +107,9 @@ const (
 	// the derived mu, no cap at all (the scale target unread).
 	batchCapNone    = "none"
 	batchCapDefault = "default"
+	// batchCapStepBudget is a cap the step budget lowered (atStepBudget,
+	// SwitchMuAtStepBudget and SwitchPlannerCapAtStepBudget).
+	batchCapStepBudget = "step-budget"
 )
 
 // BatchCapPlateauCycles is how many cycles in a row a pod's running count
@@ -126,9 +129,15 @@ const BatchCapRankSpread = 0.10
 
 // pricedBatchCap is one engine rank's batch cap a derived k2 is priced at,
 // and its source. A zero perRank is no cap: no derived k2 can be priced.
+// budget is how the rank's token budget is spent per request where that is
+// not I + O (decodeStepBudget); only the derived k2 reads it. itl is the
+// fill at which the variant's ITL line reaches the TPOT objective, which
+// holds the batch (k2ITLBound); the zero value holds nothing.
 type pricedBatchCap struct {
 	perRank int64
 	source  string
+	budget  stepBudget
+	itl     itlBatchBound
 }
 
 // learnedBatchCap is a variant's learned batch cap: the most sequences per

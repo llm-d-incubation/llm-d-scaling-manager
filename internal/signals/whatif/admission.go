@@ -99,6 +99,14 @@ func DecodeAdmission(d Decode, rate float64) Result {
 	if u := checkRate(rate); u != nil {
 		return *u
 	}
+	if !d.Prefill.IsZero() {
+		// The chain at the rate's own share; the knee is the share's
+		// fixed point (shareKnee), at or below the scaled line's.
+		if knee := d.shareKnee(); rate >= knee {
+			return refuse(Saturated, fmt.Sprintf("%.4g r/s at or above the knee %.4g r/s, with the prefill share", rate, knee))
+		}
+		d = d.atRate(rate)
+	}
 	p := d.full()
 	if p.slots > maxSlots {
 		return refuse(TooManySlots, fmt.Sprintf("%g slots on one replica, above the %d the chain holds", p.slots, maxSlots))
@@ -106,20 +114,27 @@ func DecodeAdmission(d Decode, rate float64) Result {
 	// Before the chain allocates: past the knee there is nothing to solve.
 	knee := d.kneeRate()
 	if rate >= knee {
-		return refuse(Saturated, fmt.Sprintf("%g r/s at or above the knee %g r/s", rate, knee))
+		return refuse(Saturated, fmt.Sprintf("%.4g r/s at or above the knee %.4g r/s", rate, knee))
 	}
 	c := int(p.slots)
 	ch, ok := birthDeath(rate/float64(d.Replicas), func(m int) float64 { return d.chainMu(float64(m)) }, c)
 	if !ok {
-		return refuse(Saturated, fmt.Sprintf("%g r/s per replica: the chain has no stationary state", rate/float64(d.Replicas)))
+		return refuse(Saturated, fmt.Sprintf("%.4g r/s per replica: the chain has no stationary state", rate/float64(d.Replicas)))
 	}
 	flags := p.flags()
 	if p.by == BoundBandTop {
 		flags = append(flags, KVBoundSlots)
 	}
+	// Each state is read at the floor of its own count (chainMu, readFill);
+	// the chain says so where its mean sequences sit under every count the
+	// floor saw, as the TPOT at the same rate does.
+	fill := ch.seqs * d.KVPerRequest / d.CapacityTokens
+	if _, extrapolated := d.readFill(fill); extrapolated {
+		flags = addFlags(flags, ExtrapolatedBelowFloor)
+	}
 	return Admission{
 		WaitProbability: ch.wait, Decay: ch.decay, Slots: c, Flags: flags,
-		Basis: Basis{Fill: ch.seqs * d.KVPerRequest / d.CapacityTokens, KneeRate: knee, BoundBy: []Bound{p.by}, Tier: d.Tier},
+		Basis: Basis{Fill: fill, KneeRate: knee, BoundBy: []Bound{p.by}, Tier: d.Tier},
 	}
 }
 

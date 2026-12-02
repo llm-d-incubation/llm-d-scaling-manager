@@ -7,7 +7,7 @@ tools:
   setup:
     note: Once per machine. The release's tools image, by the digest the release prints. Each person uses their own kubeconfig.
     run: |
-      TOOLS=ghcr.io/llm-d-incubation/llm-d-scaling-manager/tools@sha256:97ac9e064c4984fb109ca6e15e52d4716f91dc65245dd995e5636c8544cc1393
+      TOOLS=ghcr.io/llm-d-incubation/llm-d-scaling-manager/tools@sha256:30e0f157d368d4c345673c45163b7994a55ff659f308ffe8988ebd1544d0cbca
       mkdir -p ~/.smt && kubectl config view --minify --flatten > ~/.smt/kubeconfig && chmod 600 ~/.smt/kubeconfig
       smt() { docker run --rm --user "$(id -u):$(id -g)" \
         -v "${SMT_KUBECONFIG:-$HOME/.smt/kubeconfig}:/kube/config:ro" -v "$PWD:/work" "$TOOLS" "$@"; }
@@ -26,7 +26,7 @@ prerequisites:
   download:
     note: The release files. Pick the release you install.
     run: |
-      V=<release, for example v0.11.2>
+      V=<release, for example v0.13.1>
       URL=https://github.com/llm-d-incubation/llm-d-scaling-manager/releases/download/$V
       for f in namespaced settings preflight scaler-tls model-namespace keda-auth; do
         curl -fsSLO $URL/scaling-manager-$f.yaml
@@ -156,5 +156,8 @@ cleanup:
       kubectl delete -f scaling-manager-model-namespace.yaml --ignore-not-found
       kubectl delete -f scaling-manager-keda-auth.yaml --ignore-not-found
       kubectl delete secret scaling-manager-external-scaler-$NAMESPACE -n $KEDA_NS --ignore-not-found
+      kubectl delete servicemonitor,serviceaccount,secret -n $NAMESPACE --ignore-not-found \
+        -l app.kubernetes.io/component=epp-metrics,llm-d.ai/applied-for=$NAMESPACE
+      kubectl delete clusterrolebinding scaling-manager-epp-metrics-scraper-$NAMESPACE --ignore-not-found
   model:
     run: make benchmark-teardown BENCHMARK_NAMESPACE=${NAMESPACE}

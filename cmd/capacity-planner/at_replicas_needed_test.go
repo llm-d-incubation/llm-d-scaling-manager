@@ -10,7 +10,9 @@ import (
 )
 
 // The fleet a verdict says is needed rises with the load and is the fewest
-// replicas in all: for each shape, across a sweep of loads, its total never
+// replicas in all (the staircase states 1 GPU a replica for both roles, where
+// the fewest GPUs are the fewest replicas; TestAtReplicas_NeededFewestGPUs
+// checks unequal GPUs): for each shape, across a sweep of loads, its total never
 // falls as the load rises, it holds, and no fleet of one replica fewer in
 // all holds. The TTFT target is at p95, where decode admission sets most of
 // the 16k-prompt shape's TTFT: there a search that fixes decode at its own
@@ -52,7 +54,10 @@ func TestAtReplicas_NeededRisesWithLoad(t *testing.T) {
 				}
 				assert.True(t, holds(n.Prefill, n.Decode), "%s: %d + %d at %g r/s", shape, n.Prefill, n.Decode, load)
 				// Holding is monotone in each count, so no fleet of fewer in
-				// all holds when none of one fewer does.
+				// all holds when none of one fewer does. r.peak is unset, so
+				// needed asks nothing at the peak, and holding at the load is
+				// the whole test; with a peak above the load this oracle
+				// would also have to ask a cut role at the peak.
 				for d := 1; d <= total-2; d++ {
 					assert.False(t, holds(total-1-d, d), "%s at %g r/s: %d + %d holds, fewer than %d + %d",
 						shape, load, total-1-d, d, n.Prefill, n.Decode)

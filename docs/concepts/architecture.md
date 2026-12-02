@@ -170,7 +170,9 @@ registration; there is no other custom resource.
    and how much capacity the model needs for its load. Every other analyzer
    the policy lists (throughput, a custom one) works out the replicas it needs
    too, and the model is sized to the largest of those needs, in saturation's
-   units. The `slo` analyzer only observes and never changes the decision.
+   units. The `slo` analyzer only observes and never changes the decision,
+   except that a `tpot` target bounds how far saturation packs a decode
+   replica ([TPOT and decode packing](../reference/scaling-policy.md#how-a-tpot-target-bounds-decode-packing)).
 3. **Decide.** The optimizer splits that capacity across the model's
    variants. With no limiter it grows the variant with the lowest cost per
    unit of capacity (`variantCost` over what one replica serves) first. With
@@ -241,6 +243,16 @@ for the cluster-wide pieces first. Both steps are in [install in a
 namespace](../guides/install-in-namespace/). A [cluster-wide
 install](../guides/install-cluster-wide/) runs one controller for every
 namespace.
+
+The [one-manifest install](../guides/kubectl-install/) (v0.13.0 and
+later) is cluster-wide too, with one difference: the `watchNamespaces`
+setting takes effect without a restart, and selects the namespaces the
+controller acts in while its cache stays cluster-wide. The scaler refuses a
+ScaledObject in any other namespace, and the controller drops that
+namespace's InferencePools. It also runs its preflight checks itself, fills
+its own scaler certificates and KEDA's copy, reports each namespace's
+readiness as Events in that namespace, and writes a suggested ScaledObject
+per model server for you to review and apply.
 
 A cluster admin can also publish one policy in the `scaling-manager-policy` namespace.
 Self-managed controllers read it in place of their own. Two kinds do not:

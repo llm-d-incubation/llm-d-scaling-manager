@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"math"
 	"os"
@@ -19,6 +20,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/whatifapi"
 )
 
@@ -28,22 +30,58 @@ import (
 // request is priced once (planDay). A replay of a staircase takes seconds;
 // the commands below ask about the same few dozen times.
 var (
-	resolved   sync.Map // key: recording, model, variants -> func() (*whatifapi.Resolved, error)
+	resolved   sync.Map // key: resolveKey -> func() (resolvedDay, error)
 	planned    sync.Map // key: *Resolved and the request -> func() (*whatifapi.DayPlanResponse, error)
 	realResolv = resolveDay
 	realPlan   = planDay
 )
+
+// resolveKey names what resolve reads from a recording: the recording, the
+// inputs request the flags ask (the model, the variants, the self-check,
+// every switch and the experimental TTFT and TPOT models) and how those
+// models are fitted, and the class table, which chooses the models a source
+// is read with. Two command lines that resolve differently never share a
+// Resolved: one that left out the TPOT model handed a request another
+// model's decode series, or none.
+func resolveKey(f *dayPlanFlags) string {
+	in := f.inputs()
+	ttft, tpotSteps := f.fits(in)
+	b, err := json.Marshal(struct {
+		Recording string
+		Inputs    whatifapi.InputsRequest
+		TTFT      whatifapi.TTFTModelOptions
+		TPOTSteps int
+		Classes   string
+	}{f.recording, in, ttft, tpotSteps, fmt.Sprintf("%+v", whatif.ModelByClass)})
+	if err != nil {
+		panic(err)
+	}
+	return string(b)
+}
+
+// cachedResolve is resolve, once per resolveKey in cache, leaving f's
+// flags as the resolve left them: the models the class table chose, set on
+// every caller as on the first.
+func cachedResolve(cache *sync.Map, f *dayPlanFlags, resolve func(context.Context, *dayPlanFlags, io.Writer) (*whatifapi.Resolved, error)) (*whatifapi.Resolved, error) {
+	mine := *f
+	once, _ := cache.LoadOrStore(resolveKey(f), sync.OnceValues(func() (resolvedDay, error) {
+		g := mine
+		res, err := resolve(context.Background(), &g, io.Discard)
+		return resolvedDay{res: res, f: g}, err
+	}))
+	rd, err := once.(func() (resolvedDay, error))()
+	f.rankMixtureTTFT, f.rankMixtureNLLine, f.ttftFallback = rd.f.rankMixtureTTFT, rd.f.rankMixtureNLLine, rd.f.ttftFallback
+	f.rankMixtureFit.kvHold, f.rankMixtureFit.remainderSpread = rd.f.rankMixtureFit.kvHold, rd.f.rankMixtureFit.remainderSpread
+	f.tpotDistribution, f.tpotModel = rd.f.tpotDistribution, rd.f.tpotModel
+	return rd.res, err
+}
 
 func init() {
 	resolveDay = func(ctx context.Context, f *dayPlanFlags, warn io.Writer) (*whatifapi.Resolved, error) {
 		if f.recording == "" {
 			return realResolv(ctx, f, warn)
 		}
-		key := strings.Join([]string{f.recording, f.model, f.prefillVariant, f.decodeVariant}, "\x00")
-		once, _ := resolved.LoadOrStore(key, sync.OnceValues(func() (*whatifapi.Resolved, error) {
-			return realResolv(context.Background(), f, io.Discard)
-		}))
-		return once.(func() (*whatifapi.Resolved, error))()
+		return cachedResolve(&resolved, f, realResolv)
 	}
 	planDay = func(ctx context.Context, res *whatifapi.Resolved, req whatifapi.DayPlanRequest, schema string) (*whatifapi.DayPlanResponse, error) {
 		b, err := json.Marshal(req)
@@ -59,6 +97,13 @@ func init() {
 		}))
 		return once.(func() (*whatifapi.DayPlanResponse, error))()
 	}
+}
+
+// resolvedDay is one cached resolve of a day plan's source, with the
+// flags as the resolve left them.
+type resolvedDay struct {
+	res *whatifapi.Resolved
+	f   dayPlanFlags
 }
 
 // dayArgs are the day plan's golden question on the guide's sample
@@ -97,6 +142,12 @@ func TestDayPlanGolden(t *testing.T) {
 		{"day-plan-staircase-b-on", []string{"day-plan", "--recording", stair("ttft-staircase-b-on")}, 3},
 		{"day-plan-staircase-b-on-json", []string{"day-plan", "-o", "json", "--recording", stair("ttft-staircase-b-on")}, 3},
 		{"day-plan-staircase-b-off", []string{"day-plan", "--recording", stair("ttft-staircase-b-off")}, 3},
+		// Asked for the experimental models on a recording too short to fit
+		// them (under 12 h): each says it abstained, and the plan is the
+		// planner's own, figure for figure (TestDayPlanV2AbstainedIsTheDefault).
+		{"day-plan-staircase-b-on-v2", []string{"day-plan", "--recording", stair("ttft-staircase-b-on"), "--experimental-ttft=v2", "--experimental-tpot=v2"}, 3},
+		{"day-plan-staircase-b-on-v2-json", []string{"day-plan", "-o", "json", "--recording", stair("ttft-staircase-b-on"),
+			"--experimental-ttft=v2", "--experimental-tpot=v2"}, 3},
 	} {
 		t.Run(c.name, func(t *testing.T) { checkGolden(t, c.name, c.code, c.args) })
 	}
@@ -119,8 +170,11 @@ func TestDayPlanStaircaseRefusals(t *testing.T) {
 	onlyDecode, code := dayJSON(t, "--recording", stair("ttft-staircase-b-on"))
 	assert.Equal(t, 3, code)
 	require.Len(t, onlyDecode.Refused, 1)
-	assert.Equal(t, "NoPrefillCapacity", onlyDecode.Refused[0].Reason)
-	assert.Contains(t, onlyDecode.Refused[0].Hint, "--assume-vp")
+	// Its prefill pod never queued: V_P is the served peak, a lower bound
+	// (prefill-vp-served-unqueued), and the refusal is a, too few low-load
+	// minutes.
+	assert.Equal(t, "NoFixedLatency", onlyDecode.Refused[0].Reason)
+	assert.Contains(t, onlyDecode.Refused[0].Hint, "--assume-a")
 	assert.Zero(t, onlyDecode.Summary.Counts.Unmet, "a refusal of the source is no bucket's")
 	assert.Positive(t, onlyDecode.Summary.Counts.Sized)
 	for _, b := range onlyDecode.Buckets {
@@ -157,6 +211,54 @@ func TestDayPlanStaircaseRefusals(t *testing.T) {
 	for _, b := range full.Buckets {
 		require.NotNil(t, b.Needed.Prefill, "%s", b.Start)
 		assert.GreaterOrEqual(t, *b.Limit.Value, *b.SizedRate*(1-1e-9), "%s", b.Start)
+	}
+}
+
+// A decode line the planner refuses prices neither TPOT nor the decode knee.
+// With a assumed, prefill prices on these recordings, but no rule bounds
+// decode: no bucket is sized and no hour is judged, and the plan names the
+// decode knee, as at-replicas refuses the same fleet ("the decode knee is
+// not priced"). Sized on prefill's limit alone, decode read 1 replica in
+// every bucket (three-pods: 17 prefill + 1 decode at the busiest). Asked
+// with no TPOT, the same.
+func TestDayPlanUnpricedDecodeSizesNothing(t *testing.T) {
+	for name, c := range map[string]struct {
+		recording, tpot string
+		want            []string
+	}{
+		"pinned line":         {stair("ttft-three-pods"), "30ms", []string{"tpot:PinnedDefaultB", "decodeKnee:PinnedDefaultB"}},
+		"pinned line no tpot": {stair("ttft-three-pods"), "none", []string{"decodeKnee:PinnedDefaultB"}},
+		"no line":             {stair("ttft-saturated"), "30ms", []string{"tpot:NoLine", "decodeKnee:NoLine"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p, code := dayJSON(t, "--recording", c.recording, "--assume-a", "20ms", "--ttft", "2s@p90", "--tpot", c.tpot)
+			assert.Equal(t, 3, code)
+			assert.Zero(t, p.Summary.Counts.Sized)
+			assert.Positive(t, p.Summary.Counts.Refused)
+			assert.Nil(t, p.Summary.PeakNeeded)
+			require.NotEmpty(t, p.Buckets)
+			for _, b := range p.Buckets {
+				assert.Nil(t, b.Needed, "%s: a decode count no rule bounds", b.Start)
+			}
+			assert.NotEmpty(t, p.Summary.RefusedHours)
+			for _, h := range p.Hours {
+				assert.Nil(t, h.Needed, "%s", h.Start)
+				assert.Contains(t, []string{whatifapi.DayVerdictRefused, ""}, h.Verdict, "%s: judged with decode unpriced", h.Start)
+			}
+			reasons := make([]string, 0, len(p.Refused))
+			for _, r := range p.Refused {
+				reasons = append(reasons, r.Term+":"+r.Reason)
+				assert.Positive(t, r.Buckets, r.Term)
+				assert.NotContains(t, r.Hint, "--tpot none", "asking no TPOT does not price the knee")
+			}
+			assert.Equal(t, c.want, reasons)
+			require.NotEmpty(t, p.Refused)
+			assert.Contains(t, p.Refused[len(p.Refused)-1].Effect, "the decode knee is not priced")
+
+			// at-replicas says the same of the fleet the recording had.
+			out, _ := runCmd(t, "at-replicas", "--recording", c.recording, "--assume-a", "20ms", "--ttft", "2s@p90", "--tpot", "30ms")
+			assert.Contains(t, out, "the decode knee is not priced")
+		})
 	}
 }
 
@@ -201,6 +303,9 @@ func dayPlanParity() map[string]struct {
 			Assume: &whatifapi.Assume{VP: fp(30000)}, MinRequests: minReq, Step: "5m0s"}},
 		"day-plan-staircase-b-on-json": {dayPlanFlags{recording: stair("ttft-staircase-b-on")}, whatifapi.DayPlanRequest{
 			MinRequests: minReq, Step: "5m0s"}},
+		"day-plan-staircase-b-on-v2-json": {dayPlanFlags{recording: stair("ttft-staircase-b-on"), rankMixtureTTFT: true,
+			tpotDistribution: true, tpotModel: whatif.TPOTRenewalLognormal},
+			whatifapi.DayPlanRequest{MinRequests: minReq, Step: "5m0s", ExperimentalModels: true}},
 	}
 }
 
@@ -209,15 +314,30 @@ func dayPlanParity() map[string]struct {
 func TestDayPlanAPIParity(t *testing.T) {
 	for golden, c := range dayPlanParity() {
 		t.Run(golden, func(t *testing.T) {
+			// The models the command line was asked for, read before it
+			// resolves: it sets the flags of the models the class table
+			// chose, which the API's inputs choose by the same table.
+			askTTFT, askTPOT := c.flags.rankMixtureTTFT, c.flags.tpotDistribution
 			res, err := resolveDay(context.Background(), &c.flags, io.Discard)
 			require.NoError(t, err)
 			h := whatifapi.New(whatifapi.Config{Resolver: stubResolver{res}, WhatifSchema: "schema-v" + strconv.Itoa(schemaVersion)}).Handler()
-			code, body := apiPost(t, h, "/v1/inputs", whatifapi.InputsRequest{})
+			// Inputs resolved for the models the command line fitted.
+			var ask whatifapi.InputsRequest
+			if askTTFT {
+				ask.TTFTModel = string(whatif.QueueRankMixture)
+			}
+			if askTPOT {
+				ask.TPOTModel = whatif.TPOTRenewalLognormal
+			}
+			code, body := apiPost(t, h, "/v1/inputs", ask)
 			require.Equal(t, 200, code, "%s", body)
 			var in whatifapi.InputsResponse
 			require.NoError(t, json.Unmarshal(body, &in))
 			req := c.req
 			req.InputsID = in.InputsID
+			// The command line prices a day plan with the models the class
+			// table chose (it sets their flags); the API, where the plan asks.
+			req.ExperimentalModels = req.ExperimentalModels || c.flags.rankMixtureTTFT || c.flags.tpotDistribution
 			code, body = apiPost(t, h, "/v1/dayplan", req)
 			require.Equal(t, 200, code, "%s", body)
 			var api whatifapi.DayPlanResponse
@@ -231,6 +351,88 @@ func TestDayPlanAPIParity(t *testing.T) {
 			assert.Equal(t, cli, api)
 			assert.NotEmpty(t, api.Buckets)
 		})
+	}
+}
+
+// Two day plans on one recording that differ only in the TPOT model each
+// get the source resolved for their own model, whichever is asked first: the
+// tests' resolve cache keys on the model, so a plan never reads another
+// model's decode series.
+func TestDayPlanResolveCacheKeepsEachTPOTModel(t *testing.T) {
+	stub := func(_ context.Context, f *dayPlanFlags, _ io.Writer) (*whatifapi.Resolved, error) {
+		return &whatifapi.Resolved{TPOTModel: f.inputs().TPOTModel}, nil
+	}
+	models := []string{whatif.TPOTRenewalLognormal, whatif.TPOTPerLengthMixture}
+	for _, order := range [][]string{models, {models[1], models[0]}} {
+		t.Run(strings.Join(order, "-then-"), func(t *testing.T) {
+			var cache sync.Map
+			for _, model := range order {
+				f := dayPlanFlags{recording: stair("ttft-staircase-b-on"), tpotDistribution: true, tpotModel: model}
+				res, err := cachedResolve(&cache, &f, stub)
+				require.NoError(t, err)
+				assert.Equal(t, model, res.TPOTModel, "a plan asking for %s was resolved for another model", model)
+			}
+		})
+	}
+}
+
+// Every flag that changes what resolve reads names another resolution, and
+// a flag that only shapes the plan, or a default given explicitly, does not.
+func TestDayPlanResolveKeyNamesEveryResolveInput(t *testing.T) {
+	// The test binary turns the self-check off by default
+	// (selfcheck_init_test.go), where --no-self-check moves nothing: on, as
+	// the CLI runs, it moves the inputs request.
+	was := defaultSelfCheck
+	defaultSelfCheck = true
+	t.Cleanup(func() { defaultSelfCheck = was })
+	base := func() dayPlanFlags {
+		return dayPlanFlags{recording: stair("ttft-staircase-b-on"), rankMixtureTTFT: true, tpotDistribution: true,
+			tpotModel: whatif.TPOTRenewalLognormal}
+	}
+	moved := map[string]func(*dayPlanFlags){
+		"recording":          func(f *dayPlanFlags) { f.recording = stair("ttft-staircase-b-off") },
+		"model":              func(f *dayPlanFlags) { f.model = "model-02" },
+		"prefill variant":    func(f *dayPlanFlags) { f.prefillVariant = "p" },
+		"decode variant":     func(f *dayPlanFlags) { f.decodeVariant = "d" },
+		"no self-check":      func(f *dayPlanFlags) { f.noSelfCheck = true },
+		"vp plateau":         func(f *dayPlanFlags) { f.vpPlateau = true },
+		"hit at count":       func(f *dayPlanFlags) { f.hitAtCount = true },
+		"vp service line":    func(f *dayPlanFlags) { f.vpServiceLine = true },
+		"f load curve":       func(f *dayPlanFlags) { f.fLoadCurve = true },
+		"decode loop gain":   func(f *dayPlanFlags) { f.decodeLoopGain = true },
+		"experimental ttft":  func(f *dayPlanFlags) { f.experimentalTTFT = true },
+		"no ttft model":      func(f *dayPlanFlags) { f.rankMixtureTTFT = false },
+		"ttft model v2nl":    func(f *dayPlanFlags) { f.rankMixtureNLLine = true },
+		"kv hold":            func(f *dayPlanFlags) { f.rankMixtureFit.kvHold = true },
+		"remainder spread":   func(f *dayPlanFlags) { f.rankMixtureFit.remainderSpread = true },
+		"remainder server":   func(f *dayPlanFlags) { f.rankMixtureFit.remainderServer = true },
+		"min fit window":     func(f *dayPlanFlags) { f.rankMixtureFit.minFitWindow = 2 * time.Hour },
+		"no tpot model":      func(f *dayPlanFlags) { f.tpotDistribution, f.tpotModel = false, "" },
+		"tpot model":         func(f *dayPlanFlags) { f.tpotModel = whatif.TPOTPerLengthMixture },
+		"tpot min fit steps": func(f *dayPlanFlags) { f.tpotFit.minFitSteps = 8 },
+	}
+	b := base()
+	keys := map[string]string{resolveKey(&b): "base"}
+	for name, move := range moved {
+		f := base()
+		move(&f)
+		k := resolveKey(&f)
+		if other, ok := keys[k]; ok {
+			t.Errorf("%s resolves under the key of %s", name, other)
+		}
+		keys[k] = name
+	}
+	same := map[string]func(*dayPlanFlags){
+		"bucket":                    func(f *dayPlanFlags) { f.bucket = "15m" },
+		"min requests":              func(f *dayPlanFlags) { f.minRequests = 5 },
+		"assume vp":                 func(f *dayPlanFlags) { f.assumeVP = 30000 },
+		"min fit window at default": func(f *dayPlanFlags) { f.rankMixtureFit.minFitWindow = whatif.MinSpreadFitWindow },
+		"min fit steps at default":  func(f *dayPlanFlags) { f.tpotFit.minFitSteps = whatifapi.MinTPOTDistFitSteps },
+	}
+	for name, move := range same {
+		f := base()
+		move(&f)
+		assert.Equal(t, resolveKey(&b), resolveKey(&f), "%s only shapes the plan, or is the default: the same resolution", name)
 	}
 }
 
@@ -256,9 +458,11 @@ func day24h() []whatifapi.SeriesSample {
 	return out
 }
 
-// dayRequest is the 24-hour plan's question.
+// dayRequest is the 24-hour plan's question. It sizes each bucket for its
+// p95, which the tests on it check, not the default p95 less counting noise
+// (#295): the day's jitter is not counting noise.
 func dayRequest() whatifapi.DayPlanRequest {
-	return whatifapi.DayPlanRequest{SLO: &whatifapi.SLORequest{TTFT: &whatifapi.Objective{Statistic: "p95", Target: fp(0.5)},
+	return whatifapi.DayPlanRequest{SizeFor: whatifapi.SizeForP95, SLO: &whatifapi.SLORequest{TTFT: &whatifapi.Objective{Statistic: "p95", Target: fp(0.5)},
 		TPOT: &whatifapi.Objective{Statistic: statMean, Target: fp(0.004)}}, Assume: &whatifapi.Assume{VP: fp(30000)}}
 }
 
@@ -367,8 +571,8 @@ func TestDayPlanStaircaseNeededTotalRises(t *testing.T) {
 	assert.Positive(t, neededTotalRises(t, p.Buckets))
 }
 
-// The fleet a bucket had is judged whole at the bucket's rate. At 14:55 of
-// the day the fewest replicas in all are 3 prefill and 2 decode for 18.07
+// The fleet a bucket had is judged whole at the bucket's rate. At 14:50 of
+// the day the fewest replicas in all are 3 prefill and 2 decode for 17.97
 // r/s; the fleet that ran, 2 prefill and 3 decode, as many in all, serves it
 // too, so the bucket is no SLO risk, though prefill alone (2 against 3) reads
 // short. At 10:15 the fewest in all are 1 prefill and 2 decode, where a
@@ -385,7 +589,7 @@ func TestDayPlanVerdictIsTheFleetItHad(t *testing.T) {
 		t.Fatalf("no bucket at %s", hhmm)
 		return nil
 	}
-	b := at("14:55")
+	b := at("14:50")
 	require.NotNil(t, b.Needed.Prefill)
 	assert.Equal(t, whatifapi.DayNeeded{Prefill: ptrInt(3), Decode: 2}, *b.Needed)
 	assert.Greater(t, *b.Needed.Prefill, b.Actual.Prefill, "the case: prefill alone reads short")
@@ -403,6 +607,99 @@ func TestDayPlanVerdictIsTheFleetItHad(t *testing.T) {
 	}
 }
 
+// A day plan judges its buckets' trust as at-replicas judges its verdict's
+// (#298): on the b-on staircase with V_P and a assumed, every bucket sized
+// and exit 0, a self-check that found the TTFT figures inconsistent marks
+// each bucket that priced prefill not trusted, beside the hour's verdict
+// and in a line under the buckets, and the plan exits 4 (ExitUntrusted),
+// the plan still printed; one that found nothing inconsistent but did not
+// test a bucket's rate says not covered, and exits 0. A refusal's 3
+// outranks the 4.
+func TestDayPlanJudgesTrust(t *testing.T) {
+	args := slices.Concat([]string{"day-plan", "--recording", stair("ttft-staircase-b-on")}, dayStairAssumed)
+	plain, code := runCmd(t, args...)
+	require.Equal(t, 0, code, plain)
+	require.NotContains(t, plain, "self-check")
+	sc := &whatifapi.SelfCheck{Status: whatifapi.SelfCheckInconsistent, Untrusted: []string{"ttft"},
+		Covered: &whatifapi.SelfCheckCoverage{RateLo: 0.01, RateHi: 1000, Fleets: []whatifapi.FleetCounts{{Prefill: 2, Decode: 2}}}}
+	withCheck := func(t *testing.T, sc *whatifapi.SelfCheck) {
+		t.Helper()
+		cached := planDay
+		planDay = func(ctx context.Context, res *whatifapi.Resolved, req whatifapi.DayPlanRequest, schema string) (*whatifapi.DayPlanResponse, error) {
+			p, err := cached(ctx, res, req, schema)
+			if err != nil {
+				return nil, err
+			}
+			b, err := json.Marshal(p)
+			if err != nil {
+				return nil, err
+			}
+			var own whatifapi.DayPlanResponse
+			if err := json.Unmarshal(b, &own); err != nil {
+				return nil, err
+			}
+			c := *sc
+			own.SelfCheck = &c
+			own.JudgeTrust()
+			return &own, nil
+		}
+		t.Cleanup(func() { planDay = cached })
+	}
+
+	t.Run("not trusted", func(t *testing.T) {
+		withCheck(t, sc)
+		out, code := runCmd(t, args...)
+		assert.Equal(t, whatifapi.ExitUntrusted, code, out)
+		p, code := dayJSON(t, args[1:]...)
+		assert.Equal(t, whatifapi.ExitUntrusted, code)
+		require.Positive(t, p.Summary.Counts.Sized)
+		assert.Equal(t, p.Summary.Counts.Sized, p.Summary.Counts.Untrusted, "every bucket priced prefill")
+		for _, b := range p.Buckets {
+			if b.Verdict != "" {
+				assert.True(t, strings.HasPrefix(b.Trust, whatifapi.TrustNot+": the self-check found this recording's TTFT figures"), "%s: %q", b.Start, b.Trust)
+			}
+		}
+		for _, h := range p.Hours {
+			if h.Verdict != "" {
+				assert.Equal(t, whatifapi.TrustNot, h.Trust, h.Start)
+				assert.Regexp(t, h.Start.Format("2006-01-02 15:04")+` .*; not trusted\n`, out)
+			}
+		}
+		assert.Contains(t, out, fmt.Sprintf("self-check: %d bucket(s) not trusted: their verdicts rest on the TTFT figures, "+
+			"which the self-check found inconsistent with this recording.\n", p.Summary.Counts.Sized))
+	})
+	t.Run("not covered", func(t *testing.T) {
+		// Every fleet the plan had is one the check tested: the rate alone
+		// is not covered.
+		had, _ := dayJSON(t, args[1:]...)
+		fleets := []whatifapi.FleetCounts{}
+		for _, b := range had.Buckets {
+			if b.Actual != nil && !slices.Contains(fleets, *b.Actual) {
+				fleets = append(fleets, *b.Actual)
+			}
+		}
+		narrow := *sc
+		narrow.Status, narrow.Untrusted = whatifapi.SelfCheckWeak, nil
+		narrow.Covered = &whatifapi.SelfCheckCoverage{RateLo: 1000, RateHi: 2000, Fleets: fleets}
+		withCheck(t, &narrow)
+		out, code := runCmd(t, args...)
+		assert.Equal(t, 0, code, out)
+		p, _ := dayJSON(t, args[1:]...)
+		assert.Equal(t, p.Summary.Counts.Sized, p.Summary.Counts.NotCovered, "every sized bucket is below 1000 r/s")
+		assert.Contains(t, out, "; not covered by the self-check\n")
+		assert.Contains(t, out, fmt.Sprintf("self-check: %d bucket(s) not covered: it tested 1000.00 to 2000.00 r/s at ", p.Summary.Counts.Sized))
+		assert.NotContains(t, out, "not trusted")
+	})
+	t.Run("a refusal outranks", func(t *testing.T) {
+		tpot := *sc
+		tpot.Untrusted = []string{"tpot"}
+		withCheck(t, &tpot)
+		out, code := runCmd(t, "day-plan", "--recording", stair("ttft-staircase-b-on"))
+		assert.Equal(t, 3, code, out)
+		assert.Contains(t, out, "not trusted: their verdicts rest on the TPOT figures,", "decode sized alone rests on the TPOT figures")
+	})
+}
+
 // ptrInt is a pointer to n.
 func ptrInt(n int) *int { return &n }
 
@@ -411,4 +708,58 @@ func jsonStrict(b []byte, v any) error {
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
 	return dec.Decode(v)
+}
+
+// Asked for on a recording too short to fit them, the experimental models
+// abstain: the plan names each with why, and every figure, refusal and count
+// is the planner's own, under an id of its own. The flags are refused
+// without a recording, and a TPOT model the planner does not know is a usage
+// error.
+func TestDayPlanV2AbstainedIsTheDefault(t *testing.T) {
+	// The staircase is a P/D lab window, which the class table's short
+	// entry holds: without the table, only the flags ask.
+	withTable(t, nil)
+	plain, code := dayJSON(t, "--recording", stair("ttft-staircase-b-on"))
+	require.Equal(t, 3, code)
+	v2, code := dayJSON(t, "--recording", stair("ttft-staircase-b-on"), "--experimental-ttft=v2", "--experimental-tpot=v2")
+	require.Equal(t, 3, code)
+	assert.Nil(t, plain.TTFTModel)
+	assert.Nil(t, plain.TPOTModel)
+	require.NotNil(t, v2.TTFTModel)
+	require.NotNil(t, v2.TPOTModel)
+	assert.NotEmpty(t, v2.TTFTModel.Abstained, "the TTFT model abstains on a short window")
+	assert.NotEmpty(t, v2.TPOTModel.Abstained, "the TPOT model abstains on a short window")
+	assert.NotEqual(t, plain.DayPlanID, v2.DayPlanID)
+	assert.Equal(t, plain.Refused, v2.Refused)
+	assert.Equal(t, plain.Summary, v2.Summary)
+	assert.Equal(t, plain.Buckets, v2.Buckets)
+
+	_, code = runCmd(t, "day-plan", "--prometheus", "http://127.0.0.1:1", "--namespace", "x", "--experimental-ttft=v2")
+	assert.Equal(t, 2, code, "v2 fits its model on a recording")
+	_, code = runCmd(t, "day-plan", "--recording", stair("ttft-staircase-b-on"), "--experimental-tpot=v3")
+	assert.Equal(t, 2, code, "no TPOT model v3")
+}
+
+// A bucket a model priced marks its hour with the dagger, whatever zone
+// its start was read in, and the models' line counts what each priced.
+// No golden carries such a bucket: the public recordings are too short for
+// the models to fit.
+func TestDayPlanMarksTheHoursAModelPriced(t *testing.T) {
+	hour := time.Date(2026, 11, 6, 2, 0, 0, 0, time.UTC)
+	zoned := hour.Add(5 * time.Minute).In(time.FixedZone("x", 3600))
+	p := &whatifapi.DayPlanResponse{
+		Buckets: []whatifapi.DayBucket{
+			{Start: zoned, Status: whatifapi.BucketSized, Limit: &whatifapi.Figure{Flags: []string{string(whatif.RankMixtureTTFT)}}},
+			{Start: hour.Add(time.Hour), Status: whatifapi.BucketSized, Limit: &whatifapi.Figure{}},
+		},
+		TTFTModel: &whatifapi.TTFTModelInfo{Label: "Experimental TTFT model"},
+		TPOTModel: &whatifapi.TPOTModelInfo{Label: "Experimental TPOT model"},
+	}
+	p.Summary.Counts.Sized = 2
+	marked := experimentalHours(p)
+	assert.True(t, marked[hour.Unix()], "the hour of the bucket the model priced")
+	assert.False(t, marked[hour.Add(time.Hour).Unix()], "the hour of a bucket the planner priced")
+	text := dayModelsText(p)
+	assert.Contains(t, text, "Experimental TTFT model: priced 1 of the 2 sized buckets, each marked "+dagger)
+	assert.Contains(t, text, "Experimental TPOT model: priced 0 of the 2 sized buckets")
 }

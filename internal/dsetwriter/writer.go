@@ -19,12 +19,18 @@
 // nothing for a passive model (the external scaler's resolver decides), and it
 // holds a scale-down for the HPA's default stabilization window.
 //
+// A lower count is not done when it is written. The writer checks that the
+// role's child LeaderWorkerSets follow it, and reports a scale-down the
+// cluster refuses -- denied on the set, or on the children -- instead of
+// lowering the role again (scaledown.go).
+//
 // External roles are never written: their count is the role scaler's, and the
 // set controller ignores spec.replicas for them. KEDA plus the role scaler is
 // the preferred path; this one exists for sets that cannot take it.
 //
 // Off unless DSET_ROLE_WRITER is true, and on the leader only. It needs patch
-// on disaggregatedsets, which the installer grants with DSET_ROLE_WRITER=true.
+// on disaggregatedsets, which the install grants only when asked: make with
+// DSET_ROLE_WRITER=true, smt with --dset-role-writer.
 // See docs/reference/disaggregatedset.md.
 package dsetwriter
 
@@ -33,7 +39,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"strconv"
 	"sync"
 	"time"
 
@@ -61,18 +66,19 @@ const (
 	// manager owns a role's replicas; "force" takes them over (see Writer.apply).
 	OptInAnnotation = "scaling-manager.llmd.ai/role-writer"
 	// ModelIDAnnotation is the model the set serves, as the engine reports it
-	// (--served-model-name). Required.
-	ModelIDAnnotation = "scaling-manager.llmd.ai/model-id"
+	// (--served-model-name). Required. The names are registry's, shared with
+	// registry.WorkloadSource.
+	ModelIDAnnotation = registry.ModelIDAnnotation
 	// MinReplicasAnnotation is the fewest groups of every Static role while
 	// the model runs: an integer of 0 or more, default 1. A model parks at
 	// zero whatever it says.
-	MinReplicasAnnotation = "scaling-manager.llmd.ai/min-replicas"
+	MinReplicasAnnotation = registry.MinReplicasAnnotation
 	// MaxReplicasAnnotation is the most groups of every Static role: an
 	// integer of 1 or more and at least the minimum, default 10.
-	MaxReplicasAnnotation = "scaling-manager.llmd.ai/max-replicas"
+	MaxReplicasAnnotation = registry.MaxReplicasAnnotation
 	// ScalingPolicyAnnotation names the scaling policy tier, as the trigger's
 	// scalingPolicy does. Optional.
-	ScalingPolicyAnnotation = "scaling-manager.llmd.ai/scaling-policy"
+	ScalingPolicyAnnotation = registry.ScalingPolicyAnnotation
 )
 
 // FieldManager is the server-side apply field manager the writer applies as.
@@ -107,11 +113,6 @@ const DefaultDecisionTTL = 3 * time.Minute
 // Writer.ScaleDownWindow is unset: the HPA's default (behavior.scaleDown.
 // stabilizationWindowSeconds 300), which a KEDA-scaled role gets.
 const DefaultScaleDownWindow = 5 * time.Minute
-
-const (
-	defaultMin = 1
-	defaultMax = 10
-)
 
 var setGVK = schema.FromAPIVersionAndKind(constants.DisaggregatedSetAPIVersion, constants.DisaggregatedSetKind)
 
@@ -148,6 +149,12 @@ type Writer struct {
 	Namespaces []string
 	// AllNamespaces scans every namespace, for a cluster-scoped install.
 	AllNamespaces bool
+	// NamespacesFunc, when set, returns the namespaces to scan on each pass,
+	// in place of Namespaces and AllNamespaces: on the one-manifest install,
+	// the managed namespaces that hold the per-namespace grant
+	// (GrantedNamespaces), so the writer needs no patch on every set in the
+	// cluster. An error skips the pass.
+	NamespacesFunc func(ctx context.Context) ([]string, error)
 	// Interval between passes, and DecisionTTL, past which a positive
 	// decision no longer speaks for its role (the external scaler's rule).
 	Interval, DecisionTTL time.Duration
@@ -155,6 +162,14 @@ type Writer struct {
 	// it, as the HPA's stabilization window does. Zero is
 	// DefaultScaleDownWindow; negative is no window.
 	ScaleDownWindow time.Duration
+	// FollowTimeout is how long the child LeaderWorkerSets of a role may take
+	// to follow a lower count before the scale-down is reported as refused.
+	// Zero is DefaultFollowTimeout.
+	FollowTimeout time.Duration
+	// DeniedRetry is the first wait before a scale-down the API server denied
+	// is asked for again; it doubles with each denial, up to MaxDeniedRetry.
+	// Zero is DefaultDeniedRetry.
+	DeniedRetry time.Duration
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
 
@@ -171,6 +186,14 @@ type Writer struct {
 	noResolverLogged bool
 	// listFailed is the last list failure logged for each namespace.
 	listFailed map[string]string
+	// scaleDowns is each role's lower count the writer wrote or tried, until
+	// the cluster applies it or the count is raised (scaledown.go).
+	scaleDowns map[roleKey]*scaleDown
+	// childFailed is the last failed read of each set's children logged.
+	childFailed map[types.NamespacedName]string
+	// followed is every role whose children the writer has compared with
+	// its count once, at first sight.
+	followed map[roleKey]bool
 }
 
 type roleKey struct {
@@ -215,6 +238,13 @@ func (w *Writer) Pass(ctx context.Context) {
 	if w.AllNamespaces {
 		namespaces = []string{metav1.NamespaceAll}
 	}
+	if w.NamespacesFunc != nil {
+		var err error
+		if namespaces, err = w.NamespacesFunc(ctx); err != nil {
+			ctrl.LoggerFrom(ctx).Error(err, "Cannot tell which namespaces hold the role writer's grant; skipping this pass")
+			return
+		}
+	}
 	seen := map[roleKey]bool{}
 	for _, ns := range namespaces {
 		if ctx.Err() != nil {
@@ -249,18 +279,22 @@ func (w *Writer) listFailure(ctx context.Context, ns string, err error) {
 	}
 	kind := string(apierrors.ReasonForError(err))
 	if meta.IsNoMatchError(err) {
-		kind = "NoMatch"
+		kind = noMatch
 	}
-	if w.listFailed[ns] == kind {
+	// A plain error (a timeout) has no reason: kind "" must not match an
+	// absent entry.
+	if prev, logged := w.listFailed[ns]; logged && prev == kind {
 		return
 	}
 	w.listFailed[ns] = kind
 	logger := ctrl.LoggerFrom(ctx)
 	switch {
-	case kind == "NoMatch":
+	case kind == noMatch:
 		logger.Info("The DisaggregatedSet CRD is not installed: the role writer has nothing to scale until it is", "namespace", ns)
 	case apierrors.IsForbidden(err):
-		logger.Error(err, "The role writer may not list DisaggregatedSets: install with DSET_ROLE_WRITER=true, which grants get, list and patch on them, or turn the writer off", "namespace", ns)
+		logger.Error(err, "The role writer may not list DisaggregatedSets: it needs get, list and patch on them, which the install grants only when asked. "+
+			"Release install: the cluster admin runs smt admin-setup -n <namespace> --dset-role-writer (a cluster-wide install: smt install --scope cluster --dset-role-writer). "+
+			"make install: DSET_ROLE_WRITER=true make deploy-scaling-manager. Or turn the writer off: DSET_ROLE_WRITER=false", "namespace", ns)
 	default:
 		logger.Error(err, "Could not list DisaggregatedSets", "namespace", ns)
 	}
@@ -384,18 +418,7 @@ func EntryName(set, role string) string { return TargetName(set, role) + "-llmsm
 // can use -- not an integer, a negative minimum, a maximum below 1, or a
 // minimum above the maximum.
 func Bounds(set *unstructured.Unstructured) (lo, hi int32, err error) {
-	lo, err = annotationInt(set, MinReplicasAnnotation, defaultMin, 0)
-	if err != nil {
-		return 0, 0, err
-	}
-	hi, err = annotationInt(set, MaxReplicasAnnotation, defaultMax, 1)
-	if err != nil {
-		return 0, 0, err
-	}
-	if lo > hi {
-		return 0, 0, fmt.Errorf("%s %d is above %s %d", MinReplicasAnnotation, lo, MaxReplicasAnnotation, hi)
-	}
-	return lo, hi, nil
+	return registry.Bounds(set.GetAnnotations())
 }
 
 func (w *Writer) reconcile(ctx context.Context, set *unstructured.Unstructured, seen map[roleKey]bool) {
@@ -441,7 +464,13 @@ func (w *Writer) reconcile(ctx context.Context, set *unstructured.Unstructured, 
 		w.clearWarning(key)
 		return
 	}
-	plan := w.stabilize(key, roles, Plan(roles, decided, lo, hi))
+	held := w.followScaleDowns(ctx, set, roles, logger)
+	stable := w.stabilize(key, roles, Plan(roles, decided, lo, hi))
+	w.settleDenied(key, roles, stable)
+	plan := holdRefused(roles, stable, held, lo)
+	for role, why := range held {
+		logger.V(1).Info("Holding a role at its count: the cluster refused a lower one", "role", role, "reason", why)
+	}
 	changed := map[string]int32{}
 	for _, r := range roles {
 		if plan[r.Name] != r.Current {
@@ -466,10 +495,24 @@ func (w *Writer) reconcile(ctx context.Context, set *unstructured.Unstructured, 
 					"Apply the set server-side without replicas, or set "+OptInAnnotation+"=force: "+err.Error())
 			return
 		}
+		if isDenial(err) {
+			if lowered := w.recordDenied(key, roles, plan, err.Error()); len(lowered) > 0 {
+				// A scale-down the cluster gates (a drain first, say): bounded
+				// retries, and the roles it did not lower go on alone.
+				logger.Info("The API server denied a role scale-down; the role writer holds those roles and asks again later",
+					"roles", lowered, "replicas", changed, "error", err.Error())
+				w.event(set, corev1.EventTypeWarning, EventScaleDownRefused,
+					fmt.Sprintf("the API server denied writing role replicas %v, which lowers %v: %v. "+
+						"The writer holds those roles at their count, writes any other change without them, and asks again later",
+						changed, lowered, err))
+				return
+			}
+		}
 		logger.Error(err, "Could not write the role replicas", "replicas", plan)
 		w.warn(set, EventFailed, fmt.Sprintf("could not write role replicas %v: %v", changed, err))
 		return
 	}
+	w.recordWrite(key, roles, plan)
 	logger.Info("Wrote DisaggregatedSet role replicas", "replicas", changed)
 	w.clearWarning(key)
 	w.event(set, corev1.EventTypeNormal, EventScaled, fmt.Sprintf("role replicas %v", changed))
@@ -557,13 +600,24 @@ func (w *Writer) stabilize(set types.NamespacedName, roles []Role, plan map[stri
 	return out
 }
 
-// dropHistory forgets the scale-down history of every role of set.
+// dropHistory forgets the scale-down history and records of every role of
+// set.
 func (w *Writer) dropHistory(set types.NamespacedName) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for k := range w.history {
 		if k.set == set {
 			delete(w.history, k)
+		}
+	}
+	for k := range w.scaleDowns {
+		if k.set == set {
+			delete(w.scaleDowns, k)
+		}
+	}
+	for k := range w.followed {
+		if k.set == set {
+			delete(w.followed, k)
 		}
 	}
 }
@@ -576,6 +630,25 @@ func (w *Writer) forget(seen map[roleKey]bool) {
 	for k := range w.history {
 		if !seen[k] {
 			delete(w.history, k)
+		}
+	}
+	for k := range w.scaleDowns {
+		if !seen[k] {
+			delete(w.scaleDowns, k)
+		}
+	}
+	for k := range w.followed {
+		if !seen[k] {
+			delete(w.followed, k)
+		}
+	}
+	sets := map[types.NamespacedName]bool{}
+	for k := range seen {
+		sets[k.set] = true
+	}
+	for set := range w.childFailed {
+		if !sets[set] {
+			delete(w.childFailed, set)
 		}
 	}
 }
@@ -655,18 +728,4 @@ func (w *Writer) event(set *unstructured.Unstructured, kind, reason, msg string)
 	if w.Recorder != nil {
 		w.Recorder.Event(set, kind, reason, msg)
 	}
-}
-
-// annotationInt reads annotation key of set as a count of at least floor:
-// def when absent, an error when present and not such a count.
-func annotationInt(set *unstructured.Unstructured, key string, def, floor int32) (int32, error) {
-	v, ok := set.GetAnnotations()[key]
-	if !ok {
-		return def, nil
-	}
-	n, err := strconv.ParseInt(v, 10, 32)
-	if err != nil || n < int64(floor) {
-		return 0, fmt.Errorf("%s is %q, not an integer of %d or more", key, v, floor)
-	}
-	return int32(n), nil
 }

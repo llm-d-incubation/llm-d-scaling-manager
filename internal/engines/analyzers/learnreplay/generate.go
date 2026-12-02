@@ -99,6 +99,66 @@ type CaptureWindow struct {
 	Flags []string `learnrec:"omitzero"`
 	// Variants is every variant the capture found, by model and name.
 	Variants []CaptureVariant
+	// Optional is what the capture found of the optional series it
+	// checks but does not replay: cache tiers, KV offloading, KV
+	// transfer (whatifsource.OptionalSeries). Nothing reads it back; it
+	// says which of them the fleet exported in the window.
+	Optional []CaptureSeries `learnrec:"omitzero"`
+	// EngineConfigs is the engine configuration the cluster's own metrics
+	// stated for each variant in the window, one entry per configuration,
+	// carried across a short gap in its series: written once per change,
+	// not per cycle or per gap. Captured only with the capture's
+	// engine-detail option (learnrec.SchemaTimings); nothing reads it back,
+	// and Generate files each variant's Params as before. Where a
+	// controller's entry states a field a TTFT reads other than Params do,
+	// Flags says so (whatifsource.FlagEngineConfigDiffers).
+	EngineConfigs []CaptureEngineConfig `learnrec:"omitzero"`
+}
+
+// The sources of a CaptureEngineConfig.
+const (
+	// EngineConfigFromController is the scaling manager's
+	// llmsm_engine_config: the launch flags a controller parsed from the
+	// variant's Deployment or LeaderWorkerSet (step budget, batch cap,
+	// parallel sizes, expert parallelism, KV dtype, KV connector, the
+	// accelerator and GPUs per replica). Present only where a controller
+	// ran and Prometheus scraped it.
+	EngineConfigFromController = "llmsm_engine_config"
+	// EngineConfigFromCache is vLLM's vllm:cache_config_info: the engine's
+	// own CacheConfig (block size, KV dtype, GPU blocks, prefix caching,
+	// the memory share), as its Pods state it.
+	EngineConfigFromCache = "vllm:cache_config_info"
+)
+
+// CaptureEngineConfig is one configuration a variant's metrics stated, and
+// the steps it was read at: From the first, To the last. A gap of up to five
+// minutes in its series does not end it; a changed field, or a longer gap,
+// starts another entry. Labels is the series' labels less the scrape target's
+// and the variant's own (namespace, Pod, instance, model and variant names,
+// and vllm:cache_config_info's engine index), so two Pods that run one
+// configuration state one entry. llmsm_engine_config's engine label, the
+// engine's name, is kept.
+type CaptureEngineConfig struct {
+	ModelID, Variant string
+	Source           string
+	From, To         time.Time
+	Labels           map[string]string
+}
+
+// CaptureSeries is one optional series as the capture found it in the
+// window.
+type CaptureSeries struct {
+	Name string
+	// Present is whether the window held a sample of it. Err, when not
+	// empty, is why the check failed: then Present is false and says
+	// nothing.
+	Present bool   `learnrec:"omitzero"`
+	Err     string `learnrec:"omitzero"`
+	// Increase is a counter's increase over the window, summed over its
+	// series, and By the same per value of its breakdown label; a gauge or
+	// a histogram's buckets have neither.
+	Increase float64            `learnrec:"omitzero"`
+	By       map[string]float64 `learnrec:"omitzero"`
 }
 
 // CaptureVariant is one variant's engine configuration, filed in the store
@@ -109,7 +169,12 @@ type CaptureVariant struct {
 	Role        string
 	Accelerator string
 	GpuCount    int
-	Params      capacity.EngineParams
+	// AcceleratorMiB is the memory of one of the variant's GPUs in MiB, as
+	// its nodes' nvidia.com/gpu.memory label states it; 0 where
+	// kube-state-metrics gives none. Recorded for the reader of the capture;
+	// Generate does not read it.
+	AcceleratorMiB int `learnrec:"omitzero"`
+	Params         capacity.EngineParams
 }
 
 // CaptureCycle is one model's cycle at one step: the input every analyzer

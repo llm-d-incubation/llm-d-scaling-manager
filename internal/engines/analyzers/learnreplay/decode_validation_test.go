@@ -102,7 +102,7 @@ func medianOf(xs []float64) float64 {
 }
 
 // rowsOf is the rows of variant that served, of the cycles from start on, and
-// those of them off a ramp by the line check's rule (lineSamples.onRamp), read
+// those of them off a ramp by the line check's rule (itl.BelowBandKeeper.OnRamp), read
 // over every cycle so that a row just after start has its past.
 func rowsOf(cycles []decodeCycle, start int, variant string) (served, still []domain.ReplicaMetrics) {
 	l := newLineSamples()
@@ -112,7 +112,7 @@ func rowsOf(cycles []decodeCycle, start int, variant string) (served, still []do
 			if rm.VariantName != variant || !rm.Ready || rm.FromWarmPool {
 				continue
 			}
-			ramp := l.onRamp(rm.PodName, fillAt{k: rm.KvUsageForITL(), kvReq: rowShape(rm).KVreq, at: c.at}, policy.ITLSteadiness())
+			ramp := l.below.OnRamp(rm.PodName, rm.KvUsageForITL(), rowShape(rm).KVreq, c.at, policy.ITLSteadiness())
 			if i < start {
 				continue
 			}
@@ -190,7 +190,8 @@ func saturatedRow(rm domain.ReplicaMetrics) bool {
 }
 
 // kneeCheck is the frozen line's knee on one replica, at each saturated row's
-// shape, in tokens per second, against the tokens the replica made. rows are
+// shape and the KV its running requests held (rowResidentKV, as the planner
+// prices decode), in tokens per second, against the tokens the replica made. rows are
 // off a ramp: a row's lengths are means over minutes, and the knee of a shape
 // that has already left is no prediction of the row.
 func kneeCheck(vs VariantState, band whatif.FillBand, rows []domain.ReplicaMetrics) string {
@@ -205,7 +206,7 @@ func kneeCheck(vs VariantState, band whatif.FillBand, rows []domain.ReplicaMetri
 		}
 		saturated++
 		s := rowShape(rm)
-		d := whatif.Decode{Line: vs.Line, Band: band, CapacityTokens: vs.CapacityTokens, KVPerRequest: s.KVreq,
+		d := whatif.Decode{Line: vs.Line, Band: band, CapacityTokens: vs.CapacityTokens, KVPerRequest: rowResidentKV(rm, s),
 			OutputTokens: s.AvgOutputTokens, ReplicaCap: vs.BatchCap * int64(max(vs.Ranks, 1)), Replicas: 1, Tier: vs.Tier}
 		switch v := whatif.KneeRate(d).(type) {
 		case whatif.Answer:

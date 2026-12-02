@@ -60,6 +60,12 @@ const (
 	// SourceBackPressureBound is the saturation analyzer's prefill lower-bound
 	// window (prefill_bound.go). A lower bound.
 	SourceBackPressureBound Source = "back-pressure-bound"
+	// SourceServedPeak is the highest computed-token rate any pod sustained
+	// over PeakRun minutes, queued or not, taken where no source above has
+	// a reading (Cycle.VPServedUnqueued). A pod never computes faster than
+	// V_P, so it is a lower bound (NeverQueued); with no queue it cannot
+	// tell capacity from the offered load, so it is only that.
+	SourceServedPeak Source = "served-peak"
 )
 
 // Refusal is why a figure was not learned.
@@ -122,6 +128,11 @@ type BoundReason string
 // conservative side.
 const DataParallelRanks BoundReason = "DataParallelRanks"
 
+// NeverQueued is a V_P from the served peak alone (SourceServedPeak): no
+// pod held a capacity queue long enough for a queued source, so V_P is
+// only known to be at least what a pod was seen to compute.
+const NeverQueued BoundReason = "NeverQueued"
+
 // Row refusals, counted per cycle in Estimate.Refused.
 const (
 	rowNotReady = "not-ready"
@@ -180,6 +191,83 @@ type Cycle struct {
 	// ALineOnly fits a from the straight line alone, as P1 shipped: the
 	// quadratic off (saturation.SwitchPrefillAQuadratic).
 	ALineOnly bool
+	// ALowLoadPerRank reads a row's occupancy for the low-load test per
+	// engine rank: the row's request rate times its service time, over
+	// domain.ReplicaMetrics.Ranks. A row of an LWS group or a data-parallel
+	// pod sums its engines' requests, so the whole row reads the engines'
+	// occupancies summed, and four engines at 0.08 each read 0.32 and are
+	// refused. Off, the row is read whole, as P1 shipped
+	// (saturation.SwitchPrefillALowLoadPerRank).
+	ALowLoadPerRank bool
+	// AFromTiming fits a from the engine's prefill timing where the
+	// low-load fit has too few minutes (timing.go;
+	// saturation.SwitchPrefillAEngineTiming).
+	AFromTiming bool
+	// QueueByCapacity reads a row as queued, for V_P's busy minutes and its
+	// peak under a queue, by the part of its waiting count that waits for
+	// scheduling capacity (domain.ReplicaMetrics.CapacityQueueLength) where
+	// the engine publishes it, not by the whole count (queuedForCapacity;
+	// saturation.SwitchPrefillQueueByCapacity).
+	QueueByCapacity bool
+	// FBusyMinutes takes f, and f at each pod count, from the busiest
+	// minutes only (busiestMinutes), not from every minute
+	// (saturation.SwitchPrefillFBusyMinutes).
+	FBusyMinutes bool
+	// FLoadCurve fits f against the load at each pod count
+	// (Estimate.FCurveByPods, fLoadCurves;
+	// saturation.SwitchPrefillFLoadCurve).
+	FLoadCurve bool
+	// FPooledMinutes pools consecutive minutes under MinRequestsPerPodMinute
+	// requests a pod until they carry it, so a fleet of long prompts learns f
+	// (imbalance_pool.go; saturation.SwitchPrefillFPooledMinutes).
+	FPooledMinutes bool
+	// VPFloorServed raises a lower-bound V_P to the highest computed-token
+	// rate a pod was seen to sustain, queued or not (Estimate.floorAtServed;
+	// saturation.SwitchPrefillVPFloorServed).
+	VPFloorServed bool
+	// VPServedUnqueued takes the served peak as a lower-bound V_P where no
+	// other source has a reading (SourceServedPeak, NeverQueued), in place
+	// of NoPrefillCapacity (saturation.SwitchPrefillVPServedUnqueued).
+	VPServedUnqueued bool
+	// VPWindowBest takes the best peak under a queue the key read since its
+	// first cycle, where the samples kept (Retention) hold a lower one or
+	// none (Estimate.VPLearnedAt; saturation.SwitchPrefillVPWindowBest): a
+	// replay of a recording reads its whole window, where the controller
+	// ages a reading out.
+	VPWindowBest bool
+	// VPOccupancyPlateau reads V_P from the plateau of the served computed
+	// tokens against the prefill occupancy where V_P is refused for want of
+	// a queue or is a lower bound under it (plateau.go;
+	// saturation.SwitchPrefillVPOccupancyPlateau).
+	VPOccupancyPlateau bool
+	// VPPromptCoverage records the prompt lengths the minutes V_P rests on
+	// cover (Estimate.VPPromptLow, VPPromptHigh), so a price at a prompt
+	// outside them is flagged out of region and prices no TTFT
+	// (whatif.Prefill.VPPromptLow; saturation.SwitchPrefillVPPromptCoverage).
+	VPPromptCoverage bool
+	// VPLoneRate reads V_P from light load, the lone rate: one request's
+	// computed tokens over its prefill time at under LoneMaxOccupancy
+	// requests in prefill per engine, at the prompt the cycle's rows carry,
+	// where V_P is refused for want of a queue or is a lower bound
+	// (lonerate.go; saturation.SwitchPrefillVPLoneRate).
+	VPLoneRate bool
+	// VPServiceLine reads V_P from the prefill service line: the engine's
+	// prefill time, inverted for processor sharing, against its computed
+	// tokens a request, S(x) = s0 + x/V, priced with s0 in the capacity at
+	// the minutes' mean computed prompt, where V_P is refused for want of a
+	// queue or is the served peak of a fleet that never queued, under it
+	// (serviceline.go;
+	// saturation.SwitchPrefillVPServiceLine).
+	VPServiceLine bool
+	// ALowLoadByRate reads a minute as low load, for the fit of a, by its
+	// request rate against its prompt cluster's service time
+	// (lowLoadByRate), not against its own: a minute whose prefill ran slow
+	// is not cut for it (saturation.SwitchPrefillALowLoadByRate).
+	ALowLoadByRate bool
+	// AMedianOverhead adds the median overhead (AvgTTFT - AvgServiceTime) of
+	// the low-load minutes to a, not the least
+	// (saturation.SwitchPrefillAMedianOverhead).
+	AMedianOverhead bool
 	// Now is the cycle's time.
 	Now time.Time
 }
@@ -202,11 +290,56 @@ type Estimate struct {
 	VPSource     Source
 	VPLowerBound bool
 	// VPLowerBoundReason says why busy minutes are a lower bound
-	// (DataParallelRanks). Empty otherwise: sources 2 and 3 are bounds by
-	// their source, and single-rank busy minutes are not one.
+	// (DataParallelRanks), or that V_P is the served peak alone
+	// (NeverQueued). Empty otherwise: sources 2 and 3 are bounds by their
+	// source, and single-rank busy minutes are not one.
 	VPLowerBoundReason BoundReason
 	VPRefused          Refusal
 	VPSamples          int
+	// VPServedPeak is the highest computed-token rate any pod sustained over
+	// PeakRun minutes, queued or not, read beside a lower-bound V_P; zero
+	// otherwise.
+	VPServedPeak float64
+	// VPFlooredAtServed says V_P is VPServedPeak, raised to it from a lower
+	// source (Cycle.VPFloorServed): VPSamples is then PeakRun and
+	// VPPromptTokens, VPWholePromptTokens and VPPromptHitRate the peak's, while VPSource and VPLowerBoundReason still
+	// name the source that made V_P a lower bound.
+	VPFlooredAtServed bool
+	// VPLearnedAt is the last minute of the peak under a queue V_P rests on
+	// where that peak is older than the samples kept (Cycle.VPWindowBest),
+	// zero otherwise.
+	VPLearnedAt time.Time
+	// VPPlateau is the occupancy plateau's level (plateau.go), read with
+	// Cycle.VPOccupancyPlateau, whether or not V_P is taken from it; zero
+	// with no occupancy bin at or over PlateauMinOccupancy. VPPlateauFlat
+	// says the curve flattened by the rule there, so the level is V_P, not a
+	// lower bound. VPPlateauMinutes is the minutes of the plateau's run,
+	// VPPlateauSpan the occupancy it spans, and VPPlateauMaxOccupancy the
+	// highest occupancy a counted bin's minute reached.
+	VPPlateau             float64
+	VPPlateauFlat         bool
+	VPPlateauMinutes      int
+	VPPlateauSpan         float64
+	VPPlateauMaxOccupancy float64
+	// VPLone is the lone rate (lonerate.go), read with Cycle.VPLoneRate,
+	// whether or not V_P is taken from it; zero with fewer than
+	// MinLoneMinutes lone minutes at the prompt priced. VPLoneMinutes is how
+	// many such minutes were read, and VPLoneIsVP says the served peak is at
+	// most LoneServedTolerance over the lone rate, so it is V_P, not a lower
+	// bound.
+	VPLone        float64
+	VPLoneMinutes int
+	VPLoneIsVP    bool
+	// VPLine is V_P from the service line (serviceline.go), read with
+	// Cycle.VPServiceLine, whether or not V_P is taken from it; zero where
+	// the line is refused (VPLineRefused). VPLineS0 and VPLineSlope are its
+	// intercept, seconds, and slope, seconds a computed token on one engine,
+	// and VPLineMinutes how many timed minutes it read.
+	VPLine        float64
+	VPLineS0      float64
+	VPLineSlope   float64
+	VPLineMinutes int
+	VPLineRefused Refusal
 	// VPQueuedMinutes, VPLongestQueuedRun and VPBusyMinutes say why V_P was
 	// refused or where it stands: the samples kept that held a queue on
 	// some sample, the longest run of them (a peak needs PeakRun), and the
@@ -230,11 +363,38 @@ type Estimate struct {
 	VPAboveSlopeBound bool
 	// VPPromptTokens is the mean effective prompt length of the minutes V_P
 	// rests on, zero when V_P is refused or the length is unknown (the
-	// back-pressure bound records none).
+	// back-pressure bound records none, unless floored: VPFlooredAtServed).
 	VPPromptTokens float64
+	// VPWholePromptTokens is the mean whole prompt of the same minutes,
+	// prefix hits included (AvgInputTokensRecent), and VPPromptHitRate their
+	// mean prefix-cache hit rate: the shape V_P was read at beside
+	// VPPromptTokens, so a question whose hit rate moved is seen
+	// (whatif.Prefill.VPWholePromptTokens). Both zero where VPPromptTokens
+	// is, or where one of the minutes read no whole prompt.
+	VPWholePromptTokens, VPPromptHitRate float64
+	// VPPromptLow and VPPromptHigh are the 10th and 90th percentiles of the
+	// effective prompt lengths of the minutes V_P rests on (promptRange): the
+	// prompts V_P was read over, where VPPromptTokens is their mean. Set only
+	// with Cycle.VPPromptCoverage and a V_P whose minutes all read a prompt;
+	// zero otherwise (the back-pressure bound records none). A V_P of busy
+	// minutes speaks for the prompts it was read at: priced at a mean prompt
+	// outside them it is not the capacity there, in either direction (issue
+	// llm-d-incubation/llm-d-scaling-manager#405).
+	VPPromptLow, VPPromptHigh float64
+	// VPRequestSeconds is the part of a request's work on one pod that does
+	// not grow with its prompt, in pod-seconds (an engine rank's
+	// per-request occupancy over the pod's ranks), where the source V_P came
+	// from measured it beside the per-token part: at VPPromptTokens the
+	// request's work is VPPromptTokens/VP, and VPRequestSeconds of it is
+	// paid whatever the prompt. Zero is not measured, and V_P is then priced
+	// as one token rate at every prompt, as before
+	// (whatif.Prefill.VPRequestSeconds). The service line sets it
+	// (serviceline.go).
+	VPRequestSeconds float64
 
 	// A is the fixed latency in seconds: the low-load fit's intercept plus
-	// the least overhead (AvgTTFT - AvgServiceTime) seen at low load. Zero
+	// the least overhead (AvgTTFT - AvgServiceTime) seen at low load, the
+	// median with Cycle.AMedianOverhead. Zero
 	// when refused. AOverheadKnown is false when no low-load minute carried a
 	// TTFT, and then A is the intercept alone.
 	A              float64
@@ -268,6 +428,17 @@ type Estimate struct {
 	AInterceptSE    float64
 	AShortestPrompt float64
 	AExtrapolated   bool
+	// ASource is where a came from: the low-load fit, or the engine's
+	// prefill timing (timing.go); empty while a is refused.
+	// ATimingMinutes is how many minutes the timing fit read (the quieter
+	// half), ATimingOccupancy the per-engine occupancy that half is cut at,
+	// and ATimingRefused why the timing fit refused a, where it was tried;
+	// all zero where it was not (Cycle.AFromTiming off, or the low-load fit
+	// had the minutes).
+	ASource          ASource
+	ATimingMinutes   int
+	ATimingOccupancy float64
+	ATimingRefused   Refusal
 
 	// F is the de-biased imbalance, at least 1; zero when refused. It is
 	// the median over every minute kept, whatever the pod count of each:
@@ -287,6 +458,25 @@ type Estimate struct {
 	// learned f at any count.
 	FByPods        map[int]float64
 	FSamplesByPods map[int]int
+	// FLoad is the median computed tokens per second per pod over the minutes
+	// F is the median of, and FLoadByPods the same for each count of
+	// FByPods: the load of the minutes f was read from (a median of its own,
+	// not the load of the median minute). Over V_P it is the mean pod
+	// utilization f stands for (whatif.Prefill.ImbalanceUtilization). 0, and
+	// no entry, where no f is given.
+	FLoad       float64
+	FLoadByPods map[int]float64
+	// FCurveByPods is f against the load at each pod count, fitted over
+	// every minute kept at that count (fLoadCurves), with
+	// Cycle.FLoadCurve; nil without it. A count with too few minutes, or
+	// whose fit is not identified, has an entry all the same: a reader asks
+	// FLoadCurve.Identified.
+	FCurveByPods map[int]FLoadCurve
+	// FMultiRank is a kept minute with a row of more than one engine rank: a
+	// data-parallel pod, or an LWS group whose every Pod runs an engine,
+	// collapsed to one row. f is then the spread across rows; the spread
+	// across the engines inside a row is not seen, and f reads low for it.
+	FMultiRank bool
 
 	// Admitted is how many rows were admitted this cycle, and Refused how
 	// many were not, by reason.
@@ -300,7 +490,8 @@ type sample struct {
 	// rate is the computed-token rate, valid when rateOK.
 	rate   float64
 	rateOK bool
-	// queued: the queue was above zero on some sample of the minute.
+	// queued: the queue was above zero on some sample of the minute; with
+	// Cycle.QueueByCapacity, its capacity part (queuedForCapacity).
 	queued bool
 	// busy: above zero on every sample, with decode not back-pressuring and
 	// the pod's KV not full.
@@ -311,13 +502,32 @@ type sample struct {
 	// prompt is the minute's effective prompt length, zero when not read:
 	// what VPPromptTokens averages over the minutes V_P rests on.
 	prompt float64
+	// whole is the minute's whole prompt and hit its prefix-cache hit rate
+	// (rowWholePrompt), read with prompt; whole is zero when not read.
+	whole, hit float64
 	// lowLoad: admitted to the fit of a, at ieff and svc, with the
-	// overhead when overheadOK.
+	// overhead when overheadOK. With Cycle.ALowLoadByRate it is a candidate
+	// the fit judges by rankRate, the request rate (per engine rank with
+	// Cycle.ALowLoadPerRank).
 	lowLoad    bool
+	rankRate   float64
 	ieff       float64
 	svc        float64
 	overhead   float64
 	overheadOK bool
+	// timed is the minute's engine prefill timing, for the fit of a from it
+	// (timing.go), valid when timedOK.
+	timed   timedSample
+	timedOK bool
+	// occ is the minute's requests in prefill per engine (rowOccupancy), for
+	// the occupancy plateau, valid when occOK; read only with
+	// Cycle.VPOccupancyPlateau.
+	occ   float64
+	occOK bool
+	// lone is the minute's lone speed (loneSpeed), valid when loneOK; read
+	// only with Cycle.VPLoneRate.
+	lone   float64
+	loneOK bool
 }
 
 // promptPoint is one row's effective prompt length, for the steady gate.
@@ -339,6 +549,13 @@ type fSample struct {
 	at   time.Time
 	f    float64
 	pods int
+	// load is the minute's computed tokens per second per pod, on average:
+	// the prefill work the busiest minutes are chosen by (busiestMinutes).
+	load float64
+	// multiRank: a row of the minute ran more than one engine rank (a
+	// data-parallel pod, or an LWS group collapsed to one row), so f is of
+	// rows, not of engines.
+	multiRank bool
 }
 
 // keyState is what one key keeps.
@@ -346,6 +563,18 @@ type keyState struct {
 	pods     map[string]*podState
 	f        []fSample
 	lastSeen time.Time
+	// pool is the minutes pooled toward the next f (Cycle.FPooledMinutes).
+	pool fPool
+	// bestQueued is the best peak under a queue the key has read since its
+	// first cycle, with the last minute of its run, kept past Retention for
+	// Cycle.VPWindowBest; bestQueuedOK says one was read.
+	bestQueued   busy
+	bestQueuedOK bool
+	// bestServed is the highest served peak the key has read since its
+	// first cycle, kept past Retention for Cycle.VPLoneRate: a lone rate is
+	// V_P only where no pod was ever seen to serve more than
+	// LoneServedTolerance over it (loneFill).
+	bestServed float64
 }
 
 // Observer is the learned state of every key. Safe for concurrent use.
@@ -438,32 +667,77 @@ func (o *Observer) Observe(c Cycle) Estimate {
 		s := sample{at: c.Now}
 		if ieffOK {
 			s.prompt = ieff
+			s.whole, s.hit = rowWholePrompt(rm)
 		}
 		s.rate, s.rateOK = computedRate(rm, sglang)
-		s.queued = rm.QueueLength > 0
+		s.queued = queuedForCapacity(rm, c.QueueByCapacity)
 		// A pod QueueMin does not name reads zero, which is not busy.
 		qmin := c.QueueMin[rm.PodName]
 		s.busy = finitePositive(qmin) && s.queued && !c.DownstreamSaturated && !c.KVFull[rm.PodName]
 		s.multiRank = rm.Ranks() > 1
 		svc := rm.AvgServiceTime
 		rr, rrOK := requestRate(rm)
+		occupancy := rr * svc
+		if c.ALowLoadPerRank {
+			occupancy /= float64(rm.Ranks())
+		}
+		// By rate, the occupancy test waits for the fit: it reads the rate
+		// against the prompt cluster's service time, not this minute's
+		// (lowLoadByRate), so every quiet minute is kept as a candidate.
 		if c.Disaggregated && steady && rm.QueueLength == 0 && rrOK && finitePositive(svc) &&
-			rr*svc <= LowLoadOccupancy {
+			(c.ALowLoadByRate || occupancy <= LowLoadOccupancy) {
 			s.lowLoad, s.ieff, s.svc = true, ieff, svc
+			s.rankRate = rr
+			if c.ALowLoadPerRank {
+				s.rankRate /= float64(rm.Ranks())
+			}
 			if finitePositive(rm.AvgTTFT) && rm.AvgTTFT >= svc {
 				s.overhead, s.overheadOK = rm.AvgTTFT-svc, true
 			}
 		}
+		if (c.AFromTiming || c.VPServiceLine) && c.Disaggregated && ieffOK && rrOK {
+			s.timed, s.timedOK = timed(rowTiming{prefill: rm.AvgPrefillTime, prefillKnown: rm.AvgPrefillTimeKnown,
+				ttft: rm.AvgTTFT, ttftKnown: rm.AvgTTFTKnown, queue: rm.AvgQueueTime, queueKnown: rm.AvgQueueTimeKnown,
+				ranks: rm.Ranks()}, ieff, rr)
+		}
+		if (c.VPOccupancyPlateau || c.VPLoneRate) && c.Disaggregated {
+			s.occ, s.occOK = rowOccupancy(rm)
+		}
+		if c.VPLoneRate && c.Disaggregated && ieffOK {
+			s.lone, s.loneOK = loneSpeed(rm, ieff)
+		}
 		ps.add(s)
-		shares = append(shares, share{rate: s.rate, rateOK: s.rateOK, requests: rr, requestsOK: rrOK})
+		shares = append(shares, share{pod: rm.PodName, rate: s.rate, rateOK: s.rateOK, requests: rr, requestsOK: rrOK, multiRank: s.multiRank})
 	}
 	ks.prune(c.Now)
 
-	ks.noteImbalance(shares, allAdmitted, c.Now)
+	ks.noteImbalance(shares, allAdmitted, c.FPooledMinutes, c.Now)
 	est.capacity(ks, c, sglang)
-	est.fixed(ks, c.Disaggregated, c.ALineOnly)
+	est.plateauFill(ks, c)
+	if c.VPLoneRate {
+		ref, _ := MeanEffectivePrompt(c.Rows, sglang)
+		est.loneFill(ks, c, ref)
+	}
+	if c.VPServiceLine {
+		est.lineFill(ks)
+	}
+	est.fixed(ks, c)
+	if c.AFromTiming {
+		switch est.ARefused {
+		case "":
+			est.ASource = ASourceLowLoad
+		case TooFewLowLoadMinutes:
+			est.fixedFromTiming(ks)
+		}
+	}
 	est.curveBound()
-	est.imbalance(ks, shares, serving)
+	est.imbalance(ks, shares, serving, c.FBusyMinutes)
+	if c.FLoadCurve {
+		est.FCurveByPods = fLoadCurves(ks.f)
+	}
+	if !c.VPPromptCoverage || est.VPRefused != "" {
+		est.VPPromptLow, est.VPPromptHigh = 0, 0
+	}
 	return est
 }
 
@@ -564,6 +838,31 @@ func requestRate(rm domain.ReplicaMetrics) (float64, bool) {
 	return rm.RequestRate, true
 }
 
+// queuedForCapacity is whether the row held requests waiting for the pod's
+// compute, the reading V_P's busy minutes and peak rest on. With byCapacity
+// and the engine's capacity series read (domain.ReplicaMetrics.
+// CapacityQueueKnown), it is the capacity part of the waiting count only.
+// The rest is deferred: requests skipped for a transient reason, such as a
+// cached prefix still loading. On a prefill pod that loads long prefixes,
+// deferred requests wait at almost any load, so a whole-count test reads the
+// load the pod served as its capacity, and the knee priced from it follows
+// the traffic. Otherwise, or without the series, it is the whole count, as
+// before this switch.
+//
+// The capacity series is the minute's peak, while a busy minute's other test,
+// Cycle.QueueMin, is the least whole count: so with byCapacity a busy minute
+// is one whose capacity queue was above zero on some sample and whose whole
+// count never emptied, a weaker test than a capacity queue on every sample.
+// The peak under a queue, which needs no QueueMin, is not weakened. The test
+// is per row: a pod without the series keeps its whole count. The low-load
+// test of a keeps the whole count on purpose: a deferred wait is latency.
+func queuedForCapacity(rm domain.ReplicaMetrics, byCapacity bool) bool {
+	if byCapacity && rm.CapacityQueueKnown {
+		return rm.CapacityQueueLength > 0
+	}
+	return rm.QueueLength > 0
+}
+
 // effectivePrompt is the row's effective prompt length over the minute the
 // service time is taken over: the computed tokens over the requests, both
 // one-minute rates over the same completed requests, so net of the prefix
@@ -581,6 +880,29 @@ func effectivePrompt(rm domain.ReplicaMetrics, sglang bool) (float64, bool) {
 	}
 	ieff := rm.AvgInputTokensRecent * (1 - hit)
 	return ieff, finitePositive(ieff)
+}
+
+// rowWholePrompt is the row's whole prompt over the same minute, prefix hits
+// included, and its prefix-cache hit rate, taken as 0 outside [0, 1) as
+// effectivePrompt takes it; a whole prompt of 0 is not read.
+//
+// A row whose hit-rate series is absent reads a hit rate of 0 beside a read
+// whole prompt: domain.ReplicaMetrics carries no presence for
+// PrefixCacheHitRate (the collector leaves it 0), so absent and none look
+// alike. That is the careful side: a V_P read at hit 0 is flagged
+// VPShapeMoved against a question with hits (whatif.Prefill.prefixMoved),
+// and with the planner's slo-ttft-prefix-attention on, its shorter span
+// rescales V_P down, never up; an unknown whole prompt would instead price
+// as if no hit had moved.
+func rowWholePrompt(rm domain.ReplicaMetrics) (whole, hit float64) {
+	hit = rm.PrefixCacheHitRate
+	if !(hit >= 0 && hit < 1) {
+		hit = 0
+	}
+	if !finitePositive(rm.AvgInputTokensRecent) {
+		return 0, 0
+	}
+	return rm.AvgInputTokensRecent, hit
 }
 
 // MeanEffectivePrompt is E[I_eff] over the serving rows, each row's effective

@@ -38,8 +38,8 @@ var engineSpecificReplicaQueries = []string{
 	registration.QueryKvUsageMean,
 	registration.QueryRequestRate,
 	registration.QueryRunningRequests,
-	// For the TTFT model (ttft_inputs.go): QueueMin is read
-	// (ttftReadReplicaQueries), the rest recorded.
+	// For the TTFT model (ttft_inputs.go): QueueMin and AvgQueueTime are
+	// read (ttftReadReplicaQueries), the rest recorded.
 	registration.QueryPromptTokensBuckets,
 	registration.QueryTTFTBuckets,
 	registration.QueryAvgQueueTime,
@@ -75,6 +75,10 @@ var agnosticReplicaQueries = []string{
 	// publishes no such stage.
 	registration.QueryLandedQueueLength,
 	registration.QueryMaxRankLandedQueueLength,
+	// vLLM's own KV cache size, beside cache_config_info's blocks; SGLang
+	// reports its capacity directly. No model_name label, so it is not cut
+	// down to the model: it is attached by instance, as cache_config_info is.
+	registration.QueryCacheConfigSizes,
 	// vLLM's prefill time, NIXL transfer time, per-request TPOT histogram and
 	// computed-token histogram, for the TTFT model; SGLang publishes none of
 	// them (registration/ttft_inputs.go).
@@ -82,6 +86,36 @@ var agnosticReplicaQueries = []string{
 	registration.QueryAvgKVTransferTime,
 	registration.QueryTPOTBuckets,
 	registration.QueryComputedTokensBuckets,
+	// vLLM's tokens-per-iteration histogram, recorded only: whether the step
+	// budget binds (registration/ttft_inputs.go).
+	registration.QueryIterationTokensBuckets,
+	// vLLM's KV-connector hits and cached tokens by tier, recorded only
+	// (registration/cache_tiers.go); SGLang publishes its own under other
+	// names, not read here.
+	registration.QueryExternalPrefixCacheHitTokenRate,
+	registration.QueryExternalPrefixCacheQueryTokenRate,
+	registration.QueryCachedTokenRateBySource,
+	// vLLM's KV residency histograms (--kv-cache-metrics), recorded only
+	// (registration/cache_tiers.go).
+	registration.QueryKVReuseGapBuckets,
+	registration.QueryKVIdleBeforeEvictBuckets,
+	// What loading those cached tokens cost: the KV moved into the GPU, read
+	// from a secondary tier, and moved by NIXL, in bytes and seconds,
+	// recorded only (registration/kv_transfers.go).
+	registration.QueryKVOffloadLoadByteRate,
+	registration.QueryKVOffloadLoadSecondsRate,
+	registration.QueryKVTierReadByteRate,
+	registration.QueryKVTierReadSecondsRate,
+	registration.QueryNIXLByteRate,
+	registration.QueryNIXLSecondsRate,
+	// The API server's own time outside the engine, recorded only
+	// (registration/frontend.go). The HTTP series carry no model_name, so
+	// they are not cut down to the model: they are attached by instance, as
+	// cache_config_info is. vLLM's end-to-end latency carries it.
+	registration.QueryAvgHTTPGenerationTime,
+	registration.QueryAvgHTTPRenderTime,
+	registration.QueryHTTPRenderRate,
+	registration.QueryAvgE2ELatency,
 }
 
 // ttftAgnosticQueries are the agnostic queries above that carry model_name
@@ -92,6 +126,19 @@ var ttftAgnosticQueries = []string{
 	registration.QueryAvgKVTransferTime,
 	registration.QueryTPOTBuckets,
 	registration.QueryComputedTokensBuckets,
+	registration.QueryIterationTokensBuckets,
+	registration.QueryExternalPrefixCacheHitTokenRate,
+	registration.QueryExternalPrefixCacheQueryTokenRate,
+	registration.QueryCachedTokenRateBySource,
+	registration.QueryKVReuseGapBuckets,
+	registration.QueryKVIdleBeforeEvictBuckets,
+	registration.QueryKVOffloadLoadByteRate,
+	registration.QueryKVOffloadLoadSecondsRate,
+	registration.QueryKVTierReadByteRate,
+	registration.QueryKVTierReadSecondsRate,
+	registration.QueryNIXLByteRate,
+	registration.QueryNIXLSecondsRate,
+	registration.QueryAvgE2ELatency,
 }
 
 // recordOnlyReplicaQueries are the replica queries above issued only while a
@@ -100,22 +147,73 @@ var ttftAgnosticQueries = []string{
 var recordOnlyReplicaQueries = map[string]bool{
 	registration.QueryPromptTokensBuckets: true,
 	registration.QueryTTFTBuckets:         true,
-	registration.QueryAvgQueueTime:        true,
 	registration.QueryQueueTimeBuckets:    true,
-	registration.QueryAvgPrefillTime:      true,
 	registration.QueryTPOTBuckets:         true,
+	// The tokens per iteration: read by the capacity planner only, from the
+	// recording (capacity.ReadStepBudgetBinding). An analyzer that prices
+	// by the budget's binding takes it out of this list, into
+	// ttftReadReplicaQueries, and reads the same rows.
+	registration.QueryIterationTokensBuckets: true,
+	// The cache tiers: nothing reads them yet.
+	registration.QueryExternalPrefixCacheHitTokenRate:   true,
+	registration.QueryExternalPrefixCacheQueryTokenRate: true,
+	registration.QueryCachedTokenRateBySource:           true,
+	// The KV residency histograms: read by the capacity planner only, from
+	// the recording (saturation.SwitchPrefillHitAtCount's reuse-gap rule).
+	registration.QueryKVReuseGapBuckets:        true,
+	registration.QueryKVIdleBeforeEvictBuckets: true,
+	// What loading them cost: read by the capacity planner only, from the
+	// recording (slo.SwitchTTFTTierLoad).
+	registration.QueryKVOffloadLoadByteRate:    true,
+	registration.QueryKVOffloadLoadSecondsRate: true,
+	registration.QueryKVTierReadByteRate:       true,
+	registration.QueryKVTierReadSecondsRate:    true,
+	registration.QueryNIXLByteRate:             true,
+	registration.QueryNIXLSecondsRate:          true,
+	// The API server's own time: read by the capacity planner only, from
+	// the recording (whatif.RankMixtureOptions.RemainderServer).
+	registration.QueryAvgHTTPGenerationTime: true,
+	registration.QueryAvgHTTPRenderTime:     true,
+	registration.QueryHTTPRenderRate:        true,
+	registration.QueryAvgE2ELatency:         true,
+}
+
+// timingReplicaQueries are the per-request timing histograms, agnostic
+// queries (vLLM only, cut down to the model like ttftAgnosticQueries) that a
+// recording issues only with its timing option on (BeginRecordingCycleWith):
+// three more histograms per namespace a cycle. They are in none of the lists
+// above, so a cycle without the option, recording or not, issues exactly what
+// it did before they existed, and a recording without it is written byte for
+// byte as before. Read by nothing yet.
+var timingReplicaQueries = []string{
+	registration.QueryPrefillTimeBuckets,
+	registration.QueryDecodeTimeBuckets,
+	registration.QueryKVTransferTimeBuckets,
+}
+
+// TimingQueries is timingReplicaQueries: what a capture counts against its
+// query bound only when it asks them.
+func TimingQueries() []string {
+	return slices.Clone(timingReplicaQueries)
 }
 
 // ttftReadReplicaQueries are the replica queries above that the TTFT pricing
 // reads: the queue minimum (the prefill observation's busy minutes), the
-// computed-token histogram (the measured prompt spread) and the KV transfer
-// time. A cycle issues them for a namespace with a TTFT target
+// computed-token histogram (the measured prompt spread), the KV transfer
+// time, and the engine's mean queue and prefill time, which the joint
+// window (prefill.JointWindow, on from the slo analyzer's constructor) reads
+// for its queue-free minutes. The saturation analyzer's prefill busy share
+// subtracts the mean queue time wherever it is read, so in a namespace with
+// a TTFT target that bound rests on the measured queue, as on every
+// recording. A cycle issues them for a namespace with a TTFT target
 // (ReadTTFTInputsIn), and while recording; elsewhere nothing reads them and
 // nothing pays for them.
 var ttftReadReplicaQueries = map[string]bool{
 	registration.QueryQueueMin:              true,
 	registration.QueryComputedTokensBuckets: true,
 	registration.QueryAvgKVTransferTime:     true,
+	registration.QueryAvgQueueTime:          true,
+	registration.QueryAvgPrefillTime:        true,
 }
 
 // isScalingQuery is a replica query issued every cycle for every namespace.

@@ -11,12 +11,12 @@ instead.
 
 | Step | Where | What |
 |------|--------|------|
-| 1. Release PR | PR to `main` | `newTag: vX.Y.Z` and the proxy image `:vX.Y.Z`; merge it |
+| 1. Release PR | PR to `main` | `newTag: vX.Y.Z` (controller and planner), the proxy image `:vX.Y.Z` and the docs' tools image `tools:vX.Y.Z`; merge it |
 | 2. Tag | Your clone | Tag the merge commit of the release PR, check it, push the tag |
 | 3. Wait | GitHub Actions | The release run must succeed |
-| 4. Reset PR | PR to `main` | `newTag: main` and the proxy image `:main` again, only after the run succeeded |
+| 4. Reset PR | PR to `main` | `newTag: main` (controller and planner) and the proxy image `:main` again, only after the run succeeded |
 | 5. Publish | GitHub | Publish the draft GitHub Release the run made, with the release notes; verify the signatures |
-| 6. Docs PR | PR to `main` | Point the install, upgrade and benchmark docs at the release and its digest |
+| 6. Docs PR | PR to `main` | Point the install, upgrade and benchmark docs at the release and its digests; the tools image by the digest the run printed |
 
 ---
 
@@ -47,21 +47,36 @@ instead.
    `ghcr.io/<repository owner>/llm-d-scaling-manager/capacity-planner:<tag>`
    (`Dockerfile.capacity-planner`, entry point the `capacity-planner`
    binary), and the release files `capacity-planner-<tag>-<os>-<arch>` for
-   linux and darwin, amd64 and arm64, in `SHA256SUMS` and signed like the
-   others. The planner replays recordings with the controller's learners, so
+   linux and darwin, amd64 and arm64, and
+   `capacity-planner-<tag>-windows-amd64.exe`, in `SHA256SUMS` and signed
+   like the others. The planner replays recordings with the controller's learners, so
    it is never released apart from the controller
    ([Get the planner](../guides/capacity-planner/README.md#get-the-planner)).
+   `config/capacity-planner` (the planner in a cluster) names the image by
+   `newTag`, like the controller: `:main` between releases (published by
+   `ci-main-image.yaml`), the release's tag on a release commit.
 7. **The warm-pool proxy image** at
    `ghcr.io/<repository owner>/llm-d-scaling-manager/warmpool-proxy:<tag>`
    (`Dockerfile.warmpool-proxy`), the sidecar in every warm-pool Pod.
    `config/warmpool` and `deploy/warmpool.sh` name it by tag, like the
    controller's `newTag`: `:main` between releases (published by
    `ci-main-image.yaml`), the release's tag on a release commit.
+8. **The warm-pool launcher image**, under the same tag:
+   `ghcr.io/<repository owner>/llm-d-scaling-manager/warmpool-launcher:<tag>`
+   (`Dockerfile.warmpool-launcher`: the launcher in `warmpool/supervisor/` on
+   the vLLM base). Jobs `release-warmpool-launcher-build` (the reusable
+   `ci-warmpool-launcher.yaml`, one leg per platform on its own runner) and
+   `release-warmpool-launcher`, which joins them into one index and signs it.
+   Nothing installs it by default yet, so the release files do not wait for it
+   ([warmpool/README.md](../../warmpool/README.md#the-image-built-from-it)).
+   PRs that touch the launcher build both platforms with the same workflow,
+   without pushing; before the first release that carries these jobs,
+   dispatch it with **push** ([Prerequisites](#prerequisites)).
 
 A tag is released only from `main`, or from its own line's
 `release-MAJOR.MINOR` branch (a `v0.10.2` from `release-0.10`) once that line
-has a tag on `main`, and only when `newTag` and the proxy image tag on the
-tagged commit equal the tag. See [Patch releases](#patch-releases).
+has a tag on `main`, and only when both `newTag`s and the proxy image tag on
+the tagged commit equal the tag. See [Patch releases](#patch-releases).
 
 ---
 
@@ -72,6 +87,10 @@ tagged commit equal the tag. See [Patch releases](#patch-releases).
   access ([first release](#the-first-release-to-a-new-package)).
 - [ ] The commit you will tag passed its PR checks, including the e2e runs. The
   release reruns the PR checks, not the e2e suites.
+- [ ] Before the first release that carries the warm-pool launcher jobs:
+  `ci-warmpool-launcher.yaml` dispatched on `main` with **push**
+  checked, and both legs green. The PR job builds both platforms but never
+  pushes, so this is the first push by digest.
 
 The workflow checks where a tag is, not who reviewed it. Review on `main` and
 `release-*` is enforced only by the repository's branch rules, if set.
@@ -85,8 +104,19 @@ The workflow checks where a tag is, not who reviewed it. Review on `main` and
    `config/warmpool/warmpool-deployment.yaml` to
    `ghcr.io/llm-d-incubation/llm-d-scaling-manager/warmpool-proxy:vX.Y.Z`,
    then runs `make warmpool-render` (it copies the image into
-   `deploy/warmpool.sh`; the PR checks fail if it was not run). The release
-   fails before it builds anything if either is not the tag.
+   `deploy/warmpool.sh`; the PR checks fail if it was not run). It sets the
+   same `newTag: vX.Y.Z` in `config/capacity-planner/base/kustomization.yaml`
+   (the PR checks fail when it differs from the controller's). Pin both
+   images in the docs to the release tag:
+   ```bash
+   bash deploy/ci-pr-checks/tools-pin.sh pin :vX.Y.Z
+   bash deploy/ci-pr-checks/tools-pin.sh --controller pin :vX.Y.Z
+   ```
+
+   The controller command also updates the manifest checkout version in the
+   install, upgrade, and benchmark examples. The image digests are available
+   after the release run builds them. The PR and release checks require the
+   release tag in these pins before the workflow builds the images.
 2. **Bump dependency pins**, if the release moves one (for example
    [llm-d-inference-sim](https://github.com/llm-d/llm-d-inference-sim)), in
    every file `hack/upstream-versions.sh` lists for it. Same PR. See
@@ -116,6 +146,7 @@ git fetch "$REMOTE"
 git tag -m "llm-d-scaling-manager vX.Y.Z" vX.Y.Z <merge commit of the release PR>
 git show vX.Y.Z:config/base/manager/kustomization.yaml | grep -x '  newTag: vX.Y.Z' \
   && git show vX.Y.Z:config/warmpool/warmpool-deployment.yaml | grep -E 'image: .*/warmpool-proxy:vX\.Y\.Z$' \
+  && git show vX.Y.Z:config/capacity-planner/base/kustomization.yaml | grep -x '    newTag: vX.Y.Z' \
   && git merge-base --is-ancestor vX.Y.Z "$REMOTE/main" && git push "$REMOTE" vX.Y.Z
 ```
 
@@ -137,7 +168,8 @@ Do not merge anything that changes `newTag` yet. If the run fails, see
 
 Once the run has succeeded, open a second PR to `main` that sets `newTag: main`
 and the proxy image back to `warmpool-proxy:main` (then `make warmpool-render`),
-and merge it. Until it merges, an install from `main` deploys the release
+and `newTag: main` in `config/capacity-planner/base/kustomization.yaml`, and
+merge it. Until it merges, an install from `main` deploys the release
 image instead of `:main`. Merged earlier, a re-tag after a failed run would fail
 the pin check.
 
@@ -149,8 +181,9 @@ draft release for the tag existed before the run, it attached the files to
 that one instead. A release that is already **published** is never changed: a
 run whose files differ from the attached ones fails, and one whose files are
 identical uploads nothing. In **Releases**, open the draft, check that the
-files are there (each `.yaml`, `scaling-manager-tools-<tag>.tar.gz`, the four
-`capacity-planner-<tag>-<os>-<arch>` binaries, `SHA256SUMS`, and a
+files are there (each `.yaml`, `scaling-manager-tools-<tag>.tar.gz`, the five
+`capacity-planner-<tag>-<os>-<arch>` binaries (the windows one `.exe`),
+`SHA256SUMS`, and a
 `.sigstore.json` for each), paste the release notes, and publish.
 
 Before publishing, check the tools image too: the `release-tools` job
@@ -166,10 +199,14 @@ the two supported installs, the attached files and `make deploy-scaling-manager`
 
 ### 5. Point the docs at the release
 
-Open a docs PR to `main` that replaces the previous version with the new one in
-the install, upgrade and benchmark docs, pins the new multi-arch index digest
-from the run's summary where the docs pin one, and adds the upgrade section for
-this release to `docs/reference/upgrade-and-uninstall.md`.
+Open a docs PR to `main` that pins the docs to the published multi-arch index
+digests and adds the upgrade section for this release to
+`docs/reference/upgrade-and-uninstall.md`. The `release` job summary prints
+`bash deploy/ci-pr-checks/tools-pin.sh --controller pin @sha256:<digest>` for the
+controller. The `release-tools` job summary prints
+`bash deploy/ci-pr-checks/tools-pin.sh pin @sha256:<digest>` for the tools image.
+Use each job's own digest. Update any remaining version-specific prose in the
+install, upgrade, and benchmark docs as needed.
 
 ### If the release fails
 
@@ -240,7 +277,11 @@ branch's tags are refused.
    PRs to `release-*` run the same checks as PRs to `main`.
 2. **Release PR to `release-0.10`**, not to `main`. It sets
    `newTag: v0.10.2` and the proxy image `:v0.10.2` (a line released before
-   the proxy job existed has no proxy pin to set), and moves every version reference on the branch to
+   the proxy job existed has no proxy pin to set, and one before
+   `config/capacity-planner` no planner pin; do not backport the
+   `ci-release.yaml` planner pin step to such a line, where it fails every
+   tag), pins the docs' tools and controller images as in the pre-release
+   checklist, and moves every version reference on the branch to
    `v0.10.2`; list them with
    `git grep -n 'v0\.10\.[0-9]' -- docs deploy hack/benchmark`. It adds
    "Upgrading from v0.10.1 to v0.10.2" to
@@ -307,6 +348,11 @@ The capacity planner image is a third, `llm-d-scaling-manager/capacity-planner`,
 created by the first release that carries the `release-capacity-planner` job:
 the same two settings apply.
 
+The warm-pool launcher image is a fifth, `llm-d-scaling-manager/warmpool-launcher`.
+The dispatch of `ci-warmpool-launcher.yaml` with **push** in
+[Prerequisites](#prerequisites) creates it, private. Right after that
+dispatch, make it Public and give this repository **Write**, as above.
+
 The warm-pool proxy image is a fourth, `llm-d-scaling-manager/warmpool-proxy`.
 It is created by the first push to `main` after `ci-main-image.yaml` gained
 the proxy build, or by the first release with the `release-warmpool-proxy`
@@ -326,6 +372,9 @@ its image: `docker run --rm ghcr.io/sigstore/cosign/cosign:v3.0.6 verify ...`.
 
 Record the index digest in the release notes, so users can deploy by digest:
 `docker buildx imagetools inspect "$IMAGE:vX.Y.Z"` prints it as `Digest:`.
+Do the same for the warm-pool launcher image (`$IMAGE/warmpool-launcher`):
+the `release-warmpool-launcher` job summary prints its digest and its
+`cosign verify` command, which takes the same identity as below.
 
 ```bash
 IMAGE=ghcr.io/llm-d-incubation/llm-d-scaling-manager
@@ -487,6 +536,12 @@ Design and rules: [install-from-release.md](../proposals/install-from-release.md
 | `scaling-manager-metrics-reader.yaml` | optional, Kubernetes: binds the scraping Prometheus account to the metrics-reader ClusterRole |
 | `scaling-manager-preflight.yaml` | the preflight Job (`manager preflight check`, image by digest), its ServiceAccount, and its read-only Role and ClusterRole; reads pods and PodMonitors in the controller's namespace only, and no Secret ([preflight.md](../reference/preflight.md)) |
 | `scaling-manager-preflight-cluster.yaml` | the same for the cluster-wide install in `scaling-manager-system` (`--scope=cluster`): lists pods, Deployments and PodMonitors in every namespace. Applies as is |
+| `scaling-manager.yaml` | the one manifest for the cluster ([kubectl install](../guides/kubectl-install/)), in `scaling-manager-system`, applied as is: the controller with the in-controller preflight, its own scaler certificates, the suggested-plan ConfigMap and passive by default (`LLMSM_PASSIVE=true`). No `keda.sh` object, so it applies on a cluster without KEDA |
+| `scaling-manager-keda.yaml` | the one manifest's side in KEDA's namespace, with no namespace: KEDA's copy of the client certificate, the Role that lets the controller fill it by name, and the ClusterTriggerAuthentication. Applied with `-n <KEDA's namespace>`; skipped without KEDA (`scaling-manager-admin.sh --no-keda`) |
+| `scaling-manager-grants.yaml` | the one manifest's per-namespace grants, with no namespace: `pod-writer` and `dset-role-writer`, selected by label, applied by the namespace owner with `-n` |
+| `scaling-manager-monitoring.yaml` | for a model namespace, with no namespace: the model-server PodMonitor and the NetworkPolicy rule for the EPP's `/metrics`, selected by label |
+| `scaling-manager-admin.sh`, `scaling-manager-owner.sh` | the cluster admin's and the namespace owner's scripts for the one manifest: `kubectl` only, files applied as downloaded, `--print` for GitOps. Summed and signed like the manifests |
+| `scaling-manager-dset-role-writer.yaml`, `-dset-role-writer-cluster.yaml` | optional: the DisaggregatedSet role writer's grant, `get`, `list` and `patch` on `disaggregatedsets` (a Role in `__NAMESPACE__`, or a ClusterRole for `scaling-manager-system`), copied from `config/components/dset-role-writer*`. The only files that grant more than `get` on them; `smt --dset-role-writer` applies them |
 
 `make test-e2e-release-manifests` installs the namespaced files on kind with
 `kubectl` only and checks them, and `RELEASE_E2E_SCOPE=cluster` does the same

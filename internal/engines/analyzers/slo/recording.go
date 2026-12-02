@@ -95,15 +95,26 @@ func (a *Analyzer) SlopeHoldFor() time.Duration { return a.slopeHoldFor }
 // SetSwitchesForReplay sets the package's replay switches by name: the test
 // seam a replay drives one named change through (analyzer-learner.md, 2.5).
 // The switches are SwitchBatchCapAdmission, SwitchBatchCapPerRank,
+// SwitchCapAtStepBudget,
 // SwitchITLReadsSettle, SwitchITLWaitsAfterRestart,
 // SwitchITLKeepsSettleThroughMissingRow, SwitchITLReadsFinitePodMean,
 // SwitchITLRestartUnderName, SwitchITLIdleOnEvidence and
 // SwitchITLForgetReachesTheLine, SwitchITLOneSidedAtCap, SwitchTTFTPrice,
-// SwitchTTFTMeasuredSpread, SwitchTTFTMeasuredTransfer,
-// SwitchTTFTProcessorSharing, SwitchTTFTRouterWait, SwitchTTFTPSOnsets,
-// SwitchTTFTDecodeGateCharge, SwitchTTFTJointInputs and
-// SwitchKVPerRequestOutputDispersion; a name it does not know is an error,
-// and sets nothing. Never called on a production path; a test holds that.
+// SwitchTTFTMeasuredSpread, SwitchTTFTMeasuredTransfer, SwitchTTFTPullWork,
+// SwitchTTFTPrefixAttention, SwitchTTFTComputedHit, SwitchTTFTTierLoad,
+// SwitchTTFTTierKVWait, SwitchTTFTPSByEngine, SwitchTTFTCachedTokenCost,
+// SwitchTTFTProcessorSharing,
+// SwitchTTFTRouterWait, SwitchTTFTRouterWaitInPrefill, SwitchTTFTPSOnsets,
+// SwitchTTFTDecodeGateCharge, SwitchTTFTImbalanceAcrossCounts,
+// SwitchTTFTLowLoadDecodeTTFT, SwitchTTFTHopUnqueued, SwitchTTFTHopWindowMeans,
+// SwitchTTFTDecodeSpeculatingHeld, SwitchTTFTJointInputs,
+// SwitchTTFTPromptSupport, SwitchSpecAcceptedAtMostK,
+// SwitchKVPerRequestOutputDispersion, SwitchV2Inputs,
+// SwitchV2EmptyGateAbstains, SwitchV2HeldOutFoldSpread, SwitchLatencyEstimates,
+// SwitchV2NLLine, SwitchV2KVHold, SwitchV2RemainderSpread,
+// SwitchClassTable, SwitchV2WindowEvidence and SwitchTPOTBelowBand; a name it
+// does not know is an error, and sets nothing. Never called on a production
+// path; a test holds that.
 func (a *Analyzer) SetSwitchesForReplay(switches map[string]bool) error {
 	rest := maps.Clone(switches)
 	fields := a.switchFields()
@@ -119,11 +130,25 @@ func (a *Analyzer) SetSwitchesForReplay(switches map[string]bool) error {
 	return nil
 }
 
+// SwitchValues is each replay switch by name, and whether it is on.
+// Read only; the engine's tests read what LLMSM_ANALYZER_SWITCHES set.
+func (a *Analyzer) SwitchValues() map[string]bool {
+	fields := a.switchFields()
+	on := make(map[string]bool, len(fields))
+	for name, f := range fields {
+		on[name] = *f
+	}
+	return on
+}
+
 // switchFields is each replay switch by name, and the field it sets.
 func (a *Analyzer) switchFields() map[string]*bool {
 	return map[string]*bool{
 		SwitchBatchCapAdmission: &a.batchCapAdmission,
 		SwitchBatchCapPerRank:   &a.batchCapPerRank,
+		// Issue llm-d-incubation/llm-d-scaling-manager#302: the price's cap
+		// held to the step budget's batch. Off from the constructor.
+		SwitchCapAtStepBudget: &a.capAtStepBudget,
 
 		// Learner PR 4a: the line on the settle tracker (settle.go).
 		SwitchITLReadsSettle:                  &a.itlReadsSettle,
@@ -162,8 +187,29 @@ func (a *Analyzer) switchFields() map[string]*bool {
 		// (ttft.go).
 		SwitchTTFTPrice:            &a.ttftPrice,
 		SwitchTTFTMeasuredSpread:   &a.ttftMeasuredSpread,
+		SwitchTTFTPromptSupport:    &a.ttftPromptSupport,
 		SwitchTTFTMeasuredTransfer: &a.ttftMeasuredTransfer,
 		SwitchTTFTQuietTransfer:    &a.ttftQuietTransfer,
+		// The KV pull's work, not its stretched time, from each decode row
+		// (ttft.go; issue llm-d-incubation/llm-d-scaling-manager#301).
+		SwitchTTFTPullWork: &a.ttftPullWork,
+		// A prefix hit's cost in the planner, planner-only (ttft.go).
+		SwitchTTFTPrefixAttention: &a.ttftPrefixAttention,
+		// A stated prompt netted by the computed-token hit, planner-only
+		// (ttft.go).
+		SwitchTTFTComputedHit: &a.ttftComputedHit,
+		// A cached token's load from a tier outside the GPU, and the
+		// attention over every tier's cached context, planner-only
+		// (ttft.go).
+		SwitchTTFTTierLoad: &a.ttftTierLoad,
+		// The engine's measured wait for a cached KV in place of the
+		// transfer's seconds, planner-only (ttft.go).
+		SwitchTTFTTierKVWait: &a.ttftTierKVWait,
+		// The prefill queue priced as processor sharing where the engine
+		// shares its steps, planner-only (ttft.go).
+		SwitchTTFTPSByEngine: &a.ttftPSByEngine,
+		// A cached prompt token's fitted cost, planner-only (ttft.go).
+		SwitchTTFTCachedTokenCost: &a.ttftCachedTokenCost,
 		// The decode term of a TTFT on a decode line (ttft.go).
 		SwitchTTFTDecodeTerm: &a.ttftDecodeTerm,
 		// The prefill pod and the KV pull as processor-sharing stages
@@ -172,14 +218,71 @@ func (a *Analyzer) switchFields() map[string]*bool {
 		// The router's flow-control wait in the processor-sharing prefill
 		// stage, experimental and off by default (ttft.go).
 		SwitchTTFTRouterWait: &a.ttftRouterWait,
+		// The router's wait taken as inside the prefill price, the
+		// planner's default --router-wait-in-prefill; off from the
+		// constructor (ttft.go, issue
+		// llm-d-incubation/llm-d-scaling-manager#367).
+		SwitchTTFTRouterWaitInPrefill: &a.ttftRouterWaitInPrefill,
 		// The prefill onset on the processor-sharing stage, and the decode
 		// gate's closed share charged to the published rate, both off by
 		// default (ttft.go).
 		SwitchTTFTPSOnsets:         &a.ttftPSOnsets,
 		SwitchTTFTDecodeGateCharge: &a.ttftDecodeGateCharge,
+		// f at an unlearned prefill pod count read across counts, off by
+		// default (ttft_fleet.go, llm-d-incubation/llm-d-scaling-manager#169).
+		SwitchTTFTImbalanceAcrossCounts: &a.ttftImbalanceAcrossCounts,
+		// The decode engine's TTFT read off its calm cycles, off by default
+		// (ttft_fleet.go, llm-d-incubation/llm-d-scaling-manager#169).
+		SwitchTTFTLowLoadDecodeTTFT: &a.ttftLowLoadDecodeTTFT,
+		// The router hop read off windows whose prefill pods held no queue,
+		// off by default (ttft.go, llm-d-incubation/llm-d-scaling-manager#281).
+		SwitchTTFTHopUnqueued: &a.ttftHopUnqueued,
+		// A speculating decode row held for D, planner-only, off by default
+		// (ttft.go).
+		SwitchTTFTDecodeSpeculatingHeld: &a.ttftDecodeSpeculatingHeld,
+		// A decode row's accepted drafts per step read against k where the
+		// v2 TPOT model reads it, a row over k withheld, off by default
+		// (spec_accepted.go).
+		SwitchSpecAcceptedAtMostK: &a.specAcceptedAtMostK,
+		// The router hop read on its windows' means, planner-only, off by
+		// default (ttft.go).
+		SwitchTTFTHopWindowMeans: &a.ttftHopWindowMeans,
+		// A prefill variant sized on TTFT, the joint a₀ where P1 refused a,
+		// off by default (ttft_prefill_ask.go,
+		// llm-d-incubation/llm-d-scaling-manager#131).
+		SwitchTTFTSizesPrefill: &a.ttftSizesPrefill,
 		// J1: the joint prefill and decode model's inputs, in shadow
 		// (ttft_joint.go).
 		SwitchTTFTJointInputs: &a.ttftJointInputs,
+		// Issue llm-d-incubation/llm-d-scaling-manager#440: the v2 latency
+		// models' inputs and coverage (model_inputs.go). Off from the
+		// constructor.
+		SwitchV2Inputs: &a.v2Inputs,
+		// The v2 learners' gates: a gate that scored no step abstains, and
+		// the TTFT folds' spread is calibrated inside each fold
+		// (model_learners.go). Off from the constructor.
+		SwitchV2EmptyGateAbstains: &a.v2EmptyGateAbstains,
+		SwitchV2HeldOutFoldSpread: &a.v2HeldOutFoldSpread,
+		// The capacity planner's latency estimates beside a refused figure
+		// (latency_estimates.go). Off from the constructor.
+		SwitchLatencyEstimates: &a.latencyEstimates,
+		// The planner's default TTFT recipe in the v2 TTFT learner: the
+		// variant v2nl-line and its two modes (model_learners.go). Off from
+		// the constructor.
+		SwitchV2NLLine:          &a.v2NLLine,
+		SwitchV2KVHold:          &a.v2KVHold,
+		SwitchV2RemainderSpread: &a.v2RemainderSpread,
+		// The planner's class table in the v2 learners: the models each
+		// class earns, and the chain (model_class_table.go). Off from the
+		// constructor.
+		SwitchClassTable: &a.classTable,
+		// The v2 windows kept as steps, and across a restart
+		// (model_window_evidence.go). Off from the constructor.
+		SwitchV2WindowEvidence: &a.v2WindowEvidence,
+		// The TPOT mean read as the capacity planner reads it, through the
+		// floor below the band (tpot_mean.go, #169 item 3). Off from the
+		// constructor.
+		SwitchTPOTBelowBand: &a.tpotBelowBand,
 
 		// Issue ev-shindin/llm-scaling-manager#276: the spread of output lengths in the KV per request
 		// (output_dispersion.go).

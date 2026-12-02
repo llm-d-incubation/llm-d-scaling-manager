@@ -1,0 +1,15 @@
+knee            16.95 r/s   decode, band top binds at fill 0.796; OUTSIDE VALIDATED REGION (flow control unknown, measured off)
+operating rate  3.44 r/s    [2.54 .. 3.96]   0.85 x prefill knee (scaleUpThreshold); prefill knee OUTSIDE VALIDATED REGION (arrivals not measured (Poisson assumed), measured at Ca^2 0.8 to 1.25)
+mean TPOT       12.34 ms                     line held; at the prefill knee's rate; OUTSIDE VALIDATED REGION (arrivals not measured (Poisson assumed), measured at Ca^2 0.8 to 1.25)
+prefill knee    4.05 r/s    [2.99 .. 4.65]   N_p 2 x V_P 17043 x (1 - 0.05 margin) / (f 1 x 8000 tokens); OUTSIDE VALIDATED REGION (arrivals not measured (Poisson assumed), measured at Ca^2 0.8 to 1.25)
+TTFT p90        18977.3 ms  [9547.5 .. Saturated] end to end; OUTSIDE VALIDATED REGION (prompt spread not measured (cv 2 assumed), measured at cv 0.0462 to 0.0721)
+                (bands: V_P and f +-15%, a sweep, not a confidence interval)
+                (floor 1817.3 ms, pooled 9398.3 ms, worst pod utilization 0.850)
+ttft inputs     V_P 17046 learned (peak-under-queue, at 7984 tokens); a 14.29 ms learned; f 1 (learned); N_p 2 (--prefill); prompt 8000 tokens (assumed); decode by its line, term measured, hop measured
+assumed         prompt 8000 tokens (--assume-input-tokens); prompt cv 2 (no computed-prompt histogram); flow control off (no queue series); Poisson arrivals
+shape           IL 8000 OL 200 (assumed), output spread D 1.141 (measured)
+engine          vLLM release not recorded
+line check      not run: 0 rows to compare at fill 0.30 to 0.80, want 5 (0 on a ramp, 0 above the band, 65 older than 30m0s)
+flags: AssumedShape (IL 8000, OL 200); HeldLine; UnvalidatedTTFT; VPLowerBound; VPScaledToPrompt; AssumedPromptSpread; BelowFittedBand; SpreadBeyondProcessorSharing; FlowControlInferredOff; KVBoundSlots; AssumedPoissonArrivals; TransferHeld
+estimate from no readings of the line's own of a 580-cycle recording, not a guarantee; see basis (-o json)
+TTFT is not a bound, and is validated only where its figure says so: at the assumed prompt cv 2 it read 1.1x to 4.1x the router's percentile on the P2 recordings; at the sent spread (cv 0.06) up to 33% under it.

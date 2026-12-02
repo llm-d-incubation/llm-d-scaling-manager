@@ -109,6 +109,7 @@ for section in ("requests", "limits"):
 check(res.get("limits", {}).get("memory"), "a memory limit")
 csc = c.get("securityContext", {})
 check(csc.get("allowPrivilegeEscalation") is False and "ALL" in csc.get("capabilities", {}).get("drop", []), "drops all capabilities")
+check("add" not in csc.get("capabilities", {}), "adds none back: %s" % csc.get("capabilities"))
 
 check(len(default) == 4, "defaults render four documents")
 if len(default) == 4:
@@ -146,7 +147,8 @@ check('merge() {' in script and 'local e n t' in script and 'merge "$e" "$t"' in
 check(script.index("if [ -d /seed ]") < script.index('touch "/engine-cache/$MARKER"'), "the seed is copied before the prepared marker is written")
 check('[ "$seeded_from" != "$want" ]' in script and 'echo "$want" > "/engine-cache/$SEED_MARKER"' in script and 'want="$SEED_ID@$stamp"' in script, "the seed marker records the seed and its publish stamp, and a different seed or a new stamp is merged in")
 i_ok = script.index('if [ "$complete" = 1 ]; then\n'); i_mark = script.index('echo "$want" > "/engine-cache/$SEED_MARKER"'); i_loop = script.index('cp -a --no-preserve=ownership "$e" "$t"')
-check(i_loop < i_ok < i_mark and '|| { complete=0; rm -f "$t"; continue; }' in script and 'else complete=0; rm -rf "$t"; added=' in script, "the marker is written only after every copy succeeded; a failed copy is removed and the seed retried next start")
+check(i_loop < i_ok < i_mark and '|| { rm -f "$t"; unreadable "$e" "$r" "$dd" || complete=0; continue; }' in script and '[ "$complete" = 1 ] && complete="$was" || complete=0\n' in script and 'rm -rf "$t"; added="$wa"' in script, "the marker is written only after every copy succeeded; a failed copy is removed and the seed retried next start")
+check("dmode=1777; skipunread=0\n" in script, "the preparer makes the directories it copies 1777, and an entry it may not read fails the seed (retried next start), not skipped")
 probe_seed = seed["containers"][0]["readinessProbe"]["exec"]["command"][2]
 check(probe_seed.endswith('&& grep -qx -e "workload-pvc:engine-cache" -e "workload-pvc:engine-cache@[0-9]*" -e "none:workload-pvc:engine-cache" /engine-cache/.seeded'), "with a seed, Ready also requires the node to carry that seed (as published, or before any publish), or the record that it had nothing to seed: %s" % probe_seed)
 env = {e["name"]: e.get("value") for e in seed["containers"][0]["env"]}
@@ -208,6 +210,28 @@ SEED_SUBPATH=engine-cache NODE_NAME=n1 "$SH" "$P/pub.sh" > "$P/pub.out" 2>&1; rc
 [ "$rc" = 0 ] && [ "$(cat "$P/seed/engine-cache/vllm/torch_compile_cache/keyN/f")" = n ] && [ "$(cat "$P/seed/engine-cache/triton/t/f")" = t ] \
     && [ "$(cat "$P/seed/engine-cache/vllm/torch_compile_cache/keyS/f")" = s ] && grep -q "published from n1: 2 file(s) copied" "$P/pub.out" \
     && ok "publish: a node's caches are merged into the seed, the seed's own entries kept" || fail "publish run: rc=$rc $(cat "$P/pub.out")"
+# the engine-cache guard's own entries are never copied, either way: the
+# .writable marker (it names the user who wrote it), FlashInfer's .engine-uid,
+# an owner probe left behind, and a second user's .uid-<uid> copies, inside a
+# cache (vllm/.uid-1000) or beside a key (pycache/k.uid-1000)
+Q="$T/guardents"
+for side in node:n seed/engine-cache:s; do
+    qk="${side#*:}"; side="$Q/${side%%:*}"
+    mkdir -p "$side/vllm/torch_compile_cache/key-$qk" "$side/vllm/.uid-1000/torch_compile_cache/u" "$side/pycache/k.uid-1000" "$side/flashinfer/k"
+    : > "$side/vllm/torch_compile_cache/key-$qk/f"; : > "$side/vllm/.writable"; : > "$side/vllm/.own.a1B2c3"
+    : > "$side/vllm/.uid-1000/torch_compile_cache/u/f"; : > "$side/pycache/k.uid-1000/x.pyc"; : > "$side/flashinfer/k/.engine-uid"
+done
+mkdir -p "$Q/cache"
+sed -n "/^publish_script() {/,/^SCRIPT$/p" deploy/enginecache.sh | sed '1,2d;$d' | sed "s|/seed|$Q/pubseed|g; s|/engine-cache|$Q/node|g" > "$Q/pub.sh"
+sed -n "/^preparer_script() {/,/^SCRIPT$/p" deploy/enginecache.sh | sed '1,2d;$d' | sed "s|/seed|$Q/seed|g; s|/engine-cache|$Q/cache|g; s|^trap .*||" > "$Q/p.sh"
+SEED_SUBPATH=engine-cache NODE_NAME=n1 "$SH" "$Q/pub.sh" > "$Q/pub.out" 2>&1; rc=$?
+SEED_MARKER=.seeded SEED_ID=workload-pvc:engine-cache SEED_SUBPATH=engine-cache MARKER=.prepared NODE_NAME=n1 "$SH" "$Q/p.sh" > "$Q/prep.out" 2>&1; rc2=$?
+pub_got="$(cd "$Q/pubseed/engine-cache" 2>/dev/null && find . -mindepth 1 | sort | tr '\n' ' ')"
+prep_got="$(cd "$Q/cache" && find vllm pycache flashinfer -mindepth 1 | sort | tr '\n' ' ')"
+[ "$rc" = 0 ] && [ "$rc2" = 0 ] && grep -q "published from n1: 1 file(s) copied" "$Q/pub.out" && grep -q "1 file(s) copied" "$Q/prep.out" \
+    && [ "$pub_got" = "./flashinfer ./flashinfer/k ./pycache ./vllm ./vllm/torch_compile_cache ./vllm/torch_compile_cache/key-n ./vllm/torch_compile_cache/key-n/f " ] \
+    && [ "$prep_got" = "flashinfer/k vllm/torch_compile_cache vllm/torch_compile_cache/key-s vllm/torch_compile_cache/key-s/f " ] \
+    && ok "merge: seed and publish copy no .writable, .engine-uid, owner probe or .uid-<uid> copy" || fail "merge guard entries: rc=$rc/$rc2 publish=[$pub_got] prepare=[$prep_got] $(cat "$Q/pub.out" "$Q/prep.out" | tr '\n' ' ')"
 # Python bytecode: pycache/ is prepared 1777 like the other three (an engine
 # under another UID can create its image's key directory), and seed and
 # publish carry it -- each node of a LeaderWorkerSet needs its own copy.
@@ -237,6 +261,97 @@ mode="$(stat -c %a "$Z/cache/pycache" 2>/dev/null)"
 # the seed is nothing to copy, not a failed merge.
 [ "$(cat "$Z/cache/vllm/torch_compile_cache/keyO/f" 2>/dev/null)" = o ] && [ "$(cat "$Z/cache/.seeded")" = old:seed ] && grep -q "1 file(s) copied" "$Z/run1.out" && [ -f "$Z/cache/.prepared" ] \
     && ok "seed: a seed with no pycache/ merges cleanly and the node is prepared" || fail "pre-pycache seed: $(cat "$Z/run1.out"; cat "$Z/cache/.seeded" 2>&1)"
+# FlashInfer: FLASHINFER_WORKSPACE_BASE=/engine-cache/flashinfer puts its tree
+# at flashinfer/.cache/flashinfer/<arch>/{cached_ops,generated} and cubins at
+# flashinfer/.cache/flashinfer/cubins -- under a DOT directory, which a merge
+# that globbed only plain names would skip. Every node prepared before v0.12.1
+# has an empty flashinfer/ (the patch set FLASHINFER_WORKSPACE_DIR, which
+# FlashInfer does not read): the seed lands in it, and a node that compiled the
+# kernels publishes them.
+FI="$T/flashinfer"; FIT=".cache/flashinfer/90"
+mkdir -p "$FI/seed/flashinfer/$FIT/cached_ops/sampling" "$FI/seed/flashinfer/.cache/flashinfer/cubins/x" "$FI/cache/flashinfer" \
+    "$FI/node/flashinfer/$FIT/cached_ops/norm" "$FI/node/flashinfer/$FIT/generated" "$FI/pseed"
+echo s > "$FI/seed/flashinfer/$FIT/cached_ops/sampling/sampling.so"; echo c > "$FI/seed/flashinfer/.cache/flashinfer/cubins/x/k.cubin"
+echo n > "$FI/node/flashinfer/$FIT/cached_ops/norm/norm.so"; echo g > "$FI/node/flashinfer/$FIT/generated/norm.cu"
+sed -n "/^preparer_script() {/,/^SCRIPT$/p" deploy/enginecache.sh | sed '1,2d;$d' | sed "s|/seed|$FI/seed|g; s|/engine-cache|$FI/cache|g; s|^trap .*||" > "$FI/p.sh"
+SEED_MARKER=.seeded SEED_ID=shared:fi MARKER=.prepared NODE_NAME=n1 "$SH" "$FI/p.sh" > "$FI/run1.out" 2>&1; rc=$?
+[ "$rc" = 0 ] && [ "$(cat "$FI/cache/flashinfer/$FIT/cached_ops/sampling/sampling.so" 2>/dev/null)" = s ] \
+    && [ "$(cat "$FI/cache/flashinfer/.cache/flashinfer/cubins/x/k.cubin" 2>/dev/null)" = c ] && grep -q "2 file(s) copied" "$FI/run1.out" \
+    && [ "$(cat "$FI/cache/.seeded")" = shared:fi ] && [ -f "$FI/cache/.prepared" ] \
+    && ok "seed: FlashInfer kernels and cubins under flashinfer/.cache/flashinfer/ land in a node's empty flashinfer/" || fail "seed flashinfer: rc=$rc $(cat "$FI/run1.out"; ls -laR "$FI/cache" | head -30)"
+sed -n "/^publish_script() {/,/^SCRIPT$/p" deploy/enginecache.sh | sed '1,2d;$d' | sed "s|/seed|$FI/pseed|g; s|/engine-cache|$FI/node|g" > "$FI/pub.sh"
+NODE_NAME=n2 "$SH" "$FI/pub.sh" > "$FI/pub.out" 2>&1; rc=$?
+[ "$rc" = 0 ] && [ "$(cat "$FI/pseed/flashinfer/$FIT/cached_ops/norm/norm.so" 2>/dev/null)" = n ] \
+    && [ "$(cat "$FI/pseed/flashinfer/$FIT/generated/norm.cu" 2>/dev/null)" = g ] && grep -q "published from n2: 2 file(s) copied" "$FI/pub.out" \
+    && ok "publish: a node's FlashInfer tree under flashinfer/.cache/flashinfer/ is merged into the seed" || fail "publish flashinfer: rc=$rc $(cat "$FI/pub.out"; ls -laR "$FI/pseed" | head -30)"
+# ...and a node whose flashinfer/ is empty publishes nothing from it, cleanly.
+mkdir -p "$FI/empty/flashinfer" "$FI/eseed"
+sed -n "/^publish_script() {/,/^SCRIPT$/p" deploy/enginecache.sh | sed '1,2d;$d' | sed "s|/seed|$FI/eseed|g; s|/engine-cache|$FI/empty|g" > "$FI/epub.sh"
+NODE_NAME=n3 "$SH" "$FI/epub.sh" > "$FI/epub.out" 2>&1; rc=$?
+[ "$rc" = 0 ] && [ -d "$FI/eseed/flashinfer" ] && grep -q "published from n3: 0 file(s) copied" "$FI/epub.out" \
+    && ok "publish: an empty flashinfer/ (a node from before v0.12.1) publishes nothing, and is no error" || fail "publish empty flashinfer: rc=$rc $(cat "$FI/epub.out")"
+# FlashInfer fails on an entry it cannot write when it builds (a lock, its
+# build files, the ninja log). A seeded copy belongs
+# to the preparer, not the engine user that owns the tree, so what the seed
+# puts under flashinfer/ is writable by every user, and not sticky, since
+# FlashInfer replaces its own build files. Elsewhere seeded directories are
+# 1777 and seeded files not writable by others, so an engine of any UID adds
+# beside a copy but never changes one. What an engine built itself is its own, and the
+# preparer leaves its modes alone. A second user's own copy
+# (flashinfer/.uid-<uid>) is one node's and is not carried.
+W="$T/fi-modes"; mkdir -p "$W/seed/flashinfer/$FIT/cached_ops/a" "$W/seed/vllm/torch_compile_cache/k" "$W/cache/flashinfer/$FIT/cached_ops/b"
+echo a > "$W/seed/flashinfer/$FIT/cached_ops/a/a.so"; echo l > "$W/seed/flashinfer/$FIT/cached_ops/a/.ninja_log"; echo v > "$W/seed/vllm/torch_compile_cache/k/f"
+mkdir -p "$W/seed/flashinfer/.uid-4242/$FIT"; echo u > "$W/seed/flashinfer/.uid-4242/$FIT/u.so"
+echo b > "$W/cache/flashinfer/$FIT/cached_ops/b/b.so"; chmod 755 "$W/cache/flashinfer/$FIT/cached_ops/b"; chmod 644 "$W/cache/flashinfer/$FIT/cached_ops/b/b.so"
+sed -n "/^preparer_script() {/,/^SCRIPT$/p" deploy/enginecache.sh | sed '1,2d;$d' | sed "s|/seed|$W/seed|g; s|/engine-cache|$W/cache|g; s|^trap .*||" > "$W/p.sh"
+SEED_MARKER=.seeded SEED_ID=shared:m MARKER=.prepared NODE_NAME=n1 "$SH" "$W/p.sh" > "$W/run1.out" 2>&1; rc=$?
+fi_closed="$(find "$W/cache/flashinfer/$FIT/cached_ops/a" ! -type l ! -perm -0006 -print | head -3)"
+fi_dirs_closed="$(find "$W/cache/flashinfer/$FIT/cached_ops/a" -type d ! -perm -0007 -print | head -3)"
+own_modes="$(find "$W/cache/flashinfer/$FIT/cached_ops/b" -prune -perm 755 -print)$(find "$W/cache/flashinfer/$FIT/cached_ops/b/b.so" -perm 644 -print)"
+fi_sticky="$(find "$W/cache/flashinfer/$FIT/cached_ops/a" -type d -perm -1000 -print | head -3)"
+vllm_open="$(find "$W/cache/vllm" -mindepth 1 \( -type f -perm -0002 -o -type d ! -perm -1777 \) -print | head -3)"
+[ "$rc" = 0 ] && [ -f "$W/cache/flashinfer/$FIT/cached_ops/a/.ninja_log" ] && [ -z "$fi_closed" ] && [ -z "$fi_dirs_closed" ] && [ -z "$fi_sticky" ] \
+    && [ "$own_modes" = "$W/cache/flashinfer/$FIT/cached_ops/b$W/cache/flashinfer/$FIT/cached_ops/b/b.so" ] \
+    && [ ! -e "$W/cache/flashinfer/.uid-4242" ] && ! grep -q "symlink" "$W/run1.out" \
+    && [ -f "$W/cache/vllm/torch_compile_cache/k/f" ] && [ -z "$vllm_open" ] \
+    && ok "preparer: seeded copies under flashinfer/ are writable by every user and not sticky, an engine's own tree keeps its modes, a second user's copy is not carried; vllm/ directories are 1777 and its files not writable by others" \
+    || fail "flashinfer modes: rc=$rc closed=[$fi_closed] closed dirs=[$fi_dirs_closed] sticky=[$fi_sticky] own=[$own_modes] vllm open or not 1777=[$vllm_open] $(cat "$W/run1.out"; ls -la "$W/cache/flashinfer")"
+sed -n "/^publish_script() {/,/^SCRIPT$/p" deploy/enginecache.sh | sed '1,2d;$d' | sed "s|/seed|$W/pseed|g; s|/engine-cache|$W/node|g" > "$W/pub.sh"
+mkdir -p "$W/node/flashinfer/$FIT/cached_ops/c" "$W/node/vllm/k2"; echo c > "$W/node/flashinfer/$FIT/cached_ops/c/c.so"; echo k > "$W/node/vllm/k2/f"
+mkdir -p "$W/node/flashinfer/.uid-1000"; echo u > "$W/node/flashinfer/.uid-1000/u.so"
+NODE_NAME=n2 "$SH" "$W/pub.sh" > "$W/pub.out" 2>&1; rc=$?
+pub_closed="$(find "$W/pseed/flashinfer" -mindepth 2 ! -perm -0006 -print | head -3)"
+pub_vllm_open="$(find "$W/pseed/vllm" -mindepth 1 -type f -perm -0002 -print | head -3)"
+[ "$rc" = 0 ] && [ -f "$W/pseed/flashinfer/$FIT/cached_ops/c/c.so" ] && [ -z "$pub_closed" ] && [ -f "$W/pseed/vllm/k2/f" ] && [ -z "$pub_vllm_open" ] \
+    && [ ! -e "$W/pseed/flashinfer/.uid-1000" ] && ! grep -q "symlink" "$W/pub.out" \
+    && ok "publish: what it copies under flashinfer/ is writable by every user, a second user's copy stays on the node; vllm/ copies are not" \
+    || fail "publish flashinfer modes: rc=$rc closed=[$pub_closed] vllm open=[$pub_vllm_open] $(cat "$W/pub.out")"
+# The guard each benchmark scenario writes, run against a FlashInfer tree. A
+# directory with no write bit for this user stands for one another UID made
+# (the runner cannot chown): the guard must not use that tree, or FlashInfer
+# fails the engine on its first write. It takes this user's own copy beside
+# it, else unsets the variable. The same tree opened up by the preparer is
+# kept.
+GS="$T/fi-guard"; mkdir -p "$GS/base/$FIT/cached_ops/x"; echo x > "$GS/base/$FIT/cached_ops/x/x.so"
+awk '/<<.EOF.$/ {on=1; next} on && /^ *EOF$/ {exit} on' hack/benchmark/scenarios/guides/two-variant-scaling-manager.yaml | sed 's/^            //' > "$GS/guard.sh"
+grep -q 'FLASHINFER_WORKSPACE_BASE TRITON_CACHE_DIR; do$' "$GS/guard.sh" && grep -q 'find "\$p/" -path "\$p/.uid-\*" -prune -o ! -type l' "$GS/guard.sh" || fail "fi guard: no scenario guard with the FlashInfer tree check extracted: $(cat "$GS/guard.sh")"
+printf '%s\n' 'echo "FI=${FLASHINFER_WORKSPACE_BASE-unset}"' >> "$GS/guard.sh"
+out="$(FLASHINFER_WORKSPACE_BASE="$GS/base" "$SH" "$GS/guard.sh" 2>&1)"
+case "$out" in *"FI=$GS/base"*) ok "guard: a FlashInfer tree this user can write is kept" ;; *) fail "fi guard writable: $out" ;; esac
+if [ "$(id -u)" = 0 ]; then ok "guard: (the unwritable FlashInfer tree case needs a non-root check runner)"; else
+gsme="$(id -u)"
+chmod 555 "$GS/base/$FIT/cached_ops/x"
+out="$(FLASHINFER_WORKSPACE_BASE="$GS/base" "$SH" "$GS/guard.sh" 2>&1)"
+case "$out" in *"holds an entry this user cannot write; using $GS/base.uid-$gsme, user $gsme's own"*"FI=$GS/base.uid-$gsme") ok "guard: a directory deep in the FlashInfer tree that this user cannot write sends it to its own copy, with one line" ;; *) fail "fi guard unwritable dir: $out" ;; esac
+rm -rf "$GS/base.uid-$gsme"; : > "$GS/base.uid-$gsme"; : > "$GS/base/.uid-$gsme"
+chmod 755 "$GS/base/$FIT/cached_ops/x"; chmod 444 "$GS/base/$FIT/cached_ops/x/x.so"
+out="$(FLASHINFER_WORKSPACE_BASE="$GS/base" "$SH" "$GS/guard.sh" 2>&1)"
+case "$out" in *"cannot write; using the engine default instead"*"FI=unset") ok "guard: a file in the FlashInfer tree that this user cannot write, and no own copy to take, unsets the variable" ;; *) fail "fi guard unwritable file: $out" ;; esac
+rm -f "$GS/base.uid-$gsme" "$GS/base/.uid-$gsme"
+chmod -R a+rwX "$GS/base"
+out="$(FLASHINFER_WORKSPACE_BASE="$GS/base" "$SH" "$GS/guard.sh" 2>&1)"
+case "$out" in *"FI=$GS/base"*) ok "guard: the same tree, writable again, is kept" ;; *) fail "fi guard reopened: $out" ;; esac
+fi
 # the node seeded before the publish ($F, marker workload-pvc:engine-cache) merges again once the seed is stamped
 echo 20261013120000 > "$F/seed/engine-cache/.published"
 mkdir -p "$F/seed/engine-cache/vllm/torch_compile_cache/keyP"; echo p > "$F/seed/engine-cache/vllm/torch_compile_cache/keyP/f"
@@ -371,17 +486,177 @@ modes_case() { # $1: merge or publish; $2: gnu or busybox
     fi
     [ "$(cat "$dst/$k/rank_0_0/model" 2>/dev/null)" = m ] || bad="$bad no copy;"
     ls -ld "$dst/$k/rank_0_0/model" 2>/dev/null | grep -q '^-......r' || bad="$bad model not o+r;"
+    # On a node the copies are 1777, as the cache directories are, so an
+    # engine of any UID adds to them; in the shared seed no user but the
+    # publisher writes.
     for d in vllm/torch_compile_cache vllm/torch_compile_cache/torch_aot_compile "$k" "$k/rank_0_0"; do
-        ls -ld "$dst/$d" 2>/dev/null | grep -q '^d......r.x' || bad="$bad $d not o+rx;"
+        if [ "$1" = merge ]; then
+            ls -ld "$dst/$d" 2>/dev/null | grep -q '^drwxrwxrwt' || bad="$bad $d not 1777;"
+        else
+            ls -ld "$dst/$d" 2>/dev/null | grep -q '^d....-.r-x' || bad="$bad $d not o+rx, or writable by another user;"
+        fi
     done
     # publish also creates the seed subPath and its engine directory
     if [ "$1" = publish ]; then
         for d in . vllm; do ls -ld "$dst/$d" 2>/dev/null | grep -q '^d......r.x' || bad="$bad seed $d not o+rx;"; done
     fi
-    [ "$rc" = 0 ] && [ -z "$bad" ] && ok "$1 ($2 cp): a 600 file under 700 directories is copied o+r, its directories o+rx" \
+    [ "$rc" = 0 ] && [ -z "$bad" ] && ok "$1 ($2 cp): a 600 file under 700 directories is copied o+r, its directories $([ "$1" = merge ] && echo 1777 || echo 'o+rx, not g+w or o+w')" \
         || fail "$1 ($2 cp) modes: rc=$rc$bad $(ls -lR "$dst/vllm" 2>&1 | head -12 | tr '\n' ';') $(cat "$W/run.out")"
 }
 modes_case merge gnu; modes_case merge busybox; modes_case publish gnu; modes_case publish busybox
+# Publish from a node a non-root engine wrote to (#200): files only that user
+# may read (vLLM writes modelinfos/*.json and its AOT files 600). Here they are
+# mode 000, which their owner, the non-root check runner, may not read either.
+# Publish skips each and names it, and leaves out every new directory above
+# it up to one the seed already has (a partial key fails vLLM's cache
+# lookup; the cost is a compile). It keeps the readable rest, exits 0, and
+# says how many it skipped. Here the seed already has modelinfos/ and
+# torch_compile_cache/ from an earlier publish; triton/ is new, but publish
+# makes each cache directory before merging into it.
+U="$T/unread"; UN="$U/node"; US="$U/seed/engine-cache"
+mkdir -p "$UN/vllm/modelinfos" "$UN/vllm/torch_compile_cache/keyU/rank_0_0" "$UN/vllm/torch_compile_cache/keyV" "$UN/vllm/torch_compile_cache/keyW/d" \
+    "$UN/triton/H1" "$UN/triton/H2" "$US/vllm/modelinfos" "$US/vllm/torch_compile_cache"
+echo s > "$US/vllm/modelinfos/s.json"; echo a > "$UN/vllm/modelinfos/a.json"; echo b > "$UN/vllm/modelinfos/b.json"
+echo u > "$UN/vllm/torch_compile_cache/keyU/rank_0_0/ok"; echo x > "$UN/vllm/torch_compile_cache/keyU/rank_0_0/aot"; echo v > "$UN/vllm/torch_compile_cache/keyV/f"
+echo 1 > "$UN/triton/H1/k.cubin"; echo 2 > "$UN/triton/H2/k.cubin"
+chmod 000 "$UN/vllm/modelinfos/b.json" "$UN/vllm/torch_compile_cache/keyU/rank_0_0/aot" "$UN/vllm/torch_compile_cache/keyW/d" "$UN/triton/H1/k.cubin"
+sed -n "/^publish_script() {/,/^SCRIPT$/p" deploy/enginecache.sh | sed '1,2d;$d' | sed "s|/seed|$U/seed|g; s|/engine-cache|$U/node|g" > "$U/pub.sh"
+SEED_SUBPATH=engine-cache NODE_NAME=n1 "$SH" "$U/pub.sh" > "$U/pub.out" 2>&1; rc=$?
+chmod 644 "$UN/vllm/modelinfos/b.json" "$UN/vllm/torch_compile_cache/keyU/rank_0_0/aot" "$UN/triton/H1/k.cubin"; chmod 755 "$UN/vllm/torch_compile_cache/keyW/d"
+if [ "$(id -u)" = 0 ]; then ok "publish: (the unreadable-file case needs a non-root check runner)"; else
+    nskip="$(grep -c ': this pod may not read it$' "$U/pub.out")"
+    if [ "$rc" = 0 ] && [ "$(cat "$US/vllm/modelinfos/a.json" 2>/dev/null)" = a ] && [ "$(cat "$US/vllm/modelinfos/s.json" 2>/dev/null)" = s ] && [ ! -e "$US/vllm/modelinfos/b.json" ] \
+        && [ "$(cat "$US/vllm/torch_compile_cache/keyV/f" 2>/dev/null)" = v ] && [ ! -e "$US/vllm/torch_compile_cache/keyU" ] && [ ! -e "$US/vllm/torch_compile_cache/keyW" ] \
+        && [ "$(cat "$US/triton/H2/k.cubin" 2>/dev/null)" = 2 ] && [ ! -e "$US/triton/H1" ] \
+        && [ "$nskip" = 4 ] && grep -q "skipped $UN/vllm/modelinfos/b.json: this pod may not read it" "$U/pub.out" \
+        && grep -q "skipped $UN/vllm/torch_compile_cache/keyU/rank_0_0/aot: this pod may not read it" "$U/pub.out" \
+        && grep -q "skipped $UN/vllm/torch_compile_cache/keyW/d: this pod may not read it" "$U/pub.out" \
+        && grep -q "^engine cache: 4 entr(y/ies) this pod may not read were skipped" "$U/pub.out" && grep -q "published from n1: 3 file(s) copied" "$U/pub.out"; then
+        ok "publish: a file or directory the publisher may not read is skipped and named, a new key holding one is left out whole, the rest is published (4 skipped, 3 copied)"
+    else
+        fail "publish with unreadable entries: rc=$rc skipped=$nskip $(cd "$U/seed" 2>/dev/null && find . | sort | tr '\n' ' ') $(cat "$U/pub.out")"
+    fi
+fi
+# The same into an empty seed, where every directory is new: what is left out
+# is the cache key holding an unreadable entry -- torch_compile_cache/<hash>,
+# torch_aot_compile/<hash>, triton/<hash>, pycache/<image key> -- or a
+# modelinfos file alone, never the directory above the key or the cache.
+# k3 is readable but not searchable (0444): it lists, but nothing in it can
+# be opened, so it is skipped too, not published empty.
+E="$T/unread-empty"; EN="$E/node"; ES="$E/seed/engine-cache"; EK="$EN/vllm/torch_compile_cache"
+mkdir -p "$EK/k1" "$EK/k2" "$EK/k3" "$EK/torch_aot_compile/A/rank_0_0" "$EK/torch_aot_compile/B/rank_0_0" "$EN/vllm/modelinfos" \
+    "$EN/triton/H1" "$EN/triton/H2" "$EN/pycache/img1/usr/lib" "$EN/pycache/img2" "$E/seed"
+echo 1 > "$EK/k1/f"; echo ok > "$EK/k2/ok"; echo x > "$EK/k2/x"; echo 3 > "$EK/k3/f"
+echo a > "$EK/torch_aot_compile/A/rank_0_0/model"; echo b > "$EK/torch_aot_compile/B/rank_0_0/model"
+echo a > "$EN/vllm/modelinfos/a.json"; echo b > "$EN/vllm/modelinfos/b.json"
+echo 1 > "$EN/triton/H1/k.cubin"; echo 2 > "$EN/triton/H2/k.cubin"
+echo p > "$EN/pycache/img1/usr/lib/m.pyc"; echo q > "$EN/pycache/img2/n.pyc"
+eu="$EK/k2/x $EK/torch_aot_compile/A/rank_0_0/model $EN/vllm/modelinfos/b.json $EN/triton/H1/k.cubin $EN/pycache/img1/usr/lib/m.pyc"
+# shellcheck disable=SC2086 # eu is a list of paths without spaces
+chmod 000 $eu
+chmod 444 "$EK/k3"
+sed -n "/^publish_script() {/,/^SCRIPT$/p" deploy/enginecache.sh | sed '1,2d;$d' | sed "s|/seed|$E/seed|g; s|/engine-cache|$EN|g" > "$E/pub.sh"
+SEED_SUBPATH=engine-cache NODE_NAME=n1 "$SH" "$E/pub.sh" > "$E/pub.out" 2>&1; rc=$?
+# shellcheck disable=SC2086
+chmod 644 $eu
+chmod 755 "$EK/k3"
+if [ "$(id -u)" = 0 ]; then ok "publish: (the unreadable-key case needs a non-root check runner)"; else
+    got="$(cd "$ES" 2>/dev/null && find . -type f | sort | tr '\n' ' ')"
+    want="./pycache/img2/n.pyc ./triton/H2/k.cubin ./vllm/modelinfos/a.json ./vllm/torch_compile_cache/k1/f ./vllm/torch_compile_cache/torch_aot_compile/B/rank_0_0/model "
+    nskip="$(grep -c ': this pod may not read it$' "$E/pub.out")"
+    if [ "$rc" = 0 ] && [ "$got" = "$want" ] && [ "$nskip" = 6 ] && [ ! -e "$ES/vllm/torch_compile_cache/k2" ] && [ ! -e "$ES/vllm/torch_compile_cache/k3" ] \
+        && [ ! -e "$ES/vllm/torch_compile_cache/torch_aot_compile/A" ] && [ ! -e "$ES/triton/H1" ] && [ ! -e "$ES/pycache/img1" ] \
+        && grep -q "published from n1: 5 file(s) copied" "$E/pub.out"; then
+        ok "publish into an empty seed: only the cache key holding an unreadable entry is left out (6 skipped, a 0444 key among them, 5 copied, k1 kept beside k2)"
+    else
+        fail "publish into an empty seed: rc=$rc skipped=$nskip got [$got] want [$want] $(cat "$E/pub.out")"
+    fi
+fi
+# A file that is gone when publish copies it is a failed copy, not a skip: an
+# engine is writing that key, and publish fails so it is run again. So is any
+# other failed read. A fake cp removes VANISH before failing, and fails on
+# IOERR, which stays readable.
+mkdir -p "$T/vanishbin"
+cat > "$T/vanishbin/cp" <<EOF
+#!/bin/sh
+for a in "\$@"; do case "\$a" in
+  */VANISH) rm -f "\$a"; echo "cp: cannot stat '\$a': No such file or directory" >&2; exit 1 ;;
+  */IOERR) echo "cp: error reading '\$a': Input/output error" >&2; exit 1 ;;
+esac; done
+exec "$REAL_CP" "\$@"
+EOF
+chmod +x "$T/vanishbin/cp"
+for f in VANISH IOERR; do
+    V="$T/vanish-$f"; mkdir -p "$V/node/vllm/torch_compile_cache/kA" "$V/node/vllm/torch_compile_cache/kB" "$V/seed"
+    echo a > "$V/node/vllm/torch_compile_cache/kA/a"; echo f > "$V/node/vllm/torch_compile_cache/kB/$f"
+    sed -n "/^publish_script() {/,/^SCRIPT$/p" deploy/enginecache.sh | sed '1,2d;$d' | sed "s|/seed|$V/seed|g; s|/engine-cache|$V/node|g" > "$V/pub.sh"
+    PATH="$T/vanishbin:$PATH" SEED_SUBPATH=engine-cache NODE_NAME=n1 "$SH" "$V/pub.sh" > "$V/pub.out" 2>&1; rc=$?
+    gone=0; [ "$f" = IOERR ] || gone=1
+    if [ "$rc" != 0 ] && grep -q "did not complete" "$V/pub.out" && ! grep -q "may not read" "$V/pub.out" \
+        && [ ! -e "$V/seed/engine-cache/vllm/torch_compile_cache/kB" ] \
+        && { [ "$gone" = 0 ] || grep -q "kB/VANISH is gone: an engine is writing this cache" "$V/pub.out"; }; then
+        ok "publish: a file that $([ "$gone" = 1 ] && echo 'is gone when copied' || echo 'fails to read for another reason') fails the publish, not skipped"
+    else
+        fail "publish with $f: rc=$rc $(cat "$V/pub.out")"
+    fi
+done
+# The publish command prints what a pod skipped, the first 20 and how many
+# more, then its counts, and a log with none of them does not abort it under
+# pipefail.
+sed -n '/^publish_log_summary() {/,/^}/p' deploy/enginecache.sh > "$T/summary.sh"
+{ for i in $(seq 1 25); do echo "engine cache: skipped /n/k$i: this pod may not read it"; done
+  echo "engine cache: 25 entr(y/ies) this pod may not read were skipped (named above)"
+  echo "engine cache: published from n1: 3 file(s) copied into the seed"; echo "other noise"; } > "$T/summary.in"
+sout="$(bash -c 'set -euo pipefail; . "$1"; publish_log_summary < "$2"' _ "$T/summary.sh" "$T/summary.in")"; src=$?
+eout="$(bash -c 'set -euo pipefail; . "$1"; printf "" | publish_log_summary; echo done' _ "$T/summary.sh")"; erc=$?
+if [ "$src" = 0 ] && [ "$(printf '%s\n' "$sout" | grep -c ': skipped /n/k')" = 20 ] && printf '%s\n' "$sout" | grep -q '^engine cache: ... and 5 more skipped, 25 in all$' \
+    && printf '%s\n' "$sout" | grep -q 'published from n1: 3' && ! printf '%s\n' "$sout" | grep -q noise && [ "$erc" = 0 ] && [ "$eout" = done ]; then
+    ok "publish log: 20 skipped entries, then how many more, then the counts; an empty log does not abort"
+else
+    fail "publish log summary: rc=$src/$erc [$sout] [$eout]"
+fi
+# The capability that lets publish read those files at all is on the publish
+# pod and nowhere else: not on the preparer, with or without a seed.
+mkdir -p "$T/pubbin"
+cat > "$T/pubbin/kubectl" <<'EOF'
+#!/usr/bin/env bash
+case " $* " in
+  *" get daemonset "*engine-cache-seed*) printf 'workload-pvc:engine-cache' ;;
+  *" get daemonset "*'containers[0].image'*) printf 'registry.example.com/vllm:v1' ;;
+  *" get pods "*) printf '{"items":[{"spec":{"nodeName":"node-a"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}' ;;
+  *) echo "stub kubectl: unexpected $*" >&2; exit 2 ;;
+esac
+EOF
+chmod +x "$T/pubbin/kubectl"
+PATH="$T/pubbin:$PATH" bash deploy/enginecache.sh publish -n check-ns --dry-run > "$T/render-publish.yaml" 2> "$T/render-publish.err" || fail "publish --dry-run failed: $(cat "$T/render-publish.err")"
+"$PY" - "$T/render-publish.yaml" "$T/render.yaml" "$T/render-default.yaml" "$T/render-seed.yaml" "$T/render-seed2.yaml" <<'PYEOF' || FAILED=1
+import sys, yaml
+found = []
+def walk(o, kind, path):
+    if isinstance(o, dict):
+        caps = o.get("capabilities")
+        if isinstance(caps, dict) and "add" in caps:
+            found.append((path, kind, caps["add"], caps.get("drop")))
+        for k, v in o.items():
+            walk(v, kind, path)
+    elif isinstance(o, list):
+        for v in o:
+            walk(v, kind, path)
+pods = 0
+for p in sys.argv[1:]:
+    for d in yaml.safe_load_all(open(p, encoding="utf-8")):
+        if not d:
+            continue
+        if p == sys.argv[1] and d.get("kind") == "Pod":
+            pods += 1
+        walk(d, d.get("kind"), p)
+want = [(sys.argv[1], "Pod", ["DAC_OVERRIDE"], ["ALL"])]
+if pods == 1 and found == want:
+    sys.exit(0)
+print("  FAIL publish render: %d publish Pod(s); capabilities added: %s (want only %s)" % (pods, found, want))
+sys.exit(1)
+PYEOF
+[ "$FAILED" = 0 ] && ok "render: the publish pod drops every capability and adds DAC_OVERRIDE alone (baseline admits it); the preparer adds none"
 # the readiness probe accepts every marker form the preparer writes
 for m in "workload-pvc:engine-cache" "workload-pvc:engine-cache@20261013120000" "none:workload-pvc:engine-cache"; do
     echo "$m" > "$T/marker"
@@ -608,7 +883,7 @@ for sc in hack/benchmark/scenarios/guides/*.yaml; do
         sub="$(yq -r '[.. | select(type == "!!map" and has("additionalVolumeMounts")) | .additionalVolumeMounts[] | select(.name == "engine-cache") | has("subPath")] | map(select(.)) | length' "$T/real.yaml")"
         [ "$want" -gt 0 ] && [ "$n" = "$want" ] && [ "$sub" = 0 ] && ok "engine_cache_claim: $(basename "$sc") -- $n engine-cache volume(s) on the claim, no subPath left" || fail "engine_cache_claim on $(basename "$sc"): had $have, wanted $want, on the claim $n, subPaths left $sub"
         if [ "$have" = 0 ]; then
-            wired="$(yq -r "[${EC_ROLES} | select(.vllm.cacheRoot == \"/engine-cache/vllm\" and ([.extraEnvVars[] | select(.name == \"FLASHINFER_WORKSPACE_DIR\" or .name == \"TRITON_CACHE_DIR\") | .value] | join(\",\")) == \"/engine-cache/flashinfer,/engine-cache/triton\" and ([.additionalVolumeMounts[] | select(.name == \"engine-cache\" and .mountPath == \"/engine-cache\")] | length) == 1)] | length" "$T/real.yaml")"
+            wired="$(yq -r "[${EC_ROLES} | select(.vllm.cacheRoot == \"/engine-cache/vllm\" and ([.extraEnvVars[] | select(.name == \"FLASHINFER_WORKSPACE_BASE\" or .name == \"TRITON_CACHE_DIR\") | .value] | join(\",\")) == \"/engine-cache/flashinfer,/engine-cache/triton\" and ([.additionalVolumeMounts[] | select(.name == \"engine-cache\" and .mountPath == \"/engine-cache\")] | length) == 1)] | length" "$T/real.yaml")"
             [ "$wired" = "$roles" ] && grep -q 'added an engine cache' "$T/real.out" && ok "engine_cache_claim: $(basename "$sc") -- had no engine cache; all $roles vLLM role(s) now keep VLLM_CACHE_ROOT, FlashInfer and Triton under /engine-cache" || fail "engine_cache_claim on $(basename "$sc"): added wiring on $wired of $roles role(s): $(cat "$T/real.out")"
         fi
     else
@@ -665,11 +940,18 @@ case "\$1 \$2" in
   "get nodes")   if [ -n "\${STUB_SELECTOR:-}" ]; then want -l "\$STUB_SELECTOR"; else refuse -l; fi
                  [ -n "\${STUB_NODES_ERROR:-}" ] && { echo "\$STUB_NODES_ERROR" >&2; exit 1; }
                  if [ -n "\${STUB_NODES_FILE:-}" ]; then jq --arg s "\${STUB_SELECTOR:-}" '.items |= map(select((.metadata.labels // {}) as \$l | all(\$s | split(",")[]; index("=") as \$i | \$l[.[:\$i]] == .[\$i+1:])))' "\$STUB_NODES_FILE"; else cat "$T/nodes.json"; fi ;;
-  "get pods")    want -n check-ns; want -l "$LBL"
+  "get pods")    want -n check-ns
+                 # every pod of the namespace (verify asks which are owned externally)
+                 case "\$ARGV" in *" -l "*) ;; *) cat "\${STUB_ENGINE_PODS_FILE:-/dev/null}"; exit 0 ;; esac
+                 want -l "$LBL"
                  [ -z "\${STUB_PODS_ERROR:-}" ] || { echo "\$STUB_PODS_ERROR" >&2; exit 1; }
                  cat "\${STUB_PODS_FILE:-$T/pods.json}" ;;
   "get pod")     want -n check-ns
-                 case "\$ARGV" in *"VLLM_CACHE_ROOT"*) cat "$T/engine-root/\$5" 2>/dev/null; exit 0 ;; *) echo "stub kubectl: unexpected pod read:\$ARGV" >&2; exit 2 ;; esac ;;
+                 case "\$ARGV" in
+                   *"VLLM_CACHE_ROOT"*) cat "$T/engine-root/\$5" 2>/dev/null; exit 0 ;;
+                   *"engine-cache-owner}"*) cat "$T/engine-owner/\$5" 2>/dev/null; exit 0 ;;
+                   *) echo "stub kubectl: unexpected pod read:\$ARGV" >&2; exit 2 ;;
+                 esac ;;
   "exec -n")     want -n check-ns; exec bash "$T/exec-stub.sh" "\$@" ;;
   "get daemonset")
       want -n check-ns
@@ -690,7 +972,13 @@ case "\$1 \$2" in
       esac
       case "\$ARGV" in
         *"jsonpath={.status.phase}"*)
-            if [ -n "\${STUB_BIND_AFTER:-}" ]; then
+            if [ -n "\${STUB_RETAINED:-}" ]; then
+                if [ -s "$T/rebind.patch" ] || { [ "\${STUB_RETAINED}" = available ] && [ -s "\${STUB_APPLIED:-}" ]; }; then
+                    printf Bound
+                else
+                    printf Pending
+                fi
+            elif [ -n "\${STUB_BIND_AFTER:-}" ]; then
                 n=\$(( \$(cat "$T/bind.n" 2>/dev/null || echo 0) + 1 )); echo "\$n" > "$T/bind.n"
                 if [ "\$n" -ge "\$STUB_BIND_AFTER" ]; then printf Bound; else printf Pending; fi
             else printf '%s' "\${STUB_PVC_PHASE-Bound}"; fi ;;
@@ -713,8 +1001,31 @@ case "\$1 \$2" in
   "api-resources --api-group=security.openshift.io") [ -n "\${STUB_OPENSHIFT:-}" ] && echo "securitycontextconstraints scc security.openshift.io/v1 false SecurityContextConstraints"; : ;;
   "apply -f")    cat > "\${STUB_APPLIED:-/dev/null}"; echo applied ;;
   "delete daemonset"|"delete pvc"|"delete serviceaccount") want -n check-ns; echo deleted ;;
+  "patch pv")    refuse -n; want --type merge
+                 [ "\$3" = "$PVNAME" ] && [ "\$6" = --patch ] && [ -n "\${STUB_RETAINED:-}" ] || exit 2
+                 [ -z "\${STUB_PATCH_ERROR:-}" ] || { echo "\$STUB_PATCH_ERROR" >&2; exit 1; }
+                 # Only the request that clears the stale identity on this
+                 # version of the volume lets the new claim bind.
+                 if jq -e '. == {metadata:{resourceVersion:"42"},spec:{claimRef:{uid:null,resourceVersion:null}}}' <<< "\$7" >/dev/null; then
+                     printf '%s\n' "\$7" > "$T/rebind.patch"
+                 else
+                     echo "stub kubectl: unexpected volume patch" >&2
+                     exit 1
+                 fi ;;
   "get pv")      refuse -n
                  case "\$ARGV" in
+                   *"persistentVolumeReclaimPolicy"*)
+                       want --ignore-not-found -o
+                       [ "\$3" = "$PVNAME" ] || exit 0
+                       case "\${STUB_PV_STATE:-exists}" in
+                         absent) ;;
+                         forbidden) echo "Error from server (Forbidden): persistentvolumes $PVNAME is forbidden: stub" >&2; exit 1 ;;
+                         exists)
+                             printf '%s' "\${STUB_PV_RECORD-scaling-manager-enginecache|/mnt/local/weights/check-ns/engine-cache|node-local-engine-cache|Retain|check-ns|engine-cache|Bound|current-claim-uid|42}"
+                             case "\$ARGV" in
+                               *".spec.claimRef}"*) printf '|%s' "\${STUB_PV_CLAIM_REF-present}" ;;
+                             esac ;;
+                       esac ;;
                    *"jsonpath={.spec.hostPath.path}"*) case "\$ARGV" in *" $PVNAME "*) printf '%s' "\${STUB_PV_PATH-/mnt/local/weights/check-ns/engine-cache}" ;; *) echo "stub kubectl: pv read for a volume that is not the claim's:\$ARGV" >&2; exit 2 ;; esac ;;
                    *" -o name "*)
                        case "\$ARGV" in *" $PVNAME "*) ;; *) echo "stub kubectl: pv read for a volume that is not the claim's:\$ARGV" >&2; exit 2 ;; esac
@@ -815,6 +1126,109 @@ grep -q 'OpenShift:' "$T/apply.out" && fail "apply: the OpenShift notice printed
 # volume, and only a dynamically provisioned claim can be resized.
 claim_size() { yq -r 'select(.kind == "PersistentVolumeClaim") | .spec.resources.requests.storage' "$1" 2>/dev/null; }
 EAPPLY=(apply -n check-ns --path /mnt/local/weights/check-ns --image "$IMG")
+
+# The old PVC is gone, but the deterministic Retain volume still points
+# at its UID. The replacement PVC can bind only after that identity is cleared.
+RETAINED_RECORD='scaling-manager-enginecache|/mnt/local/weights/check-ns/engine-cache|node-local-engine-cache|Retain|check-ns|engine-cache|Released|old-claim-uid|42'
+: > "$T/calls"
+rm -f "$T/rebind.patch"
+if STUB_PV_RECORD="$RETAINED_RECORD" STUB_RETAINED=1 STUB_PVC_PHASE="" STUB_PVC_CLASS=node-local-engine-cache \
+    PATH="$T/fastsleep:$STUB_PATH" bash deploy/enginecache.sh "${EAPPLY[@]}" > "$T/rebind.out" 2>&1 &&
+    [ -s "$T/rebind.patch" ] &&
+    [ "$(grep -E '^(patch pv|apply -f)' "$T/calls" | cut -d' ' -f1 | paste -sd ' ')" = 'patch apply' ] &&
+    grep -q 'claim engine-cache: Bound' "$T/rebind.out"; then
+    ok "re-apply: the retained volume can bind to a replacement claim"
+else
+    fail "re-apply: the retained volume must be patched before applying the replacement claim: $(grep -E 'Bound|Pending|not bound|Error' "$T/rebind.out" | tr '\n' ';')"
+fi
+
+for record in "${RETAINED_RECORD/|Released|/|Bound|}" "${RETAINED_RECORD/|old-claim-uid|/||}"; do
+    : > "$T/calls"
+    if STUB_PV_RECORD="$record" STUB_PVC_CLASS=node-local-engine-cache PATH="$STUB_PATH" \
+        bash deploy/enginecache.sh "${EAPPLY[@]}" > "$T/rebind-skip.out" 2>&1 &&
+        ! grep -q '^patch pv' "$T/calls" && grep -q '^apply -f' "$T/calls"; then
+        ok "re-apply: a bound or already released claim reference needs no patch"
+    else
+        fail "re-apply: unexpectedly changed the claim reference: $(tail -1 "$T/rebind-skip.out")"
+    fi
+done
+
+# Manually clearing claimRef leaves the retained volume Available. The
+# manifest must restore the reservation and name the volume in the new claim.
+AVAILABLE_RECORD="${RETAINED_RECORD/|check-ns|engine-cache|Released|old-claim-uid|/|||Available||}"
+: > "$T/calls"
+rm -f "$T/rebind.patch"
+if STUB_PV_RECORD="$AVAILABLE_RECORD" STUB_PV_CLAIM_REF="" STUB_RETAINED=available STUB_PVC_PHASE="" \
+    STUB_PVC_CLASS=node-local-engine-cache STUB_APPLIED="$T/rebind-available.yaml" PATH="$T/fastsleep:$STUB_PATH" \
+    bash deploy/enginecache.sh "${EAPPLY[@]}" > "$T/rebind-available.out" 2>&1 &&
+    ! grep -q '^patch pv' "$T/calls" && grep -q '^apply -f' "$T/calls" &&
+    [ "$(yq -r 'select(.kind == "PersistentVolume") | .spec.claimRef.namespace + "/" + .spec.claimRef.name' "$T/rebind-available.yaml")" = check-ns/engine-cache ] &&
+    [ "$(yq -r 'select(.kind == "PersistentVolumeClaim") | .spec.volumeName' "$T/rebind-available.yaml")" = "$PVNAME" ] &&
+    grep -q 'claim engine-cache: Bound' "$T/rebind-available.out"; then
+    ok "re-apply: an Available volume with no claimRef binds without a patch"
+else
+    fail "re-apply: an Available volume with no claimRef must bind without a patch: $(tail -1 "$T/rebind-available.out")"
+fi
+
+for record in "${RETAINED_RECORD/scaling-manager-enginecache/other-manager}" \
+    "${RETAINED_RECORD/weights\/check-ns/weights\/other}" \
+    "${RETAINED_RECORD/node-local-engine-cache/other-class}" \
+    "${RETAINED_RECORD/|Retain|/|Delete|}" \
+    "${RETAINED_RECORD/|check-ns|/|other-ns|}" \
+    "${RETAINED_RECORD/|engine-cache|/|other-claim|}" \
+    "$AVAILABLE_RECORD"; do
+    : > "$T/calls"
+    if STUB_PV_RECORD="$record" STUB_PVC_CLASS=node-local-engine-cache PATH="$STUB_PATH" \
+        bash deploy/enginecache.sh "${EAPPLY[@]}" > "$T/rebind-foreign.out" 2>&1; then
+        fail "re-apply: must refuse a volume with different ownership, path, class, reclaim policy or claim"
+    elif grep -q 'found managed-by' "$T/rebind-foreign.out" && grep -q 'Refusing to modify it' "$T/rebind-foreign.out" &&
+        ! grep -qE '^(patch pv|apply -f)' "$T/calls"; then
+        ok "re-apply: a volume with a mismatched identity is left alone"
+    else
+        fail "re-apply: mismatched volume: $(tail -1 "$T/rebind-foreign.out")"
+    fi
+done
+
+: > "$T/calls"
+if STUB_PV_RECORD="${AVAILABLE_RECORD/|Available|/|Released|}" STUB_PV_CLAIM_REF="" STUB_PVC_CLASS=node-local-engine-cache PATH="$STUB_PATH" \
+    bash deploy/enginecache.sh "${EAPPLY[@]}" > "$T/rebind-released.out" 2>&1; then
+    fail "re-apply: a Released volume with no claimRef must be refused"
+elif grep -q "phase 'Released'" "$T/rebind-released.out" && ! grep -qE '^(patch pv|apply -f)' "$T/calls"; then
+    ok "re-apply: a Released volume with no claimRef is left alone"
+else
+    fail "re-apply: Released volume with no claimRef: $(tail -1 "$T/rebind-released.out")"
+fi
+
+: > "$T/calls"
+if STUB_PV_STATE=forbidden STUB_PVC_CLASS=node-local-engine-cache PATH="$STUB_PATH" \
+    bash deploy/enginecache.sh "${EAPPLY[@]}" > "$T/rebind-read.out" 2>&1; then
+    fail "re-apply: must fail if the volume is unreadable"
+elif grep -q "cannot read PersistentVolume $PVNAME" "$T/rebind-read.out" && ! grep -qE '^(patch pv|apply -f)' "$T/calls"; then
+    ok "re-apply: an error reading the volume stops apply"
+else
+    fail "re-apply: volume read error: $(tail -1 "$T/rebind-read.out")"
+fi
+
+: > "$T/calls"
+if STUB_PV_RECORD="$RETAINED_RECORD" STUB_RETAINED=1 STUB_PVC_CLASS=node-local-engine-cache \
+    STUB_PATCH_ERROR='Error from server (Conflict): the object has been modified' PATH="$STUB_PATH" \
+    bash deploy/enginecache.sh "${EAPPLY[@]}" > "$T/rebind-conflict.out" 2>&1; then
+    fail "re-apply: must fail if the volume changed since it was read"
+elif grep -q 'Conflict' "$T/rebind-conflict.out" && grep -q 'patch permission on persistentvolumes' "$T/rebind-conflict.out" &&
+    grep -q '^patch pv' "$T/calls" && ! grep -q '^apply -f' "$T/calls"; then
+    ok "re-apply: a concurrent volume change stops apply"
+else
+    fail "re-apply: volume patch conflict: $(tail -1 "$T/rebind-conflict.out")"
+fi
+
+: > "$T/calls"
+if STUB_PV_STATE=forbidden PATH="$STUB_PATH" \
+    bash deploy/enginecache.sh "${EAPPLY[@]}" --dry-run > "$T/rebind-dry.out" 2>&1 &&
+    [ ! -s "$T/calls" ] && grep -q '^kind: PersistentVolume$' "$T/rebind-dry.out"; then
+    ok "apply: dry-run renders the volume without contacting Kubernetes"
+else
+    fail "apply: dry-run accessed Kubernetes or failed to render the volume"
+fi
 : > "$T/applied.yaml"
 STUB_PVC_SIZE=150Gi STUB_PVC_CLASS=node-local-engine-cache STUB_APPLIED="$T/applied.yaml" PATH="$STUB_PATH" bash deploy/enginecache.sh "${EAPPLY[@]}" > "$T/keep.out" 2>&1 || true
 [ "$(claim_size "$T/applied.yaml")" = 150Gi ] && [ "$(yq -r 'select(.kind == "PersistentVolume") | .spec.capacity.storage' "$T/applied.yaml")" = 150Gi ] && grep -q 'exists at 150Gi; keeping that size' "$T/keep.out" \
@@ -932,6 +1346,17 @@ if [ "$rc" = 0 ] && grep -q '3 usable node(s) x 2 key(s): 6 present, 0 absent, 0
 else fail "verify all present: rc=$rc $(tail -3 "$T/ecv-all.out" | tr '\n' ';')"; fi
 grep -q "^exec -n check-ns ec-a -c prepare -- /bin/sh -c " "$T/calls" && ! grep -q '^exec -n check-ns other-ds' "$T/calls" \
     && ok "verify: reads through our preparer pods only, in the prepare container" || fail "verify exec calls: $(grep '^exec' "$T/calls" | cut -c1-60 | tr '\n' ';')"
+# a second user's own copies on a node are listed with their size, beside
+# the verdict on the first user's keys, which they do not change
+ecv_reset; mkdir -p "$T/ecv/ec-a/vllm/.uid-1000/torch_compile_cache/k" "$T/ecv/ec-a/pycache/k.uid-1000"
+head -c 8192 /dev/zero > "$T/ecv/ec-a/vllm/.uid-1000/torch_compile_cache/k/f"; : > "$T/ecv/ec-a/pycache/k.uid-1000/x.pyc"
+ln -s / "$T/ecv/ec-a/pycache/j.uid-1000"
+rc="$(ecv "$T/ecv-uid.out" --keys "$K1")"
+if [ "$rc" = 0 ] && grep -qE '^    other users. own copies on n-a, not checked above: vllm/\.uid-1000 \([0-9]+ KiB\), pycache/k\.uid-1000 \([0-9]+ KiB\)$' "$T/ecv-uid.out" \
+    && [ "$(grep -c 'own copies on' "$T/ecv-uid.out")" = 1 ]; then
+    ok "verify: a node's second-user copies are listed with their size (a link is not one), and the verdict stands"
+else fail "verify second-user copies: rc=$rc $(grep -E 'own copies|present,' "$T/ecv-uid.out" | tr '\n' ';')"; fi
+rm -rf "$T/ecv/ec-a/vllm/.uid-1000" "$T/ecv/ec-a/pycache/k.uid-1000" "$T/ecv/ec-a/pycache/j.uid-1000"
 # one node lacks a key: a fail, naming the node and the key
 ecv_reset; rm -rf "$T/ecv/ec-b/vllm/$K2"
 rc="$(ecv "$T/ecv-miss.out" --keys "$K1,$K2")"
@@ -1331,6 +1756,17 @@ PATH="$STUB_PATH" bash deploy/enginecache.sh keys -n check-ns pd-decode-0 pd-pre
 PATH="$STUB_PATH" bash deploy/enginecache.sh keys -n check-ns fell-back > "$T/keys3.out" 2> "$T/keys3.err"; rc=$?
 [ "$(cat "$T/keys3.out")" = "$K1@rank_0_0" ] && grep -q 'compiled under /root/.cache/vllm, not VLLM_CACHE_ROOT=/engine-cache/vllm' "$T/keys3.err" \
     && ok "keys: an engine that fell back off the cache root still names its key, and says the start did not fill the node cache" || fail "keys fell back: out=$(cat "$T/keys3.out") err=$(tr '\n' ' ' < "$T/keys3.err")"
+# an engine of a second user on the node: the guard gives it its own
+# directory beside the root (else inside it), which is not a fall-back
+cat > "$T/engine-logs/second-user" <<'EOF'
+engine cache VLLM_CACHE_ROOT=/engine-cache/vllm is another user's; using /engine-cache/vllm/.uid-1000, user 1000's own
+INFO 10-14 [backends.py:550] Using cache directory: /engine-cache/vllm/.uid-1000/torch_compile_cache/3f2a9c1d0e/rank_0_0/backbone for vLLM's torch.compile
+EOF
+printf /engine-cache/vllm > "$T/engine-root/second-user"
+PATH="$STUB_PATH" bash deploy/enginecache.sh keys -n check-ns second-user > "$T/keys-uid.out" 2> "$T/keys-uid.err"; rc=$?
+[ "$rc" = 0 ] && [ "$(cat "$T/keys-uid.out")" = "$K1@rank_0_0" ] \
+    && grep -q 'compiled under /engine-cache/vllm/.uid-1000, its user.s own directory beside VLLM_CACHE_ROOT=/engine-cache/vllm' "$T/keys-uid.err" && ! grep -q 'fell back' "$T/keys-uid.err" \
+    && ok "keys: an engine of a second user names its key under its own directory, and is not called a fall-back" || fail "keys second user: rc=$rc out=$(cat "$T/keys-uid.out") err=$(tr '\n' ' ' < "$T/keys-uid.err")"
 PATH="$STUB_PATH" bash deploy/enginecache.sh keys -n check-ns aot > "$T/keys-aot.out" 2> "$T/keys-aot.err"; rc=$?
 [ "$rc" = 0 ] && [ "$(cat "$T/keys-aot.out")" = "$AOT@rank_0_0+rank_1_0" ] && ! grep -q WARNING "$T/keys-aot.err" \
     && ok "keys: an AOT compile names its key under the cache root (torch_compile_cache/torch_aot_compile/<hash>), with its ranks" || fail "keys AOT: rc=$rc out=$(cat "$T/keys-aot.out") err=$(tr '\n' ' ' < "$T/keys-aot.err")"
@@ -1378,6 +1814,43 @@ if PATH="$STUB_PATH" bash deploy/enginecache.sh keys -n check-ns no-compile > "$
     grep -q 'no compile cache directory in its log' "$T/keys4.out" && ok "keys: a log with no cache directory is a failure, not an empty answer" || fail "keys no line: $(tail -1 "$T/keys4.out")"; fi
 if STUB_ENGINE_LOG_ERROR='Error from server (Forbidden): pods "pd-decode-0" is forbidden: cannot get resource "pods/log"' PATH="$STUB_PATH" bash deploy/enginecache.sh keys -n check-ns pd-decode-0 > "$T/keys5.out" 2>&1; then fail "keys must fail when the log cannot be read"; else
     grep -q 'cannot read the log of pd-decode-0 (container vllm): Error from server (Forbidden)' "$T/keys5.out" && ok "keys: a log that cannot be read (Forbidden) is a failure that says so" || fail "keys log Forbidden: $(tail -1 "$T/keys5.out")"; fi
+# engine caches owned externally (scaling-manager.llmd.ai/engine-cache-owner):
+# the pod keeps its keys in the manager store, so keys prints none for it, and
+# says so; a pod beside it is read as before
+mkdir -p "$T/engine-owner"
+printf external > "$T/engine-owner/ext-0"
+cp "$T/engine-logs/pd-decode-0" "$T/engine-logs/ext-0"; printf /var/cache/jit/vllm > "$T/engine-root/ext-0"
+PATH="$STUB_PATH" bash deploy/enginecache.sh keys -n check-ns ext-0 pd-prefill-0 > "$T/keys-ext.out" 2> "$T/keys-ext.err"; rc=$?
+[ "$rc" = 0 ] && [ "$(cat "$T/keys-ext.out")" = "$K2@rank_0_0" ] \
+    && grep -q '^ext-0: engine caches managed elsewhere (scaling-manager.llmd.ai/engine-cache-owner=external)' "$T/keys-ext.err" && ! grep -q 'compiled under' "$T/keys-ext.err" \
+    && ok "keys: a pod whose engine caches are owned externally gives no key and says they are managed elsewhere; the pod beside it gives its key" \
+    || fail "keys external: rc=$rc out=$(tr '\n' ' ' < "$T/keys-ext.out") err=$(tr '\n' ' ' < "$T/keys-ext.err")"
+PATH="$STUB_PATH" bash deploy/enginecache.sh keys -n check-ns ext-0 > "$T/keys-ext1.out" 2> "$T/keys-ext1.err"; rc=$?
+[ "$rc" = 0 ] && [ ! -s "$T/keys-ext1.out" ] && grep -q 'managed elsewhere' "$T/keys-ext1.err" && ! grep -q 'engine-cache-verify NAMESPACE' "$T/keys-ext1.err" \
+    && ok "keys: only an externally owned pod: no key, no verify line, exit 0" || fail "keys external only: rc=$rc out=$(tr '\n' ' ' < "$T/keys-ext1.out") err=$(tr '\n' ' ' < "$T/keys-ext1.err")"
+printf ours > "$T/engine-owner/ext-0"
+PATH="$STUB_PATH" bash deploy/enginecache.sh keys -n check-ns ext-0 > "$T/keys-ours.out" 2> "$T/keys-ours.err"
+[ "$(cat "$T/keys-ours.out")" = "$K1@rank_0_0+rank_1_0" ] && ! grep -q 'managed elsewhere' "$T/keys-ours.err" \
+    && ok "keys: engine-cache-owner=ours reads the key as before" || fail "keys ours: out=$(tr '\n' ' ' < "$T/keys-ours.out") err=$(tr '\n' ' ' < "$T/keys-ours.err")"
+# verify, with no engine-cache DaemonSet: pods owned externally are the
+# answer (exit 0, managed elsewhere); without them it still fails
+printf '{"items":[{"metadata":{"name":"ext-0","annotations":{"scaling-manager.llmd.ai/engine-cache-owner":"external"}},"spec":{"containers":[{"name":"vllm","image":"quay.io/x/vllm-openai:v0.11"}]}},{"metadata":{"name":"other"},"spec":{"containers":[{"name":"proxy","image":"quay.io/x/proxy:1"}]}}]}' > "$T/ext-pods.json"
+# ...and an engine pod of ours beside it: no DaemonSet for that one, so it fails
+jq -c '.items += [{"metadata":{"name":"mine-0"},"spec":{"containers":[{"name":"vllm","image":"quay.io/x/vllm-openai:v0.11"}]}}]' "$T/ext-pods.json" > "$T/ext-pods-mixed.json"
+if STUB_DS_PATH="" STUB_ENGINE_PODS_FILE="$T/ext-pods-mixed.json" PATH="$STUB_PATH" bash deploy/enginecache.sh verify -n check-ns --keys "$K1" > "$T/ecv-mixed.out" 2>&1; then fail "verify: an engine pod of ours with no DaemonSet must fail beside an external one"; else
+    grep -q 'but mine-0 do not, and there is no engine-cache DaemonSet for them' "$T/ecv-mixed.out" && grep -q 'no engine-cache DaemonSet in check-ns' "$T/ecv-mixed.out" \
+        && ok "verify: no DaemonSet, an external pod and one of ours: still fails, naming both" || fail "verify mixed: $(tr '\n' ' ' < "$T/ecv-mixed.out")"; fi
+# keys: an annotated pod still on our node cache is the conflict, and its key is read
+printf external > "$T/engine-owner/ext-0"; printf /engine-cache/vllm > "$T/engine-root/ext-0"
+PATH="$STUB_PATH" bash deploy/enginecache.sh keys -n check-ns ext-0 > "$T/keys-extc.out" 2> "$T/keys-extc.err"
+[ "$(cat "$T/keys-extc.out")" = "$K1@rank_0_0+rank_1_0" ] && grep -q 'VLLM_CACHE_ROOT=/engine-cache/vllm is still our engine cache' "$T/keys-extc.err" \
+    && ok "keys: an annotated pod still on our node cache is the conflict, and its key is read" || fail "keys external conflict: out=$(tr '\n' ' ' < "$T/keys-extc.out") err=$(tr '\n' ' ' < "$T/keys-extc.err")"
+STUB_DS_PATH="" STUB_ENGINE_PODS_FILE="$T/ext-pods.json" PATH="$STUB_PATH" bash deploy/enginecache.sh verify -n check-ns --keys "$K1" > "$T/ecv-ext.out" 2>&1; rc=$?
+[ "$rc" = 0 ] && grep -q 'engine caches in check-ns are managed elsewhere (scaling-manager.llmd.ai/engine-cache-owner=external on ext-0)' "$T/ecv-ext.out" && ! grep -q 'ABSENT' "$T/ecv-ext.out" \
+    && ok "verify: no DaemonSet, a pod owned externally: managed elsewhere, exit 0, no key reported missing" || fail "verify external: rc=$rc $(tr '\n' ' ' < "$T/ecv-ext.out")"
+if STUB_DS_PATH="" STUB_ENGINE_PODS_FILE="/dev/null" PATH="$STUB_PATH" bash deploy/enginecache.sh verify -n check-ns --keys "$K1" > "$T/ecv-noext.out" 2>&1; then fail "verify: no DaemonSet and no pod owned externally must fail"; else
+    grep -q 'no engine-cache DaemonSet in check-ns' "$T/ecv-noext.out" && ! grep -q 'managed elsewhere' "$T/ecv-noext.out" \
+        && ok "verify: no DaemonSet and no pod owned externally still fails, as before" || fail "verify no external: $(tr '\n' ' ' < "$T/ecv-noext.out")"; fi
 
 # ---------------------------------------------------------------------------
 # 4. The Makefile: the targets' argv and the standup's step.
@@ -1424,5 +1897,83 @@ rec="$(make -n benchmark-standup BENCHMARK_NAMESPACE=ns BENCHMARK_ENGINE_CACHE_H
 printf '%s\n' "$rec" | grep -q 'seed="none";' && ok "benchmark-standup: BENCHMARK_ENGINE_CACHE_SEED=none reaches the step" || fail "benchmark-standup: seed=none did not reach the recipe"
 # the preparer compiles for the engine the scenario pins, not the harness default
 printf '%s\n' "$rec" | grep -A2 'if \[ -n "/mnt/local/c" \]; then' | grep -q 'engine_image.sh "[^"]*" "[^"]*/config/scenarios/guides/pd-disaggregation.yaml"' && ok "benchmark-standup: the preparer's image is read with the run's scenario" || fail "benchmark-standup: the preparer's image ignores the scenario's engine pin"
+
+# FlashInfer reads FLASHINFER_WORKSPACE_BASE; FLASHINFER_WORKSPACE_DIR is a
+# name inside FlashInfer, read from no environment. The old name may appear
+# only where it is detected, stripped or explained: the workload-patch
+# detection, the engine-cache notes, the scenario rewriter that drops it, the
+# checks and the docs. Anywhere else -- a manifest, a scenario, a fixture --
+# it is a cache that silently holds nothing.
+fi_rc=0; fi_hits="$(git -C "$ROOT" grep -n FLASHINFER_WORKSPACE_DIR -- . 2>&1)" || fi_rc=$?
+if [ "$fi_rc" -gt 1 ]; then
+    fail "flashinfer: git grep failed (rc $fi_rc): $fi_hits"
+else
+    fi_stray="$(printf '%s\n' "$fi_hits" | grep -Ev '^(deploy/lib/scaledobject\.sh|deploy/enginecache\.sh|hack/benchmark/engine_cache_claim\.sh|hack/check-[a-z-]+\.sh|docs/[^:]*\.md):' | grep -v '^$')"
+    fi_detect="$(printf '%s\n' "$fi_hits" | grep -c '^deploy/lib/scaledobject\.sh:.*select(.name == "FLASHINFER_WORKSPACE_DIR")')"
+    [ -z "$fi_stray" ] && [ "$fi_detect" -ge 1 ] \
+        && ok "flashinfer: FLASHINFER_WORKSPACE_DIR appears only where it is detected, stripped or explained (detection present: $fi_detect)" \
+        || fail "flashinfer: FLASHINFER_WORKSPACE_DIR outside the allowlist (detection lines: $fi_detect): $fi_stray"
+fi
+# Every scenario guard loop over the engine caches names the variable
+# FlashInfer reads, and checks its whole tree.
+fi_loops=0; fi_bad=""
+for sc in $(git -C "$ROOT" ls-files 'hack/benchmark/scenarios/*.yaml'); do
+    n="$(grep -c 'for v in .*VLLM_CACHE_ROOT' "$ROOT/$sc")"
+    [ "$n" -gt 0 ] || continue
+    fi_loops=$((fi_loops + n))
+    [ "$(grep -c 'for v in .*VLLM_CACHE_ROOT.*FLASHINFER_WORKSPACE_BASE' "$ROOT/$sc")" = "$n" ] || fi_bad="$fi_bad $sc(loop)"
+    [ "$(grep -c 'find "\$p/" -path "\$p/.uid-\*" -prune -o ! -type l' "$ROOT/$sc")" = "$n" ] || fi_bad="$fi_bad $sc(tree check)"
+done
+[ "$fi_loops" -gt 0 ] && [ -z "$fi_bad" ] \
+    && ok "flashinfer: all $fi_loops scenario guard loops name FLASHINFER_WORKSPACE_BASE and check its whole tree" \
+    || fail "flashinfer: scenario guard loops ($fi_loops found) wrong in:$fi_bad"
+# The warm pool sets it in three places that must agree: the manifest, the
+# script that renders a pool, and the e2e fixture.
+fi_wp=""
+for f in config/warmpool/warmpool-deployment.yaml deploy/warmpool.sh test/e2e/fixtures/warm_pool_builder.go; do
+    grep -q 'FLASHINFER_WORKSPACE_BASE' "$ROOT/$f" || fi_wp="$fi_wp $f"
+done
+[ -z "$fi_wp" ] && ok "flashinfer: the warm pool manifest, script and e2e fixture set FLASHINFER_WORKSPACE_BASE" || fail "flashinfer: no FLASHINFER_WORKSPACE_BASE in:$fi_wp"
+
+# The guard loop lives in nine copies: the one workload-patch emits, the
+# docs, the six scenario guards and the warm pool manifest. They must say the
+# same thing, or a fix lands in one and not the others (it did: the warm pool
+# had no guard at all, and the scenarios kept the loop from before the
+# second-user fix). The two pool specs rendered from the manifest into
+# deploy/warmpool.sh are escaped for a heredoc;
+# hack/check-warmpool-manifests.sh compares what they deliver. Each copy is
+# the loop's body, from the line after its `for v in` (whose word lists
+# differ: only the emitted one and the docs guard the bytecode) to its
+# `done`, with what comes before `for` on that line taken off every line.
+fi_block() {   # <file>: every copy in it, one per paragraph
+    awk '!on && /for v in VLLM_CACHE_ROOT FLASHINFER_WORKSPACE_BASE[A-Z_ ]*; do$/ { pre = substr($0, 1, index($0, "for v in ") - 1); on = 1; next }
+         on && $0 == pre "done" { print ""; on = 0; next }
+         on { if (substr($0, 1, length(pre)) == pre) print substr($0, length(pre) + 1); else print "!" $0 }' "$ROOT/$1"
+}
+fi_want="$(fi_block deploy/lib/scaledobject.sh)"
+fi_copies=0; fi_differ=""
+for f in docs/reference/workload-preparation.md config/warmpool/warmpool-deployment.yaml \
+         $(git -C "$ROOT" ls-files 'hack/benchmark/scenarios/*.yaml'); do
+    got="$(fi_block "$f")"
+    [ -n "$got" ] || continue
+    while IFS= read -r -d '' one; do
+        [ -n "$one" ] || continue
+        fi_copies=$((fi_copies + 1))
+        [ "$one" = "$fi_want" ] || fi_differ="$fi_differ $f"
+    done < <(printf '%s\n' "$got" | awk 'BEGIN { RS = ""; ORS = "\0" } { print }')
+done
+# The emitted loop must be found whole, once: its first-user check, its
+# per-user directory and the FlashInfer tree check with its prune.
+fi_want_n="$(printf '%s\n' "$fi_want" | grep -c '')"
+if [ "$fi_want_n" -lt 60 ] || [ "$(printf '%s\n' "$fi_want" | grep -c '^  done$')" != 1 ] \
+    || ! printf '%s\n' "$fi_want" | grep -q '|| \[ ! -O "\$d/.writable" \]; then$' \
+    || ! printf '%s\n' "$fi_want" | grep -q 'for p in "\$d" "\$d.uid-\$ecu" "\$d/.uid-\$ecu"; do$' \
+    || ! printf '%s\n' "$fi_want" | grep -q 'find "\$p/" -path "\$p/.uid-\*" -prune -o ! -type l '; then
+    fail "flashinfer: the emitted guard loop was not found whole ($fi_want_n lines): $fi_want"
+elif [ "$fi_copies" -eq 8 ] && [ -z "$fi_differ" ]; then
+    ok "flashinfer: the guard loop is the same in all $fi_copies copies and the emitted one ($fi_want_n lines)"
+else
+    fail "flashinfer: $fi_copies copies of the guard loop (8 expected), differing in:$fi_differ"
+fi
 
 exit $FAILED

@@ -13,7 +13,10 @@
 # rollout-timeout (rollout status times out), can-i-no ("<verb> <resource>
 # <namespace>" lines auth can-i answers no), forbid-namespaces (reading a
 # Namespace is Forbidden, as for a namespace owner), forbid-daemonsets
-# (reading DaemonSets is Forbidden), apply-fails (a
+# (reading DaemonSets is Forbidden), forbid-roles (reading a Role by name is
+# Forbidden), roles-fail (reading a Role by name fails with a server error),
+# forbid-rbac-apply (applying a Role or RoleBinding is Forbidden),
+# apply-fails (a
 # server-side apply is refused by the API server).
 D="${STUB_DIR:?}"
 printf '%s\n' "$*" >> "$D/calls.log"
@@ -60,11 +63,19 @@ res() {
         pods) r=pod ;;
         scaledobjects) r=scaledobject ;;
         apiservices) r=apiservice ;;
+        roles) r=role ;;
+        rolebindings) r=rolebinding ;;
+        podmonitors) r=podmonitor ;;
+        svc|services) r=service ;;
+        servicemonitors) r=servicemonitor ;;
+        serviceaccounts|sa) r=serviceaccount ;;
+        inferencepools) r=inferencepool ;;
+        crd|crds|customresourcedefinitions) r=customresourcedefinition ;;
     esac
     printf '%s' "$r"
 }
 cluster_scoped() {
-    case "$1" in namespace|clusterrole|clusterrolebinding|clustertriggerauthentication|apiservice) return 0 ;; esac
+    case "$1" in namespace|clusterrole|clusterrolebinding|clustertriggerauthentication|apiservice|customresourcedefinition) return 0 ;; esac
     return 1
 }
 path() {
@@ -132,6 +143,14 @@ case "$verb" in
             echo "Error from server (Forbidden): daemonsets.apps is forbidden: User \"admin\" cannot list resource \"daemonsets\" in API group \"apps\" in the namespace \"$ns\"" >&2
             exit 1
         fi
+        if [ "$r" = role ] && [ -n "$n" ] && [ -f "$D/forbid-roles" ]; then
+            echo "Error from server (Forbidden): roles.rbac.authorization.k8s.io \"$n\" is forbidden: User \"owner\" cannot get resource \"roles\" in API group \"rbac.authorization.k8s.io\" in the namespace \"$ns\"" >&2
+            exit 1
+        fi
+        if [ "$r" = role ] && [ -n "$n" ] && [ -f "$D/roles-fail" ]; then
+            echo "Error from server (InternalError): an error on the server (\"\") has prevented the request from succeeding (get roles.rbac.authorization.k8s.io $n)" >&2
+            exit 1
+        fi
         if [ -z "$n" ]; then
             # A list: what is stored of that resource in that namespace.
             items="$(cat "$D"/obj/"$r"/"${ns:-default}"/*.json 2>/dev/null | jq -s -c '.')"
@@ -185,6 +204,15 @@ case "$verb" in
         case "$ALL" in *--server-side*) [ ! -f "$D/apply-fails" ] || { echo "Error from server (InternalError): the server refused the apply" >&2; exit 1; } ;; esac
         while IFS= read -r o; do
             selected "$o" || continue
+            # forbid-rbac-apply: a Role or RoleBinding is refused, as for a
+            # namespace owner outside their namespace.
+            if [ -f "$D/forbid-rbac-apply" ]; then
+                case "$(printf '%s' "$o" | jq -r .kind)" in
+                    Role|RoleBinding)
+                        echo "Error from server (Forbidden): error when creating \"$file\": roles.rbac.authorization.k8s.io is forbidden: User \"owner\" cannot create resource \"roles\" in API group \"rbac.authorization.k8s.io\"" >&2
+                        exit 1 ;;
+                esac
+            fi
             echo "$(store "$o") configured"
         done < <(docs "$file")
         exit 0 ;;

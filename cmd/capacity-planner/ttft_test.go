@@ -45,6 +45,14 @@ func workedTTFT(args ...string) []string {
 		"--assume-vp", "30000"}, workedShape)
 }
 
+// q32TTFT is a question on the q32 staircase's warm-up (q32Recording) at
+// bucket B's fleet and shape: 2 prefill and 2 decode pods, 8000 tokens in and
+// 200 out. The command comes first in args, then its flags.
+func q32TTFT(args ...string) []string {
+	return slices.Concat(args[:1], []string{"--recording", q32Recording, "--prefill", "2", "--decode", "2",
+		"--assume-input-tokens", "8000", "--assume-output-tokens", "200"}, args[1:])
+}
+
 // pullTTFT is the throughput sweep's fleet (outputSpreadRun) priced with its
 // KV pull a stage: two prefill pods, a narrow prompt spread, V_P and a
 // assumed.
@@ -77,8 +85,10 @@ func TestTTFTGolden(t *testing.T) {
 		// engine's TTFT in its place. Decode's TPOT refuses, and so exit 3.
 		{"ttft-replicas-short", []string{"replicas-to-slo", "--recording", shortRun, "--assume-vp", "130000"}, 3},
 		{"ttft-replicas-short-json", []string{"replicas-to-slo", "--recording", shortRun, "--assume-vp", "130000", "-o", "json"}, 3},
-		// No TPOT asked, so nothing refuses.
-		{"ttft-rate-short", []string{"slo-to-rate", "--recording", shortRun, "--assume-vp", "130000", "--ttft", "1s@p90"}, 0},
+		// No TPOT asked, and the recording learned no decode line: the
+		// prefill rate prices, but the decode knee does not, so decode and
+		// the fleet are refused.
+		{"ttft-rate-short", []string{"slo-to-rate", "--recording", shortRun, "--assume-vp", "130000", "--ttft", "1s@p90"}, 3},
 		// Saturated: at the knee, a refusal and not a number.
 		{"ttft-replicas-saturated", []string{"replicas-to-slo", "--recording", shortRun, "--assume-vp", "130000",
 			"--rate", "1000"}, 3},
@@ -96,6 +106,35 @@ func TestTTFTGolden(t *testing.T) {
 		// committed recording prices a decode line with D fitted.
 		{"ttft-replicas-pull", pullTTFT(), 0},
 		{"ttft-replicas-pull-json", slices.Concat(pullTTFT(), []string{"-o", "json"}), 0},
+		// The q32 staircase's warm-up at bucket B's fleet and shape. Asked
+		// plainly, the spread is the default cv 2 and the arrivals assumed
+		// Poisson, which the run never priced: every prefill figure is
+		// outside. Asked as the run was priced (the spread and the arrivals
+		// it sent, and flow control stated off), they read validated. The JSON
+		// case leaves flow control to the recording, as the API does (its
+		// parity case): its TTFT reads outside, its mean TPOT validated.
+		{"ttft-q32-assumed-spread", q32TTFT("replicas-to-slo", "--ttft-percentile", "90"), 0},
+		{"ttft-q32-as-priced", q32TTFT("replicas-to-slo", "--ttft-percentile", "90", "--assume-prompt-cv", "0.0577", "--arrival-cv2", "1", "--flow-control", "off"), 0},
+		{"ttft-q32-as-priced-json", q32TTFT("replicas-to-slo", "--ttft-percentile", "90", "--assume-prompt-cv", "0.0577", "--arrival-cv2", "1", "-o", "json"), 0},
+		// The same with --load-aware-router stated (the API's
+		// assume.loadAwareRouter, TestServeParity): f is 1 on the warm-up,
+		// so no figure moves, and every figure reads outside for the stated
+		// switch the run did not price.
+		{"ttft-q32-load-aware-json", q32TTFT("replicas-to-slo", "--ttft-percentile", "90", "--assume-prompt-cv", "0.0577", "--arrival-cv2", "1",
+			"--load-aware-router", "-o", "json"), 0},
+		{"ttft-q32-rate-as-priced", q32TTFT("slo-to-rate", "--ttft", "7599.1ms@p90", "--assume-prompt-cv", "0.0577", "--arrival-cv2", "1", "--flow-control", "off"), 0},
+		{"ttft-q32-rate-assumed-spread", q32TTFT("slo-to-rate", "--ttft", "7599.1ms@p90"), 0},
+		// Bucket C (Ca^2 4) with flow control on, at its frozen p95 target:
+		// by default, as with --router-wait-in-prefill (router v1.0.0, on
+		// since #287), the answer stands past the prefill onset, where the
+		// processor-sharing price meets the target; with
+		// --router-wait-in-prefill=false (router v0.11.0) it is capped at the
+		// onset.
+		{"ttft-q32-rate-fc-on", q32TTFT("slo-to-rate", "--ttft", "22.71s@p95", "--assume-prompt-cv", "0.0577", "--arrival-cv2", "4", "--flow-control", "on"), 0},
+		{"ttft-q32-rate-wait-in-prefill", q32TTFT("slo-to-rate", "--ttft", "22.71s@p95", "--assume-prompt-cv", "0.0577", "--arrival-cv2", "4", "--flow-control", "on",
+			"--router-wait-in-prefill"), 0},
+		{"ttft-q32-rate-wait-off", q32TTFT("slo-to-rate", "--ttft", "22.71s@p95", "--assume-prompt-cv", "0.0577", "--arrival-cv2", "4", "--flow-control", "on",
+			"--router-wait-in-prefill=false"), 0},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) { checkGolden(t, c.name, c.code, c.args) })
@@ -103,14 +142,14 @@ func TestTTFTGolden(t *testing.T) {
 }
 
 // The text carries the page's words, and the JSON its flags and its note: on
-// both questions, UNVALIDATED always and V_P ASSUMED when --assume-vp
+// both questions, the envelope's verdict always and V_P ASSUMED when --assume-vp
 // supplied V_P.
 func TestTTFT_SaysUnvalidatedAndAssumedInTextAndJSON(t *testing.T) {
 	for _, q := range [][]string{workedTTFT("replicas-to-slo", "--ttft-percentile", "90"), workedTTFT("slo-to-rate", "--ttft", "1s@p90")} {
 		text, code := runCmd(t, q...)
 		require.Equal(t, 0, code, text)
-		assert.Contains(t, text, "UNVALIDATED; V_P ASSUMED")
-		assert.Contains(t, text, "TTFT is UNVALIDATED until a fresh frozen run passes, and is not a bound: at the assumed prompt cv 2 it read "+
+		assert.Regexp(t, `OUTSIDE VALIDATED REGION \(.+\); V_P ASSUMED`, text)
+		assert.Contains(t, text, "TTFT is not a bound, and is validated only where its figure says so: at the assumed prompt cv 2 it read "+
 			"1.1x to 4.1x the router's percentile on the P2 recordings; at the sent spread (cv 0.06) up to 33% under it.")
 		assert.Contains(t, text, "UnvalidatedTTFT")
 		assert.Contains(t, text, "AssumedVP")
@@ -122,7 +161,7 @@ func TestTTFT_SaysUnvalidatedAndAssumedInTextAndJSON(t *testing.T) {
 		out, code := runCmd(t, slices.Concat(q, []string{"-o", "json"})...)
 		require.Equal(t, 0, code, out)
 		w := decodeOutput(t, out)
-		assert.Contains(t, w.Note, "UNVALIDATED")
+		assert.Contains(t, w.Note, "validated only where its figure says so")
 		assert.Contains(t, w.Note, "V_P ASSUMED")
 		assert.Contains(t, w.Note, "is not a bound")
 		i := slices.IndexFunc(w.Roles, func(r wireRole) bool { return r.Role == rolePrefill })
@@ -151,7 +190,7 @@ func TestTTFT_TheNoteFollowsTheSpread(t *testing.T) {
 		pf.fleet.Prefill.PromptCV, pf.fleet.Prefill.PromptCVAssumed = whatif.AssumedPromptCV, true
 		return pf
 	}
-	want := "TTFT is UNVALIDATED until a fresh frozen run passes, and is not a bound: at the assumed prompt cv 2 it read " +
+	want := "TTFT is not a bound, and is validated only where its figure says so: at the assumed prompt cv 2 it read " +
 		"1.1x to 4.1x the router's percentile on the P2 recordings; at the sent spread (cv 0.06) up to 33% under it."
 	assert.Equal(t, want, footerNote([]*pricedFleet{assumed(false)}))
 	assert.Equal(t, want+" V_P ASSUMED.", footerNote([]*pricedFleet{assumed(false), assumed(true)}))
@@ -159,7 +198,7 @@ func TestTTFT_TheNoteFollowsTheSpread(t *testing.T) {
 	assert.Equal(t, want, footerNote([]*pricedFleet{{refused: &whatif.Unanswerable{}}}))
 	// A measured spread has only the sent spread's row: no word of 4.1x.
 	got := footerNote([]*pricedFleet{{}})
-	assert.Equal(t, "TTFT is UNVALIDATED until a fresh frozen run passes, and is not a bound: at the sent spread (cv 0.06) "+
+	assert.Equal(t, "TTFT is not a bound, and is validated only where its figure says so: at the sent spread (cv 0.06) "+
 		"it read up to 33% under the router's percentile on the P2 recordings.", got)
 }
 
@@ -216,9 +255,50 @@ func TestTTFT_TheSpreadOrder(t *testing.T) {
 	}
 }
 
+// A histogram with requests past its last bound is held under the prefill
+// engines' context window where their recorded arguments say it: the cv is
+// the bound there (whatif.ReadPromptSpreadWithin), named as such, not the
+// stop. Another variant's window, or an argument the parser could not read,
+// leaves it at the stop.
+func TestTTFT_ThePromptSpreadIsHeldUnderTheContextWindow(t *testing.T) {
+	inf := math.Inf(1)
+	past := []domain.LengthBucket{{UpperBound: 1000, Rate: 1}, {UpperBound: inf, Rate: 2}}
+	withWindow := func(vs ...learnreplay.VariantState) *learnreplay.State {
+		st := learnedState()
+		w := &whatif.PromptWindow{}
+		for i := range whatif.PromptWindowMinCycles {
+			w.Note([]domain.ReplicaMetrics{{Ready: true, PrefillComputedTokenRate: 2000, PrefillComputedTokenRateKnown: true,
+				RequestRate: 1, RequestRateKnown: true, ComputedTokensBuckets: past}}, i, time.Unix(int64(60*i), 0))
+		}
+		st.Prefill[0].PromptWindow = w
+		st.Variants = vs
+		return st
+	}
+	want := whatif.ReadPromptSpreadWithin(map[float64]float64{1000: 1, inf: 2}, 2000, 8192)
+	require.False(t, want.Clamped)
+	require.Less(t, want.CV, whatif.PromptCVStop)
+
+	pf := fleetOf(t, withWindow(learnreplay.VariantState{Variant: "pre", MaxModelLen: 8192}), answerFlags{})
+	require.Nil(t, pf.refused)
+	assert.Equal(t, want.CV, pf.fleet.Prefill.PromptCV)
+	assert.Equal(t, shapeMeasured, pf.in.PromptCVSource)
+	assert.Contains(t, strings.Join(pf.in.Assumed, " "), "held under the context window, 8192 tokens")
+
+	for name, st := range map[string]*learnreplay.State{
+		"no window":          withWindow(),
+		"another variant's":  withWindow(learnreplay.VariantState{Variant: "other", MaxModelLen: 8192}),
+		"an unread argument": withWindow(learnreplay.VariantState{Variant: "pre", MaxModelLen: 8192, MaxModelLenUnresolved: true}),
+	} {
+		pf = fleetOf(t, st, answerFlags{})
+		assert.Equal(t, whatif.PromptCVStop, pf.fleet.Prefill.PromptCV, name)
+		assert.Equal(t, shapeClamped, pf.in.PromptCVSource, name)
+	}
+}
+
 // The asked-for TTFT is priced from the same fleet the page's worked example
-// computes by hand. The page assumes cv 1, and a 1.6 ms above P1's: the
-// figures are the page's, read 1.6 ms lower as it says they would.
+// computes by hand. The page assumes cv 1, and a of 12.6 ms; the planner's is 13.24 ms
+// (the median overhead, issue llm-d-incubation/llm-d-scaling-manager#306), so
+// the figures are the page's, read 0.6 ms higher.
 func TestTTFT_TheWorkedExampleFromTheRecording(t *testing.T) {
 	st := workedState(t)
 	f := answerFlags{question: "replicas-to-slo", set: map[string]bool{"assume-vp": true, "prefill": true, "decode": true,
@@ -232,7 +312,7 @@ func TestTTFT_TheWorkedExampleFromTheRecording(t *testing.T) {
 	require.Nil(t, fleets[0].refused)
 	fl := fleets[0].fleet
 	require.NotNil(t, fl.Decode, "the worked example prices decode by its line")
-	near(t, "a", fl.Prefill.FixedLatency, 0.01104, 0.0001)
+	near(t, "a", fl.Prefill.FixedLatency, 0.01324, 0.0001)
 	assert.False(t, fl.Prefill.VPMargin != 0, "an assumed V_P carries no margin")
 	fl.Prefill.PromptCV = 1
 	// The page's sum: the old one. This recording reads no decode TTFT, so the
@@ -246,13 +326,13 @@ func TestTTFT_TheWorkedExampleFromTheRecording(t *testing.T) {
 
 	got, ok := whatif.TTFTAt(fl, 11.32, 0.9).(whatif.TTFT)
 	require.True(t, ok)
-	near(t, "TTFT p90", got.Seconds, 0.160-0.0016, 0.001)
-	near(t, "independent", got.Independent, 0.154-0.0016, 0.001)
-	near(t, "floor", got.Floor, 0.0916-0.0016, 0.001)
+	near(t, "TTFT p90", got.Seconds, 0.160+0.0006, 0.001)
+	near(t, "independent", got.Independent, 0.154+0.0006, 0.001)
+	near(t, "floor", got.Floor, 0.0916+0.0006, 0.001)
 	near(t, "rho", got.PrefillUtilization, 0.377, 0.001)
 	got95, ok := whatif.TTFTAt(fl, 11.32, 0.95).(whatif.TTFT)
 	require.True(t, ok)
-	near(t, "TTFT p95", got95.Seconds, 0.231-0.0016, 0.001)
+	near(t, "TTFT p95", got95.Seconds, 0.231+0.0006, 0.001)
 
 	rate, ok := whatif.RateForTTFT(fl, whatif.TTFTTarget{Seconds: 0.2, Percentile: 0.95}).(whatif.Answer)
 	require.True(t, ok)
@@ -305,7 +385,7 @@ func TestTTFT_TheAssumedRouterHop(t *testing.T) {
 // line, so TTFT is a + q90(W + O) + D:
 //
 //	I 15974.91866, V_P 130000, so E[S] 0.122883990 s; rate 6.917093 r/s, rho 0.85
-//	a 0.011579102 s, D 0.073850679 s (the decode engine's, I under its prompt)
+//	a 0.014432285 s, D 0.073850679 s (the decode engine's, I under its prompt)
 //	O is a gamma of cv 2 and mean E[S]: shape 1/4, scale 4 E[S]
 //	W is 0, or with probability rho exponential at r, the smaller of Kingman's
 //	2(1 - rho)/(E[S](1 + cv^2)) = 0.488265 and the root of
@@ -313,7 +393,7 @@ func TestTTFT_TheAssumedRouterHop(t *testing.T) {
 //	P(W + O > t) = P(O > t) + rho integral_0^t f_O(x) exp(-r(t - x)) dx = 0.1
 //	at t = 4.667512539 s, by scipy's quad and brentq
 //
-// so 4.752942 s, and the floor a + q90(O) + D is 0.454275 s. The agreement is
+// so 4.755796 s, and the floor a + q90(O) + D is 0.457128 s. The agreement is
 // the arithmetic's: it says nothing of a real pod.
 func TestTTFT_HandComputedAtCV2(t *testing.T) {
 	firstCome(t)
@@ -324,15 +404,15 @@ func TestTTFT_HandComputedAtCV2(t *testing.T) {
 	require.GreaterOrEqual(t, i, 0, out)
 	in := w.Roles[i].TTFT
 	near(t, "the prompt", in.PromptTokens, 15974.91866, 1e-4)
-	near(t, "a", in.FixedLatencySeconds, 0.011579102, 1e-8)
+	near(t, "a", in.FixedLatencySeconds, 0.014432285, 1e-8)
 	near(t, "cv", in.PromptCV, 2, 0)
 	require.NotNil(t, in.Rate)
 	near(t, "the rate", *in.Rate, 6.917093, 1e-5)
 	ans := w.Roles[i].Results.TTFT.Answer
 	require.NotNil(t, ans, out)
 	near(t, "the decode term", ans.Parts.DecodeEngine, 0.073850679, 1e-8)
-	near(t, "TTFT p90", ans.Value, 4.752942, 1e-5)
-	near(t, "floor", ans.Basis.Floor, 0.454275, 1e-5)
+	near(t, "TTFT p90", ans.Value, 4.755796, 1e-5)
+	near(t, "floor", ans.Basis.Floor, 0.457128, 1e-5)
 	near(t, "rho", ans.Parts.PrefillUtilization, 0.85, 1e-9)
 }
 
@@ -389,7 +469,7 @@ func TestTTFT_VPOrder(t *testing.T) {
 		assert.False(t, pf.fleet.Prefill.VPAssumed)
 		assert.Equal(t, whatif.DefaultVPMargin, pf.fleet.Prefill.VPMargin)
 		assert.Equal(t, "learned", pf.in.VPSource)
-		assert.Equal(t, "UNVALIDATED", pf.verdict())
+		assert.Regexp(t, `^OUTSIDE VALIDATED REGION \(.+\)$`, pf.verdict(pf.kneeValidation(pf.knee())))
 	})
 	t.Run("--assume-vp overrides, with the learned figure beside it", func(t *testing.T) {
 		st := learnedState()
@@ -404,7 +484,7 @@ func TestTTFT_VPOrder(t *testing.T) {
 		require.NotNil(t, pf.in.VPLearned)
 		assert.Equal(t, 100000.0, *pf.in.VPLearned)
 		assert.Contains(t, pf.inputsText, "V_P 130000 ASSUMED, learned 100000")
-		assert.Equal(t, "UNVALIDATED; V_P ASSUMED", pf.verdict())
+		assert.Regexp(t, `^OUTSIDE VALIDATED REGION \(.+\); V_P ASSUMED$`, pf.verdict(pf.kneeValidation(pf.knee())))
 	})
 	refusedVP := func() *learnreplay.State {
 		st := learnedState()
@@ -419,7 +499,7 @@ func TestTTFT_VPOrder(t *testing.T) {
 		assert.Zero(t, pf.fleet.Prefill.VPMargin)
 		assert.Nil(t, pf.in.VPLearned, "P1 learned none")
 		assert.Contains(t, pf.inputsText, "V_P 5000 ASSUMED;")
-		assert.Equal(t, "UNVALIDATED; V_P ASSUMED", pf.verdict())
+		assert.Regexp(t, `^OUTSIDE VALIDATED REGION \(.+\); V_P ASSUMED$`, pf.verdict(pf.kneeValidation(pf.knee())))
 	})
 	t.Run("refused with neither", func(t *testing.T) {
 		pf := fleetOf(t, refusedVP(), answerFlags{})
@@ -730,11 +810,11 @@ func TestTTFT_ThePrefillKneeBindsTheOperatingRate(t *testing.T) {
 	assert.NotContains(t, w.Roles[0].Results.Knee.Answer.Flags, string(whatif.UnvalidatedTTFT), "decode's own knee rests on no V_P")
 
 	text, _ := runCmd(t, low...)
-	assert.Contains(t, text, "0.85 x prefill knee (scaleUpThreshold); UNVALIDATED; V_P ASSUMED")
+	assert.Regexp(t, `0\.85 x prefill knee \(scaleUpThreshold\); prefill knee OUTSIDE VALIDATED REGION \(.+\); V_P ASSUMED`, text)
 	var tpotRows int
 	for line := range strings.SplitSeq(text, "\n") {
 		if strings.HasPrefix(line, "mean TPOT") || strings.HasPrefix(line, "TPOT p90") {
-			assert.Contains(t, line, "at the prefill knee's rate; UNVALIDATED; V_P ASSUMED")
+			assert.Contains(t, line, "at the prefill knee's rate; OUTSIDE VALIDATED REGION (")
 			tpotRows++
 		}
 	}
@@ -763,7 +843,7 @@ func TestTTFT_TheKneeRowSpellsTheKnee(t *testing.T) {
 	k, ok := pf.knee().(whatif.Answer)
 	require.True(t, ok)
 	// s(2000) / s(4000) = 1.2e-6 / 1.4e-6, so V_P 85714 at the prompt.
-	assert.Equal(t, "N_p 1 x V_P 85714 x (1 - 0.05 margin) / (f 1 x 4000 tokens); UNVALIDATED", pf.kneeBasis(k.Value))
+	assert.Regexp(t, `^N_p 1 x V_P 85714 x \(1 - 0\.05 margin\) / \(f 1 x 4000 tokens\); OUTSIDE VALIDATED REGION \(.+\)$`, pf.kneeBasis(k.Value))
 	assert.InDelta(t, 100000*(1.2/1.4)*0.95/4000, k.Value, 1e-9)
 }
 
@@ -869,7 +949,9 @@ func TestTTFT_VariantFlagsReachTheTTFT(t *testing.T) {
 }
 
 // The refusal for no V_P through the command, on the text path too: a TTFT
-// row that says so, the input named, no figure.
+// row that says so, the input named, no figure. Run 4's prefill pod never
+// queued, so its V_P is only the rate it computed (prefill-vp-served-unqueued):
+// the knee is priced from it as a lower bound, and no TTFT.
 func TestTTFT_NoVPOnTheTextPath(t *testing.T) {
 	text, code := runCmd(t, "replicas-to-slo", "--recording", shortRun, "--ttft-percentile", "90")
 	require.Equal(t, 3, code, text)
@@ -882,12 +964,15 @@ func TestTTFT_NoVPOnTheTextPath(t *testing.T) {
 	assert.Contains(t, row, "refused: NoPrefillCapacity")
 	assert.Contains(t, row, "pass --assume-vp for a flagged answer")
 	assert.NotContains(t, row, " ms")
-	assert.NotContains(t, text, "prefill knee")
+	assert.Contains(t, row, "is only the rate a prefill pod was seen to compute")
+	assert.Contains(t, text, string(whatif.VPLowerBound))
 
 	text, code = runCmd(t, "slo-to-rate", "--recording", shortRun, "--ttft", "1s")
 	require.Equal(t, 3, code, text)
 	assert.Contains(t, text, "prefill  refused: NoPrefillCapacity")
-	assert.Contains(t, text, "fleet    refused: NoPrefillCapacity")
+	// The recording learned no decode line either, and no TPOT is asked:
+	// decode's knee refusal is the fleet's, named first, as at-replicas does.
+	assert.Contains(t, text, "fleet    refused: NoLine")
 }
 
 // The fleet row is the smallest of the role rates and the operating point of
@@ -980,7 +1065,7 @@ func TestTTFT_EachFlagAsks(t *testing.T) {
 		{"--prefill-variant", "variant-02"}, {"--assume-prompt-cv", "1"}, {"--arrival-cv2", "2"}} {
 		text, _ := runCmd(t, slices.Concat([]string{"replicas-to-slo", "--recording", shortRun}, flag)...)
 		assert.Contains(t, text, "TTFT p90", "%v", flag)
-		assert.Contains(t, text, "UNVALIDATED", "%v", flag)
+		assert.Contains(t, text, "TTFT is not a bound", "%v", flag)
 	}
 }
 
@@ -1142,7 +1227,7 @@ func TestPrometheus_TheTTFTAnswerIsTheFilesAnswer(t *testing.T) {
 // series. So the identity here says that capture carries those series into
 // the capture file, generate into the recording, and the replay reads them
 // back the same in both modes, and the assertions after it say what they read
-// is the fake's: f 1.5, a transfer of 20 ms, the gate on. It says nothing of
+// is the fake's: f its 1.5 de-biased, a transfer of 20 ms, the gate on. It says nothing of
 // whether a real engine's series mean what the model takes them to.
 func TestPrometheus_TheTTFTInputsCrossTheCapture(t *testing.T) {
 	srv := pdRichServer(t)
@@ -1173,8 +1258,12 @@ func TestPrometheus_TheTTFTInputsCrossTheCapture(t *testing.T) {
 	require.GreaterOrEqual(t, i, 0, out)
 	in := w.Roles[i].TTFT
 	assert.Equal(t, 2, in.Replicas)
-	assert.Equal(t, "assumed", in.ImbalanceSource, "minutes of 100 requests a pod are needed to learn f")
-	near(t, "f, the raw share", in.Imbalance, 1.5, 1e-9)
+	// No minute alone carries prefill.MinRequestsPerPodMinute requests a
+	// pod; the planner pools them (SwitchPrefillFPooledMinutes) and learns
+	// the fake's 3:1 share, 1.5, less the chance excess at the pooled count.
+	assert.Equal(t, "learned", in.ImbalanceSource, "f from pooled minutes")
+	near(t, "f, the share de-biased", in.Imbalance, 1.45, 0.01)
+	assert.Less(t, in.Imbalance, 1.5, "the de-bias takes the chance excess off")
 	assert.Equal(t, "on", in.FlowControl)
 	assert.Contains(t, in.Assumed, "flow-control thresholds 5 and 0.8 (upstream defaults)")
 	assert.Equal(t, "line", in.DecodeSide)
@@ -1222,9 +1311,16 @@ func TestTTFT_SeveralVariants(t *testing.T) {
 	for _, r := range w.Roles {
 		roles = append(roles, r.Role+":"+r.Variant)
 	}
-	assert.Equal(t, []string{"prefill:m-pre", "fleet:m-dc2", "prefill:m-pre", "fleet:m-dec"}, roles)
-	assert.Contains(t, w.Roles[0].TTFT.Assumed, "the whole rate on prefill variant m-pre (--prefill-variant; the model has 2)")
-	assert.Equal(t, "m-dc2", w.Roles[0].TTFT.DecodeVariant)
+	// m-dc2 serves no decode traffic, so it learned no line: with no TPOT
+	// asked its decode knee is refused, and that is its decode row and its
+	// fleet's.
+	assert.Equal(t, []string{"decode:m-dc2", "prefill:m-pre", "fleet:m-dc2", "prefill:m-pre", "fleet:m-dec"}, roles)
+	require.NotNil(t, w.Roles[0].Results.Rate.Refused, out)
+	require.NotNil(t, w.Roles[2].Results.Rate.Refused, out)
+	assert.Equal(t, w.Roles[0].Results.Rate.Refused.Reason, w.Roles[2].Results.Rate.Refused.Reason)
+	assert.NotNil(t, w.Roles[4].Results.Rate.Answer, "m-dec's line prices: its fleet is answered")
+	assert.Contains(t, w.Roles[1].TTFT.Assumed, "the whole rate on prefill variant m-pre (--prefill-variant; the model has 2)")
+	assert.Equal(t, "m-dc2", w.Roles[1].TTFT.DecodeVariant)
 
 	// Question 2 labels by decode variant and repeats the prefill role.
 	out, _ = runCmd(t, slices.Concat([]string{"replicas-to-slo"}, window, []string{"--assume-vp", "100000", "--prefill-variant", "m-prb", "-o", "json"})...)

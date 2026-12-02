@@ -1,0 +1,2141 @@
+{
+  "rows": [
+    {
+      "figure": "decode-knee",
+      "shape": "1000-token prompts, 1000 out, Ca^2 1",
+      "source": "q32 staircase",
+      "region": {
+        "topology": "pd",
+        "accelerators": [
+          "H200"
+        ],
+        "decodeReplicas": [
+          2
+        ],
+        "promptTokens": {
+          "lo": 800,
+          "hi": 1250
+        },
+        "outputTokens": {
+          "lo": 800,
+          "hi": 1250
+        },
+        "flowControl": [
+          "off"
+        ],
+        "models": [
+          "Qwen/Qwen3-32B",
+          "model-02"
+        ],
+        "tensorParallel": [
+          2
+        ],
+        "prefixHitRate": {
+          "lo": 0,
+          "hi": 0.05
+        }
+      },
+      "errorHi": 0.0308980019033116,
+      "spread": "one-sided",
+      "readings": 1
+    },
+    {
+      "figure": "flow-control-onset",
+      "shape": "8000-token prompts, 200 out, Ca^2 1",
+      "source": "q32 staircase",
+      "region": {
+        "topology": "pd",
+        "accelerators": [
+          "H200"
+        ],
+        "prefillReplicas": [
+          2
+        ],
+        "decodeReplicas": [
+          2
+        ],
+        "promptTokens": {
+          "lo": 6400,
+          "hi": 10000
+        },
+        "promptCV": {
+          "lo": 0.04616,
+          "hi": 0.072125
+        },
+        "outputTokens": {
+          "lo": 160,
+          "hi": 250
+        },
+        "arrivalCV2": {
+          "lo": 0.8,
+          "hi": 1.25
+        },
+        "flowControl": [
+          "on"
+        ],
+        "models": [
+          "Qwen/Qwen3-32B",
+          "model-02"
+        ],
+        "tensorParallel": [
+          2
+        ],
+        "prefillTensorParallel": [
+          2
+        ],
+        "prefixHitRate": {
+          "lo": 0,
+          "hi": 0.05
+        }
+      },
+      "errorLo": -0.03588928063420327,
+      "errorHi": 0.01756950753815234,
+      "spread": "bracket",
+      "readings": 1
+    },
+    {
+      "figure": "flow-control-onset",
+      "shape": "8000-token prompts, 200 out, Ca^2 4",
+      "source": "q32 staircase",
+      "region": {
+        "topology": "pd",
+        "accelerators": [
+          "H200"
+        ],
+        "prefillReplicas": [
+          2
+        ],
+        "decodeReplicas": [
+          2
+        ],
+        "promptTokens": {
+          "lo": 6400,
+          "hi": 10000
+        },
+        "promptCV": {
+          "lo": 0.04616,
+          "hi": 0.072125
+        },
+        "outputTokens": {
+          "lo": 160,
+          "hi": 250
+        },
+        "arrivalCV2": {
+          "lo": 3.2,
+          "hi": 5
+        },
+        "flowControl": [
+          "on"
+        ],
+        "models": [
+          "Qwen/Qwen3-32B",
+          "model-02"
+        ],
+        "tensorParallel": [
+          2
+        ],
+        "prefillTensorParallel": [
+          2
+        ],
+        "prefixHitRate": {
+          "lo": 0,
+          "hi": 0.05
+        }
+      },
+      "errorLo": -0.07210558975379888,
+      "errorHi": -0.04316262019392669,
+      "spread": "bracket",
+      "readings": 1
+    },
+    {
+      "figure": "mean-tpot",
+      "shape": "1000-token prompts, 1000 out, Ca^2 1",
+      "source": "q32 staircase",
+      "region": {
+        "topology": "pd",
+        "accelerators": [
+          "H200"
+        ],
+        "decodeReplicas": [
+          2
+        ],
+        "promptTokens": {
+          "lo": 800,
+          "hi": 1250
+        },
+        "outputTokens": {
+          "lo": 800,
+          "hi": 1250
+        },
+        "arrivalCV2": {
+          "lo": 0.8,
+          "hi": 1.25
+        },
+        "models": [
+          "Qwen/Qwen3-32B",
+          "model-02"
+        ],
+        "tensorParallel": [
+          2
+        ],
+        "prefixHitRate": {
+          "lo": 0,
+          "hi": 0.05
+        },
+        "minKneeShare": 0.4,
+        "maxKneeShare": 0.9
+      },
+      "errorLo": 0.01117245818605217,
+      "errorHi": 0.18285613387036004,
+      "errorMin": 0.01117245818605217,
+      "errorMax": 0.18285613387036004,
+      "spread": "min-max",
+      "readings": 12,
+      "levels": 6
+    },
+    {
+      "figure": "mean-tpot",
+      "shape": "8000-token prompts, 200 out, Ca^2 1",
+      "source": "q32 staircase",
+      "region": {
+        "topology": "pd",
+        "accelerators": [
+          "H200"
+        ],
+        "decodeReplicas": [
+          2
+        ],
+        "promptTokens": {
+          "lo": 6400,
+          "hi": 10000
+        },
+        "outputTokens": {
+          "lo": 160,
+          "hi": 250
+        },
+        "arrivalCV2": {
+          "lo": 0.8,
+          "hi": 1.25
+        },
+        "models": [
+          "Qwen/Qwen3-32B",
+          "model-02"
+        ],
+        "tensorParallel": [
+          2
+        ],
+        "prefixHitRate": {
+          "lo": 0,
+          "hi": 0.05
+        },
+        "minKneeShare": 0.096,
+        "maxKneeShare": 0.215
+      },
+      "errorLo": -0.0265944871629753,
+      "errorHi": 0.006849223516752545,
+      "errorMin": -0.0265944871629753,
+      "errorMax": 0.006849223516752545,
+      "spread": "min-max",
+      "readings": 12,
+      "levels": 6
+    },
+    {
+      "figure": "mean-tpot",
+      "shape": "8000-token prompts, 200 out, Ca^2 4",
+      "source": "q32 staircase",
+      "region": {
+        "topology": "pd",
+        "accelerators": [
+          "H200"
+        ],
+        "decodeReplicas": [
+          2
+        ],
+        "promptTokens": {
+          "lo": 6400,
+          "hi": 10000
+        },
+        "outputTokens": {
+          "lo": 160,
+          "hi": 250
+        },
+        "arrivalCV2": {
+          "lo": 3.2,
+          "hi": 5
+        },
+        "models": [
+          "Qwen/Qwen3-32B",
+          "model-02"
+        ],
+        "tensorParallel": [
+          2
+        ],
+        "prefixHitRate": {
+          "lo": 0,
+          "hi": 0.05
+        },
+        "minKneeShare": 0.096,
+        "maxKneeShare": 0.203
+      },
+      "errorLo": -0.04603155096266953,
+      "errorHi": -0.01344015520763131,
+      "errorMin": -0.04603155096266953,
+      "errorMax": -0.01344015520763131,
+      "spread": "min-max",
+      "readings": 10,
+      "levels": 6
+    },
+    {
+      "figure": "prefill-knee",
+      "shape": "8000-token prompts, 200 out, Ca^2 1",
+      "source": "q32 staircase",
+      "region": {
+        "topology": "pd",
+        "accelerators": [
+          "H200"
+        ],
+        "prefillReplicas": [
+          2
+        ],
+        "decodeReplicas": [
+          2
+        ],
+        "promptTokens": {
+          "lo": 6400,
+          "hi": 10000
+        },
+        "outputTokens": {
+          "lo": 160,
+          "hi": 250
+        },
+        "arrivalCV2": {
+          "lo": 0.8,
+          "hi": 1.25
+        },
+        "flowControl": [
+          "off"
+        ],
+        "models": [
+          "Qwen/Qwen3-32B",
+          "model-02"
+        ],
+        "tensorParallel": [
+          2
+        ],
+        "prefillTensorParallel": [
+          2
+        ],
+        "prefixHitRate": {
+          "lo": 0,
+          "hi": 0.05
+        }
+      },
+      "errorHi": 0.030836108713402366,
+      "spread": "one-sided",
+      "readings": 1
+    },
+    {
+      "figure": "prefill-knee",
+      "shape": "8000-token prompts, 200 out, Ca^2 4",
+      "source": "q32 staircase",
+      "region": {
+        "topology": "pd",
+        "accelerators": [
+          "H200"
+        ],
+        "prefillReplicas": [
+          2
+        ],
+        "decodeReplicas": [
+          2
+        ],
+        "promptTokens": {
+          "lo": 6400,
+          "hi": 10000
+        },
+        "outputTokens": {
+          "lo": 160,
+          "hi": 250
+        },
+        "arrivalCV2": {
+          "lo": 3.2,
+          "hi": 5
+        },
+        "flowControl": [
+          "off"
+        ],
+        "models": [
+          "Qwen/Qwen3-32B",
+          "model-02"
+        ],
+        "tensorParallel": [
+          2
+        ],
+        "prefillTensorParallel": [
+          2
+        ],
+        "prefixHitRate": {
+          "lo": 0,
+          "hi": 0.05
+        }
+      },
+      "errorHi": 0.030836108713402366,
+      "spread": "one-sided",
+      "readings": 1
+    },
+    {
+      "figure": "rate-at-ttft",
+      "shape": "1000-token prompts, 1000 out, Ca^2 1",
+      "source": "q32 staircase",
+      "region": {
+        "topology": "pd",
+        "accelerators": [
+          "H200"
+        ],
+        "prefillReplicas": [
+          2
+        ],
+        "decodeReplicas": [
+          2
+        ],
+        "promptTokens": {
+          "lo": 800,
+          "hi": 1250
+        },
+        "promptCV": {
+          "lo": 0.04616,
+          "hi": 0.072125
+        },
+        "outputTokens": {
+          "lo": 800,
+          "hi": 1250
+        },
+        "arrivalCV2": {
+          "lo": 0.8,
+          "hi": 1.25
+        },
+        "flowControl": [
+          "off",
+          "on"
+        ],
+        "percentiles": [
+          0.9
+        ],
+        "models": [
+          "Qwen/Qwen3-32B",
+          "model-02"
+        ],
+        "tensorParallel": [
+          2
+        ],
+        "prefillTensorParallel": [
+          2
+        ],
+        "prefixHitRate": {
+          "lo": 0,
+          "hi": 0.05
+        },
+        "minKneeShare": 0.825,
+        "maxKneeShare": 0.875
+      },
+      "errorLo": -0.055549305565098295,
+      "errorHi": -0.000010114814822159701,
+      "spread": "bracket",
+      "readings": 1
+    },
+    {
+      "figure": "rate-at-ttft",
+      "shape": "1000-token prompts, 1000 out, Ca^2 1",
+      "source": "q32 staircase",
+      "region": {
+        "topology": "pd",
+        "accelerators": [
+          "H200"
+        ],
+        "prefillReplicas": [
+          2
+        ],
+        "decodeReplicas": [
+          2
+        ],
+        "promptTokens": {
+          "lo": 800,
+          "hi": 1250
+        },
+        "promptCV": {
+          "lo": 0.04616,
+          "hi": 0.072125
+        },
+        "outputTokens": {
+          "lo": 800,
+          "hi": 1250
+        },
+        "arrivalCV2": {
+          "lo": 0.8,
+          "hi": 1.25
+        },
+        "flowControl": [
+          "off",
+          "on"
+        ],
+        "percentiles": [
+          0.95
+        ],
+        "models": [
+          "Qwen/Qwen3-32B",
+          "model-02"
+        ],
+        "tensorParallel": [
+          2
+        ],
+        "prefillTensorParallel": [
+          2
+        ],
+        "prefixHitRate": {
+          "lo": 0,
+          "hi": 0.05
+        },
+        "minKneeShare": 0.825,
+        "maxKneeShare": 0.875
+      },
+      "errorLo": -0.055549305565098295,
+      "errorHi": -0.000010114814822159701,
+      "spread": "bracket",
+      "readings": 1
+    },
+    {
+      "figure": "rate-at-ttft",
+      "shape": "8000-token prompts, 200 out, Ca^2 1",
+      "source": "q32 staircase",
+      "region": {
+        "topology": "pd",
+        "accelerators": [
+          "H200"
+        ],
+        "prefillReplicas": [
+          2
+        ],
+        "decodeReplicas": [
+          2
+        ],
+        "promptTokens": {
+          "lo": 6400,
+          "hi": 10000
+        },
+        "promptCV": {
+          "lo": 0.04616,
+          "hi": 0.072125
+        },
+        "outputTokens": {
+          "lo": 160,
+          "hi": 250
+        },
+        "arrivalCV2": {
+          "lo": 0.8,
+          "hi": 1.25
+        },
+        "flowControl": [
+          "off",
+          "on"
+        ],
+        "percentiles": [
+          0.9
+        ],
+        "models": [
+          "Qwen/Qwen3-32B",
+          "model-02"
+        ],
+        "tensorParallel": [
+          2
+        ],
+        "prefillTensorParallel": [
+          2
+        ],
+        "prefixHitRate": {
+          "lo": 0,
+          "hi": 0.05
+        },
+        "minKneeShare": 0.825,
+        "maxKneeShare": 0.875
+      },
+      "errorHi": -0.05558774186800042,
+      "spread": "one-sided",
+      "readings": 1
+    },
+    {
+      "figure": "rate-at-ttft",
+      "shape": "8000-token prompts, 200 out, Ca^2 1",
+      "source": "q32 staircase",
+      "region": {
+        "topology": "pd",
+        "accelerators": [
+          "H200"
+        ],
+        "prefillReplicas": [
+          2
+        ],
+        "decodeReplicas": [
+          2
+        ],
+        "promptTokens": {
+          "lo": 6400,
+          "hi": 10000
+        },
+        "promptCV": {
+          "lo": 0.04616,
+          "hi": 0.072125
+        },
+        "outputTokens": {
+          "lo": 160,
+          "hi": 250
+        },
+        "arrivalCV2": {
+          "lo": 0.8,
+          "hi": 1.25
+        },
+        "flowControl": [
+          "off",
+          "on"
+        ],
+        "percentiles": [
+          0.95
+        ],
+        "models": [
+          "Qwen/Qwen3-32B",
+          "model-02"
+        ],
+        "tensorParallel": [
+          2
+        ],
+        "prefillTensorParallel": [
+          2
+        ],
+        "prefixHitRate": {
+          "lo": 0,
+          "hi": 0.05
+        },
+        "minKneeShare": 0.825,
+        "maxKneeShare": 0.875
+      },
+      "errorHi": -0.05558774186800042,
+      "spread": "one-sided",
+      "readings": 1
+    },
+    {
+      "figure": "rate-at-ttft",
+      "shape": "8000-token prompts, 200 out, Ca^2 4",
+      "source": "q32 staircase",
+      "region": {
+        "topology": "pd",
+        "accelerators": [
+          "H200"
+        ],
+        "prefillReplicas": [
+          2
+        ],
+        "decodeReplicas": [
+          2
+        ],
+        "promptTokens": {
+          "lo": 6400,
+          "hi": 10000
+        },
+        "promptCV": {
+          "lo": 0.04616,
+          "hi": 0.072125
+        },
+        "outputTokens": {
+          "lo": 160,
+          "hi": 250
+        },
+        "arrivalCV2": {
+          "lo": 3.2,
+          "hi": 5
+        },
+        "flowControl": [
+          "off",
+          "on"
+        ],
+        "percentiles": [
+          0.9
+        ],
+        "models": [
+          "Qwen/Qwen3-32B",
+          "model-02"
+        ],
+        "tensorParallel": [
+          2
+        ],
+        "prefillTensorParallel": [
+          2
+        ],
+        "prefixHitRate": {
+          "lo": 0,
+          "hi": 0.05
+        },
+        "minKneeShare": 0.74,
+        "maxKneeShare": 0.875
+      },
+      "errorHi": 0.00014356289967265567,
+      "spread": "one-sided",
+      "readings": 2
+    },
+    {
+      "figure": "rate-at-ttft",
+      "shape": "8000-token prompts, 200 out, Ca^2 4",
+      "source": "q32 staircase",
+      "region": {
+        "topology": "pd",
+        "accelerators": [
+          "H200"
+        ],
+        "prefillReplicas": [
+          2
+        ],
+        "decodeReplicas": [
+          2
+        ],
+        "promptTokens": {
+          "lo": 6400,
+          "hi": 10000
+        },
+        "promptCV": {
+          "lo": 0.04616,
+          "hi": 0.072125
+        },
+        "outputTokens": {
+          "lo": 160,
+          "hi": 250
+        },
+        "arrivalCV2": {
+          "lo": 3.2,
+          "hi": 5
+        },
+        "flowControl": [
+          "off",
+          "on"
+        ],
+        "percentiles": [
+          0.95
+        ],
+        "models": [
+          "Qwen/Qwen3-32B",
+          "model-02"
+        ],
+        "tensorParallel": [
+          2
+        ],
+        "prefillTensorParallel": [
+          2
+        ],
+        "prefixHitRate": {
+          "lo": 0,
+          "hi": 0.05
+        },
+        "minKneeShare": 0.74,
+        "maxKneeShare": 0.875
+      },
+      "errorHi": 0.02050047292785484,
+      "spread": "one-sided",
+      "readings": 2
+    },
+    {
+      "figure": "ttft",
+      "shape": "1000-token prompts, 1000 out, Ca^2 1",
+      "source": "q32 staircase",
+      "region": {
+        "topology": "pd",
+        "accelerators": [
+          "H200"
+        ],
+        "prefillReplicas": [
+          2
+        ],
+        "decodeReplicas": [
+          2
+        ],
+        "promptTokens": {
+          "lo": 800,
+          "hi": 1250
+        },
+        "promptCV": {
+          "lo": 0.04616,
+          "hi": 0.072125
+        },
+        "outputTokens": {
+          "lo": 800,
+          "hi": 1250
+        },
+        "arrivalCV2": {
+          "lo": 0.8,
+          "hi": 1.25
+        },
+        "flowControl": [
+          "off",
+          "on"
+        ],
+        "percentiles": [
+          0
+        ],
+        "models": [
+          "Qwen/Qwen3-32B",
+          "model-02"
+        ],
+        "tensorParallel": [
+          2
+        ],
+        "prefillTensorParallel": [
+          2
+        ],
+        "prefixHitRate": {
+          "lo": 0,
+          "hi": 0.05
+        },
+        "minKneeShare": 0.4,
+        "maxKneeShare": 0.9
+      },
+      "errorLo": -0.14795918666211594,
+      "errorHi": 0.11173933183090301,
+      "errorMin": -0.14795918666211594,
+      "errorMax": 0.11173933183090301,
+      "spread": "min-max",
+      "readings": 12,
+      "levels": 6
+    },
+    {
+      "figure": "ttft",
+      "shape": "1000-token prompts, 1000 out, Ca^2 1",
+      "source": "q32 staircase",
+      "region": {
+        "topology": "pd",
+        "accelerators": [
+          "H200"
+        ],
+        "prefillReplicas": [
+          2
+        ],
+        "decodeReplicas": [
+          2
+        ],
+        "promptTokens": {
+          "lo": 800,
+          "hi": 1250
+        },
+        "promptCV": {
+          "lo": 0.04616,
+          "hi": 0.072125
+        },
+        "outputTokens": {
+          "lo": 800,
+          "hi": 1250
+        },
+        "arrivalCV2": {
+          "lo": 0.8,
+          "hi": 1.25
+        },
+        "flowControl": [
+          "off",
+          "on"
+        ],
+        "percentiles": [
+          0.9
+        ],
+        "models": [
+          "Qwen/Qwen3-32B",
+          "model-02"
+        ],
+        "tensorParallel": [
+          2
+        ],
+        "prefillTensorParallel": [
+          2
+        ],
+        "prefixHitRate": {
+          "lo": 0,
+          "hi": 0.05
+        },
+        "minKneeShare": 0.4,
+        "maxKneeShare": 0.9
+      },
+      "errorLo": -0.10804066350056518,
+      "errorHi": 0.10577018361946622,
+      "errorMin": -0.10804066350056518,
+      "errorMax": 0.10577018361946622,
+      "spread": "min-max",
+      "readings": 12,
+      "levels": 6
+    },
+    {
+      "figure": "ttft",
+      "shape": "1000-token prompts, 1000 out, Ca^2 1",
+      "source": "q32 staircase",
+      "region": {
+        "topology": "pd",
+        "accelerators": [
+          "H200"
+        ],
+        "prefillReplicas": [
+          2
+        ],
+        "decodeReplicas": [
+          2
+        ],
+        "promptTokens": {
+          "lo": 800,
+          "hi": 1250
+        },
+        "promptCV": {
+          "lo": 0.04616,
+          "hi": 0.072125
+        },
+        "outputTokens": {
+          "lo": 800,
+          "hi": 1250
+        },
+        "arrivalCV2": {
+          "lo": 0.8,
+          "hi": 1.25
+        },
+        "flowControl": [
+          "off",
+          "on"
+        ],
+        "percentiles": [
+          0.95
+        ],
+        "models": [
+          "Qwen/Qwen3-32B",
+          "model-02"
+        ],
+        "tensorParallel": [
+          2
+        ],
+        "prefillTensorParallel": [
+          2
+        ],
+        "prefixHitRate": {
+          "lo": 0,
+          "hi": 0.05
+        },
+        "minKneeShare": 0.4,
+        "maxKneeShare": 0.9
+      },
+      "errorLo": -0.11300017753295954,
+      "errorHi": 0.09620158685099423,
+      "errorMin": -0.11300017753295954,
+      "errorMax": 0.09620158685099423,
+      "spread": "min-max",
+      "readings": 12,
+      "levels": 6
+    },
+    {
+      "figure": "ttft",
+      "shape": "8000-token prompts, 200 out, Ca^2 1",
+      "source": "q32 staircase",
+      "region": {
+        "topology": "pd",
+        "accelerators": [
+          "H200"
+        ],
+        "prefillReplicas": [
+          2
+        ],
+        "decodeReplicas": [
+          2
+        ],
+        "promptTokens": {
+          "lo": 6400,
+          "hi": 10000
+        },
+        "promptCV": {
+          "lo": 0.04616,
+          "hi": 0.072125
+        },
+        "outputTokens": {
+          "lo": 160,
+          "hi": 250
+        },
+        "arrivalCV2": {
+          "lo": 0.8,
+          "hi": 1.25
+        },
+        "flowControl": [
+          "off",
+          "on"
+        ],
+        "percentiles": [
+          0
+        ],
+        "models": [
+          "Qwen/Qwen3-32B",
+          "model-02"
+        ],
+        "tensorParallel": [
+          2
+        ],
+        "prefillTensorParallel": [
+          2
+        ],
+        "prefixHitRate": {
+          "lo": 0,
+          "hi": 0.05
+        },
+        "minKneeShare": 0.4,
+        "maxKneeShare": 0.9
+      },
+      "errorLo": 0.07261027671427356,
+      "errorHi": 1.4076309751868568,
+      "errorMin": 0.07261027671427356,
+      "errorMax": 1.4076309751868568,
+      "spread": "min-max",
+      "readings": 12,
+      "levels": 6
+    },
+    {
+      "figure": "ttft",
+      "shape": "8000-token prompts, 200 out, Ca^2 1",
+      "source": "q32 staircase",
+      "region": {
+        "topology": "pd",
+        "accelerators": [
+          "H200"
+        ],
+        "prefillReplicas": [
+          2
+        ],
+        "decodeReplicas": [
+          2
+        ],
+        "promptTokens": {
+          "lo": 6400,
+          "hi": 10000
+        },
+        "promptCV": {
+          "lo": 0.04616,
+          "hi": 0.072125
+        },
+        "outputTokens": {
+          "lo": 160,
+          "hi": 250
+        },
+        "arrivalCV2": {
+          "lo": 0.8,
+          "hi": 1.25
+        },
+        "flowControl": [
+          "off",
+          "on"
+        ],
+        "percentiles": [
+          0.9
+        ],
+        "models": [
+          "Qwen/Qwen3-32B",
+          "model-02"
+        ],
+        "tensorParallel": [
+          2
+        ],
+        "prefillTensorParallel": [
+          2
+        ],
+        "prefixHitRate": {
+          "lo": 0,
+          "hi": 0.05
+        },
+        "minKneeShare": 0.4,
+        "maxKneeShare": 0.9
+      },
+      "errorLo": 0.0368068411690583,
+      "errorHi": 1.5193848616101198,
+      "errorMin": 0.0368068411690583,
+      "errorMax": 1.5193848616101198,
+      "spread": "min-max",
+      "readings": 12,
+      "levels": 6
+    },
+    {
+      "figure": "ttft",
+      "shape": "8000-token prompts, 200 out, Ca^2 1",
+      "source": "q32 staircase",
+      "region": {
+        "topology": "pd",
+        "accelerators": [
+          "H200"
+        ],
+        "prefillReplicas": [
+          2
+        ],
+        "decodeReplicas": [
+          2
+        ],
+        "promptTokens": {
+          "lo": 6400,
+          "hi": 10000
+        },
+        "promptCV": {
+          "lo": 0.04616,
+          "hi": 0.072125
+        },
+        "outputTokens": {
+          "lo": 160,
+          "hi": 250
+        },
+        "arrivalCV2": {
+          "lo": 0.8,
+          "hi": 1.25
+        },
+        "flowControl": [
+          "off",
+          "on"
+        ],
+        "percentiles": [
+          0.95
+        ],
+        "models": [
+          "Qwen/Qwen3-32B",
+          "model-02"
+        ],
+        "tensorParallel": [
+          2
+        ],
+        "prefillTensorParallel": [
+          2
+        ],
+        "prefixHitRate": {
+          "lo": 0,
+          "hi": 0.05
+        },
+        "minKneeShare": 0.4,
+        "maxKneeShare": 0.9
+      },
+      "errorLo": -0.035498285857580525,
+      "errorHi": 1.7101500705708155,
+      "errorMin": -0.035498285857580525,
+      "errorMax": 1.7101500705708155,
+      "spread": "min-max",
+      "readings": 12,
+      "levels": 6
+    },
+    {
+      "figure": "ttft",
+      "shape": "8000-token prompts, 200 out, Ca^2 4",
+      "source": "q32 staircase",
+      "region": {
+        "topology": "pd",
+        "accelerators": [
+          "H200"
+        ],
+        "prefillReplicas": [
+          2
+        ],
+        "decodeReplicas": [
+          2
+        ],
+        "promptTokens": {
+          "lo": 6400,
+          "hi": 10000
+        },
+        "promptCV": {
+          "lo": 0.04616,
+          "hi": 0.072125
+        },
+        "outputTokens": {
+          "lo": 160,
+          "hi": 250
+        },
+        "arrivalCV2": {
+          "lo": 3.2,
+          "hi": 5
+        },
+        "flowControl": [
+          "off",
+          "on"
+        ],
+        "percentiles": [
+          0
+        ],
+        "models": [
+          "Qwen/Qwen3-32B",
+          "model-02"
+        ],
+        "tensorParallel": [
+          2
+        ],
+        "prefillTensorParallel": [
+          2
+        ],
+        "prefixHitRate": {
+          "lo": 0,
+          "hi": 0.05
+        },
+        "minKneeShare": 0.4,
+        "maxKneeShare": 0.85
+      },
+      "errorLo": 0.08819452890709822,
+      "errorHi": 1.219083496014398,
+      "errorMin": 0.08819452890709822,
+      "errorMax": 1.219083496014398,
+      "spread": "min-max",
+      "readings": 9,
+      "levels": 6
+    },
+    {
+      "figure": "ttft",
+      "shape": "8000-token prompts, 200 out, Ca^2 4",
+      "source": "q32 staircase",
+      "region": {
+        "topology": "pd",
+        "accelerators": [
+          "H200"
+        ],
+        "prefillReplicas": [
+          2
+        ],
+        "decodeReplicas": [
+          2
+        ],
+        "promptTokens": {
+          "lo": 6400,
+          "hi": 10000
+        },
+        "promptCV": {
+          "lo": 0.04616,
+          "hi": 0.072125
+        },
+        "outputTokens": {
+          "lo": 160,
+          "hi": 250
+        },
+        "arrivalCV2": {
+          "lo": 3.2,
+          "hi": 5
+        },
+        "flowControl": [
+          "off",
+          "on"
+        ],
+        "percentiles": [
+          0.9
+        ],
+        "models": [
+          "Qwen/Qwen3-32B",
+          "model-02"
+        ],
+        "tensorParallel": [
+          2
+        ],
+        "prefillTensorParallel": [
+          2
+        ],
+        "prefixHitRate": {
+          "lo": 0,
+          "hi": 0.05
+        },
+        "minKneeShare": 0.4,
+        "maxKneeShare": 0.85
+      },
+      "errorLo": 0.2541514471600077,
+      "errorHi": 1.6417267283632002,
+      "errorMin": 0.2541514471600077,
+      "errorMax": 1.6417267283632002,
+      "spread": "min-max",
+      "readings": 9,
+      "levels": 6
+    },
+    {
+      "figure": "ttft",
+      "shape": "8000-token prompts, 200 out, Ca^2 4",
+      "source": "q32 staircase",
+      "region": {
+        "topology": "pd",
+        "accelerators": [
+          "H200"
+        ],
+        "prefillReplicas": [
+          2
+        ],
+        "decodeReplicas": [
+          2
+        ],
+        "promptTokens": {
+          "lo": 6400,
+          "hi": 10000
+        },
+        "promptCV": {
+          "lo": 0.04616,
+          "hi": 0.072125
+        },
+        "outputTokens": {
+          "lo": 160,
+          "hi": 250
+        },
+        "arrivalCV2": {
+          "lo": 3.2,
+          "hi": 5
+        },
+        "flowControl": [
+          "off",
+          "on"
+        ],
+        "percentiles": [
+          0.95
+        ],
+        "models": [
+          "Qwen/Qwen3-32B",
+          "model-02"
+        ],
+        "tensorParallel": [
+          2
+        ],
+        "prefillTensorParallel": [
+          2
+        ],
+        "prefixHitRate": {
+          "lo": 0,
+          "hi": 0.05
+        },
+        "minKneeShare": 0.4,
+        "maxKneeShare": 0.85
+      },
+      "errorLo": 0.3121781173306848,
+      "errorHi": 1.8410812671392165,
+      "errorMin": 0.3121781173306848,
+      "errorMax": 1.8410812671392165,
+      "spread": "min-max",
+      "readings": 9,
+      "levels": 6
+    }
+  ],
+  "allowedFlags": {
+    "q32 staircase": [
+      "AssumedArrivalCV2",
+      "AssumedPoissonArrivals",
+      "AssumedPromptSpread",
+      "AssumedShape",
+      "BelowFittedBand",
+      "HeldLine",
+      "KVBoundSlots",
+      "TransferHeld",
+      "UnvalidatedTTFT",
+      "VPLowerBound",
+      "VPScaledToPrompt"
+    ]
+  },
+  "outsideFlags": {
+    "AboveFlowControlOnset": "past the flow-control onset, where the router's wait is not priced",
+    "AssumedA": "a assumed, not learned",
+    "AssumedVP": "V_P assumed, not learned",
+    "BatchBeyondFit": "more sequences a pod than the decode line was fitted on, never measured there",
+    "DecodeLoopGain": "the fill amplifies the decode line's slope (loop gain): a slope 5% steeper moves the TPOT 1.25x or more",
+    "ExperimentalTTFT": "experimental TTFT model: processor sharing by engine config, router hop from window means, prefill speed raised to the served work; not validated",
+    "PrefixHitAtCount": "prefix hit extrapolated to another prefill count, never measured there",
+    "PrefixHitHeld": "prefix hit held at more prefill pods than it was read on, never measured there",
+    "RouterHopAssumed": "router hop assumed, not learned",
+    "VPFromPlateau": "prefill speed from the occupancy plateau, experimental and never validated"
+  },
+  "never": {
+    "operating-point-cap": "the operating-point cap is headroom times the knee: read the knee's verdict",
+    "percentile-tpot": "TPOT percentiles: never scored against a client",
+    "prefill-latency": "prefill's own latency: a client measures TTFT end to end only",
+    "rate-at-tpot": "rate at a TPOT target: never measured"
+  },
+  "estimateBandRoles": [
+    "pd"
+  ],
+  "estimateBands": [
+    {
+      "source": "bound",
+      "family": "tpot",
+      "logQuantile": 0.0,
+      "coverage": 0.8,
+      "clusters": 12,
+      "figures": 187,
+      "bound": "atLeast"
+    },
+    {
+      "source": "bound",
+      "family": "tpot",
+      "logQuantile": 0.0,
+      "coverage": 0.8,
+      "clusters": 11,
+      "figures": 169,
+      "bound": "atLeast",
+      "axis": "N",
+      "value": "multi"
+    },
+    {
+      "source": "bound",
+      "family": "tpot",
+      "logQuantile": 0.0,
+      "coverage": 0.8,
+      "clusters": 12,
+      "figures": 187,
+      "bound": "atLeast",
+      "axis": "R",
+      "value": "pd"
+    },
+    {
+      "source": "bound",
+      "family": "tpot",
+      "logQuantile": 0.0,
+      "coverage": 0.8,
+      "clusters": 11,
+      "figures": 61,
+      "bound": "atLeast",
+      "statistic": "mean"
+    },
+    {
+      "source": "bound",
+      "family": "tpot",
+      "logQuantile": 0.0,
+      "coverage": 0.8,
+      "clusters": 10,
+      "figures": 55,
+      "bound": "atLeast",
+      "statistic": "mean",
+      "axis": "N",
+      "value": "multi"
+    },
+    {
+      "source": "bound",
+      "family": "tpot",
+      "logQuantile": 0.0,
+      "coverage": 0.8,
+      "clusters": 11,
+      "figures": 61,
+      "bound": "atLeast",
+      "statistic": "mean",
+      "axis": "R",
+      "value": "pd"
+    },
+    {
+      "source": "bound",
+      "family": "tpot",
+      "logQuantile": 0.0489,
+      "coverage": 0.8,
+      "clusters": 12,
+      "figures": 63,
+      "bound": "atLeast",
+      "statistic": "p90"
+    },
+    {
+      "source": "bound",
+      "family": "tpot",
+      "logQuantile": 0.1136,
+      "coverage": 0.8,
+      "clusters": 11,
+      "figures": 57,
+      "bound": "atLeast",
+      "statistic": "p90",
+      "axis": "N",
+      "value": "multi"
+    },
+    {
+      "source": "bound",
+      "family": "tpot",
+      "logQuantile": 0.0489,
+      "coverage": 0.8,
+      "clusters": 12,
+      "figures": 63,
+      "bound": "atLeast",
+      "statistic": "p90",
+      "axis": "R",
+      "value": "pd"
+    },
+    {
+      "source": "bound",
+      "family": "tpot",
+      "logQuantile": 0.0035,
+      "coverage": 0.8,
+      "clusters": 12,
+      "figures": 63,
+      "bound": "atLeast",
+      "statistic": "p95"
+    },
+    {
+      "source": "bound",
+      "family": "tpot",
+      "logQuantile": 0.0035,
+      "coverage": 0.8,
+      "clusters": 11,
+      "figures": 57,
+      "bound": "atLeast",
+      "statistic": "p95",
+      "axis": "N",
+      "value": "multi"
+    },
+    {
+      "source": "bound",
+      "family": "tpot",
+      "logQuantile": 0.0035,
+      "coverage": 0.8,
+      "clusters": 12,
+      "figures": 63,
+      "bound": "atLeast",
+      "statistic": "p95",
+      "axis": "R",
+      "value": "pd"
+    },
+    {
+      "source": "bound",
+      "family": "ttft",
+      "logQuantile": 0.0,
+      "coverage": 0.8,
+      "clusters": 12,
+      "figures": 165,
+      "bound": "atLeast"
+    },
+    {
+      "source": "bound",
+      "family": "ttft",
+      "logQuantile": 0.0,
+      "coverage": 0.8,
+      "clusters": 11,
+      "figures": 150,
+      "bound": "atLeast",
+      "axis": "N",
+      "value": "multi"
+    },
+    {
+      "source": "bound",
+      "family": "ttft",
+      "logQuantile": 0.0,
+      "coverage": 0.8,
+      "clusters": 12,
+      "figures": 165,
+      "bound": "atLeast",
+      "axis": "R",
+      "value": "pd"
+    },
+    {
+      "source": "bound",
+      "family": "ttft",
+      "logQuantile": 0.0,
+      "coverage": 0.8,
+      "clusters": 8,
+      "figures": 45,
+      "bound": "atLeast",
+      "statistic": "mean"
+    },
+    {
+      "source": "bound",
+      "family": "ttft",
+      "logQuantile": 0.0,
+      "coverage": 0.8,
+      "clusters": 7,
+      "figures": 40,
+      "bound": "atLeast",
+      "statistic": "mean",
+      "axis": "N",
+      "value": "multi"
+    },
+    {
+      "source": "bound",
+      "family": "ttft",
+      "logQuantile": 0.0,
+      "coverage": 0.8,
+      "clusters": 8,
+      "figures": 45,
+      "bound": "atLeast",
+      "statistic": "mean",
+      "axis": "R",
+      "value": "pd"
+    },
+    {
+      "source": "bound",
+      "family": "ttft",
+      "logQuantile": 0.0,
+      "coverage": 0.8,
+      "clusters": 12,
+      "figures": 60,
+      "bound": "atLeast",
+      "statistic": "p90"
+    },
+    {
+      "source": "bound",
+      "family": "ttft",
+      "logQuantile": 0.0,
+      "coverage": 0.8,
+      "clusters": 11,
+      "figures": 55,
+      "bound": "atLeast",
+      "statistic": "p90",
+      "axis": "N",
+      "value": "multi"
+    },
+    {
+      "source": "bound",
+      "family": "ttft",
+      "logQuantile": 0.0,
+      "coverage": 0.8,
+      "clusters": 12,
+      "figures": 60,
+      "bound": "atLeast",
+      "statistic": "p90",
+      "axis": "R",
+      "value": "pd"
+    },
+    {
+      "source": "bound",
+      "family": "ttft",
+      "logQuantile": 0.0108,
+      "coverage": 0.8,
+      "clusters": 12,
+      "figures": 60,
+      "bound": "atLeast",
+      "statistic": "p95"
+    },
+    {
+      "source": "bound",
+      "family": "ttft",
+      "logQuantile": 0.0115,
+      "coverage": 0.8,
+      "clusters": 11,
+      "figures": 55,
+      "bound": "atLeast",
+      "statistic": "p95",
+      "axis": "N",
+      "value": "multi"
+    },
+    {
+      "source": "bound",
+      "family": "ttft",
+      "logQuantile": 0.0108,
+      "coverage": 0.8,
+      "clusters": 12,
+      "figures": 60,
+      "bound": "atLeast",
+      "statistic": "p95",
+      "axis": "R",
+      "value": "pd"
+    },
+    {
+      "source": "bound",
+      "family": "tpot",
+      "logQuantile": 0.7281,
+      "coverage": 0.8,
+      "clusters": 5,
+      "figures": 28,
+      "bound": "atMost"
+    },
+    {
+      "source": "bound",
+      "family": "tpot",
+      "logQuantile": 0.7281,
+      "coverage": 0.8,
+      "clusters": 5,
+      "figures": 28,
+      "bound": "atMost",
+      "axis": "R",
+      "value": "pd"
+    },
+    {
+      "source": "bound",
+      "family": "ttft",
+      "logQuantile": 2.8279,
+      "coverage": 0.8,
+      "clusters": 6,
+      "figures": 51,
+      "bound": "atMost"
+    },
+    {
+      "source": "bound",
+      "family": "ttft",
+      "logQuantile": 2.8279,
+      "coverage": 0.8,
+      "clusters": 6,
+      "figures": 51,
+      "bound": "atMost",
+      "axis": "R",
+      "value": "pd"
+    },
+    {
+      "source": "bound",
+      "family": "ttft",
+      "logQuantile": 2.7829,
+      "coverage": 0.8,
+      "clusters": 5,
+      "figures": 19,
+      "bound": "atMost",
+      "statistic": "p90"
+    },
+    {
+      "source": "bound",
+      "family": "ttft",
+      "logQuantile": 2.7829,
+      "coverage": 0.8,
+      "clusters": 5,
+      "figures": 19,
+      "bound": "atMost",
+      "statistic": "p90",
+      "axis": "R",
+      "value": "pd"
+    },
+    {
+      "source": "bound",
+      "family": "ttft",
+      "logQuantile": 3.1716,
+      "coverage": 0.8,
+      "clusters": 5,
+      "figures": 14,
+      "bound": "atMost",
+      "statistic": "p95"
+    },
+    {
+      "source": "bound",
+      "family": "ttft",
+      "logQuantile": 3.1716,
+      "coverage": 0.8,
+      "clusters": 5,
+      "figures": 14,
+      "bound": "atMost",
+      "statistic": "p95",
+      "axis": "R",
+      "value": "pd"
+    },
+    {
+      "source": "model",
+      "family": "tpot",
+      "logQuantile": 0.2984,
+      "coverage": 0.8,
+      "clusters": 7,
+      "figures": 627
+    },
+    {
+      "source": "model",
+      "family": "tpot",
+      "logQuantile": 0.2984,
+      "coverage": 0.8,
+      "clusters": 7,
+      "figures": 627,
+      "axis": "N",
+      "value": "multi"
+    },
+    {
+      "source": "model",
+      "family": "tpot",
+      "logQuantile": 0.2984,
+      "coverage": 0.8,
+      "clusters": 7,
+      "figures": 627,
+      "axis": "R",
+      "value": "pd"
+    },
+    {
+      "source": "model",
+      "family": "tpot",
+      "logQuantile": 0.2984,
+      "coverage": 0.8,
+      "clusters": 7,
+      "figures": 627,
+      "axis": "V",
+      "value": "learned"
+    },
+    {
+      "source": "model",
+      "family": "tpot",
+      "logQuantile": 0.4783,
+      "coverage": 0.8,
+      "clusters": 7,
+      "figures": 351,
+      "statistic": "mean"
+    },
+    {
+      "source": "model",
+      "family": "tpot",
+      "logQuantile": 0.4783,
+      "coverage": 0.8,
+      "clusters": 7,
+      "figures": 351,
+      "statistic": "mean",
+      "axis": "N",
+      "value": "multi"
+    },
+    {
+      "source": "model",
+      "family": "tpot",
+      "logQuantile": 0.4783,
+      "coverage": 0.8,
+      "clusters": 7,
+      "figures": 351,
+      "statistic": "mean",
+      "axis": "R",
+      "value": "pd"
+    },
+    {
+      "source": "model",
+      "family": "tpot",
+      "logQuantile": 0.4783,
+      "coverage": 0.8,
+      "clusters": 7,
+      "figures": 351,
+      "statistic": "mean",
+      "axis": "V",
+      "value": "learned"
+    },
+    {
+      "source": "model",
+      "family": "ttft",
+      "logQuantile": 0.3953,
+      "coverage": 0.8,
+      "clusters": 5,
+      "figures": 514
+    },
+    {
+      "source": "model",
+      "family": "ttft",
+      "logQuantile": 0.3953,
+      "coverage": 0.8,
+      "clusters": 5,
+      "figures": 501,
+      "axis": "N",
+      "value": "multi"
+    },
+    {
+      "source": "model",
+      "family": "ttft",
+      "logQuantile": 0.3953,
+      "coverage": 0.8,
+      "clusters": 5,
+      "figures": 514,
+      "axis": "R",
+      "value": "pd"
+    },
+    {
+      "source": "model",
+      "family": "ttft",
+      "logQuantile": 0.306,
+      "coverage": 0.8,
+      "clusters": 5,
+      "figures": 182,
+      "statistic": "mean"
+    },
+    {
+      "source": "model",
+      "family": "ttft",
+      "logQuantile": 0.306,
+      "coverage": 0.8,
+      "clusters": 5,
+      "figures": 177,
+      "statistic": "mean",
+      "axis": "N",
+      "value": "multi"
+    },
+    {
+      "source": "model",
+      "family": "ttft",
+      "logQuantile": 0.306,
+      "coverage": 0.8,
+      "clusters": 5,
+      "figures": 182,
+      "statistic": "mean",
+      "axis": "R",
+      "value": "pd"
+    },
+    {
+      "source": "model",
+      "family": "ttft",
+      "logQuantile": 0.4006,
+      "coverage": 0.8,
+      "clusters": 5,
+      "figures": 172,
+      "statistic": "p90"
+    },
+    {
+      "source": "model",
+      "family": "ttft",
+      "logQuantile": 0.4006,
+      "coverage": 0.8,
+      "clusters": 5,
+      "figures": 167,
+      "statistic": "p90",
+      "axis": "N",
+      "value": "multi"
+    },
+    {
+      "source": "model",
+      "family": "ttft",
+      "logQuantile": 0.4006,
+      "coverage": 0.8,
+      "clusters": 5,
+      "figures": 172,
+      "statistic": "p90",
+      "axis": "R",
+      "value": "pd"
+    },
+    {
+      "source": "model",
+      "family": "ttft",
+      "logQuantile": 0.4502,
+      "coverage": 0.8,
+      "clusters": 5,
+      "figures": 160,
+      "statistic": "p95"
+    },
+    {
+      "source": "model",
+      "family": "ttft",
+      "logQuantile": 0.4502,
+      "coverage": 0.8,
+      "clusters": 5,
+      "figures": 157,
+      "statistic": "p95",
+      "axis": "N",
+      "value": "multi"
+    },
+    {
+      "source": "model",
+      "family": "ttft",
+      "logQuantile": 0.4502,
+      "coverage": 0.8,
+      "clusters": 5,
+      "figures": 160,
+      "statistic": "p95",
+      "axis": "R",
+      "value": "pd"
+    },
+    {
+      "source": "trend",
+      "family": "tpot",
+      "logQuantile": 0.5439,
+      "coverage": 0.8,
+      "clusters": 13,
+      "figures": 703
+    },
+    {
+      "source": "trend",
+      "family": "tpot",
+      "logQuantile": 0.5495,
+      "coverage": 0.8,
+      "clusters": 11,
+      "figures": 669,
+      "axis": "N",
+      "value": "multi"
+    },
+    {
+      "source": "trend",
+      "family": "tpot",
+      "logQuantile": 0.5439,
+      "coverage": 0.8,
+      "clusters": 13,
+      "figures": 703,
+      "axis": "R",
+      "value": "pd"
+    },
+    {
+      "source": "trend",
+      "family": "tpot",
+      "logQuantile": 0.3321,
+      "coverage": 0.8,
+      "clusters": 10,
+      "figures": 108,
+      "statistic": "mean"
+    },
+    {
+      "source": "trend",
+      "family": "tpot",
+      "logQuantile": 0.3509,
+      "coverage": 0.8,
+      "clusters": 9,
+      "figures": 98,
+      "statistic": "mean",
+      "axis": "N",
+      "value": "multi"
+    },
+    {
+      "source": "trend",
+      "family": "tpot",
+      "logQuantile": 0.3321,
+      "coverage": 0.8,
+      "clusters": 10,
+      "figures": 108,
+      "statistic": "mean",
+      "axis": "R",
+      "value": "pd"
+    },
+    {
+      "source": "trend",
+      "family": "tpot",
+      "logQuantile": 0.5382,
+      "coverage": 0.8,
+      "clusters": 13,
+      "figures": 302,
+      "statistic": "p90"
+    },
+    {
+      "source": "trend",
+      "family": "tpot",
+      "logQuantile": 0.5495,
+      "coverage": 0.8,
+      "clusters": 11,
+      "figures": 286,
+      "statistic": "p90",
+      "axis": "N",
+      "value": "multi"
+    },
+    {
+      "source": "trend",
+      "family": "tpot",
+      "logQuantile": 0.5382,
+      "coverage": 0.8,
+      "clusters": 13,
+      "figures": 302,
+      "statistic": "p90",
+      "axis": "R",
+      "value": "pd"
+    },
+    {
+      "source": "trend",
+      "family": "tpot",
+      "logQuantile": 0.5775,
+      "coverage": 0.8,
+      "clusters": 12,
+      "figures": 293,
+      "statistic": "p95"
+    },
+    {
+      "source": "trend",
+      "family": "tpot",
+      "logQuantile": 0.579,
+      "coverage": 0.8,
+      "clusters": 11,
+      "figures": 285,
+      "statistic": "p95",
+      "axis": "N",
+      "value": "multi"
+    },
+    {
+      "source": "trend",
+      "family": "tpot",
+      "logQuantile": 0.5775,
+      "coverage": 0.8,
+      "clusters": 12,
+      "figures": 293,
+      "statistic": "p95",
+      "axis": "R",
+      "value": "pd"
+    },
+    {
+      "source": "trend",
+      "family": "ttft",
+      "logQuantile": 1.7952,
+      "coverage": 0.8,
+      "clusters": 13,
+      "figures": 272
+    },
+    {
+      "source": "trend",
+      "family": "ttft",
+      "logQuantile": 1.7886,
+      "coverage": 0.8,
+      "clusters": 12,
+      "figures": 270,
+      "axis": "N",
+      "value": "multi"
+    },
+    {
+      "source": "trend",
+      "family": "ttft",
+      "logQuantile": 1.7952,
+      "coverage": 0.8,
+      "clusters": 13,
+      "figures": 272,
+      "axis": "R",
+      "value": "pd"
+    },
+    {
+      "source": "trend",
+      "family": "ttft",
+      "logQuantile": 1.8664,
+      "coverage": 0.8,
+      "clusters": 9,
+      "figures": 79,
+      "statistic": "mean"
+    },
+    {
+      "source": "trend",
+      "family": "ttft",
+      "logQuantile": 1.8664,
+      "coverage": 0.8,
+      "clusters": 9,
+      "figures": 79,
+      "statistic": "mean",
+      "axis": "N",
+      "value": "multi"
+    },
+    {
+      "source": "trend",
+      "family": "ttft",
+      "logQuantile": 1.8664,
+      "coverage": 0.8,
+      "clusters": 9,
+      "figures": 79,
+      "statistic": "mean",
+      "axis": "R",
+      "value": "pd"
+    },
+    {
+      "source": "trend",
+      "family": "ttft",
+      "logQuantile": 1.7619,
+      "coverage": 0.8,
+      "clusters": 13,
+      "figures": 97,
+      "statistic": "p90"
+    },
+    {
+      "source": "trend",
+      "family": "ttft",
+      "logQuantile": 1.7604,
+      "coverage": 0.8,
+      "clusters": 12,
+      "figures": 96,
+      "statistic": "p90",
+      "axis": "N",
+      "value": "multi"
+    },
+    {
+      "source": "trend",
+      "family": "ttft",
+      "logQuantile": 1.7619,
+      "coverage": 0.8,
+      "clusters": 13,
+      "figures": 97,
+      "statistic": "p90",
+      "axis": "R",
+      "value": "pd"
+    },
+    {
+      "source": "trend",
+      "family": "ttft",
+      "logQuantile": 1.7886,
+      "coverage": 0.8,
+      "clusters": 13,
+      "figures": 96,
+      "statistic": "p95"
+    },
+    {
+      "source": "trend",
+      "family": "ttft",
+      "logQuantile": 1.7831,
+      "coverage": 0.8,
+      "clusters": 12,
+      "figures": 95,
+      "statistic": "p95",
+      "axis": "N",
+      "value": "multi"
+    },
+    {
+      "source": "trend",
+      "family": "ttft",
+      "logQuantile": 1.7886,
+      "coverage": 0.8,
+      "clusters": 13,
+      "figures": 96,
+      "statistic": "p95",
+      "axis": "R",
+      "value": "pd"
+    }
+  ]
+}

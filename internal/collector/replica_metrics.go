@@ -113,11 +113,30 @@ type ReplicaMetricsCollector struct {
 	// one, and cleared by EndCycle, so it can never outlive the recording
 	// that asked for it.
 	cycleRecord bool
+	// cycleTimings is whether this recording cycle issues the timing
+	// histograms too (timingReplicaQueries, BeginRecordingCycleWith). Never
+	// set without cycleRecord, and cleared by EndCycle like it.
+	cycleTimings bool
+	// cycleRouterDetail is whether this recording cycle issues the router's
+	// per-request token histograms too (RouterDetailQueries,
+	// RecordRouterDetail). Never set without cycleRecord, and cleared by
+	// BeginRecordingCycleWith and EndCycle.
+	cycleRouterDetail bool
 	// cycleTTFTNamespaces is the namespaces this cycle reads the TTFT
 	// pricing's inputs for (ReadTTFTInputsIn). Part of the cycle, like
 	// cycleRecord.
 	cycleTTFTNamespaces map[string]bool
-	cycleMu             sync.Mutex
+	// cyclePredictNamespaces is the namespaces this cycle reads the
+	// slo analyzer's v2 models' inputs for (ReadPredictionInputsIn), and
+	// cyclePredictRows the rows it read them into, by namespace/model
+	// (PredictionRows). Part of the cycle, like cycleRecord.
+	cyclePredictNamespaces map[string]bool
+	cyclePredictRows       map[string][]domain.ReplicaMetrics
+	cycleMu                sync.Mutex
+	// warnedLWSGroups is the namespace/group keys warnLWSRanks has warned
+	// about, so it says so once per group, not every cycle. Guarded by
+	// cycleMu.
+	warnedLWSGroups map[string]bool
 	// clock is what collectedAt is read from: the instant the rows are
 	// stamped with, their freshness is judged at and a Pod's uptime is
 	// measured to. Nil reads the wall clock (now).
@@ -136,6 +155,38 @@ func (c *ReplicaMetricsCollector) RecordsTTFTInputs() bool {
 	c.cycleMu.Lock()
 	defer c.cycleMu.Unlock()
 	return c.cycleRecord
+}
+
+// recordsTimings reports whether the open cycle issues the timing histograms
+// (timingReplicaQueries): a recording cycle opened with its timing option.
+func (c *ReplicaMetricsCollector) recordsTimings() bool {
+	c.cycleMu.Lock()
+	defer c.cycleMu.Unlock()
+	return c.cycleTimings
+}
+
+// RecordRouterDetail turns on, for the open recording cycle, the router's
+// per-request token histograms (RouterDetailQueries): the recording's
+// router-detail option (learnrec.Options.RouterDetail, the capture's
+// RecordRouterDetail). Call it after BeginRecordingCycleWith. It does
+// nothing outside a cycle or in a cycle that does not record, and
+// BeginRecordingCycleWith and EndCycle turn it off again, so a cycle that
+// never calls it issues exactly what it did before the option existed.
+func (c *ReplicaMetricsCollector) RecordRouterDetail(on bool) {
+	c.cycleMu.Lock()
+	defer c.cycleMu.Unlock()
+	if c.cycleResults == nil {
+		return
+	}
+	c.cycleRouterDetail = c.cycleRecord && on
+}
+
+// recordsRouterDetail reports whether the open cycle issues the router's
+// per-request token histograms (RecordRouterDetail).
+func (c *ReplicaMetricsCollector) recordsRouterDetail() bool {
+	c.cycleMu.Lock()
+	defer c.cycleMu.Unlock()
+	return c.cycleRouterDetail
 }
 
 // ReadTTFTInputsIn names the namespaces whose replica collections this cycle
@@ -235,12 +286,25 @@ func (c *ReplicaMetricsCollector) BeginCycle() {
 // The engine passes whether its recorder is writing this cycle
 // (Engine.beginCollectorCycle); EndCycle turns them off again.
 func (c *ReplicaMetricsCollector) BeginRecordingCycle(record bool) {
+	c.BeginRecordingCycleWith(record, false)
+}
+
+// BeginRecordingCycleWith is BeginRecordingCycle, with the per-request timing
+// histograms (timingReplicaQueries) issued too when both record and timings
+// are set: the recording's timing option (learnrec.Options.Timings, the
+// capture's RecordTimings). Without timings a recording cycle issues exactly
+// what BeginRecordingCycle does.
+func (c *ReplicaMetricsCollector) BeginRecordingCycleWith(record, timings bool) {
 	c.cycleMu.Lock()
 	defer c.cycleMu.Unlock()
 	c.cycleResults = make(map[source.CacheKey]*source.MetricResult)
 	c.cyclePods = make(map[string]namespacePods)
 	c.cycleRecord = record
+	c.cycleTimings = record && timings
+	c.cycleRouterDetail = false
 	c.cycleTTFTNamespaces = nil
+	c.cyclePredictNamespaces = nil
+	c.cyclePredictRows = nil
 }
 
 // EndCycle closes the cycle opened by BeginCycle and releases the memoized
@@ -249,7 +313,11 @@ func (c *ReplicaMetricsCollector) EndCycle() {
 	c.cycleMu.Lock()
 	defer c.cycleMu.Unlock()
 	c.cycleRecord = false
+	c.cycleTimings = false
+	c.cycleRouterDetail = false
 	c.cycleTTFTNamespaces = nil
+	c.cyclePredictNamespaces = nil
+	c.cyclePredictRows = nil
 	c.cycleResults = nil
 	c.cyclePods = nil
 }
@@ -332,6 +400,12 @@ func (c *ReplicaMetricsCollector) CollectReplicaMetrics(
 	vaEventTracker map[string]bool,
 ) ([]domain.ReplicaMetrics, error) {
 	replicaMetrics, err := c.collectReplicaMetrics(ctx, modelID, namespace, scaleTargets)
+	if err == nil {
+		// The slo analyzer's v2 models keep the rows its queries filled;
+		// everything below, and every analyzer, reads them as a collection
+		// without it would have built them.
+		replicaMetrics = c.splitPredictionRows(namespace, modelID, replicaMetrics)
+	}
 
 	// Determine if metrics are available in this cycle
 	metricsAvailable := err == nil && len(replicaMetrics) > 0
@@ -445,6 +519,7 @@ func (c *ReplicaMetricsCollector) collectReplicaMetrics(
 
 	// Build replica metrics from pod data
 	replicaMetrics := make([]domain.ReplicaMetrics, 0, len(podData))
+	places := make(map[string]lwsPlace, len(podData))
 	collectedAt := c.now()
 
 	// Pods attributed through the FMA pairing rather than their own owner chain,
@@ -452,7 +527,7 @@ func (c *ReplicaMetricsCollector) collectReplicaMetrics(
 	pairedAttributions := 0
 	pairedExample := ""
 	for instanceKey, data := range podData {
-		metric, pairedAs, ok := c.attributeInstance(ctx, modelID, namespace, instanceKey, data, collectedAt, scaleTargets, vaMetricsFreshnessStatus)
+		metric, pairedAs, place, ok := c.attributeInstance(ctx, modelID, namespace, instanceKey, data, collectedAt, scaleTargets, vaMetricsFreshnessStatus)
 		if pairedAs != "" {
 			pairedAttributions++
 			if pairedExample == "" {
@@ -463,6 +538,7 @@ func (c *ReplicaMetricsCollector) collectReplicaMetrics(
 			continue
 		}
 		replicaMetrics = append(replicaMetrics, metric)
+		places[metric.PodName] = place
 	}
 
 	// One line per cycle when the FMA pairing hop carried anything, because the
@@ -489,6 +565,16 @@ func (c *ReplicaMetricsCollector) collectReplicaMetrics(
 	// replicas. See collapseToPods.
 	instanceCount := len(replicaMetrics)
 	replicaMetrics = collapseToPods(replicaMetrics)
+	// Then each LWS group's Pods into one replica, where its workers run
+	// engines of their own. See collapseToGroups.
+	placed := make([]placedRow, len(replicaMetrics))
+	for i, m := range replicaMetrics {
+		placed[i] = placedRow{row: m, place: places[m.PodName]}
+	}
+	c.warnLWSRanks(ctx, namespace, placed)
+	replicaMetrics = collapseToGroups(placed, func(pod string) bool {
+		return c.lwsGroupImpaired(ctx, namespace, pod)
+	})
 
 	// Only set this after all pods have been processed, making sure not to include pods without metrics (which attributeInstance skips).
 	// This ensures that the discovered pod count reflects only those pods that produced replica metrics.

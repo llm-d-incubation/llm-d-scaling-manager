@@ -57,12 +57,13 @@ func (a *SaturationAnalyzer) computeReplicaCapacity(
 	// reason keys.mu is: it buckets the throughput key, and a fleet
 	// whose average wobbles across a boundary must not split its window in two.
 	shapeKeyInput float64,
-	// fleetHitRate is the PREFILL ROLE's prefix-cache hit rate, one figure for
-	// the whole role this cycle. It discounts shapeKeyInput into the prompt
-	// length prefill actually computes. The replica's own rate is deliberately
-	// not used: it would put two replicas of one variant in different input
-	// buckets in the same cycle (fleetPrefixHitRate).
-	fleetHitRate float64,
+	// prefillHitRate is the PREFILL ROLE's prefix discount, one figure for
+	// the whole role this cycle: its computed hit (fleetComputedHitRate),
+	// else its GPU prefix-cache hit rate. It discounts shapeKeyInput into the
+	// prompt length prefill actually computes. The replica's own rate is
+	// deliberately not used: it would put two replicas of one variant in
+	// different input buckets in the same cycle (fleetPrefixHitRate).
+	prefillHitRate float64,
 	// derived is mu priced from this variant's fitted ITL model, which needs
 	// no saturated cycle and no bucket. It is preferred over the measured
 	// window when present (whatif.DeriveMuAtCap).
@@ -85,6 +86,9 @@ func (a *SaturationAnalyzer) computeReplicaCapacity(
 	// read once per cycle so every replica and the fleet shape agree: the
 	// derived k2 then prices no spread (replicaOutputDispersion).
 	shapeChanging bool,
+	// itlBound is the fill at which the variant's ITL line reaches the TPOT
+	// objective, the bound on its k2 (k2ITLBound).
+	itlBound itlBatchBound,
 	logger logr.Logger,
 ) *capacity.ReplicaCapacity {
 	if rm.TotalKvCapacityTokens <= 0 {
@@ -193,7 +197,7 @@ func (a *SaturationAnalyzer) computeReplicaCapacity(
 	// always used -- its capacity is about resident KV, which the shape's
 	// KVreq already discounts on its own path. Why the throughput key is the
 	// fleet's shape at all is said where it is written, below.
-	keyInput := throughputKeyInput(role, shapeKeyInput, keys.mu, fleetHitRate)
+	keyInput := throughputKeyInput(role, shapeKeyInput, keys.mu, prefillHitRate)
 	throughputKey := a.throughputKey(modelID, namespace, rm.VariantName, accelerator, gpuCount, role,
 		keyInput, keys.mu, config.QueueLengthThreshold)
 	// Whether the key's window is frozen for a pending swap (muSwapFrozen).
@@ -242,6 +246,11 @@ func (a *SaturationAnalyzer) computeReplicaCapacity(
 	// (batch_cap.go, issue ev-shindin/llm-scaling-manager#399): this row may raise the learned one first.
 	a.observeBatchCap(namespace, modelID, role, rm, adm, k1, engineParams, config.EnableBatchCapLearning, logger)
 	batchCap := a.pricingBatchCap(namespace, modelID, rm.VariantName, engineParams, config.EnableBatchCapLearning)
+	if a.k2DecodeBudget {
+		// What a decode replica's budget is spent on (decode_budget.go).
+		batchCap.budget = decodeStepBudget(rm, role, engineParams)
+	}
+	batchCap.itl = itlBound
 	d := a.computeK2(
 		historyKey,
 		modelID, namespace, rm.VariantName,
@@ -452,6 +461,20 @@ func (a *SaturationAnalyzer) computeReplicaCapacity(
 		// Not the stale measured count, which describes a different figure
 		// entirely and only ever reached a log line as a confusing number.
 		throughputSamples = MinDerivedThroughputSamples
+	} else if sy := a.servedOverMeasured(throughputKey, role, derived, reading, served.max, tune); sy.yields {
+		// A prefill key, with no derived figure to give way to, and a Ready
+		// replica serves past the ratio over the measurement: the
+		// measurement is no mu this variant runs at (servedOverMeasured).
+		a.paths.add(pathYieldServed, 1)
+		a.noteMuCount(namespace, modelID, rm.VariantName, muReasonYieldServedNoDerived)
+		if sy.started {
+			logger.V(logging.DEFAULT).Info("saturated-throughput-yields-to-served",
+				"modelID", modelID, "namespace", namespace, "variant", rm.VariantName,
+				"pod", rm.PodName, "role", role, "measuredRate", reading.rate, "servedRate", sy.rate,
+				"maxRatio", tune.MuChoice.MaxRatio, "returnRatio", tune.MuChoice.ReturnRatio)
+		}
+		saturatedThroughput = sy.rate
+		throughputBucket = servedMaxBucket
 	} else if rate, ok := a.siblingYield(throughputKey, reading, served, tune); ok {
 		a.paths.add(pathYieldSibling, 1)
 		a.noteMuCount(namespace, modelID, rm.VariantName, muReasonYieldSiblings)
@@ -579,6 +602,9 @@ func (a *SaturationAnalyzer) computeReplicaCapacity(
 		K2WriteAge:                  k2Age,
 		K2WriteAgeKnown:             k2AgeKnown,
 		K2NotRecorded:               d.refused,
+		K2Unbounded:                 d.unbounded,
+		PackingBound:                d.packingBound,
+		PackingReason:               d.packingReason,
 		EffectiveCapacity:           effectiveCapacity,
 		ReplicaDemand:               replicaDemand,
 		FromWarmPool:                rm.FromWarmPool,
@@ -728,6 +754,11 @@ const derivedBucket = "derived"
 // what the variant's Ready, full replicas serve (siblingYield).
 const servedBucket = "served-siblings"
 
+// servedMaxBucket is the bucket name logged for a prefill measurement that
+// yielded to the highest rate a Ready replica of the variant served
+// (servedOverMeasured).
+const servedMaxBucket = "served-max"
+
 // computeK2 determines the compute-bound capacity using a priority chain:
 // 1. Observed (queue saturated) → use tokensInUse as k2
 // 2. Historical → rolling average from previous observations
@@ -779,7 +810,24 @@ func (a *SaturationAnalyzer) computeK2(
 		// Priced at the unadmitted reading, not at the chain's lower bound.
 		borrowed = k2Borrow{}
 	}
-	return k2Decision{k2: k2, src: src, recordable: recordable, borrowed: borrowed, refused: refused}
+	// Whatever priced it, a decode replica is held where its variant's ITL
+	// line reaches the policy's TPOT objective (SwitchK2BatchAtITLTarget,
+	// k2_itl_bound.go), and so is the figure the store keeps.
+	unbounded := k2
+	k2, held := itlBoundedK2(k2, batchCap.itl, kvCeiling)
+	recordable, _ = itlBoundedK2(recordable, batchCap.itl, kvCeiling)
+	logITLBound(logger, modelID, namespace, variantName, src, engineParams, batchCap, avgInput, avgOutput,
+		outputDispersion, ranks, kvCeiling, unbounded, k2, held)
+	d := k2Decision{k2: k2, src: src, recordable: recordable, borrowed: borrowed, refused: refused}
+	d.packingBound, d.packingReason, d.packingKnown = decodePackingOf(batchCap.itl, held)
+	if d.packingKnown && !held && batchCap.itl.applies() && kvCeiling <= 0 {
+		// In force, but with no KV read there is nothing to hold k2 at.
+		d.packingReason = itlBoundNoKV
+	}
+	if d.packingKnown {
+		d.unbounded = unbounded
+	}
+	return d
 }
 
 // k2Decision is what computeK2 decided for one replica: the k2 it is priced on
@@ -795,6 +843,13 @@ type k2Decision struct {
 	// refused is the P1-obs-* label of a saturated reading k2Chain did not
 	// record this cycle, empty when there was none.
 	refused string
+	// packingKnown says the TPOT objective's bound on decode packing
+	// (SwitchK2BatchAtITLTarget) was weighed for this replica; packingBound
+	// and packingReason are what it made of k2 (decodePackingOf), and
+	// unbounded the chain's k2 before it.
+	packingKnown                bool
+	packingBound, packingReason string
+	unbounded                   int64
 }
 
 // unadmittedPrice returns the k2 a row is priced on this cycle, its source,
@@ -1223,7 +1278,14 @@ func (a *SaturationAnalyzer) k2Chain(
 		// output lengths (outputDispersion, issue ev-shindin/llm-scaling-manager#276): a long request
 		// stays resident longer, so the sequences the batch cap admits hold
 		// more KV than I + O/2 each, and k2 is that much higher.
-		if k2Derived := estimateCapacityAtCapSpread(engineParams, batchCap.perRank, avgInput, avgOutput, outputDispersion) * int64(max(ranks, 1)); k2Derived > 0 {
+		//
+		// The batch at the token budget charges each request the prompt it
+		// prefills. A decode of a P/D model prefills almost none of it, and
+		// under SwitchK2DecodeBudgetAtComputedPrompt batchCap.budget says what
+		// it computes (decodeStepBudget, issue
+		// llm-d-incubation/llm-d-scaling-manager#201); the zero value charges
+		// the whole prompt, as before.
+		if k2Derived := estimateCapacityAtCapBudget(engineParams, batchCap.perRank, avgInput, avgOutput, outputDispersion, batchCap.budget) * int64(max(ranks, 1)); k2Derived > 0 {
 			if b, ok := borrow(min(k1, k2Derived)); ok {
 				logBorrowedK2(logger, b, modelID, namespace, variantName, historyKey, min(k1, k2Derived), capacity.K2SrcDerived)
 				return b.k2, b.source(), b
@@ -1517,6 +1579,16 @@ func (a *SaturationAnalyzer) estimateStoredCapacity(
 // the token budget, depends on the means alone and keeps them. A D below 1,
 // or not a finite number, is read as 1.
 func estimateCapacityAtCapSpread(params *capacity.EngineParams, batchCap int64, avgInput, avgOutput, dispersion float64) int64 {
+	return estimateCapacityAtCapBudget(params, batchCap, avgInput, avgOutput, dispersion, stepBudget{})
+}
+
+// estimateCapacityAtCapBudget is estimateCapacityAtCapSpread with the rank's
+// token budget spent as budget says (steadyBatch): the zero value, I + O, is
+// estimateCapacityAtCapSpread; a decode replica's under
+// SwitchK2DecodeBudgetAtComputedPrompt is the prompt it computes and the
+// tokens a step takes with speculation (decodeStepBudget). Only the batch
+// moves: the KV a resident request holds is still I + D*O/2.
+func estimateCapacityAtCapBudget(params *capacity.EngineParams, batchCap int64, avgInput, avgOutput, dispersion float64, budget stepBudget) int64 {
 	if !(dispersion >= 1) || math.IsInf(dispersion, 0) {
 		dispersion = 1
 	}
@@ -1529,7 +1601,7 @@ func estimateCapacityAtCapSpread(params *capacity.EngineParams, batchCap int64, 
 
 	nSteady := S
 	if params != nil {
-		nSteady = min(float64(params.EffectiveMaxBatchedTokens)*O/(I+O), S)
+		nSteady = steadyBatch(float64(params.EffectiveMaxBatchedTokens), S, I, O, budget)
 	}
 	k2Derived := int64(nSteady * (I + dispersion*O/2))
 	if k2Derived > 0 {

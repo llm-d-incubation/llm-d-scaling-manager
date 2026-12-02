@@ -20,7 +20,9 @@ const (
 	// Poisson, which over-promises on bursty traffic.
 	AssumedPoissonArrivals whatif.Flag = "AssumedPoissonArrivals"
 	// PromptSpreadClamped is a measured prompt spread with mass past the
-	// histogram's last bound, or above whatif.PromptCVStop: priced at that stop.
+	// histogram's last bound and no context window to hold it under (the
+	// variant's --max-model-len unread, or at or under that bound), or above
+	// whatif.PromptCVStop: priced at that stop.
 	PromptSpreadClamped whatif.Flag = "PromptSpreadClamped"
 	// FlowControlMismatch is a declared slo.flowControl the router's series
 	// contradict: priced as declared.
@@ -93,11 +95,19 @@ type ttftInputs struct {
 	// processorSharing is SwitchTTFTProcessorSharing, routerWait
 	// SwitchTTFTRouterWait.
 	processorSharing, routerWait bool
+	// routerWaitInPrefill is SwitchTTFTRouterWaitInPrefill.
+	routerWaitInPrefill bool
 	// psOnsets is SwitchTTFTPSOnsets, decodeGateCharge
 	// SwitchTTFTDecodeGateCharge.
 	psOnsets, decodeGateCharge bool
-	flow                       whatif.FlowControl
-	mismatch                   bool
+	// acrossCounts is SwitchTTFTImbalanceAcrossCounts: f at an unlearned
+	// count read across counts (imbalanceAcross).
+	acrossCounts bool
+	// aFromJoint is a taken from the joint window's a₀, P1 having refused
+	// it (SwitchTTFTSizesPrefill, withJointFixedLatency).
+	aFromJoint bool
+	flow       whatif.FlowControl
+	mismatch   bool
 }
 
 // imbalance is f at pods, whether it is assumed, and where it came from.
@@ -106,8 +116,11 @@ type ttftInputs struct {
 // with one pod, none (the model prices one pod as 1 exactly); otherwise
 // assumed, min(N_p, max(1.5, f_raw)). At another count: min(N', max(1.5, f)),
 // so a learned f is never carried unchanged to a new count, and one pod's
-// exact 1 never reaches two.
+// exact 1 never reaches two. With acrossCounts on, imbalanceAcross instead.
 func (in ttftInputs) imbalance(pods int) (f float64, assumed bool, source string) {
+	if in.acrossCounts {
+		return in.imbalanceAcross(pods)
+	}
 	f, assumed, source = in.imbalanceNow()
 	if pods == in.pods {
 		return f, assumed, source
@@ -126,6 +139,16 @@ func (in ttftInputs) imbalanceNow() (float64, bool, string) {
 		return 0, false, fSourceOnePod
 	}
 	return min(float64(in.pods), max(whatif.ImbalanceFloor, in.shares.largest)), true, fSourceAssumed
+}
+
+// imbalanceAcross is f at pods read across counts
+// (SwitchTTFTImbalanceAcrossCounts, whatif.ImbalanceReadings.At): none on one
+// pod; P1's f at a count it learned; else the curve fitted to the counts P1
+// learned and the current count's raw share, at least whatif.FreshImbalance
+// with no count learned, and at the current count at least the raw share.
+func (in ttftInputs) imbalanceAcross(pods int) (float64, bool, string) {
+	r := whatif.ImbalanceReadingsOf(in.est, in.pods, in.shares.largest).At(pods)
+	return r.F, r.Assumed, r.Source
 }
 
 // routing reads f at the current count against whatif.RoutingBoundShare of the pods:
@@ -158,10 +181,11 @@ func ttftFleet(in ttftInputs, pods int) (whatif.TTFTFleet, []whatif.Flag) {
 		p.Imbalance = 1
 	}
 	p.PromptTokens = in.prompt
-	p.PromptCV, p.PromptCVAssumed = in.spread.CV, in.spread.Assumed
+	p.PromptCV, p.PromptCVAssumed, p.PromptMaxRatio = in.spread.CV, in.spread.Assumed, in.spread.MaxRatio
 	p.TransferSecondsPerToken = in.transfer
 	fl := whatif.TTFTFleet{Prefill: p, Decode: in.decode, FlowControl: in.flow, ProcessorSharing: in.processorSharing,
-		PriceRouterWait: in.routerWait, PSOnsets: in.psOnsets, ChargeDecodeGate: in.decodeGateCharge}
+		PriceRouterWait: in.routerWait, RouterWaitInPrefill: in.routerWaitInPrefill, PSOnsets: in.psOnsets,
+		ChargeDecodeGate: in.decodeGateCharge}
 	if in.decode == nil {
 		fl.DecodeTTFT = in.decodeTTFT
 	} else {
@@ -216,31 +240,20 @@ func flowControlState(p *config.SLOPolicy, seriesSeen bool) (whatif.FlowControl,
 // rows. A row with no rate counts as a pod that computed nothing, which reads
 // high, the permitted side. False with fewer than two such rows or no rate on
 // any.
+//
+// It is prefill.RawShareOf, the planner's reading too; the analyzer's option
+// is the settle view, which the planner reads none of.
 func rawShare(rows []domain.ReplicaMetrics, view *prefill.Settle, now time.Time) (float64, bool) {
-	var sum, busiest float64
-	n := 0
-	for _, rm := range rows {
-		if !prefill.Serving(rm) || !view.Settled(rm, now) {
-			continue
-		}
-		n++
-		if r := rm.PrefillComputedTokenRate; rm.PrefillComputedTokenRateKnown && whatif.Finite(r) && r > 0 {
-			sum += r
-			busiest = max(busiest, r)
-		}
-	}
-	if n < 2 || !(sum > 0) {
-		return 0, false
-	}
-	return busiest * float64(n) / sum, true
+	return prefill.RawShareOf(rows, view, now)
 }
 
 // imbalanceWindow is a prefill variant's raw shares over the last
-// whatif.TTFTWindowCycles cycles at its current Ready count.
+// whatif.TTFTWindowCycles cycles at its current Ready count: the planner's
+// window (prefill.ShareWindow), keyed by the analyzer's count, with the clock
+// it was last seen at.
 type imbalanceWindow struct {
-	pods   int
-	shares []float64
-	seen   time.Time
+	prefill.ShareWindow
+	seen time.Time
 }
 
 // shareWindow is what f reads of an imbalance window.
@@ -257,24 +270,14 @@ func (a *Analyzer) noteShare(key string, pods int, share float64, ok bool, now t
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	w := a.imbalance[key]
-	if w == nil || w.pods != pods {
-		w = &imbalanceWindow{pods: pods}
+	if w == nil {
+		w = &imbalanceWindow{}
 		a.imbalance[key] = w
 	}
 	w.seen = now
-	if ok {
-		w.shares = append(w.shares, share)
-		if len(w.shares) > whatif.TTFTWindowCycles {
-			w.shares = w.shares[1:]
-		}
-	}
-	out := shareWindow{full: len(w.shares) == whatif.TTFTWindowCycles}
-	for i, s := range w.shares {
-		out.largest = max(out.largest, s)
-		if i == 0 || s < out.least {
-			out.least = s
-		}
-	}
+	w.Note(pods, share, ok, whatif.TTFTWindowCycles)
+	var out shareWindow
+	out.largest, out.least, out.full = w.Read(whatif.TTFTWindowCycles)
 	return out
 }
 
@@ -287,6 +290,54 @@ type decodeTTFTWindow struct {
 	seen   time.Time
 	// transfer is the variant's transfer readings.
 	transfer prefill.TransferWindow
+	// backlog carries the variant's decode backlog past the queue's drain,
+	// and calm is the latest figure read off the window's calm cycles, at
+	// calmAt (SwitchTTFTLowLoadDecodeTTFT).
+	backlog prefill.DecodeBacklogCarry
+	calm    whatif.DecodeTTFT
+	calmAt  time.Time
+	// unreadLeft is how many more cycles the window holds one with an
+	// unread decode row (prefill.DecodeBacklogOf): while it does, the
+	// window reads as with the switch off, and no calm figure is held.
+	unreadLeft int
+}
+
+// lowLoad is the window's figure with SwitchTTFTLowLoadDecodeTTFT on, read at
+// now: the largest of the cycles that carry no backlog; with none, the
+// latest such figure, for prefill.HeldDecodeAge after the last cycle whose
+// window held it; past that, the largest of the rest, as with the switch
+// off. While the window holds a cycle with an unread decode row it is the
+// window's largest, as with the switch off, and the held figure is dropped:
+// that row's queue is in the fleet's mean and nothing says when it drains.
+// Waiting is 0 on what it returns: S1 does not refuse on it.
+func (w *decodeTTFTWindow) lowLoad(now time.Time) whatif.DecodeTTFT {
+	if w.unreadLeft > 0 {
+		w.calm, w.calmAt = whatif.DecodeTTFT{}, time.Time{}
+		largest := w.largest()
+		largest.Waiting = 0
+		return largest
+	}
+	var calm, loaded whatif.DecodeTTFT
+	for _, c := range w.cycles {
+		if c.Waiting > 0 {
+			if c.Seconds > loaded.Seconds {
+				loaded = c
+			}
+			continue
+		}
+		if c.Seconds > calm.Seconds {
+			calm = c
+		}
+	}
+	loaded.Waiting = 0
+	switch {
+	case calm.Seconds > 0:
+		w.calm, w.calmAt = calm, now
+		return calm
+	case loaded.Seconds > 0 && w.calm.Seconds > 0 && now.Sub(w.calmAt) <= prefill.HeldDecodeAge:
+		return w.calm
+	}
+	return loaded
 }
 
 // noteTransfer folds the cycle's decode rows into the transfer window under key
@@ -299,6 +350,7 @@ func (a *Analyzer) noteTransfer(key, accelerator, args string, rows []domain.Rep
 	if d := a.decodeTTFT[key]; d != nil {
 		w = &d.transfer
 	}
+	w.PullWork = a.ttftPullWork
 	w.Under(accelerator, args)
 	w.Observe(now, rows)
 	return w.Reading()
@@ -306,7 +358,18 @@ func (a *Analyzer) noteTransfer(key, accelerator, args string, rows []domain.Rep
 
 // noteDecodeTTFT folds the cycle's decode-engine TTFT into the variant's
 // window and returns the largest, as a pair from one cycle; zero with none.
+// With SwitchTTFTLowLoadDecodeTTFT on, cycle.Waiting is the cycle's decode
+// backlog, and the figure is read off the calm cycles (lowLoad); off, Waiting
+// is not read.
 func (a *Analyzer) noteDecodeTTFT(key string, cycle whatif.DecodeTTFT, now time.Time) whatif.DecodeTTFT {
+	return a.noteDecodeTTFTRead(key, cycle, false, now)
+}
+
+// noteDecodeTTFTRead is noteDecodeTTFT for a cycle whose decode rows may not
+// all say why their requests wait: unread is such a cycle, which with
+// SwitchTTFTLowLoadDecodeTTFT on keeps the window reading as off for as long
+// as it holds the cycle (decodeTTFTWindow.lowLoad).
+func (a *Analyzer) noteDecodeTTFTRead(key string, cycle whatif.DecodeTTFT, unread bool, now time.Time) whatif.DecodeTTFT {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	w := a.decodeTTFT[key]
@@ -315,10 +378,30 @@ func (a *Analyzer) noteDecodeTTFT(key string, cycle whatif.DecodeTTFT, now time.
 		a.decodeTTFT[key] = w
 	}
 	w.seen = now
+	if a.ttftLowLoadDecodeTTFT {
+		cycle.Waiting = w.backlog.Carry(cycle.Waiting, now)
+		switch {
+		case unread:
+			w.unreadLeft = whatif.TTFTWindowCycles
+		case w.unreadLeft > 0:
+			w.unreadLeft--
+		}
+	} else {
+		cycle.Waiting = 0
+	}
 	w.cycles = append(w.cycles, cycle)
 	if len(w.cycles) > whatif.TTFTWindowCycles {
 		w.cycles = w.cycles[1:]
 	}
+	if a.ttftLowLoadDecodeTTFT {
+		return w.lowLoad(now)
+	}
+	return w.largest()
+}
+
+// largest is the window's largest decode TTFT, as a pair from one cycle;
+// zero with none.
+func (w *decodeTTFTWindow) largest() whatif.DecodeTTFT {
 	var largest whatif.DecodeTTFT
 	for _, c := range w.cycles {
 		if c.Seconds > largest.Seconds {

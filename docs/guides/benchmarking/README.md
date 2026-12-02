@@ -299,10 +299,10 @@ is in its notes on the
 [Releases page](https://github.com/llm-d-incubation/llm-d-scaling-manager/releases):
 
 ```bash
-git checkout v0.11.2
-export IMG=ghcr.io/llm-d-incubation/llm-d-scaling-manager:v0.11.2
-# or the exact build
-export IMG=ghcr.io/llm-d-incubation/llm-d-scaling-manager@sha256:71a7296d067466d08342216048c026c1f09b5f1fb1bd18c6aa84a2454355990b
+CONTROLLER_VERSION=v0.13.1
+CONTROLLER_IMAGE=ghcr.io/llm-d-incubation/llm-d-scaling-manager@sha256:a61b2dcec9d0e4c6de1a6c5cb7aad1e5705e748f3646bf8ab7b88d25abb213d3
+git checkout "$CONTROLLER_VERSION"
+export IMG="$CONTROLLER_IMAGE"
 ```
 
 `:main` is rebuilt on every push to `main`, so two runs against it a day apart
@@ -447,7 +447,7 @@ keeps what it wrote.
 
 **Engine caches.** The model PVC is mounted read-only, so the scenarios put the
 compile caches on the harness's `workload-pvc` at `/engine-cache` and point
-`VLLM_CACHE_ROOT`, `FLASHINFER_WORKSPACE_DIR` and `TRITON_CACHE_DIR` there. A
+`VLLM_CACHE_ROOT`, `FLASHINFER_WORKSPACE_BASE` and `TRITON_CACHE_DIR` there. A
 guard unsets any that is not writable, so the engine compiles instead of failing.
 That fallback was the start-time variance: nine starts on three nodes split into
 51-56 s and 75-81 s, and the slow nodes had `workload-pvc` mounted read-only

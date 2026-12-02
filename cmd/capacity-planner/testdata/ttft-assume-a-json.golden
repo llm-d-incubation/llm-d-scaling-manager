@@ -40,6 +40,7 @@
         },
         "capacityTokens": 1162240,
         "kvPerRequest": 36669.04952173474,
+        "kvPerRequestSource": "context, no resident reading",
         "shape": {
           "inputTokens": 36661.28083853533,
           "inputSource": "measured",
@@ -66,26 +67,28 @@
           "gpuMemoryUtilization": 0.9,
           "gpuMemoryUtilizationSource": "not recorded",
           "blockSize": 128,
-          "blockSizeSource": "not recorded"
+          "blockSizeSource": "not recorded",
+          "attention": "unknown",
+          "moe": "unknown"
         }
       },
       "results": {
         "knee": {
           "refused": {
             "reason": "NoLine",
-            "detail": "no ITL line learned by cycle 193"
+            "detail": "no ITL line learned by cycle 193; the line needs a window in which decode's KV-cache use spans 0.30 or more between 0.15 and 0.80 full: record a busier window"
           }
         },
         "operatingRate": {
           "refused": {
             "reason": "NoLine",
-            "detail": "no ITL line learned by cycle 193"
+            "detail": "no ITL line learned by cycle 193; the line needs a window in which decode's KV-cache use spans 0.30 or more between 0.15 and 0.80 full: record a busier window"
           }
         },
         "meanTPOT": {
           "refused": {
             "reason": "NoLine",
-            "detail": "no ITL line learned by cycle 193"
+            "detail": "no ITL line learned by cycle 193; the line needs a window in which decode's KV-cache use spans 0.30 or more between 0.15 and 0.80 full: record a busier window"
           }
         }
       }
@@ -102,7 +105,9 @@
           "gpuMemoryUtilization": 0.9,
           "gpuMemoryUtilizationSource": "not recorded",
           "blockSize": 128,
-          "blockSizeSource": "not recorded"
+          "blockSizeSource": "not recorded",
+          "attention": "unknown",
+          "moe": "unknown"
         },
         "percentile": 0.95,
         "rate": 2.944062013228457,
@@ -113,6 +118,10 @@
         "vpSource": "learned",
         "vpOrigin": "busy-minutes",
         "vpPromptTokens": 31816.486236661043,
+        "vpWholePromptTokens": 31816.486236661043,
+        "vpPromptHitRate": 0,
+        "wholePromptTokens": 36521.50068446951,
+        "promptHitRate": 0,
         "fixedLatencySeconds": 0.011,
         "fixedLatencySource": "assumed",
         "imbalance": 1,
@@ -158,6 +167,11 @@
             "sensitivity": {
               "lo": 2.9440620132284576,
               "hi": 3.9831427237796775
+            },
+            "validation": {
+              "validated": false,
+              "label": "OUTSIDE VALIDATED REGION (arrivals not measured (Poisson assumed), measured at Ca^2 0.8 to 1.25)",
+              "outside": "arrivals not measured (Poisson assumed), measured at Ca^2 0.8 to 1.25"
             }
           }
         },
@@ -188,6 +202,7 @@
               "decodeShare": 0,
               "engineWait": 4.090153880101791,
               "kvPullWait": 0,
+              "kvPullUtilization": 0,
               "ownPrefill": 0.2997167444777735,
               "decodeWait": 0,
               "firstStep": 0,
@@ -205,6 +220,11 @@
               "lo": 7.423901727165208,
               "hi": 14.634239395210875,
               "refused": "Saturated"
+            },
+            "validation": {
+              "validated": false,
+              "label": "OUTSIDE VALIDATED REGION (prompt spread not measured (cv 2 assumed), measured at cv 0.0462 to 0.0721)",
+              "outside": "prompt spread not measured (cv 2 assumed), measured at cv 0.0462 to 0.0721"
             }
           }
         }
@@ -212,5 +232,5 @@
     }
   ],
   "exitCode": 3,
-  "note": "estimate from no readings of the line's own of a 193-cycle recording, not a guarantee; see basis (-o json); TTFT is UNVALIDATED until a fresh frozen run passes, and is not a bound: at the assumed prompt cv 2 it read 1.1x to 4.1x the router's percentile on the P2 recordings; at the sent spread (cv 0.06) up to 33% under it. a ASSUMED."
+  "note": "estimate from no readings of the line's own of a 193-cycle recording, not a guarantee; see basis (-o json); TTFT is not a bound, and is validated only where its figure says so: at the assumed prompt cv 2 it read 1.1x to 4.1x the router's percentile on the P2 recordings; at the sent spread (cv 0.06) up to 33% under it. a ASSUMED."
 }

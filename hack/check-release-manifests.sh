@@ -67,7 +67,15 @@ for t in tar gtar; do
     if command -v "$t" >/dev/null 2>&1 && "$t" --version 2>/dev/null | grep -q 'GNU tar'; then TAR="$t"; break; fi
 done
 [ -n "$TAR" ] || { echo "FAIL: GNU tar is required (tar or gtar; on macOS brew install gnu-tar), not skipping"; exit 1; }
-ALL_FILES="$MAIN_FILES scaling-manager-settings.yaml scaling-manager-model-namespace.yaml scaling-manager-activate.yaml scaling-manager-keda-auth.yaml scaling-manager-scaler-tls.yaml scaling-manager-kueue.yaml scaling-manager-alerts.yaml scaling-manager-policy-example.yaml scaling-manager-metrics-reader.yaml scaling-manager-preflight.yaml scaling-manager-preflight-cluster.yaml"
+# The role writer grant: opt-in, and the only files that may grant more than
+# get on disaggregatedsets.
+DSETW_FILES="scaling-manager-dset-role-writer.yaml scaling-manager-dset-role-writer-cluster.yaml"
+# The one manifest, its KEDA, grants and monitoring files, and the two
+# scripts that apply them (proposal PR #404) have rules of their own, which
+# hack/check-manifest-install.sh and hack/check-kubectl-scripts.sh assert;
+# here they are only listed in SHA256SUMS and signed.
+MANIFEST_FILE="scaling-manager.yaml scaling-manager-grants.yaml scaling-manager-monitoring.yaml scaling-manager-keda.yaml scaling-manager-admin.sh scaling-manager-owner.sh"
+ALL_FILES="$MAIN_FILES scaling-manager-settings.yaml scaling-manager-model-namespace.yaml scaling-manager-activate.yaml scaling-manager-keda-auth.yaml scaling-manager-scaler-tls.yaml scaling-manager-kueue.yaml scaling-manager-alerts.yaml scaling-manager-policy-example.yaml scaling-manager-metrics-reader.yaml scaling-manager-preflight.yaml scaling-manager-preflight-cluster.yaml $DSETW_FILES"
 
 render() {
     bash "$ROOT/deploy/release-manifests.sh" --image "$1" --version "$VERSION" --out "$2"
@@ -112,6 +120,16 @@ for scope in namespace cluster; do
         [ -s "$WORK/names/$scope-$platform" ] || { echo "FAIL: could not render config/overlays/$scope-scoped/$platform: $(head -2 "$WORK/names/err")"; exit 1; }
     done
 done
+# The rules of the Role make copies into each namespace a namespaced
+# controller manages from outside (llmsm_apply_watch_namespace_rbac, the
+# LLMSM_WATCH_NS setup): the overlay's manager Role, selected the way make
+# selects it. scaling-manager-model-namespace.yaml, which smt admin-setup
+# --model-namespace applies for the same setup, must grant exactly these,
+# less patch on pods, which only scaling-manager-activate.yaml grants.
+MAKE_WATCH_RULES="$(kustomize_build "$ROOT/config/overlays/namespace-scoped/kubernetes" \
+    | yq ea -o=json -I=0 '[.] | map(select(.kind == "Role" and (.metadata.name | test("manager-role$"))))' \
+    | jq -S -c 'if length == 1 then .[0].rules | map(if (.resources | index("pods")) then .verbs |= map(select(. != "patch")) else . end) else empty end')"
+[ -n "$MAKE_WATCH_RULES" ] || { echo "FAIL: config/overlays/namespace-scoped/kubernetes renders not exactly one manager Role for make to copy"; exit 1; }
 expected_file() {
     case "$1" in
         scaling-manager-namespaced.yaml) echo namespace-kubernetes ;;
@@ -129,13 +147,16 @@ check_dir() {
     local d="$1" f n bad=0 sub="$WORK/sub" js="$WORK/json" keda want got ins safile split
     say() { echo "  FAIL: $*"; bad=$((bad + 1)); }
 
-    for f in $ALL_FILES SHA256SUMS $TOOLS_TARBALL; do
+    for f in $ALL_FILES $MANIFEST_FILE SHA256SUMS $TOOLS_TARBALL; do
         [ -s "$d/$f" ] || say "$f was not written"
     done
     [ "$bad" = 0 ] || return "$bad"
     (cd "$d" && sha256sum -c --quiet SHA256SUMS >/dev/null 2>&1) || say "SHA256SUMS does not match the files"
-    [ "$(wc -l < "$d/SHA256SUMS")" -eq "$(( $(echo $ALL_FILES | wc -w) + 1 ))" ] || say "SHA256SUMS does not list exactly the $(echo $ALL_FILES | wc -w) release files and $TOOLS_TARBALL"
+    [ "$(wc -l < "$d/SHA256SUMS")" -eq "$(( $(echo $ALL_FILES $MANIFEST_FILE | wc -w) + 1 ))" ] || say "SHA256SUMS does not list exactly the $(echo $ALL_FILES | wc -w) release files, $MANIFEST_FILE and $TOOLS_TARBALL"
     grep -q "  $TOOLS_TARBALL\$" "$d/SHA256SUMS" || say "SHA256SUMS does not list $TOOLS_TARBALL"
+    for f in $MANIFEST_FILE; do
+        grep -q "  $f\$" "$d/SHA256SUMS" || say "SHA256SUMS does not list $f"
+    done
     # The tools tarball: the image's files under scaling-manager-tools/, the
     # scripts executable, lib/ beside them, the version, and nothing else.
     local listing want_list
@@ -169,6 +190,7 @@ check_dir() {
             scaling-manager-namespaced-openshift.yaml) ins=__NAMESPACE__; safile="$f" ;;
             scaling-manager-preflight.yaml) ins=__NAMESPACE__; safile="$f" ;;
             scaling-manager-preflight-cluster.yaml) ins=scaling-manager-system; safile="$f" ;;
+            scaling-manager-dset-role-writer-cluster.yaml) ins=scaling-manager-system; safile=scaling-manager-cluster.yaml ;;
             *) ins=__NAMESPACE__; safile=scaling-manager-namespaced.yaml ;;
         esac
         [ "$(q "$f" 'length')" -gt 0 ] || say "$f holds no object"
@@ -216,6 +238,18 @@ check_dir() {
         else
             [ -z "$n" ] || say "$f grants patch on pods, which only scaling-manager-activate.yaml may: $n"
         fi
+        # list and patch on disaggregatedsets are the role writer's (patch
+        # reaches every field of a set). The default install gets them only:
+        # only the opt-in role writer files may grant more.
+        n="$(q "$f" '.[] | select(.kind == "Role" or .kind == "ClusterRole")
+            | select(any(.rules[]?; ((.apiGroups // []) | (index("disaggregatedset.x-k8s.io") or index("*")))
+                and ((.resources // []) | (index("disaggregatedsets") or index("*")))
+                and ((.verbs // []) - ["get"] | length > 0)))
+            | .kind + "/" + .metadata.name')"
+        case " $DSETW_FILES " in
+            *" $f "*) ;;
+            *) [ -z "$n" ] || say "$f grants more than get on disaggregatedsets, which only the opt-in role writer files may: $n" ;;
+        esac
         # Secrets are read by name only: the controller's three scaler TLS
         # Secrets (scaling-manager-scaler-tls-role). A get, list or watch on
         # secrets with no resourceNames reads every Secret in reach, service
@@ -281,6 +315,9 @@ check_dir() {
         n="$(q "$f" '[.[] | select(.kind == "Deployment") | .spec.template.spec.volumes[]
             | select(.configMap.name == "scaling-manager-manager-config") | .configMap.optional] | tojson')"
         [ "$n" = '[true]' ] || say "$f: the scaling-manager-manager-config volume is not optional: $n"
+        # The role writer is off unless the operator opts in.
+        n="$(q "$f" '[.[] | select(.kind == "Deployment") | .spec.template.spec.containers[] | .env[]? | select(.name == "DSET_ROLE_WRITER") | .value] | join(",")')"
+        [ -z "$n" ] || say "$f turns the role writer on (DSET_ROLE_WRITER=$n); only the opt-in may"
         # The Prometheus CA the operator creates is mounted, optional, where
         # prometheusCACertPath points: without it a private CA cannot be trusted.
         n="$(q "$f" '[.[] | select(.kind == "Deployment") | . as $d | .spec.template.spec.volumes[]
@@ -340,6 +377,20 @@ check_dir() {
     n="$(q scaling-manager-kueue.yaml '[.[] | select(.kind == "ClusterRole" and .metadata.name == "scaling-manager-kueue-reader-role-__NAMESPACE__") | .rules[] | select(.resources | index("namespaces")) | .resourceNames] | tojson')"
     [ "$n" = '[["__NAMESPACE__"]]' ] || say "scaling-manager-kueue.yaml: the Kueue Namespace read names $n, not exactly __NAMESPACE__"
 
+    # The role writer files: get, list and patch on disaggregatedsets and
+    # nothing else, a Role in __NAMESPACE__ or a ClusterRole for the
+    # cluster-wide install, bound to the controller (the subject check above).
+    for f in $DSETW_FILES; do
+        want='Role scaling-manager-dset-role-writer-role __NAMESPACE__;RoleBinding scaling-manager-dset-role-writer-rolebinding __NAMESPACE__'
+        [ "$f" = scaling-manager-dset-role-writer-cluster.yaml ] && want='ClusterRole scaling-manager-dset-role-writer-role -;ClusterRoleBinding scaling-manager-dset-role-writer-rolebinding -'
+        n="$(q "$f" '[.[] | .kind + " " + .metadata.name + " " + (.metadata.namespace // "-")] | join(";")')"
+        [ "$n" = "$want" ] || say "$f holds '$n', not '$want'"
+        n="$(q "$f" '[.[] | select(.kind == "Role" or .kind == "ClusterRole") | .rules | map(.verbs |= sort)] | tojson')"
+        [ "$n" = '[[{"apiGroups":["disaggregatedset.x-k8s.io"],"resources":["disaggregatedsets"],"verbs":["get","list","patch"]}]]' ] \
+            || say "$f: the role writer grant is $n, not get, list and patch on disaggregatedsets"
+    done
+    grep -q '__[A-Z_]*NAMESPACE__' "$d/scaling-manager-dset-role-writer-cluster.yaml" && say "scaling-manager-dset-role-writer-cluster.yaml holds a placeholder; it applies as is"
+
     # The KEDA file: the marker names the ClusterTriggerAuthentication, which
     # reads the Secret of its own name in KEDA namespace.
     n="$(q scaling-manager-keda-auth.yaml '([.[] | select(.kind == "ClusterTriggerAuthentication")] | first) as $c
@@ -360,6 +411,9 @@ check_dir() {
         n="$(q "$f" '.[] | select(.metadata.namespace != "__MODEL_NAMESPACE__") | .kind + "/" + .metadata.name')"
         [ -z "$n" ] || say "$f: objects outside __MODEL_NAMESPACE__: $(echo $n)"
     done
+    # The same grant in a model namespace as make's LLMSM_WATCH_NS setup.
+    n="$(q scaling-manager-model-namespace.yaml '[.[] | select(.kind == "Role")] | if length == 1 then .[0].rules else null end' | jq -S -c '.')"
+    [ "$n" = "$MAKE_WATCH_RULES" ] || say "scaling-manager-model-namespace.yaml: the Role differs from the Role make copies into a managed namespace (LLMSM_WATCH_NS): $(diff <(printf '%s\n' "$MAKE_WATCH_RULES" | jq -c '.[]') <(printf '%s\n' "$n" | jq -c '.[]?') | grep '^[<>]' | head -2 | tr '\n' ' ')"
     n="$(q scaling-manager-activate.yaml '[.[] | select(.kind == "Role") | .rules] | tojson')"
     [ "$n" = '[[{"apiGroups":[""],"resources":["pods"],"verbs":["patch"]}]]' ] || say "the activation Role grants $n, not patch on pods"
     # The manager Roles keep reading pods: dropping patch must not drop the rule.
@@ -514,7 +568,7 @@ fi
 # the rule it breaks, not merely fail.
 caught() {
     local name="$1" expect="$2" d="$3"
-    (cd "$d" && sha256sum $ALL_FILES $TOOLS_TARBALL > SHA256SUMS)
+    (cd "$d" && sha256sum $ALL_FILES $MANIFEST_FILE $TOOLS_TARBALL > SHA256SUMS)
     if check_dir "$d" > "$WORK/m-$name.log" 2>&1; then
         fail "negative control '$name' was not caught"
     elif grep -q -- "$expect" "$WORK/m-$name.log"; then
@@ -556,6 +610,10 @@ mutate manager-role-pod-patch "patch on pods" scaling-manager-namespaced.yaml \
     '(select(.kind == "Role" and .metadata.name == "scaling-manager-manager-role") | .rules[] | select(.resources | contains(["pods"])) | .verbs) += ["patch"]'
 mutate model-role-pod-patch "patch on pods" scaling-manager-model-namespace.yaml \
     '(select(.kind == "Role") | .rules[] | select(.resources | contains(["pods"])) | .verbs) += ["patch"]'
+mutate model-role-drift "differs from the Role make copies" scaling-manager-model-namespace.yaml \
+    '(select(.kind == "Role") | .rules) += [{"apiGroups": ["apps"], "resources": ["daemonsets"], "verbs": ["get"]}]'
+mutate model-role-dropped-rule "differs from the Role make copies" scaling-manager-model-namespace.yaml \
+    '(select(.kind == "Role") | .rules) |= map(select(.resources | contains(["scaledobjects"]) | not))'
 mutate manager-role-no-pod-read "pod verbs" scaling-manager-namespaced-openshift.yaml \
     '(select(.kind == "Role" and .metadata.name == "scaling-manager-manager-role") | .rules) |= map(select(.resources | contains(["pods"]) | not))'
 mutate kueue-pod-write "patch on pods" scaling-manager-kueue.yaml \
@@ -640,6 +698,20 @@ mutate preflight-cluster-scope-lost "preflight Job runs" scaling-manager-preflig
     '(select(.kind == "Job") | .spec.template.spec.containers[0].args) = ["preflight", "check"]'
 mutate preflight-cluster-controller "differs from the installer split" scaling-manager-preflight.yaml \
     '(select(.kind == "ClusterRole") | .metadata.labels["scaling-manager.llmd.ai/part"]) = "controller"'
+mutate dset-patch-in-main "more than get on disaggregatedsets" scaling-manager-namespaced.yaml \
+    '(select(.kind == "Role" and .metadata.name == "scaling-manager-manager-role") | .rules[] | select(.resources | contains(["disaggregatedsets"])) | .verbs) += ["list", "patch"]'
+mutate dset-patch-cluster-main "more than get on disaggregatedsets" scaling-manager-cluster.yaml \
+    '(select(.kind == "ClusterRole" and .metadata.name == "scaling-manager-manager-role") | .rules[] | select(.resources | contains(["disaggregatedsets"])) | .verbs) += ["patch"]'
+mutate dset-wildcard-in-kueue "more than get on disaggregatedsets" scaling-manager-kueue.yaml \
+    '(select(.kind == "ClusterRole") | .rules) += [{"apiGroups": ["*"], "resources": ["*"], "verbs": ["*"]}]'
+mutate dset-writer-on-by-default "turns the role writer on" scaling-manager-namespaced.yaml \
+    '(select(.kind == "Deployment") | .spec.template.spec.containers[0].env) += [{"name": "DSET_ROLE_WRITER", "value": "true"}]'
+mutate dset-writer-wider "the role writer grant is" scaling-manager-dset-role-writer.yaml \
+    '(select(.kind == "Role") | .rules[0].verbs) += ["delete"]'
+mutate dset-writer-cluster-subject "ServiceAccount subject" scaling-manager-dset-role-writer-cluster.yaml \
+    '(select(.kind == "ClusterRoleBinding") | .subjects[0].namespace) = "default"'
+mutate dset-writer-cluster-part "differs from the installer split" scaling-manager-dset-role-writer-cluster.yaml \
+    '(select(.kind == "ClusterRole") | .metadata.labels["scaling-manager.llmd.ai/part"]) = "controller"'
 d="$WORK/m-preview-back"; rm -rf "$d"; cp -r "$GOOD" "$d"
 sed -i '1a # PREVIEW: not yet installable on its own.' "$d/scaling-manager-activate.yaml"
 caught preview-back "PREVIEW notice" "$d"
@@ -669,11 +741,16 @@ expect_wf "release-files may upload (contents) and pull the tools image (package
     'contents=write,packages=read' '.jobs."release-files".permissions | to_entries | map(.key + "=" + .value) | sort | join(",")'
 expect_wf "release-sign may sign (id-token) and read, and write nothing" \
     'contents=read,id-token=write' '.jobs."release-sign".permissions | to_entries | map(.key + "=" + .value) | sort | join(",")'
-expect_wf "release-sign builds and signs a capacity planner binary for linux and darwin, amd64 and arm64" \
-    'linux/amd64 linux/arm64 darwin/amd64 darwin/arm64' '.jobs."release-sign".env.CAPACITY_PLANNER_PLATFORMS'
+expect_wf "release-sign builds and signs a capacity planner binary for linux and darwin, amd64 and arm64, and windows amd64" \
+    'linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64' '.jobs."release-sign".env.CAPACITY_PLANNER_PLATFORMS'
+expect_wf "the windows binary (.exe) is signed, verified before the tools build, and attached" \
+    'release-files,release-sign,release-tools' \
+    '[.jobs | to_entries[] | select(.value.steps[]? | (.run // "") | test("dist/capacity-planner-v[*][.]exe ")) | .key] | unique | sort | join(",")'
 expect_wf "the planner is scanned by govulncheck, then built, then signed" \
     'Scan the capacity planner for called vulnerabilities (blocking),Build the capacity planner binaries,Sign the release files' \
     '[.jobs."release-sign".steps[].name | select(. == "Scan the capacity planner for called vulnerabilities (blocking)" or . == "Build the capacity planner binaries" or . == "Sign the release files")] | join(",")'
+expect_wf "govulncheck runs over the windows build too, built for the runner (go run would build it for windows)" 'true' \
+    '.jobs."release-sign".steps[] | select(.name == "Scan the capacity planner for called vulnerabilities (blocking)") | .run | (test("GOBIN=\"[$]RUNNER_TEMP/bin\" go install golang.org/x/vuln/cmd/govulncheck@v[0-9]+[.][0-9]+[.][0-9]+") and test("GOOS=windows \"[$]RUNNER_TEMP/bin/govulncheck\" [.]/cmd/capacity-planner/") and (test("GOOS=windows go run") | not)) | tostring'
 expect_wf "govulncheck runs pinned, over the planner" 'true' \
     '.jobs."release-sign".steps[] | select(.name == "Scan the capacity planner for called vulnerabilities (blocking)") | .run | test("go run golang.org/x/vuln/cmd/govulncheck@v[0-9]+[.][0-9]+[.][0-9]+ [.]/cmd/capacity-planner/") | tostring'
 yq -r '.jobs."release-sign".steps[] | select(.name == "Read the Go line from go.mod") | .run' "$WF" > "$WORK/wf-goline.sh"
@@ -726,20 +803,24 @@ yq -r '.jobs."release-sign".steps[] | select(.name == "Sign the release files") 
 sign_run() {
     (cd "$WORK/wf/run" && STUB_LOG="$WORK/wf/cosign.log" PATH="$WORK/wf/bin:$PATH" bash "$WORK/wf/sign.sh") > "$WORK/wf/sign.out" 2>&1
 }
-# The render plus the four capacity planner binaries the build step adds
-# (stand-ins: the sign step reads only their names).
-PLANNER_BINS="capacity-planner-$VERSION-linux-amd64 capacity-planner-$VERSION-linux-arm64 capacity-planner-$VERSION-darwin-amd64 capacity-planner-$VERSION-darwin-arm64"
+# The render plus the five capacity planner binaries the build step adds
+# (stand-ins: the sign step reads only their names), the windows one last.
+PLANNER_BINS="capacity-planner-$VERSION-linux-amd64 capacity-planner-$VERSION-linux-arm64 capacity-planner-$VERSION-darwin-amd64 capacity-planner-$VERSION-darwin-arm64 capacity-planner-$VERSION-windows-amd64.exe"
 sign_dist() {
     rm -rf "$WORK/wf/run"; mkdir -p "$WORK/wf/run"; cp -r "$GOOD" "$WORK/wf/run/dist"; : > "$WORK/wf/cosign.log"
     for b in $PLANNER_BINS; do echo stub > "$WORK/wf/run/dist/$b"; done
 }
 sign_dist
 if sign_run; then
-    want=$(( $(echo $ALL_FILES | wc -w) + 2 + 4 ))
+    want=$(( $(echo $ALL_FILES $MANIFEST_FILE | wc -w) + 2 + 5 ))
     got="$(grep -c '^sign-blob --yes --bundle ' "$WORK/wf/cosign.log")"
     bundles="$(find "$WORK/wf/run/dist" -name '*.sigstore.json' | wc -l)"
     if [ "$got" = "$want" ] && [ "$bundles" = "$want" ] && [ -s "$WORK/wf/run/dist/SHA256SUMS.sigstore.json" ] \
-        && [ -s "$WORK/wf/run/dist/capacity-planner-$VERSION-darwin-arm64.sigstore.json" ]; then
+        && [ -s "$WORK/wf/run/dist/scaling-manager.yaml.sigstore.json" ] \
+        && [ -s "$WORK/wf/run/dist/scaling-manager-admin.sh.sigstore.json" ] \
+        && [ -s "$WORK/wf/run/dist/scaling-manager-owner.sh.sigstore.json" ] \
+        && [ -s "$WORK/wf/run/dist/capacity-planner-$VERSION-darwin-arm64.sigstore.json" ] \
+        && [ -s "$WORK/wf/run/dist/capacity-planner-$VERSION-windows-amd64.exe.sigstore.json" ]; then
         pass
         echo "  ok: the sign step signs all $want files, SHA256SUMS, the tools tarball and the planner binaries included"
     else
@@ -753,11 +834,14 @@ if sign_run; then fail "the sign step passed with no manifest rendered"; else pa
 sign_dist
 rm -f "$WORK/wf/run/dist"/capacity-planner-*-arm64
 if sign_run; then fail "the sign step passed with no arm64 capacity planner binary"; else pass; fi
+sign_dist
+rm -f "$WORK/wf/run/dist"/capacity-planner-*.exe
+if sign_run; then fail "the sign step passed with no windows capacity planner binary"; else pass; fi
 
 # The build step's checks, executed with a stub make that builds what
 # STUB_BUILD names and a stub binary that prints STUB_VERSION_LINE: every
 # platform built and printing this release and commit, else the job fails;
-# on success SHA256SUMS lists the four binaries beside the render.
+# on success SHA256SUMS lists the five binaries beside the render.
 yq -r '.jobs."release-sign".steps[] | select(.name == "Build the capacity planner binaries") | .run' "$WF" > "$WORK/wf/build.sh"
 cat > "$WORK/wf/bin/make" <<'STUB'
 #!/usr/bin/env bash
@@ -771,13 +855,15 @@ build_run() {
         PATH="$WORK/wf/bin:$PATH" bash -e "$WORK/wf/build.sh") > "$WORK/wf/build.out" 2>&1
 }
 if build_run "$PLANNER_BINS" "capacity-planner $VERSION (commit abc123)" \
-    && [ "$(wc -l < "$WORK/wf/run/dist/SHA256SUMS")" -eq "$(( $(wc -l < "$GOOD/SHA256SUMS") + 4 ))" ] \
+    && [ "$(wc -l < "$WORK/wf/run/dist/SHA256SUMS")" -eq "$(( $(wc -l < "$GOOD/SHA256SUMS") + 5 ))" ] \
+    && grep -q " capacity-planner-$VERSION-windows-amd64[.]exe$" "$WORK/wf/run/dist/SHA256SUMS" \
     && (cd "$WORK/wf/run/dist" && sha256sum -c --quiet SHA256SUMS >/dev/null 2>&1); then
     pass
 else
-    fail "the build step on four good binaries: $(tail -2 "$WORK/wf/build.out" | tr '\n' ' ')"
+    fail "the build step on five good binaries: $(tail -2 "$WORK/wf/build.out" | tr '\n' ' ')"
 fi
-if build_run "${PLANNER_BINS% *}" "capacity-planner $VERSION (commit abc123)"; then fail "the build step passed with the darwin/arm64 binary missing"; else pass; fi
+if build_run "${PLANNER_BINS% *}" "capacity-planner $VERSION (commit abc123)"; then fail "the build step passed with the windows/amd64 binary missing"; else pass; fi
+if build_run "${PLANNER_BINS% *} capacity-planner-$VERSION-windows-amd64" "capacity-planner $VERSION (commit abc123)"; then fail "the build step passed with the windows/amd64 binary named without .exe"; else pass; fi
 if build_run "$PLANNER_BINS" "capacity-planner unreleased (commit abc123)"; then fail "the build step passed with a binary that prints another version"; else pass; fi
 
 # The attach step, executed with a stub gh: a missing release becomes a draft

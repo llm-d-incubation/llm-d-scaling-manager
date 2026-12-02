@@ -107,6 +107,11 @@ func (a *SaturationAnalyzer) analyze(ctx context.Context, input domain.AnalyzerI
 	a.beginITLCycle(input.Namespace, input.ModelID)
 	a.beginStartCycle(input.Namespace, input.ModelID)
 
+	if a.itlAdaptiveFloor {
+		// The band's floor adapted to a low-fill fleet, planner-only
+		// (itl_band_floor.go).
+		satConfig = a.adaptITLBandFloor(input, satConfig, a.now())
+	}
 	c := a.newCycle(ctx, input, satConfig)
 	c.observeFleetShape()
 	c.resolvePricing()
@@ -131,7 +136,7 @@ func (a *SaturationAnalyzer) analyze(ctx context.Context, input domain.AnalyzerI
 	c.settleShape(caps)
 
 	d := c.priceDemand(caps)
-	total, held, hotRank := c.applyFloorAndHolds(caps, d)
+	total, held, hotRank, split := c.applyFloorAndHolds(caps, d)
 
 	roleOf := make(map[string]string, len(c.rolesByVariant))
 	for variant, role := range c.rolesByVariant {
@@ -149,6 +154,7 @@ func (a *SaturationAnalyzer) analyze(ctx context.Context, input domain.AnalyzerI
 		RoleDemand:        d.roleDemand,
 		HeldRoleDemand:    held,
 		HotRankDemand:     hotRank,
+		RoleSplitDemand:   split,
 		RoleStartSeconds:  roleStart,
 		RoleStartSeeded:   roleSeeded,
 		// The raw rows, deferred requests included: a queue read too deep
@@ -207,9 +213,17 @@ type cycle struct {
 	fleetInput   float64
 	fleetOutput  float64
 	fleetHitRate float64
-	stableInput  float64
-	stableOutput float64
-	shapeChanged bool
+	// prefillThroughputHitRate is the discount prefill's throughput key, its
+	// mu and the scheduler queue's prefill charge are built with (one rate for
+	// the quotient, prefill_hitrate_symmetry_test.go): the share of the
+	// prompt its engines computed (fleetComputedHitRate), or fleetHitRate
+	// where no prefill row reads the computed tokens. The served bound
+	// (servedBounds) takes it too, so a pod's served rate and its mu are one
+	// length apart from nothing.
+	prefillThroughputHitRate float64
+	stableInput              float64
+	stableOutput             float64
+	shapeChanged             bool
 	// fleetDispersion is the spread of the fleet's output lengths, D =
 	// E[O^2]/E[O]^2 (fleetOutputDispersion): 1 with no reading, while a
 	// shape change is outstanding, or with SwitchKVPerRequestOutputDispersion
@@ -251,6 +265,10 @@ type cycle struct {
 	// itlHeld marks a variant whose own line is its last slope held for want
 	// of readings (itl.Reading.SlopeHeld), not a fit made this cycle.
 	itlHeld map[string]bool
+	// itlDistrust says, per variant with a line, why the derived k2's batch
+	// may not be held at it (k2ITLDistrust): "" for the variant's own line
+	// fitted this cycle with a measured intercept.
+	itlDistrust map[string]string
 	// reportedMu is, per variant, the derived mu of each of its own
 	// replicas that was reported and not priced (itlLineReportOnly), for the
 	// service-rate signal. Written by priceReplicas.
@@ -374,6 +392,10 @@ func (c *cycle) observeFleetShape() {
 	// it discounts the prompt length that buckets prefill's throughput key,
 	// and a per-replica figure would split one window between replicas.
 	c.fleetHitRate = fleetPrefixHitRate(c.input.ReplicaMetrics, c.rolesByVariant)
+	c.prefillThroughputHitRate = c.fleetHitRate
+	if h, ok := fleetComputedHitRate(c.input.ReplicaMetrics, c.rolesByVariant); ok {
+		c.prefillThroughputHitRate = h
+	}
 	// The other axis, and the event. The prompt length arriving reads the
 	// switch within a scrape of it, where the output half waits for a
 	// completion; a change on either says the learned figures describe a
@@ -467,6 +489,7 @@ func (c *cycle) fitLines() {
 	c.itlModels = make(map[string]itl.Model, len(c.gpusByVariant))
 	c.itlBorrowedFrom = make(map[string]string, len(c.gpusByVariant))
 	c.itlHeld = make(map[string]bool, len(c.gpusByVariant))
+	c.itlDistrust = make(map[string]string, len(c.gpusByVariant))
 	c.itlSamples = make(map[string]int, len(c.gpusByVariant))
 	c.agg = make(map[string]*aggCycle)
 	variants := make([]string, 0, len(c.gpusByVariant))
@@ -494,6 +517,9 @@ func (c *cycle) fitLines() {
 	// nothing to tie-break on here yet; that is a known gap, not a property.
 	sort.Strings(variants)
 	mixed := domain.RevisionsMixed(c.input.ReplicaMetrics)
+	// The rows as the ITL line reads them, a group's engines in place of its
+	// row (domain.EngineRows), and the group each engine settles as.
+	engineRows, engineGroups := domain.EngineRows(c.input.ReplicaMetrics), domain.EngineGroups(c.input.ReplicaMetrics)
 	for _, variant := range variants {
 		// Decode, and an aggregated variant (itlLineRole, issue ev-shindin/llm-scaling-manager#432); never
 		// prefill. ITL is the latency between GENERATED tokens, and
@@ -516,7 +542,9 @@ func (c *cycle) fitLines() {
 		role := c.rolesByVariant[variant]
 		c.a.noteReplicaStartFor(startNote{key: variantKey, namespace: c.input.Namespace,
 			modelID: c.input.ModelID, variant: variant, role: domain.CanonicalRole(role),
-			seed: c.startSeedByVariant[variant]}, c.input.ReplicaMetrics, c.logger)
+			seed:           c.startSeedByVariant[variant],
+			revisionsMixed: mixed[variant],
+		}, c.input.ReplicaMetrics, c.logger)
 
 		if !c.a.itlLineRole(role) {
 			continue
@@ -536,7 +564,14 @@ func (c *cycle) fitLines() {
 			params = rec.EngineParams
 		}
 		c.a.itlUnderArgs(variantKey, windowArgs(params))
-		rows, withheld := c.a.itlRows(c.input.ReplicaMetrics, variant, params)
+		// A LeaderWorkerSet group whose Pods each run an engine is read
+		// engine by engine (domain.EngineRows): its merged row's mean fill
+		// and mean ITL hide the spread the line is fitted from. A window that
+		// held the merged rows starts over the first cycle it reads the
+		// engines (itl_group_engines.go).
+		c.a.itlReadsEnginesFirst(variantKey, variant, readsEngines(c.input.ReplicaMetrics, variant),
+			c.logger.WithValues("namespace", c.input.Namespace))
+		rows, withheld := c.a.itlRows(engineRows, variant, params)
 		rollingOut := rec.InRollout() || mixed[variant]
 		if rollingOut {
 			rows = nil
@@ -563,10 +598,17 @@ func (c *cycle) fitLines() {
 		adm := itl.Admission{MinK: lo, MaxK: hi, MaxNumSeqs: atCap.perRank, MaxNumSeqsSource: atCap.source,
 			CapMaxPreemptionRate: c.cfg.ITLCapPreemptionRate(), Steady: c.tune.steadiness(),
 			SlopeHoldFor: c.a.Horizons().BucketRetention, Args: windowArgs(params),
-			TierHysteresis: c.a.tierHysteresisOn()}
+			TierHysteresis: c.a.tierHysteresisOn(), BaselineFromFloor: c.a.baselineFromFloorOn(),
+			HoldsFloorBaseline: c.a.floorBaselineHeldOn(), HoldsSteadySlope: c.a.itlHoldSteadySlope,
+			RowWeighted: c.a.itlLineRowWeighted}
 		// When each replica's settle began: the engine's settle tracker
 		// (itl_settle.go).
 		c.a.itlSettleAdmission(&adm, c.input.Namespace, c.input.ModelID)
+		if adm.Settle != nil {
+			// An engine of a group settles as its group, the row the
+			// settle tracker observes.
+			adm.Settle.Groups = engineGroups
+		}
 		// Readings at the cap sit above kSat, where a pinned fit through the
 		// default B prices under the truth: priced one-sided at the line's
 		// pricing k until B is learned, against a prior on B read within the
@@ -587,6 +629,14 @@ func (c *cycle) fitLines() {
 			if !c.shapeChanging {
 				c.a.noteOccupancy(c.occupancyInput(variantKey, variant, params), itlLogger)
 			}
+		}
+		// A decode variant's window is kept through a shape change; the
+		// floor below the band is not (itl_baseline_floor.go).
+		c.a.floorOnShapeChange(variantKey, role, adm, c.shapeChanging)
+		if c.a.BusiestRankFillFor(params) {
+			// A lockstep data-parallel MoE engine's line is read at its
+			// busiest rank (moe_busiest_rank.go).
+			rows = busiestRankRows(rows)
 		}
 		reading := c.a.noteITL(variantKey, rows, variant, adm, c.a.now(), itlLogger)
 		c.a.noteITLOneSided(variantKey, reading)
@@ -642,6 +692,7 @@ func (c *cycle) fitLines() {
 			}
 			c.itlModels[variant] = own
 			c.itlHeld[variant] = reading.SlopeHeld
+			c.itlDistrust[variant] = k2ITLDistrust(reading)
 			if aggOn {
 				c.agg[variant] = c.a.resolveAggregated(aggLine{model: own, g: aggG, sigma: aggSigma, sigmaOK: aggSigmaOK,
 					perStep: perStepLine, shapeChanging: c.shapeChanging, gNow: gNow, key: variantKey, physicsKey: physicsKey})
@@ -674,6 +725,7 @@ func (c *cycle) fitLines() {
 		}
 		c.itlModels[variant] = borrowed
 		c.itlBorrowedFrom[variant] = from
+		c.itlDistrust[variant] = itlBoundBorrowed
 		if aggOn {
 			// A borrowed line prices at the lender's shape (lineShape), never
 			// at the borrower's shape now.
@@ -720,8 +772,18 @@ func (c *cycle) priceReplicas(ctx context.Context) ([]capacity.ReplicaCapacity, 
 	// (decodeCapacityView), except on a replica at its sequence cap. The
 	// idle tests below read the raw row.
 	rows := decodeCapacityViews(c.input.ReplicaMetrics, c.rolesByVariant, c.atCapBatchCaps())
+	if c.a.decodeLandedNeedsBound && domain.HasPrefill(c.rolesByVariant) {
+		// A landed request is a backlog only where the replica can be at a
+		// bound (SwitchDecodeLandedNeedsABound).
+		caps := c.atCapBatchCaps()
+		for i := range rows {
+			v := rows[i].VariantName
+			rows[i] = landedWithoutBound(rows[i], c.input.ReplicaMetrics[i], c.rolesByVariant[v],
+				caps[v], c.cfg.KvCacheThreshold, engineParamsFor(c.a, c.input.Namespace, c.input.ModelID, v))
+		}
+	}
 	served := c.tune.servedBounds(rows, c.rolesByVariant, c.cfg.QueueLengthThreshold, c.cfg.KvCacheThreshold, c.fleetOutput,
-		c.stableInput, c.stableOutput, c.fleetHitRate)
+		c.stableInput, c.stableOutput, c.prefillThroughputHitRate)
 	if c.a.muUnreadAtTarget {
 		// The target the floor charges on mu (throughput_floor.go), the
 		// saturation analyzer's own: a per-analyzer override, where set, not
@@ -752,7 +814,7 @@ func (c *cycle) priceReplicas(ctx context.Context) ([]capacity.ReplicaCapacity, 
 		// it: see its comment for the run that decided that.
 		itlModel := c.itlModels[rm.VariantName]
 		engineParams := engineParamsFor(c.a, c.input.Namespace, c.input.ModelID, rm.VariantName)
-		fleetShape, muShape, residentBoundFleet, residentBound := c.pricingShapes(rm.PrefixCacheHitRate)
+		fleetShape, muShape, residentBoundFleet, residentBound := c.pricingShapes(rm.PrefixCacheHitRate, engineParams)
 		// Only a generating role is priced from the ITL line. ITL is the gap
 		// between two generated tokens, and a prefill replica emits one and
 		// hands the KV to decode, so tokenSec/avgOutput does not describe it.
@@ -776,6 +838,7 @@ func (c *cycle) priceReplicas(ctx context.Context) ([]capacity.ReplicaCapacity, 
 				batchCap = c.a.pricingBatchCap(c.input.Namespace, c.input.ModelID, rm.VariantName, engineParams,
 					c.cfg.EnableBatchCapLearning)
 			}
+			batchCap = atStepBudget(batchCap, engineParams, c.a.muAtStepBudget)
 			if batchCap.perRank <= 0 {
 				// No cap at all (the scale target unread): say so, not "".
 				batchCap.source = batchCapNone
@@ -812,10 +875,10 @@ func (c *cycle) priceReplicas(ctx context.Context) ([]capacity.ReplicaCapacity, 
 		}
 		rc := c.a.computeReplicaCapacity(rm, c.cfg, c.tune, c.input.ModelID, c.input.Namespace, gpuCount,
 			role, c.accelByVariant[rm.VariantName], c.keys, c.fleetOutput, c.stableInput,
-			c.fleetHitRate, priced, served[rm.VariantName], downstreamSaturated, mixed[rm.VariantName],
+			c.prefillThroughputHitRate, priced, served[rm.VariantName], downstreamSaturated, mixed[rm.VariantName],
 			replicaRouting{
 				kvFromInstant: c.tune.kvFromInstant(raw, c.busyNowRoles[domain.CanonicalRole(role)]),
-			}, c.shapeChanging, c.logger)
+			}, c.shapeChanging, c.k2ITLBound(rm.VariantName), c.logger)
 		if rc != nil {
 			// A derived figure inherits the borrowed-ness of the line it came
 			// from. Set here rather than threaded through
@@ -847,8 +910,10 @@ func (c *cycle) priceReplicas(ctx context.Context) ([]capacity.ReplicaCapacity, 
 
 // pricingShapes is the shape a replica at this prefix-cache hit rate is
 // priced at: the fleet's, and the one mu is priced at, each with the KV a
-// running request is measured to hold and which bound held it there.
-func (c *cycle) pricingShapes(hitRate float64) (fleetShape, muShape shape.Shape, residentBoundFleet, residentBound string) {
+// running request is measured to hold and which bound held it there. params
+// is the replica's engine, whose kind decides how a reading above the context
+// is priced (residentRuleFor).
+func (c *cycle) pricingShapes(hitRate float64, params *capacity.EngineParams) (fleetShape, muShape shape.Shape, residentBoundFleet, residentBound string) {
 	// The spread of output lengths is priced into the KV a resident
 	// request holds (KVreq = ILeff + D*OL/2, issue ev-shindin/llm-scaling-manager#276): with lengths
 	// that vary, a long request stays resident longer, so fewer
@@ -880,8 +945,9 @@ func (c *cycle) pricingShapes(hitRate float64) (fleetShape, muShape shape.Shape,
 	// (prefix_cache_kv.go). With none, as before.
 	residentBound, residentBoundFleet = residentBoundOff, residentBoundOff
 	if c.a.kvHitsResident {
-		fleetShape, residentBoundFleet = withResidentKV(fleetShape, c.resident)
-		muShape, residentBound = withResidentKV(muShape, c.resident)
+		rule := c.a.residentRuleFor(params)
+		fleetShape, residentBoundFleet = withResidentKV(fleetShape, c.resident, rule)
+		muShape, residentBound = withResidentKV(muShape, c.resident, rule)
 	}
 	return fleetShape, muShape, residentBoundFleet, residentBound
 }
@@ -965,7 +1031,11 @@ func (c *cycle) logDerivedMu(l derivedMuLog) {
 		// held it to: none, lower (the hit rate's discount), upper
 		// (no discount), no-hit, no-reading or off (issue ev-shindin/llm-scaling-manager#277);
 		// residentKVBoundFleet the same for kvReqFleet.
+		// residentHolding is the requests on a P/D decode that hold
+		// KV without running, which SwitchKVPerRequestAboveContext
+		// spreads the reading over as well (#188).
 		"residentKVPerSeq", c.resident.perSeq(), "residentRunning", c.resident.running,
+		"residentHolding", c.resident.holding,
 		"residentKVBound", l.residentBound, "residentKVBoundFleet", l.residentBoundFleet,
 		"replicaKvTokens", rm.TotalKvCapacityTokens,
 		// Per engine rank; the replica admits engineRanks times the
@@ -1081,7 +1151,7 @@ func (c *cycle) priceDemand(caps []capacity.ReplicaCapacity) demandParts {
 	// output as above, the prompt to what the fleet last knew
 	// (estimateSchedulerQueueDemandAt).
 	queueDemand := estimateSchedulerQueueDemandAt(c.input.SchedulerQueue, queueMetrics,
-		c.rolesByVariant, activeRoles, c.fleetHitRate,
+		c.rolesByVariant, activeRoles, c.prefillThroughputHitRate,
 		queueShape{input: c.stableInput, output: expectedOutput})
 	total += queueDemand.total
 	if c.input.SchedulerQueue != nil {
@@ -1106,9 +1176,12 @@ func (c *cycle) priceDemand(caps []capacity.ReplicaCapacity) demandParts {
 // what the holds refuse to release. Every step here only ever increases
 // it; nothing below lowers a demand the stages above computed. It returns the
 // total, each held role's demand from before its first hold
-// (AnalyzerResult.HeldRoleDemand), and what the hot-rank hold added per role
-// (AnalyzerResult.HotRankDemand).
-func (c *cycle) applyFloorAndHolds(caps []capacity.ReplicaCapacity, d demandParts) (float64, map[string]float64, map[string]float64) {
+// (AnalyzerResult.HeldRoleDemand), what the hot-rank hold added per role
+// (AnalyzerResult.HotRankDemand), and the claim a share split reads for a
+// role whose growing queue the floor charged in full
+// (AnalyzerResult.RoleSplitDemand; nil with SwitchShareSplitCappedBacklog
+// off).
+func (c *cycle) applyFloorAndHolds(caps []capacity.ReplicaCapacity, d demandParts) (float64, map[string]float64, map[string]float64, map[string]float64) {
 	total := d.total
 	var held map[string]float64
 	hold := func(role string, before float64) {
@@ -1154,7 +1227,7 @@ func (c *cycle) applyFloorAndHolds(caps []capacity.ReplicaCapacity, d demandPart
 	if c.input.SchedulerQueue != nil {
 		eppQueued = float64(c.input.SchedulerQueue.QueueSize)
 	}
-	total = c.a.applyThroughputFloor(c.input, c.cfg, caps, d.variants,
+	total, cut := c.a.applyThroughputFloorSplit(c.input, c.cfg, caps, d.variants,
 		total, d.roleDemand, d.queueByRole, eppQueued, c.shapeChanged, c.logger)
 
 	// While decode is saturated, prefill's DEMAND is not a reading of prefill
@@ -1251,5 +1324,7 @@ func (c *cycle) applyFloorAndHolds(caps []capacity.ReplicaCapacity, d demandPart
 		}
 	}
 
-	return total, held, hotRank
+	// Last, so the cut comes off every raise above it: a hot rank's keep
+	// stays in the claim, and a held role is left out (roleSplitDemand).
+	return total, held, hotRank, roleSplitDemand(cut, held, d.roleDemand, total)
 }

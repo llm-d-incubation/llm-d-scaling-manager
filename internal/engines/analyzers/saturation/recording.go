@@ -122,15 +122,38 @@ func (a *SaturationAnalyzer) WithRecorder(rec *learnrec.Recorder) *SaturationAna
 // SwitchITLReadsSettle, SwitchITLWaitsAfterRestart,
 // SwitchITLKeepsSettleThroughMissingRow, SwitchITLReadsFinitePodMean,
 // SwitchITLRestartUnderName, SwitchITLIdleOnEvidence,
-// SwitchKVPerRequestHitsResident, SwitchZeroReplicaDataParallel,
+// SwitchKVPerRequestHitsResident, SwitchKVPerRequestAboveContext,
+// SwitchZeroReplicaDataParallel,
 // SwitchITLFitsAggregated, SwitchITLAggregatedShapeTerm,
 // SwitchITLAggregatedSizes, SwitchPrefillCapacityObserve,
 // SwitchStartConfirmsByDistinctPod, SwitchPrefillBusyMinutes,
-// SwitchPrefillAQuadratic, SwitchITLOneSidedAtCap,
+// SwitchPrefillAQuadratic, SwitchPrefillALowLoadPerRank,
+// SwitchPrefillAEngineTiming, SwitchPrefillQueueByCapacity,
+// SwitchPrefillFBusyMinutes, SwitchPrefillFPooledMinutes, SwitchPrefillVPFloorServed,
+// SwitchPrefillVPServedUnqueued, SwitchPrefillVPWindowBest,
+// SwitchPrefillVPAtServedWork, SwitchPrefillVPOccupancyPlateau,
+// SwitchPrefillVPPromptCoverage,
+// SwitchPrefillVPLoneRate, SwitchPrefillVPServiceLine, SwitchPrefillHitAtCount,
+// SwitchPrefillFLoadCurve,
+// SwitchPrefillALowLoadByRate, SwitchPrefillAMedianOverhead,
+// SwitchITLAdaptiveBandFloor,
+// SwitchITLHoldSteadySlope, SwitchITLLineAtFloor, SwitchITLBandIntercept, SwitchMoEBusiestRank,
+// SwitchITLLineRowWeighted,
+// SwitchITLBatchTerm, SwitchTPOTRatioCensored,
+// SwitchDecodeResidencePull, SwitchDecodeBurstFill,
+// SwitchBacktestStepOutputDispersion, SwitchITLSequenceAxis, SwitchITLAggregatedPrefillShare,
+// SwitchK2DecodeBudgetAtComputedPrompt, SwitchDecodeLandedNeedsABound,
+// SwitchK2BatchAtITLTarget,
+// SwitchITLBaselineFromFloor, SwitchITLFloorBaselineHeld,
+// SwitchITLOneSidedAtCap,
 // SwitchPrefillBoundHeldConfidence, SwitchThroughputFloorRaisesVariants,
-// SwitchQueuePricedAsDrain, SwitchFloorTrustReadsCompletions,
-// SwitchPrefillKeepsRouterPrompts, SwitchPrefillBusyShareBound and
-// SwitchLowerBoundCapsRouterShare; a name
+// SwitchQueuePricedAsDrain, SwitchQueueDrainFluidAfterStart,
+// SwitchFloorTrustReadsCompletions, SwitchPrefillKeepsRouterPrompts, SwitchPrefillBusyShareBound,
+// SwitchFloorTrustOnShrinkingQueue,
+// SwitchShareSplitCappedBacklog,
+// SwitchLowerBoundCapsRouterShare, SwitchDecodeOwesRouterBacklog,
+// SwitchMuAtStepBudget, SwitchPlannerCapAtStepBudget and
+// SwitchStepBudgetPromptReading; a name
 // it does not know is an error, and sets nothing. Never called on a
 // production path; a test holds that.
 func (a *SaturationAnalyzer) SetSwitchesForReplay(switches map[string]bool) error {
@@ -146,6 +169,17 @@ func (a *SaturationAnalyzer) SetSwitchesForReplay(switches map[string]bool) erro
 		*fields[name] = on
 	}
 	return nil
+}
+
+// SwitchValues is each replay switch by name, and whether it is on.
+// Read only; the engine's tests read what LLMSM_ANALYZER_SWITCHES set.
+func (a *SaturationAnalyzer) SwitchValues() map[string]bool {
+	fields := a.switchFields()
+	on := make(map[string]bool, len(fields))
+	for name, f := range fields {
+		on[name] = *f
+	}
+	return on
 }
 
 // switchFields is each replay switch by name, and the field it sets.
@@ -196,6 +230,10 @@ func (a *SaturationAnalyzer) switchFields() map[string]*bool {
 		// Learner PR 5d: counted Pods survive a restart (start_est.go).
 		SwitchStartCountedPodsRestored: &a.startCountsRestored,
 
+		// llm-d-incubation/llm-d-scaling-manager#220: a start that overlapped
+		// a rollout is not folded (start_est.go).
+		SwitchStartHeldThroughRollout: &a.startHoldsRollout,
+
 		// ev-shindin/llm-scaling-manager#276: the spread of output lengths in the KV per request.
 		SwitchKVPerRequestOutputDispersion: &a.kvOutputDispersion,
 
@@ -213,6 +251,11 @@ func (a *SaturationAnalyzer) switchFields() map[string]*bool {
 
 		// ev-shindin/llm-scaling-manager#277: a prefix-cache hit stays resident.
 		SwitchKVPerRequestHitsResident: &a.kvHitsResident,
+
+		// llm-d-incubation/llm-d-scaling-manager#188: a resident reading
+		// above the whole context is priced as read. On from the
+		// constructor since v0.12.3.
+		SwitchKVPerRequestAboveContext: &a.kvAboveContext,
 
 		// ev-shindin/llm-scaling-manager#438: a data-parallel variant at zero replicas is priced at
 		// every engine rank its pod runs.
@@ -236,6 +279,132 @@ func (a *SaturationAnalyzer) switchFields() map[string]*bool {
 		// a's curved fit: the quadratic where the prompt clusters carry it
 		// (prefill/fixed.go).
 		SwitchPrefillAQuadratic: &a.prefillAQuadratic,
+		// The planner's a on a busy fleet: the low-load test per engine
+		// rank, and a from the engine's prefill timing (prefill/timing.go).
+		// Off from the constructor.
+		SwitchPrefillALowLoadPerRank: &a.prefillALowLoadPerRank,
+		SwitchPrefillAEngineTiming:   &a.prefillAEngineTiming,
+		// The planner's V_P queue: the capacity part of the waiting count
+		// only, where vLLM publishes it (prefill.queuedForCapacity). Off
+		// from the constructor.
+		SwitchPrefillQueueByCapacity: &a.prefillQueueByCapacity,
+		// The planner's f: the median of the busiest minutes
+		// (prefill.Cycle.FBusyMinutes). Off from the constructor.
+		SwitchPrefillFBusyMinutes: &a.prefillFBusyMinutes,
+		// The planner's f from pooled minutes on a fleet of long prompts
+		// (prefill.Cycle.FPooledMinutes). Off from the constructor.
+		SwitchPrefillFPooledMinutes: &a.prefillFPooledMinutes,
+		// The planner's floor under a lower-bound V_P: the highest rate a
+		// pod was seen to compute (prefill.Cycle.VPFloorServed). Off from
+		// the constructor.
+		SwitchPrefillVPFloorServed: &a.prefillVPFloorServed,
+		// The planner's V_P on a fleet that never queued: the served peak
+		// as a lower bound (prefill.Cycle.VPServedUnqueued). Off from the
+		// constructor.
+		SwitchPrefillVPServedUnqueued: &a.prefillVPServedUnqueued,
+		// The planner's peak under a queue over the whole window
+		// (prefill.Cycle.VPWindowBest). Off from the constructor.
+		SwitchPrefillVPWindowBest: &a.prefillVPWindowBest,
+		// The planner's V_P for a TTFT where the knee is floored at the
+		// served work: raised with it (cmd/capacity-planner). Off from the
+		// constructor.
+		SwitchPrefillVPAtServedWork: &a.prefillVPAtServedWork,
+		// Issue llm-d-incubation/llm-d-scaling-manager#368: the planner's
+		// V_P from the plateau of the served rate against the prefill
+		// occupancy (prefill.Cycle.VPOccupancyPlateau). Off from the
+		// constructor.
+		SwitchPrefillVPOccupancyPlateau: &a.prefillVPOccupancyPlateau,
+		// Issue llm-d-incubation/llm-d-scaling-manager#405: the prompts the
+		// planner's V_P speaks for (prefill.Cycle.VPPromptCoverage). Off
+		// from the constructor.
+		SwitchPrefillVPPromptCoverage: &a.prefillVPPromptCoverage,
+		// Issue llm-d-incubation/llm-d-scaling-manager#406: the planner's
+		// V_P from light load, the lone rate (prefill.Cycle.VPLoneRate).
+		// Off from the constructor.
+		SwitchPrefillVPLoneRate: &a.prefillVPLoneRate,
+		// Issues llm-d-incubation/llm-d-scaling-manager#368, #416: the
+		// planner's V_P from the prefill service line
+		// (prefill.Cycle.VPServiceLine). Off from the constructor.
+		SwitchPrefillVPServiceLine: &a.prefillVPServiceLine,
+		// Issue llm-d-incubation/llm-d-scaling-manager#482: the planner's
+		// f against the load per pod (prefill.Cycle.FLoadCurve). Off from
+		// the constructor.
+		SwitchPrefillFLoadCurve: &a.prefillFLoadCurve,
+		// Issue llm-d-incubation/llm-d-scaling-manager#384: the planner's
+		// prefix hit at another prefill count (prefill.HitAtCountOf). Off
+		// from the constructor.
+		SwitchPrefillHitAtCount: &a.prefillHitAtCount,
+		// The planner's a: low load read by rate against the prompt
+		// cluster's service time, and the median overhead
+		// (prefill.Cycle.ALowLoadByRate, AMedianOverhead). Off from the
+		// constructor.
+		SwitchPrefillALowLoadByRate:  &a.prefillALowLoadByRate,
+		SwitchPrefillAMedianOverhead: &a.prefillAMedianOverhead,
+		// The planner's ITL band floor on a low-fill fleet
+		// (itl_band_floor.go). Off from the constructor.
+		SwitchITLAdaptiveBandFloor: &a.itlAdaptiveFloor,
+		// The planner's held ITL slope: an A fitted on steady readings is
+		// held, not refitted on every reading (itl.Admission.HoldsSteadySlope).
+		// Off from the constructor.
+		SwitchITLHoldSteadySlope: &a.itlHoldSteadySlope,
+		// The planner's ITL line weighted by what each point is a mean over
+		// (itl_line_row_weighted.go). Off from the constructor.
+		SwitchITLLineRowWeighted: &a.itlLineRowWeighted,
+		// Issue llm-d-incubation/llm-d-scaling-manager#312: a data-parallel
+		// MoE engine's line read at its busiest rank (moe_busiest_rank.go).
+		// Off from the constructor.
+		SwitchMoEBusiestRank: &a.moeBusiestRank,
+		// Issue llm-d-incubation/llm-d-scaling-manager#309: the planner's
+		// ITL batch term past the roofline (itl_batch_term.go). Off from the
+		// constructor; no analyzer reads it.
+		SwitchITLBatchTerm: &a.itlBatchTerm,
+		// The planner's decode line lifted to the floor read below the band
+		// (itl_line_at_floor.go). Off from the constructor; the analyzer
+		// does not read it.
+		SwitchITLLineAtFloor: &a.itlLineAtFloor,
+		// The planner's bands carry the pinned line's intercept error
+		// (itl_band_intercept.go). Off from the constructor; the analyzer
+		// does not read it.
+		SwitchITLBandIntercept: &a.itlBandIntercept,
+		// The planner's R_q by interval-censored maximum likelihood
+		// (tpot_ratio_censored.go). Off from the constructor; the analyzer
+		// does not read it.
+		SwitchTPOTRatioCensored: &a.tpotRatioCensored,
+		// The planner's decode residence from the KV pull
+		// (decode_residence_pull.go). Off from the constructor; the
+		// analyzer does not read it.
+		SwitchDecodeResidencePull: &a.decodeResidencePull,
+		// The planner's decode fill under clustered arrivals
+		// (decode_burst_fill.go). Off from the constructor; the analyzer
+		// does not read it.
+		SwitchDecodeBurstFill: &a.decodeBurstFill,
+		// The planner's backtest prices each step at its own output spread
+		// (backtest_step_dispersion.go). Off from the constructor; the
+		// analyzer does not read it.
+		SwitchBacktestStepOutputDispersion: &a.backtestStepOutputDispersion,
+		// The planner's sequence axis and the prefill share of an
+		// aggregated variant priced on it (itl_sequence_axis.go). Off from
+		// the constructor; the analyzer does not read them.
+		SwitchITLSequenceAxis:           &a.itlSequenceAxis,
+		SwitchITLAggregatedPrefillShare: &a.itlAggregatedPrefillShare,
+		// Issue llm-d-incubation/llm-d-scaling-manager#201: a decode's
+		// derived k2 charges its budget the prompt it computes
+		// (decode_budget.go), and a landed request is a decode's backlog
+		// only where the replica can be at a bound (pd_decode_queue.go).
+		// Both on from the constructor since v0.12.2.
+		SwitchK2DecodeBudgetAtComputedPrompt: &a.k2DecodeBudget,
+		SwitchDecodeLandedNeedsABound:        &a.decodeLandedNeedsBound,
+		// Issue llm-d-incubation/llm-d-scaling-manager#258: the derived k2's
+		// batch held where the variant's ITL line reaches the policy's TPOT
+		// objective (k2_itl_bound.go). On from the constructor.
+		SwitchK2BatchAtITLTarget: &a.k2AtITLTarget,
+		// The ITL line's B pinned at the floor read below the band while
+		// unlearned (itl_baseline_floor.go). On from the constructor.
+		SwitchITLBaselineFromFloor: &a.itlBaselineFromFloor,
+		// Issue llm-d-incubation/llm-d-scaling-manager#333: the B a key
+		// last read from its floor held on the cycles that read none
+		// (itl_baseline_floor.go). On from the constructor.
+		SwitchITLFloorBaselineHeld: &a.itlFloorBaselineHeld,
 		// Issue ev-shindin/llm-scaling-manager#467: the ITL line priced one-sided at the sequence cap
 		// while B is unlearned (itl_one_sided.go).
 		SwitchITLOneSidedAtCap: &a.itlOneSidedAtCap,
@@ -253,10 +422,21 @@ func (a *SaturationAnalyzer) switchFields() map[string]*bool {
 		// Issue ev-shindin/llm-scaling-manager#520: queued work priced by drain time before mu, and
 		// while the backlog grows (queue_drain.go).
 		SwitchQueuePricedAsDrain: &a.queuePricedAsDrain,
+		// Queueing review F7: the drain price counted from when the capacity
+		// it orders lands (queue_drain.go). Planner-only, off from the
+		// constructor.
+		SwitchQueueDrainFluidAfterStart: &a.queueDrainFluid,
 		// llm-d-incubation/llm-d-scaling-manager#54: the floor's trust reads
 		// the arrival rate against what the role completes, not against its
 		// resident KV over mu (throughput_floor.go).
 		SwitchFloorTrustReadsCompletions: &a.floorTrustCompleted,
+		// The floor's trust in full on a role whose backlog is shrinking
+		// (throughput_floor.go). Off from the constructor, on in the planner.
+		SwitchFloorTrustOnShrinkingQueue: &a.floorTrustOnShrinking,
+		// A growing engine queue capped at what its replica drains in the
+		// claim a share split reads (RoleSplitDemand, throughput_floor.go).
+		// Off from the constructor and in the planner.
+		SwitchShareSplitCappedBacklog: &a.shareSplitCappedBacklog,
 		// llm-d-incubation/llm-d-scaling-manager#51: prefill with no mu keeps
 		// the router queue's prompts as demand (throughput_floor.go).
 		SwitchPrefillKeepsRouterPrompts: &a.prefillKeepsPrompts,
@@ -268,6 +448,19 @@ func (a *SaturationAnalyzer) switchFields() map[string]*bool {
 		// lower bound keeps its router-queue share only up to one doubling of
 		// its ready supply (throughput_floor.go).
 		SwitchLowerBoundCapsRouterShare: &a.lowerBoundCapsShare,
+		// llm-d-incubation/llm-d-scaling-manager#51: on P/D, decode is
+		// charged the router's backlog prefill can hand on
+		// (decode_router_backlog.go). Off from the constructor.
+		SwitchDecodeOwesRouterBacklog: &a.decodeOwesRouterBacklog,
+		// llm-d-incubation/llm-d-scaling-manager#302: the derived mu, and
+		// the planner's batch cap, held to the batch the step budget runs
+		// (step_budget_cap.go). Both off from the constructor.
+		SwitchMuAtStepBudget:         &a.muAtStepBudget,
+		SwitchPlannerCapAtStepBudget: &a.plannerCapAtStepBudget,
+		// llm-d-incubation/llm-d-scaling-manager#533: the step-budget class
+		// read from the prompts too (step_budget_cap.go). Off from the
+		// constructor.
+		SwitchStepBudgetPromptReading: &a.stepBudgetPromptReading,
 	}
 }
 

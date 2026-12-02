@@ -63,6 +63,19 @@ RELEASE_FILES=(
     scaling-manager-metrics-reader.yaml
     scaling-manager-preflight.yaml
     scaling-manager-preflight-cluster.yaml
+    scaling-manager-dset-role-writer.yaml
+    scaling-manager-dset-role-writer-cluster.yaml
+    scaling-manager.yaml
+    scaling-manager-grants.yaml
+    scaling-manager-monitoring.yaml
+    scaling-manager-keda.yaml
+)
+
+# The scripts beside the manifests, from deploy/kubectl: listed in SHA256SUMS
+# and signed like them.
+RELEASE_SCRIPTS=(
+    scaling-manager-admin.sh
+    scaling-manager-owner.sh
 )
 
 # The files no end-to-end test installs yet. Each says so in its header;
@@ -255,7 +268,7 @@ write() {
 }
 
 mkdir -p "$OUT"
-for f in "${RELEASE_FILES[@]}" SHA256SUMS; do rm -f "$OUT/$f"; done
+for f in "${RELEASE_FILES[@]}" "${RELEASE_SCRIPTS[@]}" SHA256SUMS; do rm -f "$OUT/$f"; done
 
 SED_HOW="Before applying: sed -i \"s/$PLACEHOLDER/<namespace>/g\" <file>"
 
@@ -275,6 +288,117 @@ for platform in kubernetes openshift; do
         | write "scaling-manager-cluster$suffix.yaml" \
             "One controller for the cluster, in namespace $CLUSTER_NS ($platform). Create that namespace first; applies as is." \
             ""
+done
+
+# scaling-manager.yaml: the one manifest, applied with kubectl apply
+# --server-side (proposal PR #404, phase 1). The
+# cluster-wide Kubernetes install above, plus:
+#   - its Namespace, so `kubectl delete -f` removes the install the way KEDA's
+#     and Kueue's do;
+#   - the scaler TLS Secrets as Opaque with no data, which a server-side
+#     re-apply never empties, so they sit in the applied file;
+#   - the EPP TokenReview ClusterRole the admin binds per EPP where the
+#     router chart did not;
+#   - the reads of the in-controller preflight;
+#   - the switches: watchNamespaces live, the controller writes KEDA's copy,
+#     runs the preflight itself, and starts passive (LLMSM_PASSIVE, below the
+#     passive setting).
+# Nothing in it names KEDA's namespace: KEDA's side is scaling-manager-keda.yaml,
+# applied with -n, the controller reads the kedaNamespace setting
+# (--keda-namespace=keda is only its default), and the scaler NetworkPolicy
+# admits the namespace labelled scaling-manager.llmd.ai/keda=true. No file of
+# this install is edited before it is applied. It holds no keda.sh object,
+# so it applies on a cluster without KEDA, where the controller observes
+# labelled workloads, every model passive (docs/proposals/passive-without-keda.md).
+MANIFEST=scaling-manager.yaml
+KEDA_NS_LABEL=scaling-manager.llmd.ai/keda
+release_source() { sed "s/__NAMESPACE__/$CLUSTER_NS/g" "$ROOT/config/release/$1.yaml"; }
+{
+    printf 'apiVersion: v1\nkind: Namespace\nmetadata:\n  name: %s\n' "$CLUSTER_NS"
+    echo '---'
+    main_manifest "$WORK/cl-kubernetes.yaml" "$CLUSTER_NS" kubernetes | KEDA_LABEL="$KEDA_NS_LABEL" yq '
+        (select(.kind == "Deployment") | .spec.template.spec.containers[] | select(.name == "manager") | .args) +=
+            ["--watch-namespaces-live=true", "--keda-namespace=keda", "--self-check-interval=1m", "--restart-on-settings-change=true", "--external-scaler-tls-secrets=opaque", "--wait-for-settings=true", "--external-scaler-tls-live=true"]
+        | (select(.kind == "Deployment") | .spec.template.spec.containers[] | select(.name == "manager") | .env) += [{"name": "LLMSM_PASSIVE", "value": "true"}]
+        | (select(.kind == "NetworkPolicy" and .metadata.name == "scaling-manager-external-scaler") | .spec.ingress[] | select(has("from")) | .from[] | select(has("namespaceSelector")) | .namespaceSelector.matchLabels) = {strenv(KEDA_LABEL): "true"}'
+    echo '---'
+    release_source scaler-tls-opaque-secret
+    for f in scaledobjects-plan-configmap scaledobjects-plan-role scaledobjects-plan-rolebinding \
+        scaler-tls-opaque-role scaler-tls-opaque-rolebinding \
+        epp-tokenreview-clusterrole self-check-clusterrole self-check-clusterrolebinding self-check-role self-check-rolebinding; do
+        echo '---'
+        release_source "$f"
+    done
+} | label "$CLUSTER_NS" \
+  | write "$MANIFEST" \
+      "The one manifest: namespace $CLUSTER_NS, RBAC and the controller. Apply as downloaded with kubectl apply --server-side -f $MANIFEST, then scaling-manager-keda.yaml in KEDA's namespace, then the settings (scaling-manager-admin.sh install does all three; docs/guides/kubectl-install)." \
+      "Nothing here names KEDA's namespace: label it $KEDA_NS_LABEL=true and set the kedaNamespace setting (scaling-manager-admin.sh install --keda-namespace <ns>). Never edit this file."
+
+# scaling-manager-keda.yaml: KEDA's side, with no namespace, applied in the
+# namespace KEDA runs in:
+#   kubectl apply --server-side -n <KEDA's namespace> -f scaling-manager-keda.yaml
+# KEDA's copy of the client certificate (Opaque, no data), a Role to get
+# and update it by name, bound to the controller in $CLUSTER_NS, and the
+# ClusterTriggerAuthentication: every keda.sh object of the install, so a
+# cluster without KEDA skips this file (scaling-manager-admin.sh --no-keda).
+{
+    for f in keda-auth-clustertriggerauthentication keda-copy-secret keda-copy-role keda-copy-rolebinding; do
+        echo '---'
+        release_source "$f"
+    done
+} | yq 'select(.kind != null) | del(.metadata.namespace)' | label "$CLUSTER_NS" \
+  | write scaling-manager-keda.yaml \
+      "The one manifest's side in KEDA's namespace, with no namespace: KEDA's copy of the scaler's client certificate, which the controller fills, the Role that lets it, by name, and the ClusterTriggerAuthentication. Skip it on a cluster without KEDA." \
+      "kubectl apply --server-side -n <KEDA's namespace> -f scaling-manager-keda.yaml"
+
+# scaling-manager-grants.yaml: the per-namespace grants of the one manifest,
+# with no namespace, applied by the namespace owner in each namespace that
+# needs one and selected by label:
+#   kubectl apply -n <ns> -f scaling-manager-grants.yaml -l scaling-manager.llmd.ai/grant=pod-writer
+#   kubectl apply -n <ns> -f scaling-manager-grants.yaml -l scaling-manager.llmd.ai/grant=dset-role-writer
+# Each binds the controller in $CLUSTER_NS. Labelled with its instance, so the
+# uninstall's selector finds them in every namespace. The role writer finds
+# the namespaces it may write by these RoleBindings (dsetwriter.GrantedNamespaces).
+grant_label() { G="$1" yq 'del(.metadata.namespace) | .metadata.labels["scaling-manager.llmd.ai/grant"] = strenv(G) | ... comments = ""'; }
+{
+    release_source pod-writer-role | grant_label pod-writer
+    echo '---'
+    release_source pod-writer-rolebinding | grant_label pod-writer
+    echo '---'
+    cat "$ROOT/config/components/dset-role-writer-namespaced/dset-role-writer-role.yaml" | grant_label dset-role-writer
+    echo '---'
+    NS="$CLUSTER_NS" yq '.subjects[].namespace = strenv(NS) | .metadata.name = "scaling-manager-dset-role-writer-" + strenv(NS)' \
+        "$ROOT/config/components/dset-role-writer-namespaced/dset-role-writer-rolebinding.yaml" | grant_label dset-role-writer
+} | label "$CLUSTER_NS" \
+  | write scaling-manager-grants.yaml \
+      "The one manifest's per-namespace grants, with no namespace: patch on pods (utilization share active, the warm pool) and the DisaggregatedSet role writer (get, list, patch on disaggregatedsets). The namespace owner applies one per namespace that needs it (scaling-manager-owner.sh grant), never in git." \
+      "kubectl apply -n <namespace> -f scaling-manager-grants.yaml -l scaling-manager.llmd.ai/grant=pod-writer   # or =dset-role-writer"
+
+# scaling-manager-monitoring.yaml: for a model namespace, with no namespace
+# and selected by label: the model-server PodMonitor where nothing scrapes
+# the model servers yet, and the NetworkPolicy rule for the EPP's /metrics
+# where a default deny is in place.
+#   kubectl apply -n <ns> -f scaling-manager-monitoring.yaml -l scaling-manager.llmd.ai/monitor=modelserver
+#   kubectl apply -n <ns> -f scaling-manager-monitoring.yaml -l scaling-manager.llmd.ai/monitor=epp-networkpolicy
+{
+    MODELDIR="$WORK/monitoring"
+    mkdir -p "$MODELDIR"
+    ln -s "$ROOT/config/modelserver-metrics" "$MODELDIR/base"
+    printf 'resources:\n- ./base\n' > "$MODELDIR/kustomization.yaml"
+    kustomize_build "$MODELDIR" | yq 'del(.metadata.namespace) | .metadata.labels["scaling-manager.llmd.ai/monitor"] = "modelserver"'
+    echo '---'
+    release_source epp-metrics-networkpolicy | yq 'del(.metadata.namespace) | .metadata.labels["scaling-manager.llmd.ai/monitor"] = "epp-networkpolicy" | ... comments = ""'
+} | label "$CLUSTER_NS" \
+  | write scaling-manager-monitoring.yaml \
+      "The one manifest's per-namespace monitoring, for the namespace owner: a PodMonitor on port modelserver where nothing scrapes the model servers yet (llm-d's monitoring components scrape the same port), and a NetworkPolicy rule letting the controller reach the EPP's /metrics where a default deny is in place." \
+      "kubectl apply -n <namespace> -f scaling-manager-monitoring.yaml -l scaling-manager.llmd.ai/monitor=modelserver   # or =epp-networkpolicy"
+
+# The two scripts that apply these files as downloaded, with kubectl only:
+# scaling-manager-admin.sh for the cluster admin, scaling-manager-owner.sh for
+# a namespace owner. --print shows the commands instead of running them.
+# Signed and summed with the manifests.
+for f in "${RELEASE_SCRIPTS[@]}"; do
+    install -m 0755 "$ROOT/deploy/kubectl/$f" "$OUT/$f"
 done
 
 NSRAW="$WORK/ns-kubernetes.yaml"
@@ -387,6 +511,33 @@ preflight_sources preflight-serviceaccount preflight-role preflight-rolebinding 
   | label "$CLUSTER_NS" \
   | write scaling-manager-preflight-cluster.yaml "$PREFLIGHT_WHAT (Cluster-wide install, in $CLUSTER_NS; applies as is.)" ""
 
+# The DisaggregatedSet role writer's grant (DSET_ROLE_WRITER), opt-in: get,
+# list and patch on disaggregatedsets, which the main files never grant (they
+# get them only). Copied from the components make applies with
+# DSET_ROLE_WRITER=true, so the two cannot drift: a Role in the controller's
+# namespace for the namespaced install, a ClusterRole for the cluster-wide one.
+# smt admin-setup --dset-role-writer and smt install --scope cluster
+# --dset-role-writer apply it, and the switch on the Deployment with it.
+# dset_role_writer_grant <component> <namespace>: the component's RBAC, in and
+# bound to <namespace>.
+dset_role_writer_grant() {
+    local c="$ROOT/config/components/$1" f first=true
+    for f in "$c"/*.yaml; do
+        [ "${f##*/}" = kustomization.yaml ] && continue
+        [ "$first" = true ] || echo '---'
+        first=false
+        cat "$f"
+    done | NS="$2" yq '
+        (select(.kind == "Role" or .kind == "RoleBinding") | .metadata.namespace) = strenv(NS)
+        | (select(.kind == "RoleBinding" or .kind == "ClusterRoleBinding") | .subjects[].namespace) = strenv(NS)
+        | ... comments = ""'
+}
+DSETW_WHAT="Optional: the DisaggregatedSet role writer's grant, get, list and patch on disaggregatedsets (docs/reference/disaggregatedset.md). Apply it only to turn the writer on, with DSET_ROLE_WRITER=true on the controller; passive mode still writes no replicas. patch reaches every field of every set in scope."
+dset_role_writer_grant dset-role-writer-namespaced "$PLACEHOLDER" | label "$PLACEHOLDER" \
+  | write scaling-manager-dset-role-writer.yaml "$DSETW_WHAT (Namespaced install: a Role in the controller's namespace.)" "$SED_HOW"
+dset_role_writer_grant dset-role-writer "$CLUSTER_NS" | label "$CLUSTER_NS" \
+  | write scaling-manager-dset-role-writer-cluster.yaml "$DSETW_WHAT (Cluster-wide install, in $CLUSTER_NS: a ClusterRole; applies as is.)" ""
+
 # Every file holds at least one object, or the render went wrong somewhere.
 for f in "${RELEASE_FILES[@]}"; do
     n="$(yq ea '[.] | map(select(.kind != null)) | length' "$OUT/$f")"
@@ -435,7 +586,7 @@ rm -f "$OUT"/scaling-manager-tools-*.tar.gz
     || die "could not package $TOOLS_TARBALL"
 [ -s "$OUT/$TOOLS_TARBALL" ] || die "$TOOLS_TARBALL is empty"
 
-(cd "$OUT" && sha256sum "${RELEASE_FILES[@]}" "$TOOLS_TARBALL" > SHA256SUMS)
+(cd "$OUT" && sha256sum "${RELEASE_FILES[@]}" "${RELEASE_SCRIPTS[@]}" "$TOOLS_TARBALL" > SHA256SUMS)
 for f in "${RELEASE_FILES[@]}"; do
     printf '%-45s %3s objects\n' "$f" "$(yq ea '[.] | map(select(.kind != null)) | length' "$OUT/$f")"
 done

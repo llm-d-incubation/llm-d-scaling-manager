@@ -202,11 +202,12 @@ The clamp keeps the reading to the hit term:
 
 - Below the lower bound: requests part way through their prefill. Not taken as
   more sharing than the hit rate allows.
-- Above the upper bound: the prompt length lags the workload. Or, on the decode
-  side of a P/D split, vLLM has allocated KV for requests still pulling their
-  prompt's KV from prefill. Those requests wait, so they are not counted as
-  running. The reading then moves towards no discount. No gauge counts those
-  blocks, so they are not subtracted.
+- Above the upper bound, with `kv-per-request-above-context` off (a replay, or
+  SGLang): the prompt length lags the workload, or a P/D decode has allocated
+  KV for requests still pulling it from prefill. The reading moves towards no
+  discount. With the switch on (the default since v0.12.3), the bound is
+  dropped, and on a P/D decode the requests holding KV without running are
+  counted (`holdingNotRunning`); see the #188 paragraph below.
 
 With no reading, the price stays `ILeff + D x OL/2`, as before. No reading
 means no replica in the band, a missing running-requests or KV series, or
@@ -243,6 +244,52 @@ the fleet's own shape, which differs from the priced one during a shape
 change. The replay switch is
 `kv-per-request-hits-resident` (`SwitchKVPerRequestHitsResident`). The
 throughput and slo analyzers still price their KV per request at `ILeff`.
+
+The upper bound under-prices an engine that holds more KV per request than its
+context in the same pool, such as a sparse-attention indexer's keys or a
+speculative draft model's KV (issue llm-d-incubation/llm-d-scaling-manager#188).
+Since v0.12.3 the analyzer drops the bound (switch
+`kv-per-request-above-context`, `SwitchKVPerRequestAboveContext`; a replay can
+turn it off) and prices the reading by
+the capacity planner's rule, `shape.PriceResident`: held at the discount from
+below, priced as read above the context, held at the context on SGLang. A
+shape with no hit is read too. `residentKVBound` is then `above-context` for a
+reading over twice the context, and `upper` for SGLang held at the context
+or where the switch-off price wins (below). The count gate is taken at the reading where it is above the whole
+context (`countGateKV`), and at `KVreq` below it. Few requests sharing a
+prefix read at most the context each, so they stay no reading. A reading above
+the context is KV the engine holds beyond prompt and output; at the discounted
+`KVreq` it passes only from a fill of `minK x R`, and at the context only
+from `minK x reading / context`, so neither gate would ever take it on a
+recording that reads three times the context at a fill of 0.15-0.35. Not every
+reading above the context is KV held beyond prompt and output, so with the
+switch on three more rules apply. On the decode of a P/D model (a decode
+variant beside a prefill one) the tokens are spread over the requests that
+hold KV without running as well (`holdingNotRunning`: the waiting queue
+less the requests waiting for capacity where `CapacityQueueKnown`, vLLM
+0.20+, and at least `LandedQueueLength` where `LandedQueueKnown`, vLLM
+0.32+). Those are the requests still pulling their KV from prefill and those
+whose KV landed and wait for the next step. Both counts are one-minute peaks
+against an instant KV reading; the `derived-mu` line logs them as
+`residentHolding`. A decode pulling 30 prompts beside 4 running would otherwise read
+8 times the context. An aggregated replica counts its running requests only:
+its deferred requests are not pulled KV. A reading above the context needs
+at least 8 running requests (`minAboveContextSequences`; the held count is a
+one-minute peak and does not count toward it): a few long prompts in a mixed workload, or a
+running count that lags the KV, read several times the context with nothing
+held beyond it. Above 8 the scrape cannot tell a long tail from extra KV, so
+k prompts L times the shape's among n still lift the reading by about
+`k x (L - 1) / n`.
+
+And the price is never under the switch-off one:
+`withResidentKV` prices the reading both ways (`priceResidentReading`) and
+takes the larger, with the off bound where it wins, so the held requests and
+the guard can keep a reading from going higher but never take it under
+v0.12.2's (`TestKVAboveContext_OnIsNeverUnderOff`). The switch is on from the constructor since v0.12.3; a
+replay turns it off. A GPU check on a P/D decode with no KV beyond its context
+cleared it of harm: on and off asked for decode replicas within one of each
+other at every load. That run had no reading above the context, so the case
+the switch is for rests on its unit tests and the replay.
 
 `KVreq` is the single most load-bearing quantity in the analyzer. Everything
 that asks "how many requests fit" divides by it.
@@ -295,6 +342,37 @@ requests into the tokens they occupy, the same per-request footprint as
 `KVreq`, with the same spread `D` (the replica's own; see the shape above).
 `N_steady` is a throughput over the token budget and keeps the means.
 
+A decode of a P/D model does not prefill its prompt: the KV arrives from
+prefill, and the engine computes only what the transfer and its own prefix
+cache did not cover. Charged the whole `I`, a decode with `B = 256` and
+80,000-token prompts holds about 2 requests per rank against a cap of 64, and
+its `k2` is a fortieth of its cache (issue
+llm-d-incubation/llm-d-scaling-manager#201). The replay switch
+`k2-decode-budget-at-computed-prompt` (`SwitchK2DecodeBudgetAtComputedPrompt`,
+`decode_budget.go`) charges a decode replica the prompt tokens it computed per
+request (`PrefillComputedTokenRate / RequestRate`, at most `I`), and with
+speculative decoding `1 + num_speculative_tokens` of budget a step for
+`1 + SpecAcceptedPerStep` tokens emitted:
+
+```
+steps    = O / (1 + accepted)
+N_steady = min(B x steps / (prompt + (1 + k) x steps), S)
+```
+
+A replica that reports no computed prompt or no completions is priced as
+before. The switch is on from the constructor since v0.12.2; a replay turns
+it off. `N_steady` is the budget's throughput ceiling and has no latency
+term: on a fleet with headroom it packs decode into fewer replicas at a
+higher per-token latency, bounded only by the engine. A TPOT-aware cap is
+issue llm-d-incubation/llm-d-scaling-manager#258.
+
+Two edges. The zero-replica estimate (`estimateStoredCapacity`) has no
+live rates, so it still charges the whole prompt: a parked decode with only a
+deployment record is priced low until its first live cycle. With
+`num_speculative_tokens` k stated, a step is charged `1 + k` of budget even
+when the acceptance is not read; it is then read to emit `1 + k`, the
+smallest batch the flags allow.
+
 The spread moves the two figures it enters in opposite directions, both
 towards the truth: `k2` rises (the sequences the batch cap admits hold more KV
 each, so a replica holds more before its batch binds, and fewer replicas are
@@ -321,10 +399,31 @@ one (`atCapBatchCap`):
 |---|---|---|
 | ITL admission at the cap (`itl.Admission.MaxNumSeqs`, `fitLines`) | `atCapBatchCap`: flags, else declared (only while `SwitchBatchCapDeclared` is on too), else 0; `itl-window` logs `batchCap` and `batchCapSource` (`none` for 0) | `SwitchBatchCapITLAdmission` |
 | P/D decode view's at-cap exception (`decodeCapacityViews`, `atCapBatchCaps`) | `atCapBatchCap`, as above | `SwitchBatchCapDecodeView` |
-| derived mu's sequence cap (`whatif.DeriveMuAtCap`) | `pricingBatchCap`: flags, declared, learned, default; `derived-mu` logs `batchCap` and `batchCapSource` | `SwitchBatchCapDerivedMu` |
+| derived mu's sequence cap (`whatif.DeriveMuAtCap`) | `pricingBatchCap`: flags, declared, learned, default; then, with `SwitchMuAtStepBudget` on (off by default), held to `ceil(budget / (1 + k))` (`atStepBudget`, source `step-budget`); `derived-mu` logs `batchCap` and `batchCapSource` | `SwitchBatchCapDerivedMu`, `SwitchMuAtStepBudget` |
 | zero-replica estimate (`estimateStoredCapacity`, issue ev-shindin/llm-scaling-manager#427) | `zeroReplicaBatchCap`, per engine rank: flags, else declared (only while `SwitchBatchCapDeclared` is on too), else default; never learned. A prefill variant keeps flags, else default: P3 never prices prefill. The estimate is one rank's figure, also for a data-parallel variant (ev-shindin/llm-scaling-manager#438). `zero-replica-capacity-estimate` logs `batchCap` and `batchCapSource` on its `deployment-derived` line | `SwitchBatchCapZeroReplica` |
 | `slo` analyzer's admission (`slo.admission`) | `EngineParams.StatedBatchCap`: flags, else declared (not gated by `SwitchBatchCapDeclared`, a saturation switch); `slo-variant` logs `lineBatchCap` and `lineBatchCapSource` | `slo.SwitchBatchCapAdmission` |
-| `slo` analyzer's per-rank cap (`priceVariant`) | `StatedBatchCap`, else `BatchCap`; `slo-variant` logs `batchCap` and `batchCapSource` | `slo.SwitchBatchCapPerRank` |
+| `slo` analyzer's per-rank cap (`priceVariant`) | `StatedBatchCap`, else `BatchCap`; with `slo.SwitchCapAtStepBudget` on (off by default), held to `ceil(budget / (1 + k))` on vLLM (`pricedBatchCap`); `slo-variant` logs `batchCap` and `batchCapSource` | `slo.SwitchBatchCapPerRank`, `slo.SwitchCapAtStepBudget` |
+| capacity planner's cap per rank (`PricingBatchCap`, read by `learnreplay.VariantState.BatchCap`) | `pricingBatchCap`; then, with `SwitchPlannerCapAtStepBudget` on (on in the planner's replay, `learnreplay.PlannerSwitches`; off in the controller), held to `ceil(budget / (1 + k))` (`atStepBudget`, source `step-budget`). A cap stated with `--batch-cap` is taken as given | `SwitchPlannerCapAtStepBudget` |
+
+A landed pull is a backlog only where the scheduler can stop before it. On a
+decode below its stated cap on every rank (its busiest rank's estimated
+running count, `busiestRankRunning`, under the per-rank cap) and with its
+busiest rank's KV under `kvCacheThreshold`, a
+landed request waits for the next step, and the one-minute peak of that wait
+is a burst, not a backlog. Read as one, five landed requests on a rank at 24 %
+KV met the queue threshold of 5 and recorded a `k2` at 24 % of the cache
+(issue llm-d-incubation/llm-d-scaling-manager#201). The replay switch
+`decode-landed-queue-needs-a-bound` (`SwitchDecodeLandedNeedsABound`,
+`landedWithoutBound`) reads such a replica's queue as the capacity part
+alone. The loop also stops when the step's token budget is spent, so where
+the flags give a budget the replica's busiest rank must also run fewer
+requests than `N_steady` above, priced at the prompt it computes. The engine
+reports running summed over ranks, so the busiest rank's count is the mean a
+rank scaled by its KV over the pod's mean, at most the sum, and the sum where
+the busiest rank's KV is not reported. One step's sum is not the
+test: with chunked prefill a landed request starts on any budget left, and
+5 landed requests of 1,600 computed tokens are over a 256-token budget on
+every step. On from the constructor since v0.12.2; a replay turns it off.
 
 Why the at-cap readers do not read the learned cap: it is the highest
 plateau seen, so it may sit below the true cap. Below the true cap vLLM
@@ -493,6 +592,13 @@ controller's client with no backoff, at most once per variant per
 `learnerTargetCheckInterval` (1 min), and `learnerSeriesMissingMax` (24 h) ends
 the wait whatever the reads say.
 
+A report with no `PricingKey` but a `RestoredKey` publishes from that key: an
+ITL intercept a snapshot brought back, with a known stamp, prices no line until
+readings arrive, and its age shows from the restart's first cycle. A baseline
+put aside in `itlBaselineStash` keeps its stamp in `itlBaselineStashAt`, so a
+rollback takes it back with its age; the snapshot does not carry that map, and
+a stash it brings back is of unknown age.
+
 `RollingAverage.Restored` is true from `RestoreRollingAverage` until the
 window's first write, and `itl.Tracker.Restored` from `RestoreBaseline` or
 `RestoreSlope` until the window keeps a reading. The mark lives with the
@@ -610,6 +716,39 @@ A fit is refused unless it is usable (`ValidModel`): `A` and `B` finite,
 `A > 1e-12` (a flat or falling line is not this physics), and
 `A x 0.85 + B > 0`.
 
+### Where an unlabelled variant's role comes from
+
+Discovery reads a variant's role from its scale target's `llm-d.ai/role`
+label (`variantmeta.RoleFromScaleTarget`); no label, or a value that is not
+`prefill`, `decode` or `both`, reads `both`. With the engine switch
+`SwitchRolesFromSignals` (`engine-roles-from-signals`, issue #502,
+`internal/engines/steadystate/role_signals.go`) on, `assembleModelData` reads
+such a variant's role from its pods' engine signals instead, with the
+classifier the capacity planner reads a capture's roles with
+(`domain.RoleTally`, `domain.ResolveRole`): decode computes no prompt tokens
+or moves KV through NIXL, both computes prompts and generates, and prefill
+makes about one token a request, read only beside a decode variant of the same
+model or where the pod's own KV moves. The switch is **off by default**; off,
+nothing changes.
+
+On, a variant the signals read is priced as its role, not as `both`:
+
+- read decode, it fits and is priced from its ITL line, where an aggregated
+  line is only reported (`itlLineReportOnly`); read prefill, it fits none;
+- its ITL line's learned-state key carries the role (`itlLineKeyForRole`,
+  `|both` for an aggregated variant), so a variant whose role changes files its
+  line under another key;
+- a model with any variant not `both` takes the P/D path
+  (`collectV2ModelRequest`'s `disaggregated`).
+
+The engine keeps an unlabelled variant's last decided role for
+`roleMemoryTTL` (30 minutes) through cycles whose signals decide nothing, so
+an idle decode cycle does not read `both`. A label always wins; a
+disagreement is logged at Info once when it starts, at debug after.
+`replicas_not_arriving.go` reads the same role (`variantRole`). The
+scale-from-zero engine reads labels only (`candidates.go`, `model_group.go`):
+it runs at zero replicas, where there is no engine to read.
+
 ### Which roles fit a line
 
 `itlLineRole` (`itl_aggregated.go`) decides which variants fit a line:
@@ -679,6 +818,56 @@ An aggregated line is shared under its own key: `itlLineKeyForRole` appends
 configuration keeps one line for decode pods and another for aggregated pods,
 and neither lends to the other. The window key is per variant already.
 
+### The batch term past the roofline (issue #309)
+
+A decode step reads the weights (a constant), every resident KV token
+(linear in the fill) and, once the batch's tokens per engine rank pass the
+roofline, spends GEMM time that grows with them. The line prices the first
+two; at one KV per request the batch moves with the fill and the slope
+absorbs the third, but a shape with less KV per request runs more sequences
+at the same fill, and the line reads its ITL low.
+
+`saturation.SwitchITLBatchTerm` (`itl-batch-term`) is planner-only, off,
+replay-only (no CLI flag or API field sets it) and not in
+`learnreplay.PlannerSwitches`. No analyzer reads it. On, the planner's replay
+keeps each decode variant's rows in the band with their running sequences
+per engine rank (`learnreplay` `batchSamples`) and fits
+`a*max(0, n - n_roof)` on the residuals of the variant's own line
+(`whatif.FitBatchTerm`: a hinge at each candidate roof from the rows' 10th to
+90th percentile, least squares, the residuals' own offset dropped). The
+gates refuse a term on fewer than 60 rows or 20 on a side of the roof, one
+that removes under 10% of the residuals' error, spreads under 16 tokens past
+the roof, adds under 2% of the ITL there, or would make the rate fall with
+the batch. The planner then prices `whatif.Decode.Batch` on top of the line
+(`Decode.itlAt`): the knee, the fill at a rate and at a TPOT target (bisected,
+no closed form), and the TTFT decode terms; figures carry `ITLBatchTerm`. A
+stated intercept, a line lifted to its floor (`SwitchITLLineAtFloor`) and a
+speculating vLLM variant are not priced with it: the residuals were not read
+against those lines. The rows' batch is per engine rank as each row read its
+ranks, and the term is priced over the same ranks.
+
+On the Qwen3-32B recordings the term is real but one shape cannot identify
+it. The warm-up alone fits 0.003 ms per sequence and removes 0.4% of the
+error; the 1k-prompt A-off phase alone 0.006 ms past 124 (3.2%). Together the
+warm-up's fill line reads the A-off rows 7-9% low past 150 sequences, and a
+joint fit gives `n_roof` 120 per rank and 0.034 ms per sequence, removing 59%
+of the error. The engine's mean ITL rises smoothly from 14 to 31 ms over 46
+to 256 running sequences there; the step from 15 to 29 ms the router's TPOT
+shows is its histogram's 25 ms bucket edge, not the engine. Since a fleet's
+recording rarely holds two shapes, the switch stays off.
+`whatif.CheckLine` still prices its rows on the line alone, and a bootstrap
+resample whose `B` is too low for the term fitted on the point line is read
+on the line alone (`BatchTerm.UsableWith`). A refused fit's reason
+(`BatchFit.Why`) is not shown in any output. The slope is read on the
+batch with its fill-linear part removed, since the line's slope already
+holds that part, and the gain gate is on the model as priced, the line
+plus the term with no offset, against the line alone. On rows whose own
+line already took part of the term into its slope, the slope comes back
+right (a synthetic two-shape fit reads 0.034 ms at roof 120 where the raw
+hinge read 0.015 ms at roof 48 and passed the old gate), but priced on that
+line the term removes little of its error and the gate refuses it: pricing it
+would need the line refitted with the term, which this does not do.
+
 ### ITL per accepted token (speculative decoding)
 
 vLLM observes `inter_token_latency` once per request per engine step, however
@@ -718,6 +907,22 @@ spelling (`EngineParams.SpeculativeTokens`); unstated, no bound applies. An
 over-read `E` over-states the token rate, the direction that under-orders,
 which is why a count above it is withheld rather than clamped. On an SGLang
 engine (`domain.ITLStep.PerToken`) every row is read as it is.
+
+The bound and its rounding allowance are one rule, `domain.AcceptedOverMax`
+(`domain.AcceptedRoundingAllowance`). A count within the allowance is read as
+read, not held at `num_speculative_tokens`.
+
+The v2 TPOT model's decode cycle (`whatif.DecodeCycleAcceptedAtMost`) and the
+planner's line rows (`itl.RowSequences`) read `E` by the same rule
+under `spec-accepted-at-most-k`. They read `E` as read
+(`domain.ReplicaMetrics.AcceptedPerStep` at 0), not held at k as the step
+budget holds it. Over `num_speculative_tokens` by more than the allowance,
+the row gives no token time, and its sequence count falls back to the running
+gauge. The switch is on in the planner (`learnreplay.PlannerSwitches`) and off
+from the slo analyzer's constructor, where such a row is still read as it is.
+These two and the ITL line are the readers of the rule. The planner's TTFT
+decode term reads a speculating row's count on its own
+(`prefill/decode_term.go`), outside it.
 
 A withheld reading counts as `noITL` in `itl-window`, which an idle replica
 reads too, so `noteITLWithheld` logs `itl-withheld` with the reason once when
@@ -803,6 +1008,143 @@ below that, so a fleet that has not settled still gets a line. Taking every
 reading, it took each load step whole: on the issue ev-shindin/llm-scaling-manager#270 rerun `A` went from
 0.077 to 0.207 on the cycle the load stepped, and the derived mu fell from 6.4
 to 2.65 requests/s for two and a half minutes.
+
+`itl.Admission.HoldsSteadySlope` (`saturation.SwitchITLHoldSteadySlope`) is
+a planner-only switch, off in the controller and, for now, in the capacity
+planner's replay too: with it on, the planner predicts less decode KV fill
+than the pods held, and reads TTFT and TPOT low (see the floor lift below).
+With it, a key whose last `A` was fitted on steady readings then holds it
+instead of refitting on every reading. After a load stops, the window's last readings are the
+ramp-down's: each minute's ITL still covers the load that stopped while its
+mean fill falls, so they read a steep slope. On the public staircase they
+raised `A` from 31 to 42 ms per unit of fill once the plateau's steady
+readings had aged out, and the decode knee read about 25% low (issue #266).
+The hold ends at `SlopeHoldFor` or a change of engine arguments, like any
+held slope, and a fleet whose load keeps moving keeps its last steady `A`
+until then.
+
+The line the hold keeps has the `B` of the key's last full fit, and a full
+fit over a narrow spread of fill pivots about its readings' mean: `B` moves
+with the fit's slope. On the public staircase's warm-up, as the readings of
+the climb to the 8k-prompt plateau aged out of the window and the rest sat
+at fills of 0.66 to 0.70, the full fit's `B` fell from 2.39 ms to 1.13 ms in
+six cycles (90 s) while `A` rose from 28.8 to 30.7 ms per unit of fill; the
+next fit's `B` was negative and was not kept, so 1.13 ms stayed the key's.
+The engines read 1.75 ms at a fill of 0.0006 to 0.0011. The planner's
+decode fill at a rate is `lambda*OL*B / (C/KVreq - lambda*OL*A)`
+(`whatif.Decode.fillAtReplicaRate`), proportional to `B`, so at 33.5 r/s,
+the B-off phase's top rate (`at-replicas --load 33.5r/s`) it predicted a fill
+of 0.13 and a mean TPOT of 5.3 ms where the pods held 0.18 (`KvUsageMean`,
+the fill the line is fitted on; the 0.26 quoted in issue
+llm-d-incubation/llm-d-scaling-manager#274 was `KvCacheUsage`) at a mean ITL
+of 7.6 ms.
+
+`saturation.SwitchITLLineAtFloor`, also planner-only and off, lifts the
+line the planner's replay learned to the floor it read below the band
+(`whatif.LiftToFloor`, applied in `learnreplay.StatesFrom` after the refit):
+where the line reads under the floor at the floor's fill, `B` rises until it
+passes through it, and `A` is kept, on a P/D decode role only. This is not
+[B from the floor below the band](#b-from-the-floor-below-the-band-issue-169-item-1):
+that sets `B` only on a pinned fit and ends at a learned `B`, and here the
+`B` was learned, by the full fit that pivoted. The analyzer accepts the
+switch and does not read it. With the hold and the lift on, the planner's
+mean TPOT on the staircase's B phases (8000/200, Poisson arrivals) comes
+within 13% of measured (0.87 to 0.93), where the hold alone read 0.57 to 0.61
+on the first run and neither read 1.22 to 1.49, with up to 9 steps refused
+as saturated. On the bursty C phases and the second warm-up's B-onset phase
+it reads 0.79 to 0.84, and on the 1k-prompt, 1000-output A phases 1.23 to
+1.45, the safe side. Both stay out of `learnreplay.PlannerSwitches` while the
+p90 TTFT on the B-off and B-on phases reads 15% to 23% under; the lift alone,
+on the steeper line the hold replaces, reads TPOT higher still (1.84 to
+2.06).
+
+**Why the fill reads low under the hold, and what is left on the A phases
+(#274).** The pods' fill is Little's law to within 5% on every step of the staircase:
+running requests equal rate x OL x mean ITL, and each holds about 8450 tokens
+(8000/200) or 1570 (1000/1000) of the 1.16M a decode pod has. So the KV per
+request and the requests in flight are right, and the gap is the line. The
+fill is the fixed point `k = x·B / (1 - x·A)`, `x = lambda·OL·KVreq/C`, and
+at the B-off phase's top rate `x·A` is about 0.75: an error in `B` reaches
+the fill four times over. The held `B`, 1.13 ms where the warm-up's own
+readings put it at 1.7 to 1.8 ms, reads ITL 10% under at the fill the pods
+held and the fill 32% under. Backtested against the decode pods'
+`KvUsageMean` over each step's window, the predicted fill reads 0.55 to
+0.62 of it on the first run's B and C phases with the hold alone, and 0.84
+to 0.95 with the lift (Qwen3-32B: 0.95 to 0.96).
+
+On the 1000/1000 A phases the lift reads the fill 1.57 times over. Two
+inputs of the backtest, not the line, do most of that. The warm-up ends on a
+few minutes of 8 to 26-token outputs whose histograms read an output spread
+`D` of 1.26 (`SwitchKVPerRequestOutputDispersion`), and the backtest priced
+every step at it, though it prices each step's own lengths: on 1000-token
+outputs that is 11% more KV per request than the A phases' pods held.
+`saturation.SwitchBacktestStepOutputDispersion`, planner-only (off from the
+constructor, on in `learnreplay.PlannerSwitches`), prices each step at the
+`D` its own decode rows read
+(`whatifapi.Knobs.OutputDispersion`, read from the series'
+`OutputTokensSquared`); with it the A phases read 1.26 (1.21 on the second
+warm-up), and no figure reads newly under what was measured with it alone.
+The rest is the backtest's 5% grid on the step's lengths (1000 is priced as
+1021, `shapeKnob`), worth another 10% of fill there, and a lifted line 4%
+over the A phases' ITL at their fill.
+
+Three more planner-only switches, all off, price the decode side; the analyzer
+accepts them and does not read them. `saturation.SwitchDecodeBurstFill`
+(issue llm-d-incubation/llm-d-scaling-manager#291) reads a decode's TPOT at
+the fill a request sees beside clustered arrivals: with a stated
+`--arrival-cv2` above 1, `whatif.Decode.ArrivalCV2` adds
+`(Ca² - 1)/N_d` sequences to the fill each step runs at (`burstFill`,
+`seenFill`), and Little's law reads the replica's own fill at those longer
+steps; at Poisson it moves nothing. TTFT's first decode step and the
+below-band and extrapolated-fill flags are read at that fill too
+(`whatif.Decode.SeenFill`). It stays off because, with all four decode
+switches on, other figures still read under what was measured.
+`saturation.SwitchDecodeResidencePull` (issue
+llm-d-incubation/llm-d-scaling-manager#301) holds a request's KV on the
+decode pod from the KV pull, not from its first token:
+`whatif.Decode.HeldBefore` is the decode engine's TTFT at the prompt priced
+(`learnreplay.VariantState.DecodeTTFT.EngineTTFT`), and the residence is
+`HeldBefore + (OL - 1) * ITL(k)`, since that TTFT ends at the first output
+token. A TTFT read with requests waiting on decode capacity is not used
+(a waiting request holds no KV), nor is an unread one, nor one from a window
+whose decode backlog is unread (`DecodeTTFT.BacklogUnread`, always set on an
+engine without `num_requests_waiting_by_reason`, so there the switch prices no
+residence); the figures are then flagged `ResidenceUnread`. It should go on
+only together with the hold and the lift (nothing enforces it).
+`saturation.SwitchTPOTRatioCensored` (issue
+llm-d-incubation/llm-d-scaling-manager#279) reads `R_q` by a pooled
+interval-censored lognormal fit of the bucket counts
+(`whatif.TPOTRatioCensored`), never above the upper-edge reading; it stays
+off because on the Qwen3-32B recordings it reads the p90 TPOT under the
+measured p90 interpolated in its bucket.
+
+`saturation.SwitchMoEBusiestRank` (`moe-dp-busiest-rank`, issue
+llm-d-incubation/llm-d-scaling-manager#312) is planner-only, off, and
+replay-only: no CLI flag or API field sets it, and it is not in
+`learnreplay.PlannerSwitches`. vLLM runs the data-parallel ranks of a MoE
+engine in lockstep, with or without expert parallelism, so a pod steps at its
+busiest rank, while its balancer evens out request counts, not KV. On, for a
+vLLM variant whose MoE class (`capacity.EngineParams.MoEClass`, issue
+llm-d-incubation/llm-d-scaling-manager#503) is `moe-tensor-parallel` or
+`moe-expert-parallel`, over more than one local data-parallel rank
+(`SaturationAnalyzer.BusiestRankFillFor`), `fitLines` hands the ITL tracker
+its rows with each fill carried to the busiest rank (`busiestRankRows`, the
+fill times `domain.ReplicaMetrics.BusiestRankFillRatio`, at most 1), so the
+line and the band are that rank's. The tracker itself is unchanged. The replay does the same for its rows and its TPOT fill
+(`learnreplay.fillForITL`), and keeps the median busiest/mean ratio of the
+rows whose busiest rank fills the band's bottom or more
+(`VariantState.BusiestRankRatio`): the ratio is read on a loaded pod's peak
+on purpose, since an idle pod's spread is not the one it runs at the band's
+top. The planner prices the variant's capacity over that ratio
+(`busiestRankCapacity` in `cmd/capacity-planner`), and names the flag
+`BusiestRankFill` with the ratio in its text, its assumed inputs and the
+capacity's source. Limits: the ratio is of one-minute peaks per rank, a lower
+bound on the instantaneous busiest/mean ratio where the hottest rank changes
+inside the minute, so the price stays optimistic by the difference;
+`whatif.CheckLine` prices every row at the median ratio, not the row's own;
+and the analyzer's derived mu (`whatif.DeriveMuAtCap`) still takes the whole
+capacity with the busiest-rank line. The evidence is synthetic: no
+committed recording runs data parallelism.
 
 A saturated fleet has few steady readings: `k` swings between above the band
 and its dips into it by more than `DefaultMaxKDrift`, and on a two-namespace
@@ -962,6 +1304,144 @@ priced the key with (`SaturationAnalyzer.ITLOneSided`, kept per key in
 variant in `EvictStaleHistory`) for a line recorded as raised
 (`PinnedAtBPrior`). The scope is built by `itl.NewPriorScope`, which reads
 each analyzer's arguments map lazily, under its own lock.
+
+#### B from the floor below the band (issue #169, item 1)
+
+A key learns B only from a full fit. Many never make one: on the e1 and
+staircase recordings nearly every published line is pinned at the 6 ms
+default. Under `SwitchITLBaselineFromFloor`
+(`saturation-itl-baseline-from-floor`, on from the constructor, a replay
+turns it off; `itl_baseline_floor.go`) the admission sets
+`itl.Admission.BaselineFromFloor`:
+
+- **Readings.** The tracker keeps each key's steady readings below the band
+  (`k < MinK`, the replica past its settle and its fill still), the latest
+  `itl.BelowBandWindow` of them, for `itl.DefaultObservationMaxAge` (30 min):
+  the horizon of the readings the floor is paired with. A rollout or a shape
+  move clears them with the window, a sweep or a forget with the key, and a
+  reading at or above the band's bottom now is not read. A decode variant's
+  window is kept through a change of the model's request shape; its floor is
+  not: it is dropped on every cycle of the change (`floorOnShapeChange`,
+  the model's shape tracker, `shapeChangedWithin`), and read again from the
+  new shape's readings after it.
+- **Floor.** `itl.BelowBandFloor`, the 10th percentile by ITL once there are
+  `itl.BelowBandMinReadings`. The capacity planner reads the same floor
+  (`whatif.BelowBand.LeastITL`).
+- **B.** The floor is read at its own fill: B is the intercept of the line
+  through it and the mean of the pinned fit's readings (`floorIntercept`),
+  which on a true line is its B. Pinned at the floor's ITL as if read at no
+  fill, B would be high by `A x k_floor` and the line under the truth past
+  its readings. The readings' mean must sit at twice the floor's fill or
+  more (`floorMinGap`): there B errs by no more than the readings do; closer,
+  a 0.4 ms error in their mean moved B by 2.8 ms.
+- **Holds.** A held slope keeps the B it was fitted through (`heldSlope.pin`):
+  a slope fitted through the default holds through the default though a
+  floor is read since. The learned-state snapshot carries a floor slope's B
+  (`SlopeSnapshot.FloorB`, absent otherwise, so a snapshot written with the
+  switch off is as it was), and a restored slope holds with it.
+- **Ends.** A learned B ends it; the one-sided rule is set against the pinned
+  fit as against the default. With the switch on, `itl-fit` logs
+  `pinnedAtFloor`, `floor` and `floorK`; off, the line is as it was.
+- **The planner.** The capacity planner's replay turns it off
+  (`learnreplay.PlannerSwitches`, the regression of #318): on, it priced 14
+  backtest TPOT steps on seven recordings that it had refused as
+  `PinnedDefaultB`, more than 20 % under what was measured (ttft-three-pods
+  at 0.33-0.46 of measured), with no flag saying B was not measured.
+  `--assume-itl-b floor` still prices such a line through the floor's B,
+  flagged `AssumedITLB`. `TestPlannerSwitches_TheFloorBIsOffInThePlanner`
+  holds it off.
+
+`TestGoldens_ITLBaselineFromFloorReplicas` holds what it moves. On e1 the
+floor pins 9.3-12.3 ms, and decode asks for one replica fewer on 18 of 762
+cycles. On the staircases and three-pods it pins 0.4-3.8 ms, under the
+default (b-on's own full fits learned 1.4-2.4 ms): mu falls 12-31 %,
+and three-pods asks for one replica more on 31 of 203 cycles.
+
+It is on from the constructor after a GPU check on a Qwen3-32B P/D fleet on
+H200 (TP 2, prefill pinned at 2, decode between 1 and 3). Replayed with the
+switch on, the decode line at 8 requests a second, with no full fit, was
+pinned at B 10.55-10.96 ms (medians 10.67-10.92 ms); the clients' TPOT
+10th percentile at 1 request a second was 11.4 ms, 4-6 % above the median
+B, on two separate runs. The off arm's recording replayed with the switch
+on gave the same B within 0.3 ms. Live,
+decode asked for 2 replicas with the switch on and off at 8 requests a
+second, at TPOT p90 16 ms both. A full fit, here only in overload, ends the
+floor's B as before. The run had no `tpot` target, so it did not exercise the
+TPOT bound on a floor-pinned line; its unit tests hold that.
+
+The floor is read again each cycle from readings at most
+`itl.DefaultObservationMaxAge` (30 min) old. A fleet held inside the band for
+longer than that, with no replica below it, reads no floor. Without the next
+switch its line went back to the default B until it next ran at low load (a
+2026-11-21 probe: pinned at the floor to 29.0 min in the band, the default
+from 29.2 min, the slope 40 % steeper), a step in decode capacity with no
+change in load.
+
+#### The floor's B held (issue #333)
+
+Under `SwitchITLFloorBaselineHeld` (`saturation-itl-floor-baseline-held`, on
+from the constructor, a replay turns it off; `itl_baseline_floor.go`) the
+admission sets `itl.Admission.HoldsFloorBaseline`. A key with no learned B
+that reads no floor B this cycle (no floor, or `floorIntercept` refused it)
+is pinned through the B it last read from a floor (`Tracker.heldFloorB`):
+
+- **Where it is kept.** On the key's held slope (`heldSlope.floorB`, with
+  `floorBAt`, when it was read from a floor), which every pinned fit writes
+  again with the B it pinned through. The learned-state snapshot carries it
+  (`SlopeSnapshot.FloorB`, and `FloorBAt`, absent when unknown), and a
+  restored slope brings it back with its stamp; a stamp past the clock skew
+  comes back as unknown.
+- **How it ages.** As learned figures do: it is swept and forgotten with
+  the key, a slope is restored only within `BucketRetention` of its last
+  fit, and the B is held for at most `Admission.SlopeHoldFor`
+  (`BucketRetention`, 7 days by default) after it was read from a floor,
+  so a request shape that drifts too slowly to count as a move is not
+  held against for ever. A B of unknown age, from a snapshot written
+  without the stamp, is held.
+- **What ends it.** A newer floor's B replaces it, and a full fit's learned
+  B replaces it. Evidence against it ends it:
+  - a rollout or a shape move that drops the floor's readings
+    (`clearWindowLocked`, `floorOnShapeChange`). The B was read under an
+    engine or a shape the key no longer runs (`heldSlope.floorBGone`,
+    exported as `SlopeSnapshot.FloorBGone`). An old shape's floor sets a B
+    under the truth, which is why the floor itself is dropped there.
+  - a floor read this cycle that sits under the held B, even one
+    `floorIntercept` refused. A floor's ITL is an upper bound on B.
+  - the pinned readings' 10th percentile by ITL under it, since no line
+    through B passes readings below it. One noisy reading does not end it.
+  - a slope fitted under other engine arguments (`Admission.mayHold`'s
+    rule).
+
+  The pinned line is then on the default B, as before. A slope already held
+  (too few settled readings) still pairs its A with the B it was fitted
+  through (`heldSlope.pin`), as before this switch.
+- **The planner.** The capacity planner's replay turns it off
+  (`learnreplay.PlannerSwitches`): held, it priced decode on hours of the
+  staircase-b-off and three-pods recordings that the planner refuses as `PinnedDefaultB`,
+  and no check yet says those figures do not read under what was measured.
+- **Log.** With the switch on, a floor-pinned `itl-fit` also logs
+  `floorBHeld` (this cycle read no floor) and `floorBAge` (how long ago the
+  B was read from a floor, `-1s` when unknown); off, the line is as it was.
+
+`TestITLFloorBaselineHeld_AnalyzeHoldsTheFloorThroughAnHourInTheBand` runs a
+decode fleet through `Analyze` for an hour in the band after a stretch below
+it: B, the slope and the service rate are flat on all 240 cycles; with the
+switch off B steps from 1.6 ms to the 6 ms default at 30 min, the slope
+falls 43 % and the service rate rises 26 % (on this line, under the default,
+the step asks for fewer replicas; on a line over it, as on the GPU check's
+fleet, it asks for more).
+
+`TestGoldens_ITLFloorBaselineHeldReplicas` holds what it moves against the
+floor alone. e1, e1-tuned and pd-restart do not move. The staircases hold the
+floor's B on 64, 23 and 49 cycles where it went back to the default, and ask
+for no replica more or fewer. Three-pods does not move: every cycle it would
+hold is in a shape change, which ends the hold (before that rule, it held
+43 cycles and asked one replica more on 5). No cycle of any fixture asks for
+fewer. Replayed on the live recordings of two GPU runs (fourteen
+recordings, every arm), it moves no decode ask on any cycle. On two arms the
+line went back to the default B mid-run for about 12 minutes (9.8 ms to
+6.0 ms, then 11.7 ms), where the readings' mean fill came under twice the
+floor's and `floorIntercept` refused it; held, it keeps 9.8 ms there.
 
 #### When a replica's settle starts (learner PR 4a)
 
@@ -1180,7 +1660,11 @@ above the derived figure (`measuredYieldsToDerived`, `muChoice`):
   2x it this cycle (latched down to 1.6x): that replica sustains what it
   serves (`servedBounds`,
   `TestMuChoice_ALowMeasurementAServedRateContradictsYields`). With no line
-  there is nothing to yield to, and the measurement stands.
+  there is nothing to yield to, and the measurement stands, except on
+  prefill, which never has a line: there the measurement yields to the
+  highest rate a Ready replica served, by the same 2x and 1.6x latch
+  (`servedOverMeasured`, bucket `served-max`, reason
+  `yield-served-no-derived`, `TestServedOverMeasured_LatchesAtTheReturnRatio`).
 - **Its full siblings serve more.** A measurement under
   `SiblingMuTolerance` (0.8) of the lower median rate served by the
   variant's Ready replicas with a full cache, queued ones included, yields
@@ -1527,7 +2011,14 @@ owe different halves of the same request:
 | single role | — | `inputTokens + outputTokens` |
 
 The two hit rates are not the same figure: prefill is discounted at **its own**
-role's hit rate, because prefill is where the prefix cache lives.
+role's hit rate, because prefill is where the prefix cache lives. That rate is
+the role's computed hit (`fleetComputedHitRate`: one less the computed prompt
+tokens over the whole prompt tokens, the capacity planner's
+`whatif.PromptWindow.ComputedHit`), which counts an offload tier's and a KV
+connector's hits as well as the GPU's; the GPU prefix-cache hit rate only where
+no prefill row reads the computed tokens. The throughput key, mu's conversion,
+the served bound and this charge all take it, so the floor's quotient is a
+replica count.
 
 `withExpectedOutputTokens` fills `avgOutput` for output-generating replicas
 reporting none, so a cold fleet does not price its queue at zero — `mu` divides
@@ -1630,6 +2121,46 @@ Two hold rules gate ordering, both measured rather than reasoned:
   changed to, which is the whole reason it exists.
 
 Both are covered in [analyzer-evidence.md](analyzer-evidence.md).
+
+On P/D the router's queue is charged to prefill alone. Where decode binds,
+as under flow control with decode full, decode is then sized for the arrivals
+only and drains the backlog by its target-fill headroom: the property case
+`known-truth/floor/flow-control-unlearned-mu-pd-decode` orders 0.45-0.85 of
+what the fleet needs (issue llm-d-incubation/llm-d-scaling-manager#51). The
+replay switch `saturation-decode-owes-router-backlog`
+(`SwitchDecodeOwesRouterBacklog`, `decode_router_backlog.go`) also charges
+decode `min(Q/H, rate)`, H its drain horizon. With a prefill floor term, rate
+is the prefill the analyzer orders times prefill's mu, less lambda, so it is
+about 0 where prefill binds. With none, decode is charged the whole queue
+times a weight read from two things, each the median of the last 4 cycles:
+
+- its KV fill (busiest-rank usage, mean over its ready replicas): none at 0.9
+  of `kvCacheThreshold`, full at the threshold. Flow control holds requests
+  once the engines read saturated, so a decode that holds them back is at the
+  threshold. In the property cases a decode-bound decode reads 0.85-0.95 and
+  one behind a prefill bottleneck 0.09-0.43.
+- its served share, completions over ready replicas times its mu: none at
+  0.80, full at 1.0. A full decode that completes well under its mu is full of
+  long requests, not binding. The band is wide because the share alone cannot
+  separate the cases: they read 0.54-0.92 and 1.04-1.15, and completions read
+  20% high lift the first to 1.10.
+
+A share above 1.25 is a mu error, not a binding decode: nothing is owed, and
+the log says `mu-suspect`. The weight falls by at most a quarter a cycle, so
+the charge does not appear and vanish with each reading. Decode's own queue
+is not evidence: flow control keeps it empty where decode binds. With the
+switch on, the floor log line carries `routerBacklogOwed`,
+`routerBacklogOwedBy` (`prefill-spare`, `decode-at-mu`, `mu-suspect`),
+`decodeServedShare` and `decodeKvFill` on decode. On, the case passes as
+`-owes-backlog` (seeds 1-100), and prefill-bound P/D is unchanged, also with
+decode's KV raised to 0.70-0.80, with completions read 10% and 20% high, and
+with each request reading twice the context under
+`kv-per-request-above-context` (on from the constructor).
+`saturation-decode-owes-router-backlog` is off from the constructor: the
+controller keeps the old charge until
+a P/D run checks it. No controller golden moves; replayed on,
+`ttft-staircase-c-on` asks one more decode replica on 16 of its 584
+role-cycles, in the runaway step.
 
 ### The prefill bound
 
@@ -1965,7 +2496,7 @@ passed through `prefillBounds`). Nothing sizes from it.
 
 | Figure | From | Refused |
 | --- | --- | --- |
-| `V_P`, computed tokens/s | busy minutes (median of at least 5 over the last 30 minutes, `prefill.BusyWindow`; a minute is busy when the row's `QueueMin` was read and is above zero, the pod's KV is not full and decode is not back-pressuring; a lower bound, `DataParallelRanks`, when any came from a multi-rank pod; switch `prefill-busy-minutes`), else the peak under a queue sustained over 3 minutes, else the back-pressure bound (at least 2 readings). The last two are lower bounds. `QueueMin` is collected in a namespace with a TTFT target and while a learner recording is on, so elsewhere in a default production install only the peak under a queue is live; the bound needs `enablePrefillThroughputBound` | `NoPrefillCapacity`, logged with `queuedMinutes` (over the 6 h kept), `longestQueuedRun` and `busyMinutes` (over the 30-minute window; not comparable with `queuedMinutes`) to say which source fell short, with `busyMinutesOn`, `queueMinPods` and `kvFullPods`; `SGLangNoComputedTokens` on SGLang |
+| `V_P`, computed tokens/s | busy minutes (median of at least 5 over the last 30 minutes, `prefill.BusyWindow`; a minute is busy when the row's `QueueMin` was read and is above zero, the pod's KV is not full and decode is not back-pressuring; a lower bound, `DataParallelRanks`, when any came from a multi-rank pod; switch `prefill-busy-minutes`), else the peak under a queue sustained over 3 minutes, else the back-pressure bound (at least 2 readings). The last two are lower bounds; with the planner-only switch `prefill-vp-floor-served` (`prefill.Cycle.VPFloorServed`) a lower bound is raised to the highest rate a pod sustained over 3 minutes, queued or not (`Estimate.VPServedPeak`, `VPFlooredAtServed`); with the planner-only switch `prefill-vp-served-unqueued` (`prefill.Cycle.VPServedUnqueued`), where no source has a reading, that served peak is `V_P` itself (`prefill.SourceServedPeak`, a lower bound with `VPLowerBoundReason` `NeverQueued`), from which the planner prices the knee only (`whatif.Prefill.VPServedOnly` refuses every TTFT). With the planner-only switch `prefill-vp-occupancy-plateau` (`prefill.Cycle.VPOccupancyPlateau`, `prefill/plateau.go`), a `V_P` refused for want of a queue, or a lower bound under it, is read from the plateau of a row's served computed tokens against its requests in prefill per engine (completions a second times `AvgPrefillTime`, over the ranks): source `occupancy-plateau`, `V_P` where the curve flattened (within 10% over 1.5x of occupancy, 15 minutes, every minute at 1 or more), a lower bound where it was still rising (`Estimate.VPPlateau`, `VPPlateauFlat`, `VPPlateauSpan`, `VPPlateauMinutes`). With the planner-only switch `prefill-vp-lone-rate` (`prefill.Cycle.VPLoneRate`, `prefill/lonerate.go`), a `V_P` refused for want of a queue, or a lower bound, is read from light load: the median of a row's computed tokens a request over `AvgPrefillTime`, times its ranks, over at least 10 minutes at under 0.3 requests in prefill per engine and within 30% of the prompt the cycle carries; source `lone-rate`, taken only where the served peak is at most 10% over it, recorded otherwise as a lower bound (`Estimate.VPLone`, `VPLoneMinutes`, `VPLoneIsVP`). With the planner-only switch `prefill-vp-service-line` (`prefill.Cycle.VPServiceLine`, `prefill/serviceline.go`), a `V_P` refused for want of a queue, or a served peak (`NeverQueued`) at or under it, is read from the prefill service line (a `V_P` read under a queue, a lower bound or not, stands): each timed minute's `AvgPrefillTime` inverted for processor sharing, `S = T/(1 + x)` with `x` the requests in prefill per engine, fitted by least squares against the computed tokens a request, `S(x) = s0 + x/V`, over at least 30 minutes whose prompts spread 1.5x between the 10th and 90th percentiles, with a slope above zero whose standard error is at most 10% of it and `s0` at 0 or above; `V_P = ranks * E[x] / (s0 + E[x]/V)` at the minutes' mean computed prompt, source `service-line`, not a bound (`Estimate.VPLine`, `VPLineS0`, `VPLineSlope`, `VPLineMinutes`, `VPLineRefused`). With the planner-only switch `prefill-vp-prompt-coverage` (`prefill.Cycle.VPPromptCoverage`), `V_P` carries the 10th and 90th percentiles of the effective prompts of the minutes it rests on (`Estimate.VPPromptLow`, `VPPromptHigh`); the what-if model flags a price at a mean prompt more than 1.2x outside them `VPPromptNotCovered` (out of region) and prices no TTFT from it. `QueueMin` is collected in a namespace with a TTFT target and while a learner recording is on, so elsewhere in a default production install only the peak under a queue is live; the bound needs `enablePrefillThroughputBound` | `NoPrefillCapacity`, logged with `queuedMinutes` (over the 6 h kept), `longestQueuedRun` and `busyMinutes` (over the 30-minute window; not comparable with `queuedMinutes`) to say which source fell short, with `busyMinutesOn`, `queueMinPods` and `kvFullPods`; `SGLangNoComputedTokens` on SGLang |
 | `a`, seconds | an untrimmed fit of `AvgServiceTime` against the effective prompt (`PrefillComputedTokenRate / RequestRate`) over low-load minutes (no queue, occupancy at most 0.1, prompt steady within 10% of every reading in the last 2 minutes, with at least one there), plus the least `AvgTTFT - AvgServiceTime`. `1/slope` is logged as `slopeBound`, an upper bound on `V_P` for validation only. On `ols-sweep`: intercept 8.36 ms, overhead 2.68 ms, `a` 11.04 ms, `slopeBound` about 520k tok/s | aggregated, fewer than 5 minutes, prompts spanning less than 1.5x between the second shortest and the second longest (so each end holds two minutes), one prompt length throughout (`NoPromptVariance`), a non-positive slope or intercept |
 | `f` | the busiest pod's share of computed tokens over the mean, less the expected max of `N_p` Poisson counts, over minutes with at least 100 requests a pod on average; median of at least 5. It reads low on a real imbalance at few requests (2:1:1:1 reads about 1.50 for 1.6 at 100 a pod) and high on equal pods with variable prompts (about 1.03 at `Cs²` = 1); `imbalance.go` says why. Above 10,000 requests a pod the Poisson excess is its normal approximation (within 0.33% of the exact sum there, up to 64 pods), so its cost does not grow with the rate | `OnePod`, `NoComputedTokens`, `TooFewImbalanceMinutes` |
 
@@ -2194,8 +2725,8 @@ the per-variant `replica-capacity-summary` stands in for them.
   spread of output lengths priced into `kvReqPerSeq` (1 is none, or none
   read); `residentKVPerSeq` is the KV the running requests were measured to
   hold, over `residentRunning` requests, and `residentKVBound` which bound
-  `kvReqPerSeq` held it to (`none`, `lower`, `upper`, `no-hit`,
-  `no-reading`, `off`; issue ev-shindin/llm-scaling-manager#277), and `residentKVBoundFleet` the same for
+  `kvReqPerSeq` held it to (`none`, `lower`, `upper`, `above-context`,
+  `no-hit`, `no-reading`, `off`; issue ev-shindin/llm-scaling-manager#277), and `residentKVBoundFleet` the same for
   `kvReqFleet`;
   `muShortWindow` says whether the pair moved to the short window.
   It, and every ITL line (`itl-window`, `itl-fit`, `itl-fit-declined`,

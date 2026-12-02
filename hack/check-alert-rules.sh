@@ -33,7 +33,8 @@
 #      metrics-collection-alerts: a failing scaling query raises
 #      LLMSMMetricsCollectionFailing; a failing learner_recording query, which
 #      feeds only a learner recording, does not, nor does a ttft_inputs one,
-#      which feeds only the shadow TTFT pricing.
+#      which feeds only the shadow TTFT pricing, nor a slo_model_inputs one,
+#      which feeds only the slo analyzer's shadow v2 latency models.
 #      scaler-reach-alerts: an external scaler no client reaches pages once
 #      per controller namespace after its for:, and stops once KEDA reaches
 #      it again.
@@ -84,8 +85,8 @@ for t in "$TESTS"/*.test.yaml; do
   RAN=$((RAN + 1))
 done
 # Every file, or a rename silently drops one.
-if [ "$RAN" -ne 8 ]; then
-  echo "FAIL: $RAN alert test files ran, not 8. Update the count deliberately." >&2
+if [ "$RAN" -ne 9 ]; then
+  echo "FAIL: $RAN alert test files ran, not 9. Update the count deliberately." >&2
   exit 1
 fi
 echo "ok: alert rules parse and the alert tests pass ($RAN files)"

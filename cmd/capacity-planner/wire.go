@@ -6,7 +6,9 @@ import (
 	"time"
 
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/engines/analyzers/learnreplay"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/balance"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/whatifapi"
 )
 
 // The -o json wire format. The library carries no json tags
@@ -37,6 +39,8 @@ type wireOutput struct {
 	// Error is a usage or internal error met before any answer, with -o
 	// json: the output then holds only it, the question and the exit code.
 	Error *wireError `json:"error,omitempty"`
+	// SelfCheck is the planner checked on the recording beside the answer.
+	SelfCheck *whatifapi.SelfCheck `json:"selfCheck,omitempty"`
 }
 
 // wireError is an error met before any answer.
@@ -116,23 +120,37 @@ type wireTTFT struct {
 	// VP is V_P, tokens/s, as learned or assumed (VPSource); VPOrigin is P1's
 	// source, and VPPromptTokens the prompt it was read at. VPLearned is P1's
 	// figure an --assume-vp stands in place of, and FixedLatencyLearned the
-	// one an --assume-a does.
+	// one an --assume-a does. VPWholePromptTokens and VPPromptHitRate are
+	// the whole prompt, prefix hits included, and the prefix-cache hit rate
+	// V_P was read at; WholePromptTokens and PromptHitRate the question's,
+	// beside PromptTokens. Each pair is absent where the whole prompt is
+	// unknown.
 	VP                  float64  `json:"vp,omitempty"`
 	VPSource            string   `json:"vpSource,omitempty"`
 	VPOrigin            string   `json:"vpOrigin,omitempty"`
 	VPPromptTokens      float64  `json:"vpPromptTokens,omitempty"`
+	VPWholePromptTokens float64  `json:"vpWholePromptTokens,omitempty"`
+	VPPromptHitRate     *float64 `json:"vpPromptHitRate,omitempty"`
+	WholePromptTokens   float64  `json:"wholePromptTokens,omitempty"`
+	PromptHitRate       *float64 `json:"promptHitRate,omitempty"`
 	VPLearned           *float64 `json:"vpLearned,omitempty"`
 	FixedLatencySeconds float64  `json:"fixedLatencySeconds,omitempty"`
 	FixedLatencySource  string   `json:"fixedLatencySource,omitempty"`
 	FixedLatencyLearned *float64 `json:"fixedLatencyLearned,omitempty"`
 	Imbalance           float64  `json:"imbalance,omitempty"`
 	ImbalanceSource     string   `json:"imbalanceSource,omitempty"`
-	PromptTokens        float64  `json:"promptTokens,omitempty"`
-	PromptSource        string   `json:"promptSource,omitempty"`
-	PromptFromCycle     int      `json:"promptFromCycle,omitempty"`
-	PromptToCycle       int      `json:"promptToCycle,omitempty"`
-	PromptCV            float64  `json:"promptCV,omitempty"`
-	PromptCVSource      string   `json:"promptCVSource,omitempty"`
+	// ImbalanceCurveFloor and ImbalanceCurveExcess are f against the load
+	// priced (--prefill-f-load-curve, whatif.Prefill.ImbalanceCurveFloor),
+	// fitted over ImbalanceCurveMinutes minutes; absent where none is.
+	ImbalanceCurveFloor   float64 `json:"imbalanceCurveFloor,omitempty"`
+	ImbalanceCurveExcess  float64 `json:"imbalanceCurveExcess,omitempty"`
+	ImbalanceCurveMinutes int     `json:"imbalanceCurveMinutes,omitempty"`
+	PromptTokens          float64 `json:"promptTokens,omitempty"`
+	PromptSource          string  `json:"promptSource,omitempty"`
+	PromptFromCycle       int     `json:"promptFromCycle,omitempty"`
+	PromptToCycle         int     `json:"promptToCycle,omitempty"`
+	PromptCV              float64 `json:"promptCV,omitempty"`
+	PromptCVSource        string  `json:"promptCVSource,omitempty"`
 	// PromptCVRead is the histogram's figure an --assume-prompt-cv stands in
 	// place of, and ArrivalCV2 Ca^2 from --arrival-cv2: absent with neither.
 	PromptCVRead   *float64 `json:"promptCVRead,omitempty"`
@@ -142,6 +160,15 @@ type wireTTFT struct {
 	// measured, omitted, or "decode engine" where that TTFT holds it.
 	TransferSecondsPerToken float64 `json:"transferSecondsPerToken,omitempty"`
 	TransferSource          string  `json:"transferSource,omitempty"`
+	// TierLoad is the load of a request's cached KV from a tier outside
+	// the GPU, as slo.SwitchTTFTTierLoad prices it (tierLoad); absent with
+	// the switch off, or where it prices none.
+	TierLoad *wireTierLoad `json:"tierLoad,omitempty"`
+	// HitAtCount is the prefix hit priced at a prefill count other than
+	// the recorded one, as saturation.SwitchPrefillHitAtCount prices it
+	// (priceHitAtCount); absent with the switch off, or at the recorded
+	// count.
+	HitAtCount *wireHitAtCount `json:"hitAtCount,omitempty"`
 	// DecodeSide is how decode's part was priced: line, "decode engine" or
 	// omitted; the two figures are the decode engine's measured pair.
 	DecodeSide             string  `json:"decodeSide,omitempty"`
@@ -172,7 +199,11 @@ type wireTTFT struct {
 	RouterHopSource             string   `json:"routerHopSource,omitempty"`
 	DecodePerStep               float64  `json:"decodePerStep,omitempty"`
 	FlowControl                 string   `json:"flowControl,omitempty"`
-	Assumed                     []string `json:"assumed"`
+	// RouterPolicy is what the router scores, read from its series
+	// (learnreplay.State.RouterPolicy); absent where the source holds none
+	// of them. It sets no price: --load-aware-router still does.
+	RouterPolicy *balance.RouterPolicy `json:"routerPolicy,omitempty"`
+	Assumed      []string              `json:"assumed"`
 }
 
 // wireInputs is what a variant was priced from.
@@ -181,14 +212,18 @@ type wireInputs struct {
 	FillBand       wireInterval `json:"fillBand"`
 	CapacityTokens float64      `json:"capacityTokens"`
 	KVPerRequest   float64      `json:"kvPerRequest"`
-	Shape          wireShape    `json:"shape"`
-	BatchCap       int64        `json:"batchCap"`
-	BatchCapSource string       `json:"batchCapSource"`
-	Ranks          int          `json:"ranks"`
-	Replicas       int          `json:"replicas"`
-	ReplicasFrom   string       `json:"replicasFrom"`
-	Headroom       *float64     `json:"headroom,omitempty"`
-	Rate           *float64     `json:"rate,omitempty"`
+	// KVPerRequestSource says where KVPerRequest came from: measured on the
+	// decode rows, that reading scaled to a stated shape, or the whole
+	// context with no reading (pricedVariant.residentKV).
+	KVPerRequestSource string    `json:"kvPerRequestSource"`
+	Shape              wireShape `json:"shape"`
+	BatchCap           int64     `json:"batchCap"`
+	BatchCapSource     string    `json:"batchCapSource"`
+	Ranks              int       `json:"ranks"`
+	Replicas           int       `json:"replicas"`
+	ReplicasFrom       string    `json:"replicasFrom"`
+	Headroom           *float64  `json:"headroom,omitempty"`
+	Rate               *float64  `json:"rate,omitempty"`
 	// RateSource says what set Rate where a flag did not: the prefill knee.
 	RateSource string    `json:"rateSource,omitempty"`
 	TPOT       *wireTPOT `json:"tpot,omitempty"`
@@ -204,9 +239,11 @@ type wireShape struct {
 	InputSource  string  `json:"inputSource"`
 	OutputTokens float64 `json:"outputTokens"`
 	OutputSource string  `json:"outputSource"`
-	// OutputDispersion is D = E[O^2]/E[O]^2 as read, the KV per request priced
-	// at ILeff + D*OL/2; absent with no output-length histogram, where it is
-	// flagged OutputSpreadUnread and priced at ILeff + OL/2.
+	// OutputDispersion is D = E[O^2]/E[O]^2 as read: it sets the shape's KVreq,
+	// ILeff + D*OL/2, and the whole context a decode request is priced at with
+	// no resident reading, IL + D*OL/2 (kvPerRequestSource); absent with no
+	// output-length histogram, where it is flagged OutputSpreadUnread and read
+	// as 1.
 	OutputDispersion float64 `json:"outputDispersion,omitempty"`
 	PrefixHitRate    float64 `json:"prefixHitRate"`
 	FromCycle        int     `json:"fromCycle"`
@@ -241,6 +278,33 @@ type wireLine struct {
 	TierChanges int `json:"tierChanges"`
 	// Check is the line against the recording's rows, absent with no line.
 	Check *wireLineCheck `json:"check,omitempty"`
+	// AssumedB is what --assume-itl-b did to the line, absent without it.
+	AssumedB *wireAssumedB `json:"assumedB,omitempty"`
+}
+
+// wireAssumedB is a stated intercept B (interceptAssumption) on the wire.
+// Source is stated or floor; Applied says the line was refitted through
+// Seconds, and Why, when it was not, says why. FloorSeconds and FloorFill
+// are the floor below the band B was read from, DefaultA the slope on the
+// default intercept.
+type wireAssumedB struct {
+	Source       string  `json:"source"`
+	Applied      bool    `json:"applied"`
+	Seconds      float64 `json:"seconds,omitempty"`
+	Why          string  `json:"why,omitempty"`
+	FloorSeconds float64 `json:"floorSeconds,omitempty"`
+	FloorFill    float64 `json:"floorFill,omitempty"`
+	DefaultA     float64 `json:"defaultA,omitempty"`
+}
+
+// wireAssumed is pv's stated intercept on the wire, nil with none asked.
+func wireAssumed(pv pricedVariant) *wireAssumedB {
+	a := pv.itlB
+	if !a.Asked {
+		return nil
+	}
+	return &wireAssumedB{Source: a.Source, Applied: a.Applied, Seconds: a.Seconds, Why: a.Why,
+		FloorSeconds: a.FloorSeconds, FloorFill: a.FloorFill, DefaultA: a.DefaultA}
 }
 
 // wireLineCheck is whatif.LineCheck on the wire. Status is ok,
@@ -320,14 +384,24 @@ type wireResult struct {
 
 // wireAnswer is whatif.Answer on the wire.
 type wireAnswer struct {
-	Value float64       `json:"value"`
-	Unit  string        `json:"unit"`
-	Band  *wireInterval `json:"band,omitempty"`
-	Basis wireBasis     `json:"basis"`
-	Flags []string      `json:"flags"`
+	Value float64   `json:"value"`
+	Unit  string    `json:"unit"`
+	Band  *wireBand `json:"band,omitempty"`
+	// Kappa is the decode loop's condition number at the figure's rate,
+	// g/(1-g) with g the loop gain (whatif.Kappa): a relative error in the
+	// ITL line's slope moves the fill about kappa times as much, and the
+	// TPOT read there as much or, with a KV pull, up to once more. On every
+	// forward decode figure (the knee, the operating
+	// rate and the TPOTs); absent on an inverse one, on a TTFT, and where
+	// the gain is not under 1. It moves no figure.
+	Kappa *float64  `json:"kappa,omitempty"`
+	Basis wireBasis `json:"basis"`
+	Flags []string  `json:"flags"`
 	// Sensitivity is the figure's span at V_P and f either way, absent on a
 	// figure that does not rest on them.
 	Sensitivity *wireSensitivity `json:"sensitivity,omitempty"`
+	// Validation is the envelope's verdict on the figure (envelope.go).
+	Validation *whatifapi.Validation `json:"validation,omitempty"`
 }
 
 // wireSensitivity is whatif.Sensitivity on the wire: Refused is a corner's
@@ -362,16 +436,21 @@ type wireTTFTAnswer struct {
 	Parts wireTTFTParts `json:"parts"`
 	// Sensitivity is as on wireAnswer.
 	Sensitivity *wireSensitivity `json:"sensitivity,omitempty"`
+	// Validation is the envelope's verdict on the figure (envelope.go).
+	Validation *whatifapi.Validation `json:"validation,omitempty"`
 }
 
 // wireTTFTParts is the figures beside the union bound, and its parts' means,
-// in seconds.
+// in seconds; kvPullUtilization is the KV pull stage's utilization on one
+// decode pod (whatif.TTFTParts.KVPullUtilization), 0 where kvPullWait is not
+// priced.
 type wireTTFTParts struct {
 	Independent           float64 `json:"independent"`
 	Pooled                float64 `json:"pooled"`
 	DecodeShare           float64 `json:"decodeShare"`
 	EngineWait            float64 `json:"engineWait"`
 	KVPullWait            float64 `json:"kvPullWait"`
+	KVPullUtilization     float64 `json:"kvPullUtilization"`
 	OwnPrefill            float64 `json:"ownPrefill"`
 	DecodeWait            float64 `json:"decodeWait"`
 	FirstStep             float64 `json:"firstStep"`
@@ -385,9 +464,16 @@ type wireTTFTParts struct {
 	PrefillKnee           float64 `json:"prefillKnee"`
 	DecodeKnee            float64 `json:"decodeKnee"`
 	// RouterWait and BurstWait are the flow-control gate's waits, absent
-	// unless it is priced past the prefill onset (FlowControlWaitPriced).
+	// unless it is priced as a stage past the prefill onset
+	// (FlowControlWaitPriced with --price-router-wait; with
+	// --router-wait-in-prefill the wait is inside the prefill figure and
+	// they stay absent).
 	RouterWait float64 `json:"routerWait,omitempty"`
 	BurstWait  float64 `json:"burstWait,omitempty"`
+	// TierLoad is the part of ownPrefill a request waits for its cached KV
+	// to load from a tier outside the GPU (wireTTFT.TierLoad), absent with
+	// none.
+	TierLoad float64 `json:"tierLoad,omitempty"`
 	// Onsets are the flow-control onsets, absent with flow control off.
 	Onsets *wireOnsets `json:"onsets,omitempty"`
 }
@@ -409,6 +495,21 @@ type wireBasis struct {
 	// PrefillOnlyRate is the rate the prefill side alone allows, on a TTFT
 	// rate; Floor and KneeRate then read the TTFT's (whatif.TTFTBasis).
 	PrefillOnlyRate float64 `json:"prefillOnlyRate,omitempty"`
+	// BatchBeyondFit is the batch the answer's fill runs past the most the
+	// decode line's fit rows held, where it is (flag BatchBeyondFit).
+	BatchBeyondFit *wireBatchBeyondFit `json:"batchBeyondFit,omitempty"`
+	// LoopGain is a decode TPOT's loop gain at its rate, with
+	// --decode-loop-gain (flag DecodeLoopGain where it is high).
+	LoopGain *whatifapi.LoopGain `json:"loopGain,omitempty"`
+}
+
+// wireBatchBeyondFit is whatif.BatchBeyondFit on the wire, in sequences an
+// engine rank: a pod's with one rank, and Ranks, absent then, says how many
+// a pod runs otherwise.
+type wireBatchBeyondFit struct {
+	Priced int64 `json:"priced"`
+	Fitted int64 `json:"fitted"`
+	Ranks  int   `json:"ranks,omitempty"`
 }
 
 // wireRefusal is whatif.Unanswerable on the wire.
@@ -436,6 +537,14 @@ type wireInterval struct {
 	Hi float64 `json:"hi"`
 }
 
+// wireBand is a result's bootstrap band, Lo to Hi, with Blocks, its
+// effective sample size (whatif.Interval).
+type wireBand struct {
+	Lo     float64 `json:"lo"`
+	Hi     float64 `json:"hi"`
+	Blocks int     `json:"blocks,omitempty"`
+}
+
 // The units a result's value is in.
 const (
 	unitRate    = "r/s"
@@ -451,13 +560,22 @@ func toWire(r whatif.Result, unit string) *wireResult {
 			BoundBy: []string{}, Tier: v.Basis.Tier,
 		}}
 		if v.Band != nil {
-			a.Band = &wireInterval{Lo: v.Band.Lo, Hi: v.Band.Hi}
+			a.Band = &wireBand{Lo: v.Band.Lo, Hi: v.Band.Hi, Blocks: v.Band.Blocks}
+		}
+		if k := v.Basis.Kappa; k != nil {
+			a.Kappa = ptrTo(*k)
 		}
 		for _, b := range v.Basis.BoundBy {
 			a.Basis.BoundBy = append(a.Basis.BoundBy, string(b))
 		}
 		if t := v.Basis.TTFT; t != nil {
 			a.Basis.Floor, a.Basis.KneeRate, a.Basis.PrefillOnlyRate = t.Floor, t.KneeRate, t.PrefillOnlyRate
+		}
+		if b := v.Basis.Batch; b != nil {
+			a.Basis.BatchBeyondFit = &wireBatchBeyondFit{Priced: b.Priced, Fitted: b.Fitted, Ranks: b.Ranks}
+		}
+		if g := v.Basis.LoopGain; g != nil {
+			a.Basis.LoopGain = whatifapi.LoopGainOf(*g)
 		}
 		for _, f := range v.Flags {
 			a.Flags = append(a.Flags, string(f))
@@ -477,9 +595,10 @@ func toWireTTFT(r whatif.Result) *wireTTFTResult {
 			Floor: v.Floor, KneeRate: v.PrefillKnee, BoundBy: []string{}, Tier: v.Tier,
 		}, Parts: wireTTFTParts{
 			Independent: v.Independent, Pooled: v.Pooled, DecodeShare: v.DecodeShare,
-			EngineWait: v.Parts.EngineWait, KVPullWait: v.Parts.KVPullWait, OwnPrefill: v.Parts.OwnPrefill, DecodeWait: v.Parts.DecodeWait,
+			EngineWait: v.Parts.EngineWait, KVPullWait: v.Parts.KVPullWait,
+			KVPullUtilization: v.Parts.KVPullUtilization, OwnPrefill: v.Parts.OwnPrefill, DecodeWait: v.Parts.DecodeWait,
 			FirstStep: v.Parts.FirstStep, DecodeEngine: v.Parts.DecodeEngine, RouterHop: v.Parts.RouterHop,
-			RouterWait: v.Parts.RouterWait, BurstWait: v.Parts.BurstWait,
+			RouterWait: v.Parts.RouterWait, BurstWait: v.Parts.BurstWait, TierLoad: v.Parts.TierLoad,
 			PrefillUtilization: v.PrefillUtilization, VPMarginApplied: v.VPMarginApplied,
 			WaitScale: v.WaitScale, WaitOffset: v.WaitOffset, DecodeWaitProbability: v.DecodeWaitProbability,
 			PrefillKnee: v.PrefillKnee, DecodeKnee: v.DecodeKnee,
@@ -506,7 +625,8 @@ func newWireOutput(question string, f *answerFlags, st *learnreplay.State, varia
 			FirstCycle: 1, LastCycle: st.Cycle, TotalCycles: st.Cycles, FirstAt: st.FirstAt, LastAt: st.At},
 		Bands: &wireBands{Method: "block bootstrap", BlockCycles: r.Block, Resamples: r.Resamples, Seed: r.Seed,
 			LoPercent: 10, HiPercent: 90},
-		Note: footer(st, variants),
+		Note:      footer(st, variants),
+		SelfCheck: f.checked,
 	}
 	if o := f.captured; o != nil {
 		roles := "role-of"
@@ -524,6 +644,9 @@ func newWireOutput(question string, f *answerFlags, st *learnreplay.State, varia
 func (w *wireOutput) addTTFTNote(fleets []*pricedFleet) {
 	if len(fleets) > 0 {
 		w.Note += "; " + footerNote(fleets)
+		if n := busyFleetNote(fleets); n != "" {
+			w.Note += "; " + n
+		}
 	}
 }
 
@@ -533,7 +656,8 @@ const sourcePrefillKnee = "headroom x prefill knee"
 // wire is the fleet's prefill role.
 func (o operatingTTFT) wire() wireRole {
 	return wireRole{Role: rolePrefill, Variant: o.fleet.variant, TTFT: &o.fleet.in, Results: wireResults{
-		Knee: toWire(o.knee, unitRate), TTFT: toWireTTFT(o.ttft)}}
+		Knee: validated(toWire(o.knee, unitRate), o.fleet.kneeValidation(o.knee)),
+		TTFT: validatedTTFT(toWireTTFT(o.ttft), o.fleet.ttftValidation(o.q.q, o.rate, o.ttft))}}
 }
 
 // inputsOf is the wire's account of what a variant was priced from.
@@ -542,16 +666,16 @@ func inputsOf(f *answerFlags, pv pricedVariant) *wireInputs {
 		Line: wireLine{A: pv.decode.Line.A, B: pv.decode.Line.B, Tier: pv.state.Tier,
 			BorrowedFrom: pv.state.BorrowedFrom, Readings: len(pv.state.LineReadings),
 			Resamples: pv.lines.Drawn, TierChanges: pv.lines.TierChanges(),
-			FromCycle: pv.state.ReadingsFrom, ToCycle: pv.state.ReadingsTo, Check: wireCheck(pv)},
+			FromCycle: pv.state.ReadingsFrom, ToCycle: pv.state.ReadingsTo, Check: wireCheck(pv), AssumedB: wireAssumed(pv)},
 		FillBand:       wireInterval{Lo: pv.decode.Band.Lo, Hi: pv.decode.Band.Hi},
-		CapacityTokens: pv.decode.CapacityTokens, KVPerRequest: pv.decode.KVPerRequest,
+		CapacityTokens: pv.decode.CapacityTokens, KVPerRequest: pv.decode.KVPerRequest, KVPerRequestSource: pv.kvSource,
 		Shape: wireShape{InputTokens: pv.shape.AvgInputTokens, InputSource: shapeMeasured,
 			OutputTokens: pv.shape.AvgOutputTokens, OutputSource: shapeMeasured, PrefixHitRate: pv.shape.PrefixHitRate,
 			FromCycle: pv.state.Shape.FromCycle, ToCycle: pv.state.Shape.ToCycle, Cycles: pv.state.Shape.Cycles,
-			OutputDispersion: pv.state.Shape.OutputDispersion},
+			OutputDispersion: pv.outputDispersion},
 		BatchCap: pv.perRank, BatchCapSource: pv.state.BatchCapSource,
 		Ranks: max(pv.state.Ranks, 1), Replicas: pv.decode.Replicas, ReplicasFrom: "recording",
-		Engine: engineOf(pv.state.Params),
+		Engine: engineOf(&pv.state),
 	}
 	if pv.assumedIL {
 		in.Shape.InputSource = shapeAssumed

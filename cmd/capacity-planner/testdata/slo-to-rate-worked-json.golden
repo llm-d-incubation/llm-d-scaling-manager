@@ -44,12 +44,12 @@
             "aboveBand": 0,
             "tooOld": 10,
             "past": 0,
-            "medianErrorPct": 3.0095802156512965,
-            "worstErrorPct": 4.353289520922821,
-            "signedErrorPct": -3.0095802156512965,
+            "medianErrorPct": 4.632585386172405,
+            "worstErrorPct": 8.10552975998107,
+            "signedErrorPct": -4.632585386172405,
             "fromCycle": 122,
             "toCycle": 131,
-            "rowKVPerRequest": 6501.878012338539,
+            "rowKVPerRequest": 6615.187416688883,
             "otherShape": true
           }
         },
@@ -59,6 +59,7 @@
         },
         "capacityTokens": 131072,
         "kvPerRequest": 1500,
+        "kvPerRequestSource": "measured below the prefix-hit discount, priced at it",
         "shape": {
           "inputTokens": 1000,
           "inputSource": "assumed",
@@ -86,7 +87,9 @@
           "gpuMemoryUtilization": 0.9,
           "gpuMemoryUtilizationSource": "not recorded",
           "blockSize": 128,
-          "blockSizeSource": "not recorded"
+          "blockSizeSource": "not recorded",
+          "attention": "unknown",
+          "moe": "unknown"
         }
       },
       "results": {
@@ -95,8 +98,9 @@
             "value": 11.316587731453538,
             "unit": "r/s",
             "band": {
-              "lo": 11.207013286686124,
-              "hi": 11.373692515251156
+              "lo": 11.178342495621493,
+              "hi": 11.397207342877529,
+              "blocks": 6
             },
             "basis": {
               "fill": 0.4740967917873882,
@@ -111,7 +115,12 @@
             "flags": [
               "AssumedShape",
               "OutputSpreadUnread"
-            ]
+            ],
+            "validation": {
+              "validated": false,
+              "label": "OUTSIDE VALIDATED REGION (rate at a TPOT target: never measured)",
+              "outside": "rate at a TPOT target: never measured"
+            }
           }
         }
       }

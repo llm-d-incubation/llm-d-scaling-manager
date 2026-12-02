@@ -1,9 +1,11 @@
 package saturation
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"slices"
 	"time"
 
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/domain"
@@ -30,6 +32,12 @@ func flowControlCases() []propCase {
 		{class: classKnownTruth, learner: "floor", name: "flow-control-unlearned-mu-decode", family: familyDirect, tuning: tunedDefault, check: checkFlowControlFloor(fcDecode, nil)},
 		{class: classKnownTruth, learner: "floor", name: "flow-control-unlearned-mu-pd-decode", family: familyDirect, tuning: tunedDefault, check: checkFlowControlFloor(fcPD, nil)},
 		{class: classKnownTruth, learner: "floor", name: "flow-control-unlearned-mu-pd-prefill-bound", family: familyDirect, tuning: tunedDefault, check: checkFlowControlFloor(fcPDPrefillBound, nil)},
+		{class: classKnownTruth, learner: "floor", name: "flow-control-unlearned-mu-pd-decode-owes-backlog", family: familyDirect, tuning: tunedDefault, check: checkFlowControlFloor(fcPD.owingBacklog(), nil)},
+		{class: classKnownTruth, learner: "floor", name: "flow-control-unlearned-mu-pd-prefill-bound-owes-backlog", family: familyDirect, tuning: tunedDefault, check: checkFlowControlFloor(fcPDPrefillBound.owingBacklog(), nil)},
+		{class: classKnownTruth, learner: "floor", name: "flow-control-unlearned-mu-pd-prefill-bound-decode-full-owes-backlog", family: familyDirect, tuning: tunedDefault, check: checkPrefillBoundDecodeFull},
+		{class: classKnownTruth, learner: "floor", name: "flow-control-unlearned-mu-pd-decode-owes-backlog-completions-high", family: familyDirect, tuning: tunedDefault, check: checkCompletionsHigh(fcPD)},
+		{class: classKnownTruth, learner: "floor", name: "flow-control-unlearned-mu-pd-prefill-bound-owes-backlog-completions-high", family: familyDirect, tuning: tunedDefault, check: checkCompletionsHigh(fcPDPrefillBound)},
+		{class: classKnownTruth, learner: "floor", name: "flow-control-unlearned-mu-pd-prefill-bound-owes-backlog-twice-the-context", family: familyDirect, tuning: tunedDefault, check: checkTwiceTheContext},
 		{class: classKnownTruth, learner: "floor", name: "flow-control-unlearned-mu-aggregated", family: familyDirect, tuning: tunedDefault, check: checkFlowControlFloor(fcAggregated, nil)},
 		{class: classKnownTruth, learner: "floor", name: "flow-control-unlearned-mu-dp8", family: familyDirect, tuning: tunedDefault, check: checkFlowControlFloor(fcDP8, nil)},
 		{class: classKnownTruth, learner: "k2", name: "above-k1-leaves-capacity", family: familyDirect, tuning: tunedDefault, check: checkK2AboveK1Capacity},
@@ -50,6 +58,22 @@ type fcShape struct {
 	prefillBound bool
 	// ranks is the engine ranks a pod runs (data parallel).
 	ranks int
+	// owesBacklog runs both runs with SwitchDecodeOwesRouterBacklog on
+	// (issue llm-d-incubation/llm-d-scaling-manager#51): decode is charged
+	// the router's queue prefill can hand on. Off, the constructor's
+	// default, decode-bound P/D under-orders (the ledgered pd-decode case).
+	owesBacklog bool
+	// switches are more replay switches both runs set on. One this build
+	// does not know (ReplaySwitchNames) is left out, so a case can name a
+	// switch another change adds, and runs it once both are in.
+	switches []string
+}
+
+// owingBacklog is s with SwitchDecodeOwesRouterBacklog on.
+func (s fcShape) owingBacklog() fcShape {
+	s.name += "-owes-backlog"
+	s.owesBacklog = true
+	return s
 }
 
 var (
@@ -212,12 +236,34 @@ type fcOutcome struct {
 // (flow control off), so k2 and mu are learned there. wrap, when set, edits
 // each of v's rows before the analyzer reads it (a mutant).
 func runFlowControl(s fcShape, g fcGen, learned bool, wrap func(*domain.ReplicaMetrics)) (fcOutcome, error) {
+	return runFlowControlLogged(context.Background(), s, g, learned, wrap)
+}
+
+// runFlowControlLogged is runFlowControl with Analyze logging to ctx's
+// logger.
+func runFlowControlLogged(ctx context.Context, s fcShape, g fcGen, learned bool, wrap func(*domain.ReplicaMetrics)) (fcOutcome, error) {
 	store := capacity.NewStore()
 	store.Update("test-ns", "test-model", "v", capacity.Record{AcceleratorName: "H200", GpuCount: s.ranks,
 		EngineParams: keyParams(fcMaxSeqs)}, propStart)
 	rig := newPropRig()
 	rig.a = NewSaturationAnalyzer(store)
 	rig.a.now = func() time.Time { return rig.clock }
+	rig.ctx = ctx
+	on := map[string]bool{}
+	if s.owesBacklog {
+		on[SwitchDecodeOwesRouterBacklog] = true
+	}
+	known := ReplaySwitchNames()
+	for _, name := range s.switches {
+		if slices.Contains(known, name) {
+			on[name] = true
+		}
+	}
+	if len(on) > 0 {
+		if err := rig.a.SetSwitchesForReplay(on); err != nil {
+			return fcOutcome{}, err
+		}
+	}
 	ready := rig.clock.Add(-time.Hour)
 	states := fcStates(s)
 	itlNoise := propRand(g.seed + 3<<32)
@@ -398,6 +444,121 @@ func checkFlowControlFloor(s fcShape, wrap func(*domain.ReplicaMetrics)) func(ui
 		}
 		return holds(nl.replicas <= max(lr.replicas, truth)*(1+propTruthTol), kindOverPriced, "%s: over both", msg)
 	}
+}
+
+// checkPrefillBoundDecodeFull: prefill-bound P/D whose decode reads full
+// (0.70-0.80 of its KV, by seed) for reasons other than the router's queue,
+// such as long requests. Prefill has no mu, decode still completes only what
+// prefill passes on, so with SwitchDecodeOwesRouterBacklog on decode is
+// owed none of the queue and orders what it orders off, within
+// propTruthTol. A decode charged on its fill alone ordered 1.4-3.1x that
+// (in review, seed 5 at 0.80: 8.13 decode replicas against a truth of 3.89).
+func checkPrefillBoundDecodeFull(seed uint64) error {
+	g := fcGenFor(fcPDPrefillBound, seed)
+	fill := 0.70 + 0.025*float64((seed-1)%5)
+	full := func(rm *domain.ReplicaMetrics) {
+		rm.KvCacheUsage, rm.KvUsageInstant = fill, fill
+		rm.TokensInUse = int64(fill * float64(rm.TotalKvCapacityTokens))
+	}
+	off, err := runFlowControl(fcPDPrefillBound, g, false, full)
+	if err != nil {
+		return err
+	}
+	on, err := runFlowControl(fcPDPrefillBound.owingBacklog(), g, false, full)
+	if err != nil {
+		return err
+	}
+	truth := fcTruth(fcPDPrefillBound, on, g)
+	msg := fmt.Sprintf("prefill-bound P/D, decode at %.3f of KV, rho %.2f, router queue %.0f: decode ordered %.3f replicas on, %.3f off, truth %.3f",
+		fill, g.rho, on.queue, on.replicas, off.replicas, truth)
+	if math.IsNaN(on.replicas) || math.IsNaN(off.replicas) {
+		return violation(kindNotLearned, "%s: no order", msg)
+	}
+	return holds(on.replicas <= off.replicas*(1+propTruthTol), kindOverPriced, "%s: on over off", msg)
+}
+
+// fcCompletionsHigh multiplies each decode row's completions by f: a
+// completion rate read f times high.
+func fcCompletionsHigh(f float64) func(*domain.ReplicaMetrics) {
+	return func(rm *domain.ReplicaMetrics) {
+		rm.RequestRate *= f
+		rm.GenerationTokenRate *= f
+	}
+}
+
+// checkCompletionsHigh: shape s with SwitchDecodeOwesRouterBacklog on and
+// decode's completions read 1.10 and 1.20 times high. A decode charged on
+// its served share alone took the whole queue at 1.10 where prefill binds
+// (in review, seeds 3 and 5 at 2.4x the truth). The order stays within
+// propTruthTol of the larger of the learned order (decode-bound) or the same
+// reading with the switch off (prefill-bound), and the truth.
+func checkCompletionsHigh(s fcShape) func(uint64) error {
+	return func(seed uint64) error {
+		g := fcGenFor(s, seed)
+		for _, f := range []float64{1.10, 1.20} {
+			on, err := runFlowControl(s.owingBacklog(), g, false, fcCompletionsHigh(f))
+			if err != nil {
+				return err
+			}
+			ref, err := runFlowControl(s, g, false, fcCompletionsHigh(f))
+			if err != nil {
+				return err
+			}
+			if !s.prefillBound {
+				if ref, err = runFlowControl(s.owingBacklog(), g, true, nil); err != nil {
+					return err
+				}
+			}
+			truth := fcTruth(s, on, g)
+			msg := fmt.Sprintf("%s, completions x%.2f, rho %.2f, router queue %.0f: decode ordered %.3f replicas on, reference %.3f, truth %.3f",
+				s.name, f, g.rho, on.queue, on.replicas, ref.replicas, truth)
+			if math.IsNaN(on.replicas) {
+				return violation(kindNotLearned, "%s: no order", msg)
+			}
+			if !(on.replicas <= max(ref.replicas, truth)*(1+propTruthTol)) {
+				return violation(kindOverPriced, "%s: over both", msg)
+			}
+		}
+		return nil
+	}
+}
+
+// switchKVAboveContext is the replay switch that prices a resident reading
+// above the context as read (llm-d-incubation/llm-d-scaling-manager#188), by
+// name. It is on from the constructor; the case names it so it stays on if
+// the default moves.
+const switchKVAboveContext = "kv-per-request-above-context"
+
+// checkTwiceTheContext: prefill-bound P/D whose decode rows report their
+// running count (RunningRequestsKnown, which fcRow does not set), each
+// request reading twice the context, 2,500 tokens. With the switch that
+// prices that reading on, decode's mu halves and its served share doubles,
+// past what a right mu allows: in review, the two switches together
+// ordered 27 decode replicas against a truth of 3.2. With
+// SwitchDecodeOwesRouterBacklog on as well, decode orders what it orders
+// with that switch alone, within propTruthTol, or the truth.
+func checkTwiceTheContext(seed uint64) error {
+	g := fcGenFor(fcPDPrefillBound, seed)
+	twice := func(rm *domain.ReplicaMetrics) {
+		rm.RunningRequests, rm.RunningRequestsKnown = int(float64(rm.TokensInUse)/(2*fcKVReq)), true
+	}
+	base := fcPDPrefillBound
+	base.switches = []string{switchKVAboveContext}
+	ref, err := runFlowControl(base, g, false, twice)
+	if err != nil {
+		return err
+	}
+	on, err := runFlowControl(base.owingBacklog(), g, false, twice)
+	if err != nil {
+		return err
+	}
+	truth := fcTruth(fcPDPrefillBound, on, g)
+	msg := fmt.Sprintf("prefill-bound P/D at twice the context, rho %.2f, router queue %.0f: decode ordered %.3f replicas with both switches, %.3f with the KV one, truth %.3f",
+		g.rho, on.queue, on.replicas, ref.replicas, truth)
+	if math.IsNaN(on.replicas) {
+		return violation(kindNotLearned, "%s: no order", msg)
+	}
+	return holds(on.replicas <= max(ref.replicas, truth)*(1+propTruthTol), kindOverPriced, "%s: over both", msg)
 }
 
 // checkK2AboveK1Capacity: each flow-control shape saturated at 0.85-0.95 of

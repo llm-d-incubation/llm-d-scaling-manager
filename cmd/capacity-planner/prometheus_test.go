@@ -299,7 +299,7 @@ var identityCases = []struct {
 	code int
 }{
 	{"replicas-to-slo", []string{"replicas-to-slo"}, 0},
-	{"replicas-to-slo at a rate", []string{"replicas-to-slo", "--rate", "5", "--decode", "2"}, 0},
+	{"replicas-to-slo at a rate", []string{"replicas-to-slo", "--rate", "4", "--decode", "2"}, 0},
 	{"replicas-to-slo at cycle 90", []string{"replicas-to-slo", "--cycle", "90"}, 0},
 	{"replicas-to-slo, an assumed ratio", []string{"replicas-to-slo", "--tpot-percentile", "90", "--assume-tpot-ratio", "1.3",
 		"--assume-output-tokens", "500"}, 0},
@@ -473,9 +473,17 @@ func TestPrometheus_TheSourceNamesTheWindow(t *testing.T) {
 // token over http): capture's and the --prometheus mode's, in text and in
 // -o json. It keeps its exit code and what errors.Is finds.
 func TestPrometheus_ErrorsNameNoSecret(t *testing.T) {
-	dead := httptest.NewServer(nil)
+	// dead closes every connection before it answers, so no query is
+	// answered and the HTTP client quotes the URL. A closed server's port
+	// would do the same until another test's server took it, and then a
+	// query was answered with a 404 that quotes no URL.
+	dead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if conn, _, err := http.NewResponseController(w).Hijack(); err == nil {
+			_ = conn.Close()
+		}
+	}))
+	t.Cleanup(dead.Close)
 	deadURL := dead.URL
-	dead.Close()
 	srv := sweepServer(t)
 	failing := sweepServer(t)
 	failing.Fail(queryOf(t, registration.QueryKvCacheUsage), "query processing would load too many samples")
@@ -763,7 +771,12 @@ func TestPrometheus_HelpListsTheWindowFlags(t *testing.T) {
 		assert.Contains(t, text, "-recording")
 	}
 	// windowFlags is every flag capture has but --prometheus, --namespace,
-	// --batch-cap and -o: a flag added to capture is refused without
+	// --batch-cap, -o, --lmcache-namespace (which names where the optional
+	// series are checked, and only capture prints them),
+	// --record-engine-detail and --record-router-detail (what only a capture
+	// writes) and --model-config
+	// (which the answers take with --recording too, so it is not refused
+	// without --prometheus): a flag added to capture is refused without
 	// --prometheus.
 	text, code := runCmd(t, "capture", "-h")
 	require.Equal(t, 0, code)
@@ -771,7 +784,7 @@ func TestPrometheus_HelpListsTheWindowFlags(t *testing.T) {
 	for _, line := range strings.Split(text, "\n") {
 		if strings.HasPrefix(line, "  -") {
 			name, _, _ := strings.Cut(strings.TrimPrefix(line, "  -"), " ")
-			if !slices.Contains([]string{"prometheus", "namespace", "batch-cap", "o"}, name) {
+			if !slices.Contains([]string{"prometheus", "namespace", "batch-cap", "o", "lmcache-namespace", "record-engine-detail", "record-router-detail", modelConfigFlag}, name) {
 				got = append(got, name)
 			}
 		}
@@ -780,7 +793,7 @@ func TestPrometheus_HelpListsTheWindowFlags(t *testing.T) {
 	slices.Sort(want)
 	assert.Equal(t, want, got)
 	assert.NotContains(t, want, "prometheus")
-	assert.Len(t, want, 17)
+	assert.Len(t, want, 18)
 }
 
 // queryOf is a registered query's PromQL in the sweep's namespace.

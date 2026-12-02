@@ -15,7 +15,7 @@ func TestSensitivity_TheWorkedExample(t *testing.T) {
 	q := workedTTFT("replicas-to-slo", "--ttft-percentile", "90")
 	text, _ := runCmd(t, q...)
 	assert.Regexp(t, `prefill knee +30\.00 r/s +\[25\.50 \.\. 34\.50\]`, text)
-	assert.Regexp(t, `TTFT p90 +373\.4 ms +\[\d+\.\d \.\. \d+\.\d\] +end to end`, text)
+	assert.Regexp(t, `TTFT p90 +375\.6 ms +\[\d+\.\d \.\. \d+\.\d\] +end to end`, text)
 	assert.Contains(t, text, "(bands: V_P +-15%, a sweep, not a confidence interval)", "one pod has one f")
 
 	out, _ := runCmd(t, append(q, "-o", "json")...)
@@ -55,7 +55,7 @@ func TestSensitivity_TheRateRows(t *testing.T) {
 	assert.Equal(t, 2, seen, out)
 
 	text, _ := runCmd(t, workedTTFT("slo-to-rate", "--ttft", "400ms@p95")...)
-	assert.Regexp(t, `UNVALIDATED; V_P ASSUMED \[\d+\.\d\d \.\. \d+\.\d\d\] at V_P \+-15%`, text)
+	assert.Regexp(t, `OUTSIDE VALIDATED REGION \(.+\); V_P ASSUMED \[\d+\.\d\d \.\. \d+\.\d\d\] at V_P \+-15%`, text)
 }
 
 // Where the prefill knee sets the operating rate the rate rests on V_P: it

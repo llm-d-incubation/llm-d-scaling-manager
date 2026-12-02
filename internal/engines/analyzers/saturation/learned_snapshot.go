@@ -220,6 +220,18 @@ type SlopeSnapshot struct {
 	A        float64   `json:"a"`
 	FittedAt time.Time `json:"fittedAt"`
 	Args     string    `json:"args,omitempty"`
+	// FloorB is the intercept A was fitted through when that was the floor
+	// below the band (SwitchITLBaselineFromFloor), absent otherwise, so a
+	// snapshot written with the switch off is as it was.
+	FloorB float64 `json:"floorB,omitempty" learnrec:"omitzero"`
+	// FloorBAt is when FloorB was last read from a floor, absent when
+	// unknown (SwitchITLFloorBaselineHeld holds FloorB past the floor's
+	// readings, and the stamp says how old it is). A document written
+	// before the field restores FloorB of unknown age.
+	FloorBAt time.Time `json:"floorBAt,omitzero" learnrec:"omitzero"`
+	// FloorBGone says a rollout or a shape move dropped FloorB's floor
+	// (itl.Slope.FloorBGone): restored, a pinned fit does not pin through it.
+	FloorBGone bool `json:"floorBGone,omitempty" learnrec:"omitzero"`
 }
 
 // StartSampleSnapshot is a start estimate's count of the distinct Pods it
@@ -663,7 +675,7 @@ func (a *SaturationAnalyzer) exportLearnedState() LearnedState {
 		if s.ITLSlopes == nil {
 			s.ITLSlopes = map[string]SlopeSnapshot{}
 		}
-		s.ITLSlopes[k] = SlopeSnapshot{A: sl.A, FittedAt: sl.FittedAt, Args: sl.Args}
+		s.ITLSlopes[k] = SlopeSnapshot{A: sl.A, FittedAt: sl.FittedAt, Args: sl.Args, FloorB: sl.FloorB, FloorBAt: sl.FloorBAt, FloorBGone: sl.FloorBGone}
 	}
 	for k, v := range a.startSeconds {
 		s.StartSeconds[k] = v
@@ -1551,7 +1563,13 @@ func (a *SaturationAnalyzer) installLocked(s LearnedState, windowsUnder string, 
 		if sl, ok := s.ITLSlopes[k]; ok && latency && finitePositive(sl.A) {
 			if fittedAt, inTime := notFuture(sl.FittedAt, now); inTime && !fittedAt.IsZero() &&
 				now.Sub(fittedAt) <= h.BucketRetention {
-				a.itlTracker.RestoreSlope(k, itl.Slope{A: sl.A, FittedAt: fittedAt, Args: sl.Args})
+				// A floor stamp past the skew is of unknown age, never
+				// younger than now.
+				floorBAt, floorInTime := notFuture(sl.FloorBAt, now)
+				if !floorInTime {
+					floorBAt = time.Time{}
+				}
+				a.itlTracker.RestoreSlope(k, itl.Slope{A: sl.A, FittedAt: fittedAt, Args: sl.Args, FloorB: sl.FloorB, FloorBAt: floorBAt, FloorBGone: sl.FloorBGone})
 			}
 		}
 		if t, ok := s.StartSeconds[k]; ok && finitePositive(t) {
@@ -1587,7 +1605,8 @@ func (a *SaturationAnalyzer) restoredBaselineAt(s LearnedState, key string, now 
 // its configuration could not be matched), its stored baseline is put aside
 // too, under the arguments the document recorded, so a rollback to them gets
 // it back: only a full fit rewrites a baseline, which a balanced fleet rarely
-// spans. Callers hold a.mu.
+// spans. That baseline keeps the stamp the document carried for it; a stash
+// the document carried has none. Callers hold a.mu.
 func (a *SaturationAnalyzer) installITLStashLocked(p *pendingVariant, installed bool) {
 	for k, b := range p.state.ITLBaselineStash {
 		if _, live := a.itlBaselineStash[k]; !live && finitePositive(b) {
@@ -1601,6 +1620,9 @@ func (a *SaturationAnalyzer) installITLStashLocked(p *pendingVariant, installed 
 		sk := stashKey(k, p.expectArgs)
 		if _, live := a.itlBaselineStash[sk]; !live && finitePositive(b) {
 			a.itlBaselineStash[sk] = b
+			if at := a.restoredBaselineAt(p.state, k, a.now()); !at.IsZero() {
+				a.itlBaselineStashAt[sk] = at
+			}
 		}
 	}
 }
@@ -1758,6 +1780,9 @@ func (a *SaturationAnalyzer) forgetLearnedState() {
 	// The held slopes too: they are exported, so one kept here would be
 	// written back and undo the deletion.
 	a.itlTracker.ForgetSlopes()
+	// The readings below the band B is pinned through
+	// (SwitchITLBaselineFromFloor).
+	a.itlTracker.ForgetFloors()
 	// The prefill observation (prefill_observe.go), so a forget resets V_P,
 	// a and f with the rest. Its lock is its own; it never calls back here.
 	a.prefillObserver.Forget("")

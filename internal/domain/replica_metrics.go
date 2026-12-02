@@ -2,6 +2,7 @@ package domain
 
 import (
 	"math"
+	"slices"
 	"time"
 )
 
@@ -505,9 +506,9 @@ type ReplicaMetrics struct {
 	//
 	// They are recorded as read, for a not-Ready Pod too, and only while a
 	// learner recording is on (collector BeginRecordingCycle), but for
-	// QueueMin, AvgKVTransferTime and ComputedTokensBuckets, which are also
-	// read every cycle in a namespace with a TTFT target (collector
-	// ReadTTFTInputsIn). Otherwise each is zero and unknown, and a pod that
+	// QueueMin, AvgKVTransferTime, ComputedTokensBuckets, AvgQueueTime and
+	// AvgPrefillTime, which are also read every cycle in a namespace with a
+	// TTFT target (collector ReadTTFTInputsIn). Otherwise each is zero and unknown, and a pod that
 	// exports the series not at all reads the same: unknown, never zero.
 	// Neither guard that cleans a row's timings
 	// reaches them: the not-Ready guard (attributeInstance) drops AvgITL,
@@ -579,6 +580,26 @@ type ReplicaMetrics struct {
 	// by a pod that runs the NIXL connector. Known as AvgQueueTime is.
 	AvgKVTransferTime      float64 `learnrec:"omitzero"`
 	AvgKVTransferTimeKnown bool    `learnrec:"omitzero"`
+	// AvgFrontendTime is the time a generation request spends in the
+	// engine's API server outside the engine, seconds, over [5m]: the HTTP
+	// handler's mean on the generation endpoints less vLLM's mean
+	// end-to-end latency. A difference of two means, so it can read a little
+	// under 0. AvgRenderTime is the mean HTTP handler time of the render
+	// endpoints (the router's /render call to a prefill pod), seconds, and
+	// RenderRate their requests a second, over the same [5m]. vLLM only
+	// (http_request_duration_seconds, e2e_request_latency_seconds). Each
+	// Known is set where its series were all read (AvgFrontendTime needs
+	// both means); a pod the router does not render on reads no RenderRate.
+	// Recorded for the capacity planner's router remainder
+	// (whatif.RankMixtureOptions.RemainderServer) and read by nothing in the
+	// controller; collected only while a learner recording is on, and left
+	// out of a recording while unknown.
+	AvgFrontendTime      float64 `learnrec:"omitzero"`
+	AvgFrontendTimeKnown bool    `learnrec:"omitzero"`
+	AvgRenderTime        float64 `learnrec:"omitzero"`
+	AvgRenderTimeKnown   bool    `learnrec:"omitzero"`
+	RenderRate           float64 `learnrec:"omitzero"`
+	RenderRateKnown      bool    `learnrec:"omitzero"`
 	// TPOTBuckets is the engine's per-request time-per-output-token
 	// histogram, seconds, over [1m]: each request's own mean TPOT, the
 	// fallback source for the TPOT ratio where the router's is missing.
@@ -594,6 +615,282 @@ type ReplicaMetrics struct {
 	// known.
 	QueueMin      float64 `learnrec:"omitzero"`
 	QueueMinKnown bool    `learnrec:"omitzero"`
+	// GroupEngines is the engines of a LeaderWorkerSet group whose Pods each
+	// run one, one per Pod, as read before the collector merged them into
+	// this row; nil for any other row. The merged row is the replica, and
+	// capacity and replica counts read it. The ITL line reads the engines
+	// instead (EngineRows): a mean over the group's engines hides the spread
+	// of fill the line is fitted from. Each keeps only what the line and its
+	// admission read (EngineReading), so a recording grows by little.
+	GroupEngines []EngineReading `learnrec:"omitzero"`
+
+	// --- Recorded for the cache tiers ---
+	//
+	// Where a prompt's cached tokens came from: PrefixCacheHitRate counts the
+	// GPU prefix cache alone, so a hit from an offload tier or a KV
+	// connector reads there as computed (PrefillComputedTokenRate counts
+	// only what the engine computed). No analyzer reads them. Recorded as
+	// the TTFT model's inputs are, only while a learner recording is on, and
+	// left out of a recording while zero. vLLM only.
+
+	// ExternalPrefixCacheHitTokenRate and ExternalPrefixCacheQueryTokenRate
+	// are the prompt tokens a second the pod's KV connector served and was
+	// asked for, over [1m] (vllm:external_prefix_cache_hits and _queries,
+	// v0.11.1 and later, with a --kv-transfer-config). Each Known bit is set
+	// when its rate was read from a present, finite, non-negative series; a
+	// pod whose ranks did not all report one is not known.
+	ExternalPrefixCacheHitTokenRate        float64 `learnrec:"omitzero"`
+	ExternalPrefixCacheHitTokenRateKnown   bool    `learnrec:"omitzero"`
+	ExternalPrefixCacheQueryTokenRate      float64 `learnrec:"omitzero"`
+	ExternalPrefixCacheQueryTokenRateKnown bool    `learnrec:"omitzero"`
+	// CachedTokenRateBySource is the cached prompt tokens a second the pod
+	// read from each tier, over [1m], sorted by source
+	// (vllm:prompt_tokens_cached_by_source, v0.32.0 and later): device (the
+	// GPU prefix cache), host, disk, p2p, external_unspecified. A pod's ranks
+	// merge by summing each source's rate, and the pod has the split only
+	// when every rank had one. Nil when absent.
+	CachedTokenRateBySource []SourceRate `learnrec:"omitzero"`
+	// KVReuseGapBuckets and KVIdleBeforeEvictBuckets are the pod's KV
+	// residency histograms, seconds, as per-second rates over [1m], each
+	// bound's rate summed over its ranks (vllm:kv_block_reuse_gap_seconds,
+	// one observation per prefix-cache hit block, the time since its last
+	// use; vllm:kv_block_idle_before_evict_seconds, one per evicted block,
+	// the time it sat unused; --kv-cache-metrics). Read by the capacity
+	// planner alone, for the prefix hit at another prefill count
+	// (prefill.FitHitModel). Nil when absent.
+	KVReuseGapBuckets        []LatencyBucket `learnrec:"omitzero"`
+	KVIdleBeforeEvictBuckets []LatencyBucket `learnrec:"omitzero"`
+	// IterationTokensBuckets is the pod's tokens-per-iteration histogram,
+	// as iterations a second over [1m] at or under each bound, each bound's
+	// rate summed over its ranks (vllm:iteration_tokens_total, one
+	// observation per engine iteration: the computed prompt tokens of the
+	// prefills it completed, each whole, and the tokens it generated). It says
+	// whether the step budget (--max-num-batched-tokens) binds
+	// (capacity.ReadStepBudgetBinding). Nil when absent, as on SGLang.
+	IterationTokensBuckets []LengthBucket `learnrec:"omitzero"`
+	// KVTransferRates is what the pod spent moving KV that it did not
+	// compute, over [1m], one entry per kind, sorted by kind
+	// (KVTransferOffloadLoad, KVTransferTierRead, KVTransferNIXL): bytes a
+	// second and seconds of transfer a second. A kind is present only when
+	// both of its rates were read, and a pod's ranks merge by summing, the
+	// pod having a kind only when every rank had it. Nil when none. Read by
+	// the capacity planner alone (slo.SwitchTTFTTierLoad).
+	KVTransferRates []KVTransferRate `learnrec:"omitzero"`
+
+	// --- Recorded for the TTFT model's parts, behind an option ---
+	//
+	// The per-request timing histograms a TTFT built from its parts reads as
+	// laws rather than means: seconds, as per-second rates over [1m] at or
+	// under each bound, each bound's rate summed over the pod's ranks, the
+	// pod having one only when every rank had it. Collected only while a
+	// learner recording is on AND its timing option is (learnrec.Options
+	// Timings, the capture's RecordTimings), so a recording made without the
+	// option is written byte for byte as before; read by nothing in the
+	// controller. vLLM only: SGLang publishes no per-stage figure. Nil when
+	// absent.
+	//
+	// PrefillTimeBuckets is vllm:request_prefill_time_seconds_bucket, the
+	// law of AvgPrefillTime: the prefill sojourn, queue wait excluded.
+	PrefillTimeBuckets []LatencyBucket `learnrec:"omitzero"`
+	// DecodeTimeBuckets is vllm:request_decode_time_seconds_bucket: the time
+	// from a request's first token to its last.
+	DecodeTimeBuckets []LatencyBucket `learnrec:"omitzero"`
+	// KVTransferTimeBuckets is vllm:nixl_xfer_time_seconds_bucket, the law
+	// of AvgKVTransferTime: one observation per NIXL transfer handle, not
+	// per request (a request may post several). Exported only by a pod
+	// running the NIXL connector.
+	KVTransferTimeBuckets []LatencyBucket `learnrec:"omitzero"`
+}
+
+// The kinds of KVTransferRate.
+const (
+	// KVTransferOffloadLoad is the OffloadingConnector's loads from its
+	// offload medium into the GPU (vllm:kv_offload_load_bytes, _load_time).
+	KVTransferOffloadLoad = "offload_load"
+	// KVTransferTierRead is a tiering offload spec's reads from its
+	// secondary tiers, a peer or a file system, into its CPU tier
+	// (vllm:kv_offload_tiering_read_bytes, _read_time).
+	KVTransferTierRead = "tier_read"
+	// KVTransferNIXL is a NixlConnector's transfers
+	// (vllm:nixl_bytes_transferred, nixl_xfer_time_seconds).
+	KVTransferNIXL = "nixl"
+)
+
+// KVTransferKinds are the kinds of KVTransferRate, sorted.
+func KVTransferKinds() []string {
+	return []string{KVTransferNIXL, KVTransferOffloadLoad, KVTransferTierRead}
+}
+
+// KVTransferRate is one kind of KV transfer on a pod
+// (ReplicaMetrics.KVTransferRates): ByteRate bytes a second, taking
+// SecondsRate seconds of transfer a second.
+type KVTransferRate struct {
+	Kind        string
+	ByteRate    float64
+	SecondsRate float64
+}
+
+// SourceRate is one tier's cached prompt tokens a second
+// (ReplicaMetrics.CachedTokenRateBySource).
+type SourceRate struct {
+	Source string
+	Rate   float64
+}
+
+// EngineReading is one engine of a LeaderWorkerSet group, as the ITL line
+// and its admission read it (ReplicaMetrics.GroupEngines): the fill, the
+// ITL and its three states, the tokens a step emits, the batch against the
+// cap, the queue and preemptions, the generation rate and the KV. A field
+// is written to a recording only when set.
+//
+// It also keeps the engine's own prefill readings (RequestRate through
+// PrefillComputedTokenRate), which the merged row holds only summed or
+// averaged over the group: the capacity planner's experimental TTFT model
+// (whatif.RankMixture) fits each rank's processor-sharing service time and
+// its traffic share from them. The ITL line does not read them, and an
+// engine's row (EngineRows) does not carry them.
+type EngineReading struct {
+	PodName                  string  `learnrec:"omitzero"`
+	EngineRanks              int     `learnrec:"omitzero"`
+	KvUsageMean              float64 `learnrec:"omitzero"`
+	KvUsageMeanKnown         bool    `learnrec:"omitzero"`
+	KvUsageInstant           float64 `learnrec:"omitzero"`
+	KvUsageInstantKnown      bool    `learnrec:"omitzero"`
+	AvgITL                   float64 `learnrec:"omitzero"`
+	AvgITLKnown              bool    `learnrec:"omitzero"`
+	AvgITLEmpty              bool    `learnrec:"omitzero"`
+	SpecAcceptedPerStep      float64 `learnrec:"omitzero"`
+	SpecAcceptedPerStepKnown bool    `learnrec:"omitzero"`
+	RunningRequests          int     `learnrec:"omitzero"`
+	RunningRequestsKnown     bool    `learnrec:"omitzero"`
+	QueueLength              int     `learnrec:"omitzero"`
+	MaxRankQueueLength       int     `learnrec:"omitzero"`
+	PreemptionRate           float64 `learnrec:"omitzero"`
+	PreemptionRateKnown      bool    `learnrec:"omitzero"`
+	GenerationTokenRate      float64 `learnrec:"omitzero"`
+	GenerationTokenRateKnown bool    `learnrec:"omitzero"`
+	TokensInUse              int64   `learnrec:"omitzero"`
+	TotalKvCapacityTokens    int64   `learnrec:"omitzero"`
+
+	// RequestRate, AvgTTFT, AvgQueueTime, AvgPrefillTime, AvgInputTokens and
+	// PrefillComputedTokenRate are the engine's own, as ReplicaMetrics
+	// defines them, with their bits.
+	RequestRate                   float64 `learnrec:"omitzero"`
+	RequestRateKnown              bool    `learnrec:"omitzero"`
+	AvgTTFT                       float64 `learnrec:"omitzero"`
+	AvgTTFTKnown                  bool    `learnrec:"omitzero"`
+	AvgQueueTime                  float64 `learnrec:"omitzero"`
+	AvgQueueTimeKnown             bool    `learnrec:"omitzero"`
+	AvgPrefillTime                float64 `learnrec:"omitzero"`
+	AvgPrefillTimeKnown           bool    `learnrec:"omitzero"`
+	AvgInputTokens                float64 `learnrec:"omitzero"`
+	PrefillComputedTokenRate      float64 `learnrec:"omitzero"`
+	PrefillComputedTokenRateKnown bool    `learnrec:"omitzero"`
+
+	// AvgFrontendTime, AvgRenderTime and RenderRate are the engine's API
+	// server's own, as ReplicaMetrics defines them, with their bits: each
+	// Pod of such a group runs its own API server.
+	AvgFrontendTime      float64 `learnrec:"omitzero"`
+	AvgFrontendTimeKnown bool    `learnrec:"omitzero"`
+	AvgRenderTime        float64 `learnrec:"omitzero"`
+	AvgRenderTimeKnown   bool    `learnrec:"omitzero"`
+	RenderRate           float64 `learnrec:"omitzero"`
+	RenderRateKnown      bool    `learnrec:"omitzero"`
+}
+
+// EngineReadingOf is what the ITL line reads of an engine's row.
+func EngineReadingOf(rm ReplicaMetrics) EngineReading {
+	return EngineReading{PodName: rm.PodName, EngineRanks: rm.EngineRanks,
+		KvUsageMean: rm.KvUsageMean, KvUsageMeanKnown: rm.KvUsageMeanKnown,
+		KvUsageInstant: rm.KvUsageInstant, KvUsageInstantKnown: rm.KvUsageInstantKnown,
+		AvgITL: rm.AvgITL, AvgITLKnown: rm.AvgITLKnown, AvgITLEmpty: rm.AvgITLEmpty,
+		SpecAcceptedPerStep: rm.SpecAcceptedPerStep, SpecAcceptedPerStepKnown: rm.SpecAcceptedPerStepKnown,
+		RunningRequests: rm.RunningRequests, RunningRequestsKnown: rm.RunningRequestsKnown,
+		QueueLength: rm.QueueLength, MaxRankQueueLength: rm.MaxRankQueueLength,
+		PreemptionRate: rm.PreemptionRate, PreemptionRateKnown: rm.PreemptionRateKnown,
+		GenerationTokenRate: rm.GenerationTokenRate, GenerationTokenRateKnown: rm.GenerationTokenRateKnown,
+		TokensInUse: rm.TokensInUse, TotalKvCapacityTokens: rm.TotalKvCapacityTokens,
+		RequestRate: rm.RequestRate, RequestRateKnown: rm.RequestRateKnown,
+		AvgTTFT: rm.AvgTTFT, AvgTTFTKnown: rm.AvgTTFTKnown,
+		AvgQueueTime: rm.AvgQueueTime, AvgQueueTimeKnown: rm.AvgQueueTimeKnown,
+		AvgPrefillTime: rm.AvgPrefillTime, AvgPrefillTimeKnown: rm.AvgPrefillTimeKnown,
+		AvgInputTokens:           rm.AvgInputTokens,
+		PrefillComputedTokenRate: rm.PrefillComputedTokenRate, PrefillComputedTokenRateKnown: rm.PrefillComputedTokenRateKnown,
+		AvgFrontendTime: rm.AvgFrontendTime, AvgFrontendTimeKnown: rm.AvgFrontendTimeKnown,
+		AvgRenderTime: rm.AvgRenderTime, AvgRenderTimeKnown: rm.AvgRenderTimeKnown,
+		RenderRate: rm.RenderRate, RenderRateKnown: rm.RenderRateKnown}
+}
+
+// rowOf is e as a row of its group: the group's identity (namespace, model,
+// variant, readiness, warm-pool mark, revision, ready time) with the
+// engine's readings. The request lengths are the group's too, its mean
+// prompt and output, E[O^2] and prefix-cache hit: one router spreads the
+// group's requests over its engines, so the group's mix stands for each
+// engine's, and the KV a request holds (itl.RowShape) reads as the group's
+// rather than as no request at all. The engine's own prefill readings, its
+// mean prompt among them, are not carried (EngineReadingOf keeps them for
+// the TTFT's readers).
+func (e EngineReading) rowOf(group ReplicaMetrics) ReplicaMetrics {
+	return ReplicaMetrics{PodName: e.PodName, VariantName: group.VariantName, Namespace: group.Namespace,
+		ModelID: group.ModelID, Ready: group.Ready, ReadySince: group.ReadySince, FromWarmPool: group.FromWarmPool,
+		Revision: group.Revision, EngineRanks: e.EngineRanks,
+		AvgInputTokens: group.AvgInputTokens, AvgOutputTokens: group.AvgOutputTokens, PrefixCacheHitRate: group.PrefixCacheHitRate,
+		AvgOutputTokensSquared: group.AvgOutputTokensSquared, AvgOutputTokensSquaredKnown: group.AvgOutputTokensSquaredKnown,
+		KvUsageMean: e.KvUsageMean, KvUsageMeanKnown: e.KvUsageMeanKnown,
+		KvUsageInstant: e.KvUsageInstant, KvUsageInstantKnown: e.KvUsageInstantKnown,
+		AvgITL: e.AvgITL, AvgITLKnown: e.AvgITLKnown, AvgITLEmpty: e.AvgITLEmpty,
+		SpecAcceptedPerStep: e.SpecAcceptedPerStep, SpecAcceptedPerStepKnown: e.SpecAcceptedPerStepKnown,
+		RunningRequests: e.RunningRequests, RunningRequestsKnown: e.RunningRequestsKnown,
+		QueueLength: e.QueueLength, MaxRankQueueLength: e.MaxRankQueueLength,
+		PreemptionRate: e.PreemptionRate, PreemptionRateKnown: e.PreemptionRateKnown,
+		GenerationTokenRate: e.GenerationTokenRate, GenerationTokenRateKnown: e.GenerationTokenRateKnown,
+		TokensInUse: e.TokensInUse, TotalKvCapacityTokens: e.TotalKvCapacityTokens}
+}
+
+// EngineRows is rows with the row of each LeaderWorkerSet group whose Pods
+// each run an engine replaced by its engines' rows (GroupEngines), for the
+// ITL line; every other row as it is. An engine's row takes its group's
+// identity where the group decides it: its variant, its readiness (a group
+// is Ready only when all its Pods are), whether it came from a warm pool,
+// and its settle (EngineGroups). The input is not modified, and is returned as
+// it is when no row has engines.
+func EngineRows(rows []ReplicaMetrics) []ReplicaMetrics {
+	if !slices.ContainsFunc(rows, func(rm ReplicaMetrics) bool { return len(rm.GroupEngines) > 0 }) {
+		return rows
+	}
+	n := 0
+	for _, rm := range rows {
+		n += max(len(rm.GroupEngines), 1)
+	}
+	out := make([]ReplicaMetrics, 0, n)
+	for _, rm := range rows {
+		if len(rm.GroupEngines) == 0 {
+			out = append(out, rm)
+			continue
+		}
+		for _, e := range rm.GroupEngines {
+			out = append(out, e.rowOf(rm))
+		}
+	}
+	return out
+}
+
+// EngineGroups is, for each engine's row EngineRows puts in place of a
+// group's, the PodName of its group's row; nil when rows hold no group with
+// engines. A settle is the replica's: the settle tracker observes the group
+// rows, and an engine settles as its group does. It is derived here and
+// never recorded.
+func EngineGroups(rows []ReplicaMetrics) map[string]string {
+	var out map[string]string
+	for _, rm := range rows {
+		for _, e := range rm.GroupEngines {
+			if out == nil {
+				out = map[string]string{}
+			}
+			out[e.PodName] = rm.PodName
+		}
+	}
+	return out
 }
 
 // ITLState is which of three readings a replica's AvgITL is.
@@ -694,20 +991,61 @@ func (m ReplicaMetrics) ITLPerToken(step ITLStep) (ReplicaMetrics, ITLWithheld) 
 	if step.PerToken || !(m.AvgITL > 0) || math.IsInf(m.AvgITL, 1) {
 		return m, ITLKept
 	}
+	accepted, ok := m.AcceptedPerStep(0)
 	switch {
-	case m.SpecAcceptedPerStepKnown && m.SpecAcceptedPerStep >= 0 && !math.IsInf(m.SpecAcceptedPerStep, 0):
-		// A ratio of two rates at full acceptance can land a rounding error
-		// over the bound; that is not a count over it.
-		if step.MaxAccepted > 0 && m.SpecAcceptedPerStep > float64(step.MaxAccepted)*(1+1e-6) {
+	case ok:
+		if AcceptedOverMax(accepted, step.MaxAccepted) {
 			m.AvgITL, m.AvgITLKnown = 0, false
 			return m, ITLOverMax
 		}
-		m.AvgITL /= 1 + m.SpecAcceptedPerStep
+		m.AvgITL /= 1 + accepted
 	case step.Speculates:
 		m.AvgITL, m.AvgITLKnown = 0, false
 		return m, ITLNoCounter
 	}
 	return m, ITLKept
+}
+
+// AcceptedPerStep is the draft tokens a step of the replica accepts, as the
+// analyzers and the capacity planner price it: SpecAcceptedPerStep where it
+// was read and is a finite number at or above zero, and ok false otherwise.
+// A positive maxAccepted (num_speculative_tokens) holds it there, as a step
+// accepts no more than it proposes: the saturation analyzer's step budget
+// reads it so. Zero is the reading as read, which the ITL line
+// (ITLPerToken), the v2 TPOT model's decode cycle and the planner's line-row
+// sequence count take, and then withhold a reading over k (AcceptedOverMax)
+// rather than hold it there:
+// read at k, an over-read count still over-states the token rate. Each
+// caller picks an option of the one rule, not a second reading, so a change
+// here moves every caller.
+func (m ReplicaMetrics) AcceptedPerStep(maxAccepted int) (float64, bool) {
+	if !m.SpecAcceptedPerStepKnown || !(m.SpecAcceptedPerStep >= 0) || math.IsInf(m.SpecAcceptedPerStep, 0) {
+		return 0, false
+	}
+	if maxAccepted > 0 {
+		return min(m.SpecAcceptedPerStep, float64(maxAccepted)), true
+	}
+	return m.SpecAcceptedPerStep, true
+}
+
+// AcceptedRoundingAllowance is how far over maxAccepted, relative to it, a
+// reading of accepted drafts per step may sit and still be a count a step
+// produced: a ratio of two rates at full acceptance can land a rounding
+// error over the bound. AcceptedOverMax is its one reader.
+const AcceptedRoundingAllowance = 1e-6
+
+// AcceptedOverMax reports whether accepted, the drafts a step accepted as
+// AcceptedPerStep(0) reads them, is over maxAccepted (num_speculative_tokens)
+// by more than AcceptedRoundingAllowance. No step accepts more than it
+// proposes, so such a count is not one a step produced, and its reader
+// withholds the row: the ITL line (ITLPerToken, ITLOverMax), the v2 TPOT
+// model's decode cycle and the planner's line-row sequence count. The TTFT
+// decode term's speculating rows (prefill.DecodeTermWindow) read the count
+// on their own, outside this rule. A reading within the allowance is kept
+// as read, not held at maxAccepted. With maxAccepted not stated (0 or
+// less), nothing is over.
+func AcceptedOverMax(accepted float64, maxAccepted int) bool {
+	return maxAccepted > 0 && accepted > float64(maxAccepted)*(1+AcceptedRoundingAllowance)
 }
 
 // Ranks is the number of data-parallel engine ranks the record covers, never
@@ -780,6 +1118,35 @@ func (m ReplicaMetrics) BusiestRankKvUsage() float64 {
 		return m.KvCacheUsage
 	}
 	return m.MaxRankKvCacheUsage
+}
+
+// BusiestRankFillRatio is how much fuller the record's busiest rank is than
+// the mean of its ranks: MaxRankKvCacheUsage over KvCacheUsage, two readings
+// of the same one-minute peaks per rank (the max of them and their mean), so
+// at least 1. ok is false with one rank, or where either was not read.
+//
+// The ranks of a data-parallel MoE engine step in lockstep: vLLM pads every
+// rank's step to the busiest one's batch and runs the expert all-to-all
+// across them, so the pod's step time follows its busiest rank, while its
+// balancer evens out request counts, not KV (issue
+// llm-d-incubation/llm-d-scaling-manager#312).
+func (m ReplicaMetrics) BusiestRankFillRatio() (float64, bool) {
+	if m.Ranks() <= 1 || !(m.MaxRankKvCacheUsage > 0) || !(m.KvCacheUsage > 0) {
+		return 0, false
+	}
+	return max(m.MaxRankKvCacheUsage/m.KvCacheUsage, 1), true
+}
+
+// BusiestRankKvUsageForITL is KvUsageForITL carried to the busiest rank:
+// times BusiestRankFillRatio, at most 1. Where the ratio was not read it is
+// KvUsageForITL, the least the busiest rank holds.
+func (m ReplicaMetrics) BusiestRankKvUsageForITL() float64 {
+	k := m.KvUsageForITL()
+	r, ok := m.BusiestRankFillRatio()
+	if !ok {
+		return k
+	}
+	return min(k*r, 1)
 }
 
 // KvUsageForITL is the k an ITL(k) reading pairs with AvgITL: KvUsageMean,

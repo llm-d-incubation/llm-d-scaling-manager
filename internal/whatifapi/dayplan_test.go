@@ -135,9 +135,6 @@ func TestDayPlanJudgesTheFleetItHadWhole(t *testing.T) {
 	assert.Equal(t, DayVerdictUnder, none.Buckets[0].Verdict)
 }
 
-// ptrInt is a pointer to n.
-func ptrInt(n int) *int { return &n }
-
 // A source that cannot price prefill sizes decode alone, as a lower bound
 // (AtLeast), names the refusal once, gives no GPU-hours of a need, and
 // judges decode alone.
@@ -155,6 +152,68 @@ func TestDayPlanDecodeAloneIsALowerBound(t *testing.T) {
 	assert.Nil(t, p.Summary.NeededGPUHours)
 	assert.Nil(t, p.Summary.NeededReplicaHours.Prefill)
 	assert.True(t, slices.ContainsFunc(p.Notes, func(n string) bool { return strings.Contains(n, "lower bound") }))
+}
+
+// A decode line pinned on the default intercept prices neither TPOT nor
+// decode's knee: dropping TPOT leaves no rule that bounds decode, so nothing
+// is sized and the hour is refused, naming both terms, as at-replicas
+// refuses the fleet. Sized on prefill's limit alone it read 1 prefill and 1
+// decode for 6 r/s, whatever decode could carry. Asked with no TPOT, the
+// same.
+func TestDayPlanPinnedDecodeLineSizesNothing(t *testing.T) {
+	for name, tpot := range map[string]*Objective{"tpot asked": nil, "no tpot": {Statistic: statisticNone}} {
+		t.Run(name, func(t *testing.T) {
+			r := &stubResolver{pinnedLine: true}
+			res, err := r.Resolve(t.Context(), InputsRequest{})
+			require.NoError(t, err)
+			t0 := time.Date(2026, 11, 17, 10, 0, 0, 0, time.UTC)
+			for i := range 20 {
+				res.Series = append(res.Series, SeriesSample{At: t0.Add(time.Duration(i) * 15 * time.Second), Rate: 6, RateKnown: true,
+					Prefill: 2, Decode: 2})
+			}
+			p, err := DayPlan(t.Context(), res, DayPlanRequest{SLO: &SLORequest{TPOT: tpot}}, "schema-v3")
+			require.NoError(t, err)
+			b := p.Buckets[0]
+			assert.Nil(t, b.Needed, "a decode count no rule bounds")
+			assert.Equal(t, BucketRefused, b.Status)
+			assert.Equal(t, DayVerdictRefused, b.Verdict)
+			require.Len(t, p.Hours, 1)
+			assert.Nil(t, p.Hours[0].Needed)
+			assert.Equal(t, DayVerdictRefused, p.Hours[0].Verdict)
+			assert.Zero(t, p.Summary.Counts.Sized)
+			assert.Equal(t, 1, p.Summary.Counts.Refused)
+			assert.Nil(t, p.Summary.PeakNeeded)
+			terms := make([]string, 0, len(p.Refused))
+			for _, x := range p.Refused {
+				terms = append(terms, x.Term+":"+x.Reason)
+				assert.Equal(t, 1, x.Buckets, x.Term)
+				assert.NotContains(t, x.Hint, "--tpot none", "asking no TPOT does not price the knee")
+			}
+			want := []string{"decodeKnee:PinnedDefaultB"}
+			if tpot == nil {
+				want = []string{"tpot:PinnedDefaultB", "decodeKnee:PinnedDefaultB"}
+			}
+			assert.Equal(t, want, terms)
+			require.NotEmpty(t, p.Refused)
+			knee := p.Refused[len(p.Refused)-1]
+			assert.Contains(t, knee.Effect, "the decode knee is not priced")
+		})
+	}
+}
+
+// A decode knee refused for any reason names that reason and never sends the
+// operator to --tpot none, which prices no knee; only a missing or pinned
+// line is called a line. TPOT refused for a reason of its own still may.
+func TestDecodeKneeHintIsReasonAgnostic(t *testing.T) {
+	for _, r := range []whatif.Reason{whatif.NoLine, whatif.PinnedDefaultB, whatif.NoCapacity, whatif.NoBatchCap,
+		whatif.NoTraffic, whatif.InvalidInput, whatif.NoDecodeReplicas} {
+		h := refusalHint(termDecodeKnee, r)
+		assert.Contains(t, h, string(r))
+		assert.NotContains(t, h, "--tpot none", r)
+		line := r == whatif.NoLine || r == whatif.PinnedDefaultB
+		assert.Equal(t, line, strings.Contains(h, "ITL line"), r)
+	}
+	assert.Contains(t, refusalHint(termTPOT, whatif.NoTPOTHistogram), "--tpot none")
 }
 
 // A refusal that holds at more replicas than one, which the probe at one a
@@ -183,10 +242,10 @@ func TestDayPlanRefusalAtMoreReplicas(t *testing.T) {
 func TestDayPlanP95NeedsTwentyCycles(t *testing.T) {
 	q := &dayQuestion{sizeFor: SizeForP95}
 	r := DayRate{Mean: 5, P95: 9, Max: 10}
-	stat, rate := q.sizedRate(r, MinPercentileCycles)
+	stat, rate := q.sizedRate(&r, make([]SeriesSample, MinPercentileCycles))
 	assert.Equal(t, SizeForP95, stat)
 	assert.Equal(t, 9.0, rate)
-	stat, rate = q.sizedRate(r, MinPercentileCycles-1)
+	stat, rate = q.sizedRate(&r, make([]SeriesSample, MinPercentileCycles-1))
 	assert.Equal(t, SizeForMean, stat)
 	assert.Equal(t, 5.0, rate)
 	assert.Equal(t, 20, MinPercentileCycles, "the docs, the CLI help and the page say 20")
@@ -195,7 +254,7 @@ func TestDayPlanP95NeedsTwentyCycles(t *testing.T) {
 	assert.Equal(t, SizeForMean, p.Buckets[0].SizedFor)
 	assert.Contains(t, p.Buckets[0].Flags, FlagFewCyclesForP95)
 	p = stubDay(t, &stubResolver{}, 20, 3, FleetCounts{Prefill: 1, Decode: 1})
-	assert.Equal(t, SizeForP95, p.Buckets[0].SizedFor)
+	assert.Equal(t, SizeForP95Modulation, p.Buckets[0].SizedFor, "the default (#295)")
 	assert.NotContains(t, p.Buckets[0].Flags, FlagFewCyclesForP95)
 }
 
@@ -234,6 +293,8 @@ func TestDayQuestionRefusals(t *testing.T) {
 		Policy: PolicyInfo{Headroom: 0.85, TTFT: &PolicyObjective{Statistic: "p90", Seconds: 1}}}
 	series := cycles(time.Date(2026, 11, 17, 0, 0, 0, 0, time.UTC), 15*time.Second, 100, 1)
 	e := &inputsEntry{id: "x", doc: doc, series: series}
+	withTPOT := doc
+	withTPOT.Policy.TPOT = &PolicyObjective{Statistic: "mean", Seconds: 0.03}
 	// 12.5 hours at a 15 s step is 3000 steps, and two more buckets: over
 	// the cap; at 16 s, under it.
 	t0 := series[0].At
@@ -252,6 +313,8 @@ func TestDayQuestionRefusals(t *testing.T) {
 		"too many":    {long, DayPlanRequest{Step: "15s"}, "3000 a day plan sizes"},
 		"just enough": {long, DayPlanRequest{Step: "16s"}, ""},
 		"a bad floor": {e, DayPlanRequest{MinRequests: ptr(-1)}, "minRequests"},
+		// A TPOT statistic with its target left to a policy that sets one.
+		"tpot to the policy": {&inputsEntry{id: "z", doc: withTPOT, series: series}, DayPlanRequest{SLO: &SLORequest{TPOT: &Objective{Statistic: "mean"}}}, ""},
 	} {
 		_, err := dayQuestionOf(c.e, c.req)
 		if c.want == "" {
@@ -261,5 +324,62 @@ func TestDayQuestionRefusals(t *testing.T) {
 		require.Error(t, err, name)
 		assert.True(t, IsInputError(err), name)
 		assert.Contains(t, err.Error(), c.want, name)
+	}
+}
+
+// The busiest sized bucket is refused while the window's largest gap borders
+// it, and the next busiest takes its place; a gap away from it refuses
+// nothing.
+func TestRefuseGapAtPeak(t *testing.T) {
+	t0 := time.Date(2026, 11, 1, 16, 0, 0, 0, time.UTC)
+	step := 5 * time.Minute
+	sized := func(i int, rate float64) DayBucket {
+		return DayBucket{Start: t0.Add(time.Duration(i) * step), SizedRate: &rate, Status: BucketSized, Verdict: DayVerdictMatch,
+			Needed: &DayNeeded{Decode: int(rate)}}
+	}
+	// Cycles every 15 s over 12 buckets, none in buckets 4-5 (16:20-16:30):
+	// the gap runs from bucket 3's last cycle to bucket 6's first.
+	times := cyclesAt(t0, 12*20, func(i int) bool { return i >= 80 && i < 120 })
+	plan := func(rates []float64) *DayPlanResponse {
+		// A decode knee refused elsewhere counts none of the window's buckets.
+		out := &DayPlanResponse{Refused: []DayRefusal{{Role: roleDecode, Term: termDecodeKnee, Reason: "NoLine"}}, Gaps: WindowGapsOf(times)}
+		for i, r := range rates {
+			if i == 4 || i == 5 {
+				out.Buckets = append(out.Buckets, DayBucket{Start: t0.Add(time.Duration(i) * step), Status: BucketNoData})
+				continue
+			}
+			out.Buckets = append(out.Buckets, sized(i, r))
+		}
+		q := &dayQuestion{step: step}
+		q.refuseGapAtPeak(out)
+		q.countRefused(out)
+		return out
+	}
+
+	// Bucket 6 is the busiest and bucket 3 the next: both border the gap and
+	// are refused; bucket 7 is then the busiest and stands.
+	p := plan([]float64{1, 2, 3, 8, 0, 0, 9, 7, 5, 4, 3, 2})
+	for _, i := range []int{3, 6} {
+		b := p.Buckets[i]
+		assert.Equal(t, BucketRefused, b.Status, "bucket %d", i)
+		assert.Equal(t, DayVerdictRefused, b.Verdict)
+		assert.Nil(t, b.Needed)
+		assert.Contains(t, b.Flags, FlagWindowGapAtPeak)
+	}
+	assert.Equal(t, BucketSized, p.Buckets[7].Status)
+	require.Len(t, p.Refused, 2)
+	assert.Zero(t, p.Refused[0].Buckets, "a bucket refused for a gap is not the decode knee's")
+	r := p.Refused[1]
+	assert.Equal(t, ReasonWindowGapAtPeak, r.Reason)
+	assert.Equal(t, termWindow, r.Term)
+	assert.Equal(t, 2, r.Buckets)
+	assert.Contains(t, r.Detail, "10m0s from 16:19 to 16:30Z")
+	assert.NotEmpty(t, r.Hint)
+
+	// The busiest bucket is away from the gap: nothing is refused.
+	p = plan([]float64{1, 2, 3, 4, 0, 0, 5, 7, 9, 4, 3, 2})
+	assert.Len(t, p.Refused, 1, "only the decode knee's")
+	for _, b := range p.Buckets {
+		assert.NotEqual(t, BucketRefused, b.Status)
 	}
 }

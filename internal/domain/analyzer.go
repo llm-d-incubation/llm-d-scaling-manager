@@ -199,6 +199,19 @@ type AnalyzerResult struct {
 	// role in HeldRoleDemand cannot.
 	HotRankDemand map[string]float64
 
+	// RoleSplitDemand is, for each role whose engine queue is growing and
+	// was charged in full, the demand with each engine queue capped at what
+	// its replica drains over the drain horizon: RoleDemand (TotalDemand,
+	// keyed by RoleBoth, on a model that is not disaggregated) less what
+	// charging the whole queue added. A request waiting in one engine is
+	// served by that engine alone, so a split of a budget too small for every
+	// role's demand reads this, not RoleDemand, which keeps the full charge
+	// for scale-up. Nil when no role has one, and always with the saturation
+	// switch share-split-capped-backlog off. A held role (HeldRoleDemand) has
+	// none. Left out of a recording while nil (omitzero), so a recording made
+	// before it reads back unchanged.
+	RoleSplitDemand map[string]float64 `learnrec:"omitzero"`
+
 	// RoleStartSeconds is, for each role with a measured variant, how long a
 	// new replica of its slowest measured variant took to become Ready, in
 	// seconds (nil or absent when none is measured). The slowest, not the
@@ -426,4 +439,46 @@ type VariantCapacity struct {
 	// llmsm_service_rate_per_replica. Nil for an analyzer that does not price a
 	// service rate. Diagnostic only: nothing downstream sizes from it.
 	ServiceRate *ServiceRateSignal
+}
+
+// Values of DecodePacking.Bound.
+const (
+	// DecodePackingBoundITL is a k2 the TPOT target lowered.
+	DecodePackingBoundITL = "itl"
+	// DecodePackingBoundNone is a k2 the TPOT target did not lower.
+	DecodePackingBoundNone = "none"
+)
+
+// DecodePackingNotBinding is DecodePacking.Reason for a bound in force that
+// held nothing: the k2 was already under it. Every other reason with Bound
+// none says why the bound did not apply, so the TPOT target bounds nothing
+// (Inert).
+const DecodePackingNotBinding = "k2-under-bound"
+
+// DecodePacking is the TPOT objective's bound on how far a decode variant is
+// packed (the saturation analyzer's k2-batch-held-at-itl-target), read from
+// the replica its per-replica capacity was taken from. The engine publishes
+// it as llmsm_decode_packing_bound and llmsm_decode_packing_k2_tokens. It is
+// not part of VariantCapacity: a learner recording writes every field of
+// that, and its goldens hold them. Diagnostic only: the bound itself is
+// already in PerReplicaCapacity.
+type DecodePacking struct {
+	// Bound is DecodePackingBoundITL or DecodePackingBoundNone.
+	Bound string
+	// Reason is the target's source (slo-tpot) with Bound itl, and with
+	// Bound none DecodePackingNotBinding or why the bound did not apply
+	// (no-line, borrowed-line, one-sided-line, above-band-line,
+	// default-intercept, per-step-line, target-unreachable, bad-band,
+	// no-kv-capacity).
+	Reason string
+	// K2Unbounded is the k2 before the bound, and K2 the one priced, in KV
+	// tokens.
+	K2Unbounded, K2 int64
+}
+
+// Inert reports whether a TPOT target is set and bounds nothing: the bound
+// did not apply, for Reason. A bound that applies and held nothing is not
+// inert.
+func (d *DecodePacking) Inert() bool {
+	return d != nil && d.Bound == DecodePackingBoundNone && d.Reason != DecodePackingNotBinding
 }

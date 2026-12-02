@@ -93,6 +93,7 @@ func lineText(pv pricedVariant) string {
 func flagsLine(b *strings.Builder, pv pricedVariant, results ...whatif.Result) {
 	var flags []whatif.Flag
 	fill := -1.0
+	var batch whatif.BatchBeyondFit
 	for _, r := range results {
 		var from []whatif.Flag
 		switch a := r.(type) {
@@ -100,6 +101,9 @@ func flagsLine(b *strings.Builder, pv pricedVariant, results ...whatif.Result) {
 			from = a.Flags
 			if a.HasFlag(whatif.ExtrapolatedFill) {
 				fill = max(fill, a.Basis.Fill)
+			}
+			if b := a.Basis.Batch; b != nil && b.Priced > batch.Priced {
+				batch = *b
 			}
 		case whatif.TTFT:
 			from = a.Flags
@@ -129,11 +133,38 @@ func flagsLine(b *strings.Builder, pv pricedVariant, results ...whatif.Result) {
 			parts = append(parts, fmt.Sprintf("%s (%d/%d resamples changed tier)", f, pv.lines.TierChanges(), pv.lines.Drawn))
 		case whatif.OutputSpreadUnread:
 			parts = append(parts, fmt.Sprintf("%s (%s)", f, outputSpreadUnreadWords))
+		case assumedITLB:
+			parts = append(parts, fmt.Sprintf("%s (%s, %s)", f, ms(pv.itlB.Seconds), pv.itlB.Source))
+		case adaptedBandFloor:
+			parts = append(parts, fmt.Sprintf("%s (%.2f, the policy's %.2f)", f, pv.bandFloor, pv.bandPolicyFloor))
+		case busiestRankFill:
+			parts = append(parts, fmt.Sprintf("%s (%s)", f, busiestRankWords(pv.state.BusiestRankRatio)))
+		case itlBatchTerm:
+			parts = append(parts, fmt.Sprintf("%s (%.4f ms a batch token past %.0f per rank)", f, pv.decode.Batch.Slope*1e3, pv.decode.Batch.Roof))
 		case whatif.LineNearGate:
 			parts = append(parts, fmt.Sprintf("%s (%d/%d)", f, pv.lines.TierChanges(), pv.lines.Drawn))
+		case batchBeyondFit:
+			if batch.Priced == 0 {
+				parts = append(parts, string(f))
+				continue
+			}
+			parts = append(parts, fmt.Sprintf("%s (%s)", f, pv.batchBeyondFitText(batch)))
 		default:
+			if d := pv.engineNoteText(f); d != "" {
+				parts = append(parts, fmt.Sprintf("%s (%s)", f, d))
+				continue
+			}
 			parts = append(parts, string(f))
 		}
 	}
 	fmt.Fprintf(b, "flags: %s\n", strings.Join(parts, "; "))
+}
+
+// busiestRankWords says what a BusiestRankFill figure's fill is, and the
+// ratio its capacity was priced at.
+func busiestRankWords(ratio float64) string {
+	if !(ratio > 1) {
+		return "busiest rank not read: fill is the mean over the ranks, priced at the whole capacity, optimistic by the spread unseen"
+	}
+	return fmt.Sprintf("fill is the busiest rank's; mean fill = fill / %.2f, a lower bound on the ratio", ratio)
 }

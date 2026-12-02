@@ -16,6 +16,18 @@ deploy:
     run: |
       kubectl get configmap scaling-manager-controller-status -n ${CONTROLLER_NAMESPACE} \
         -o jsonpath='{.data.passiveDefault}{"\n"}'
+  labelvars:
+    note: The model's Deployment (or LeaderWorkerSet), and the model it serves.
+    run: |
+      export WORKLOAD=deployment/<its Deployment>
+      export MODEL_ID=<the model it serves>
+  label:
+    note: Register the workload with no KEDA. The bounds stand in for a ScaledObject's minReplicaCount and maxReplicaCount.
+    run: |
+      kubectl annotate ${WORKLOAD} -n ${NAMESPACE} --overwrite \
+        scaling-manager.llmd.ai/model-id=${MODEL_ID} \
+        scaling-manager.llmd.ai/min-replicas=1 scaling-manager.llmd.ai/max-replicas=10
+      kubectl label ${WORKLOAD} -n ${NAMESPACE} scaling-manager.llmd.ai/observe=true
   observevars:
     note: The model KEDA scales today, its ScaledObject, and the model it serves.
     run: |
@@ -90,6 +102,11 @@ share:
     run: |
       export ACCELERATOR=<gpu product>
       export GPUS=<gpus>
+  install:
+    note: Namespace owner, on a first install. The quota, the share mode and, for active, the pod-patch grant, with the controller. Add --prometheus-ca <file> for a private CA.
+    run: |
+      smt install -n ${CONTROLLER_NAMESPACE} --prometheus-url https://<prometheus>:9090 \
+        --quota "${ACCELERATOR}=${GPUS}" --utilization-share active
   quota:
     note: A GPU quota for the models to share. Live.
     run: |
@@ -122,6 +139,38 @@ share:
     run: |
       kubectl patch configmap scaling-manager-settings -n ${CONTROLLER_NAMESPACE} --type merge \
         -p '{"data":{"passive":"false"}}'
+
+dset:
+  lws:
+    note: External roles need LeaderWorkerSet v0.10.0 or later, its CRDs and its controller. The first must list disaggregatedsetrolescalers; the second prints the controller image.
+    run: |
+      kubectl api-resources --api-group=disaggregatedset.x-k8s.io
+      kubectl get deployments -A -l app.kubernetes.io/name=lws \
+        -o jsonpath='{range .items[*]}{.spec.template.spec.containers[0].image}{"\n"}{end}'
+  vars:
+    note: The DisaggregatedSet and the model it serves.
+    run: |
+      export SET=<your DisaggregatedSet>
+      export MODEL_ID=<the model it serves>
+  writer:
+    note: Static roles only. The grant (cluster admin) and the switch. Passive, the writer reads the roles and writes nothing.
+    run: |
+      smt admin-setup -n ${NAMESPACE} --dset-role-writer
+      smt install -n ${NAMESPACE} --prometheus-url <url> --dset-role-writer
+  annotate:
+    note: Static roles only. Opt the set in; max-replicas is groups per role.
+    run: |
+      kubectl annotate disaggregatedset ${SET} -n ${NAMESPACE} \
+        scaling-manager.llmd.ai/role-writer=true \
+        scaling-manager.llmd.ai/model-id=${MODEL_ID} \
+        scaling-manager.llmd.ai/min-replicas=1 \
+        scaling-manager.llmd.ai/max-replicas=<max>
+  held:
+    note: The replicas of each role, and of each role scaler. They do not change while the model is passive.
+    run: |
+      kubectl get disaggregatedset ${SET} -n ${NAMESPACE} \
+        -o jsonpath='{range .spec.roles[*]}{.name}={.spec.replicas} {end}{"\n"}'
+      kubectl get disaggregatedsetrolescalers -n ${NAMESPACE}
 
 checkout:
   install:

@@ -14,6 +14,7 @@ import (
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/inferenceengine"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/logging"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/metrics"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/capacity"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/itl"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/prefill"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
@@ -25,7 +26,8 @@ import (
 // the model in internal/signals/whatif: the TTFT predicted at the current rate,
 // and the rate per replica at which the bounded TTFT meets the target. Both go
 // to llmsm_slo_* series and the cycle log, and nothing else: the analyzer's result
-// is unchanged, a prefill variant stays no-data, so no replica count moves.
+// is unchanged, a prefill variant stays no-data, so no replica count moves
+// (SwitchTTFTSizesPrefill, off by default, sizes it; ttft_prefill_ask.go).
 // Aggregated variants wait for the what-if M1.
 //
 // The prediction is not a bound, and which way it errs depends on the prompt
@@ -71,6 +73,26 @@ const SwitchTTFTProcessorSharing = "slo-ttft-processor-sharing"
 // stage").
 const SwitchTTFTRouterWait = "slo-ttft-router-wait"
 
+// SwitchTTFTRouterWaitInPrefill is the replay switch for
+// whatif.TTFTFleet.RouterWaitInPrefill: on, the router's wait past the
+// prefill flow-control onset is taken as already inside the
+// processor-sharing prefill price, as the capacity planner's
+// --router-wait-in-prefill (on by default there,
+// whatif.DefaultRouterWaitInPrefill) and the planner API's
+// assume.routerWait inPrefill take it. The figure does not move: where the
+// switch takes (processor sharing at a prompt spread up to
+// whatif.MaxPSPromptCV, a rate up to whatif.MaxRouterWaitKneeShare of the
+// prefill knee), the TTFT is flagged FlowControlWaitPriced in place of
+// AboveFlowControlOnset and read by its figure (whatif.TTFTMeets), and the
+// published rate may stand past the onset. Off, as before, the wait is
+// flagged AboveFlowControlOnset and is a miss however low the figure. Off
+// from the constructor, so the controller's verdict does not move until a
+// live check with the controller turns it on; a replay turns it on (issue
+// llm-d-incubation/llm-d-scaling-manager#367). Measured on llm-d-router
+// v1.0.0 only (#287); on v0.11.0 the figure reads short past the onset. With
+// SwitchTTFTRouterWait on too, the gate stage takes, as in the planner.
+const SwitchTTFTRouterWaitInPrefill = "slo-ttft-router-wait-in-prefill"
+
 // SwitchTTFTPSOnsets is the replay switch for whatif.TTFTFleet.PSOnsets: on,
 // the prefill flow-control onset is placed on the processor-sharing stage
 // the price runs on, a pod's prompts past its running cap counted as
@@ -82,6 +104,77 @@ const SwitchTTFTRouterWait = "slo-ttft-router-wait"
 // prefill onset, so the cap on the published rate (BoundPrefillOnset) and
 // the AboveFlowControlOnset verdict.
 const SwitchTTFTPSOnsets = "slo-ttft-ps-onsets"
+
+// SwitchTTFTImbalanceAcrossCounts is the replay switch for f at a prefill
+// pod count P1 has not learned (whatif.ImbalanceReadings.At): on, the curve
+// fitted to the counts P1 learned and the current count's raw share, at
+// least whatif.FreshImbalance with no count learned, and at the current
+// count at least the raw share. Off, as before, min(N,
+// max(whatif.ImbalanceFloor, f)). A count P1 learned prices at its own f
+// either way, and any other is flagged AssumedImbalance, as is any f read
+// from rows of several engine ranks (prefill.Estimate.FMultiRank). Off
+// from the constructor, at whatif.DefaultImbalanceAcrossCounts; only
+// SetSwitchesForReplay turns it on. The capacity planner's
+// --imbalance-across-counts is on by default
+// (whatif.DefaultPlannerImbalanceAcrossCounts). It moves only the f of an
+// unlearned count.
+const SwitchTTFTImbalanceAcrossCounts = "slo-ttft-imbalance-across-counts"
+
+// SwitchTTFTLowLoadDecodeTTFT is the replay switch for the decode engine's
+// measured TTFT (whatif.TTFTFleet.DecodeTTFT, priced where no decode line
+// prices): on, the window's largest is read off its calm cycles only, those
+// that carry no decode backlog (prefill.DecodeBacklog, carried for
+// prefill.DecodeTTFTLag), and with none calm the latest calm figure is held
+// for prefill.HeldDecodeAge; past that, the window's largest, as before.
+// Off, as before, the window's largest, which after an overload is the
+// queue's wait: 6 to 21 s on two staircase recordings, against 0.15 to
+// 0.23 s at low load, priced at every rate. While the window holds a cycle
+// with a decode row that has no capacity series, it reads as off and holds
+// no calm figure. The capacity planner refuses a decode TTFT read under a
+// backlog (whatif.DecodeTTFTUnderLoad) and names a calmer cycle to answer at;
+// the analyzer cannot answer at another cycle, so it holds a calm figure. Off from the constructor; only SetSwitchesForReplay turns
+// it on (llm-d-incubation/llm-d-scaling-manager#169). It moves no golden: no
+// committed recording's cycle reaches a priced fleet.
+const SwitchTTFTLowLoadDecodeTTFT = "slo-ttft-low-load-decode-ttft"
+
+// SwitchTTFTHopUnqueued is the replay switch for the router hop R of the
+// decode term (prefill.DecodeTermCycle.HopUnqueued): on, a router window
+// counts for R only when no prefill row in it held requests waiting for
+// compute. Off, as before, a window whose prefill pods queued counts too, and
+// its R is the queue's timing, not the hop: on the Qwen3-32B staircase's
+// warm-up it put 0.31 s of hop on every 8k prompt, about 0.3 s over the
+// router's measured TTFT at low load. Off from the constructor; the capacity
+// planner's replay turns it on (learnreplay.PlannerSwitches)
+// (llm-d-incubation/llm-d-scaling-manager#281).
+const SwitchTTFTHopUnqueued = "slo-ttft-hop-unqueued"
+
+// SwitchTTFTDecodeSpeculatingHeld is the replay switch for a decode engine
+// that speculates (MTP or a draft model), whose rows D's fit never reads:
+// their AvgITL is a step, not a token. On, such a row, quiet by every other
+// gate, is read for the held D where no row that does not speculate is
+// (prefill.DecodeTermCycle.SpeculatingHeld): the decode engine's own measured
+// TTFT, the KV pull, the wait for it and its first steps, from its TTFT
+// histogram, with no step time in it. Its ITL is the point the assumed slope
+// climbs from, read per accepted token where the line is (the planner's,
+// saturation.SwitchITLPerToken), and the slope per second of the step. Off,
+// as before, a fleet whose every decode row speculates has no D, and the old
+// sum T_xfer + ITL(k) stands for it: on a P/D recording with MTP on every
+// decode pod, a fraction of the decode engine's measured TTFT. Planner-only:
+// off from the constructor; the capacity planner's replay turns it on
+// (learnreplay.PlannerSwitches). The slo analyzer's line is per step, so it
+// reads the ITL as it is.
+const SwitchTTFTDecodeSpeculatingHeld = "slo-ttft-decode-speculating-held"
+
+// SwitchTTFTHopWindowMeans is the replay switch for how the router hop R of
+// the decode term is read (prefill.DecodeTermCycle.HopWindowMeans, where the
+// rule is): on, a router window is admitted on its means, the rate and prompt
+// held steady between its halves rather than cycle by cycle, with no cycle
+// held by the router and no prefill row queued, and R is the median of at
+// least prefill.MinHopMeanWindows windows, flagged. Off, as before: on a
+// production P/D fleet no window passed the per-cycle gates, and the router's
+// remainder past both engines was priced at the assumed 20 ms. Planner-only:
+// off from the constructor, so the controller never runs it.
+const SwitchTTFTHopWindowMeans = "slo-ttft-hop-window-means"
 
 // SwitchTTFTDecodeGateCharge is the replay switch for
 // whatif.TTFTFleet.ChargeDecodeGate: on, the published rate is charged the
@@ -105,6 +198,127 @@ const SwitchTTFTDecodeGateCharge = "slo-ttft-decode-gate-charge"
 // on it can be read.
 const SwitchTTFTMeasuredSpread = "slo-ttft-measured-spread"
 
+// SwitchTTFTPromptSupport is the replay switch for the prompt's support: on,
+// the longest prompt the computed-token histogram allows
+// (whatif.PromptSpread.MaxRatio) is priced (whatif.Prefill.PromptMaxRatio):
+// the prompt is a gamma held at that bound, not one that runs past it, and a
+// bound at whatif.MaxPSPromptSupport or under prices processor sharing alone
+// whatever the cv read, at arrivals no burstier than Poisson. The cv a
+// histogram reads is the widest its buckets allow: every 8000-token prompt in
+// a (5000, 10000] bucket read 0.31, flagged
+// every 8k answer SpreadBeyondProcessorSharing although processor sharing
+// held there, and its gamma put 19.8% of the prompts above 10000 (issue
+// llm-d-incubation/llm-d-scaling-manager#304). Off, the gamma runs on and the
+// cv alone decides, as before. Planner-only: off from the constructor, and
+// not turned on in the planner's replay either (learnreplay.PlannerSwitches
+// says why).
+const SwitchTTFTPromptSupport = "slo-ttft-prompt-support"
+
+// SwitchTTFTPrefixAttention is the replay switch for a prefix hit's cost in
+// the capacity planner (issue llm-d-incubation/llm-d-scaling-manager#311).
+// On: V_P's rescale along the curve reads the attention over the cached
+// tokens, I_eff + 2h, not I_eff alone (whatif.Prefill.PrefixAttention); the
+// prefill work is the prompt net of the prefill variant's hit, not the
+// decode variant's; and the KV transfer moves the prompt net of the decode
+// variant's hit. h, the cached context, is the whole prompt less the
+// computed one where the prefill rows read both (whatif.Prefill
+// .CachedContextRead), every tier's hits counted, and the prefix-cache hit
+// rate only where they do not: that rate counts the GPU's hits alone, and a
+// token served from a host, disk or peer tier is attended over all the same
+// (issue llm-d-incubation/llm-d-scaling-manager#383). A backtest's step
+// states the prompt its prefill pods computed beside its whole prompt
+// (whatifapi.Knobs.PrefillComputedTokens): on, the step is priced at that
+// computed prompt with the rest as its cached context, not at its whole
+// prompt netted by the fit's hit. Off, as before. Planner-only: off from the constructor, and
+// not in learnreplay.PlannerSwitches, so it is off in the planner too until
+// a backtest turns it on. The analyzer itself reads no whole prompt and
+// prices nothing with it; the planner reads it through the replay
+// (learnreplay.PrefillState.PrefixAttention). No committed recording has a
+// prefix hit, so on or off it moves no golden.
+const SwitchTTFTPrefixAttention = "slo-ttft-prefix-attention"
+
+// SwitchTTFTComputedHit is the replay switch for the hit a whole prompt is
+// netted by in the capacity planner. On: a whole prompt priced for the
+// prefill pods (--assume-input-tokens, --shape load, a stated shape with no
+// hit, a backtest or day-plan step) is netted by the prefill variant's
+// computed-token hit, 1 - computed tokens / whole prompt tokens over the
+// prefill rows' one-minute rates (whatif.PromptWindow.ComputedHit), where it
+// or the hit it replaces is above whatif.MaterialPrefixHitMove.
+// vllm:prefix_cache_hits counts the GPU prefix cache alone, so a hit from an
+// offload tier or a KV connector reads as computed there, and the prefill
+// work as more than the engines' own computed-token counter shows; V_P is
+// read from that counter. A hit stated by the question still governs. Off,
+// as before, but for the load's shape (--shape load, the report's default):
+// its hit is read, not stated, and on a P/D fleet it is the decode
+// variant's, so the planner nets it by the computed-token hit either way.
+// Planner-only: off from the constructor; the analyzer prices no stated
+// prompt.
+const SwitchTTFTComputedHit = "slo-ttft-computed-hit"
+
+// SwitchTTFTTierLoad is the replay switch for a cached prompt token from a
+// tier outside the GPU in the capacity planner. vllm:prefix_cache_hits counts
+// the GPU prefix cache alone; a hit from a host, disk or peer tier is loaded
+// into the GPU first, and the price took it as free. On, where the prefill
+// rows read the cached tokens by tier (domain.ReplicaMetrics
+// .CachedTokenRateBySource) and the KV transfers (KVTransferRates), a
+// request's TTFT carries the load of its cached tokens from outside the GPU
+// (whatif.Prefill.TierLoadSeconds): the tokens each tier served times the
+// bytes a token moved over the bandwidth the transfer read,
+// whatif.PromptWindow.TierLoad, with no overlap with the request's own
+// prefill (the OffloadingConnector loads before the request is scheduled),
+// so an upper bound where a connector overlaps it. The attention over every
+// tier's cached context is SwitchTTFTPrefixAttention's.
+//
+// A tier serving whatif.MinTierShare of the prompt or more with no transfer
+// reading, or no split by tier where the computed-token hit is material,
+// leaves the load out and flags it: no bandwidth is assumed. Off, as
+// before. Planner-only: off from the constructor; the analyzer prices no
+// tier.
+const SwitchTTFTTierLoad = "slo-ttft-tier-load"
+
+// SwitchTTFTTierKVWait is the replay switch for what a request pays for its
+// cached KV, with SwitchTTFTTierLoad on: on, the engine's measured wait for
+// it (whatif.TierLoad.WaitPerRequest, the queue time on prefill rows with no
+// request waiting for capacity), where it is above the transfer's own
+// seconds; off, the transfer's seconds, as SwitchTTFTTierLoad prices them.
+// A loaded request is scheduled at a step boundary after its load, so it
+// waits longer than the transfer runs: the prefill queue time is a step
+// boundary or more past the load counter's seconds, and follows the deferred
+// requests by Little's law. Planner-only: off from the constructor; the
+// analyzer prices no tier.
+const SwitchTTFTTierKVWait = "slo-ttft-tier-kv-wait"
+
+// SwitchTTFTPSByEngine is the replay switch for how the planner prices the
+// prefill queue: on, where the prefill engine's arguments say it shares its
+// steps (chunked prefill with --max-num-seqs above 1; a step budget, where
+// read, at least the mean computed prompt measured), it is processor sharing
+// whatever the prompt's spread or the prompt priced (whatif.QueueProcessorSharing), falling back to the larger of that and
+// first come where the busiest pod likely holds more prompts than its
+// max_num_seqs times its data-parallel ranks. Off, as before: past
+// whatif.MaxPSPromptCV the price is the larger of the two. An engine that
+// runs several prompts a rank in chunked steps shares its steps: its prefill
+// time rises with load as processor sharing predicts and its capacity queue
+// stays near empty, while a first-come price puts a queue's wait on every
+// request. Planner-only: off from the constructor; the analyzer prices no
+// fleet with it.
+const SwitchTTFTPSByEngine = "slo-ttft-ps-by-engine"
+
+// SwitchTTFTCachedTokenCost is the replay switch for the cost of a cached
+// prompt token in the capacity planner. On: a request's own latency on a
+// prefill pod carries phi x cached / V_P beside its computed prompt, the
+// cached tokens being the whole prompt less the computed one, over every
+// tier (the prefill variant's computed-token hit,
+// whatif.PromptWindow.ComputedHit). phi, in [0, 1], is one figure per
+// fleet, fitted on the source's own steps (whatifapi.FitCachedTokenCost): a
+// token loaded from a host tier or a peer is not computed, but it is not
+// free either. The load is priced in the request's own latency only, never
+// in the pod's work: V_P is read from busy pods whose loads overlapped their
+// compute, so it already holds what the loads take of the pod. Where phi is
+// not fitted (too few steps, a V_P not learned under a queue, no material
+// cached share) it is 0, and nothing moves. Off, as before. Planner-only:
+// off from the constructor; the analyzer fits no phi.
+const SwitchTTFTCachedTokenCost = "slo-ttft-cached-token-cost"
+
 // SwitchTTFTMeasuredTransfer is the replay switch for the KV transfer term:
 // on, the pricing reads AvgKVTransferTime from the decode rows that carry one
 // (transferPerToken). Off, it reads none and raises whatif.TransferOmitted, as
@@ -126,6 +340,21 @@ const SwitchTTFTMeasuredTransfer = "slo-ttft-measured-transfer"
 // accelerator or of engine arguments sweeps the window. It moves no golden, since
 // no committed recording prices a line; its unit tests hold it.
 const SwitchTTFTQuietTransfer = "slo-ttft-quiet-transfer"
+
+// SwitchTTFTPullWork is the replay switch for what the transfer window reads of
+// each decode row (prefill.TransferWindow.PullWork): on, the KV pull's own work,
+// the row's measured NIXL transfer time with the processor-sharing stretch at the
+// row's request rate taken out, T/(1 + lambda T); off, the time as measured, as
+// before. The pull is priced as a processor-sharing stage on the decode pods, so
+// a time measured under load priced as the work stretches the pull twice: on the
+// public P/D staircase with flow control on, the window's last cycles read 60 ms
+// at 21 r/s a decode pod, the pull priced at utilization 0.93 at 30.8 r/s, and
+// 0.78 s of a mean TTFT of 1.02 s was that wait, where the router measured 0.17 s
+// and the rows' transfer read 40 ms (issue
+// llm-d-incubation/llm-d-scaling-manager#301). Read as work, the rows read
+// 25-28 ms at every load of that ladder. The analyzer reads it in the window it
+// prices from (noteTransfer); off from the constructor.
+const SwitchTTFTPullWork = "slo-ttft-pull-work"
 
 const (
 	// decodeBoundRatio is how far the prefill side's own rate must exceed
@@ -319,15 +548,24 @@ func (a *Analyzer) ttftDecode(input domain.AnalyzerInput, fleet fleetReading, li
 	if !itl.ValidModel(line.A, line.B) || !whatif.Finite(line.B) || !(line.B > 0) {
 		return nil
 	}
+	// BelowBand is left unset on purpose: the controller's TTFT prices a
+	// fill below the band at the band's bottom; only the planner reads the
+	// line there (TestTTFTDecode_OnlyAMeasuredLinePrices holds it). The
+	// TPOT mean reads it under SwitchTPOTBelowBand (tpot_mean.go).
+	dec := a.decodeOf(input, fleet, v, d)
+	return &dec
+}
+
+// decodeOf is variant v's decode as its pricing d left it: its line, band
+// and tier, the fleet's capacity, KV per request and output length, and its
+// batch cap over its engine ranks. BelowBand is left unset.
+func (a *Analyzer) decodeOf(input domain.AnalyzerInput, fleet fleetReading, v string, d pricingDetail) whatif.Decode {
 	params := a.engineParams(input.Namespace, input.ModelID, v)
 	batchCap, _ := a.pricedBatchCap(params)
-	return &whatif.Decode{
-		Line: line, Band: d.band, CapacityTokens: fleet.capacityTokens(v, params),
+	return whatif.Decode{
+		Line: d.line.Model, Band: d.band, CapacityTokens: fleet.capacityTokens(v, params),
 		KVPerRequest: fleet.shape.KVreq, OutputTokens: fleet.shape.AvgOutputTokens,
 		ReplicaCap: batchCap * fleet.engineRanks(v), Replicas: fleet.ready[v], Tier: d.line.Tier,
-		// BelowBand is left unset on purpose: the controller prices a fill
-		// below the band at the band's bottom; only the planner reads the
-		// line there (TestTTFTDecode_OnlyAMeasuredLinePrices holds it).
 	}
 }
 
@@ -343,14 +581,16 @@ func rowsOf(rows []domain.ReplicaMetrics, variants []string) []domain.ReplicaMet
 }
 
 // priceTTFTVariants prices every prefill variant of the model against the TTFT
-// target and logs each; nil with no target or the switch off.
+// target and logs each; nil with no target or the switch off. With
+// SwitchTTFTSizesPrefill on, asks is each priced variant's least pod count
+// the model prices under the target (prefillAsk); nil otherwise.
 //
 // The estimate is read before any lock of this analyzer is taken, and the
 // windows lock a.mu for themselves (prefill_estimates.go, the lock order).
 func (a *Analyzer) priceTTFTVariants(logger logr.Logger, input domain.AnalyzerInput, cfg *config.ScalingPolicy,
-	fleet fleetReading, lines []ttftDecodeLine, router *domain.RouterLatency, now time.Time) []metrics.SLOTTFTReading {
+	fleet fleetReading, lines []ttftDecodeLine, router *domain.RouterLatency, now time.Time) ([]metrics.SLOTTFTReading, map[string]int) {
 	if !a.ttftPrice || cfg.SLO == nil || cfg.SLO.TTFT == nil {
-		return nil
+		return nil, nil
 	}
 	var prefills, decodes []string
 	readyPrefill := 0
@@ -364,7 +604,7 @@ func (a *Analyzer) priceTTFTVariants(logger logr.Logger, input domain.AnalyzerIn
 		}
 	}
 	if len(prefills) == 0 {
-		return nil
+		return nil, nil
 	}
 	target := whatif.TTFTTarget{Seconds: cfg.SLO.TTFT.Target.Seconds(), Percentile: float64(cfg.SLO.TTFTPercentile()) / 100}
 	statistic := "p" + strconv.Itoa(cfg.SLO.TTFTPercentile())
@@ -391,7 +631,23 @@ func (a *Analyzer) priceTTFTVariants(logger logr.Logger, input domain.AnalyzerIn
 		if s, ok := decodeEngineTTFT(decodeRows); ok && modelPrompt > 0 {
 			cycle = whatif.DecodeTTFT{Seconds: s, PromptTokens: modelPrompt}
 		}
-		measured = a.noteDecodeTTFT(ttftWindowKey(input.Namespace, input.ModelID, decodes[0]), cycle, now)
+		var unread bool
+		if a.ttftLowLoadDecodeTTFT {
+			// Read on every cycle, one with no TTFT too: the backlog is
+			// carried past the queue's drain (prefill.DecodeBacklogCarry).
+			// A row with no capacity series cannot say it is calm, and the
+			// fleet's mean holds its TTFT: the cycle carries a backlog of
+			// at least 1, held for prefill.DecodeTTFTLag like any other,
+			// and the window reads as off while it holds the cycle. The
+			// planner only flags the same rows (BacklogUnread).
+			var waiting int
+			waiting, unread = prefill.DecodeBacklogOf(decodeRows)
+			if unread {
+				waiting = max(waiting, 1)
+			}
+			cycle.Waiting = waiting
+		}
+		measured = a.noteDecodeTTFTRead(ttftWindowKey(input.Namespace, input.ModelID, decodes[0]), cycle, unread, now)
 	}
 	// With several decode variants no one window holds the transfer.
 	decodeKey, accelerator, engineArgs := "", "", ""
@@ -409,25 +665,33 @@ func (a *Analyzer) priceTTFTVariants(logger logr.Logger, input domain.AnalyzerIn
 	if len(decodes) == 1 && a.ttftDecodeTerm {
 		est := a.noteDecodeTerm(decodeKey, accelerator, engineArgs, prefill.DecodeTermCycle{
 			Now: now, Prefill: prefillRows, Decode: decodeRows, PromptTokens: modelPrompt, Router: router,
-			Settled:    &prefill.Settle{View: a.settleView(), Model: utils.GetNamespacedKey(input.Namespace, input.ModelID)},
-			RouterHeld: input.SchedulerQueue != nil && input.SchedulerQueue.QueueSize > 0,
+			Settled:         &prefill.Settle{View: a.settleView(), Model: utils.GetNamespacedKey(input.Namespace, input.ModelID)},
+			RouterHeld:      input.SchedulerQueue != nil && input.SchedulerQueue.QueueSize > 0,
+			HopUnqueued:     a.ttftHopUnqueued,
+			SpeculatingHeld: a.ttftDecodeSpeculatingHeld,
+			HopWindowMeans:  a.ttftHopWindowMeans,
 		})
 		t := whatif.TermFromEstimate(est)
 		term = &t
 	}
-	arrival := input.ArrivalRate
-	if !(arrival > 0) || !whatif.Finite(arrival) {
-		arrival = fleet.requestRate
-	}
+	arrival := modelArrival(input, fleet)
 	joint := a.noteJoint(input, fleet, prefills, decodes, prefillRows, decodeRows, arrival, term, now)
 
 	view := &prefill.Settle{View: a.settleView(), Model: utils.GetNamespacedKey(input.Namespace, input.ModelID)}
+	// A model the v2 models run for publishes the mean, p90 and p95 beside
+	// the objective's percentile (model_published.go).
+	statistics := a.modelObserved(input.Namespace, input.ModelID)
 	var out []metrics.SLOTTFTReading
+	var asks map[string]int
 	for _, v := range prefills {
 		pods := fleet.ready[v]
 		rows := rowsOf(fleet.rows, []string{v})
 		est, fresh := a.prefillEstimate(input.Namespace, input.ModelID, v, now)
 		est = withInvertedVP(est, joint)
+		var aFromJoint bool
+		if a.ttftSizesPrefill {
+			est, aFromJoint = withJointFixedLatency(est, joint)
+		}
 		var estimateAt time.Time
 		if fresh {
 			estimateAt = now
@@ -436,28 +700,42 @@ func (a *Analyzer) priceTTFTVariants(logger logr.Logger, input domain.AnalyzerIn
 		prompt, _ := prefill.MeanEffectivePrompt(rows, a.sglang(input, []string{v}))
 		in := ttftInputs{
 			est: est, estimateAt: estimateAt, pods: pods, otherPods: readyPrefill - pods, percent: cfg.SLO.TTFTPercentile(),
-			prompt: prompt, spread: a.promptSpread(ttftWindowKey(input.Namespace, input.ModelID, v), rows, now),
+			prompt: prompt, spread: a.promptSpread(ttftWindowKey(input.Namespace, input.ModelID, v), rows, now,
+				contextTokens(a.engineParams(input.Namespace, input.ModelID, v))),
 			shares:   a.noteShare(ttftWindowKey(input.Namespace, input.ModelID, v), pods, share, shareOK, now),
 			transfer: a.transferPerToken(transfer, decodeRows, prompt), decode: decode, decodeVariant: decodeVariant,
 			transferHeld: a.ttftMeasuredTransfer && a.ttftQuietTransfer && transfer.Held,
 			decodeTTFT:   measured, term: term, legacyDecodeSum: !a.ttftDecodeTerm, flow: flow, mismatch: mismatch,
-			processorSharing: a.ttftProcessorSharing, routerWait: a.ttftRouterWait,
+			processorSharing: a.ttftProcessorSharing, routerWait: a.ttftRouterWait, routerWaitInPrefill: a.ttftRouterWaitInPrefill,
 			psOnsets: a.ttftPSOnsets, decodeGateCharge: a.ttftDecodeGateCharge,
+			acrossCounts: a.ttftImbalanceAcrossCounts, aFromJoint: aFromJoint,
 		}
 		in.outputSpreadUnread = a.outputSpreadUnread(fleet)
 		p := gateOrPrice(&in, fresh, arrival, target)
 		if onTTFTPriced != nil {
 			onTTFTPriced(in, arrival, target)
 		}
-		out = append(out, metrics.SLOTTFTReading{
+		if a.ttftSizesPrefill && p.reason == constants.SLOTTFTReasonPriced {
+			if n, ok := prefillAsk(in, arrival, target); ok {
+				if asks == nil {
+					asks = map[string]int{}
+				}
+				asks[v] = n
+			}
+		}
+		reading := metrics.SLOTTFTReading{
 			Variant: v, Statistic: statistic, Predicted: p.published(), PerReplica: p.perReplica,
 			Unmet: p.unmet, VPSource: vpSource(est), Reason: p.reason, Refused: p.currentRefusal(),
 			Flags: publishedFlags(p.flags), Joint: joint.reading(),
-		})
+		}
+		if statistics && !math.IsNaN(reading.Predicted) {
+			reading.Statistics = defaultTTFTStatistics(in, arrival)
+		}
+		out = append(out, reading)
 		logTTFT(logger, input, v, in, p, arrival, target)
 		logJoint(logger, input, v, joint)
 	}
-	return out
+	return out, asks
 }
 
 // onTTFTPriced, when set, is called with each variant's inputs, rate and
@@ -476,7 +754,9 @@ type promptSpreadWindow struct {
 // reads its spread, the what-if CLI's reading of the same traffic; assumed
 // with SwitchTTFTMeasuredSpread off. The cycle's mean is not what cv is read
 // at: the window's is, so the mean and the histogram cover the same cycles.
-func (a *Analyzer) promptSpread(key string, rows []domain.ReplicaMetrics, now time.Time) whatif.PromptSpread {
+// window is the engines' context window, which holds the mass past the
+// histogram's last bound (whatif.PromptWindow.SpreadWithin); 0 where unknown.
+func (a *Analyzer) promptSpread(key string, rows []domain.ReplicaMetrics, now time.Time, window float64) whatif.PromptSpread {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	w := a.prompts[key]
@@ -492,7 +772,22 @@ func (a *Analyzer) promptSpread(key string, rows []domain.ReplicaMetrics, now ti
 	if !a.ttftMeasuredSpread {
 		return whatif.ReadPromptSpread(nil, 0)
 	}
-	return w.window.Spread()
+	s := w.window.SpreadWithin(window)
+	if !a.ttftPromptSupport {
+		s.MaxRatio = 0
+	}
+	return s
+}
+
+// contextTokens is the engines' context window, tokens, from their
+// arguments (--max-model-len): 0 with none read, or one the parser could
+// not read, as the planner's contextOf reads it.
+func contextTokens(params *capacity.EngineParams) float64 {
+	if params == nil || params.MaxModelLen <= 0 || slices.Contains(params.Unresolved, "max_model_len") ||
+		slices.Contains(params.Unresolved, "context_length") {
+		return 0
+	}
+	return float64(params.MaxModelLen)
 }
 
 // transferPerToken is the transfer the pricing reads: 0 with
@@ -657,7 +952,7 @@ func logTTFT(logger logr.Logger, input domain.AnalyzerInput, variant string, in 
 		"onsetPrefill", onsetPrefill, "onsetDecode", onsetDecode, "flags", p.flags,
 		// The inputs.
 		"vp", in.est.VP, "vpSource", vpSource(in.est), "vpPromptTokens", in.est.VPPromptTokens,
-		"estimateAt", in.estimateAt, "a", in.est.A, "f", p.f, "fSource", fSource, "fRaw", in.shares.largest,
+		"estimateAt", in.estimateAt, "a", in.est.A, "aSource", aSource(in.est, in.aFromJoint), "f", p.f, "fSource", fSource, "fRaw", in.shares.largest,
 		"fRawLeast", in.shares.least, "fRawWindowFull", in.shares.full, "otherPrefillPods", in.otherPods,
 		"prompt", in.prompt, "cv", in.spread.CV, "cvSource", cvSource, "transferPerToken", in.transfer,
 		"decodeVariant", in.decodeVariant, "decodeTTFT", in.decodeTTFT.Seconds,

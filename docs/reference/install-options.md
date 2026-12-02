@@ -42,8 +42,8 @@ which ones to set and which to tune, are in the
 
 `main`, `latest`, `dev` and `nightly` are floating tags: the same install deploys a
 different binary after the next push, and the installer warns. To reproduce a
-deployment, install from a release checkout (`git checkout v0.11.2`, which
-deploys `:v0.11.2`), or pass `IMG=<repo>@sha256:<digest>` with the digest
+deployment, install from a release checkout (`git checkout v0.13.1`, which
+deploys `:v0.13.1`), or pass `IMG=<repo>@sha256:<digest>` with the digest
 from the release notes. See
 [Pin the version](upgrade-and-uninstall.md#pin-the-version).
 
@@ -262,7 +262,7 @@ the half that is safe to apply. Full description in
 | `LLMSM_MODEL_PVC_SIZE` | Size for `make model-cache`. No default — it depends on how many models share the claim | *(required)* |
 | `LLMSM_MODEL_PVC_CLASS` | StorageClass for `make model-cache`. No default, and it must support ReadWriteMany. Run `make model-cache` with neither to list the classes this cluster already serves RWX from | *(required)* |
 | `LLMSM_MODEL_PVC_TIMEOUT` | How long to wait for the claim to bind. A `WaitForFirstConsumer` class is detected and not waited on | `120` |
-| `LLMSM_DRAIN_GRACE_SECONDS` | `terminationGracePeriodSeconds` in the emitted patch. An existing longer value is kept, never lowered | `120` |
+| `LLMSM_DRAIN_GRACE_SECONDS` | `terminationGracePeriodSeconds` in the emitted patch. An existing longer value is kept, never lowered, and it is raised to the preStop sleep plus `--shutdown-timeout` plus 15 when that is longer ([Sizing the grace period](workload-preparation.md#sizing-the-grace-period)) | `120` |
 | `LLMSM_DRAIN_SLEEP_SECONDS` | The preStop sleep — the drain window itself | `45` |
 | `LLMSM_MODEL_PVC_NAME` | The claim the emitted weights volume names. Nothing creates it | `model-pvc` |
 | `LLMSM_MODEL_VOLUME_NAME` | The volume name in the emitted patch | `model-storage` |
@@ -394,9 +394,10 @@ admin (counted from `kubectl kustomize config/overlays/<scope>/<platform>`):
 | `cluster-scoped/openshift` | 4 | 5 | the same, plus `cluster-monitoring-view` |
 
 Each overlay also carries namespaced Roles in the controller's namespace:
-5 Roles and 5 RoleBindings for namespace-scoped (`manager`, `leader-election`,
-`controller-status`, `utilization-share-history`, `learned-state`), 4 and 4 for
-cluster-scoped (the same without `manager`, which is a ClusterRole there).
+6 Roles and 6 RoleBindings for namespace-scoped (`manager`, `leader-election`,
+`controller-status`, `utilization-share-history`, `learned-state`,
+`model-window`), 5 and 5 for cluster-scoped (the same without `manager`,
+which is a ClusterRole there).
 
 A namespace admin can still own a namespace-scoped controller: a cluster admin
 creates the cluster-scoped half once with `make setup-prereqs`
@@ -512,7 +513,7 @@ namespace-scoped installs side by side each have their own budget.
 | `LLMSM_VERBOSITY` | The controller's `--v`, an integer from `0` to `5`. Unset keeps the shipped `2`. `3` adds the per-replica capacity lines (`replica-capacity-decision`, `k2-decision`, `derived-mu`, about 1.9 KB per replica per cycle), which `hack/benchmark/dump_k2_decisions.py` reads; `make benchmark-run` installs at `3` (`BENCHMARK_LLMSM_VERBOSITY`). `4` is debug | unset |
 | `LEARNED_STATE_EPISODE_GAP` | How long a gap in saturated observations before the next one starts a **new window** instead of blending into the old one. A variant that goes quiet over a weekend should not average Monday's capacity with Friday's | `24h` |
 | `LEARNED_STATE_VARIANT_TIMEOUT` | How long **per-variant** learned state — the fitted ITL window and its baseline, the replica start estimate — is kept after the variant stops being discovered, i.e. once its scale target or ScaledObject is gone. A variant parked at zero replicas is still discovered and keeps it for as long as it is parked | `24h` |
-| `DSET_ROLE_WRITER` | `true` turns on the [DisaggregatedSet role writer](disaggregatedset.md), and grants the controller `get`, `list` and `patch` on `disaggregatedsets` for it. Unset or `false` removes a grant an earlier install made. Anything else is refused | `false` |
+| `DSET_ROLE_WRITER` | `true` turns on the [DisaggregatedSet role writer](disaggregatedset.md), and grants the controller `get`, `list` and `patch` on `disaggregatedsets` for it. Unset or `false` removes a grant an earlier install made. Anything else is refused. From the tools image, the same is `--dset-role-writer` on `smt admin-setup` and `smt install` ([flags](tools-install.md#flags)). Passive mode still writes no replicas | `false` |
 | `KEDA_HPA_REPAIR` | `true` turns on the [KEDA HPA repair](keda.md#the-controller-repair-keda_hpa_repair) for KEDA 2.19 and older, and grants the controller `get`, `list` and `patch` on `horizontalpodautoscalers` for it. Unset or `false` removes a grant an earlier install made. Anything else is refused | `false` |
 | `LEARNED_STATE_SNAPSHOT` | `true` carries what the saturation analyzer learned across a controller restart or a leader change, in the ConfigMap `scaling-manager-learned-state` in the controller's namespace. **Off by default** — see [Learned state across a restart](#learned-state-across-a-restart) | `false` |
 | `LEARNED_STATE_BUCKET_RETENTION` | How long a **bucket-keyed** window — the k2 history and the mu windows the demand floor prices from, one per variant and traffic-shape bucket — is kept from when it was last read. Longer than the timeout on purpose: a retained measurement is the lowest capacity figure available for its bucket, and dropping it falls through to an estimate that orders *fewer* replicas | `168h` (7 days) |
@@ -521,7 +522,7 @@ namespace-scoped installs side by side each have their own budget.
 | `PROM_CA_CERT_PATH` | Local file where the installer saves the Prometheus CA to check it. The controller never sees this file; to verify Prometheus, mount the CA as in [TLS configuration](prometheus.md#tls-configuration) | `/tmp/prometheus-ca.crt` |
 | `GATEWAY_API_VERSION` | Gateway API version installed for llm-d | `v1.2.0` |
 | `LWS_NAMESPACE` | Namespace for LeaderWorkerSet installation | `lws-system` |
-| `LWS_CHART_VERSION` | LeaderWorkerSet Helm chart version | `0.8.0` |
+| `LWS_CHART_VERSION` | LeaderWorkerSet Helm chart version, installed only where no LeaderWorkerSet is. v0.10.0 or later lets KEDA scale DisaggregatedSet roles | `0.10.0` |
 
 The three `LEARNED_STATE_*` horizons are how long the saturation analyzer keeps
 what it has learned. Each is checked on its own. An unset value takes its
@@ -1128,6 +1129,41 @@ to keep, `learned state not restored`) follows for each on its first cycle. Writ
 reports it as an optional prerequisite. See
 [troubleshooting](troubleshooting.md#capacity-priced-high-after-a-restart) for
 what the log lines mean when it does not work, and how to flush the store.
+
+#### The slo analyzer's v2 windows
+
+**Not on in this release.** The slo analyzer's v2 TTFT and TPOT models fit
+on a window of up to 12 hours, which a restart empties. With
+`LEARNED_STATE_SNAPSHOT` on and the analyzer's window switch
+(`slo-v2-window-evidence`) on, each model's window is kept in its own
+ConfigMap and restored on the next controller's first cycle. The switch is
+off in the controller and has no setting: this section says what the
+cluster will hold once it is turned on.
+
+| | |
+| --- | --- |
+| ConfigMap | `scaling-manager-model-window-v1-0` to `-15` in the controller's namespace, one per model: 16 slots, as the analyzer keeps at most 16 windows. A 17th model gets no window (analyzer coverage `model-limit`), so nothing of it is stored |
+| labels | `app.kubernetes.io/component=model-window`, `app.kubernetes.io/part-of=scaling-manager` |
+| annotations | `llm-d.ai/model-namespace`, `llm-d.ai/model-id`: whose window it is |
+| size | up to about 330 KiB for a large P/D model's full window; a window over 900 KiB is not written, and stays in memory |
+| writes | at most one pass a minute; a model's window when a 5-minute step is cut, and at least every 15 minutes. A failed write is retried after 1, 2, 4, 8, then every 15 minutes |
+| Role | `scaling-manager-model-window-role`: update and delete on the 16 slots by name, and create (which RBAC cannot limit by name) on ConfigMaps in the controller's namespace |
+
+A window is not restored, and its model starts empty, when its document is
+of another version, was written in another namespace, names another model
+than its ConfigMap, or was last used more than 12 hours ago (or the variant
+timeout). Each case is logged on the `model-windows` logger with a `reason`.
+The ConfigMap of a model whose window is no longer kept (the model was
+deleted, forgotten or evicted) is deleted at the next sweep, at most 15
+minutes later, or taken at once by a new model when every slot is held. The
+controller deletes only the slots it wrote: a slot that also holds another
+version's document loses only this version's, and one written in another
+namespace or not labelled as a slot is left as it is. A slot whose document
+does not read (edited by hand, or half written) is freed once it names no
+kept model, or after 15 minutes; never while it decodes as another kept
+model's window. `make undeploy-scaling-manager`
+deletes them all by label; so does
+`kubectl delete configmap -n <controller-namespace> -l app.kubernetes.io/component=model-window`.
 
 ### The throughput analyzer's line
 

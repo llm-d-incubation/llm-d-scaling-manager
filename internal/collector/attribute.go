@@ -3,6 +3,7 @@ package collector
 import (
 	"context"
 	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -103,6 +104,45 @@ func (c *ReplicaMetricsCollector) buildInstanceKey(ctx context.Context, namespac
 	return instanceKey, podName, vaName
 }
 
+// lwsPlace is where a Pod sits in a LeaderWorkerSet, from the labels the LWS
+// controller stamps on the leader and every worker.
+type lwsPlace struct {
+	// group is "<set>/<group index>" (lwsGroupKeyOf), "" for a Pod outside
+	// any LWS or one whose set or group index is not labelled.
+	group string
+	// worker is the worker index, 0 for the leader; one that is not a
+	// number sorts after every worker that has one.
+	worker int
+	// isWorker is a worker-index label other than "0", as isLWSWorker reads
+	// it, with or without a group.
+	isWorker bool
+}
+
+// lwsPlaceOf is the lwsPlace a Pod's labels give.
+func lwsPlaceOf(labels map[string]string) lwsPlace {
+	idx, hasIdx := labels[lwsv1.WorkerIndexLabelKey]
+	p := lwsPlace{group: lwsGroupKeyOf(labels), isWorker: hasIdx && idx != "0"}
+	if p.group == "" {
+		return p
+	}
+	worker, err := strconv.Atoi(idx)
+	if err != nil || worker < 0 {
+		worker = math.MaxInt
+	}
+	p.worker = worker
+	return p
+}
+
+// lwsPlace is the lwsPlace of a Pod, read through the locator's labels: one
+// read, which the attribution walk has usually cached already. A Pod whose
+// labels cannot be read is outside any LWS.
+func (c *ReplicaMetricsCollector) lwsPlace(ctx context.Context, namespace, podName string) lwsPlace {
+	if podName == "" || c.locator == nil {
+		return lwsPlace{}
+	}
+	return lwsPlaceOf(c.locator.GetPodLabels(ctx, namespace, podName))
+}
+
 // isLWSWorker checks if a pod is part of an LWS and is a worker (non-leader).
 // Returns true if the pod has the leaderworkerset.sigs.k8s.io/worker-index label
 // with a value other than "0" (leader pods have worker-index="0").
@@ -130,17 +170,24 @@ func (c *ReplicaMetricsCollector) isLWSWorker(ctx context.Context, namespace, po
 
 // attributeInstance turns one engine instance's scraped data into the
 // ReplicaMetrics row the analyzers read, or says why it is not one: an
-// instance with neither of the two saturation series, one nothing this
-// optimizer drives could be resolved for, or an LWS worker (its leader
-// reports for the replica). Attribution is the ownerReference walk
-// buildInstanceKey did, overridden for a warm-pool bridge by the variant it
-// is lent to; the FMA pairing hop is reported through pairedAs ("pod ->
+// instance with neither of the two saturation series, or one nothing this
+// optimizer drives could be resolved for. Attribution is the ownerReference
+// walk buildInstanceKey did, overridden for a warm-pool bridge by the variant
+// it is lent to; the FMA pairing hop is reported through pairedAs ("pod ->
 // variant", empty otherwise) so the caller can say once per cycle that the
-// hop carried something -- set even when the row is then dropped as a
-// worker, as it was counted before. Per-request timings are dropped for a
-// Pod that is not Ready or that reports a request older than itself; the
-// rest is taken as scraped. Each series' freshness is folded into
-// freshness (per variant) and the worst of them into the row's metadata.
+// hop carried something, and the Pod's place in a LeaderWorkerSet with the
+// row, for collapseToGroups. Per-request timings are dropped for a Pod that is
+// not Ready or that reports a request older than itself; the rest is taken
+// as scraped. Each series' freshness is folded into freshness (per variant)
+// and the worst of them into the row's metadata.
+//
+// An LWS worker that reports engine series runs an engine of its own, and
+// the group's replica is all of them: its row is built, and collapseToGroups
+// merges the group's rows into one. A worker that reports none, as under Ray
+// where the leader reports for the whole group, never reaches here. A worker
+// whose group cannot be named (no set-name or group-index label) is no row,
+// as before: nothing could merge it, and a row of its own would count one
+// replica per Pod.
 func (c *ReplicaMetricsCollector) attributeInstance(
 	ctx context.Context,
 	modelID string,
@@ -150,7 +197,7 @@ func (c *ReplicaMetricsCollector) attributeInstance(
 	collectedAt time.Time,
 	scaleTargets map[string]scaletarget.ScaleTargetAccessor,
 	freshness map[string]map[string]int,
-) (domain.ReplicaMetrics, string, bool) {
+) (domain.ReplicaMetrics, string, lwsPlace, bool) {
 	logger := ctrl.LoggerFrom(ctx)
 	pairedAs := ""
 
@@ -169,7 +216,7 @@ func (c *ReplicaMetricsCollector) attributeInstance(
 	// Skip pods that have no metrics at all. This can happen when the query returns pods that
 	// were scaled up then scaled down, i.e. no longer running in the namespace.
 	if !data.hasKv && !data.hasQueue {
-		return domain.ReplicaMetrics{}, "", false
+		return domain.ReplicaMetrics{}, "", lwsPlace{}, false
 	}
 
 	kvUsage := data.kvUsage
@@ -236,7 +283,7 @@ func (c *ReplicaMetricsCollector) attributeInstance(
 			"reason", reason,
 			"detail", why,
 			"scale targets", getScaleTargetNames(scaleTargets))
-		return domain.ReplicaMetrics{}, "", false
+		return domain.ReplicaMetrics{}, "", lwsPlace{}, false
 	}
 	if isFMALauncher(c.locator, ctx, namespace, podName) {
 		// A launcher's owner chain cannot reach a scale target, so if it
@@ -246,28 +293,23 @@ func (c *ReplicaMetricsCollector) attributeInstance(
 		pairedAs = podName + " -> " + vaName
 	}
 
-	// Skip LWS worker pods (non-leaders). Only LWS leader pods (worker-index="0")
-	// should be included in ReplicaMetrics, as they represent the LWS replica.
-	// For LWS, each leader pod emits vLLM metrics representing the entire replica
-	// (leader + workers), so including worker pods would double-count metrics.
-	if c.isLWSWorker(ctx, namespace, podName) {
-		logger.V(logging.DEBUG).Info("Skipping LWS worker pod (non-leader)",
+	// A worker is a row only where its group can be named, so that
+	// collapseToGroups can fold it into the group's replica. The place is
+	// returned with the row, so the merge reads no label again.
+	place := c.lwsPlace(ctx, namespace, podName)
+	if place.group == "" && place.isWorker {
+		logger.V(logging.DEBUG).Info("Skipping an LWS worker pod whose group is not labelled",
 			"pod", podName,
 			"instance", instanceKey,
 			"namespace", namespace)
-		return domain.ReplicaMetrics{}, pairedAs, false
+		return domain.ReplicaMetrics{}, pairedAs, place, false
 	}
 
 	// Compute V2 derived fields (zero-valued when unavailable, backward compatible)
 	var totalKvCapacityTokens int64
 	var tokensInUse int64
 	if data.hasCacheConfig {
-		// Overflow-safe multiplication: check before computing
-		if data.numGpuBlocks > 0 && data.blockSize > math.MaxInt64/data.numGpuBlocks {
-			totalKvCapacityTokens = math.MaxInt64
-		} else {
-			totalKvCapacityTokens = data.numGpuBlocks * data.blockSize
-		}
+		totalKvCapacityTokens = kvCapacityTokens(data)
 		// Use math.Round for accurate float-to-int conversion and clamp to valid range
 		rounded := math.Round(kvUsage * float64(totalKvCapacityTokens))
 		if rounded < 0 {
@@ -430,7 +472,7 @@ func (c *ReplicaMetricsCollector) attributeInstance(
 		KvCacheUsage:             kvUsage,
 		QueueLength:              queueLen,
 		NumGpuBlocks:             data.numGpuBlocks,
-		BlockSize:                data.blockSize,
+		BlockSize:                tokensPerBlock(data),
 		TotalKvCapacityTokens:    totalKvCapacityTokens,
 		EngineRanks:              data.engineRanks,
 		MaxRankQueueLength:       maxRankQueue,
@@ -486,6 +528,22 @@ func (c *ReplicaMetricsCollector) attributeInstance(
 		QueueMin:               data.queueMin,
 		QueueMinKnown:          data.queueMinKnown,
 		TPOTBuckets:            sortedBuckets[domain.LatencyBucket](data.tpotBuckets),
+		// The cache tiers, as read (domain.ReplicaMetrics, "Recorded for the
+		// cache tiers").
+		ExternalPrefixCacheHitTokenRate:        data.externalHitRate,
+		ExternalPrefixCacheHitTokenRateKnown:   data.externalHitRateKnown,
+		ExternalPrefixCacheQueryTokenRate:      data.externalQueryRate,
+		ExternalPrefixCacheQueryTokenRateKnown: data.externalQueryRateKnown,
+		CachedTokenRateBySource:                sortedSources(data.cachedBySource),
+		KVReuseGapBuckets:                      sortedBuckets[domain.LatencyBucket](data.kvReuseGapBuckets),
+		KVIdleBeforeEvictBuckets:               sortedBuckets[domain.LatencyBucket](data.kvIdleBeforeEvictBuckets),
+		IterationTokensBuckets:                 sortedBuckets[domain.LengthBucket](data.iterationTokensBuckets),
+		KVTransferRates:                        sortedTransfers(data.kvTransfers),
+		// The timing histograms, as read (domain.ReplicaMetrics, "Recorded
+		// for the TTFT model's parts").
+		PrefillTimeBuckets:    sortedBuckets[domain.LatencyBucket](data.prefillTimeBuckets),
+		DecodeTimeBuckets:     sortedBuckets[domain.LatencyBucket](data.decodeTimeBuckets),
+		KVTransferTimeBuckets: sortedBuckets[domain.LatencyBucket](data.kvTransferTimeBuckets),
 		Metadata: &domain.ReplicaMetricsMetadata{
 			CollectedAt:     collectedAt,
 			Age:             freshnessAge,
@@ -505,8 +563,52 @@ func (c *ReplicaMetricsCollector) attributeInstance(
 		metric.LandedQueueLength = data.landedQueue
 		metric.MaxRankLandedQueueLength = data.maxRankLandedQueue
 	}
+	// The API server's own time, as read (domain.ReplicaMetrics
+	// AvgFrontendTime, AvgRenderTime, RenderRate).
+	data.frontend.setFrontend(&metric)
 
-	return metric, pairedAs, true
+	return metric, pairedAs, place, true
+}
+
+// kvCapacityTokens is the tokens an instance's KV cache holds, from its
+// cache_config_info series: the engine's own count (kv_cache_size_tokens)
+// for an instance of one engine rank, else its blocks times the tokens a
+// block holds (tokensPerBlock). Saturates at math.MaxInt64.
+//
+// The engine's own count comes first because the product is not always
+// right. A build that compresses attention reports block_size as configured
+// and effective_attention_block_size as what one block holds: measured on
+// a prefill engine with block_size 64 and an effective size of 512, the
+// product read 300,480 tokens against the 2,403,840 the engine reported, and
+// its utilization read 8x high. A hybrid model's count is not a product of
+// any one block size at all.
+//
+// One rank only, because the two labels count different things behind an
+// API server of several ranks: upstream vLLM documents kv_cache_size_tokens
+// as one DP engine's capacity (vllm/config/cache.py), while num_gpu_blocks
+// is the API server's sum over its engines (QueryCacheConfigInfo). Read
+// alone, the count would under-state such an instance by its rank count,
+// and scaling it by that count rests on an assumption no series checks.
+// The blocks are the instance's whole cache, so they price it.
+func kvCapacityTokens(data *podMetricData) int64 {
+	if data.kvCacheSizeTokens > 0 && data.engineRanks <= 1 {
+		return data.kvCacheSizeTokens
+	}
+	blocks, size := data.numGpuBlocks, tokensPerBlock(data)
+	if blocks > 0 && size > math.MaxInt64/blocks {
+		return math.MaxInt64
+	}
+	return blocks * size
+}
+
+// tokensPerBlock is the tokens one KV-cache block holds: the
+// effective_attention_block_size label where the engine reports one, else
+// block_size.
+func tokensPerBlock(data *podMetricData) int64 {
+	if data.effectiveBlockSize > 0 {
+		return data.effectiveBlockSize
+	}
+	return data.blockSize
 }
 
 // isFMALauncher reports whether a pod is a Fast Model Actuation server-providing

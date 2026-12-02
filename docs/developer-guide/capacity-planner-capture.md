@@ -33,7 +33,8 @@ A window of more than 10,000 steps is asked in range queries of at most 10,000
 steps, one part after another (`Options.RangeQueryPoints` in tests). The
 collector asks a cycle's queries together, so different queries run at the
 same time, as many as a controller's cycle asks at once. A capture registers
-about 80 queries with kube-state-metrics (67 without).
+about 80 queries with kube-state-metrics (67 without), and then checks the
+[optional series](#optional-series), one range query each (61 for vLLM).
 
 `whatifsource.MaxStepQueries` (1,000,000) steps times registered queries is
 checked before any query: about 12,500 steps with the 80 queries.
@@ -73,12 +74,165 @@ Each line is a learnrec event (`learnrec.Read` reads the file):
 - `capture.Window`: `learnreplay.CaptureWindow`. It holds the namespace, the
   window, the step, where the roles came from, the flags (caveats), and each
   variant's model, role, accelerator, GPU count and parsed engine
-  parameters (`capacity.EngineParams`).
+  parameters (`capacity.EngineParams`). `Optional` (`learnreplay.CaptureSeries`,
+  omitted while empty) holds what the capture found of each optional series,
+  below. Generate does not read it. `EngineConfigs`
+  (`learnreplay.CaptureEngineConfig`, omitted while empty) is written only
+  with `--record-engine-detail`; see [Engine detail](#engine-detail).
 - `capture.Cycle`: `learnreplay.CaptureCycle`. It holds one model's
   `learnrec.Input` at one step (rows in variant and Pod order, the variants'
   states, the merged policy, the scheduler queue, the arrival rate, the
   router latency and the flow-control pools), and the model's parked
   variants.
+
+## Engine detail
+
+`--record-engine-detail` (`whatifsource.Options.RecordEngineDetail`) adds
+what a TTFT built from its parts reads and a capture otherwise leaves out.
+It costs five more range queries. Off, a capture is the same bytes as
+before (`TestCapture_EngineDetailOffIsByteIdentical`).
+
+- **The timing histograms on every row.** `PrefillTimeBuckets`
+  (`vllm:request_prefill_time_seconds_bucket`), `DecodeTimeBuckets`
+  (`vllm:request_decode_time_seconds_bucket`) and `KVTransferTimeBuckets`
+  (`vllm:nixl_xfer_time_seconds_bucket`, one observation per NIXL transfer
+  handle). They are per-second rates over `[1m]`. Each rank is read once,
+  however often its target is scraped, and a Pod's ranks are summed
+  (`perPodBucketsOnce`).
+  The collector asks them only in a recording cycle opened with
+  `BeginRecordingCycleWith(true, true)` (`timingReplicaQueries` in
+  `internal/collector/engine_queries.go`). A controller asks them with
+  `--learner-recording-timings` (`LEARNER_RECORDING_TIMINGS=true`).
+- **The engine configuration, once per change.** `EngineConfigs` holds one
+  entry per variant, source and configuration, from the first step it was
+  read at to the last (`From`, `To`). A gap of up to five minutes in the
+  series (`engineConfigCarry`: a controller restart, a failed scrape) does
+  not end the entry. A changed field, or a longer gap, starts another. The
+  sources:
+  - `llmsm_engine_config`, which a controller publishes from the flags it
+    parsed off the Deployment or LeaderWorkerSet. A capture reads it in the
+    variant's namespace, as `namespace` or, where the scrape kept the
+    controller's own, `exported_namespace`. It is present only where a
+    controller ran.
+  - `vllm:cache_config_info`, every vLLM Pod's own `CacheConfig` (block size,
+    KV dtype, GPU blocks, prefix caching, the memory share).
+
+  `Labels` is the series' labels less the scrape's and the variant's own
+  (`scrapeLabels` in `internal/whatifsource/engine_config.go`). The `engine`
+  label is dropped from `vllm:cache_config_info`, where it is a rank's
+  engine index, and kept on `llmsm_engine_config`, where it is the engine's
+  name (`vllm` or `sglang`).
+
+  Generate still files each variant's `CaptureVariant.Params`, parsed from
+  the capture's flags, and reads no entry back. Where a controller entry
+  states another value than those Params for a field a TTFT reads
+  (`engineConfigCompared`: the step budget, batch cap, TP, PP, DP, expert
+  parallelism, KV dtype and KV connector), the window's `Flags` name the
+  variant and the fields (`FlagEngineConfigDiffers`), and the generated
+  recording carries the line in `Start.Caveats`.
+- **The schema.** The start line names `Schema: 2`
+  (`learnrec.SchemaTimings`). A recording that names none is schema 1, and
+  every reader reads both, an old recording byte for byte. Every reader
+  refuses a schema newer than its build's by name
+  (`learnrec.Start.CheckSchema`): a replay or Generate, `Export`, the golden
+  reader, and the planner's recording source.
+
+### What `llmsm_engine_config` carries
+
+Its labels are the accelerator, GPUs per replica and fingerprint, and
+`constants.EngineConfigFlagLabels`, paired with
+`capacity.EngineParams.FingerprintValues`. The ones a TTFT built from its
+parts reads are all there:
+
+| Setting | Label |
+| --- | --- |
+| step budget | `effective_max_batched_tokens` (`--max-num-batched-tokens`, else the default for the engine, release and accelerator) |
+| batch cap | `max_num_seqs` |
+| tensor, pipeline and data parallel sizes | `tensor_parallel_size`, `pipeline_parallel_size`, `data_parallel_size` |
+| expert parallelism | `expert_parallel` |
+| KV cache dtype | `kv_cache_dtype` |
+| KV connector | `kv_connector` |
+| accelerator, GPUs per replica | `accelerator`, `gpus` |
+
+**Chunked prefill is not carried.** No series states it, and the parser
+does not need one: `ParseVLLMArgs` sets `ChunkedPrefillEnabled` true for
+every V1 engine, whatever `--enable-chunked-prefill` or
+`--no-enable-chunked-prefill` says, since a V1 engine always chunks. The
+capture therefore assumes chunked prefill is on for every vLLM V1 variant.
+Only a V0 engine (`VLLM_USE_V1=0`) reads the flag, and a controller
+recording carries the parsed value in each `store.FileScaleTarget` event
+(`TestRecording_CarriesChunkedPrefillOffOnV0`).
+
+What no metric of the pinned releases states is still read from flags,
+`CaptureVariant.Params`, as before: chunked prefill, as above, and the P/D
+role (the role map's). vLLM v0.34 publishes no scheduler or parallel
+configuration series (`cache_config_info` is its only info series), and no
+LMCache release is pinned, so no LMCache transfer time is recorded.
+
+## Router detail
+
+`--record-router-detail` (`whatifsource.Options.RecordRouterDetail`) adds
+the router's per-request token histograms to every step's
+`Input.RouterLatency`. It costs four more range queries, all in
+`--namespace`, at the capture's step, over the router's own 5-minute window.
+Off, a capture is the same bytes as before
+(`TestCapture_RouterDetailOffIsByteIdentical`).
+
+| Field | Series (llm-d router v1.0.0) | Read |
+| --- | --- | --- |
+| `InputTokenBuckets` | `llm_d_epp_request_input_tokens_bucket` | per model, as `TTFTBuckets` |
+| `CachedTokenBuckets` | `llm_d_epp_request_cached_tokens_bucket` | per model; filled only where the model server reports cached tokens in `usage` |
+| `OutputTokenBuckets` | `llm_d_epp_request_output_tokens_bucket` | per model |
+| `PrefixPredictedBuckets` | `llm_d_epp_prefix_predicted_cached_tokens_bucket` | per producer (`plugin_name`, `endpoint_role`), from the router Pods that serve the model, as `PrefixProducers` |
+
+The collector asks them only in a recording cycle on which
+`RecordRouterDetail(true)` was called after `BeginRecordingCycleWith`
+(`routerDetailQueries` in `internal/collector/router_latency.go`). A
+controller asks them with `--learner-recording-router-detail`
+(`LEARNER_RECORDING_ROUTER_DETAIL=true`). The start line then names
+`Schema: 3` (`learnrec.SchemaRouterDetail`), with or without the
+timings. Every reader of this build reads schemas 1 to 3; an older one
+refuses schema 3 by name. Nothing reads the histograms yet.
+
+The other router series the TTFT model may want are recorded already,
+without an option: the router's TTFT histogram (`TTFTBuckets`), the
+flow-control wait histogram (`FlowControlWaitBuckets`), the prefix
+producers' `_sum` and `_count` (`PrefixProducers`), and the per-Pod
+placements, queue and in-flight load (`Endpoints`).
+
+## Optional series
+
+`whatifsource.OptionalSeriesList` is the cache-tier, offloading and
+KV-transfer series an operator collects for TTFT on cached fleets (vLLM
+connector and offload counters, NIXL bytes, LMCache, the router's cached
+tokens, SGLang's hit tiers), and the router, P/D sidecar and engine front-end
+series that explain the TTFT spent outside the engines. No query the collector registers reads them, so
+a capture does not replay them. `checkOptional` (`internal/whatifsource/optional.go`)
+asks one range query per series of the capture's engine (and every router
+and LMCache series), over the window at the step, on a `windowAPI` of its
+own with its own sample bound per query. A counter (`_total`, `_sum`,
+`_count`) is asked as `sum by (<By>)` and its increase is summed step to
+step, a fall read as a restart; anything else as `count`. The result is
+`Summary.Optional` and the window line's `Optional`; `capture` prints one
+line per series (`whatifsource.OptionalText`).
+
+Unlike the collector's queries, none is required: an empty answer is
+`absent`, and a failed one is recorded with its error (`unchecked`) while
+the capture goes on. Only a cancelled context stops the checks. Their range
+queries and samples count in the summary's totals, but not toward
+`MaxStepQueries`.
+
+The list, the operator table in
+[metrics.md](../guides/capacity-planner/metrics.md#cache-tiers-offloading-and-kv-transfer)
+(with each series' tier) and the record guide's `CACHE_METRICS` are kept in
+step by `internal/whatifsource/metrics_doc_test.go`.
+`hack/check-record-export.sh` (in `make lint-deploy-scripts`) runs the guide's
+fetch and check steps against a fake Prometheus: absent series pass, a failed
+one fails, `LMCACHE_NAMESPACE` reaches the LMCache server's series, and each
+empty kube-state-metrics series gets its `EMPTY:` hint. With a fake `kubectl`
+over fixtures, it runs the describe step and Path 1's engine-arguments step on
+a DisaggregatedSet (each role picked by its `llm-d.ai/role` label), a
+LeaderWorkerSet and a Deployment, and refuses a role with no label.
 
 ## Generate's order
 
@@ -127,14 +281,17 @@ present, absent and NaN.
 | `PrefillComputedTokenRate`, `GenerationTokenRate`, `RequestRate`, `KvUsageInstant`, `KvUsageMean` | the queries of the same names |
 | `RunningRequests`, `PreemptionRate`, `SpecAcceptedPerStep` | the queries of the same names |
 | R1's TTFT inputs: `PromptTokensBuckets`, `TTFTBuckets`, `AvgQueueTime`, `QueueTimeBuckets`, `QueueMin`, `AvgPrefillTime`, `AvgKVTransferTime`, `TPOTBuckets` | `PromptTokensBuckets`, `TTFTBuckets`, `AvgQueueTime`, `QueueTimeBuckets`, `QueueMin`, `AvgPrefillTime`, `AvgKVTransferTime`, `TPOTBuckets` |
+| `PrefillTimeBuckets`, `DecodeTimeBuckets`, `KVTransferTimeBuckets` (with `--record-engine-detail` only) | `PrefillTimeBuckets`, `DecodeTimeBuckets`, `KVTransferTimeBuckets` |
+| `AvgFrontendTime`, `AvgRenderTime`, `RenderRate` (and each engine's of an LWS group) | `AvgHTTPGenerationTime` less `AvgE2ELatency`, `AvgHTTPRenderTime`, `HTTPRenderRate` (the HTTP series carry no model labels: attached by instance to the Pods the model's own series name) |
 | `Input.SchedulerQueue`, `Input.ArrivalRate` | `SchedulerQueueSize`, `SchedulerQueueBytes`, `ModelArrivalRate` |
-| `Input.RouterLatency` | `SLORouterTTFTBuckets`, `SLORouterTPOTSum`, `SLORouterTPOTCount`, `SLORouterTPOTBuckets`, `FlowControlWaitBuckets` |
+| `Input.RouterLatency` | `SLORouterTTFTBuckets`, `SLORouterTPOTSum`, `SLORouterTPOTCount`, `SLORouterTPOTBuckets`, `FlowControlWaitBuckets`, `SLORouterProcessingBuckets`, `SLORouterProcessingSum`, `SLORouterProcessingCount`, `SLORouterRenderSum`, `SLORouterRenderCount`, `SLORouterPrefixPredicted`, `SLORouterPrefixBestAvailable` (no model labels: joined to the one model the router's TTFT names in the namespace); `Endpoints` and `PrefixProducers` from `SLORouterEndpointPlacements`, `SLORouterEndpointQueue`, `SLORouterEndpointInFlightRequests`, `SLORouterEndpointInFlightTokens` and the five `SLORouterPrefix...` queries (read from the router Pods whose placements name the model alone) |
+| `RouterLatency.InputTokenBuckets`, `CachedTokenBuckets`, `OutputTokenBuckets`, `PrefixPredictedBuckets` (with `--record-router-detail` only) | `SLORouterInputTokenBuckets`, `SLORouterCachedTokenBuckets`, `SLORouterOutputTokenBuckets`, `SLORouterPrefixPredictedBuckets` (the last read from the router Pods whose placements name the model alone) |
 | `Input.FlowControlPools` | `FlowControlPoolModels`, `FlowControlPoolSaturation`, `FlowControlOutcomes` |
 | `Ready`, `ReadySince`, `StartSeconds`, `Revision`; a deleted Pod's series dropped | `kube_pod_status_phase`, `kube_pod_status_ready`, `kube_pod_status_ready_time`, `kube_pod_created`, `kube_pod_start_time`, `kube_pod_deletion_timestamp`, and the ReplicaSet in `kube_pod_owner` |
 | Variant, role | `kube_pod_owner` and `kube_replicaset_owner` (the Deployment), `label_llm_d_ai_role` in `kube_pod_labels`; or `--role-of` |
 | `CurrentReplicas`, `PendingReplicas`, `DesiredReplicas`; parked variants | the variant's engine Pods in kube-state-metrics (those with a KV series at some step of the window, so a router Pod a name prefix also picks is not counted); `kube_deployment_spec_replicas` |
 | `GPUsPerReplica`, `AcceleratorName` | `kube_pod_container_resource_requests{resource="nvidia_com_gpu"}`; `kube_pod_info` joined to `kube_node_labels`; else `--gpus-per-replica`, `--accelerator` |
-| Engine parameters | `--engine`, `--engine-args`, `--batch-cap`, parsed by `capacity.ParseEngineArgs` |
+| Engine parameters | `--engine`, `--engine-args`, `--batch-cap`, parsed by `capacity.ParseEngineArgs`; the prefill role's from `--prefill-engine-args` when given (empty is the engine's defaults, and `--batch-cap` is then the decode role's only), else from `--engine-args` and `--batch-cap` like every role |
 
 ## What a capture cannot know
 
@@ -152,10 +309,19 @@ Each of these is either flagged in the capture or fixed by what it writes:
   no Ready time (`FlagNoReadiness`). A step at which kube-state-metrics
   lists no Pod is read the same way, its Pods attributed by `--role-of`
   alone, and the capture says at how many steps (`FlagKSMGaps`).
-- **LeaderWorkerSets.** kube-state-metrics has no owner for them. Use
-  `--role-of`. A replica spans several Pods, but GPUs per replica are read
-  from one Pod's request; a variant whose Pods a StatefulSet owns, or that
-  carry the LeaderWorkerSet labels, is flagged (`FlagMultiPodGroups`).
+- **LeaderWorkerSets.** kube-state-metrics has no owner for them: a Pod
+  is read from its labels instead (`workloadOf`). A DisaggregatedSet's Pod
+  is variant `<set>-<role>`, as the controller names the role's scaler; a
+  LeaderWorkerSet's is the LWS name; `--role-of` overrides both. One
+  replica is one group, keyed by the LWS name and group-index labels: its
+  GPUs are summed over the group's Pods (`fleet.replicaGPUs`), it counts
+  once in the variant's replicas and is pending while any of its Pods is
+  not Ready (`pod.replicaKey`), and the collector merges the rows of a
+  group whose every Pod runs an engine (`collector.collapseToGroups`).
+  Without those labels in kube-state-metrics a variant whose Pods a
+  StatefulSet owns is flagged (`FlagMultiPodGroups`). A given
+  `--gpus-per-replica` replaces what kube-state-metrics reads
+  (`FlagGPUsOverride`).
 
 ## Tests
 
@@ -165,7 +331,9 @@ Each of these is either flagged in the capture or fixed by what it writes:
   failing the capture at once, overlapping `--role-of`, replicas counted
   from engine Pods only, the rollout and multi-Pod flags, the step grid,
   the window-size and sample bounds, and whose fault each error is
-  (`IsInputError`).
+  (`IsInputError`); the optional series present, absent and unchecked,
+  a counter's increase across a restart, and only the captured engine's
+  series checked.
 - `cmd/capacity-planner`: the flags, usage errors (exit 2), a Prometheus error
   (exit 1, and the capture that was at `-o` kept), the step and the
   window, and `generate`; the bearer token kept off a redirect's host and

@@ -129,6 +129,53 @@ type Start struct {
 	// parameters from flags, ...), so a golden made from it says so. Empty
 	// for a controller's recording.
 	Caveats []string `learnrec:"omitzero"`
+	// Schema is the recording's schema (SchemaVersion), left out while 0:
+	// every recording made before the field existed, and every recording
+	// made since without an option that adds content, reads as SchemaBase
+	// and is written byte for byte as before. A recording that carries
+	// SchemaTimings' content says so, and a reader older than it refuses it
+	// by name rather than by an unknown field.
+	Schema int `learnrec:"omitzero"`
+}
+
+// The recording schemas. A schema is bumped when a recording can carry
+// content an older reader does not know; each newer reader reads every older
+// schema, since a field added since is left out while zero (OmitZeroTag).
+const (
+	// SchemaBase is every recording that names no schema.
+	SchemaBase = 1
+	// SchemaTimings adds the per-request timing histograms to the rows
+	// (domain.ReplicaMetrics PrefillTimeBuckets, DecodeTimeBuckets,
+	// KVTransferTimeBuckets) and, in a capture, the engine configuration
+	// the cluster's metrics state (the window line's EngineConfigs).
+	SchemaTimings = 2
+	// SchemaRouterDetail adds the router's per-request token histograms to
+	// the router latency (domain.RouterLatency InputTokenBuckets,
+	// CachedTokenBuckets, OutputTokenBuckets, PrefixPredictedBuckets). A
+	// recording with them names it whether or not it carries SchemaTimings'
+	// content too: a schema is the oldest reader that reads the recording.
+	SchemaRouterDetail = 3
+	// SchemaCurrent is the newest schema this build reads and writes.
+	SchemaCurrent = SchemaRouterDetail
+)
+
+// SchemaVersion is the schema s's recording was written under: SchemaBase
+// when it names none.
+func (s Start) SchemaVersion() int {
+	if s.Schema == 0 {
+		return SchemaBase
+	}
+	return s.Schema
+}
+
+// CheckSchema refuses a recording whose schema this build does not read: one
+// newer than SchemaCurrent, or a negative one.
+func (s Start) CheckSchema() error {
+	if s.Schema < 0 || s.SchemaVersion() > SchemaCurrent {
+		return fmt.Errorf("learnrec: the recording's schema is %d; this build reads schemas %d to %d",
+			s.Schema, SchemaBase, SchemaCurrent)
+	}
+	return nil
 }
 
 // BuildCommit is the commit this binary was built from, set at link time:

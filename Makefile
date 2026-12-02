@@ -18,6 +18,9 @@ IMG ?= $(IMAGE_TAG_BASE)/llm-d-scaling-manager:$(IMG_TAG)
 # The warm-pool proxy ships as its own image because it runs in the pool's Pod,
 # not the controller's. Pin a digest in the manifest; this tag is for building.
 WARMPOOL_PROXY_IMG ?= $(IMAGE_TAG_BASE)/llm-d-scaling-manager/warmpool-proxy:$(IMG_TAG)
+# The warm-pool launcher (Dockerfile.warmpool-launcher): the vendored launcher
+# in warmpool/supervisor/ on the vLLM image, released under the same tag.
+WARMPOOL_LAUNCHER_IMG ?= $(IMAGE_TAG_BASE)/llm-d-scaling-manager/warmpool-launcher:$(IMG_TAG)
 # The operator tools (Dockerfile.tools): prepull, weights, engine-cache,
 # workload-patch, the ScaledObject plan and utilization share without a
 # checkout. The release publishes it.
@@ -465,16 +468,27 @@ check-doc-comment-owner: ## Fail on a doc comment describing a different declara
 # minutes is about twice that package's time on a runner with the goldens:
 # 868 s before the TTFT staircase's four, and 1729 s with them, 96% of the 30
 # minutes this was. One -timeout covers every package of one go test, so it
-# cannot be scoped to learnreplay alone.
-TEST_TIMEOUT ?= 60m
+# cannot be scoped to learnreplay alone. 90 minutes since cmd/capacity-planner
+# grew to 2000 s on a runner (56% of 60), and one slow runner doubled both it
+# and learnreplay (3600+ s and 2765 s) with no change of its own.
+TEST_TIMEOUT ?= 90m
+
+# The race-detector pass after it (see test) runs whole packages under -race,
+# several times slower than without: internal/whatifapi alone ran past go
+# test's default 10m on a runner, and took 384 s on a 22-CPU workstation. A
+# runner 2 to 3 times slower puts it at 13 to 19 minutes, and one slow runner
+# has doubled a package's time before (TEST_TIMEOUT), so 60 minutes.
+RACE_TEST_TIMEOUT ?= 60m
 
 .PHONY: test
 test: manifests generate fmt vet setup-envtest helm check-import-direction check-doc-comment-owner ## Run tests.
 	KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" PATH="$(LOCALBIN):$(PATH)" go test -timeout $(TEST_TIMEOUT) $$(go list ./... | grep -v /e2e | grep -v /benchmark) ./test/e2e/fixtures/ -coverprofile cover.out
 	@# The race detector on the packages whose concurrency spec only it can
-	@# check (a few seconds): without -race that spec proves no deadlock and
-	@# nothing more.
-	CGO_ENABLED=1 go test -race -count=1 ./internal/engines/analyzers/slo/ ./internal/signals/itl/ ./internal/signals/learnrec/ ./internal/whatifapi/...
+	@# check: without -race that spec proves no deadlock and nothing more. It
+	@# runs whole packages, and internal/whatifapi under -race ran past go
+	@# test's default 10m on a runner, so it carries its own limit
+	@# (RACE_TEST_TIMEOUT).
+	CGO_ENABLED=1 go test -race -count=1 -timeout $(RACE_TEST_TIMEOUT) ./internal/engines/analyzers/slo/ ./internal/signals/itl/ ./internal/signals/learnrec/ ./internal/whatifapi/...
 	CGO_ENABLED=1 go test -race -count=1 -timeout 20m -run 'TestServeConcurrent' ./cmd/capacity-planner/
 
 # The commit a build is made from, recorded in each learner recording's start
@@ -494,28 +508,30 @@ learner-golden-add: ## Commit a raw learner recording as a golden: RECORDING=<fi
 .PHONY: capacity-planner
 capacity-planner: ## Build the capacity planner command line (bin/capacity-planner), with the commit a generated recording carries; not in the manager image
 	go build -ldflags "$(LEARNREC_LDFLAGS)" -o bin/capacity-planner ./cmd/capacity-planner
-	@# The old name until v0.12.0: run as whatif, it prints a deprecation note.
+	@# The old name until v0.13.0: run as whatif, it prints a deprecation note.
 	ln -sf capacity-planner bin/whatif
 
 # The capacity planner binaries a release attaches, one per platform, named
-# capacity-planner-<version>-<os>-<arch>: the ldflags of capacity-planner, the
-# release as `capacity-planner version` prints it, and -trimpath, so a re-run
-# of the release builds the same bytes. ci-release.yaml (release-files) runs
-# it after release-manifests and adds the binaries to SHA256SUMS.
-CAPACITY_PLANNER_PLATFORMS ?= linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
+# capacity-planner-<version>-<os>-<arch>, .exe on windows: the ldflags of
+# capacity-planner, the release as `capacity-planner version` prints it, and
+# -trimpath, so a re-run of the release builds the same bytes. ci-release.yaml
+# (release-files) runs it after release-manifests and adds the binaries to
+# SHA256SUMS.
+CAPACITY_PLANNER_PLATFORMS ?= linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64
 .PHONY: capacity-planner-dist
 capacity-planner-dist: ## Build the release's capacity planner binaries: make capacity-planner-dist RELEASE_VERSION=vX.Y.Z [DIST=dist]
 	@test -n "$(RELEASE_VERSION)" || { echo "set RELEASE_VERSION=vX.Y.Z"; exit 1; }
 	@mkdir -p "$(DIST)"
 	@set -e; for p in $(CAPACITY_PLANNER_PLATFORMS); do \
-		os="$${p%/*}"; arch="$${p#*/}"; out="$(DIST)/capacity-planner-$(RELEASE_VERSION)-$$os-$$arch"; \
+		os="$${p%/*}"; arch="$${p#*/}"; ext=""; if [ "$$os" = windows ]; then ext=.exe; fi; \
+		out="$(DIST)/capacity-planner-$(RELEASE_VERSION)-$$os-$$arch$$ext"; \
 		CGO_ENABLED=0 GOOS="$$os" GOARCH="$$arch" go build -trimpath -buildvcs=false \
 			-ldflags "$(LEARNREC_LDFLAGS) -X main.version=$(RELEASE_VERSION)" -o "$$out" ./cmd/capacity-planner; \
 		echo "built $$out"; \
 	done
 
 .PHONY: whatif
-whatif: capacity-planner ## Deprecated alias of capacity-planner; whatif will be removed in v0.12.0
+whatif: capacity-planner ## Deprecated alias of capacity-planner; whatif will be removed in v0.13.0
 
 .PHONY: learner-goldens
 learner-goldens: ## Rewrite every learner golden from a replay at this commit (only for a golden change the PR names)
@@ -966,7 +982,7 @@ weights-delete: ## Drop the claim, volume and downloader for WEIGHTS_MODEL=<hf i
 	@test -n "$(prepull_namespace_given)" || { echo "weights-delete: set NAMESPACE=<ns> (the Makefile default is not taken here)" >&2; exit 1; }
 	@bash deploy/weights.sh delete -n "$(NAMESPACE)" $(if $(WEIGHTS_MODEL),--model "$(WEIGHTS_MODEL)",--all)
 
-## Keep the engines' compile caches (torch.compile, FlashInfer autotune,
+## Keep the engines' compile caches (torch.compile, FlashInfer autotune, FlashInfer kernels,
 ## Triton JIT, Python bytecode) on every accelerator node's local disk, behind a claim named
 ## engine-cache: a replica's start then never depends on a shared volume being
 ## writable, and the caches are warm from the second start on a node. Measured:
@@ -974,7 +990,7 @@ weights-delete: ## Drop the claim, volume and downloader for WEIGHTS_MODEL=<hf i
 ## ENGINE_CACHE_PATH is the directory on the node (the caches land under
 ## <dir>/engine-cache; defaults to WEIGHTS_PATH), ENGINE_CACHE_IMAGE any image
 ## with /bin/sh (defaults to WEIGHTS_IMAGE; the engine image). Model servers
-## mount the claim read-write and point VLLM_CACHE_ROOT, FLASHINFER_WORKSPACE_DIR,
+## mount the claim read-write and point VLLM_CACHE_ROOT, FLASHINFER_WORKSPACE_BASE,
 ## TRITON_CACHE_DIR and PYTHONPYCACHEPREFIX under it (`make workload-patch`
 ## writes that half for a model server that lacks it). Needs leave to create PersistentVolumes. What
 ## the node directory must be is in deploy/enginecache.sh --help; the nodes are
@@ -1382,6 +1398,9 @@ test-e2e-smoke: ## Run smoke e2e tests
 # recipe, for its Prometheus port-forward, by overriding the two variables below.
 E2E_FULL_LABEL_FILTER ?= full && !smoke && !flaky && !kueue-borrow && !passive
 E2E_FULL_GINKGO_ARGS  ?=
+# The scaler backend the suite is told the cluster runs: none for
+# test-e2e-no-keda, whose cluster has no KEDA.
+E2E_FULL_SCALER_BACKEND ?= keda
 .PHONY: test-e2e-full
 test-e2e-full: ## Run full e2e test suite
 	@echo "Running e2e specs matching: $(E2E_FULL_LABEL_FILTER)"
@@ -1424,7 +1443,7 @@ test-e2e-full: ## Run full e2e test suite
 	USE_SIMULATOR=$(USE_SIMULATOR) \
 	SCALE_TO_ZERO_ENABLED=$(SCALE_TO_ZERO_ENABLED) \
 	DEPLOY_ALERTING_RULES=$(DEPLOY_ALERTING_RULES) \
-	SCALER_BACKEND=keda \
+	SCALER_BACKEND=$(E2E_FULL_SCALER_BACKEND) \
 	KEDA_NAMESPACE=$(E2E_KEDA_NAMESPACE) \
 	MODEL_ID=$(MODEL_ID) \
 	go test ./test/e2e/ -timeout $(E2E_GO_TIMEOUT) -v -ginkgo.v -ginkgo.timeout=$(E2E_TIMEOUT) \
@@ -1557,21 +1576,43 @@ test-e2e-kueue-borrow-with-setup: ## Deploy e2e infra + Kueue, then run the live
 # simulator's --fake-metrics (USE_SIMULATOR=true) and EPP flow control
 # (SCALE_TO_ZERO_ENABLED=true, on the infra deploy too), and skip without the
 # last two, so read the -v output. -ginkgo.fail-on-empty fails a filter that
-# matches nothing. 19 specs took 43 minutes on a 22-CPU kind host; the budget
-# allows a CI runner about 1.6 times that.
-E2E_PASSIVE_TIMEOUT    ?= 70m
-E2E_PASSIVE_GO_TIMEOUT ?= 75m
+# matches nothing. 19 specs took 43 minutes on a 22-CPU kind host, and the
+# DisaggregatedSet share container (3 specs) about 20 more; the budget allows
+# a CI runner about 1.6 times that.
+E2E_PASSIVE_TIMEOUT    ?= 100m
+E2E_PASSIVE_GO_TIMEOUT ?= 105m
 .PHONY: test-e2e-passive
 test-e2e-passive: ## Run the passive-mode e2e specs
 	$(MAKE) test-e2e-full E2E_FULL_LABEL_FILTER="passive" E2E_FULL_GINKGO_ARGS="-ginkgo.fail-on-empty" \
 		E2E_TIMEOUT=$(E2E_PASSIVE_TIMEOUT) E2E_GO_TIMEOUT=$(E2E_PASSIVE_GO_TIMEOUT)
 
 # Deploys the e2e infra on kind and runs the passive-mode specs alone. It never
-# deletes the cluster. No LWS and no Kueue: no passive spec uses either.
+# deletes the cluster. LWS (LWS_CHART_VERSION, v0.10.0: DisaggregatedSet and its
+# role scaler) for the DisaggregatedSet share spec; no Kueue: no passive spec uses it.
 .PHONY: test-e2e-passive-with-setup
 test-e2e-passive-with-setup: ## Deploy e2e infra, then run the passive-mode specs
-	SCALER_BACKEND=keda $(MAKE) deploy-e2e-infra
+	DEPLOY_LWS=true SCALER_BACKEND=keda $(MAKE) deploy-e2e-infra
 	$(MAKE) test-e2e-passive
+
+# Runs only the passive-without-KEDA specs (label no-keda), on a cluster with
+# no KEDA (docs/proposals/passive-without-keda.md): the controller registers
+# a labelled Deployment, publishes its passive series, refuses active and
+# scales nothing. They fail, never skip, when KEDA is served. Needs the
+# simulator's --fake-metrics and Prometheus, as test-e2e-passive does.
+# -ginkgo.fail-on-empty fails a filter that matches nothing.
+.PHONY: test-e2e-no-keda
+test-e2e-no-keda: ## Run the passive-without-KEDA e2e specs (a cluster with no KEDA)
+	$(MAKE) test-e2e-full E2E_FULL_LABEL_FILTER="no-keda" E2E_FULL_GINKGO_ARGS="-ginkgo.fail-on-empty" \
+		E2E_FULL_SCALER_BACKEND=none USE_SIMULATOR=true
+
+# Deploys the e2e infra with no KEDA (SCALER_BACKEND=none) and runs the
+# no-keda specs. Use a fresh kind cluster (make create-kind-cluster): one an
+# earlier deploy-e2e-infra installed KEDA on fails the specs' first check. It
+# never deletes the cluster.
+.PHONY: test-e2e-no-keda-with-setup
+test-e2e-no-keda-with-setup: ## Deploy e2e infra without KEDA, then run the passive-without-KEDA specs
+	SCALER_BACKEND=none $(MAKE) deploy-e2e-infra
+	$(MAKE) test-e2e-no-keda
 
 # Installs the scaling manager from the rendered release files with kubectl
 # only (test/release-manifests/e2e.sh), on a kind cluster whose prerequisites
@@ -1676,6 +1717,24 @@ test-e2e-tools-install: kustomize ## Install with smt admin-setup, install and a
 .PHONY: test-e2e-tools-install-with-setup
 test-e2e-tools-install-with-setup: test-e2e-release-manifests-setup test-e2e-tools-install ## Prerequisites, then the tools-image install e2e (never deletes the cluster)
 
+# The capacity planner's in-cluster mode on plain Kubernetes
+# (test/capacity-planner/e2e.sh, docs/guides/capacity-planner/in-cluster.md):
+# the kubernetes overlay with PLANNER_E2E_IMG, opened with kubectl
+# port-forward by users the Role does and does not admit. Needs only kind and
+# the image: it makes its own small cluster, PLANNER_E2E_CLUSTER, if it is not
+# there, and never deletes it. Builds the image when the local daemon lacks it.
+PLANNER_E2E_IMG     ?= ghcr.io/llm-d-incubation/llm-d-scaling-manager/capacity-planner:e2e
+PLANNER_E2E_CLUSTER ?= capacity-planner-e2e
+.PHONY: test-e2e-capacity-planner-in-cluster
+test-e2e-capacity-planner-in-cluster: ## Deploy the planner's kubernetes overlay on kind and open it as permitted and refused users
+	@set -e; \
+	docker image inspect $(PLANNER_E2E_IMG) >/dev/null 2>&1 || $(MAKE) --no-print-directory docker-build-capacity-planner PLANNER_IMG=$(PLANNER_E2E_IMG); \
+	$(KIND) get clusters 2>/dev/null | grep -qx '$(PLANNER_E2E_CLUSTER)' || $(KIND) create cluster --name $(PLANNER_E2E_CLUSTER) --wait 120s; \
+	$(KIND) load docker-image $(PLANNER_E2E_IMG) --name $(PLANNER_E2E_CLUSTER); \
+	kc="$$(mktemp)"; trap 'rm -f "$$kc"' EXIT; \
+	$(KIND) get kubeconfig --name $(PLANNER_E2E_CLUSTER) > "$$kc"; \
+	KUBECONFIG="$$kc" PLANNER_IMG=$(PLANNER_E2E_IMG) bash test/capacity-planner/e2e.sh
+
 # The prerequisites only: kind with emulated GPUs, Prometheus, KEDA, the llm-d
 # CRDs and EPP, and the image loaded into the nodes. DEPLOY_SCALING_MANAGER=false
 # keeps the installer from installing the scaling manager itself.
@@ -1685,6 +1744,55 @@ test-e2e-release-manifests-setup: ## Kind prerequisites for test-e2e-release-man
 
 .PHONY: test-e2e-release-manifests-with-setup
 test-e2e-release-manifests-with-setup: test-e2e-release-manifests-setup test-e2e-release-manifests ## Prerequisites, then the release-files e2e (never deletes the cluster)
+
+# The install from the one manifest (test/manifest-install/e2e.sh,
+# proposal PR #404, phase 1), with scaling-manager-admin.sh and
+# scaling-manager-owner.sh on the files as rendered: the manifest and KEDA's
+# side in KEDA's namespace with no edit, the settings with watchNamespaces;
+# ready from the in-controller preflight, mutual TLS with KEDA's copy written
+# by the controller, an upgrade that keeps the certificates and a live switch,
+# a namespace watchNamespaces leaves out refused at the scaler and told so in
+# its own namespace, then listed live with no restart, the smoke suite (with
+# watchNamespaces empty, every namespace), and the uninstall with its
+# leftovers check. On the same kind prerequisites as
+# test-e2e-release-manifests, in the cluster scope.
+# docs/developer-guide/testing.md, "Install from the one manifest".
+MANIFEST_E2E_LOGS ?= $(CURDIR)/dist/manifest-e2e-logs
+.PHONY: test-e2e-manifest-install
+test-e2e-manifest-install: kustomize ## Install from scaling-manager.yaml with scaling-manager-admin.sh and -owner.sh, and check it (kind, after test-e2e-release-manifests-setup)
+	@set -e; \
+	$(MAKE) --no-print-directory release-e2e-dist; \
+	rm -rf "$(MANIFEST_E2E_LOGS)"; \
+	smoke=""; \
+	if [ "$(RELEASE_E2E_SMOKE)" = true ]; then \
+		smoke="E2E_EXPECT_SCALER_TLS=true $(MAKE) --no-print-directory test-e2e-smoke CONTROLLER_NAMESPACE=scaling-manager-system KUBECONFIG=$(KUBECONFIG) DEPLOY_ALERTING_RULES=false"; \
+	fi; \
+	KUBECONFIG=$(KUBECONFIG) MODEL_NS=$(E2E_EMULATED_LLMD_NAMESPACE) KEDA_NS=$(E2E_KEDA_NAMESPACE) \
+		MONITORING_NS=$(E2E_MONITORING_NAMESPACE) E2E_LOG_DIR="$(MANIFEST_E2E_LOGS)" SMOKE_CMD="$$smoke" \
+		bash test/manifest-install/e2e.sh "$(RELEASE_E2E_DIST)"
+
+# The move from an smt install to the one manifest
+# (test/manifest-install/migrate.sh): smt install --scope cluster from the
+# tools image built with the release files, a ScaledObject over mutual TLS,
+# then scaling-manager.yaml applied over it. The controller must copy the smt
+# CA into its Opaque Secrets, and KEDA must stay connected with no restart of
+# its operator. On a cluster where no scaling manager was installed yet.
+.PHONY: test-e2e-manifest-migrate
+test-e2e-manifest-migrate: kustomize ## Move an smt install to scaling-manager.yaml and check mutual TLS holds (kind, after test-e2e-release-manifests-setup)
+	@set -e; \
+	$(MAKE) --no-print-directory release-e2e-dist; \
+	rm -rf "$(MANIFEST_E2E_LOGS)-migrate"; \
+	echo "Building $(TOOLS_E2E_IMG) with the release files baked in"; \
+	docker build -q -f Dockerfile.tools --build-context release="$(RELEASE_E2E_DIST)" \
+		--build-arg VERSION=$(RELEASE_E2E_VERSION) \
+		--build-arg RELEASE_SHA256SUMS="$$(sha256sum "$(RELEASE_E2E_DIST)/SHA256SUMS" | cut -d' ' -f1)" \
+		-t $(TOOLS_E2E_IMG) .; \
+	KUBECONFIG=$(KUBECONFIG) TOOLS_IMG=$(TOOLS_E2E_IMG) MODEL_NS=$(E2E_EMULATED_LLMD_NAMESPACE) KEDA_NS=$(E2E_KEDA_NAMESPACE) \
+		MONITORING_NS=$(E2E_MONITORING_NAMESPACE) E2E_LOG_DIR="$(MANIFEST_E2E_LOGS)-migrate" \
+		bash test/manifest-install/migrate.sh "$(RELEASE_E2E_DIST)"
+
+.PHONY: test-e2e-manifest-install-with-setup
+test-e2e-manifest-install-with-setup: test-e2e-release-manifests-setup test-e2e-manifest-install ## Prerequisites, then the one-manifest install e2e (never deletes the cluster)
 
 # The whole-node utilization-share specs (label utilization-share-wholenode): a
 # large model whose replica is one whole 8-GPU node, or a LeaderWorkerSet group
@@ -2915,9 +3023,11 @@ benchmark-enable-v2-saturation: ## Enable the scaling manager saturation V2 anal
 	$(MAKE) benchmark-restart-controller BENCHMARK_NAMESPACE=$(BENCHMARK_NAMESPACE)
 
 .PHONY: benchmark-restart-controller
-# The learned-state snapshot is deleted too: with LEARNED_STATE_SNAPSHOT on, a
-# restart restores what the controller learned, the state this target exists to
-# clear. It is deleted with no controller running. During a rolling restart a
+# The learned-state snapshot is deleted too, and the slo analyzer's v2 windows
+# (one ConfigMap per model, label app.kubernetes.io/component=model-window): with
+# LEARNED_STATE_SNAPSHOT on, a restart restores what the controller learned,
+# the state this target exists to clear. They are deleted with no controller
+# running. During a rolling restart a
 # replica that never read it -- an old non-leader taking the lease, or a new
 # pod -- writes it again, and the next leader then restores that.
 benchmark-restart-controller: ## Restart the scaling manager controller to flush learned state (e.g., k2 history between runs)
@@ -2939,6 +3049,7 @@ benchmark-restart-controller: ## Restart the scaling manager controller to flush
 	pods=$$($$K get pods -l "$$selector" -o name); \
 	if [ -n "$$pods" ]; then $$W wait --for=delete $$pods --timeout=$(LLMSM_ROLLOUT_TIMEOUT); fi; \
 	$$K delete configmap scaling-manager-learned-state --ignore-not-found; \
+	$$K delete configmap -l app.kubernetes.io/component=model-window,app.kubernetes.io/part-of=scaling-manager --ignore-not-found; \
 	$$K scale $(LLMSM_CONTROLLER_DEPLOY) --replicas=$$replicas; \
 	$$W rollout status $(LLMSM_CONTROLLER_DEPLOY) --timeout=$(LLMSM_ROLLOUT_TIMEOUT)
 
@@ -3294,6 +3405,12 @@ lint-deploy-scripts: ## Run bash -n for deploy/install.sh, deploy/lib/*.sh, and 
 	@bash -n hack/check-release-latest.sh
 	@bash -n deploy/release-manifests.sh
 	@bash -n hack/check-release-manifests.sh
+	@bash -n hack/check-manifest-install.sh
+	@bash -n hack/check-kubectl-scripts.sh
+	@bash -n deploy/kubectl/scaling-manager-admin.sh
+	@bash -n deploy/kubectl/scaling-manager-owner.sh
+	@bash -n test/manifest-install/e2e.sh
+	@bash -n test/manifest-install/migrate.sh
 	@bash -n hack/check-release-install.sh
 	@bash -n hack/compare-baked-release-files.sh
 	@bash -n hack/testdata/release-install/kubectl
@@ -3444,12 +3561,26 @@ lint-deploy-scripts: ## Run bash -n for deploy/install.sh, deploy/lib/*.sh, and 
 	@# sample written twice at a chunk edge, an unescaped label value, or a
 	@# failed chunk skipped all parse, and the last reads as a window with no load.
 	@PROMTOOL=$(PROMTOOL) bash hack/check-promjson-to-openmetrics.sh
+	@echo "Checking the capacity planner's manual recording fetch and check steps..."
+	@# Runs the guide's fetch and check against a fake Prometheus. A cache-tier
+	@# series dropped from the export list, an absent series read as a failure,
+	@# or a failed query read as an absent series all run without an error.
+	@bash hack/check-record-export.sh
 	@echo "Checking what warmpool.sh actually emits..."
 	@# Renders the pool manifests and asserts their shape. Every bug this covers
 	@# parses fine: one container with the proxy image under the supervisor's
 	@# name, a missing ScaledObject (so the pool is never discovered), a worker
 	@# template carrying the proxy (so the group never becomes Ready).
 	@bash hack/check-warmpool-manifests.sh
+	@echo "Checking warmpool.sh create refuses a pool that fits no node beside a CPU KV tier..."
+	@bash hack/check-warmpool-ram.sh
+	@echo "Checking the capacity planner's in-cluster manifests (config/capacity-planner)..."
+	@# A Service on plain Kubernetes, a cluster-scoped object, a listen beyond
+	@# loopback, a wider Role or another subject, a proxy that passes the
+	@# Route's Host: all apply cleanly. Also its negative controls, and the
+	@# e2e script's syntax.
+	@bash -n test/capacity-planner/e2e.sh
+	@KUSTOMIZE=$(KUSTOMIZE) bash hack/check-capacity-planner-in-cluster.sh
 	@echo "Checking what prepull.sh actually emits..."
 	@# A holder that requests an accelerator, a selector that lands on every
 	@# node, two images sharing one DaemonSet name: all parse, all wrong.
@@ -3599,6 +3730,9 @@ lint-deploy-scripts: ## Run bash -n for deploy/install.sh, deploy/lib/*.sh, and 
 	@echo "Checking no doc applies the sample scaling policy over an install..."
 	@# The sample has no limiters: applying it removes the GPU limit.
 	@bash hack/check-policy-apply-docs.sh
+	@echo "Checking the docs pin the tools and controller images of the release their newTag names..."
+	@bash -n deploy/ci-pr-checks/tools-pin.sh
+	@bash hack/check-tools-pin.sh
 	@echo "Checking only the highest final release tag moves latest..."
 	@# Runs the release workflow step against a scratch repository. A backport
 	@# tagged after a newer release used to move latest back to the old line.
@@ -3622,6 +3756,15 @@ lint-deploy-scripts: ## Run bash -n for deploy/install.sh, deploy/lib/*.sh, and 
 	@# time and requires each break to be caught. An image by tag, a Namespace
 	@# in the file, or a hashed ClusterRole name all render and parse cleanly.
 	@KUSTOMIZE=$(KUSTOMIZE) bash hack/check-release-manifests.sh
+	@echo "Checking the one manifest, scaling-manager.yaml: Opaque Secrets with no data, the switches, KEDA's side..."
+	@# proposal PR #404: the file is applied again
+	@# with kubectl apply --server-side on every upgrade, so a Secret with data
+	@# empties the certificates the controller wrote; and it is applied as
+	@# downloaded, so it names no namespace but its own (KEDA's side is
+	@# scaling-manager-keda.yaml, applied with -n).
+	@KUSTOMIZE=$(KUSTOMIZE) bash hack/check-manifest-install.sh
+	@echo "Checking scaling-manager-admin.sh and scaling-manager-owner.sh: --print pinned, run equal to --print, kubectl only..."
+	@bash hack/check-kubectl-scripts.sh
 	@echo "Checking smt admin-setup, install and admin-finish against the release files..."
 	@# docs/proposals/two-command-install.md: the exit codes, --dry-run equal to
 	@# the sed-substituted files, files refused on a bad SHA256SUMS or another
@@ -3647,6 +3790,8 @@ lint-deploy-scripts: ## Run bash -n for deploy/install.sh, deploy/lib/*.sh, and 
 	@python3 hack/check-add-variant.py
 	@echo "Checking the pod spec the warm pool planner reads..."
 	@python3 hack/check-warmpool-plan.py
+	@echo "Checking warm-pool sizing subtracts the host RAM serving engines hold..."
+	@python3 hack/check-warmpool-sizing.py
 	@echo "Checking for mangled line continuations..."
 	@# `bash -n` cannot catch this: `cmd \n | grep ...` is SYNTACTICALLY VALID —
 	@# the \n becomes a literal argument. It shipped once, in the limiter path,
@@ -3700,6 +3845,24 @@ docker-build-warmpool-proxy: ## Build the warm-pool proxy image. WARMPOOL_PROXY_
 .PHONY: docker-push-warmpool-proxy
 docker-push-warmpool-proxy: ## Push the warm-pool proxy image.
 	$(CONTAINER_TOOL) push ${WARMPOOL_PROXY_IMG}
+
+# BuildKit reads Dockerfile.warmpool-launcher.dockerignore. The build pulls the
+# vLLM base (about 10 GB) and imports the launcher against it, so a vLLM module
+# the launcher imports that has moved fails here.
+.PHONY: docker-build-warmpool-launcher
+docker-build-warmpool-launcher: ## Build the warm-pool launcher image (pulls the ~10 GB vLLM base). WARMPOOL_LAUNCHER_IMG=<ref>
+	DOCKER_BUILDKIT=1 $(CONTAINER_TOOL) build -t ${WARMPOOL_LAUNCHER_IMG} -f Dockerfile.warmpool-launcher .
+
+.PHONY: docker-push-warmpool-launcher
+docker-push-warmpool-launcher: ## Push the warm-pool launcher image.
+	$(CONTAINER_TOOL) push ${WARMPOOL_LAUNCHER_IMG}
+
+# The launcher's own unit tests live in make/warmpool-launcher.mk, so that
+# ci-pr-checks.yaml builds the ~10 GB launcher image for a change to that file
+# and not for every Makefile edit. Only the help line stays here, to keep its
+# place in `make help`; give the target no prerequisites or recipe here.
+test-warmpool-launcher: ## Run the warm-pool launcher's Python unit tests (needs warmpool/supervisor/tests/requirements.txt installed)
+include make/warmpool-launcher.mk
 
 # BuildKit reads Dockerfile.tools.dockerignore; the default .dockerignore
 # excludes deploy/, which is all this image carries.

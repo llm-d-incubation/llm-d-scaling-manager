@@ -44,12 +44,12 @@
             "aboveBand": 0,
             "tooOld": 10,
             "past": 0,
-            "medianErrorPct": 3.0095802156512965,
-            "worstErrorPct": 4.353289520922821,
-            "signedErrorPct": -3.0095802156512965,
+            "medianErrorPct": 4.632585386172405,
+            "worstErrorPct": 8.10552975998107,
+            "signedErrorPct": -4.632585386172405,
             "fromCycle": 122,
             "toCycle": 131,
-            "rowKVPerRequest": 6501.878012338539,
+            "rowKVPerRequest": 6615.187416688883,
             "otherShape": true
           }
         },
@@ -59,6 +59,7 @@
         },
         "capacityTokens": 131072,
         "kvPerRequest": 1500,
+        "kvPerRequestSource": "measured below the prefix-hit discount, priced at it",
         "shape": {
           "inputTokens": 1000,
           "inputSource": "assumed",
@@ -82,7 +83,9 @@
           "gpuMemoryUtilization": 0.9,
           "gpuMemoryUtilizationSource": "not recorded",
           "blockSize": 128,
-          "blockSizeSource": "not recorded"
+          "blockSizeSource": "not recorded",
+          "attention": "unknown",
+          "moe": "unknown"
         }
       },
       "results": {
@@ -91,9 +94,11 @@
             "value": 13.313632625239457,
             "unit": "r/s",
             "band": {
-              "lo": 13.18472151374838,
-              "hi": 13.380814723824889
+              "lo": 13.150991171319403,
+              "hi": 13.408479226914741,
+              "blocks": 6
             },
+            "kappa": 2.0876440498278415,
             "basis": {
               "fill": 0.732421875,
               "kneeRate": 13.313632625239457,
@@ -102,13 +107,23 @@
               "boundBy": [
                 "batch cap"
               ],
-              "tier": "ols"
+              "tier": "ols",
+              "batchBeyondFit": {
+                "priced": 64,
+                "fitted": 55
+              }
             },
             "flags": [
               "AssumedShape",
               "OutputSpreadUnread",
-              "ExtrapolatedFill"
-            ]
+              "ExtrapolatedFill",
+              "BatchBeyondFit"
+            ],
+            "validation": {
+              "validated": false,
+              "label": "OUTSIDE VALIDATED REGION (--assume-vp stated, which the run did not price)",
+              "outside": "--assume-vp stated, which the run did not price"
+            }
           }
         },
         "operatingRate": {
@@ -116,9 +131,11 @@
             "value": 11.316587731453538,
             "unit": "r/s",
             "band": {
-              "lo": 11.207013286686124,
-              "hi": 11.373692515251156
+              "lo": 11.178342495621493,
+              "hi": 11.397207342877529,
+              "blocks": 6
             },
+            "kappa": 1.351332312975238,
             "basis": {
               "fill": 0.4740967917873882,
               "kneeRate": 13.313632625239457,
@@ -140,9 +157,11 @@
             "value": 0.0036607509947803553,
             "unit": "s",
             "band": {
-              "lo": 0.0036463320177845945,
-              "hi": 0.0036982043841233066
+              "lo": 0.0036399434581306025,
+              "hi": 0.0037083326594171263,
+              "blocks": 6
             },
+            "kappa": 1.351332312975238,
             "basis": {
               "fill": 0.4740967917873882,
               "kneeRate": 13.313632625239457,
@@ -154,7 +173,12 @@
             "flags": [
               "AssumedShape",
               "OutputSpreadUnread"
-            ]
+            ],
+            "validation": {
+              "validated": false,
+              "label": "OUTSIDE VALIDATED REGION (arrivals not measured (Poisson assumed), measured at Ca^2 0.8 to 1.25)",
+              "outside": "arrivals not measured (Poisson assumed), measured at Ca^2 0.8 to 1.25"
+            }
           }
         }
       }
@@ -171,7 +195,9 @@
           "gpuMemoryUtilization": 0.9,
           "gpuMemoryUtilizationSource": "not recorded",
           "blockSize": 128,
-          "blockSizeSource": "not recorded"
+          "blockSizeSource": "not recorded",
+          "attention": "unknown",
+          "moe": "unknown"
         },
         "percentile": 0.9,
         "rate": 11.316587731453538,
@@ -180,7 +206,10 @@
         "replicasFrom": "--prefill",
         "vp": 30000,
         "vpSource": "assumed",
-        "fixedLatencySeconds": 0.011035504164968402,
+        "wholePromptTokens": 1000,
+        "promptHitRate": 0,
+        "vpLearned": 29632.58,
+        "fixedLatencySeconds": 0.01324442951800158,
         "fixedLatencySource": "learned",
         "imbalance": 1,
         "imbalanceSource": "one pod",
@@ -232,17 +261,22 @@
             "sensitivity": {
               "lo": 25.5,
               "hi": 34.5
+            },
+            "validation": {
+              "validated": false,
+              "label": "OUTSIDE VALIDATED REGION (arrivals not measured (Poisson assumed), measured at Ca^2 0.8 to 1.25)",
+              "outside": "arrivals not measured (Poisson assumed), measured at Ca^2 0.8 to 1.25"
             }
           }
         },
         "ttft": {
           "answer": {
-            "value": 0.37340232418569225,
+            "value": 0.37561124953872543,
             "unit": "s",
             "basis": {
               "fill": 0,
               "kneeRate": 30,
-              "floor": 0.1333104157059246,
+              "floor": 0.1355193410589578,
               "uncapped": 0,
               "boundBy": [],
               "tier": "ols"
@@ -261,12 +295,13 @@
               "OutputSpreadUnread"
             ],
             "parts": {
-              "independent": 0.3434393200155779,
-              "pooled": 0.33143853287278646,
+              "independent": 0.3456482453686111,
+              "pooled": 0.33364745822581965,
               "decodeShare": 0.031774930977097736,
               "engineWait": 0.05047520035773935,
               "kvPullWait": 0,
-              "ownPrefill": 0.044368837498301734,
+              "kvPullUtilization": 0,
+              "ownPrefill": 0.046577762851334914,
               "decodeWait": 0.01591097479879894,
               "firstStep": 0.0036607509947803553,
               "decodeEngine": 0,
@@ -280,8 +315,13 @@
               "decodeKnee": 13.313632625239457
             },
             "sensitivity": {
-              "lo": 0.3025852532584969,
-              "hi": 0.4891439530276733
+              "lo": 0.3047941786115301,
+              "hi": 0.49135287838070646
+            },
+            "validation": {
+              "validated": false,
+              "label": "OUTSIDE VALIDATED REGION (prompt spread not measured (cv 2 assumed), measured at cv 0.0462 to 0.0721)",
+              "outside": "prompt spread not measured (cv 2 assumed), measured at cv 0.0462 to 0.0721"
             }
           }
         }
@@ -289,5 +329,5 @@
     }
   ],
   "exitCode": 0,
-  "note": "estimate from 15 readings (cycles 197-220) of a 226-cycle recording, not a guarantee; see basis (-o json); TTFT is UNVALIDATED until a fresh frozen run passes, and is not a bound: at the assumed prompt cv 2 it read 1.1x to 4.1x the router's percentile on the P2 recordings; at the sent spread (cv 0.06) up to 33% under it. V_P ASSUMED."
+  "note": "estimate from 15 readings (cycles 197-220) of a 226-cycle recording, not a guarantee; see basis (-o json); TTFT is not a bound, and is validated only where its figure says so: at the assumed prompt cv 2 it read 1.1x to 4.1x the router's percentile on the P2 recordings; at the sent spread (cv 0.06) up to 33% under it. V_P ASSUMED."
 }

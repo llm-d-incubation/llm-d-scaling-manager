@@ -28,7 +28,8 @@ LOGS="kubectl logs -n $NS -l app.kubernetes.io/name=scaling-manager --tail=-1"
 | one replica full while others idle | `LLMSMLoadImbalanced`; `llmsm_load_imbalanced == 1`; log `WARNING: load imbalanced` | the router's scorer weights (`prefix-cache-scorer` above `queue-scorer`, `active-request-scorer`, `kv-cache-utilization-scorer`), prefix caching off on the engines | [uneven load](#one-replica-is-saturated-while-others-idle) |
 | replicas never move, though `llmsm_desired_replicas` does | `llmsm_passive_mode{mode=~"hold\|observe\|observe-unsafe"} == 1`; `Passive mode entered` in the log; `PassiveRecommendation` Events | the model is passive: `LLMSM_PASSIVE`, or `passive: true` on a scaling-policy entry | [passive](#a-passive-model-does-not-scale) |
 | desired is not current | `llmsm_desired_replicas != llmsm_current_replicas` for many cycles | HPA stabilization window, KEDA not reaching the scaler, Pods Pending (GPUs, ResourceQuota), slow starts | [actuation stuck](#desired-is-not-current-actuation-stuck) |
-| a DisaggregatedSet role never moves | `RoleWriterRefused`, `RoleReplicasConflict` or `RoleReplicasWriteFailed` on the set; no `RoleReplicasWritten` | the role writer off or without its grant, the set refused (no model-id, bad bounds, slices above 1), another field manager owns `replicas`, a passive model, the 5-minute scale-down window | [DisaggregatedSet role](#a-disaggregatedset-role-is-not-scaled) |
+| replicas asked for never become Ready | `LLMSMReplicasNotArriving`; `llmsm_replicas_not_arriving` above 0; `ReplicasNotArriving` events | a node rejecting pods at admission, no GPU free, a Kueue gate, an image that does not pull, a crash loop, a ResourceQuota | [never arrive](#replicas-asked-for-never-arrive) |
+| a DisaggregatedSet role never moves | `RoleWriterRefused`, `RoleReplicasConflict`, `RoleReplicasWriteFailed` or `RoleScaleDownRefused` on the set; no `RoleReplicasWritten` | the role writer off or without its grant, the set refused (no model-id, bad bounds, slices above 1), another field manager owns `replicas`, a scale-down the cluster refuses until a drain, a passive model, the 5-minute scale-down window | [DisaggregatedSet role](#a-disaggregatedset-role-is-not-scaled) |
 | replicas dropped under Kueue borrowing | fewer replicas with no scale-down asked for; `llmsm_model_scaling_blocked{reason=~"lender-reclaimed\|borrow-unplaced\|released-to-lender"}`; `BorrowedCapacityReleased` Event | Kueue preempted, a borrowed replica did not place and was released, a waiting lender was handed it back (opt-in), demand fell | [replicas dropped](#replicas-dropped-under-kueue-borrowing) |
 | a lender's replica Pending after Kueue preempted | the lender's new pod `Pending` with no node; a borrower's Workload evicted with reason `Preempted`; later `reason="borrow-unplaced"` | Kueue preempts by priority, not by node: the GPUs it freed form no node the replica fits | [replicas dropped](#replicas-dropped-under-kueue-borrowing) |
 | a Kueue-backed quota was never read | `LLMSMKueueNeverRead`; `llmsm_kueue_never_read == 1`; log `external quota source unreadable and never read` | Kueue CRDs absent, the controller may not list ClusterQueues, Kueue down at start | [never read](#a-kueue-backed-quota-was-never-read) |
@@ -48,7 +49,7 @@ LOGS="kubectl logs -n $NS -l app.kubernetes.io/name=scaling-manager --tail=-1"
 | capacity priced high after a restart | TTFT worse after an upgrade or leader change; `P3-k2`/`P4-k1` in `replica-capacity-summary` (or `k2-decision` at `--v=3`) where `P1-obs` was before | `LEARNED_STATE_SNAPSHOT` off, the Role missing, an engine configuration that changed or could not be read | [after a restart](#capacity-priced-high-after-a-restart) |
 | a sequence-bound engine under flow control is short of replicas | TTFT high while the engines' own queues stay under `queueLengthThreshold` and the router holds a queue; `P3-k2` with `batchCapSource=default`, or `P4-k1`, in `k2-decision` at `--v=3`, for replicas whose KV sits well under `kvCacheThreshold` | the engine's `--max-num-seqs` cannot be read (a launcher script, or a value from an `envFrom`), so the replica is priced at 256 sequences or at its KV cache | declare it with the `llm-d.ai/max-num-seqs` annotation, or turn on [`enableBatchCapLearning`](scaling-policy.md#the-batch-cap-llm-daimax-num-seqs-and-enablebatchcaplearning) |
 | a variant's replica count moved after an upgrade, with the same load | at `--v=3`, `derived-mu` and the `k2-decision` lines with `priority=P3-k2` log `outputDispersion` above 1; for a variant at zero replicas, `zero-replica-capacity-estimate` (at the default level) logs `modelOutputFactor` above 1 | expected on a workload whose output lengths vary. A long request stays resident longer, so the KV a resident request holds is more than the mean length says, by `outputDispersion` on its generated half. `modelOutputFactor` is the same correction expressed against the plain mean output length the zero-replica estimate reads: the multiplier that makes its generated half the fleet's request-weighted figure. A factor under 1 is priced as 1, as before the change. Two figures move, both towards the truth: the derived k2 rises, which orders fewer replicas where the batch cap binds, and the derived mu falls where the KV binds, which orders more. The spread is a lower bound read from the engine's output-length histogram (`vllm:request_generation_tokens_bucket`, or `sglang:generation_tokens_histogram_bucket`); equal lengths read 1 | nothing to do. `outputDispersion=1` on a workload you know varies has two causes. During a shape change (`derived-mu` shows `muShortWindow=true`, or a change was logged within `shapeChangeHoldSeconds`) every path reads 1 by design, until the window closes. Otherwise a generating replica's histogram is missing or refused: one such replica sets the fleet's spread to 1 for the derived mu and the zero-replica estimate, while `k2-decision` still prices each replica that reads its own histogram with its own spread, so look for the replica whose `k2-decision` line with `priority=P3-k2` shows `outputDispersion=1` (only that line carries the field: a replica priced from a saturated reading, a learned figure or a borrow logs none). Check that its engine publishes the series: `kubectl exec <pod> -n <namespace> -- curl -s localhost:<port>/metrics \| grep -E 'request_generation_tokens_bucket\|generation_tokens_histogram_bucket'`, with the engine's serving port (vLLM 8000, SGLang 30000 by default; SGLang needs `--collect-tokens-histogram`). Then check that no relabelling drops it |
-| a variant with prefix caching runs more replicas after an upgrade, with the same load | at `--v=3`, `derived-mu` logs `kvReqPerSeq` above the prompt discounted by the hit rate plus `outputDispersion` times half the output, `residentKVBound=none` or `upper`, and `residentKVPerSeq` near or above `kvReqPerSeq` | expected. A prefix-cache hit saves compute, but it saves memory only when another running request holds the same block. A hit on a block a finished request left behind stays resident. Where the requests running are read (`vllm:num_requests_running`, `sglang:num_running_reqs`), the KV a running request holds is measured, from replicas whose KV fill is inside the ITL band, and kept between the hit rate's discount and none. The old discount priced each request at too little KV, so it fitted too many requests on a replica and ordered too few replicas. `residentKVBound=upper` is a reading above no discount, priced at no discount: a prompt length that lags, or, on decode of a P/D split, KV held for requests still pulling it from prefill. On SGLang with data-parallel attention the reading may sit at `upper` for that reason too (not verified) | nothing to do. `residentKVBound=no-reading` keeps the discount, as before the upgrade: no replica inside the ITL band, too few requests running for the shape (`residentRunning`) or fewer than a cache filled to the band's lower edge holds at the discounted size (few long requests sharing a large prefix), or the running-requests gauge not scraped. `residentKVBound=no-hit` is a variant without prefix-cache hits: nothing to take back, and nothing changes. To check the gauge: `kubectl exec <pod> -n <namespace> -- curl -s localhost:<port>/metrics \| grep -E 'num_requests_running\|num_running_reqs'` |
+| a variant with prefix caching runs more replicas after an upgrade, with the same load | at `--v=3`, `derived-mu` logs `kvReqPerSeq` above the prompt discounted by the hit rate plus `outputDispersion` times half the output, `residentKVBound=none`, `upper` or `above-context`, and `residentKVPerSeq` near or above `kvReqPerSeq` | expected. A prefix-cache hit saves compute, but it saves memory only when another running request holds the same block. A hit on a block a finished request left behind stays resident. Where the requests running are read (`vllm:num_requests_running`, `sglang:num_running_reqs`), the KV a running request holds is measured, from replicas whose KV fill is inside the ITL band, and kept at or above the hit rate's discount. Since v0.12.3 a reading above no discount is priced as read, except on SGLang. It is never priced under what v0.12.2 priced it at. The old discount priced each request at too little KV, so it fitted too many requests on a replica and ordered too few replicas. `residentKVBound=upper` is a reading held at no discount: on SGLang, which reports its busiest rank against the whole pod, so with data-parallel attention it may sit there (not verified); on vLLM, where v0.12.2's price is the higher, because the reading was taken over fewer than 8 running requests or was spread over requests holding KV without running (`residentHolding`). Since v0.12.3 a vLLM reading above no discount is priced as read: it logs `none` up to twice the context and `above-context` beyond it; see [the batch cap](scaling-policy.md#the-batch-cap-llm-daimax-num-seqs-and-enablebatchcaplearning) | nothing to do. `residentKVBound=no-reading` keeps the discount, as before the upgrade: no replica inside the ITL band, too few requests running for the shape (`residentRunning`) or fewer than a cache filled to the band's lower edge holds at the discounted size (few long requests sharing a large prefix), or the running-requests gauge not scraped. `residentKVBound=no-hit` is a variant without prefix-cache hits: nothing to take back, and nothing changes. To check the gauge: `kubectl exec <pod> -n <namespace> -- curl -s localhost:<port>/metrics \| grep -E 'num_requests_running\|num_running_reqs'` |
 | a vLLM data-parallel variant woken from zero orders fewer replicas after an upgrade, or is now picked over another variant | `zero-replica-capacity-estimate` (at the default level) logs `engineRanks` above 1 and a capacity that many times larger | expected. The estimate for a vLLM decode or aggregated variant at zero replicas, derived or the stored fallback, is one engine rank's figure times the ranks one pod runs (`--data-parallel-size-local`, else `--data-parallel-size`), as a running replica is priced. Before, a pod of eight ranks was priced at one rank from zero, ordered about eight times what the load needed, and looked eight times as expensive per unit to the optimizer. Prefill, SGLang, and a LeaderWorkerSet group that states no local size stay at one rank | nothing to do. `boundedBy=own-k1` with `--num-gpu-blocks-override` set still holds it to about one rank: that flag states one engine's KV |
 | one variant held larger than its load needs | `replica-capacity-summary` (or `k2-decision` at `--v=3`) keeps `P2-hist`, `P2-prior` or `P2-borrow` for one variant while its replicas run light | `P2-hist`: a k2 learned from a bad reading. `P2-prior`: the variant's own k2 from before its engine arguments changed; expected after a rollout that changes them, held for 30 minutes of serving, then relaxed over 6 hours of serving. `P2-borrow`: a sibling's figure that does not fit this variant | `P2-hist` or `P2-prior`: [reset one variant](#reset-one-variants-learned-state) (`disableK2Borrow` does not affect `P2-prior`). `P2-borrow`: [`disableK2Borrow`](scaling-policy.md#disablek2borrow) |
 | a new decode variant reads low utilization at light load (an aggregated variant reads it too while its line is reported only: see the next row) | `itl-line-none` with `derivedMu=false`; `itl-window` shows `offered: 0` and `belowBand` equal to `replicas` | expected: below `analyzerTuning.itlBand.minObservableK` (0.15 of the KV cache) a replica teaches its ITL line nothing, so a variant that has never run in that band has no derived mu and is sized by KV occupancy alone, which at light load reads below the throughput share served. Once a line is learned it is kept through light load, up to `LEARNED_STATE_BUCKET_RETENTION` after it was fitted, until a change of engine arguments or a controller restart without the learned-state snapshot; `derived-mu` (at `--v=3`) then logs `lineHeld=true` | run the variant in the band once, or lower [`analyzerTuning.itlBand.minObservableK`](scaling-policy.md#advanced-tuning-analyzertuning-and-loadimbalance) |
@@ -60,6 +61,7 @@ LOGS="kubectl logs -n $NS -l app.kubernetes.io/name=scaling-manager --tail=-1"
 | P/D prefill grows only after its queue builds | no `throughput-demand-floor` line with `role=prefill`; no `llmsm_service_rate_per_replica{role="prefill"}` series | prefill has no rate yet: it never queued past `queueLengthThreshold`, or its engine does not publish `vllm:request_prefill_kv_computed_tokens` (SGLang), or its engine arguments changed. Prefill queued only behind a full decode is priced only with `enablePrefillThroughputBound` on, which is off by default | expected until prefill queues on its own once. To size prefill from the router's arrival rate sooner, turn on [`enablePrefillThroughputBound`](scaling-policy.md#enableprefillthroughputbound), and check it in the `Effective scaling policy` line |
 | P/D prefill held larger than its load needs | `throughput-demand-floor` with `role=prefill` and `lowerBound=true`; `llmsm_service_rate_per_replica{role="prefill",source="lower-bound"}` | prefill is sized on a lower bound learned while it queued behind a full decode, which reads its capacity low | expected. It ends only when prefill queues on its own with decode healthy, which a prefill held this large may never do, so it can last. If it costs too much, [reset the variant's learned state](#reset-one-variants-learned-state), or remove [`enablePrefillThroughputBound`](scaling-policy.md#enableprefillthroughputbound) from the entry that turned it on (a per-model entry cannot turn off what the `default:` entry turned on) |
 | misses its SLO, or is never judged | `LLMSMModelSLOAttainmentLow`; `LLMSMModelSLOMissed`; `LLMSMModelSLOUnjudged`; an empty SLO dashboard row | tier thresholds too loose for the SLO (observe only), a fleet that never holds still, too little traffic, the router not scraped or not streaming | [SLO](#a-model-misses-or-is-never-judged-against-its-slo) |
+| a capacity-planner figure reads outside, or inside, once `--model-config` is given | the figure carries, or loses, `MLAAttention` or `HybridAttention` | these two engine flags follow the model config, not the model's name: a config that reads MLA, a window or hybrid layers raises them, one that reads full attention clears an MLA name match. A hybrid the name says is never cleared, and the note then says the config reads otherwise | expected; see [capacity planner flags](../guides/record-for-capacity-planner/) |
 | utilization-share optimizer does nothing | `llmsm_utilization_share_mode`, `llmsm_utilization_share_actionable` | shadow mode, not planned, held, swinging | [optimizer](#the-optimizer-evaluates-but-never-moves-anything) |
 
 Alerts that point here are listed in [Prometheus: the shipped alerts](prometheus.md#the-shipped-alerts).
@@ -527,6 +529,55 @@ chain in order:
 4. **Slow starts.** Pods created but not Ready for minutes: compare
    `llmsm_replica_start_seconds` with what you expect, and see
    [Preparing a workload](workload-preparation.md).
+
+## Replicas asked for never arrive
+
+**Symptom**: `LLMSMReplicasNotArriving` fires, or a `ReplicasNotArriving`
+event appears on a ScaledObject. A variant has fewer Ready replicas than it
+asked for, and none has arrived for longer than twice its start time (at
+least 5 minutes). A rollout or a scale-up that lands a replica now and then
+is not reported.
+
+1. **Read the cause.** The event and the status line say why, from the pods:
+   ```bash
+   kubectl get events -n <ns> --field-selector reason=ReplicasNotArriving
+   kubectl get configmap scaling-manager-controller-status -n "$NS" \
+     -o jsonpath='{.data.replicasNotArriving}'
+   ```
+   A line reads like this:
+   ```
+   models/decode (decode): 1/2 Ready, none arrived since 2026-11-20T10:00:00Z: admission-rejected on node gpu-node-7: UnexpectedAdmissionError: Allocate failed due to no healthy devices present; cannot allocate unhealthy devices rdma/ib
+   ```
+2. **Act on the reason.**
+
+   | reason | what it means | what to do |
+   | --- | --- | --- |
+   | `admission-rejected` | the scheduler places pods on a node and its kubelet refuses them, usually because a device plugin reports devices unhealthy that the node still advertises. The ReplicaSet replaces each pod on the same node, so rejected pods pile up | (cluster admin) cordon the node (`kubectl cordon <node>`), then fix its devices: the device plugin, the GPU operator, node remediation. Delete the rejected pods, selected by the variant's pod labels: `kubectl delete pods -n <ns> -l <key>=<value> --field-selector=status.phase=Failed` |
+   | `unschedulable` | no node fits; the line carries the scheduler's message, for example `Insufficient nvidia.com/gpu` | free GPUs, or lower the model's max; see [GPUs held](#gpus-held-or-quota-spent) |
+   | `scheduling-gated` | Kueue has not admitted the pods | see [Kueue borrowing alerts](#kueue-borrowing-alerts) and [GPUs held](#gpus-held-or-quota-spent) |
+   | `image-pull` | the image does not pull | check the image name and the pull secret |
+   | `crash-loop` | the engine starts and exits; the line has the last exit reason | `kubectl logs -n <ns> <pod> --previous` |
+   | `container-config` | the container cannot be created: a missing Secret or ConfigMap | `kubectl describe pod -n <ns> <pod>` |
+   | `failed` | pods ended Failed for another reason (evicted, killed) | `kubectl describe pod -n <ns> <pod>` |
+   | `not-ready` | the engine runs and its readiness probe does not pass | the engine's log; a node with broken networking hangs a multi-GPU engine here |
+   | `starting` | pods are still pulling or loading, slower than usual | see [Preparing a workload](workload-preparation.md) |
+   | `no-pods` | the workload controller created no pods | `kubectl get events -n <ns> --field-selector reason=FailedCreate`; often a ResourceQuota |
+   | `unknown` | the controller could not list the pods | the controller's log |
+
+**What the scaling manager does.** It counts only Ready replicas as supply.
+Pods that are rejected, unschedulable, gated or failing are not counted as on
+their way either, and neither is a pod that has not become Ready in twice its
+role's start time (at least 5 minutes), so the controller orders replacements.
+On a cold node, where pulling the image or the weights takes longer than
+usual, that can order one replica too many; it is removed once both arrive. That last rule
+applies only once the start time is measured or declared on the ScaledObject,
+and not to LeaderWorkerSet groups of more than one pod. It
+does not cordon, taint or steer pods away from a node: node health is the
+platform's to judge, for every workload on the node at once.
+
+The report lifts when a replica arrives (a `ReplicasArrived` event); the
+variant must then keep what it asked for for a minute before its record is
+dropped. It restarts its clock when the controller restarts.
 
 ## GPUs held or quota spent
 
@@ -1219,6 +1270,21 @@ failed reads and writes, and the log says why (logger `learned-state`):
   a controller in another namespace wrote it (a ConfigMap copied by hand).
 - `Learned state: the snapshot was over its size bound` -- the least recently
   used entries were left out; they are relearned after a restart.
+- `Model windows: the window was not written` (logger `model-windows`; only
+  with the slo analyzer's window switch on, which is off in this release) --
+  typically Forbidden: the Role `scaling-manager-model-window-role` or its
+  binding is missing, or a window was over its 900 KiB bound. The window stays
+  in memory, and a restart starts that model's v2 window empty. Logged once
+  per model, with `retryIn`: the next try, 1 minute after the first failure,
+  doubling to every 15 minutes. `Model windows: the store works again` marks
+  recovery. No metric counts these yet. With `no free slot`, every one of the
+  16 slots holds a kept window or a ConfigMap the controller does not own.
+- `Model windows: a slot whose document does not read was freed` (or `... is
+  reclaimed`) -- a slot's `v1` document did not decode, was of another
+  version, or named no writer (edited by hand, or half written). The
+  controller frees it at once when its annotations name no model it keeps,
+  and otherwise after 15 minutes; the `reason` says which. It never frees one
+  that decodes as another kept model's document.
 
 To flush it -- after a model's engine or hardware changed in a way the
 configuration check cannot see, say -- delete the ConfigMap:
@@ -1512,6 +1578,34 @@ For a Static role scaled by the [role writer](disaggregatedset.md). An
 External role is scaled by KEDA: see
 [ScaledObject](#scaledobject-ready-false-or-targets-unknown).
 
+**LeaderWorkerSet is too old for KEDA.** The preflight
+(`lws.disaggregatedset`, or `make check-prereqs`) and the controller log, once,
+say `serves DisaggregatedSet but not DisaggregatedSetRoleScaler`. That is
+LeaderWorkerSet v0.9.x: a role has no `/scale` for KEDA, and only the role
+writer can scale it. In passive mode the roles are then not observed at all:
+KEDA never calls the trigger, so no would-be count is published. Turn on the
+[role writer](disaggregatedset.md#turn-on-the-role-writer) for Static roles,
+which reads them and, for a passive model, writes nothing; or upgrade. The
+preflight also warns when the CRDs are new but the LeaderWorkerSet
+controller's image is older than v0.10.0. Upgrade LeaderWorkerSet to v0.10.0 or later, the way it
+was installed (on OpenShift, through its operator). If it was installed with
+the upstream Helm chart, apply the new CRDs first, because `helm upgrade`
+never updates them:
+
+```bash
+helm pull oci://registry.k8s.io/lws/charts/lws --version 0.10.0 --untar
+kubectl apply --server-side --force-conflicts -f lws/crds
+helm upgrade lws oci://registry.k8s.io/lws/charts/lws --version 0.10.0 -n <namespace>
+```
+
+Use the release name, and the namespace LeaderWorkerSet runs in.
+
+Upgrade the controller too: new CRDs alone create no role scalers. Then set
+`scaling.mode: External` on each role and run `make scaledobjects-plan` again. The install deploys `LWS_CHART_VERSION` (default `0.10.0`) only where
+no LeaderWorkerSet is installed; it never upgrades one. The controller picks up
+the role scalers after the upgrade without a restart; the warning already in its
+log is from before the upgrade and no longer applies.
+
 1. Look at the set's events:
    `kubectl describe disaggregatedset <set> -n <namespace>`.
    - `RoleWriterRefused`: the message says why. A missing
@@ -1522,6 +1616,10 @@ External role is scaled by KEDA: see
      [Ownership](disaggregatedset.md#ownership-of-replicas).
    - `RoleReplicasWriteFailed`: the set refused the write; the message has the
      API's answer.
+   - `RoleScaleDownRefused`: the cluster refused a lower count, typically
+     an admission policy that wants a drain first. The writer holds the
+     role there. See
+     [When the cluster refuses a scale-down](disaggregatedset.md#when-the-cluster-refuses-a-scale-down).
 2. No events at all: check the writer runs. The controller log says
    `DisaggregatedSet role writer is on` at start. If it says
    `may not list DisaggregatedSets`, the grant is missing: install with
@@ -1544,9 +1642,12 @@ pages.
 
 **On this release the slo analyzer only observes**, so neither alert means the
 autoscaler failed: the fleet is sized by the saturation analyzer, and a miss
-says that tier's thresholds do not meet the SLO. It is a tuning finding to act
+says that tier's thresholds do not meet the SLO. A `tpot` target does bound
+how far saturation packs decode, but only on a decode line the variant
+measured: read `itlBoundWhy` on the `k2-itl-bound` line
+([TPOT and decode packing](scaling-policy.md#how-a-tpot-target-bounds-decode-packing)). It is a tuning finding to act
 on in working hours, not an outage. Set up in
-[`slo` (observe only)](scaling-policy.md#slo-observe-only).
+[`slo`](scaling-policy.md#slo-observes-bounds-decode-packing).
 
 The `llmsm_slo_*` series carry the model's namespace as `exported_namespace`
 (see [the labels](prometheus.md#slo-analyzer-metrics)); filter on that, not on
@@ -1590,7 +1691,7 @@ for:
   (`kubectl edit scaledobject <so> -n <ns>`; where a tool generates the
   ScaledObject, change it there, or the next apply undoes it), or
 - lower the tier's `scaleUpThreshold` (and write the tier's other fields out,
-  see [Turn it on](scaling-policy.md#slo-observe-only), step 3).
+  see [Turn it on](scaling-policy.md#slo-observes-bounds-decode-packing), step 3).
 
 **3. Then find the cause**, per objective:
 

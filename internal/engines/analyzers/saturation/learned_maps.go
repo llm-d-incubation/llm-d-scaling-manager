@@ -97,11 +97,13 @@ func (a *SaturationAnalyzer) learnedMapsLocked() []learnedMap {
 		registered("lowerBounds", scopeOwnRule, a.lowerBounds),
 		registered("itlArgs", scopeITLKey, a.itlArgs),
 		registered("itlBaselineStash", scopeITLKey, a.itlBaselineStash),
+		registered("itlBaselineStashAt", scopeITLKey, a.itlBaselineStashAt),
 		registered("startSeconds", scopeITLKey, a.startSeconds),
 		registered("startSeenPods", scopeITLKey, a.startSeenPods).working(),
 		registered("startCountedReady", scopeITLKey, a.startCountedReady).working(),
 		registered("startCountedRestored", scopeITLKey, a.startCountedRestored),
 		registered("startOutliers", scopeITLKey, a.startOutliers).working(),
+		registered("startRolledAt", scopeITLKey, a.startRolledAt).working(),
 		registered("startOutlierPods", scopeITLKey, a.startOutlierPods).working(),
 		registered("startSamples", scopeITLKey, a.startSamples),
 		registered("startAdmittedAt", scopeITLKey, a.startAdmittedAt),
@@ -112,6 +114,7 @@ func (a *SaturationAnalyzer) learnedMapsLocked() []learnedMap {
 		registered("startForgotten", scopeShared, a.startForgotten),
 		registered("variantSeenAt", scopeITLKey, a.variantSeenAt),
 		registered("itlWithheldLogged", scopeITLKey, a.itlWithheldLogged).working(),
+		registered("itlReadsEngines", scopeITLKey, a.itlReadsEngines).working(),
 		registered("itlAggregated", scopeITLKey, a.itlAggregated),
 		registered("itlOneSidedLast", scopeITLKey, a.itlOneSidedLast).working(),
 		registered("lastAccelerator", scopeVariantName, a.lastAccelerator),
@@ -120,6 +123,7 @@ func (a *SaturationAnalyzer) learnedMapsLocked() []learnedMap {
 		registered("forgotten", scopeOwnRule, a.forgotten),
 		registered("decodeSaturatedAt", scopeShared, a.decodeSaturatedAt),
 		registered("hotRankHeld", scopeShared, a.hotRankHeld),
+		registered("decodeOwing", scopeShared, a.decodeOwing).working(),
 		registered("k2Settle", scopeShared, a.k2Settle),
 		registered("fleetShape", scopeShared, a.fleetShape),
 		registered("ownSettled", scopeShared, a.ownSettled),
@@ -142,6 +146,11 @@ func (a *SaturationAnalyzer) learnedMapsLocked() []learnedMap {
 		// with no trailing separator, so forgetVariant deletes the one key;
 		// a flush takes it with the observation it came from.
 		registered("prefillEstimates", scopeOwnRule, a.prefillEstimates),
+		// The capacity planner's adapted ITL band floor, per model
+		// (itl_band_floor.go): the fleet's fill spans and the floor they
+		// gave. Empty while SwitchITLAdaptiveBandFloor is off.
+		registered("itlFills", scopeShared, a.itlFills),
+		registered("itlBandFloors", scopeShared, a.itlBandFloors),
 	}
 }
 

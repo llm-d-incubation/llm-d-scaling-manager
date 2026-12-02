@@ -21,6 +21,65 @@
   },
   "roles": [
     {
+      "role": "decode",
+      "variant": "variant-01",
+      "inputs": {
+        "line": {
+          "a": 0,
+          "b": 0,
+          "tier": "",
+          "readings": 0,
+          "fromCycle": 0,
+          "toCycle": 0,
+          "resamples": 0,
+          "tierChanges": 0
+        },
+        "fillBand": {
+          "lo": 0.15,
+          "hi": 0.8
+        },
+        "capacityTokens": 1162240,
+        "kvPerRequest": 10777.874445030275,
+        "kvPerRequestSource": "context, no resident reading",
+        "shape": {
+          "inputTokens": 10770.115567753704,
+          "inputSource": "measured",
+          "outputTokens": 15.517663533820823,
+          "outputSource": "measured",
+          "outputDispersion": 1.0000058655298978,
+          "prefixHitRate": 0,
+          "fromCycle": 83,
+          "toCycle": 102,
+          "cycles": 20
+        },
+        "batchCap": 256,
+        "batchCapSource": "flags",
+        "ranks": 1,
+        "replicas": 1,
+        "replicasFrom": "recording",
+        "headroom": 0.85,
+        "engine": {
+          "engine": "vllm",
+          "stepBudget": 8192,
+          "stepBudgetSource": "not recorded",
+          "gpuMemoryUtilization": 0.9,
+          "gpuMemoryUtilizationSource": "not recorded",
+          "blockSize": 128,
+          "blockSizeSource": "not recorded",
+          "attention": "unknown",
+          "moe": "unknown"
+        }
+      },
+      "results": {
+        "rate": {
+          "refused": {
+            "reason": "NoLine",
+            "detail": "no ITL line learned by cycle 105; the line needs a window in which decode's KV-cache use spans 0.30 or more between 0.15 and 0.80 full: record a busier window"
+          }
+        }
+      }
+    },
+    {
       "role": "prefill",
       "variant": "variant-02",
       "ttft": {
@@ -32,16 +91,52 @@
           "gpuMemoryUtilization": 0.9,
           "gpuMemoryUtilizationSource": "not recorded",
           "blockSize": 128,
-          "blockSizeSource": "not recorded"
+          "blockSizeSource": "not recorded",
+          "attention": "unknown",
+          "moe": "unknown"
         },
         "targetSeconds": 1,
-        "assumed": []
+        "replicas": 1,
+        "replicasFrom": "recording",
+        "vp": 11338.380000000001,
+        "vpSource": "learned",
+        "vpOrigin": "served-peak",
+        "vpPromptTokens": 4000.510361974609,
+        "vpWholePromptTokens": 4000.510361974609,
+        "vpPromptHitRate": 0,
+        "wholePromptTokens": 10920.73884349273,
+        "promptHitRate": 0,
+        "fixedLatencySeconds": 0.014432285034633677,
+        "fixedLatencySource": "learned",
+        "imbalance": 1,
+        "imbalanceSource": "one pod",
+        "promptTokens": 15974.91866028708,
+        "promptSource": "measured",
+        "promptFromCycle": 83,
+        "promptToCycle": 102,
+        "promptCV": 2,
+        "promptCVSource": "assumed",
+        "arrivalsSource": "assumed",
+        "transferSource": "decode engine",
+        "decodeSide": "decode engine",
+        "decodeTTFTSeconds": 0.07385067939758301,
+        "decodeTTFTPromptTokens": 16607.714285714283,
+        "flowControl": "off, inferred",
+        "assumed": [
+          "V_P 11338 tokens/s is only the rate a prefill pod was seen to compute: the pods never queued for capacity, so the prefill knee is at least the rate it gives and no TTFT is priced from it; --assume-vp states one",
+          "prompt cv 2 (no computed-prompt histogram)",
+          "flow control off (no queue series)",
+          "Poisson arrivals"
+        ]
       },
       "results": {
         "rate": {
           "refused": {
             "reason": "NoPrefillCapacity",
-            "detail": "P1 refused V_P of variant-02: NoPrefillCapacity; pass --assume-vp for a flagged answer"
+            "detail": "V_P 11338 tokens/s is only the rate a prefill pod was seen to compute (it never queued for capacity): no TTFT is priced from it; pass --assume-vp for a flagged answer",
+            "flags": [
+              "VPLowerBound"
+            ]
           }
         }
       }
@@ -52,13 +147,13 @@
       "results": {
         "rate": {
           "refused": {
-            "reason": "NoPrefillCapacity",
-            "detail": "P1 refused V_P of variant-02: NoPrefillCapacity; pass --assume-vp for a flagged answer"
+            "reason": "NoLine",
+            "detail": "no ITL line learned by cycle 105; the line needs a window in which decode's KV-cache use spans 0.30 or more between 0.15 and 0.80 full: record a busier window"
           }
         }
       }
     }
   ],
   "exitCode": 3,
-  "note": "estimate from no readings of the line's own of a 105-cycle recording, not a guarantee; see basis (-o json); TTFT is UNVALIDATED until a fresh frozen run passes, and is not a bound: at the assumed prompt cv 2 it read 1.1x to 4.1x the router's percentile on the P2 recordings; at the sent spread (cv 0.06) up to 33% under it."
+  "note": "estimate from no readings of the line's own of a 105-cycle recording, not a guarantee; see basis (-o json); TTFT is not a bound, and is validated only where its figure says so: at the assumed prompt cv 2 it read 1.1x to 4.1x the router's percentile on the P2 recordings; at the sent spread (cv 0.06) up to 33% under it."
 }

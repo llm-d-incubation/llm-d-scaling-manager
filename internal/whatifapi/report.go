@@ -20,7 +20,7 @@ import (
 // inputsId names, which must implement Reporter.
 
 // ReportRequest is POST /v1/report's body. Every field but InputsID
-// defaults: the recorded replicas, the measured shape, 50%, 80% and 100% of
+// defaults: the recorded replicas, the load's shape, 50%, 80% and 100% of
 // the knee and the load seen, the policy's SLO and headroom, TTFT at p50 and
 // p90 and TPOT at the mean and p90.
 type ReportRequest struct {
@@ -28,9 +28,13 @@ type ReportRequest struct {
 	Fleet    *FleetKnob `json:"fleet,omitempty"`
 	// Shapes are the request shapes to answer for: "measured", or
 	// "IL/OL[/hit]" with lengths in tokens, a k suffix for 1024 ("8k/200",
-	// "1k/4k/0.3"). Absent, the measured shape.
+	// "1k/4k/0.3"), or "load", the shape of the cycles the load judged at
+	// was read from. Absent, the load's shape, or the measured one where no
+	// cycle of the load read a shape (a stated load).
 	Shapes []string `json:"shapes,omitempty"`
 	// Loads are the table's rates: "5r/s", "80%" of the shape's fleet knee,
+	// "64c", a mean concurrency (requests in the system, Little's law)
+	// translated into the rate that carries it on each shape's fleet,
 	// "seen", or the load seen grown, "seen x1.5" (also "seen×1.5",
 	// "seen*1.5"): a what-if with its own column and its own verdict, which
 	// never replaces the verdict at the load seen. Absent, 50%, 80%, 100% and
@@ -57,6 +61,13 @@ type ReportRequest struct {
 	// "pNN", or "mean" for the mean alone; absent, p90.
 	TPOTStatistic string  `json:"tpotStatistic,omitempty"`
 	Assume        *Assume `json:"assume,omitempty"`
+	// Spare adds that many replicas of each role to a verdict's needed
+	// fleet (ReportNeeded.WithSpare); 0 to 64, absent for none.
+	Spare *int `json:"spare,omitempty"`
+	// Estimates puts an estimate beside every TTFT and TPOT figure of each
+	// shape's table (Figure.Estimate, slo.SwitchLatencyEstimates): absent,
+	// the server's default (Config.Estimates). No figure or verdict moves.
+	Estimates *bool `json:"estimates,omitempty"`
 }
 
 // ReportQuery is a ReportRequest checked and read into numbers: the question
@@ -64,12 +75,14 @@ type ReportRequest struct {
 type ReportQuery struct {
 	// Prefill and Decode are the replica counts; 0 is the recorded count.
 	Prefill, Decode int
-	// Shapes are the shapes to answer for; none is the measured one.
+	// Shapes are the shapes to answer for; none is the load's, or the
+	// measured one where the load read none.
 	Shapes []ReportShapeAsk
 	// Loads are the table's rates; none is 50%, 80%, 100% and seen.
 	Loads []ReportLoadAsk
 	// LoadStatistic is the statistic of the source's per-cycle arrival rate
-	// judged at (LoadMean, LoadP95, LoadPeak); "" is DefaultLoadStatistic.
+	// judged at (LoadMean, LoadP95, LoadPeak, LoadP95Modulation); "" is
+	// DefaultLoadStatistic.
 	LoadStatistic string
 	// LoadSeen is the load to judge at; 0 is the source's. LoadSeenX, when
 	// above 0 and not 1, adds the growth load "seen xLoadSeenX" to Loads.
@@ -88,26 +101,34 @@ type ReportQuery struct {
 	Assume         Assume
 	// ArrivalCV2 is a stated Ca^2, nil for Poisson (Knobs').
 	ArrivalCV2 *float64
+	// Spare is the replicas of each role added to the needed fleet; 0 for
+	// none.
+	Spare int
 }
 
 // ReportShapeAsk is one request shape: Measured, or the mean prompt and
 // output lengths in tokens and, when Hit is set, the prefix-cache hit rate.
 type ReportShapeAsk struct {
 	Measured bool
-	IL, OL   float64
-	Hit      *float64
+	// Load asks the shape of the cycles the load judged at was read from
+	// (ReportLoadShape): the lengths are filled in from the source.
+	Load   bool
+	IL, OL float64
+	Hit    *float64
 	// Label is the shape as asked ("measured", "8k/200").
 	Label string
 }
 
 // ReportLoadAsk is one rate of the tables: Rate requests per second, Share
-// of the shape's fleet knee, or Seen, the load judged at, times X when X is
-// above 0 and not 1 (a growth what-if, judged on its own).
+// of the shape's fleet knee, Concurrency, a mean number of requests in the
+// system translated into a rate on each shape's fleet, or Seen, the load
+// judged at, times X when X is above 0 and not 1 (a growth what-if, judged
+// on its own).
 type ReportLoadAsk struct {
-	Rate, Share float64
-	Seen        bool
-	X           float64
-	// Label is the load as asked ("5r/s", "80%", "seen", "seen x1.5").
+	Rate, Share, Concurrency float64
+	Seen                     bool
+	X                        float64
+	// Label is the load as asked ("5r/s", "80%", "64c", "seen", "seen x1.5").
 	Label string
 }
 
@@ -139,16 +160,19 @@ const (
 
 // The statistics of the source's per-cycle arrival rate a fleet can be judged
 // at: the mean, the 95th percentile (nearest rank) and the highest, over the
-// cycles that read a rate above 0.
+// cycles that read a rate above 0; and LoadP95Modulation, the p95 with the
+// one-minute rate's counting noise taken out (load.go).
 const (
 	LoadMean = "mean"
 	LoadP95  = "p95"
 	LoadPeak = "peak"
 )
 
-// DefaultLoadStatistic is the statistic judged at when none is asked: p95, so
-// that a window whose mean hides its busy part is judged at the busy part.
-const DefaultLoadStatistic = LoadP95
+// DefaultLoadStatistic is the statistic judged at when none is asked: the
+// p95 less counting noise, so that a window whose mean hides its busy part is
+// judged at the busy part, but a steady stream's one-minute counting noise,
+// which the queueing model already prices, is not counted twice (#295).
+const DefaultLoadStatistic = LoadP95Modulation
 
 // The scopes a verdict covers: the whole fleet, or decode alone when the
 // prefill side does not price.
@@ -159,14 +183,22 @@ const (
 
 // The marks a summary cell carries. CellOnset is a TTFT miss that comes from
 // the rate being past the prefill flow-control onset, where the router
-// queues, and not from the figure.
+// queues, and not from the figure. CellPastLowerBound is a rate at or past a
+// prefill knee priced from a lower bound of V_P, short of decode's knee: the
+// true knee may be higher, so the rate is not judged saturated.
+// CellVPLowerBound is a TTFT over its target priced from a lower bound of
+// V_P (TTFTFromLowerBoundVP): its V_P terms read high, by an amount that can
+// be large near the knee, so the miss is not known. The figure is not a
+// bound either way (#515), so this is not judged, not judged met.
 const (
-	CellMet       = "met"
-	CellMissed    = "missed"
-	CellOnset     = "missed at onset"
-	CellSaturated = "saturated"
-	CellUnknown   = "unknown"
-	CellNoTarget  = "no target"
+	CellMet            = "met"
+	CellMissed         = "missed"
+	CellOnset          = "missed at onset"
+	CellSaturated      = "saturated"
+	CellPastLowerBound = "past a lower-bound knee"
+	CellVPLowerBound   = "over target, V_P a lower bound"
+	CellUnknown        = "unknown"
+	CellNoTarget       = "no target"
 )
 
 // ReportResponse is POST /v1/report's answer, and capacity-planner
@@ -186,6 +218,19 @@ type ReportResponse struct {
 	// they read off where a run measured them.
 	NotValidated []string `json:"notValidated"`
 	ExitCode     int      `json:"exitCode"`
+	// SelfCheck is the planner checked on the source the report reads.
+	SelfCheck *SelfCheck `json:"selfCheck,omitempty"`
+	// TTFTModel is the experimental TTFT model the tables' TTFT is priced
+	// with, as fitted on the source; absent unless asked
+	// (InputsRequest.TTFTModel, at-replicas --experimental-ttft=v2).
+	TTFTModel *TTFTModelInfo `json:"ttftModel,omitempty"`
+	// TPOTModel is the experimental TPOT model the tables' TPOT percentile
+	// is priced with, as fitted on the source; absent unless asked
+	// (InputsRequest.TPOTModel, at-replicas --experimental-tpot=v2).
+	TPOTModel *TPOTModelInfo `json:"tpotModel,omitempty"`
+	// Models is which TTFT and TPOT models the tables price with, and why
+	// (SelectModelsFor).
+	Models *ModelSelections `json:"models,omitempty"`
 }
 
 // ReportShape is the fleet's answer at one request shape.
@@ -196,6 +241,10 @@ type ReportShape struct {
 	PrefixHitRate float64 `json:"prefixHitRate"`
 	// Source is where the lengths came from: the measured window, or asked.
 	Source string `json:"source"`
+	// LoadShape is the shape of the cycles the load judged at was read
+	// from, beside the shape priced; nil with a stated load or no shape read
+	// at those cycles. Its Mismatch flags the shape FlagShapeLoadMismatch.
+	LoadShape *ReportLoadShape `json:"loadShape,omitempty"`
 	// Extrapolated says IL or OL lies outside what the recording saw, and
 	// ExtrapolatedWhy by how much.
 	Extrapolated    bool          `json:"extrapolated"`
@@ -211,6 +260,16 @@ type ReportShape struct {
 	Flags []string `json:"flags"`
 	// Assumed is every input the shape's answer assumed, in words.
 	Assumed []string `json:"assumed"`
+	// Untranslated is each concurrency load ("64c") the shape could not
+	// translate into a rate, and why; its row is left out of Table.
+	Untranslated []ReportUntranslated `json:"untranslated,omitempty"`
+}
+
+// ReportUntranslated is a concurrency load no rate was found for: Load as
+// asked, and Reason in words.
+type ReportUntranslated struct {
+	Load   string `json:"load"`
+	Reason string `json:"reason"`
 }
 
 // ReportSource is what the report was read from.
@@ -222,6 +281,9 @@ type ReportSource struct {
 	TotalCycles int       `json:"totalCycles"`
 	FirstAt     time.Time `json:"firstAt"`
 	LastAt      time.Time `json:"lastAt"`
+	// Gaps is how much of the span from FirstAt to LastAt the cycles read
+	// cover; absent with fewer than three distinct cycles.
+	Gaps *WindowGaps `json:"gaps,omitempty"`
 }
 
 // ReportFleet is the fleet judged.
@@ -245,7 +307,9 @@ type ReportFleet struct {
 // read it.
 type ReportLoad struct {
 	// Rate is the load judged at: Seen as a figure, which carries the
-	// refusal (NoTraffic) when the source saw no load.
+	// refusal (NoTraffic) when the source saw no load, or
+	// (ReasonWindowGapAtPeak) when a gap in the source could hide its
+	// peak; a stated load (LoadSeen) is never refused.
 	Rate Figure `json:"rate"`
 	// Seen is the load the source saw at Statistic, or the one asked in its
 	// place, and Source which ("observed", "asked" or "none"). The verdict
@@ -261,6 +325,9 @@ type ReportLoad struct {
 	Mean              *float64 `json:"mean,omitempty"`
 	P95               *float64 `json:"p95,omitempty"`
 	Peak              *float64 `json:"peak,omitempty"`
+	// P95Modulation is the p95 with the one-minute rate's counting noise
+	// taken out (ModulationP95), reported whichever statistic is judged.
+	P95Modulation *float64 `json:"p95Modulation,omitempty"`
 	// P95IsPeak says the window has too few cycles (under 20) for its p95
 	// to be anything but its peak.
 	P95IsPeak bool `json:"p95IsPeak,omitempty"`
@@ -298,7 +365,91 @@ type ReportDecodeUse struct {
 	SlotsOccupied   Figure `json:"slotsOccupied"`
 	Slots           int64  `json:"slots"`
 	WaitProbability Figure `json:"waitProbability"`
+	// KVPull is the KV pull on the decode pods, where the TTFT is priced as
+	// processor sharing on a P/D fleet with a decode line and a transfer;
+	// nil where it is not, and where the fleet itself is refused. It stands
+	// where the TTFT is refused, the pull saturating among the reasons, and
+	// at a prompt spread past processor sharing's where first come's larger
+	// price is taken, which prices no pull stage: then with no wait
+	// (Unpriced says which). The KV fill and the slots leave it out.
+	KVPull *ReportKVPull `json:"kvPull,omitempty"`
+	// KVSpread is how unevenly the window's decode pods were filled
+	// (DecodeKVSpreadOf): a measurement of the fleet that ran, the same on
+	// every shape and every fleet asked. It is reported, not priced: KVFill
+	// is the fill the model predicts at the load (whatif.FillAtRate), not a
+	// measured mean, and nothing reads KVSpread to price it. Nil where no
+	// cycle read two decode pods filled to MinKVSpreadFill.
+	KVSpread *ReportKVSpread `json:"kvSpread,omitempty"`
 }
+
+// ReportKVSpread is the decode pods' KV fill spread the window measured (issue
+// llm-d-incubation/llm-d-scaling-manager#483). Each pod is read at its busiest
+// engine rank, as the load-balance diagnostic reads it, so on a data-parallel
+// pod the busiest fill is its busiest rank's and the mean is the mean of the
+// pods' busiest ranks, not of every rank. Each cycle's ratio is the busiest
+// pod's fill over that mean, read on the cycles with two or more decode pods
+// and a mean of MinKVSpreadFill or more. The ratio grows with the pod count
+// (one pod is never uneven): it is of the fleet that ran, Pods, and says
+// nothing direct of another count.
+type ReportKVSpread struct {
+	// Cycles is how many cycles were read; Median, P95 and Peak are their
+	// busiest/mean ratios.
+	Cycles int     `json:"cycles"`
+	Median float64 `json:"median"`
+	P95    float64 `json:"p95"`
+	Peak   float64 `json:"peak"`
+	// Pods is the decode pods read per cycle over the cycles read.
+	Pods ReportKVSpreadPods `json:"pods"`
+	// AtLoad is the median ratio over the cycles the load judged at was
+	// read from, as MeasuredTTFTAtLoad selects them by rate (atLoadCycle):
+	// every cycle with traffic for the mean, those at or above the rate for
+	// the p95 and the peak. AtLoadCycles is how many; nil with a stated load
+	// or none read.
+	AtLoad       *float64 `json:"atLoad,omitempty"`
+	AtLoadCycles int      `json:"atLoadCycles,omitempty"`
+	// BusiestFillPeak is the highest fill a busiest pod ran at over the
+	// cycles read, MeanFillPeak the highest mean: a KV limit the first
+	// crosses and the second does not is one a mean pod would hide.
+	BusiestFillPeak float64 `json:"busiestFillPeak"`
+	MeanFillPeak    float64 `json:"meanFillPeak"`
+}
+
+// ReportKVSpreadPods is the median, fewest and most decode pods a cycle read
+// over the cycles a ReportKVSpread was read from.
+type ReportKVSpreadPods struct {
+	Median float64 `json:"median"`
+	Min    int     `json:"min"`
+	Max    int     `json:"max"`
+}
+
+// ReportKVPull is the KV pull's load on the decode pods at the load judged.
+type ReportKVPull struct {
+	// Utilization is the pull stage's utilization on one decode pod; at 1 or
+	// above the pull saturates the decode pods, and the TTFT is refused.
+	Utilization float64 `json:"utilization"`
+	// Wait is the pull's mean stretch, in seconds: the time a pull shares
+	// its pod beyond its own work. Absent where Unpriced is set.
+	Wait *float64 `json:"wait,omitempty"`
+	// Unpriced is why Wait is absent: KVPullTTFTRefused, the mean TTFT is
+	// refused at the load; KVPullFirstCome, it is priced first come at a
+	// prompt spread past processor sharing's, which prices no pull stage.
+	// Empty where Wait is set.
+	Unpriced string `json:"unpriced,omitempty"`
+	// SetsTTFT says the pull is the larger mean wait in TTFT: on its own
+	// larger than decode admission's and than the prefill side's, so the
+	// larger mean wait in TTFT sits on the decode pods. False where Wait is
+	// absent.
+	SetsTTFT bool `json:"setsTTFT"`
+}
+
+// The reasons a ReportKVPull carries no wait (ReportKVPull.Unpriced).
+const (
+	// KVPullTTFTRefused is a mean TTFT refused at the load judged.
+	KVPullTTFTRefused = "ttftRefused"
+	// KVPullFirstCome is a mean TTFT priced first come, at a prompt spread
+	// past processor sharing's.
+	KVPullFirstCome = "firstCome"
+)
 
 // ReportPrefillUse is prefill's utilization: the load over the prefill knee
 // on the busiest pod, and over the pods pooled.
@@ -327,6 +478,13 @@ type ReportRate struct {
 	Figure
 	OutputTokensPerSecond *float64 `json:"outputTokensPerSecond,omitempty"`
 	Binds                 string   `json:"binds,omitempty"`
+	// Concurrency is the mean number of requests in the system at the rate
+	// (Little's law): unbounded at a knee, where requests queue without
+	// bound; absent where the rate is refused.
+	Concurrency *Concurrency `json:"concurrency,omitempty"`
+	// LowerBound says the rate rests on a prefill speed (V_P) known only as
+	// a lower bound: the true rate is at least Value, and may be higher.
+	LowerBound bool `json:"lowerBound,omitempty"`
 }
 
 // ReportSLO is the targets the report judges by.
@@ -355,14 +513,23 @@ type ReportRow struct {
 	TPOTMean       Figure       `json:"tpotMean"`
 	TPOTPercentile *ReportStat  `json:"tpotPercentile,omitempty"`
 	E2EMeanSum     Figure       `json:"e2eMeanSum"`
+	// Concurrency is the mean number of requests in the system at Rate,
+	// Rate x E2EMeanSum by Little's law, by role; unbounded at or past the
+	// knee.
+	Concurrency *Concurrency `json:"concurrency,omitempty"`
+	// FromConcurrency is the concurrency the row asked in place of a rate
+	// ("64c") and the rate it translates into on the shape's fleet; AtKnee
+	// says the fleet holds fewer requests than that below its knee.
+	FromConcurrency *ConcurrencyRate `json:"fromConcurrency,omitempty"`
 	// Cell is the row in the summary matrix.
 	Cell ReportCell `json:"cell"`
 }
 
-// ReportCell is one cell of the shape-by-load summary: TTFT p90 and the
-// TPOT percentile (the mean where the percentile is refused: TPOT.Statistic
-// says which), and Mark, whether the SLO targets hold at the rate (CellMet,
-// CellMissed, CellOnset, CellSaturated, CellUnknown, CellNoTarget).
+// ReportCell is one cell of the shape-by-load summary: each latency at the
+// statistic its target is judged at (with no target, TTFT p90 and the
+// table's TPOT percentile; the TPOT mean where the percentile is refused:
+// TPOT.Statistic says which), and Mark, whether the SLO targets hold at the rate (CellMet,
+// CellMissed, CellOnset, CellSaturated, CellPastLowerBound, CellVPLowerBound, CellUnknown, CellNoTarget).
 type ReportCell struct {
 	TTFT ReportStat `json:"ttft"`
 	TPOT ReportStat `json:"tpot"`
@@ -377,8 +544,9 @@ type ReportStat struct {
 
 // ReportVerdict is the fleet judged at the load: Verdict, Summary in one
 // plain sentence, why in numbers (Reason), the roles that can lose a replica
-// (Shrink) or one more replica of which makes the fleet hold (Grow), and each
-// fleet checked. Scope is ScopeDecodeOnly when the prefill side does not
+// (Shrink), the roles Needed has more of than the fleet (Grow), and each
+// fleet checked. On OVER-PROVISIONED, Shrink and Grow can name the same
+// role: Needed may trade a role with no spare for more of one with a spare. Scope is ScopeDecodeOnly when the prefill side does not
 // price: such a verdict is never OVER-PROVISIONED.
 type ReportVerdict struct {
 	Verdict string `json:"verdict"`
@@ -386,8 +554,11 @@ type ReportVerdict struct {
 	Scope   string `json:"scope"`
 	Reason  string `json:"reason"`
 	// Needed is the smallest fleet that holds every target at the load with
-	// headroom, on an UNDER-PROVISIONED or OVER-PROVISIONED verdict; nil on
-	// the others.
+	// headroom, on an UNDER-PROVISIONED or OVER-PROVISIONED verdict. On
+	// RIGHT-SIZED with a spare asked (ReportQuery.Spare) it is the fleet
+	// judged, not searched (Minimizes empty), for its spare; nil otherwise. A role it cuts holds its own check at the peak too, as
+	// Spare asks, so Needed cuts a role with no spare only in trade for
+	// more of the other role (Grow).
 	Needed *ReportNeeded `json:"needed,omitempty"`
 	// Roles is each role's own standing at the load: whether it has a
 	// replica to spare, and why.
@@ -395,15 +566,24 @@ type ReportVerdict struct {
 	Shrink []string      `json:"shrink"`
 	Grow   []string      `json:"grow"`
 	Checks []ReportCheck `json:"checks"`
+	// Trust is what the source's self-check says of this verdict, empty
+	// where it has nothing to say: not trusted, when it found the figures
+	// the verdict rests on inconsistent with the recording (the report then
+	// exits ExitUntrusted); or not covered, when the verdict's rate, fleet
+	// or shape is not one it tested (JudgeTrust).
+	Trust string `json:"trust,omitempty"`
 }
 
-// ReportNeeded is the smallest fleet that holds every target at the load
+// ReportNeeded is the cheapest fleet that holds every target at the load
 // with headroom, found by POST /v1/size's search (SmallestFleet) on the
-// report's own check. DecodeOnly is a prefill side that does not price:
+// report's own check, a role it cuts holding its own check at the peak:
+// the fewest GPUs where the source states both roles' GPUs per replica,
+// else the fewest replicas (Minimizes), ties to fewer replicas, then fewer
+// decode. DecodeOnly is a prefill side that does not price:
 // Decode is then the fewest decode replicas, and Prefill is 0. Alternatives
-// are the other mixes of the same total that also hold. Unmet says no fleet
-// within MaxReplicas of each role holds, and which role fell short; the
-// counts are then 0.
+// are the other mixes of the same total replicas that also hold, which may
+// take more GPUs. Unmet says no fleet within MaxReplicas of each role
+// holds, and which role fell short; the counts are then 0.
 type ReportNeeded struct {
 	Prefill      int           `json:"prefill"`
 	Decode       int           `json:"decode"`
@@ -411,6 +591,40 @@ type ReportNeeded struct {
 	Alternatives []FleetCounts `json:"alternatives,omitempty"`
 	Unmet        string        `json:"unmet,omitempty"`
 	MaxReplicas  int           `json:"maxReplicas"`
+	// DecodeAtErrorBound is the decode replicas the load needs when the
+	// decode knee reads as high as its validation allows, DecodeKneeError
+	// (a share: the envelope row's upper error, or the 0.6B goldens' upper
+	// end outside every row); never below Decode, and at most MaxReplicas,
+	// which it reads where more would be needed. 0 where the knee, its
+	// upper error or the load is not a figure.
+	DecodeAtErrorBound int     `json:"decodeAtErrorBound,omitempty"`
+	DecodeKneeError    float64 `json:"decodeKneeError,omitempty"`
+	// Minimizes is what the search minimised (MinimizesGPUs or
+	// MinimizesReplicas); absent on a decode-only need, a count of one role.
+	Minimizes string `json:"minimizes,omitempty"`
+	// GPUsPerReplica is each role's GPUs per replica as the source states
+	// them, and GPUs the needed fleet's; absent where a counted role's are
+	// not stated, and GPUs absent with Unmet.
+	GPUsPerReplica *FleetCounts `json:"gpusPerReplica,omitempty"`
+	GPUs           *int         `json:"gpus,omitempty"`
+	// WithSpare is the needed fleet with the spare asked added to each
+	// role counted (ReportQuery.Spare): it still holds with that many
+	// replicas of each role lost at once. Absent with no spare or Unmet.
+	WithSpare *SpareFleet `json:"withSpare,omitempty"`
+	// FSensitivity is the same search with the prefill imbalance f fixed
+	// at each of a few values on every count above one pod, lowest f
+	// first: how far the answer rests on an f no count may have read.
+	FSensitivity []ReportNeededAtF `json:"fSensitivity,omitempty"`
+}
+
+// ReportNeededAtF is the smallest fleet that holds with the prefill
+// imbalance at F on every count above one pod; Unmet names the role no
+// count up to the bound holds, and then the counts are zero.
+type ReportNeededAtF struct {
+	F       float64 `json:"f"`
+	Prefill int     `json:"prefill,omitempty"`
+	Decode  int     `json:"decode,omitempty"`
+	Unmet   string  `json:"unmet,omitempty"`
 }
 
 // ReportRole is one role's standing at the load: Spare says one replica
@@ -451,10 +665,12 @@ func FigureOf(r whatif.Result, unit string, worseIsHigh bool) Figure {
 // handleReport is POST /v1/report.
 func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 	var req ReportRequest
-	if !readJSON(w, r, &req) {
+	if !s.readLongJSON(w, r, &req, maxBody) {
 		return
 	}
+	endReport := StageOf(r.Context(), StageReport)
 	out, err := s.report(r.Context(), req)
+	endReport()
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -499,6 +715,32 @@ func (s *Server) report(ctx context.Context, req ReportRequest) (*ReportResponse
 		return nil, err
 	}
 	out.SchemaVersion = SchemaVersion
+	if e.ttftModel != nil {
+		e.ttftModel.applyToReport(out, q)
+		info := e.ttftModel.info
+		out.TTFTModel = &info
+	}
+	if e.tpotModel != nil {
+		e.tpotModel.applyToReport(out, q)
+		info := e.tpotModel.info
+		out.TPOTModel = &info
+	}
+	if e.doc.Models != nil {
+		m := e.doc.Models.PricedBy(out.TTFTModel, out.TPOTModel)
+		out.Models = &m
+	}
+	// The source's self-check was read before this report stated anything.
+	out.SelfCheck = e.doc.SelfCheck.RanWithout(&Stated{Assume: q.Assume, ArrivalCV2: q.ArrivalCV2})
+	out.WithholdOverOnMeasured(e.series, e.latency)
+	out.AttachKVSpread(e.series)
+	out.JudgeTrust()
+	estimates := s.estimates
+	if req.Estimates != nil {
+		estimates = *req.Estimates
+	}
+	if estimates {
+		e.measuredTrends().attachReport(out)
+	}
 	return out, nil
 }
 
@@ -577,6 +819,12 @@ func ReportQueryOf(req ReportRequest) (ReportQuery, error) {
 		}
 		*c.to = *c.x
 	}
+	if req.Spare != nil {
+		if *req.Spare < 0 || *req.Spare > MaxSpare {
+			return q, InputErrorf("spare %d, want 0 to %d replicas of each role", *req.Spare, MaxSpare)
+		}
+		q.Spare = *req.Spare
+	}
 	if req.Headroom != nil {
 		if h := *req.Headroom; !(h > 0 && h < 1) {
 			return q, InputErrorf("headroom %g, want a fraction of the knee in (0, 1)", h)
@@ -622,24 +870,28 @@ func ReportQueryOf(req ReportRequest) (ReportQuery, error) {
 	return q, nil
 }
 
-// CheckLoadStatistic checks a load statistic: LoadMean, LoadP95 or LoadPeak.
+// CheckLoadStatistic checks a load statistic: LoadMean, LoadP95, LoadPeak or
+// LoadP95Modulation.
 func CheckLoadStatistic(s string) error {
 	switch s {
-	case LoadMean, LoadP95, LoadPeak:
+	case LoadMean, LoadP95, LoadPeak, LoadP95Modulation:
 		return nil
 	}
-	return fmt.Errorf("%q, want %s, %s or %s", s, LoadMean, LoadP95, LoadPeak)
+	return fmt.Errorf("%q, want %s, %s, %s or %s", s, LoadMean, LoadP95, LoadPeak, LoadP95Modulation)
 }
 
 // ParseReportShape reads a shape: "measured", or "IL/OL[/hit]", lengths in
 // tokens with an optional k (1024 tokens), and hit a rate in [0, 1).
 func ParseReportShape(s string) (ReportShapeAsk, error) {
-	if s == "measured" {
+	if s == shapeMeasured {
 		return ReportShapeAsk{Measured: true, Label: s}, nil
+	}
+	if s == ShapeLoad {
+		return ReportShapeAsk{Load: true, Label: s}, nil
 	}
 	parts := strings.Split(s, "/")
 	if len(parts) < 2 || len(parts) > 3 {
-		return ReportShapeAsk{}, fmt.Errorf("shape %q, want measured or IL/OL[/hit] (8k/200, 1k/4k/0.3)", s)
+		return ReportShapeAsk{}, fmt.Errorf("shape %q, want measured, load or IL/OL[/hit] (8k/200, 1k/4k/0.3)", s)
 	}
 	sh := ReportShapeAsk{Label: s}
 	var err error
@@ -676,7 +928,8 @@ func tokens(s string) (float64, error) {
 }
 
 // ParseReportLoad reads a load: "seen", the load seen grown ("seen x1.5",
-// "seen×1.5" or "seen*1.5"), "80%" of the knee, or "5r/s".
+// "seen×1.5" or "seen*1.5"), "80%" of the knee, "5r/s", or "64c", a mean
+// concurrency in requests.
 func ParseReportLoad(s string) (ReportLoadAsk, error) {
 	switch {
 	case s == "seen":
@@ -706,8 +959,14 @@ func ParseReportLoad(s string) (ReportLoadAsk, error) {
 			return ReportLoadAsk{}, fmt.Errorf("load %q, want a finite rate above 0", s)
 		}
 		return ReportLoadAsk{Rate: x, Label: s}, nil
+	case strings.HasSuffix(s, "c"):
+		x, err := strconv.ParseFloat(strings.TrimSpace(strings.TrimSuffix(s, "c")), 64)
+		if err != nil || !usable(x) || math.IsInf(x, 0) || x > MaxConcurrency {
+			return ReportLoadAsk{}, fmt.Errorf("load %q, want a concurrency above 0 and at most %d requests (64c)", s, MaxConcurrency)
+		}
+		return ReportLoadAsk{Concurrency: x, Label: s}, nil
 	}
-	return ReportLoadAsk{}, fmt.Errorf("load %q, want seen, a share of the knee (80%%) or a rate (5r/s)", s)
+	return ReportLoadAsk{}, fmt.Errorf("load %q, want seen, a share of the knee (80%%), a rate (5r/s) or a concurrency (64c)", s)
 }
 
 // reportTarget reads one SLO target; nil with none asked.

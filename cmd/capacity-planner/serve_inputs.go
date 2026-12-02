@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/domain"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/engines/analyzers/learnreplay"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/whatifapi"
@@ -24,6 +25,11 @@ const (
 // (pricedFleet.decodeSide).
 const sideLine = "line"
 
+// termITLBFloor is the inputs term of the intercept B the floor below the band
+// gives a line refused PinnedDefaultB (floorB): what assume.itlBFromFloor
+// would price at.
+const termITLBFloor = "itlBFloor"
+
 // inputsDoc is the inputs document of a fleet read at the recorded counts:
 // what the source saw, the policy's SLO, and every term with its source, in
 // the words and figures the CLI's JSON gives them (wireTTFT, wireInputs). A
@@ -33,15 +39,38 @@ func inputsDoc(f *answerFlags, st *learnreplay.State, pv *pricedVariant, ps *lea
 	info whatifapi.SourceInfo) whatifapi.InputsResponse {
 	doc := whatifapi.InputsResponse{Model: st.ModelID, Namespace: st.Namespace, Source: info,
 		Fleet: whatifapi.FleetInfo{Decode: whatifapi.RoleInfo{Variant: pv.state.Variant, Replicas: pv.decode.Replicas,
-			Engine: engineInfo(pv.state.Params)}},
+			GPUsPerReplica: pv.state.GPUsPerReplica, Engine: engineInfo(&pv.state)}},
 		Assumed: append([]string{}, pf.in.Assumed...)}
 	if ps != nil {
-		doc.Fleet.Prefill = &whatifapi.RoleInfo{Variant: ps.Variant, Replicas: ps.Pods, Engine: engineInfo(variantParams(st, ps.Variant))}
+		doc.Fleet.Prefill = &whatifapi.RoleInfo{Variant: ps.Variant, Replicas: ps.Pods, GPUsPerReplica: variantGPUs(st, ps.Variant),
+			Engine: engineInfo(variantState(st, ps.Variant))}
+		doc.Fleet.Prefill.StartSeconds, doc.Fleet.Prefill.StartSeeded = roleStart(st, domain.RolePrefill)
 	}
+	doc.Fleet.Decode.StartSeconds, doc.Fleet.Decode.StartSeeded = roleStart(st, domain.RoleDecode)
 	doc.Observed = observedOf(pv, pf)
 	doc.Policy = policyOf(f, st, pf)
 	doc.Terms = termsOf(f, st, pv, pf)
+	if ps != nil && ps.HitAtCount {
+		// The law the prefix hit at another count is priced with, fitted on
+		// the prompt window as priceHitAtCount fits it, whether or not this
+		// fleet's TTFT was priced: the main view's model and a backtest's
+		// count cells read it from here.
+		doc.PrefillHitModel = ps.PromptWindow.HitModel(max(ps.Pods, ps.PromptWindow.MaxPods()))
+	}
 	return doc
+}
+
+// roleStart is the start time the replay's saturation analyzer learned for
+// role (learnreplay.State.RoleStartSeconds), the aggregated role's where it
+// learned none for role, and whether it is a seed; nil where it learned
+// neither.
+func roleStart(st *learnreplay.State, role string) (*float64, bool) {
+	for _, r := range []string{role, domain.RoleBoth} {
+		if s, ok := st.RoleStartSeconds[r]; ok && s > 0 {
+			return &s, st.RoleStartSeeded[r]
+		}
+	}
+	return nil, false
 }
 
 // figure is an answered figure in unit.
@@ -91,6 +120,9 @@ func observedOf(pv *pricedVariant, pf *pricedFleet) whatifapi.Observed {
 // flow-control state the fleet was priced at.
 func policyOf(f *answerFlags, st *learnreplay.State, pf *pricedFleet) whatifapi.PolicyInfo {
 	p := whatifapi.PolicyInfo{Headroom: f.headroomFor(st.Policy), FlowControl: pf.in.FlowControl}
+	if rp := st.RouterPolicy; rp.Cycles > 0 {
+		p.Router = &rp
+	}
 	if p.FlowControl == "" {
 		p.FlowControl = "not read"
 	}
@@ -161,13 +193,21 @@ func termsOf(f *answerFlags, st *learnreplay.State, pv *pricedVariant, pf *price
 		add("prefill", "", refusedBy(*pf.refused))
 	}
 	if knee := whatif.KneeRate(pv.decode); isRefused(knee) {
-		add("itlLine", "", refusedBy(pv.qualify(knee).(whatif.Unanswerable)))
+		u := pv.qualify(knee).(whatif.Unanswerable)
+		add("itlLine", "", refusedBy(u))
+		// The B a typed assume.itlBFromFloor would price at, for the page to
+		// show beside its ITL B box.
+		if u.Reason == whatif.PinnedDefaultB && pv.state.Tier == whatif.TierPinnedB && pv.state.Refitted {
+			if b, why := floorB(pv.state); why == "" {
+				add(termITLBFloor, "the floor below the band, not priced unless assumed", figure(b, "s"))
+			}
+		}
 	} else {
 		add("itlA", pv.state.Tier, figure(pv.decode.Line.A, "s"))
 		add("itlB", pv.state.Tier, figure(pv.decode.Line.B, "s"))
 	}
-	add("capacityTokens", "", figure(pv.decode.CapacityTokens, "tokens"))
-	add("kvPerRequest", "", figure(pv.decode.KVPerRequest, "tokens"))
+	add("capacityTokens", pv.capacitySource(), figure(pv.decode.CapacityTokens, "tokens"))
+	add("kvPerRequest", pv.kvSource, figure(pv.decode.KVPerRequest, "tokens"))
 	add("batchCap", pv.state.BatchCapSource, figure(float64(pv.perRank), "sequences per rank"))
 	add(whatifapi.TermMaxModelLen, "engine arguments", contextOf(st.Variants, pf.variant, pv.state.Variant))
 	// R_q at p90, a TPOT percentile's usual ask; a plan reads its own.

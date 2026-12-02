@@ -44,12 +44,12 @@
             "aboveBand": 0,
             "tooOld": 10,
             "past": 0,
-            "medianErrorPct": 3.0095802156512965,
-            "worstErrorPct": 4.353289520922821,
-            "signedErrorPct": -3.0095802156512965,
+            "medianErrorPct": 4.632585386172405,
+            "worstErrorPct": 8.10552975998107,
+            "signedErrorPct": -4.632585386172405,
             "fromCycle": 122,
             "toCycle": 131,
-            "rowKVPerRequest": 6501.878012338539,
+            "rowKVPerRequest": 6615.187416688883,
             "otherShape": true
           }
         },
@@ -59,6 +59,7 @@
         },
         "capacityTokens": 131072,
         "kvPerRequest": 1500,
+        "kvPerRequestSource": "measured below the prefix-hit discount, priced at it",
         "shape": {
           "inputTokens": 1000,
           "inputSource": "assumed",
@@ -86,7 +87,9 @@
           "gpuMemoryUtilization": 0.9,
           "gpuMemoryUtilizationSource": "not recorded",
           "blockSize": 128,
-          "blockSizeSource": "not recorded"
+          "blockSizeSource": "not recorded",
+          "attention": "unknown",
+          "moe": "unknown"
         }
       },
       "results": {
@@ -95,8 +98,9 @@
             "value": 11.316587731453538,
             "unit": "r/s",
             "band": {
-              "lo": 11.207013286686124,
-              "hi": 11.373692515251156
+              "lo": 11.178342495621493,
+              "hi": 11.397207342877529,
+              "blocks": 6
             },
             "basis": {
               "fill": 0.4740967917873882,
@@ -111,7 +115,12 @@
             "flags": [
               "AssumedShape",
               "OutputSpreadUnread"
-            ]
+            ],
+            "validation": {
+              "validated": false,
+              "label": "OUTSIDE VALIDATED REGION (rate at a TPOT target: never measured)",
+              "outside": "rate at a TPOT target: never measured"
+            }
           }
         }
       }
@@ -128,7 +137,9 @@
           "gpuMemoryUtilization": 0.9,
           "gpuMemoryUtilizationSource": "not recorded",
           "blockSize": 128,
-          "blockSizeSource": "not recorded"
+          "blockSizeSource": "not recorded",
+          "attention": "unknown",
+          "moe": "unknown"
         },
         "percentile": 0.95,
         "targetSeconds": 0.2,
@@ -136,7 +147,10 @@
         "replicasFrom": "--prefill",
         "vp": 30000,
         "vpSource": "assumed",
-        "fixedLatencySeconds": 0.011035504164968402,
+        "wholePromptTokens": 1000,
+        "promptHitRate": 0,
+        "vpLearned": 29632.58,
+        "fixedLatencySeconds": 0.01324442951800158,
         "fixedLatencySource": "learned",
         "imbalance": 1,
         "imbalanceSource": "one pod",
@@ -162,24 +176,24 @@
           "no output-length histogram: KVreq is ILeff + OL/2, which over-promises by 7-44% on a real spread",
           "flow control off (no queue series)",
           "Poisson arrivals",
-          "an assumed decode term moves this answer from 1.187 to 0.2506"
+          "an assumed decode term moves this answer from 1.083 to 0.148"
         ]
       },
       "results": {
         "rate": {
           "answer": {
-            "value": 0.25063609988609226,
+            "value": 0.14797785633779015,
             "unit": "r/s",
             "basis": {
-              "fill": 0.004523186773091,
+              "fill": 0.002656502889689807,
               "kneeRate": 13.313632625239457,
-              "floor": 0.19460685106698072,
+              "floor": 0.1968157764200139,
               "uncapped": 0,
               "boundBy": [
                 "TTFT"
               ],
               "tier": "ols",
-              "prefillOnlyRate": 0.25063609988609226
+              "prefillOnlyRate": 0.14797785633779015
             },
             "flags": [
               "UnvalidatedTTFT",
@@ -196,9 +210,14 @@
               "AssumedPoissonArrivals"
             ],
             "sensitivity": {
-              "lo": 0.25063609988609226,
-              "hi": 1.6396930872300244,
+              "lo": 0.14797785633779015,
+              "hi": 1.5003844539974223,
               "refused": "TargetBelowFloor"
+            },
+            "validation": {
+              "validated": false,
+              "label": "OUTSIDE VALIDATED REGION (prompt spread not measured (cv 2 assumed), measured at cv 0.0462 to 0.0721)",
+              "outside": "prompt spread not measured (cv 2 assumed), measured at cv 0.0462 to 0.0721"
             }
           }
         }
@@ -210,7 +229,7 @@
       "results": {
         "rate": {
           "answer": {
-            "value": 0.25063609988609226,
+            "value": 0.14797785633779015,
             "unit": "r/s",
             "basis": {
               "fill": 0,
@@ -237,9 +256,14 @@
               "AssumedPoissonArrivals"
             ],
             "sensitivity": {
-              "lo": 0.25063609988609226,
-              "hi": 1.6396930872300244,
+              "lo": 0.14797785633779015,
+              "hi": 1.5003844539974223,
               "refused": "TargetBelowFloor"
+            },
+            "validation": {
+              "validated": false,
+              "label": "OUTSIDE VALIDATED REGION (prompt spread not measured (cv 2 assumed), measured at cv 0.0462 to 0.0721)",
+              "outside": "prompt spread not measured (cv 2 assumed), measured at cv 0.0462 to 0.0721"
             }
           }
         }
@@ -247,5 +271,5 @@
     }
   ],
   "exitCode": 0,
-  "note": "estimate from 15 readings (cycles 197-220) of a 226-cycle recording, not a guarantee; see basis (-o json); TTFT is UNVALIDATED until a fresh frozen run passes, and is not a bound: at the assumed prompt cv 2 it read 1.1x to 4.1x the router's percentile on the P2 recordings; at the sent spread (cv 0.06) up to 33% under it. V_P ASSUMED."
+  "note": "estimate from 15 readings (cycles 197-220) of a 226-cycle recording, not a guarantee; see basis (-o json); TTFT is not a bound, and is validated only where its figure says so: at the assumed prompt cv 2 it read 1.1x to 4.1x the router's percentile on the P2 recordings; at the sent spread (cv 0.06) up to 33% under it. V_P ASSUMED."
 }

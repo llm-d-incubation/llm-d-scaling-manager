@@ -38,23 +38,39 @@ type curveSet struct {
 	prefillKnee, decodeKnee whatif.Result
 	onsets                  whatif.Result
 	// lowerKnee is the lower of the knees answered; ok false with neither.
+	// The curves stop past it.
 	lowerKnee float64
 	kneeOK    bool
-	ttft      []Point
-	tpot      []Point
+	// capRefused is the knee refusal that leaves no operating-point cap,
+	// nil where the cap prices. The cap is headroom times the lower of both
+	// knees: with one refused, the other alone would claim a bound no rule
+	// gives, as at-replicas refuses the fleet. Decode's refusal is named
+	// first. A source with no prefill role at all has no prefill knee to
+	// read: its cap is decode's alone.
+	capRefused whatif.Result
+	ttft       []Point
+	tpot       []Point
 	// ttftFloor and tpotFloor are each curve's floor, read off its first
 	// answered point.
 	ttftFloor, tpotFloor Figure
 }
 
 // priceCurves prices a fleet's curve set, stopping with ctx's error once ctx
-// ends: a client gone is no reason to price the rest of a grid.
-func priceCurves(ctx context.Context, fl Fleet, tpotAsked bool) (*curveSet, error) {
+// ends: a client gone is no reason to price the rest of a grid. prefillRole
+// is false for a source with no prefill variant: its prefill knee is absent,
+// not refused.
+func priceCurves(ctx context.Context, fl Fleet, tpotAsked, prefillRole bool) (*curveSet, error) {
 	cs := &curveSet{prefillKnee: fl.PrefillKnee(), decodeKnee: fl.DecodeKnee(), onsets: fl.Onsets()}
 	for _, k := range []whatif.Result{cs.prefillKnee, cs.decodeKnee} {
 		if v, ok := valueOf(k); ok && (!cs.kneeOK || v < cs.lowerKnee) {
 			cs.lowerKnee, cs.kneeOK = v, true
 		}
+	}
+	switch {
+	case isRefusal(cs.decodeKnee):
+		cs.capRefused = cs.decodeKnee
+	case prefillRole && isRefusal(cs.prefillKnee):
+		cs.capRefused = cs.prefillKnee
 	}
 	cs.ttft, cs.tpot = []Point{}, []Point{}
 	if !cs.kneeOK {
@@ -62,12 +78,18 @@ func priceCurves(ctx context.Context, fl Fleet, tpotAsked bool) (*curveSet, erro
 		cs.tpotFloor = noFloor(cs.decodeKnee)
 		return cs, nil
 	}
-	for _, rate := range grid(cs.lowerKnee) {
+	// The experimental TTFT model may draw past a prefill knee that is only
+	// a lower bound, up to the load the fleet served (curveCap).
+	span := cs.lowerKnee
+	if x, ok := fl.(interface{ curveEnd() float64 }); ok {
+		span = max(span, x.curveEnd())
+	}
+	for _, rate := range grid(span) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		t := fl.TTFTAt(rate)
-		cs.ttft = append(cs.ttft, Point{Rate: rate, Figure: figureOf(t, unitSeconds, true)})
+		cs.ttft = append(cs.ttft, Point{Rate: rate, Figure: markExtrapolated(fl, rate, figureOf(t, unitSeconds, true))})
 		if v, ok := t.(whatif.TTFT); ok && cs.ttftFloor.Value == nil {
 			cs.ttftFloor = Figure{Value: ptr(v.Floor), Unit: unitSeconds, Flags: FlagNames(v.Flags)}
 		}
@@ -93,6 +115,21 @@ func priceCurves(ctx context.Context, fl Fleet, tpotAsked bool) (*curveSet, erro
 	return cs, nil
 }
 
+// rateSource is what sets a plan's rate where the scenario gave none, with a
+// knee answered: the operating point, or with the cap refused, headroom times
+// the one knee that priced. That is a rate to start from, not an operating
+// point: the limits and the cap stay refused.
+func (cs *curveSet) rateSource() string {
+	switch {
+	case cs.capRefused == nil:
+		return RateSourceOperatingPoint
+	case isRefusal(cs.decodeKnee):
+		return RateSourcePrefillKnee
+	default:
+		return RateSourceDecodeKnee
+	}
+}
+
 // noFloor is the floor of a line with no answered point: r's refusal.
 func noFloor(r whatif.Result) Figure {
 	if u, ok := r.(whatif.Unanswerable); ok {
@@ -113,14 +150,19 @@ func firstRefusal(points []Point, fallback whatif.Result) whatif.Result {
 }
 
 // markers are a curve set's markers at headroom: the cap is headroom times the
-// lower knee, as the CLI's fleet row caps it.
+// lower knee, as the CLI's fleet row caps it, and the refused knee's refusal
+// where one is (capRefused).
 func (cs *curveSet) markers(headroom float64) Markers {
 	m := Markers{}
 	pk, dk := figureOf(cs.prefillKnee, unitRate, false), figureOf(cs.decodeKnee, unitRate, false)
 	m.PrefillKnee, m.DecodeKnee = &pk, &dk
-	if cs.kneeOK {
+	switch {
+	case cs.capRefused != nil:
+		c := noFloor(cs.capRefused)
+		m.OperatingCap = &c
+	case cs.kneeOK:
 		m.OperatingCap = &Figure{Value: ptr(headroom * cs.lowerKnee), Unit: unitRate}
-	} else {
+	default:
 		c := noFloor(cs.prefillKnee)
 		m.OperatingCap = &c
 	}
@@ -173,7 +215,9 @@ func (p *planner) curves(ctx context.Context, k Knobs, fl Fleet) (*curveSet, err
 		if p.s.onCurves != nil {
 			p.s.onCurves()
 		}
-		cs, err := priceCurves(ctx, fl, p.sc.TPOT != nil)
+		endCurves := StageOf(ctx, StageCurves)
+		cs, err := priceCurves(ctx, fl, p.sc.TPOT != nil, p.e.doc.Fleet.Prefill != nil)
+		endCurves()
 		if err != nil {
 			return nil, err
 		}
@@ -189,6 +233,10 @@ type limitEntry struct {
 	// plusOne is the fleet's plain limits with one more prefill replica, then
 	// one more decode replica: decode, prefill and fleet each.
 	plusOne [2][3]whatif.Result
+	// plusOneExtrapolated says each step's fleet limit is one the
+	// experimental TTFT or TPOT model set past the highest load served
+	// (inputsEntry.markLimit).
+	plusOneExtrapolated [2]bool
 	// buckets is each bucket line's rate at its target, with the view asked.
 	buckets map[string]whatif.Result
 }
@@ -227,6 +275,7 @@ func (p *planner) priceLimits(ctx context.Context, k Knobs, fl Fleet) (*limitEnt
 	if p.s.onLimits != nil {
 		p.s.onLimits()
 	}
+	defer StageOf(ctx, StageLimits)()
 	tpot := p.tpotTarget()
 	le := &limitEntry{set: fl.Limits(sc.TTFT.Target, tpot, sc.Headroom)}
 	for i, add := range []func(*Knobs){func(k *Knobs) { k.Prefill++ }, func(k *Knobs) { k.Decode++ }} {
@@ -235,12 +284,14 @@ func (p *planner) priceLimits(ctx context.Context, k Knobs, fl Fleet) (*limitEnt
 		}
 		kk := k
 		add(&kk)
-		more, err := p.e.pricer.Fleet(kk)
+		more, err := fleetFor(ctx, p.e.pricer, kk)
 		if err != nil {
 			return nil, err
 		}
+		more = p.e.modelFleet(more, kk)
 		d, pr, f := more.PlainLimits(sc.TTFT.Target, tpot, sc.Headroom)
 		le.plusOne[i] = [3]whatif.Result{d, pr, f}
+		le.plusOneExtrapolated[i] = p.e.markLimit(more, kk, figureOf(f, unitRate, false)).Extrapolated
 	}
 	if sc.Views.AllTrafficPerBucket {
 		le.buckets = map[string]whatif.Result{}
@@ -248,7 +299,7 @@ func (p *planner) priceLimits(ctx context.Context, k Knobs, fl Fleet) (*limitEnt
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			bf, err := p.e.pricer.Fleet(bucketKnobs(k, b))
+			bf, err := fleetFor(ctx, p.e.pricer, bucketKnobs(k, b))
 			if err != nil {
 				return nil, err
 			}
@@ -280,20 +331,38 @@ func (p *planner) plan(ctx context.Context) (*PlanResponse, error) {
 	if err != nil {
 		return nil, err
 	}
-	fl, err := p.e.pricer.Fleet(k)
+	fl, err := fleetFor(ctx, p.e.pricer, k)
 	if err != nil {
 		return nil, err
 	}
+	// The experimental TTFT model, where the source was resolved with one,
+	// prices the TTFT curve and point A; every other figure is the
+	// planner's.
+	fl = p.e.modelFleet(fl, k)
 	cs, err := p.curves(ctx, k, fl)
 	if err != nil {
 		return nil, err
 	}
-	rate, rateSource := 0.0, "request"
+	// The fleet priced at the mean TTFT: a concurrency is a rate times a
+	// mean time in system.
+	mean, err := p.meanFleet(k, fl)
+	if err != nil {
+		return nil, err
+	}
+	ol := p.outputTokens(k)
+	rate, rateSource := 0.0, RateSourceRequest
+	var fromConcurrency *ConcurrencyRate
 	switch {
 	case sc.Rate != nil:
 		rate = *sc.Rate
+	case sc.Concurrency != nil:
+		cr, err := planRateAtConcurrency(mean, *sc.Concurrency, cs, ol)
+		if err != nil {
+			return nil, err
+		}
+		rate, rateSource, fromConcurrency = cr.Rate, RateSourceConcurrency, &cr
 	case cs.kneeOK:
-		rate, rateSource = sc.Headroom*cs.lowerKnee, "operating point"
+		rate, rateSource = sc.Headroom*cs.lowerKnee, cs.rateSource()
 	default:
 		return nil, InputErrorf("no knee answered to set the operating point (prefill: %s; decode: %s): give traffic.classes.critical.rate",
 			reasonOf(cs.prefillKnee), reasonOf(cs.decodeKnee))
@@ -306,9 +375,10 @@ func (p *planner) plan(ctx context.Context) (*PlanResponse, error) {
 
 	out := &PlanResponse{SchemaVersion: SchemaVersion, WhatifSchema: p.s.whatifSchema, InputsID: p.e.id, Banner: banner, Scenario: sc}
 	markers := cs.markers(sc.Headroom)
-	out.TTFT = TTFTView{Statistic: sc.TTFT.Statistic, Markers: p.markers("ttft.markers", markers)}
+	out.TTFT = TTFTView{Statistic: sc.TTFT.Statistic, Markers: p.markers("ttft.markers", markers), Model: p.e.ttftModel.view(fl, k)}
 	at, notes := fl.TTFTPoint(rate)
 	out.TTFT.Line = p.line("ttft.line", Line{Bucket: SemanticsMix, Semantics: SemanticsMix, Target: sc.TTFT.Target}, cs, at, ls.Prefill, rate)
+	out.TTFT.Line.AtRate.Figure = markExtrapolated(fl, rate, out.TTFT.Line.AtRate.Figure)
 
 	if sc.TPOT != nil {
 		mean, pct := fl.TPOTAt(rate)
@@ -316,17 +386,45 @@ func (p *planner) plan(ctx context.Context) (*PlanResponse, error) {
 		if pct != nil {
 			at = pct
 		}
+		// The experimental TPOT model, where the source was resolved with
+		// one, prices the percentile; a figure it prices past the highest
+		// load measured is marked.
+		tm := p.e.tpotModel
 		tv := &TPOTView{Statistic: sc.TPOT.Statistic, Target: sc.TPOT.Target, Floor: p.note("tpot.floor", cs.tpotFloor),
-			Curve: p.points("tpot.curve", cs.tpot), Markers: Markers{DecodeKnee: markers.DecodeKnee}}
+			Curve: p.points("tpot.curve", tm.markPoints(k, cs.tpot)), Markers: Markers{DecodeKnee: markers.DecodeKnee},
+			Model: tm.view(fl, k)}
 		if r := fl.TPOTRatio(); r.Value != nil || r.Refused != nil {
 			tv.Ratio = &r
 		}
-		tv.AtRate = RatePoint{Rate: rate, Figure: p.note("tpot.atRate", figureOf(at, unitSeconds, true))}
-		tv.AtTarget = TargetPoint{Seconds: sc.TPOT.Target, Rate: p.note("tpot.atTarget", figureOf(ls.Decode, unitRate, false))}
+		tv.AtRate = RatePoint{Rate: rate, Figure: p.note("tpot.atRate", tm.mark(k, rate, figureOf(at, unitSeconds, true)))}
+		tv.AtTarget = TargetPoint{Seconds: sc.TPOT.Target, Rate: p.note("tpot.atTarget", tm.mark(k, 0, figureOf(ls.Decode, unitRate, false)))}
 		out.TPOT = tv
 	}
 
 	out.Limits = p.limitsOf(rate, rateSource, ls)
+	tm, _ := mean.TTFTPoint(rate)
+	pm, _ := mean.TPOTAt(rate)
+	out.Limits.Chosen.Concurrency = ConcurrencyAt(rate, tm, pm, ol, k.Decode, cs.saturatedAt(rate))
+	out.Limits.Chosen.FromConcurrency = fromConcurrency
+	// A limit the experimental TTFT model set past the highest load the
+	// source served is an extrapolation.
+	out.Limits.Prefill = markExtrapolatedRate(fl, out.Limits.Prefill)
+	out.Limits.Fleet.Figure = markExtrapolatedRate(fl, out.Limits.Fleet.Figure)
+	out.Limits.Fleet.WithoutHeadroom = markExtrapolatedRate(fl, out.Limits.Fleet.WithoutHeadroom)
+	// So is one the experimental TPOT model set.
+	if d := out.Limits.Decode; d != nil {
+		*d = p.e.tpotModel.mark(k, 0, *d)
+	}
+	out.Limits.Fleet.Figure = p.e.tpotModel.mark(k, 0, out.Limits.Fleet.Figure)
+	out.Limits.Fleet.WithoutHeadroom = p.e.tpotModel.mark(k, 0, out.Limits.Fleet.WithoutHeadroom)
+	validatePlan(out, k, fl.Class(), cs, rate)
+	if p.s.estimates {
+		knee := 0.0
+		if cs.kneeOK {
+			knee = cs.lowerKnee
+		}
+		p.estimate(out, k, rate, shareOf(rate, knee))
+	}
 	out.Marginal = p.marginal(le, ls.Fleet)
 	if sc.Views.AllTrafficPerBucket {
 		if out.TTFT.PerBucket, err = p.perBucket(ctx, k, le, rate); err != nil {
@@ -346,6 +444,91 @@ func (p *planner) plan(ctx context.Context) (*PlanResponse, error) {
 		out.Flags = append(out.Flags, FlagUse{Flag: name, On: p.flags[name]})
 	}
 	return out, nil
+}
+
+// meanFleet is the fleet at k priced at the mean TTFT: fl itself where k
+// asks the mean.
+func (p *planner) meanFleet(k Knobs, fl Fleet) (Fleet, error) {
+	if k.TTFTPercentile == 0 {
+		return fl, nil
+	}
+	k.TTFTPercentile = 0
+	mean, err := p.e.pricer.Fleet(k)
+	if err != nil {
+		return nil, err
+	}
+	return p.e.ttftModel.fleet(mean, k), nil
+}
+
+// saturatedAt says rate is at or past the lower knee, where requests queue
+// without bound. A prefill knee that is only a lower bound (V_P a lower
+// bound) is not known to saturate there: the figures past it are refused for
+// their own reason.
+func (cs *curveSet) saturatedAt(rate float64) bool {
+	if !cs.kneeOK || rate < cs.lowerKnee {
+		return false
+	}
+	if cs.lowerKneeIsLowerBound() {
+		d, ok := valueOf(cs.decodeKnee)
+		return ok && rate >= d
+	}
+	return true
+}
+
+// lowerKneeIsLowerBound says the lower knee is a prefill knee priced from a
+// V_P known only as a lower bound: the true knee is at least it.
+func (cs *curveSet) lowerKneeIsLowerBound() bool {
+	a, ok := cs.prefillKnee.(whatif.Answer)
+	return ok && a.Value == cs.lowerKnee && slices.Contains(a.Flags, whatif.VPLowerBound)
+}
+
+// planRateAtConcurrency is the rate at which mean, the fleet at the mean
+// TTFT, holds n requests in the system on average, below the lower knee.
+func planRateAtConcurrency(mean Fleet, n float64, cs *curveSet, ol float64) (ConcurrencyRate, error) {
+	if !cs.kneeOK {
+		return ConcurrencyRate{}, InputErrorf("traffic.classes.critical.concurrency: no knee answered to translate a concurrency below (prefill: %s; decode: %s): give a rate",
+			reasonOf(cs.prefillKnee), reasonOf(cs.decodeKnee))
+	}
+	if !(ol > 0) {
+		return ConcurrencyRate{}, InputErrorf("traffic.classes.critical.concurrency: no output length to price the time in the system at: give traffic.mix.outputTokens or a rate")
+	}
+	var refused whatif.Result
+	w := func(rate float64) (float64, bool) {
+		t, _ := mean.TTFTPoint(rate)
+		tm, _ := mean.TPOTAt(rate)
+		v, ok := meanTimeInSystem(t, tm, ol)
+		if !ok && refused == nil {
+			refused = t
+			if _, tok := valueOf(t); tok {
+				refused = tm
+			}
+		}
+		return v, ok
+	}
+	cr, err := RateAtConcurrency(n, cs.lowerKnee, w)
+	switch {
+	case ConcurrencyUnpriced(err):
+		return cr, InputErrorf("traffic.classes.critical.concurrency: the mean time in the system is refused (%s): give a rate", reasonOf(refused))
+	case err != nil:
+		return cr, InputErrorf("traffic.classes.critical.concurrency: %v", err)
+	case cr.AtKnee && cr.Rate >= cs.lowerKnee && cs.lowerKneeIsLowerBound():
+		// Whether the fleet saturates at a knee that is only a lower bound
+		// is not known (#280).
+		return cr, InputErrorf("traffic.classes.critical.concurrency: the fleet holds fewer than %g requests below its prefill knee of at least %.4g r/s, "+
+			"which rests on a lower bound of V_P: the true knee may be higher, so the rate that holds them is not priced; give a rate or assume.vp", n, cs.lowerKnee)
+	}
+	return cr, nil
+}
+
+// meanTimeInSystem is TTFT mean + (OL - 1) x TPOT mean, the mean time a
+// request spends in the system; ok false where either mean is refused.
+func meanTimeInSystem(ttft, tpot whatif.Result, ol float64) (float64, bool) {
+	t, tok := valueOf(ttft)
+	p, pok := valueOf(tpot)
+	if !tok || !pok {
+		return 0, false
+	}
+	return t + max(ol-1, 0)*p, true
 }
 
 // reasonOf is a refusal's reason, or "answered".
@@ -447,6 +630,7 @@ func (p *planner) marginal(le *limitEntry, fleet whatif.Result) Marginal {
 	} {
 		decode, prefill, limit := le.plusOne[i][0], le.plusOne[i][1], le.plusOne[i][2]
 		s := MarginalStep{Fleet: step.count, Limit: p.note(step.path, figureOf(limit, unitRate, false)), Binding: binding(prefill, decode)}
+		s.Limit.Extrapolated = le.plusOneExtrapolated[i]
 		now, nowOK := valueOf(fleet)
 		then, thenOK := valueOf(limit)
 		switch {
@@ -474,7 +658,7 @@ func (p *planner) perBucket(ctx context.Context, k Knobs, le *limitEntry, rate f
 	window, known := p.contextWindow()
 	for _, b := range buckets {
 		kb := bucketKnobs(k, b)
-		fl, err := p.e.pricer.Fleet(kb)
+		fl, err := fleetFor(ctx, p.e.pricer, kb)
 		if err != nil {
 			return nil, err
 		}
@@ -511,8 +695,12 @@ func (p *planner) outputTokens(k Knobs) float64 {
 
 // contextWindow is the engines' context window in tokens, from the inputs'
 // TermMaxModelLen, and whether they know it.
-func (p *planner) contextWindow() (float64, bool) {
-	for _, t := range p.e.doc.Terms {
+func (p *planner) contextWindow() (float64, bool) { return contextWindowOf(&p.e.doc) }
+
+// contextWindowOf is the engines' context window in tokens from doc's
+// TermMaxModelLen, and whether doc knows it.
+func contextWindowOf(doc *InputsResponse) (float64, bool) {
+	for _, t := range doc.Terms {
 		if t.Name == TermMaxModelLen && t.Refused == nil && t.Value != nil && *t.Value > 0 {
 			return *t.Value, true
 		}
@@ -530,4 +718,42 @@ func withFlag(f Figure, flag string) Figure {
 	}
 	f.Flags = append(slices.Clone(f.Flags), flag)
 	return f
+}
+
+// validatePlan sets the envelope's verdict on the figures a plan reads: the
+// knees, the TTFT at the rate and the rate at its target, the TPOT's two
+// points, and the limits. A marginal step is another fleet's, and carries
+// none.
+func validatePlan(out *PlanResponse, k Knobs, c whatif.FigureClass, cs *curveSet, rate float64) {
+	m := out.TTFT.Markers
+	if m.PrefillKnee != nil {
+		*m.PrefillKnee = validate(*m.PrefillKnee, whatif.FigurePrefillKnee, 0, c, 0)
+	}
+	if m.DecodeKnee != nil {
+		*m.DecodeKnee = validate(*m.DecodeKnee, whatif.FigureDecodeKnee, 0, c, 0)
+	}
+	q := k.TTFTPercentile
+	knee := 0.0
+	if cs.kneeOK {
+		knee = cs.lowerKnee
+	}
+	l := &out.TTFT.Line
+	l.AtRate.Figure = validate(l.AtRate.Figure, whatif.FigureTTFT, q, c, shareOf(rate, knee))
+	l.AtTarget.Rate = validateRate(l.AtTarget.Rate, q, c, knee)
+	if t := out.TPOT; t != nil {
+		kind := whatif.FigureMeanTPOT
+		if k.TPOTPercentile != 0 {
+			kind = whatif.FigurePercentileTPOT
+		}
+		dk, _ := valueOf(cs.decodeKnee)
+		t.AtRate.Figure = validate(t.AtRate.Figure, kind, k.TPOTPercentile, c, shareOf(rate, dk))
+		t.AtTarget.Rate = validate(t.AtTarget.Rate, whatif.FigureRateAtTPOT, 0, c, 0)
+	}
+	lim := &out.Limits
+	lim.Prefill = validateRate(lim.Prefill, q, c, knee)
+	if lim.Decode != nil {
+		*lim.Decode = validate(*lim.Decode, whatif.FigureRateAtTPOT, 0, c, 0)
+	}
+	lim.Fleet.Figure = validateRate(lim.Fleet.Figure, q, c, knee)
+	lim.Fleet.WithoutHeadroom = validateRate(lim.Fleet.WithoutHeadroom, q, c, knee)
 }

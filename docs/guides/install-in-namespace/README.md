@@ -17,6 +17,9 @@ A cluster admin applies the `part=admin` objects once
 ([step 4](#4-cluster-admin-give-keda-its-client-certificate)). The namespace
 owner does the rest, and upgrades the controller.
 
+One controller for the whole cluster instead, from v0.13.0? [Install with
+kubectl, from one manifest](../kubectl-install/).
+
 Tested: the namespaced and the cluster-wide files on Kubernetes, by hand (kind,
 `make test-e2e-release-manifests`) and with the tools image (`make
 test-e2e-tools-install`), in CI on each pull request that changes what
@@ -33,8 +36,12 @@ Prefer a checkout and `make`? See [From a checkout instead](#from-a-checkout-ins
   ScaledObject [unwired](../../reference/keda.md#unwired-hpa-before-keda-220)
   after the controller restarts. On OpenShift, the Custom Metrics Autoscaler
   operator. See the [KEDA reference](../../reference/keda.md).
-- [ ] **A Prometheus** with the Prometheus Operator, scraping the model servers'
-  EPP. The model-server monitor is in the release files.
+- [ ] **A Prometheus** with the Prometheus Operator. The model-server
+  PodMonitor is in the release files; it scrapes the container port named
+  `modelserver`, as llm-d's model-server base names it. A model server that
+  names its metrics port otherwise: add `--modelserver-port <name or number>`
+  to `admin-setup`. Where nothing scrapes the EPP yet, `admin-setup` adds a
+  ServiceMonitor for it (`--no-epp-monitor` skips that).
 - [ ] **For scale-from-zero only: the EPP's `flowControl` feature gate.** Add
   `featureGates: [flowControl]` to the `EndpointPickerConfig` and restart the
   EPP. Without it, a model at zero never wakes.
@@ -55,7 +62,7 @@ identity by accident.
 <!-- guide:tools.setup start -->
 ```bash
 # Once per machine. The release's tools image, by the digest the release prints. Each person uses their own kubeconfig.
-TOOLS=ghcr.io/llm-d-incubation/llm-d-scaling-manager/tools@sha256:97ac9e064c4984fb109ca6e15e52d4716f91dc65245dd995e5636c8544cc1393
+TOOLS=ghcr.io/llm-d-incubation/llm-d-scaling-manager/tools@sha256:30e0f157d368d4c345673c45163b7994a55ff659f308ffe8988ebd1544d0cbca
 mkdir -p ~/.smt && kubectl config view --minify --flatten > ~/.smt/kubeconfig && chmod 600 ~/.smt/kubeconfig
 smt() { docker run --rm --user "$(id -u):$(id -g)" \
   -v "${SMT_KUBECONFIG:-$HOME/.smt/kubeconfig}:/kube/config:ro" -v "$PWD:/work" "$TOOLS" "$@"; }
@@ -107,7 +114,7 @@ The same install with `kubectl`: for GitOps, or to see each step.
 <!-- guide:prerequisites.download start -->
 ```bash
 # The release files. Pick the release you install.
-V=<release, for example v0.11.2>
+V=<release, for example v0.13.1>
 URL=https://github.com/llm-d-incubation/llm-d-scaling-manager/releases/download/$V
 for f in namespaced settings preflight scaler-tls model-namespace keda-auth; do
   curl -fsSLO $URL/scaling-manager-$f.yaml
@@ -463,6 +470,9 @@ kubectl delete -f scaling-manager-preflight.yaml --ignore-not-found
 kubectl delete -f scaling-manager-model-namespace.yaml --ignore-not-found
 kubectl delete -f scaling-manager-keda-auth.yaml --ignore-not-found
 kubectl delete secret scaling-manager-external-scaler-$NAMESPACE -n $KEDA_NS --ignore-not-found
+kubectl delete servicemonitor,serviceaccount,secret -n $NAMESPACE --ignore-not-found \
+  -l app.kubernetes.io/component=epp-metrics,llm-d.ai/applied-for=$NAMESPACE
+kubectl delete clusterrolebinding scaling-manager-epp-metrics-scraper-$NAMESPACE --ignore-not-found
 ```
 <!-- guide:cleanup.kedaauth end -->
 

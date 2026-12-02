@@ -11,7 +11,9 @@ import (
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/config"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/domain"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/engines/analyzers/learnreplay"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/prefill"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/whatifapi"
 )
 
 // The TTFT half of both questions (docs/proposals/slo-capacity-planner.md,
@@ -31,6 +33,9 @@ const (
 	sideDecodeEngine = "decode engine"
 	rolePrefill      = "prefill"
 )
+
+// sourceEngineTiming is an a P1 fitted from the engine's prefill timing.
+const sourceEngineTiming = "learned from engine prefill timing"
 
 // The flags S1 raises beside P3's, under S1's names.
 const (
@@ -68,11 +73,11 @@ const outputSpreadUnreadWords = "no output-length histogram: KVreq is ILeff + OL
 // The closing note's measured halves. The figures are the frozen P2 table's
 // (TestTTFTFrozen_TheNotesFigures, learnreplay).
 const (
-	ttftNoteOpen     = "TTFT is UNVALIDATED until a fresh frozen run passes, and is not a bound: "
+	ttftNoteOpen     = "TTFT is not a bound, and is validated only where its figure says so: "
 	ttftNoteAssumed  = "at the assumed prompt cv %s it read 1.1x to 4.1x the router's percentile on the P2 recordings; at the sent spread (cv 0.06) up to 33%% under it."
 	ttftNoteMeasured = "at the sent spread (cv 0.06) it read up to 33% under the router's percentile on the P2 recordings."
 	// ttftNoteArrivals stands for both: the P2 table was read at Poisson arrivals.
-	ttftNoteArrivals = "no recording has checked it at a stated Ca^2."
+	ttftNoteArrivals = "the P2 recordings never checked it at a stated Ca^2; the measured envelope did only where a figure reads validated."
 	// ttftNoteBurst follows it at a stated Ca^2 above 1: the burst rule reads
 	// high at light load (whatif's ttft_ps.go; one pod, Ca^2 4, cv 0.058).
 	ttftNoteBurst = " Above Ca^2 1 it reads high at light load: on one pod at Ca^2 4 its p95 read +118% at utilization 0.3 and +10% at 0.85 against a simulation."
@@ -81,6 +86,84 @@ const (
 // assumedA is a --assume-a supplied: P3 has no flag for it, as S1 has no
 // assumption for a.
 const assumedA whatif.Flag = "AssumedA"
+
+// aFromEngineTiming is an a P1 fitted from the engine's own prefill timing,
+// a fleet too busy for low-load minutes (prefill.ASourceEngineTiming).
+const aFromEngineTiming whatif.Flag = "AFromEngineTiming"
+
+// vpFromEarlierInWindow is a V_P whose peak under a queue was read earlier in
+// the recording than the 6 hours of samples the controller keeps
+// (prefill.Estimate.VPLearnedAt; saturation.SwitchPrefillVPWindowBest).
+const vpFromEarlierInWindow whatif.Flag = "VPFromEarlierInWindow"
+
+// hoursWords is d in hours to one decimal, "0.5 h".
+func hoursWords(d time.Duration) string {
+	return fmt.Sprintf("%.1f h", d.Hours())
+}
+
+// vpAtServedWork is a V_P raised for the TTFT with a knee floored at the
+// served work (atServedWork, saturation.SwitchPrefillVPAtServedWork): the
+// TTFT is priced from the V_P that knee implies, still a lower bound.
+const vpAtServedWork whatif.Flag = "VPAtServedWork"
+
+// psByEngine prices the prefill queue as processor sharing where the prefill
+// engine's flags say it shares its steps (slo.SwitchTTFTPSByEngine). The
+// discipline is the engine's, so it is read from the engine alone and does
+// not move with the prompt a step asks: chunked prefill (vLLM V1's default,
+// or the flag) with --max-num-seqs above 1 interleaves a long prompt, chunk by
+// chunk, with the short ones. The step budget is a sanity check only:
+// --max-num-batched-tokens, where read, at least the mean computed prompt the
+// variant's pods were measured at (learnreplay.PrefillState.PromptTokens),
+// not the prompt priced. The pod runs max_num_seqs prompts a data-parallel
+// rank (whatif.QueueChoice.Slots); past them on the busiest pod whatif falls
+// back to the larger of the two queues (PSSlotsExceeded). The choice is a
+// named model (whatif.QueueModel) with its reason, which the assumed line
+// gives, for issue #387 to choose among by fit. A pod is one
+// processor-sharing stage, as before: the planner's own time and utilization
+// are the pod's, and the ranks enter as its slots.
+func (pf *pricedFleet) psByEngine(st *learnreplay.State, ps *learnreplay.PrefillState) {
+	p := &pf.fleet.Prefill
+	params := variantParams(st, ps.Variant)
+	ranks := 1
+	for _, vs := range st.Variants {
+		if vs.Variant == ps.Variant {
+			ranks = max(vs.Ranks, 1)
+		}
+	}
+	k := params.ExplicitMaxNumSeqs()
+	var budget int64
+	if params != nil {
+		budget = params.MaxNumBatchedTokens
+	}
+	measured := ps.PromptTokens
+	switch {
+	case params == nil || k < 2:
+		pf.assume("prefill queue model by the spread rule (engine config: --max-num-seqs not read, or 1)")
+		return
+	case !params.ChunkedPrefillEnabled:
+		pf.assume("prefill queue model by the spread rule (engine config: no chunked prefill)")
+		return
+	case budget > 0 && measured > 0 && float64(budget) < measured:
+		pf.assume("prefill queue model by the spread rule (engine config: a step of %d tokens is under the mean computed prompt measured, %s)",
+			budget, num(round(measured)))
+		return
+	}
+	reason := fmt.Sprintf("engine config: chunked prefill, max-num-seqs %d on %d ranks", k, ranks)
+	if budget > 0 {
+		reason += fmt.Sprintf(", step budget %d tokens", budget)
+	}
+	p.Queue = whatif.QueueChoice{Model: whatif.QueueProcessorSharing, Slots: int(k) * ranks, Reason: reason}
+	pf.flags = append(pf.flags, psByEngineFlag)
+	pf.assume("prefill queue model %s (%s); first come past %d prompts on the busiest pod", p.Queue.Model, reason, p.Queue.Slots)
+}
+
+// psByEngineFlag is a prefill queue priced as processor sharing by the
+// engine's arguments (psByEngine).
+const psByEngineFlag whatif.Flag = "PSByEngineConfig"
+
+// adaptedBandFloor is a decode line read over an ITL band whose floor the
+// replay lowered to the fleet's fill (learnreplay.State.ITLBandFloor).
+const adaptedBandFloor whatif.Flag = "AdaptedBandFloor"
 
 // ttftQuestion is the TTFT a command was asked for.
 type ttftQuestion struct {
@@ -99,6 +182,18 @@ func (t ttftQuestion) label() string {
 	return "TTFT p" + strconv.FormatFloat(math.Round(1e8*t.q)/1e6, 'f', -1, 64)
 }
 
+// routerWaitGivesWay turns *inPrefill off when --price-router-wait is set and
+// --router-wait-in-prefill is not: the latter is on by default
+// (plannerRouterWaitInPrefill), and asking for router v0.11.0's gate
+// stage is asking for the other router's model, not for both. Set together,
+// the two stay on and are refused ("set one"). answer and backtest call it
+// once their flags are parsed.
+func routerWaitGivesWay(set map[string]bool, priceRouterWait bool, inPrefill *bool) {
+	if priceRouterWait && !set["router-wait-in-prefill"] {
+		*inPrefill = false
+	}
+}
+
 // checkTTFT validates the TTFT flags both questions share. It changes no
 // flag.
 func (f *answerFlags) checkTTFT() error {
@@ -113,12 +208,18 @@ func (f *answerFlags) checkTTFT() error {
 		return usagef("--arrival-cv2 %g, want a finite value above 0: P3 reads 0 as Poisson, not as evenly spaced arrivals", f.arrivalCV2)
 	case f.set["assume-router-hop"] && f.assumeRouterHop < 0:
 		return usagef("--assume-router-hop %s, want a duration of 0 or more", f.assumeRouterHop)
+	case f.set["flow-control"] && f.flowControl != flowControlOn && f.flowControl != flowControlOff:
+		return usagef("--flow-control %q, want on or off", f.flowControl)
 	case f.set["assume-a"] && f.assumeA <= 0:
 		return usagef("--assume-a %s, want a duration above 0", f.assumeA)
+	case f.set["assume-transfer-base"] && f.assumeTransferBase < 0:
+		return usagef("--assume-transfer-base %s, want a duration of 0 or more", f.assumeTransferBase)
 	case f.prefill < 0:
 		return usagef("--prefill %d, want 0 (the recorded count) or more", f.prefill)
 	case f.set["prefill-running-cap"] && (f.prefillRunningCap < 0 || f.prefillRunningCap > whatif.MaxRunningCap):
 		return usagef("--prefill-running-cap %d, want 0 (unknown) to %d", f.prefillRunningCap, whatif.MaxRunningCap)
+	case f.priceRouterWait && f.routerWaitInPrefill:
+		return usagef("--price-router-wait and --router-wait-in-prefill price the same wait two ways (router v0.11.0's gate, v1.0.0's): set one")
 	case f.set["prefill-running-cap"] && !f.psOnsets:
 		return usagef("--prefill-running-cap is read only with --ps-onsets")
 	case f.set["charge-decode-gate"] && f.chargeDecodeGate && f.question != rateQuestion:
@@ -134,7 +235,7 @@ func (f *answerFlags) checkTTFT() error {
 // ttftFlagged reports whether any flag asks about TTFT.
 func (f *answerFlags) ttftFlagged() bool {
 	return slices.ContainsFunc([]string{"ttft", "ttft-percentile", "assume-vp", "assume-a", "assume-prompt-cv", "arrival-cv2", "assume-router-hop",
-		"prefill", "prefill-variant"},
+		"assume-transfer-base", "prefill", "prefill-variant"},
 		func(name string) bool { return f.set[name] })
 }
 
@@ -243,12 +344,82 @@ type pricedFleet struct {
 	assumedVP bool
 	// statedCV is a cv --assume-prompt-cv supplied, in in.PromptCV.
 	statedCV bool
+	// contextTokens is the prefill engines' context window (contextOf),
+	// which holds the prompt spread's mass past the histogram's last bound;
+	// 0 where the recorded arguments do not say it.
+	contextTokens float64
+	// prefixAttention is slo.SwitchTTFTPrefixAttention, as the replay read
+	// it (PrefillState.PrefixAttention), and prefillServed the prefill
+	// variant's measured shape: its hit rate is what the prefill pods skip.
+	prefixAttention bool
+	prefillServed   learnreplay.MeasuredShape
+	// stepComputed says the prompt priced is the one a backtest step's
+	// prefill pods computed (stepComputedPrompt), the whole prompt less it
+	// their cached context.
+	stepComputed bool
+	// computedHit is slo.SwitchTTFTComputedHit, as the replay read it
+	// (PrefillState.ComputedHit), and promptWindow the prefill variant's
+	// window its hit is read from (whatif.PromptWindow.ComputedHit).
+	computedHit  bool
+	promptWindow *whatif.PromptWindow
+	// tierLoadOn is slo.SwitchTTFTTierLoad, as the replay read it
+	// (PrefillState.TierLoad): the load of a cached token from outside the
+	// GPU, and the attention span's cached context (tierLoad).
+	tierLoadOn bool
+	// vpAtServedOn is saturation.SwitchPrefillVPAtServedWork, as the replay
+	// read it (PrefillState.VPAtServedWork): V_P raised with a knee floored at
+	// the served work, for the TTFT too (atServedWork).
+	vpAtServedOn bool
+	// hitAtCountOn is saturation.SwitchPrefillHitAtCount, as the replay
+	// read it (PrefillState.HitAtCount), and hitAtCount the hit it priced at
+	// the fleet's prefill count (priceHitAtCount); nil where it priced none.
+	hitAtCountOn bool
+	hitAtCount   *prefill.HitAtCount
+	// hitModel is the reuse-gap law fitted on the prompt window with the
+	// switch on (whatif.PromptWindow.HitModel); nil where the recording
+	// holds no KV residency histograms.
+	hitModel *prefill.HitModel
+	// servedWork is the prefill pods' sustained computed-token work by pod
+	// count over the whole window (learnreplay.PrefillState
+	// .ServedComputedWindow) whatever the prompt
+	// priced, for atServedWork alone: V_P and the work are both computed
+	// tokens a second, so the ratio between the knee and the floor does not
+	// depend on the prompt, stated or measured. servedComputed keeps the
+	// knee floor to the measured prompt, as before.
+	servedWork map[int]float64
+	// tierKVWaitOn is slo.SwitchTTFTTierKVWait, as the replay read it
+	// (PrefillState.TierKVWait): the tier load priced at the engine's
+	// measured wait for the KV (tierLoad).
+	tierKVWaitOn bool
+	// servedComputed is, by pod count, the computed-token work the prefill
+	// pods sustained (learnreplay.PrefillState.ServedComputed), kept only
+	// where the prompt priced is the one those pods computed, read off the
+	// same counter (the measured prompt, or the load's netted by their
+	// computed-token hit): the floor under a lower-bound knee
+	// (servedKneeFloor).
+	servedComputed map[int]float64
+	// servedUnsteady is, by pod count, served work that was not sustained
+	// (learnreplay.PrefillState.ServedUnsteady), read with servedComputed:
+	// the knee is flagged whatif.ServedWorkUnsteady instead of floored.
+	servedUnsteady map[int]bool
+	// cachedTokenCost is slo.SwitchTTFTCachedTokenCost, as the replay read
+	// it (PrefillState.CachedTokenCost): priceCachedLoad.
+	cachedTokenCost bool
 	// flags are the fleet's own, beside P3's.
 	flags []whatif.Flag
 	// inputsText is where the fleet's inputs came from, for the human
 	// output; in the same for the JSON. in.Assumed names each assumed input.
 	inputsText string
-	in         wireTTFT
+	// model is the model served, stated the pricing flags set that put every
+	// figure outside the envelope, and prefillTP the prefill variant's tensor
+	// parallelism.
+	model     string
+	stated    []string
+	prefillTP int
+	in        wireTTFT
+	// timing is the request the corners are charged to
+	// (whatifapi.StageCorners), nil outside one.
+	timing *whatifapi.Timing
 }
 
 // label names a fleet's rows, when more than one decode variant is priced.
@@ -367,10 +538,26 @@ var processorSharing = true
 
 // readFleet is fleetFor before a refusal names the stated inputs.
 func (f *answerFlags) readFleet(st *learnreplay.State, ps *learnreplay.PrefillState, q ttftQuestion, pv *pricedVariant) *pricedFleet {
-	pf := &pricedFleet{pv: pv, q: q.q, flags: []whatif.Flag{assumedPoisson},
+	pf := &pricedFleet{pv: pv, q: q.q, flags: []whatif.Flag{assumedPoisson}, model: st.ModelID, stated: f.statedOutside(),
 		in: wireTTFT{Percentile: q.q, TargetSeconds: q.seconds, Assumed: []string{}}}
+	if rp := st.RouterPolicy; rp.Cycles > 0 {
+		pf.in.RouterPolicy = &rp
+	}
 	if pv != nil {
 		pf.in.DecodeVariant = pv.state.Variant
+		// Before any refusal: decode is priced on a stated B whether or not
+		// prefill prices.
+		if w := pv.itlBWords(); w != "" {
+			pf.assume("%s", w)
+			pf.stated = append(pf.stated, "--assume-itl-b")
+		}
+		// Asked and not used: said where the asker reads, not dropped.
+		if w := pv.itlBNotUsed(); w != "" {
+			pf.assume("%s", w)
+		}
+		if w := pv.busiestRankAssumed(); w != "" {
+			pf.assume("%s", w)
+		}
 		if domain.CanonicalRole(pv.state.Role) == domain.RoleBoth {
 			pf.refused = aggregatedRefusal(pv.state.Variant)
 			return pf
@@ -381,6 +568,22 @@ func (f *answerFlags) readFleet(st *learnreplay.State, ps *learnreplay.PrefillSt
 		return pf
 	}
 	pf.variant = ps.Variant
+	if f.experimentalTTFT {
+		pf.assume("%s", experimentalTTFTNote())
+	}
+	pf.prefixAttention = ps.PrefixAttention
+	pf.computedHit, pf.promptWindow = ps.ComputedHit, ps.PromptWindow
+	pf.tierLoadOn = ps.TierLoad
+	pf.tierKVWaitOn = ps.TierKVWait
+	pf.vpAtServedOn = ps.VPAtServedWork
+	pf.hitAtCountOn = ps.HitAtCount
+	pf.servedWork = ps.ServedComputedWindow
+	pf.cachedTokenCost = ps.CachedTokenCost
+	for _, vs := range st.Variants {
+		if vs.Variant == ps.Variant {
+			pf.prefillTP, pf.prefillServed = vs.TensorParallel, vs.Shape
+		}
+	}
 	pf.in.PrefillEngine = variantEngine(st, ps.Variant)
 	p, refused := f.prefillInputs(pf, ps, st.Cycle)
 	if refused != nil {
@@ -388,32 +591,47 @@ func (f *answerFlags) readFleet(st *learnreplay.State, ps *learnreplay.PrefillSt
 		return pf
 	}
 	pf.fleet.Prefill = p
+	pf.fleet.Prefill.ExperimentalTTFT = f.experimentalTTFT
 	pf.fleet.ProcessorSharing = processorSharing
+	// A rate past a knee priced from a lower-bound V_P is not priced, not
+	// saturated (issue llm-d-incubation/llm-d-scaling-manager#280).
+	pf.fleet.LowerBoundKneeUnpriced = true
 	// Opt-in, off by default, as in the SLO analyzer
 	// (whatif.DefaultPriceRouterWait).
 	// whatif gates it on processor sharing itself
 	// (whatif.TTFTFleet.PriceRouterWait).
 	pf.fleet.PriceRouterWait = f.priceRouterWait
+	pf.fleet.RouterWaitInPrefill = f.routerWaitInPrefill
 	// Off by default, as in the SLO analyzer (whatif.DefaultPSOnsets,
 	// whatif.DefaultChargeDecodeGate).
 	pf.fleet.PSOnsets, pf.fleet.ChargeDecodeGate = f.psOnsets, f.chargeDecodeGate
 	pf.fleet.Prefill.RunningCap = f.prefillRunningCap
+	// The prefill engines' context window bounds the prompt spread's top
+	// bucket (whatif.ReadPromptSpreadWithin); unknown, it is left open.
+	if c := contextOf(st.Variants, ps.Variant); c.Value != nil {
+		pf.contextTokens = *c.Value
+	}
 	f.prefillShape(pf, ps)
+	if ps.PSByEngine {
+		pf.psByEngine(st, ps)
+	}
+	pf.priceCachedLoad(f)
 	if f.set["assume-router-hop"] {
 		pf.assumedHop = &f.assumeRouterHop
 	}
 	pf.promptAssumed = f.set["assume-input-tokens"]
 	pf.hint = f.hintSource()
 	pf.decodeSide()
-	if pf.fleet.Decode != nil && pf.pv.state.Shape.OutputDispersion == 0 {
+	if pf.fleet.Decode != nil && pf.pv.outputDispersion == 0 {
 		pf.assume("%s", outputSpreadUnreadWords)
 	}
-	pf.flowControl(st)
+	pf.flowControl(st, f.flowControl)
 	f.arrivals(pf)
 	f.onsetNotes(pf)
 	if f.prefillVariant != "" && len(st.Prefill) > 1 {
 		pf.assume("the whole rate on prefill variant %s (--prefill-variant; the model has %d)", ps.Variant, len(st.Prefill))
 	}
+	pf.noteAtServedWork()
 	pf.raiseFlags(ps)
 	pf.describe()
 	return pf
@@ -421,8 +639,11 @@ func (f *answerFlags) readFleet(st *learnreplay.State, ps *learnreplay.PrefillSt
 
 // onsetNotes says what --ps-onsets and --charge-decode-gate did to the fleet,
 // as --price-router-wait shows FlowControlWaitPriced: the placement of the
-// prefill onset, and whether the decode gate was charged. Nothing with
-// neither flag, so the default output does not move.
+// prefill onset, and whether the decode gate was charged; and that
+// --router-wait-in-prefill took the router's wait as inside the prefill
+// price, which leaves the same flag as --price-router-wait. Nothing with
+// none of the three; --router-wait-in-prefill, on by default, is named
+// unasked only where it takes.
 func (f *answerFlags) onsetNotes(pf *pricedFleet) {
 	if f.psOnsets {
 		switch p, ok := whatif.PrefillOnsetPlacement(pf.fleet); {
@@ -451,6 +672,34 @@ func (f *answerFlags) onsetNotes(pf *pricedFleet) {
 			pf.assume("%s (--charge-decode-gate)", g)
 		}
 	}
+	// On by default, so it is named where it takes, and where it does not
+	// only when it was asked for: the default output says nothing of a
+	// switch that did not apply.
+	if f.routerWaitInPrefill {
+		switch {
+		case !f.set["router-wait-in-prefill"] && (pf.fleet.FlowControl.State != whatif.FlowControlOn || !pf.fleet.ProcessorSharing ||
+			pf.fleet.Prefill.BeyondProcessorSharing()):
+		case pf.fleet.FlowControl.State != whatif.FlowControlOn:
+			pf.assume("--router-wait-in-prefill not applied: flow control is not on")
+		case !pf.fleet.ProcessorSharing:
+			pf.assume("--router-wait-in-prefill not applied: prefill is priced first come")
+		case pf.fleet.Prefill.BeyondProcessorSharing():
+			pf.assume("--router-wait-in-prefill not applied: prompt cv %s is past %s, where processor sharing is not validated%s",
+				num(pf.fleet.Prefill.PromptCV), num(whatif.MaxPSPromptCV), burstyNote(pf.fleet.Prefill))
+		default:
+			pf.assume("the router's wait past the prefill onset inside the prefill price, measured on router v1.0.0 (--router-wait-in-prefill)")
+		}
+	}
+}
+
+// burstyNote is the reason a prompt's bound did not clear processor sharing
+// when it would have at Poisson arrivals (whatif.Prefill.BeyondProcessorSharing),
+// as a clause to append; empty otherwise.
+func burstyNote(p whatif.Prefill) string {
+	if r := p.PromptMaxRatio; r > 0 && r <= whatif.MaxPSPromptSupport && p.ArrivalCV2 > 1 {
+		return ", and the longest prompt's bound clears it only at Ca^2 up to 1, not " + num(p.ArrivalCV2)
+	}
+	return ""
 }
 
 // arrivals is the arrival process. --arrival-cv2 reaches the prefill queue
@@ -512,12 +761,23 @@ func (f *answerFlags) prefillInputs(pf *pricedFleet, ps *learnreplay.PrefillStat
 			pf.in.VPLearned = &vp
 		}
 		est.VP, est.VPRefused, est.VPLowerBound, est.VPAboveSlopeBound = f.assumeVP, "", false, false
-		est.VPPromptTokens = 0
+		est.VPPromptTokens, est.VPWholePromptTokens, est.VPPromptHitRate = 0, 0, 0
+		est.VPPromptLow, est.VPPromptHigh = 0, 0
 		pf.assumedVP = true
 		pf.in.VPSource = shapeAssumed
 		pf.assume("V_P %s tok/s (--assume-vp)", num(f.assumeVP))
 	case learned:
 		pf.in.VPSource, pf.in.VPOrigin = sourceLearned, string(est.VPSource)
+		if at := est.VPLearnedAt; !at.IsZero() {
+			// A peak under a queue read before the 6 hours the controller
+			// keeps (saturation.SwitchPrefillVPWindowBest): say when.
+			pf.flags = append(pf.flags, vpFromEarlierInWindow)
+			pf.assume("V_P learned at +%s of the window, %s before the cycle priced (the peak under a queue, a lower bound)",
+				hoursWords(at.Sub(ps.WindowFrom)), hoursWords(ps.At.Sub(at)))
+		}
+		if est.VPSource == prefill.SourceOccupancyPlateau {
+			pf.assume(vpPlateauNote)
+		}
 	default:
 		why := fmt.Sprintf("no P1 estimate of %s at cycle %d", ps.Variant, cycle)
 		if ps.EstimateRead {
@@ -550,11 +810,30 @@ func (f *answerFlags) prefillInputs(pf *pricedFleet, ps *learnreplay.PrefillStat
 		// The caller's figure, for the prompt asked: neither rescaled nor
 		// margined (Prefill.shapedVP).
 		p.VPAssumed, p.VPMargin, p.CurveSlope, p.CurveCurvature = true, 0, 0, 0
+		p.VPFromPlateau = false
 	}
 	pf.in.VP, pf.in.VPPromptTokens = p.VP, p.VPPromptTokens
+	if p.VPServedOnly && !pf.assumedVP {
+		pf.assume("V_P %s tokens/s is only the rate a prefill pod was seen to compute: the pods never queued for capacity, "+
+			"so the prefill knee is at least the rate it gives and no TTFT is priced from it; --assume-vp states one", num(round(p.VP)))
+	}
+	if p.VPWholePromptTokens > 0 {
+		hit := p.VPPromptHitRate
+		pf.in.VPWholePromptTokens, pf.in.VPPromptHitRate = p.VPWholePromptTokens, &hit
+	}
 	pf.in.FixedLatencySeconds, pf.in.FixedLatencySource = p.FixedLatency, sourceLearned
-	if pf.assumedA {
+	switch {
+	case pf.assumedA:
 		pf.in.FixedLatencySource = shapeAssumed
+	case est.ASource == prefill.ASourceEngineTiming:
+		pf.in.FixedLatencySource = sourceEngineTiming
+		pf.flags = append(pf.flags, aFromEngineTiming)
+		pf.assume("a %.0f ms from engine prefill timing, no low-load minutes (intercept %.0f ms over %d minutes at per-engine occupancy <= %.2f, + overhead %.0f ms)",
+			1000*est.A, 1000*est.AIntercept, est.ATimingMinutes, est.ATimingOccupancy, 1000*est.AOverhead)
+		if est.AExtrapolated {
+			pf.assume("the intercept is extrapolated from long prompts (p10 %.0f computed tokens, over %.0f) and may read low",
+				est.AShortestPrompt, prefill.MaxAShortestPrompt)
+		}
 	}
 
 	p.Replicas = ps.Pods
@@ -563,12 +842,59 @@ func (f *answerFlags) prefillInputs(pf *pricedFleet, ps *learnreplay.PrefillStat
 		p.Replicas, pf.in.ReplicasFrom = f.prefill, "--prefill"
 		pf.in.Replicas = f.prefill
 	}
-	p.Imbalance, p.ImbalanceAssumed, pf.in.ImbalanceSource = imbalanceAt(ps, p.Replicas)
+	switch {
+	case f.fixedImbalance > 0 && p.Replicas >= 2:
+		// The report's sensitivity to f (fSensitivity): one f at every
+		// count P1 has not learned; a learned count keeps its own, as every
+		// other reading does, so no row prices a measured count other than
+		// it ran.
+		if v, ok := whatif.ImbalanceReadingsOf(ps.Estimate, ps.Pods, ps.RawShare).LearnedAt(p.Replicas); ok {
+			p.Imbalance, p.ImbalanceAssumed, pf.in.ImbalanceSource = v, false, sourceLearned
+			break
+		}
+		p.Imbalance, p.ImbalanceAssumed = min(float64(p.Replicas), f.fixedImbalance), true
+		pf.in.ImbalanceSource = num(f.fixedImbalance) + " for the sensitivity to f"
+	case f.imbalanceAcrossCounts && whatif.ImbalanceReadingsOf(ps.Estimate, ps.Pods, ps.RawShare).LearnedAny():
+		// The curve needs a count P1 learned: with none, its
+		// whatif.FreshImbalance is the analyzer's figure after a restart,
+		// not a reading, and the floor below stands.
+		p.Imbalance, p.ImbalanceAssumed, pf.in.ImbalanceSource = imbalanceAcross(ps, p.Replicas)
+		if p.ImbalanceAssumed {
+			pf.assume("f %s on %d pods (%s)", num(p.Imbalance), p.Replicas, pf.in.ImbalanceSource)
+		}
+	default:
+		p.Imbalance, p.ImbalanceAssumed, pf.in.ImbalanceSource = imbalanceAt(ps, p.Replicas)
+		if p.ImbalanceAssumed {
+			pf.assume("f %s on %d pods (none learned at that count)", num(p.Imbalance), p.Replicas)
+		}
+	}
 	pf.in.Imbalance = max(p.Imbalance, 1)
-	if p.ImbalanceAssumed {
-		pf.assume("f %s on %d pods (none learned at that count)", num(p.Imbalance), p.Replicas)
+	pf.routerPolicyNote(f.loadAwareRouter)
+	if f.loadAwareRouter {
+		p.LoadAwareRouter = true
+		p.ImbalanceUtilization = whatif.ImbalanceUtilizationAt(ps.Estimate, p.Replicas, p.VP)
+		if p.Replicas >= 2 && p.Imbalance > 1 {
+			pf.assume("f %s held to %.2f utilization, then falling to 1 at the pooled prefill knee (--load-aware-router)",
+				num(p.Imbalance), p.ImbalanceUtilization)
+		}
+	}
+	if f.fLoadCurve && f.fixedImbalance == 0 {
+		// The sensitivity to f prices the f it states, not the curve's.
+		pf.priceFLoadCurve(ps, &p)
 	}
 	return p, nil
+}
+
+// imbalanceAcross is f at pods read across counts
+// (--imbalance-across-counts, whatif.ImbalanceReadings.At), as the SLO
+// analyzer reads it with slo.SwitchTTFTImbalanceAcrossCounts on: none on one
+// pod; P1's own at a count it learned; else the curve fitted to the counts P1
+// learned and the recorded count's raw share, at least
+// whatif.FreshImbalance with no count learned, and at the recorded count at
+// least the raw share.
+func imbalanceAcross(ps *learnreplay.PrefillState, pods int) (f float64, assumed bool, source string) {
+	r := whatif.ImbalanceReadingsOf(ps.Estimate, ps.Pods, ps.RawShare).At(pods)
+	return r.F, r.Assumed, r.Source
 }
 
 // imbalanceAt is f at pods, by S1's decision 1: P1's own at that count, else
@@ -577,14 +903,15 @@ func (f *answerFlags) prefillInputs(pf *pricedFleet, ps *learnreplay.PrefillStat
 // raw share. A learned f is never carried unchanged to another count, and one
 // pod's exact 1 never reaches two.
 func imbalanceAt(ps *learnreplay.PrefillState, pods int) (f float64, assumed bool, source string) {
-	if v, ok := ps.Estimate.FByPods[pods]; ok && v >= 1 {
+	r := whatif.ImbalanceReadingsOf(ps.Estimate, ps.Pods, ps.RawShare)
+	if v, ok := r.LearnedAt(pods); ok {
 		return v, false, sourceLearned
 	}
 	if pods == 1 {
 		return 0, false, "one pod"
 	}
 	base := ps.RawShare
-	if v, ok := ps.Estimate.FByPods[ps.Pods]; ok && v >= 1 {
+	if v, ok := r.LearnedAt(ps.Pods); ok {
 		base = v
 	}
 	return min(float64(pods), max(whatif.ImbalanceFloor, base)), true, shapeAssumed
@@ -597,25 +924,61 @@ func imbalanceAt(ps *learnreplay.PrefillState, pods int) (f float64, assumed boo
 func (f *answerFlags) prefillShape(pf *pricedFleet, ps *learnreplay.PrefillState) {
 	p := &pf.fleet.Prefill
 	pv := pf.pv
+	// The whole prompt and the hit rate beside E[I_eff], so V_P is flagged
+	// where the hits moved from those it was read at (Prefill.prefixMoved):
+	// each the one the prompt priced was netted by. Unread, both stay 0.
+	p.PrefixAttention = pf.prefixAttention
 	switch {
 	case f.set["assume-input-tokens"]:
-		p.PromptTokens = pf.effectivePrompt(f.inputTokens)
+		p.PromptTokens, p.PromptHitRate = pf.effectivePrompt(f.inputTokens)
+		p.WholePromptTokens = f.inputTokens
 		pf.in.PromptSource = shapeAssumed
 		pf.assume("prompt %s tokens "+assumeInputTokensWords, num(round(p.PromptTokens)))
+		if hit, replaced, ok := pf.netByComputedHit(); ok {
+			pf.assume("prompt netted by the prefill pods' computed-token hit %.3f, not the prefix-cache hit %.3f", hit, replaced)
+			if pf.loadShapeRead() {
+				// The load's prompt is then in the tokens the prefill pods
+				// computed, read off the counter their served work is, so
+				// the knee keeps its floor at that work, as measured.
+				pf.servedComputed, pf.servedUnsteady = ps.ServedComputed, ps.ServedUnsteady
+			}
+		}
+		pf.stepComputedPrompt(f.inputTokens, f.prefillComputed)
 	case ps.PromptTokens > 0:
 		p.PromptTokens, pf.in.PromptSource = ps.PromptTokens, shapeMeasured
+		pf.servedComputed, pf.servedUnsteady = ps.ServedComputed, ps.ServedUnsteady
 		pf.in.PromptFromCycle, pf.in.PromptToCycle = ps.PromptFromCycle, ps.PromptToCycle
+		if hit, ok := pf.prefillHit(); ok {
+			p.WholePromptTokens, p.PromptHitRate = pf.prefillServed.InputTokens, hit
+		}
 	case pv != nil && pv.shape.ILeff > 0:
-		p.PromptTokens, pf.in.PromptSource = pv.shape.ILeff, "decode shape"
+		p.PromptTokens, p.PromptHitRate = pf.effectivePrompt(pv.shape.AvgInputTokens)
+		p.WholePromptTokens, pf.in.PromptSource = pv.shape.AvgInputTokens, "decode shape"
 		pf.assume("prompt %s tokens (the decode variant's; no computed-token rate on the prefill rows)", num(round(p.PromptTokens)))
 	}
+	pf.priceHitAtCount(ps)
 	pf.in.PromptTokens = p.PromptTokens
+	if p.WholePromptTokens > 0 {
+		hit := p.PromptHitRate
+		pf.in.WholePromptTokens, pf.in.PromptHitRate = p.WholePromptTokens, &hit
+	}
 
 	// The window's, whatever the prompt asked: a cv is a figure of the traffic
 	// the histogram counted. --assume-prompt-cv overrides it, as every
 	// --assume-* flag overrides the recording, with the read figure beside it.
-	spread := ps.PromptWindow.Spread()
+	spread := ps.PromptWindow.SpreadWithin(pf.contextTokens)
 	p.PromptCV, p.PromptCVAssumed = spread.CV, spread.Assumed
+	switch {
+	case !ps.PromptSupport:
+	case !f.set["assume-prompt-cv"]:
+		// The longest prompt the histogram allows, over its mean: a figure
+		// of the traffic, as the cv is (slo.SwitchTTFTPromptSupport).
+		p.PromptMaxRatio = spread.MaxRatio
+	default:
+		// A stated cv carries a bound only where it was read from a
+		// histogram too (a backtest's step): a typed one has none.
+		p.PromptMaxRatio = f.statedPromptMaxRatio
+	}
 	pf.in.PromptCV, pf.in.PromptCVSource = spread.CV, shapeMeasured
 	switch {
 	case f.set["assume-prompt-cv"]:
@@ -634,20 +997,185 @@ func (f *answerFlags) prefillShape(pf *pricedFleet, ps *learnreplay.PrefillState
 	case spread.Clamped:
 		pf.in.PromptCVSource = shapeClamped
 		pf.assume("prompt cv %s (the histogram reads past its last bound, or above it)", num(spread.CV))
+	case spread.ClosedAt > 0:
+		pf.assume("prompt cv %s, an upper bound: the histogram's mass past its last bound held under the context window, %s tokens",
+			num(spread.CV), num(spread.ClosedAt))
 	}
 
 	if pv != nil && pv.state.DecodeTTFT.TransferSeconds > 0 && ps.PromptTokens > 0 {
-		p.TransferSecondsPerToken = pv.state.DecodeTTFT.TransferSeconds / ps.PromptTokens
+		p.TransferSecondsPerToken = pf.transferPerToken(ps.PromptTokens, f.assumeTransferBase.Seconds())
+	} else if f.set["assume-transfer-base"] {
+		pf.assume("--assume-transfer-base not applied: no KV transfer measured on the decode rows")
 	}
+	pf.cachedContext()
+	pf.tierLoad(ps)
 }
 
-// effectivePrompt is an assumed prompt less the prefix hits of the decode
-// variant's shape; with none, the prompt as given.
-func (pf *pricedFleet) effectivePrompt(il float64) float64 {
-	if pf.pv == nil {
-		return il
+// transferPerToken is the KV transfer per computed prompt token the price
+// folds into a request's own latency (whatif.Prefill.TransferSecondsPerToken):
+// the decode rows' measured mean transfer T over read, the prompt the prefill
+// pods computed, as before. A stated base b (--assume-transfer-base; the
+// recording does not split T into a fixed and a per-token part, so it has no
+// default but 0) is a fixed part per request, and T - b goes with the tokens
+// moved. With slo.SwitchTTFTPrefixAttention on and the decode variant's
+// shape read, the tokens moved are the whole prompt less the decode
+// variant's prefix hits, I*(1 - decode hit), as read and as asked (the KV
+// pull moves what decode does not hold); off, the computed prompt. The
+// transfer is b + (T - b)*moved/movedRead per request, spread over the
+// question's computed prompt: exact at the mean, proportional around it.
+func (pf *pricedFleet) transferPerToken(read, base float64) float64 {
+	t := pf.pv.state.DecodeTTFT.TransferSeconds
+	asked := pf.fleet.Prefill.PromptTokens
+	moved, movedRead := asked, read
+	if m := pf.pv.state.Shape; pf.prefixAttention && m.InputTokens > 0 && pf.pv.shape.ILeff > 0 {
+		moved, movedRead = pf.pv.shape.ILeff, m.InputTokens*(1-m.PrefixHitRate)
 	}
-	return pf.pv.shape.ILeff
+	if base == 0 && moved == asked && movedRead == read {
+		return t / read
+	}
+	dur := func(s float64) time.Duration { return time.Duration(math.Round(s * float64(time.Second))) }
+	// The guard first: a base it drops is not named as applied.
+	if !(asked > 0) || !(movedRead > 0) {
+		if base > 0 {
+			pf.assume("--assume-transfer-base not applied: no tokens read as moved (the decode variant's hit rate 1)")
+		}
+		return t / read
+	}
+	switch {
+	case base > t:
+		pf.assume("KV transfer base %s above the %s measured: priced at the measured, with no per-token part", dur(base), dur(t))
+		base = t
+	case base > 0:
+		pf.assume("KV transfer base %s a request (--assume-transfer-base), the rest of the %s measured per token moved", dur(base), dur(t))
+	}
+	return (base + (t-base)*moved/movedRead) / asked
+}
+
+// effectivePrompt is an assumed whole prompt il less its prefix hits, and the
+// hit rate taken off. Off (slo.SwitchTTFTPrefixAttention), it is the decode
+// variant's shape's pv.shape.ILeff, il ignored: answer.go built that shape
+// from the same il (--assume-input-tokens, or the decode variant's prompt),
+// at the decode hit rate, stated or measured; with no decode variant, il and
+// none. On, a hit rate stated (--prefix-hit, or a stated IL/OL/hit shape)
+// governs the prefill pods too; else the prefill variant's where its shape
+// was read (prefillHit): the prefill pods compute the prompt less their own
+// hits, not decode's; else the decode variant's, as off.
+//
+// With slo.SwitchTTFTComputedHit on, or for the load's shape, where
+// netByComputedHit holds, it is il less the prefill pods' computed-token
+// hit instead, which counts the hits
+// of every tier; the hit rate beside it stays a prefix-cache one, the
+// prefill variant's where read, so it compares with V_P's (prefixMoved).
+func (pf *pricedFleet) effectivePrompt(il float64) (float64, float64) {
+	prompt, hit := pf.prefixCachePrompt(il)
+	if computed, _, ok := pf.netByComputedHit(); ok {
+		if h, read := pf.prefillHit(); read {
+			hit = h
+		}
+		return il * (1 - computed), hit
+	}
+	return prompt, hit
+}
+
+// netByComputedHit is the prefill variant's computed-token hit
+// (whatif.PromptWindow.ComputedHit) and the prefix-cache hit
+// prefixCachePrompt nets by, true where slo.SwitchTTFTComputedHit is on, the
+// computed-token hit was read, no hit was stated, and either hit is above
+// whatif.MaterialPrefixHitMove: below it the two agree to within what a
+// minute's counters resolve (no committed recording has a hit), and nothing
+// moves. A hit the question states (--prefix-hit, an IL/OL/hit shape)
+// governs; one the load's cycles filled in (--shape load) is read, not
+// stated, and does not.
+//
+// The load's shape, and a whole prompt read from the source's cycles, nets
+// by it with the switch off too (loadShapeRead): its hit is the decode
+// variant's, which on a P/D fleet is not a hit of the prefill pods at all,
+// and netting by it priced the whole prompt as computed where the measured
+// shape prices what the prefill pods computed.
+func (pf *pricedFleet) netByComputedHit() (computed, replaced float64, ok bool) {
+	if !pf.computedHit && !pf.loadShapeRead() {
+		return 0, 0, false
+	}
+	if pf.pv != nil && pf.pv.assumedHit && !pf.pv.hitRead {
+		return 0, 0, false
+	}
+	computed, ok = pf.promptWindow.ComputedHit()
+	if !ok {
+		return 0, 0, false
+	}
+	_, replaced = pf.prefixCachePrompt(0)
+	if max(computed, replaced) <= whatif.MaterialPrefixHitMove {
+		return 0, 0, false
+	}
+	return computed, replaced, true
+}
+
+// loadShapeRead says the prompt priced is the source's own, its hit read
+// from the source, not stated: the load's cycles' (--shape load, the
+// report's default shape), or a whole prompt read from them with no hit
+// stated (whatifapi.Knobs.PromptTokensRead: a day plan's bucket, a
+// backtest's step). A stated hit governs either way.
+func (pf *pricedFleet) loadShapeRead() bool {
+	switch {
+	case pf.pv == nil:
+		return false
+	case pf.pv.assumedHit:
+		return pf.pv.hitRead
+	}
+	return pf.pv.assumedIL && pf.pv.ilRead
+}
+
+// prefixCachePrompt is effectivePrompt netted by a prefix-cache hit rate, as
+// before slo.SwitchTTFTComputedHit.
+func (pf *pricedFleet) prefixCachePrompt(il float64) (float64, float64) {
+	if pf.prefixAttention {
+		if pf.pv != nil && pf.pv.assumedHit {
+			hit := pf.pv.shape.PrefixHitRate
+			return il * (1 - hit), hit
+		}
+		if hit, ok := pf.prefillHit(); ok {
+			return il * (1 - hit), hit
+		}
+	}
+	if pf.pv == nil {
+		return il, 0
+	}
+	return pf.pv.shape.ILeff, pf.pv.shape.PrefixHitRate
+}
+
+// stepComputedPrompt prices the prompt a backtest step's prefill pods
+// computed, computed tokens of a whole prompt of whole, with
+// slo.SwitchTTFTPrefixAttention on (issue
+// llm-d-incubation/llm-d-scaling-manager#311): the prefill work is what
+// those pods computed, and the rest of the whole prompt is the cached
+// context its attention spans (cachedContext). Without it a step's whole
+// prompt is netted by the hit of the fit's rows, so a step whose prefill
+// pods hit, fitted on rows that did not, is priced as if they computed all
+// of it. A stated hit governs; off, with no computed prompt read, or with
+// the step's hit at most whatif.MaterialPrefixHitMove (the two prompts are
+// read off different rows, decode's and prefill's, and agree only to within
+// that with no cache), nothing moves.
+func (pf *pricedFleet) stepComputedPrompt(whole, computed float64) {
+	if !pf.prefixAttention || !(computed > 0) || !(whole > 0) || !(1-computed/whole > whatif.MaterialPrefixHitMove) {
+		return
+	}
+	if pf.pv != nil && pf.pv.assumedHit && !pf.pv.hitRead {
+		return
+	}
+	p := &pf.fleet.Prefill
+	p.PromptTokens, p.PromptHitRate, p.WholePromptTokens = computed, 1-computed/whole, whole
+	pf.stepComputed = true
+	pf.assume("prompt %s tokens computed of %s, as the step's prefill pods computed them", num(round(computed)), num(round(whole)))
+}
+
+// prefillHit is the prefill variant's measured prefix-cache hit rate, false
+// where its shape was not read (no cycle with traffic).
+func (pf *pricedFleet) prefillHit() (float64, bool) {
+	s := pf.prefillServed
+	if s.Cycles == 0 || !(s.InputTokens > 0) || !(s.PrefixHitRate >= 0 && s.PrefixHitRate < 1) {
+		return 0, false
+	}
+	return s.PrefixHitRate, true
 }
 
 // sideOmitted is an input left out of the price.
@@ -753,6 +1281,11 @@ func (pf *pricedFleet) decodeTerm() {
 	case t.EngineOmitted:
 		pf.in.DecodeTermSource = sideOmitted
 		pf.assume("decode term omitted (no fit, %s, and no quiet decode row): T_xfer + ITL stands for it", t.EngineRefused)
+	case t.StepAssumed && t.StepTokens > 0:
+		pf.in.DecodeTermSource = shapeAssumed
+		pf.in.TransferSource = termHoldsTransfer
+		pf.assume("decode TTFT %.1f ms held from a quiet speculating row (%.2f tokens a step), slope %s on ITL per token above %.2f ms (no fit: %s)",
+			1000*t.Engine.Base, t.StepTokens, num(t.PerStep), 1000*t.FromITL, t.EngineRefused)
 	case t.StepAssumed:
 		pf.in.DecodeTermSource = shapeAssumed
 		pf.in.TransferSource = termHoldsTransfer
@@ -765,6 +1298,9 @@ func (pf *pricedFleet) decodeTerm() {
 	pf.in.DecodeHeldPromptTokens, pf.in.DecodeFromITLSeconds = t.Engine.HeldPromptTokens, t.FromITL
 	pf.in.DecodePerStep = t.PerStep
 	pf.in.RouterHopSource = shapeMeasured
+	if t.HopFromWindowMeans {
+		pf.in.RouterHopSource = hopFromWindowMeans
+	}
 	switch {
 	case pf.assumedHop != nil:
 		if !t.HopAssumed {
@@ -783,6 +1319,11 @@ func (pf *pricedFleet) decodeTerm() {
 	pf.in.RouterHopHeldPromptTokens = t.Hop.HeldPromptTokens
 }
 
+// hopFromWindowMeans is R's source where it was learned on its router windows'
+// means (slo.SwitchTTFTHopWindowMeans): the median window, held at the median
+// prompt.
+const hopFromWindowMeans = "measured, window means"
+
 // termHoldsTransfer is T_xfer's source with a D priced: the term holds the pull.
 const termHoldsTransfer = "held by the decode term, not priced"
 
@@ -797,7 +1338,7 @@ func (pf *pricedFleet) noteAssumedTerm(r whatif.Result, price func(whatif.TTFTFl
 	if pf.refused != nil {
 		return
 	}
-	plain, ok := whatif.WithoutAssumedTerms(pf.fleet)
+	plain, ok := whatif.WithoutAssumedTerms(pf.atServedWork(pf.fleet))
 	if !ok {
 		return
 	}
@@ -820,21 +1361,56 @@ func (pf *pricedFleet) noteAssumedTerm(r whatif.Result, price func(whatif.TTFTFl
 	}
 }
 
-// flowControl is flow control inferred from its series: S1's rule with
-// slo.flowControl unset. The CLI does not read that field, so a tier that
-// declares the state is still inferred here. On carries the upstream
-// thresholds.
-func (pf *pricedFleet) flowControl(st *learnreplay.State) {
-	if st.FlowControlSeries {
+// flowControl is flow control as --flow-control states it, else inferred from
+// its series: S1's rule with slo.flowControl unset. The CLI does not read that
+// field, so a tier that declares the state is still inferred here. On carries
+// the upstream thresholds.
+func (pf *pricedFleet) flowControl(st *learnreplay.State, stated string) {
+	on := st.FlowControlSeries
+	switch stated {
+	case flowControlOn, flowControlOff:
+		on = stated == flowControlOn
+		pf.assume("flow control %s (--flow-control)", stated)
+	}
+	if on {
 		pf.fleet.FlowControl = whatif.FlowControl{State: whatif.FlowControlOn,
 			QueueThreshold: whatif.FlowControlQueueThreshold, KVThreshold: whatif.FlowControlKVThreshold}
 		pf.in.FlowControl = "on"
 		pf.assume("flow-control thresholds %s and %s (upstream defaults)", num(whatif.FlowControlQueueThreshold), num(whatif.FlowControlKVThreshold))
 		return
 	}
+	if stated == flowControlOff {
+		pf.fleet.FlowControl = whatif.FlowControl{State: whatif.FlowControlOff}
+		pf.in.FlowControl = "off"
+		return
+	}
 	pf.fleet.FlowControl = whatif.FlowControl{State: whatif.FlowControlNoSeries}
 	pf.in.FlowControl = "off, inferred"
 	pf.assume("flow control off (no queue series)")
+}
+
+// The states --flow-control takes.
+const (
+	flowControlOn  = "on"
+	flowControlOff = "off"
+)
+
+// routerPolicyNote says where the router's policy as its series read it
+// (wireTTFT.RouterPolicy) contradicts --load-aware-router, stated is the
+// flag's value. The flag still prices f; nothing is said where the series
+// do not decide whether the router scores load.
+func (pf *pricedFleet) routerPolicyNote(stated bool) {
+	if pf.in.RouterPolicy == nil {
+		return
+	}
+	aware, detected := pf.in.RouterPolicy.LoadAwareRouter()
+	switch {
+	case !detected || aware == stated:
+	case stated:
+		pf.assume("--load-aware-router stated, but the router's series read it not load-aware (%s)", pf.in.RouterPolicy.Policy)
+	default:
+		pf.assume("f priced without --load-aware-router, but the router's series read it load-aware (%s)", pf.in.RouterPolicy.Policy)
+	}
 }
 
 // describe is the fleet's inputs, in a line.
@@ -848,7 +1424,8 @@ func (pf *pricedFleet) describe() {
 	case pf.assumedVP:
 		b.WriteString("ASSUMED")
 	case p.VPPromptTokens > 0:
-		fmt.Fprintf(&b, "learned (%s, at %s tokens)", pf.in.VPOrigin, num(round(p.VPPromptTokens)))
+		fmt.Fprintf(&b, "learned (%s, at %s tokens%s)", pf.in.VPOrigin, num(round(p.VPPromptTokens)),
+			pf.wholeText(p.VPWholePromptTokens, p.VPPromptHitRate))
 	default:
 		fmt.Fprintf(&b, "learned (%s)", pf.in.VPOrigin)
 	}
@@ -858,6 +1435,7 @@ func (pf *pricedFleet) describe() {
 	if pf.in.PromptFromCycle > 0 {
 		fmt.Fprintf(&b, ", cycles %d-%d", pf.in.PromptFromCycle, pf.in.PromptToCycle)
 	}
+	b.WriteString(pf.wholeText(p.WholePromptTokens, p.PromptHitRate))
 	b.WriteString(")")
 	switch pf.in.DecodeSide {
 	case "line":
@@ -867,7 +1445,23 @@ func (pf *pricedFleet) describe() {
 	default:
 		b.WriteString("; decode side omitted")
 	}
+	if rp := pf.in.RouterPolicy; rp != nil {
+		fmt.Fprintf(&b, "; router %s (from its series)", rp.Policy)
+	}
 	pf.inputsText = b.String()
+}
+
+// wholeText is a whole prompt and its prefix-cache hit rate as the inputs
+// row prints them beside a computed prompt, so a VPShapeMoved the hits
+// raised (whatif.Prefill.prefixMoved) shows why. Empty where the whole
+// prompt is unknown, or where neither V_P's nor the question's hit rate is
+// above 0: the whole prompt then is the computed one, already printed.
+func (pf *pricedFleet) wholeText(whole, hit float64) string {
+	p := pf.fleet.Prefill
+	if !(whole > 0) || !(max(p.PromptHitRate, p.VPPromptHitRate) > 0) {
+		return ""
+	}
+	return fmt.Sprintf(", %s whole at a %.2f prefix hit rate", num(round(whole)), hit)
 }
 
 // aText is a as the inputs row prints it: the learned figure beside an
@@ -883,9 +1477,10 @@ func (pf *pricedFleet) aText() string {
 	return a + " learned"
 }
 
-// verdict is the words every TTFT figure prints beside it.
-func (pf *pricedFleet) verdict() string {
-	v := "UNVALIDATED"
+// verdict is the words every TTFT figure prints beside it: the envelope's
+// verdict on the figure, and each input the figure assumed.
+func (pf *pricedFleet) verdict(on whatif.Validation) string {
+	v := on.String()
 	if pf.assumedVP {
 		v += "; V_P ASSUMED"
 	}
@@ -893,6 +1488,20 @@ func (pf *pricedFleet) verdict() string {
 		v += "; a ASSUMED"
 	}
 	return v
+}
+
+// busyFleetTTFTNote is the line every TTFT answer carries when a fleet's a
+// came from engine prefill timing (aFromEngineTiming): such a fleet is busy
+// at every load, and the busy-minute V_P it is priced on is a lower bound.
+const busyFleetTTFTNote = "TTFT on a fleet that never goes quiet is not validated: prefill capacity V_P is a lower bound."
+
+// busyFleetNote is busyFleetTTFTNote where some fleet's a came from engine
+// prefill timing, and "" otherwise.
+func busyFleetNote(fleets []*pricedFleet) string {
+	if slices.ContainsFunc(fleets, func(pf *pricedFleet) bool { return slices.Contains(pf.flags, aFromEngineTiming) }) {
+		return busyFleetTTFTNote
+	}
+	return ""
 }
 
 // footerNote is the fleets' closing note. The direction turns on the spread:
@@ -923,6 +1532,12 @@ func footerNote(fleets []*pricedFleet) string {
 	if slices.ContainsFunc(fleets, func(pf *pricedFleet) bool { return pf.assumedA }) {
 		note += " a ASSUMED."
 	}
+	if slices.ContainsFunc(fleets, func(pf *pricedFleet) bool { return pf.fleet.Prefill.VPFromPlateau }) {
+		note += " V_P from the occupancy plateau (experimental, --" + vpPlateauFlag + "): every prefill and TTFT figure priced from it is OUTSIDE VALIDATED REGION."
+	}
+	if slices.ContainsFunc(fleets, func(pf *pricedFleet) bool { return pf.fleet.Prefill.ExperimentalTTFT }) {
+		note += " Experimental TTFT model (--" + experimentalTTFTFlag + "): every prefill and TTFT figure is OUTSIDE VALIDATED REGION."
+	}
 	return note
 }
 
@@ -932,7 +1547,55 @@ func (pf *pricedFleet) priced(price func(whatif.TTFTFleet) whatif.Result) whatif
 	if pf.refused != nil {
 		return *pf.refused
 	}
-	return pf.calmCycleHint(pf.floorFlags(pf.qualify(price(pf.fleet))))
+	return pf.calmCycleHint(pf.floorFlags(pf.qualify(price(pf.atServedWork(pf.fleet)))))
+}
+
+// atServedWork is fl with V_P raised, with prefill-vp-at-served-work on
+// (pf.vpAtServedOn), by the ratio that takes the prefill knee it gives, a knee
+// on a lower bound of V_P, to the rate the prefill pods' sustained
+// computed-token work serves at the prompt priced (servedKneeFloor's floor):
+// the knee is linear in V_P, so the raised V_P gives the floor. The TTFT is
+// then priced from the V_P the knee rests on. fl as it is with the switch
+// off, a stated V_P, a knee on a V_P that is no lower bound, or a floor no
+// higher than the knee.
+func (pf *pricedFleet) atServedWork(fl whatif.TTFTFleet) whatif.TTFTFleet {
+	ratio, ok := pf.servedRatio(fl.Prefill)
+	if !ok {
+		return fl
+	}
+	fl.Prefill = fl.Prefill.WithVP(fl.Prefill.VP * ratio)
+	return fl
+}
+
+// servedRatio is the floor over the knee p gives (atServedWork), and whether
+// V_P is raised by it.
+func (pf *pricedFleet) servedRatio(p whatif.Prefill) (float64, bool) {
+	if !pf.vpAtServedOn || pf.assumedVP || !(p.PromptTokens > 0) || !(p.VP > 0) {
+		return 0, false
+	}
+	k, ok := whatif.PrefillKnee(p).(whatif.Answer)
+	if !ok || !k.HasFlag(whatif.VPLowerBound) || !(k.Value > 0) {
+		return 0, false
+	}
+	floor := pf.servedWork[p.Replicas] / p.PromptTokens
+	if !whatif.Finite(floor) || !(floor > k.Value) {
+		return 0, false
+	}
+	return floor / k.Value, true
+}
+
+// noteAtServedWork flags and says a V_P raised for the fleet as built.
+func (pf *pricedFleet) noteAtServedWork() {
+	if pf.refused != nil {
+		return
+	}
+	ratio, ok := pf.servedRatio(pf.fleet.Prefill)
+	if !ok {
+		return
+	}
+	pf.flags = append(pf.flags, vpAtServedWork)
+	pf.assume("V_P raised %.2fx for the TTFT, to %s tokens/s, with the knee floored at the prefill pods' served work: the TTFT is priced from the V_P that knee rests on, still a lower bound",
+		ratio, num(round(pf.fleet.Prefill.VP*ratio)))
 }
 
 // floorFlags adds to a floor refusal what S1's side says of the floor: above the
@@ -991,7 +1654,18 @@ func (pf *pricedFleet) knee() whatif.Result {
 		return *pf.refused
 	}
 	price := func(fl whatif.TTFTFleet) whatif.Result { return whatif.PrefillKnee(fl.Prefill) }
-	return withSpan(price(pf.fleet), pf.corners(price))
+	return pf.servedKneeFloor(withSpan(price(pf.atServedWork(pf.fleet)), pf.corners(price)))
+}
+
+// servedKneeFloor is r, a prefill knee, raised to the computed-token work
+// the fleet's prefill pods sustained (whatif.ServedKneeFloor), at the work
+// the replay kept (servedComputed, servedUnsteady). A V_P stated with
+// --assume-vp is priced as given: its knee is not floored.
+func (pf *pricedFleet) servedKneeFloor(r whatif.Result) whatif.Result {
+	if pf.assumedVP {
+		return r
+	}
+	return whatif.ServedKneeFloor(r, pf.fleet.Prefill, pf.servedComputed, pf.servedUnsteady)
 }
 
 // corners is the question asked of the fleet at each corner of the V_P and f
@@ -1000,7 +1674,8 @@ func (pf *pricedFleet) corners(price func(whatif.TTFTFleet) whatif.Result) []wha
 	if pf.refused != nil {
 		return nil
 	}
-	fleets := whatif.SensitivityFleets(pf.fleet)
+	defer pf.timing.Stage(whatifapi.StageCorners)()
+	fleets := whatif.SensitivityFleets(pf.atServedWork(pf.fleet))
 	out := make([]whatif.Result, len(fleets))
 	for i, fl := range fleets {
 		out[i] = price(fl)
@@ -1101,6 +1776,8 @@ func (pf *pricedFleet) atOperatingPoint(q ttftQuestion, query whatif.ReplicasQue
 	price := func(fl whatif.TTFTFleet) whatif.Result { return whatif.TTFTAt(fl, o.rate, q.q) }
 	o.ttft = withSpan(pf.priced(price), pf.corners(price))
 	pf.noteAssumedTerm(o.ttft, price)
+	o.knee = settled(o.knee, pf.kneeValidation(o.knee))
+	o.ttft = settled(o.ttft, pf.ttftValidation(q.q, o.rate, o.ttft))
 	return o, query
 }
 
@@ -1132,12 +1809,13 @@ func (o *operatingTTFT) decodeNote() string {
 	if o == nil || !o.prefillBinds {
 		return ""
 	}
-	return "; at the prefill knee's rate; " + o.fleet.verdict()
+	return "; at the prefill knee's rate"
 }
 
 // fleetRate is question 1's fleet row: the smaller of the roles' rates and
 // the operating point of the lower knee. decode is nil when no TPOT was
-// asked. A role's refusal is the fleet's.
+// asked and decode's knee prices (kneeRefusal). A role's refusal is the
+// fleet's, decode's first.
 func fleetRate(q ttftQuestion, headroom float64, decode, ttft whatif.Result) whatif.Result {
 	if u, ok := decode.(whatif.Unanswerable); ok {
 		return u
@@ -1211,18 +1889,27 @@ func (pf *pricedFleet) kneeBasis(knee float64) string {
 		margin = fmt.Sprintf(" x (1 - %s margin)", num(p.VPMargin))
 	}
 	return fmt.Sprintf("N_p %d x V_P %s%s / (f %.4g x %s tokens); %s", p.Replicas, num(round(vp)), margin,
-		pf.in.Imbalance, num(round(p.PromptTokens)), pf.verdict())
+		pf.in.Imbalance, num(round(p.PromptTokens)), pf.verdict(pf.kneeValidation(pf.knee())))
 }
 
 // writeRows prints question 2's TTFT rows.
 func (o operatingTTFT) writeRows(b *strings.Builder) {
 	pf := o.fleet
 	if k, ok := o.knee.(whatif.Answer); ok {
-		row(b, "prefill knee", rateText(k.Value), spanText(k.Sensitivity, "%.2f", 1, false), pf.kneeBasis(k.Value))
+		rate, basis := rateText(k.Value), pf.kneeBasis(k.Value)
+		if k.HasFlag(whatif.KneeAtServedWork) {
+			basis = servedWorkWords(k.Value, pf.fleet.Prefill.PromptTokens) + "; " + pf.verdict(pf.kneeValidation(k))
+		}
+		if k.HasFlag(whatif.KneeAtServedWork) || pf.fleet.Prefill.VPServedOnly && !pf.assumedVP {
+			// As at-replicas prints a lower-bound knee (#280): at least its
+			// rate. A knee from another lower bound prints as before.
+			rate, basis = ">="+rate, basis+"; at least: V_P is a lower bound"
+		}
+		row(b, "prefill knee", rate, spanText(k.Sensitivity, "%.2f", 1, false), basis)
 	}
 	switch v := o.ttft.(type) {
 	case whatif.TTFT:
-		row(b, o.q.label(), msText(v.Seconds), spanText(v.Sensitivity, "%.1f", 1000, true), "end to end; "+pf.verdict())
+		row(b, o.q.label(), msText(v.Seconds), spanText(v.Sensitivity, "%.1f", 1000, true), "end to end; "+pf.verdict(pf.ttftValidation(o.q.q, o.rate, o.ttft)))
 		fmt.Fprintf(b, "%-16s(bands: %s, a sweep, not a confidence interval)\n", "", pf.sweptText())
 		if msText(v.Independent) != msText(v.Seconds) {
 			fmt.Fprintf(b, "%-16s(%s if prefill and decode waits were independent)\n", "", msText(v.Independent))
@@ -1240,7 +1927,7 @@ func writeRateRows(b *strings.Builder, layout string, pf *pricedFleet, fleets in
 	role := pf.label(rolePrefill, fleets)
 	switch r := ttft.(type) {
 	case whatif.Answer:
-		fmt.Fprintf(b, layout, role, rateText(r.Value), ttftBoundText(q, r.Basis.BoundBy), pf.sweptBasis(r))
+		fmt.Fprintf(b, layout, role, rateText(r.Value), ttftBoundText(q, r.Basis.BoundBy), pf.sweptBasis(q.q, r, ttft))
 	case whatif.Unanswerable:
 		fmt.Fprintf(b, "%-9s%s\n", role, refusedText(r))
 	}
@@ -1248,13 +1935,13 @@ func writeRateRows(b *strings.Builder, layout string, pf *pricedFleet, fleets in
 	role = pf.label("fleet", fleets)
 	switch r := fleet.(type) {
 	case whatif.Answer:
-		fmt.Fprintf(b, layout, role, rateText(r.Value), boundText(r.Basis.BoundBy), pf.sweptBasis(r))
+		fmt.Fprintf(b, layout, role, rateText(r.Value), boundText(r.Basis.BoundBy), pf.sweptBasis(q.q, r, ttft))
 	case whatif.Unanswerable:
 		fmt.Fprintf(b, "%-9s%s\n", role, refusedText(r))
 	}
 }
 
 // sweptBasis is a rate's basis on question 1: the verdict and the rate's span.
-func (pf *pricedFleet) sweptBasis(a whatif.Answer) string {
-	return fmt.Sprintf("%s %s at %s", pf.verdict(), spanText(a.Sensitivity, "%.2f", 1, false), pf.sweptText())
+func (pf *pricedFleet) sweptBasis(q float64, a whatif.Answer, role whatif.Result) string {
+	return fmt.Sprintf("%s %s at %s", pf.verdict(pf.rateValidation(q, a, role)), spanText(a.Sensitivity, "%.2f", 1, false), pf.sweptText())
 }

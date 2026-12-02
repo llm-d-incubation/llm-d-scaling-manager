@@ -1,13 +1,17 @@
 package learnreplay
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/domain"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/engines/analyzers/saturation"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/balance"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/learnrec"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/prefill"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
 )
 
 // CycleSample is what one cycle of a recording saw of a model: its arrival
@@ -34,10 +38,60 @@ type CycleSample struct {
 	// decode row read an output length.
 	PromptTokens, OutputTokens, PrefixHitRate float64
 	HasShape                                  bool
+	// OutputTokensSquared is the same rows' bound on E[O^2], weighted as
+	// OutputTokens is (domain.ReplicaMetrics.AvgOutputTokensSquared): 0
+	// unless every row that set OutputTokens read one, so that the two are
+	// one reading of the same rows (shape.Dispersion).
+	OutputTokensSquared float64
 	// OtherPods is the serving pods of prefill and decode variants other
 	// than the counted ones: the model's rate served by pods the counts
 	// leave out.
 	OtherPods int
+	// PromptComputedRate and PromptRequestRate are the counted prefill
+	// pods' computed prompt tokens and requests a second, summed over the
+	// serving pods that read both, as whatif.PromptWindow counts them, and
+	// PromptBuckets their computed-token histogram pooled
+	// (whatif.PoolComputedBuckets); zero and nil with none. They are the
+	// prompt's spread as the traffic carried it: lengths, not latency.
+	PromptComputedRate, PromptRequestRate float64
+	PromptBuckets                         map[float64]float64
+	// FlowControlSeries says the cycle read the router's flow-control queue
+	// series (domain.AnalyzerInput.FlowControlSeries).
+	FlowControlSeries bool
+	// EngineRate is the request rate of every decode and every unsplit
+	// ("both") row of the model that reports a rate, summed, whatever ArrivalRate is:
+	// where every replica's engine is read it is the router's rate, and
+	// where a multi-Pod group's rows report one rank of several it is a
+	// fraction of it (issue llm-d-incubation/llm-d-scaling-manager#331).
+	EngineRate float64
+	// PrefillReplicas and DecodeReplicas are the counted variants' serving
+	// replicas as the cycle's variant states give them (CurrentReplicas
+	// less PendingReplicas), summed; 0 where none is stated. Beside
+	// PrefillPods and DecodePods they say whether a replica is one engine
+	// row.
+	PrefillReplicas, DecodeReplicas int
+	// RouterQueued says the router's flow-control queue held requests at
+	// the cycle: arrivals then run ahead of what the engines complete.
+	RouterQueued bool
+	// PrefillNotServing and DecodeNotServing are the counted variants'
+	// replicas asked for and not serving at the cycle: replicas that exist
+	// and are not ready (PendingReplicas: the workload's status.replicas
+	// less its readyReplicas), starting, unschedulable, or held by an
+	// admission gate such as Kueue's. A replica its controller never
+	// created, a ResourceQuota refusing its pod, is not in the recording
+	// and not counted. For a LeaderWorkerSet a replica is a group.
+	PrefillNotServing, DecodeNotServing int
+	// DecodeKVBusiest and DecodeKVMean are the KV fill of the decode rows
+	// at the cycle (decodeKVRow), the busiest pod's and the pods' mean, as
+	// the load-balance diagnostic reads them (balance.Measure): each pod's
+	// one-minute peak on its busiest engine rank, so on a data-parallel pod
+	// the mean is of the pods' busiest ranks. DecodeKVPods is how many pods
+	// were read; a pod with no finite, non-negative KV reading is not
+	// counted. All three are zero with none. Their ratio is how unevenly the
+	// router filled the decode pods (issue
+	// llm-d-incubation/llm-d-scaling-manager#483).
+	DecodeKVBusiest, DecodeKVMean float64
+	DecodeKVPods                  int
 }
 
 // SeriesVariants names the variants a series counts: the prefill and the
@@ -47,6 +101,18 @@ type SeriesVariants struct {
 	Prefill, Decode string
 }
 
+// role is the role a variant of the canonical role given is counted in:
+// its own, except an aggregated variant Decode names, which is counted as
+// decode, its pods serving both roles (an aggregated fleet's backtest, issue
+// llm-d-incubation/llm-d-scaling-manager#512). An aggregated variant no one
+// names is counted in neither role, as before.
+func (v SeriesVariants) role(variant, role string) string {
+	if role == domain.RoleBoth && v.Decode != "" && variant == v.Decode {
+		return domain.RoleDecode
+	}
+	return role
+}
+
 // Series is every cycle of the model q names, oldest first, read from the
 // recording's saturation Analyze events without replaying them. Pods, GPUs
 // and lengths are the variants v names, so that what the fleet had is
@@ -54,39 +120,72 @@ type SeriesVariants struct {
 // the whole recording. A *QueryError is a model the recording does not hold
 // or names ambiguously.
 func Series(recording []byte, q StateQuery, v SeriesVariants) ([]CycleSample, error) {
-	ns, model, _, err := resolveModel(recording, q)
-	if err != nil {
-		return nil, err
-	}
-	read, err := learnrec.Read(recording)
-	if err != nil {
-		return nil, err
+	return SeriesFrom(BytesSource(recording), q, v)
+}
+
+// SeriesFrom is Series of the recording src opens, never held. A query that
+// names the namespace and the model is read in one pass, and resolved
+// (resolveModel) only when the pass found none of its cycles, for the
+// error; any other in two, resolved first.
+func SeriesFrom(src Source, q StateQuery, v SeriesVariants) ([]CycleSample, error) {
+	out, _, err := seriesScan(src, q, v, false)
+	return out, err
+}
+
+// SeriesWithLatencyFrom is SeriesFrom with each cycle's measured latency
+// beside it, in the same pass: latency[i] is the cycle of samples[i]. The
+// samples carry no latency, so a reader of the samples alone cannot see it.
+func SeriesWithLatencyFrom(src Source, q StateQuery, v SeriesVariants) ([]CycleSample, []CycleLatency, error) {
+	return seriesScan(src, q, v, true)
+}
+
+// seriesScan is SeriesFrom, and with withLatency each cycle's latency.
+func seriesScan(src Source, q StateQuery, v SeriesVariants, withLatency bool) ([]CycleSample, []CycleLatency, error) {
+	ns, model := q.Namespace, q.ModelID
+	if ns == "" || model == "" {
+		var err error
+		if ns, model, _, err = resolveModel(src, q); err != nil {
+			return nil, nil, err
+		}
 	}
 	var out []CycleSample
-	for _, ev := range read.Events {
+	var lat []CycleLatency
+	err := scan(src, func(ev learnrec.RawEvent) (bool, error) {
 		if ev.Kind != saturation.KindAnalyze {
-			continue
+			return true, nil
 		}
 		var d saturation.AnalyzeEvent
-		if err := ev.DecodeData(&d); err != nil {
-			return nil, fmt.Errorf("learnreplay: seq %d %s: %w", ev.Seq, ev.Kind, err)
+		if err := decodeData(ev, &d); err != nil {
+			return false, fmt.Errorf("learnreplay: seq %d %s: %w", ev.Seq, ev.Kind, err)
 		}
 		in, err := decodeInput(d.Input)
 		if err != nil {
-			return nil, fmt.Errorf("learnreplay: seq %d %s: %w", ev.Seq, ev.Kind, err)
+			return false, fmt.Errorf("learnreplay: seq %d %s: %w", ev.Seq, ev.Kind, err)
 		}
-		if in.Namespace != ns || in.ModelID != model {
-			continue
+		if in.Namespace == ns && in.ModelID == model {
+			out = append(out, sampleOf(in, ev.Now, v))
+			if withLatency {
+				lat = append(lat, latencyOf(in, ev.Now, v))
+			}
 		}
-		out = append(out, sampleOf(in, ev.Now, v))
+		return true, nil
+	})
+	if err != nil {
+		return nil, nil, err
 	}
-	return out, nil
+	if len(out) == 0 {
+		if _, _, _, err := resolveModel(src, q); err != nil {
+			return nil, nil, err
+		}
+	}
+	return out, lat, nil
 }
 
 // sampleOf is one cycle's sample of in, read at at, of the variants v
 // names.
 func sampleOf(in domain.AnalyzerInput, at time.Time, v SeriesVariants) CycleSample {
-	s := CycleSample{At: at, ArrivalRate: in.ArrivalRate}
+	s := CycleSample{At: at, ArrivalRate: in.ArrivalRate, FlowControlSeries: in.FlowControlSeries(),
+		RouterQueued: in.SchedulerQueue != nil && in.SchedulerQueue.QueueSize > 0}
 	roles := rolesOf(in)
 	counted := func(variant, role string) bool {
 		switch role {
@@ -98,21 +197,29 @@ func sampleOf(in domain.AnalyzerInput, at time.Time, v SeriesVariants) CycleSamp
 		return false
 	}
 	for _, vs := range in.VariantStates {
-		if !counted(vs.VariantName, domain.CanonicalRole(vs.Role)) {
+		role := v.role(vs.VariantName, domain.CanonicalRole(vs.Role))
+		if !counted(vs.VariantName, role) {
 			continue
 		}
-		switch domain.CanonicalRole(vs.Role) {
+		notServing := max(vs.PendingReplicas, 0)
+		switch role {
 		case domain.RolePrefill:
 			s.PrefillGPUs = max(s.PrefillGPUs, vs.GPUsPerReplica)
+			s.PrefillReplicas += max(vs.CurrentReplicas-vs.PendingReplicas, 0)
+			s.PrefillNotServing += notServing
 		case domain.RoleDecode:
 			s.DecodeGPUs = max(s.DecodeGPUs, vs.GPUsPerReplica)
+			s.DecodeReplicas += max(vs.CurrentReplicas-vs.PendingReplicas, 0)
+			s.DecodeNotServing += notServing
 		}
 	}
-	var weight, il, ol, hit, modelRate float64
+	var weight, il, ol, hit, squared float64
+	everySquared := true
+	var prompted, decodeRows []domain.ReplicaMetrics
 	for _, rm := range in.ReplicaMetrics {
-		role := domain.CanonicalRole(roles[rm.VariantName])
-		if role == domain.RoleDecode && rm.RequestRateKnown && rm.RequestRate > 0 {
-			modelRate += rm.RequestRate
+		role := v.role(rm.VariantName, domain.CanonicalRole(roles[rm.VariantName]))
+		if decodeKVRow(rm, role, v) {
+			decodeRows = append(decodeRows, rm)
 		}
 		if !counted(rm.VariantName, role) {
 			if (role == domain.RolePrefill || role == domain.RoleDecode) && prefill.Serving(rm) {
@@ -124,6 +231,12 @@ func sampleOf(in domain.AnalyzerInput, at time.Time, v SeriesVariants) CycleSamp
 			switch role {
 			case domain.RolePrefill:
 				s.PrefillPods++
+				if rm.PrefillComputedTokenRateKnown && rm.RequestRateKnown && whatif.Finite(rm.PrefillComputedTokenRate) &&
+					rm.PrefillComputedTokenRate > 0 && whatif.Finite(rm.RequestRate) && rm.RequestRate > 0 {
+					s.PromptComputedRate += rm.PrefillComputedTokenRate
+					s.PromptRequestRate += rm.RequestRate
+					prompted = append(prompted, rm)
+				}
 			case domain.RoleDecode:
 				s.DecodePods++
 			}
@@ -142,13 +255,144 @@ func sampleOf(in domain.AnalyzerInput, at time.Time, v SeriesVariants) CycleSamp
 		il += w * rm.AvgInputTokens
 		ol += w * rm.AvgOutputTokens
 		hit += w * rm.PrefixCacheHitRate
+		if rm.AvgOutputTokensSquaredKnown && whatif.Finite(rm.AvgOutputTokensSquared) && rm.AvgOutputTokensSquared > 0 {
+			squared += w * rm.AvgOutputTokensSquared
+		} else {
+			everySquared = false
+		}
+	}
+	// Every row kept is read as decode: an unsplit pod's KV holds its decode.
+	asDecode := map[string]string{}
+	for _, rm := range decodeRows {
+		asDecode[rm.VariantName] = domain.RoleDecode
+	}
+	if d, ok := balance.Measure(decodeRows, asDecode, balance.Thresholds{}, at)[domain.RoleDecode]; ok {
+		s.DecodeKVBusiest, s.DecodeKVMean, s.DecodeKVPods = d.MaxKvUsage, d.MeanKvUsage, d.Ready
+	}
+	if pooled := whatif.PoolComputedBuckets(nil, prompted); len(pooled) > 0 {
+		s.PromptBuckets = pooled
 	}
 	if weight > 0 {
 		s.PromptTokens, s.OutputTokens, s.PrefixHitRate, s.HasShape = il/weight, ol/weight, hit/weight, true
+		if everySquared {
+			s.OutputTokensSquared = squared / weight
+		}
 	}
-	s.RateKnown = in.ArrivalRate > 0 || modelRate == 0
-	if !s.RateKnown {
-		s.ArrivalRate = modelRate
-	}
+	// The rates as the experimental models' fits read them, in the planner
+	// and in the slo analyzer alike.
+	s.ArrivalRate, s.RateKnown, s.EngineRate = whatif.ArrivalOf(in)
 	return s
+}
+
+// decodeKVRow says rm, of the canonical role given, is a row a cycle's decode
+// KV fill is read from (CycleSample.DecodeKVBusiest): a serving pod
+// (prefill.Serving) of the decode variant v names, or of any decode variant
+// where it names none, and, as the latency's rows are counted (latencyOf), of
+// an unsplit variant so named, whose KV holds its decode.
+func decodeKVRow(rm domain.ReplicaMetrics, role string, v SeriesVariants) bool {
+	if role != domain.RoleDecode && role != domain.RoleBoth {
+		return false
+	}
+	return (v.Decode == "" || rm.VariantName == v.Decode) && prefill.Serving(rm)
+}
+
+// CycleLatency is the latency one cycle measured for a model, server side:
+// the router's histograms where the recording carries them, and the
+// engines' own, summed over the counted variants' pods. It is what a
+// backtest scores a prediction against, and is kept apart from CycleSample
+// so that nothing that prices a cycle reads it.
+type CycleLatency struct {
+	At time.Time
+	// Router is the router's TTFT and TPOT over its window; nil when the
+	// cycle carries none.
+	Router *domain.RouterLatency
+	// EngineTTFT is the engines' TTFT histogram, the prefill pods' on a P/D
+	// fleet (prefill and its queue alone: no router, no KV transfer, no
+	// decode step) and every counted pod's otherwise, each bound's rate
+	// summed over the pods; nil with none. EngineTTFTMean is the pods' mean
+	// TTFT weighted by their request rate, 0 with none.
+	EngineTTFT     []domain.LatencyBucket
+	EngineTTFTMean float64
+	// EngineTPOT is the decode pods' per-request TPOT histogram, summed the
+	// same way; nil with none. EngineITLMean is their mean inter-token
+	// latency weighted by request rate, 0 with none: a per-token mean, not
+	// a per-request one.
+	EngineTPOT    []domain.LatencyBucket
+	EngineITLMean float64
+}
+
+// latencyOf is the latency in measured at at, of the variants v names.
+func latencyOf(in domain.AnalyzerInput, at time.Time, v SeriesVariants) CycleLatency {
+	l := CycleLatency{At: at}
+	if in.RouterLatency != nil {
+		r := *in.RouterLatency
+		l.Router = &r
+	}
+	roles := rolesOf(in)
+	pd := false
+	for _, vs := range in.VariantStates {
+		if domain.CanonicalRole(vs.Role) == domain.RolePrefill {
+			pd = true
+		}
+	}
+	ttft, tpot := map[float64]float64{}, map[float64]float64{}
+	var ttftW, ttftSum, itlW, itlSum float64
+	for _, rm := range in.ReplicaMetrics {
+		role := domain.CanonicalRole(roles[rm.VariantName])
+		switch role {
+		case domain.RolePrefill:
+			if v.Prefill != "" && rm.VariantName != v.Prefill {
+				continue
+			}
+		case domain.RoleDecode, domain.RoleBoth:
+			if v.Decode != "" && rm.VariantName != v.Decode {
+				continue
+			}
+		default:
+			continue
+		}
+		w := 0.0
+		if rm.RequestRateKnown && rm.RequestRate > 0 {
+			w = rm.RequestRate
+		}
+		if role == domain.RolePrefill || !pd {
+			for _, b := range rm.TTFTBuckets {
+				ttft[b.UpperBound] += b.Rate
+			}
+			if rm.AvgTTFTKnown && w > 0 {
+				ttftW += w
+				ttftSum += w * rm.AvgTTFT
+			}
+		}
+		if role != domain.RolePrefill {
+			for _, b := range rm.TPOTBuckets {
+				tpot[b.UpperBound] += b.Rate
+			}
+			if rm.AvgITLKnown && w > 0 {
+				itlW += w
+				itlSum += w * rm.AvgITL
+			}
+		}
+	}
+	l.EngineTTFT, l.EngineTPOT = bucketsOf(ttft), bucketsOf(tpot)
+	if ttftW > 0 {
+		l.EngineTTFTMean = ttftSum / ttftW
+	}
+	if itlW > 0 {
+		l.EngineITLMean = itlSum / itlW
+	}
+	return l
+}
+
+// bucketsOf is summed bucket rates by bound, sorted by bound; nil with none.
+func bucketsOf(m map[float64]float64) []domain.LatencyBucket {
+	if len(m) == 0 {
+		return nil
+	}
+	out := make([]domain.LatencyBucket, 0, len(m))
+	for b, r := range m {
+		out = append(out, domain.LatencyBucket{UpperBound: b, Rate: r})
+	}
+	slices.SortFunc(out, func(x, y domain.LatencyBucket) int { return cmp.Compare(x.UpperBound, y.UpperBound) })
+	return out
 }

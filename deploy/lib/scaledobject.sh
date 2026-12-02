@@ -758,7 +758,7 @@ so_pool() {
 # stays silent. It fires for a workload that was pointed at the Hub directly.
 so_weights_note() {
     local ns="$1" resource="$2" name="$3" pod="$4"
-    local gaps engine prestop grace pvcs onvol argv cachevol image pyc model
+    local gaps engine prestop grace pvcs onvol argv cachevol image pyc fi model
 
     # One detector, shared with the patch emitter. This function used to carry
     # its own copy and the copies disagreed: it accepted "a PVC exists anywhere
@@ -770,7 +770,7 @@ so_weights_note() {
         printf '%s' "Could not read the pod spec, so whether weights persist across scale-ups is unknown -- this is not a report that they do."
         return 0
     fi
-    IFS=$'\037' read -r engine prestop grace pvcs onvol argv cachevol image pyc <<< "$gaps"
+    IFS=$'\037' read -r engine prestop grace pvcs onvol argv cachevol image pyc fi <<< "$gaps"
     [ -n "$engine" ] || return 0
     [ "${onvol:-0}" -eq 1 ] && return 0
 
@@ -789,9 +789,10 @@ so_weights_note() {
 # so_enginecache_note reports when a scale target compiles its kernels on every
 # start, and returns a note when it does.
 #
-# vLLM keeps its torch.compile artefacts, the FlashInfer autotune table and
-# Triton's JIT cache under VLLM_CACHE_ROOT (its two siblings follow it). Unset,
-# they go to /tmp; on an emptyDir, they die with the pod. Either way no replica
+# vLLM keeps its torch.compile artefacts under VLLM_CACHE_ROOT, and the patch
+# puts FlashInfer's (FLASHINFER_WORKSPACE_BASE) and Triton's (TRITON_CACHE_DIR)
+# beside them. Unset, they stay in the container; on an emptyDir, they die
+# with the pod. Either way no replica
 # finds what the previous one compiled, and measured on one cluster that is
 # 14.4 s of torch.compile against 2.9 s from a warm cache, and 8 s more before
 # the API server answered -- a per-replica cost on the path a ScaledObject is
@@ -802,10 +803,24 @@ so_weights_note() {
 # saying it three times is how a reader learns to skip the notes.
 so_enginecache_note() {
     local ns="$1" resource="$2" name="$3" pod="$4"
-    local gaps engine prestop grace pvcs onvol argv cachevol image pyc
+    local gaps engine prestop grace pvcs onvol argv cachevol image pyc fi
     gaps="$(so_workload_gaps "$ns" "$resource" "$name" "$pod")" || return 0
-    IFS=$'\037' read -r engine prestop grace pvcs onvol argv cachevol image pyc <<< "$gaps"
+    IFS=$'\037' read -r engine prestop grace pvcs onvol argv cachevol image pyc fi <<< "$gaps"
     [ -n "$engine" ] || return 0
+    # Owned externally (so_cache_owner_read): only a variable the pod spec
+    # does not set is a gap, and a leftover of our patch is one too.
+    local cown cown_raw ccov cours_vol cours_env cstore cstore_eng cshape eemit="" ext_fidir=0 want_engine=0
+    local want_pyc=0 pyckey="" pycwhy=""
+    if so_cache_owner_read "$ns" "$resource" "$name" "$pod" "$engine" && [ "$cown" = external ]; then
+        so_cache_owner_plan
+        case "$pyc" in unset|mount:*) eemit="${eemit:+$eemit }PYTHONPYCACHEPREFIX" ;; esac
+        if [ -n "$cours_vol$cours_env" ]; then
+            printf '%s' "Engine caches owned externally ($SO_CACHE_OWNER_ANNOTATION=external), but the pod spec still carries what make workload-patch wrote (${cours_vol:+the ${LLMSM_ENGINE_CACHE_VOLUME_NAME:-engine-cache} volume}${cours_vol:+${cours_env:+, }}${cours_env}), so the manager publishes copies without those caches: remove them; see docs/reference/workload-preparation.md#an-external-cache-manager."
+        elif [ -n "$eemit" ]; then
+            printf '%s' "Engine caches owned externally ($SO_CACHE_OWNER_ANNOTATION=external), but the pod spec does not set ${eemit// /, }, so the engine keeps those outside the owner's directory and compiles them on every start. Set them in the pod spec, under the owner's directory; see docs/reference/workload-preparation.md#an-external-cache-manager."
+        fi
+        return 0
+    fi
     local also=""
     case "$pyc" in
         unset|mount:*) also=" Its Python bytecode is compiled again in every container too (PYTHONPYCACHEPREFIX is unset)." ;;
@@ -815,12 +830,19 @@ so_enginecache_note() {
     esac
     case "$cachevol" in
         unset)
-            printf '%s' "Every start compiles from nothing: ${engine} keeps its torch.compile, FlashInfer and Triton caches under /tmp (VLLM_CACHE_ROOT is unset), so no replica finds what the previous one compiled -- tens of seconds on every scale-up.${also} \`make workload-patch\` writes the fix; see docs/reference/workload-preparation.md#engine-caches-on-the-nodes-disk." ;;
+            printf '%s' "Every start compiles from nothing: ${engine} keeps its torch.compile, FlashInfer and Triton caches inside the container (VLLM_CACHE_ROOT is unset), so no replica finds what the previous one compiled -- tens of seconds on every scale-up.${also} \`make workload-patch\` writes the fix; see docs/reference/workload-preparation.md#engine-caches-on-the-nodes-disk." ;;
         ephemeral:*)
             printf '%s' "Every start compiles from nothing: ${engine} keeps its compile caches at ${cachevol#ephemeral:}, which is on no volume that outlives the pod, so no replica finds what the previous one compiled -- tens of seconds on every scale-up.${also} \`make workload-patch\` writes the fix; see docs/reference/workload-preparation.md#engine-caches-on-the-nodes-disk." ;;
         *)
             # The other caches are fine, or not vLLM's to judge; the bytecode
-            # is any Python engine's.
+            # is any Python engine's. A FLASHINFER_WORKSPACE_DIR with no
+            # FLASHINFER_WORKSPACE_BASE beside it (what workload-patch wrote
+            # before v0.12.1) keeps no FlashInfer kernel, whatever else does.
+            case "$fi" in
+                dir:*)
+                    printf '%s' "Every start builds its FlashInfer kernels again: ${engine} sets FLASHINFER_WORKSPACE_DIR, which FlashInfer does not read (it reads FLASHINFER_WORKSPACE_BASE), so they go under \$HOME in the container.${also} \`make workload-patch\` writes the fix; see docs/reference/workload-preparation.md#flashinfer-kernels."
+                    return 0 ;;
+            esac
             [ -n "$also" ] || return 0
             printf '%s' "Every start recompiles its Python bytecode: ${engine} sets no PYTHONPYCACHEPREFIX, and engine images ship almost none, so every container compiles its imports again (measured on vLLM: ~11 s of every start). \`make workload-patch\` writes the fix; see docs/reference/workload-preparation.md#engine-caches-on-the-nodes-disk." ;;
     esac
@@ -848,6 +870,262 @@ so_pycache_key() {
     case "$sum" in *[!0-9a-f]*|"") return 1 ;; esac
     [ "${#sum}" -eq 12 ] || return 1
     printf '%s' "$sum"
+}
+
+# so_flashinfer_base prints the FLASHINFER_WORKSPACE_BASE to emit under
+# directory $1 for image reference $2: $1/<the image key of so_pycache_key>,
+# or $1 alone when the image has no key. FlashInfer 0.2 and 0.3 key their
+# directory by GPU architecture only, not by version, so two images with
+# different FlashInfer builds would otherwise share one tree.
+so_flashinfer_base() {
+    local key
+    if key="$(so_pycache_key "$2")"; then
+        printf '%s/%s' "$1" "$key"
+    else
+        printf '%s' "$1"
+    fi
+}
+
+# ---------------------------------------------------------------------------
+# Engine caches another component owns (docs/proposals/external-jit-cache.md).
+#
+# A cache manager -- usually a sidecar -- can restore the compile caches into
+# the pod before the engine starts and publish them after it has served. Its
+# pod spec already points the cache variables into its own directory, and
+# moving them to /engine-cache would leave the manager sharing copies without
+# them. The pod template says who owns them:
+#
+#   scaling-manager.llmd.ai/engine-cache-owner: external | ours
+#
+# external: a cache variable the engine container sets is left to the owner
+# (no variable, mount or volume of ours for it); one it does not set is
+# patched as before, and named. ours, or no annotation: as before. Any other
+# value: as before, with a warning naming it.
+# ---------------------------------------------------------------------------
+
+# SO_CACHE_OWNER_ANNOTATION is the pod-template annotation that names the owner.
+SO_CACHE_OWNER_ANNOTATION="scaling-manager.llmd.ai/engine-cache-owner"
+# SO_CACHE_OWNER_VLLM_VARS are the vLLM cache variables the engine-cache half
+# sets; PYTHONPYCACHEPREFIX, any Python engine's, is decided by the bytecode
+# half (a value set in the pod spec is already left alone there).
+SO_CACHE_OWNER_VLLM_VARS="VLLM_CACHE_ROOT FLASHINFER_WORKSPACE_BASE TRITON_CACHE_DIR"
+
+# so_cache_owner_read reads, for the pod template at $4 of $2/$3 in $1 and its
+# engine container $5, who owns the engine caches, and sets in the caller:
+#   cown       external, ours, unknown, or empty (no annotation)
+#   cown_raw   the annotation value, for the warning on an unknown one
+#   ccov       the cache variables the engine container sets (value or
+#              valueFrom), space-separated; FLASHINFER_WORKSPACE_DIR included
+#   cours_vol  the claim of our engine-cache volume (a claim named by
+#              LLMSM_ENGINE_CACHE_VOLUME_NAME) when the template has one: the
+#              trace of a patch applied before the annotation
+#   cours_env  the cache variables whose value lies under our mount path
+#   cstore     the manager store as the pod spec shows it, "<what>|<mode>|
+#              <container>|<volume>", or empty
+#   cstore_eng the store volume when the engine container mounts it too
+#   cshape     without the annotation: "<container>|<emptyDir>|<what>" when an
+#              emptyDir holding an engine cache is shared with a container
+#              that mounts storage -- the shape of a cache manager, and of a
+#              weights downloader with scratch space
+# Returns 1 when the object cannot be read.
+so_cache_owner_read() {
+    local ns="$1" resource="$2" name="$3" pod="$4" engine="$5" out rec owner
+    cown="" cown_raw="" ccov="" cours_vol="" cours_env="" cstore="" cstore_eng="" cshape=""
+    out="$(kubectl get "$resource" "$name" -n "$ns" -o json 2>/dev/null)" || return 1
+    [ -n "$out" ] || return 1
+    # NOTE: no apostrophes in this program (single-quoted shell string).
+    rec="$(printf '%s' "$out" | jq -r --argjson p "$pod" --arg eng "$engine" \
+        --arg ann "$SO_CACHE_OWNER_ANNOTATION" \
+        --arg evol "${LLMSM_ENGINE_CACHE_VOLUME_NAME:-engine-cache}" \
+        --arg emount "${LLMSM_ENGINE_CACHE_PATH:-/engine-cache}" \
+        --arg vars "$SO_CACHE_OWNER_VLLM_VARS PYTHONPYCACHEPREFIX FLASHINFER_WORKSPACE_DIR" '
+        def under($m): . == $m or $m == "/" or startswith($m + "/");
+        def what: if .persistentVolumeClaim != null then "claim " + (.persistentVolumeClaim.claimName // "?")
+                  elif .hostPath != null then "hostPath " + (.hostPath.path // "?")
+                  elif .nfs != null then "NFS " + (.nfs.server // "?") + ":" + (.nfs.path // "?")
+                  elif .csi != null then "CSI volume " + .name
+                  else "ephemeral volume " + .name end;
+        ( getpath($p)
+          // (if ($p | length) > 0 and ($p | last) == "leaderTemplate"
+              then getpath($p[:-1] + ["workerTemplate"]) else null end)
+          // {} ) as $t
+        | ($t.spec // {}) as $s
+        | ([ $s.containers[]? | select(.name == $eng) ] | first // {}) as $e
+        | ($vars | split(" ")) as $vs
+        | ($t.metadata.annotations // {}) as $a
+        | ([ $s.volumes[]? | select(.persistentVolumeClaim != null or .hostPath != null
+                                     or .nfs != null or .csi != null or .ephemeral != null) ]) as $stores
+        | ([ $stores[].name ]) as $storenames
+        | ([ $s.volumes[]? | select(.emptyDir != null) | .name ]) as $empties
+        | ([ $e.volumeMounts[]? | select(.name as $n | $empties | index($n)) ]) as $shared
+        | ([ $e.env[]? | select(.name as $n | $vs | index($n)) | (.value // "") | select(. != "") ]) as $vals
+        | ([ ($s.initContainers // [])[], ($s.containers // [])[] | select(.name != $eng)
+             | . as $c
+             | ([ $c.volumeMounts[]? | select(.name as $n | $shared | map(.name) | index($n)) | .name ]) as $sh
+             | ([ $c.volumeMounts[]? | select(.name as $n | $storenames | index($n)) ]) as $st
+             | select(($sh | length) > 0 and ($st | length) > 0)
+             | { c: $c.name, sh: $sh, vol: $st[0].name,
+                 mode: (if $st[0].readOnly == true then "read-only" else "read-write" end),
+                 what: ([ $stores[] | select(.name == $st[0].name) | what ] | first) } ]) as $cands
+        # The candidates whose shared emptyDir holds a cache variable: the
+        # manager, ahead of a weights downloader that only shares scratch.
+        | ([ $cands[] | . as $k
+             | ([ $shared[] | select(.name as $n | $k.sh | index($n)) | .mountPath ]) as $paths
+             | select([ $vals[] as $v | $paths[] as $m | $v | under($m) ] | any)
+             | . + { ed: ([ $shared[] | select(.name as $n | $k.sh | index($n)) | .name ] | first) } ]) as $hold
+        | ([ $hold[0] // empty | "\(.c)|\(.ed)|\(.what)" ] | first // "") as $shape
+        | ($hold[0] // $cands[0]) as $pick
+        | [ (if $a | has($ann) then "v:" + ($a[$ann] | tostring) else "-" end),
+            ([ $vs[] as $v | select([ $e.env[]? | select(.name == $v) ] | length > 0) | $v ] | join(" ")),
+            ([ $s.volumes[]? | select(.name == $evol and .persistentVolumeClaim != null) | .persistentVolumeClaim.claimName ] | first // ""),
+            ([ $e.env[]? | select(.name as $n | $vs | index($n)) | select((.value // "") | under($emount)) | .name ] | unique | join(" ")),
+            ([ $pick // empty | "\(.what)|\(.mode)|\(.c)|\(.vol)" ] | first // ""),
+            ([ $pick // empty | .vol as $v | select([ $e.volumeMounts[]? | select(.name == $v) ] | length > 0) | $v ] | first // ""),
+            $shape
+          ] | map(gsub("[\u001f\n\r]"; " ")) | join("\u001f")' 2>/dev/null)" || return 1
+    IFS=$'\037' read -r owner ccov cours_vol cours_env cstore cstore_eng cshape <<< "$rec"
+    case "$owner" in
+        -) cown="" ;;
+        v:external) cown=external ;;
+        v:ours) cown=ours ;;
+        *) cown=unknown cown_raw="${owner#v:}" ;;
+    esac
+    return 0
+}
+
+# so_cache_owner_plan runs inside so_workload_patch_plan when the owner is
+# external, before the engine-cache half is judged. Each vLLM cache variable
+# the pod spec sets is the owner's; the rest go in eemit, which the emitted
+# body writes one by one. FLASHINFER_WORKSPACE_DIR alone counts as the
+# owner's FlashInfer choice: it is not patched, and the warning about it is
+# addressed to the owner (ext_fidir). cachevol and fi are reset, so the
+# judgement below says nothing about caches that are not ours to fix.
+so_cache_owner_plan() {
+    local v
+    eemit="" ext_fidir=0
+    # vLLM as so_workload_gaps tells it: the image names it, or the command
+    # runs `vllm serve` (a model path that merely contains vllm is not one).
+    local isvllm=0
+    case "$(printf '%s' "$image" | tr '[:upper:]' '[:lower:]')" in *vllm*) isvllm=1 ;; esac
+    case "$(printf '%s' "$argv" | tr '[:upper:]' '[:lower:]')" in *"vllm serve"*) isvllm=1 ;; esac
+    case "$isvllm" in
+        1)
+            for v in $SO_CACHE_OWNER_VLLM_VARS; do
+                case " $ccov " in *" $v "*) continue ;; esac
+                if [ "$v" = FLASHINFER_WORKSPACE_BASE ]; then
+                    case " $ccov " in *" FLASHINFER_WORKSPACE_DIR "*) ext_fidir=1; continue ;; esac
+                fi
+                eemit="${eemit:+$eemit }$v"
+            done ;;
+    esac
+    # A pod spec that still carries our patch (cours_*) is a conflict to
+    # revert first: adding more of ours to it would only deepen it.
+    if [ -n "$cours_vol$cours_env" ]; then
+        eemit="" want_pyc=0 pyckey="" pycwhy=""
+    fi
+    [ -z "$eemit" ] || want_engine=1
+    cachevol=owner
+    case "$fi" in dir:*) fi="" ;; esac
+}
+
+# so_cache_owner_report says, against $who, what so_cache_owner_read and the
+# plan decided. Called after so_workload_patch_plan, so want_engine, eemit,
+# want_pyc and pycdir are known.
+so_cache_owner_report() {
+    local who="$1" v ours="" claim emount="${LLMSM_ENGINE_CACHE_PATH:-/engine-cache}"
+    local doc="docs/reference/workload-preparation.md#an-external-cache-manager"
+    case "$cown" in
+        ours)
+            log_info "  $who: engine caches are ours ($SO_CACHE_OWNER_ANNOTATION=ours)." ;;
+        unknown)
+            log_warning "  $who: $SO_CACHE_OWNER_ANNOTATION=$cown_raw is neither external nor ours, so it is treated as ours. Set it to external if another component owns the engine caches; see $doc." ;;
+        "")
+            if [ -n "$cshape" ]; then
+                IFS='|' read -r v claim ours <<< "$cshape"
+                log_info "  $who: container $v shares the emptyDir $claim, which holds an engine cache, and mounts $ours. If $v manages the engine caches, annotate the pod template with $SO_CACHE_OWNER_ANNOTATION=external and run this again; see $doc. The patch is written as if it does not."
+            fi ;;
+        external)
+            log_info "  $who: engine caches owned externally ($SO_CACHE_OWNER_ANNOTATION=external)"
+            if [ -n "$cstore" ]; then
+                local swhat smode sc svol
+                IFS='|' read -r swhat smode sc svol <<< "$cstore"
+                if [ "$smode" = read-write ]; then
+                    log_info "    store: $swhat, mounted read-write by $sc in every pod, so any pod can publish a copy every later pod restores; see $doc"
+                else
+                    log_info "    store: $swhat, mounted read-only by $sc; see $doc"
+                fi
+                [ -z "$cstore_eng" ] || log_warning "    the engine container mounts the store $cstore_eng itself: an engine that is compromised can write code every later pod loads. Mount it in the manager only; see $doc."
+            else
+                log_info "    store: not visible in the pod spec; check who can write it ($doc)"
+            fi
+            for v in $eemit; do
+                ours="${ours:+$ours }$v"
+                log_warning "    $v: not set in the pod spec; patched under $emount. A value set only in the image counts as not set: set it in the pod spec, under the owner's directory, to leave it to the owner."
+                # The trim applies it only beside VLLM_CACHE_ROOT.
+                if [ "$v" = FLASHINFER_WORKSPACE_BASE ]; then
+                    case " $eemit " in
+                        *" VLLM_CACHE_ROOT "*) : ;;
+                        *) log_warning "    FLASHINFER_WORKSPACE_BASE is in the emitted file only: without VLLM_CACHE_ROOT beside it, LLMSM_WORKLOAD_PATCH_APPLY_ENGINE_CACHE never applies it. Put it in the chart." ;;
+                    esac
+                fi
+            done
+            if [ "${want_pyc:-0}" -eq 1 ]; then
+                ours="${ours:+$ours }PYTHONPYCACHEPREFIX"
+                log_warning "    PYTHONPYCACHEPREFIX: not set in the pod spec; patched under ${pycdir:-$emount}. Set it in the pod spec, under the owner's directory, to leave it to the owner."
+            fi
+            [ "${ext_fidir:-0}" -eq 0 ] \
+                || log_warning "    FLASHINFER_WORKSPACE_DIR: left to the owner, but FlashInfer does not read it, so its kernels are built again on every start. The owner should set FLASHINFER_WORKSPACE_BASE instead."
+            if [ -n "$cours_vol$cours_env" ]; then
+                # A conflict is a gap, never an all-clear (ext_conflict_names).
+                ext_conflict_names="${ext_conflict_names:-}${ext_conflict_names:+; }$who"
+            elif [ -z "$ours" ]; then
+                log_info "    every cache variable is set in the pod spec: deferred to the owner, nothing of ours is patched. The writable guard is offered for the owner's command in the emitted file, when one is written, and in $doc"
+                ext_full_names="${ext_full_names:-}${ext_full_names:+; }$who"
+            fi
+            if [ -n "$cours_vol" ] || [ -n "$cours_env" ]; then
+                log_warning "    CONFLICT: the pod spec still carries what an earlier make workload-patch wrote${cours_vol:+ (the volume ${LLMSM_ENGINE_CACHE_VOLUME_NAME:-engine-cache})}${cours_env:+ (${cours_env} under $emount)}, so the manager publishes copies without those caches. To revert:"
+                log_warning "      1. remove the volume ${LLMSM_ENGINE_CACHE_VOLUME_NAME:-engine-cache}, its mounts, and every cache variable that points under $emount, in the chart that owns the pod spec; and, if the container command carries our engine-cache guard, the guard too (the emitted file offers the current one to the owner);"
+                log_warning "      2. delete the copies the manager stored while that was applied: they lack the moved caches, and are restored until the manager replaces them."
+                claim="${cours_vol:-}"
+                case "$claim" in
+                    ""|volume) : ;;
+                    engine-cache) : ;;
+                    *) log_warning "      $claim is not the node-local claim make engine-cache makes. If it is a shared ReadWriteMany claim, several pods compiling into one claim have lost files and left a pod Running and never Ready." ;;
+                esac
+                log_warning "      Nothing more of ours is patched until it is reverted; run make workload-patch again after, and a cache variable the pod spec does not set is then patched and named."
+            fi ;;
+    esac
+}
+
+# so_cache_owner_lws_line says which owner each template of LeaderWorkerSet
+# $1 got, when they differ. $2 is "<template>=<owner>" pairs.
+so_cache_owner_lws_line() {
+    local who="$1" pairs="$2" p first="" differ=0 text=""
+    for p in $pairs; do
+        [ -n "$first" ] || first="${p#*=}"
+        [ "${p#*=}" = "$first" ] || differ=1
+        case "${p#*=}" in
+            external) text="${text:+$text, }${p%%=*} external" ;;
+            ours) text="${text:+$text, }${p%%=*} ours" ;;
+            unknown) text="${text:+$text, }${p%%=*} ours (unknown value)" ;;
+            *) text="${text:+$text, }${p%%=*} ours (not annotated)" ;;
+        esac
+    done
+    [ "$differ" -eq 0 ] || log_warning "  $who: the templates are annotated differently, and each is decided on its own: $text."
+}
+
+# so_cache_owner_comment prints the line an emitted document carries for a
+# template whose engine caches are owned externally: which variables are
+# still ours. ${1} names the template on a LeaderWorkerSet.
+so_cache_owner_comment() {
+    local ours="${eemit:-}"
+    [ "${want_pyc:-0}" -eq 0 ] || ours="${ours:+$ours }PYTHONPYCACHEPREFIX"
+    if [ -n "$ours" ]; then
+        printf '#   engine caches: owned externally%s; only %s %s ours (see the report)\n' \
+            "${1:+ in $1}" "$ours" "$(case "$ours" in *" "*) echo are ;; *) echo is ;; esac)"
+    else
+        printf '#   engine caches: owned externally%s; none is ours (see the report)\n' "${1:+ in $1}"
+    fi
 }
 
 # ---------------------------------------------------------------------------
@@ -1047,6 +1325,16 @@ so_workload_weights_can_apply() {
 # prepared" either.
 so_workload_enginecache_can_apply() {
     local ns="$1" name="$2" doc="$3" claim ds ready want d_resource d_spec d_paths
+    # Engine caches owned externally can leave FLASHINFER_WORKSPACE_BASE as
+    # the only variable of ours. The trim never applies it without
+    # VLLM_CACHE_ROOT beside it, so the volume would go live with nothing
+    # pointing into it: emitted only, like the FlashInfer half.
+    so_workload_doc_shape "$doc" || return 1
+    if [ "$(yq eval "[$d_spec.volumes[]? | select(.name == \"${LLMSM_ENGINE_CACHE_VOLUME_NAME:-engine-cache}\")] | length" "$doc" 2>/dev/null)" != 0 ] \
+       && [ "$(yq eval "[$d_spec.containers[].env[]? | select(.name == \"VLLM_CACHE_ROOT\" or .name == \"TRITON_CACHE_DIR\" or .name == \"PYTHONPYCACHEPREFIX\")] | length" "$doc" 2>/dev/null)" = 0 ]; then
+        log_warning "  $ns/$name: the engine-cache volume is emitted, NOT applied -- the only cache variable of ours is FLASHINFER_WORKSPACE_BASE, which is applied only beside VLLM_CACHE_ROOT; put it in the chart with the volume."
+        return 1
+    fi
     so_workload_volume_can_apply "$ns" "$name" "$doc" "${LLMSM_ENGINE_CACHE_VOLUME_NAME:-engine-cache}" engine-cache LLMSM_WORKLOAD_PATCH_APPLY_ENGINE_CACHE || return 1
     claim="${LLMSM_ENGINE_CACHE_CLAIM:-engine-cache}"; claim="${claim%%:*}"
     if [ "$claim" = "engine-cache" ]; then
@@ -1212,14 +1500,21 @@ so_workload_patch_trim() {
     # was sent. Filtered as a whole, each list is walked once. `select(. !=
     # null)` on the left keeps a missing list missing rather than creating it.
     [ "$keep_w" -eq 1 ] || { vols="$vols or .name == \"$wvol\""; envs="$envs or .name == \"HF_HOME\""; }
-    [ "$keep_e" -eq 1 ] || { vols="$vols or .name == \"$evol\""; envs="$envs or .name == \"VLLM_CACHE_ROOT\" or .name == \"FLASHINFER_WORKSPACE_DIR\" or .name == \"TRITON_CACHE_DIR\" or .name == \"PYTHONPYCACHEPREFIX\""; }
+    [ "$keep_e" -eq 1 ] || { vols="$vols or .name == \"$evol\""; envs="$envs or .name == \"VLLM_CACHE_ROOT\" or .name == \"FLASHINFER_WORKSPACE_BASE\" or .name == \"TRITON_CACHE_DIR\" or .name == \"PYTHONPYCACHEPREFIX\""; }
     # The comments go too. They are written for whoever reads the FILE, and a
     # removed half leaves its explanation behind as a comment on the document,
     # so the body sent to the API server still spoke of a volume it no longer
     # carried -- harmless to the server, misleading in a log of what was sent.
+    # FLASHINFER_WORKSPACE_BASE goes live only with the vLLM half that set it
+    # (VLLM_CACHE_ROOT beside it in the same container). On its own it is the
+    # FlashInfer half -- the replacement for a FLASHINFER_WORKSPACE_DIR the
+    # owner still has to remove from the chart -- which is emitted, never
+    # applied, even when a bytecode volume in the same document is.
     prog="($s.volumes | select(. != null)) |= map(select(($vols) | not))
           | ($s.containers[].volumeMounts | select(. != null)) |= map(select(($vols) | not))
           | ($s.containers[].env | select(. != null)) |= map(select(($envs) | not))
+          | ($s.containers[] | select(([.env[]? | select(.name == \"VLLM_CACHE_ROOT\")] | length) == 0) | .env | select(. != null))
+              |= map(select(.name != \"FLASHINFER_WORKSPACE_BASE\"))
           | del($s.volumes | select(length == 0))
           | del($s.containers[].volumeMounts | select(length == 0))
           | del($s.containers[].env | select(length == 0))
@@ -1270,7 +1565,7 @@ so_workload_lws_json_patch() {
             --arg evol "${LLMSM_ENGINE_CACHE_VOLUME_NAME:-engine-cache}" '
         def ptr: "/" + (map(tostring | gsub("~"; "~0") | gsub("/"; "~1")) | join("/"));
         def half: if . == "HF_HOME" then $wvol
-                  elif . == "VLLM_CACHE_ROOT" or . == "FLASHINFER_WORKSPACE_DIR"
+                  elif . == "VLLM_CACHE_ROOT" or . == "FLASHINFER_WORKSPACE_BASE"
                        or . == "TRITON_CACHE_DIR" or . == "PYTHONPYCACHEPREFIX" then $evol
                   else null end;
         ($live.metadata.resourceVersion // null) as $rv
@@ -1448,7 +1743,7 @@ llmsm_workload_patch() {
     local out="${LLMSM_WORKLOAD_PATCH_FILE:-scaling-manager-workload-patch.yaml}"
     local apply="${LLMSM_WORKLOAD_PATCH_APPLY:-false}"
     local ns resource pod kind name found=0 tmp rc=0
-    local unreadable=0 skipped=0 scanned=0 patched=0 failed=0 deferred=0 needs_cache=0 needs_engine=0 needs_pyc=0
+    local unreadable=0 skipped=0 scanned=0 patched=0 failed=0 deferred=0 needs_cache=0 needs_engine=0 needs_pyc=0 needs_fib=0
     # refused: documents not applied because a controller owns the object.
     # lws_undrained: LeaderWorkerSets so_workload_patch_doc_lws found without a
     # preStop on every template, which it cannot fix and the all-clear must
@@ -1457,7 +1752,16 @@ llmsm_workload_patch() {
     # dset_gaps: DisaggregatedSet roles so_workload_report_dsets found a gap
     # in. Reported, never patched, and never part of the all-clear.
     local dset_gaps=0
+    # short_grace: workloads with a preStop hook whose grace period is shorter
+    # than the drain their own pod spec asks for (so_drain_short). Reported,
+    # never patched, and never part of the all-clear.
+    local short_grace=0
     local listing names doc_rc index_lines tool doc_ns doc_name doc_kind write_rc
+    # ext_full_names: workloads whose engine caches are owned externally with
+    # every cache variable set (so_cache_owner_report); ext_rc: 1 when the
+    # engine-cache half was asked for and refused for them.
+    # ext_conflict_names: the same, still carrying our earlier patch.
+    local ext_full_names="" ext_conflict_names="" ext_rc=0
 
     # The tool check this path never had. `make workload-patch` sources the
     # libraries directly instead of going through deploy/install.sh, so
@@ -1481,6 +1785,15 @@ llmsm_workload_patch() {
         case "${!tool:-x}" in
             *[!a-z0-9-]*|-*|*-) log_warning "$tool must be a DNS-1123 label (lower-case letters, digits, -), not '${!tool}'."; return 1 ;;
         esac
+    done
+    # Whole seconds, checked once: they are added up below, and `45s` in an
+    # arithmetic expansion ends the run rather than one line of it.
+    # Normalised to decimal once (0120 is octal 80 to a YAML 1.1 reader).
+    for tool in LLMSM_DRAIN_GRACE_SECONDS LLMSM_DRAIN_SLEEP_SECONDS; do
+        case "${!tool:-1}" in
+            *[!0-9]*|??????????*) log_warning "$tool must be a whole number of seconds (at most nine digits), not '${!tool}'."; return 1 ;;
+        esac
+        [ -z "${!tool:-}" ] || printf -v "$tool" '%s' "$(( 10#${!tool} ))"
     done
     # Two volumes of one name is a document the API server rejects, and with
     # both opt-ins a refusal that quotes two claim names on one line.
@@ -1561,6 +1874,20 @@ llmsm_workload_patch() {
 
     found=$(grep -c '^apiVersion:' "$tmp" 2>/dev/null) || found=0
 
+    # Asked to apply the engine-cache half where it has nothing to carry: the
+    # caches are owned externally and the pod spec sets every variable. Said
+    # once, and the run is non-zero, since what was asked for did not happen.
+    if [ "$apply" = "true" ] && [ "${LLMSM_WORKLOAD_PATCH_APPLY_ENGINE_CACHE:-false}" = "true" ]; then
+        if [ -n "$ext_full_names" ]; then
+            log_warning "LLMSM_WORKLOAD_PATCH_APPLY_ENGINE_CACHE=true is refused for $ext_full_names: the engine caches are owned externally ($SO_CACHE_OWNER_ANNOTATION=external) and the pod spec sets every cache variable, so there is no engine-cache half to apply. Nothing of it was sent."
+            ext_rc=1
+        fi
+        if [ -n "$ext_conflict_names" ]; then
+            log_warning "LLMSM_WORKLOAD_PATCH_APPLY_ENGINE_CACHE=true is refused for $ext_conflict_names: the engine caches are owned externally, and the pod spec still carries our earlier engine-cache patch (the CONFLICT above). Nothing of it was sent; revert it first."
+            ext_rc=1
+        fi
+    fi
+
     if [ "$found" -eq 0 ]; then
         # Four different answers, and only one of them is the good news. They
         # used to share a single log_success, which is how an all-clear came to be
@@ -1577,14 +1904,19 @@ llmsm_workload_patch() {
             log_warning "Nothing was written: all $scanned workload(s) were skipped (see above)."
             return 0
         fi
-        if [ "$((scanned - skipped - lws_undrained - dset_gaps))" -gt 0 ]; then
-            log_success "$((scanned - skipped - lws_undrained - dset_gaps)) model server(s) already drain on scale-down and keep their weights on a volume; no vLLM among them compiles from nothing, and none recompiles its Python bytecode."
+        if [ -n "$ext_conflict_names" ]; then
+            # Not an all-clear: the earlier patch is still in the pod spec.
+            log_warning "Engine caches owned externally, but still carrying our earlier engine-cache patch: $ext_conflict_names. Revert it as the CONFLICT above says; nothing else was found to patch."
+        elif [ "$((scanned - skipped - lws_undrained - dset_gaps - short_grace))" -gt 0 ]; then
+            log_success "$((scanned - skipped - lws_undrained - dset_gaps - short_grace)) model server(s) already drain on scale-down and keep their weights on a volume; no vLLM among them compiles from nothing, and none recompiles its Python bytecode."
         fi
         [ "$lws_undrained" -gt 0 ] && log_warning "  $lws_undrained LeaderWorkerSet(s) keep their caches but do not drain on scale-down (see above); that is set by hand."
         [ "$dset_gaps" -gt 0 ] && log_warning "  $dset_gaps DisaggregatedSet role(s) need changes to their role template (see above); that is set by hand, in the set's owner."
+        [ "$short_grace" -gt 0 ] && log_warning "  $short_grace model server(s) have a preStop hook but a grace period shorter than, or not checkable against, their drain (see above); that is set by hand."
         [ "$skipped" -gt 0 ] && log_warning "  $skipped other workload(s) were skipped and were not checked."
+        [ -z "$ext_full_names" ] || log_info "  Engine caches left to an external owner: $ext_full_names (see above)."
         so_workload_patch_clear_stale "$out"
-        return 0
+        return "$ext_rc"
     fi
 
     # Counted from the documents, so it survives whatever apply mode does or
@@ -1602,7 +1934,7 @@ llmsm_workload_patch() {
     needs_engine=$(grep -c '^#   engine-cache:' "$tmp" 2>/dev/null) || needs_engine=0
     if [ "$needs_engine" -gt 0 ]; then
         log_warning "$needs_engine model server(s) COMPILE FROM NOTHING every time a replica is added."
-        log_warning "  vLLM keeps its torch.compile, FlashInfer and Triton caches under VLLM_CACHE_ROOT; on no"
+        log_warning "  vLLM keeps its torch.compile, FlashInfer and Triton caches inside the container; on no"
         log_warning "  volume that outlives the pod, no replica finds what the previous one compiled (measured:"
         log_warning "  14 s of torch.compile against 3 s warm, and 8 s more before the API server answered)."
         log_warning "  $out has the pod-spec half, and says which claim to use or create -- and what a node"
@@ -1614,6 +1946,17 @@ llmsm_workload_patch() {
         log_warning "  Engine images ship almost no .pyc, so every container compiles its imports again"
         log_warning "  (measured on vLLM: ~11 s of every start). $out points PYTHONPYCACHEPREFIX at the"
         log_warning "  engine cache, one directory per image."
+    fi
+    needs_fib=$(grep -c '^#   flashinfer:' "$tmp" 2>/dev/null) || needs_fib=0
+    if [ "$needs_fib" -gt 0 ]; then
+        log_warning "$needs_fib model server(s) BUILD THEIR FLASHINFER KERNELS AGAIN on every start."
+        log_warning "  They set FLASHINFER_WORKSPACE_DIR, which FlashInfer does not read (workload-patch wrote"
+        log_warning "  it before v0.12.1). $out sets FLASHINFER_WORKSPACE_BASE under the same path, keyed by"
+        log_warning "  image. It is emitted, not applied: put it in your chart values and remove FLASHINFER_WORKSPACE_DIR."
+    fi
+    if [ "$short_grace" -gt 0 ]; then
+        log_warning "$short_grace model server(s) have a preStop hook but a grace period shorter than, or not checkable against, their drain (see above)."
+        log_warning "  That is not in $out: raise terminationGracePeriodSeconds where the pod spec is owned."
     fi
 
     if [ "$apply" = "true" ]; then
@@ -1698,14 +2041,18 @@ llmsm_workload_patch() {
     log_info "  Apply it where the pod spec is owned -- your modelservice values, or the chart that made it."
     [ "$apply" != "true" ] && log_info "  To patch the live objects anyway: LLMSM_WORKLOAD_PATCH_APPLY=true make workload-patch"
     [ "$unreadable" -eq 1 ] && rc=1
+    [ "$ext_rc" -eq 0 ] || rc=1
     return "$rc"
 }
 
 # so_workload_gaps reports the pod-spec facts that decide whether autoscaling a
-# workload is safe, as \037-separated fields:
+# workload is safe, as ten \037-separated fields:
 #
 #   engine \037 hasPreStop \037 grace \037 hasPVC \037 weightsOnVolume \037 argv
-#     \037 cacheOnVolume \037 image \037 bytecode
+#     \037 cacheOnVolume \037 image \037 bytecode \037 flashinfer
+#
+# flashinfer is "dir:<value>" (FLASHINFER_WORKSPACE_DIR set, _BASE not),
+# "loop" (a guard loop that names only the old variable), or empty.
 #
 # Returns 1 and prints NOTHING when the object cannot be read. That distinction is
 # the point: an empty result used to mean both "no gaps" and "not allowed to
@@ -1775,7 +2122,8 @@ so_workload_gaps() {
              | map(tostring | gsub("[\n\r]"; " ")) | join(" ")) ) as $argv
         | ( ($argv | capture("--download-dir[= ]+(?<d>[^ ]+)").d) // $envdir ) as $dldir
         # The compile caches: torch.compile, FlashInfer, Triton. vLLM keeps them
-        # under VLLM_CACHE_ROOT (its two siblings follow it); unset, they go to
+        # under VLLM_CACHE_ROOT (the patch sets FLASHINFER_WORKSPACE_BASE and
+        # TRITON_CACHE_DIR beside it, and judges the three by it); unset, they go to
         # /tmp and every start compiles from nothing. A durable mount is one
         # whose volume outlives the pod -- a claim or a hostPath. An emptyDir
         # dies with the pod, so a cache under it is a cache for one replica,
@@ -1833,6 +2181,30 @@ so_workload_gaps() {
             elif $byroot != null then "mount:" + $byroot
             elif $byemount != null then "mount:" + $byemount
             else "unset" end ) as $pyc
+        # FlashInfer reads FLASHINFER_WORKSPACE_BASE and keeps its kernels in
+        # .cache/flashinfer under it (under HOME when it is unset).
+        # FLASHINFER_WORKSPACE_DIR is a name inside FlashInfer, never read from
+        # the environment -- and it is what workload-patch wrote before
+        # v0.12.1. An engine that sets it and not FLASHINFER_WORKSPACE_BASE is
+        # "dir:" and its value (empty when it comes from a ConfigMap or a
+        # Secret): its kernels are built again on every start whatever the
+        # other caches do. A command with a `for <v> in <names>` loop whose
+        # names include FLASHINFER_WORKSPACE_DIR and not
+        # FLASHINFER_WORKSPACE_BASE is "loop": the guard written before
+        # v0.12.1, which leaves the new variable unguarded once it is set.
+        # Only the word list of the loop counts: the old name elsewhere in the
+        # command (an unset, an echo, a comment) is not that guard. Anything
+        # else is "": no opinion, not a clean bill.
+        | ( [ $e.env[]? | select(.name == "FLASHINFER_WORKSPACE_BASE") ] | last ) as $fibase
+        | ( [ $e.env[]? | select(.name == "FLASHINFER_WORKSPACE_DIR") ] | last ) as $fidir
+        | ( [ $argv | scan("(?:^|[^A-Za-z0-9_])for +[A-Za-z_][A-Za-z0-9_]* +in +([A-Za-z0-9_ ]*)")
+              | .[0] | split(" ") | select(any(.[]; . == "FLASHINFER_WORKSPACE_DIR")
+                                           and (any(.[]; . == "FLASHINFER_WORKSPACE_BASE") | not)) ]
+            | length > 0 ) as $fiold
+        | ( if ($e | not) or $issim then ""
+            elif ($fibase == null) and ($fidir != null) then "dir:" + ($fidir.value // "")
+            elif $fiold then "loop"
+            else "" end ) as $fi
         | [ ($e.name // ""),
             (if ($e | not) then 0 elif ($e.lifecycle.preStop != null) then 1 else 0 end),
             ($t.spec.terminationGracePeriodSeconds // 30),
@@ -1858,11 +2230,13 @@ so_workload_gaps() {
             # would land inside it on every reader that was not updated.
             $cachevol,
             # The engine image, which keys the bytecode directory, and the
-            # bytecode answer. Every reader takes all nine fields: `read`
+            # bytecode answer. Every reader takes all ten fields: `read`
             # hands the rest of the line to its last variable, so a reader
             # that stopped at cachevol would find these inside it.
             ($e.image // ""),
-            $pyc
+            $pyc,
+            # The FlashInfer answer, last for the same reason.
+            $fi
           ] | join("\u001f")' 2>/dev/null || return 1
 }
 
@@ -2154,16 +2528,53 @@ so_workload_patch_plan() {
             pyckey="" ;;
     esac
 
+    # Engine caches owned externally: only the variables the pod spec leaves
+    # unset are ours (so_cache_owner_plan).
+    if [ "${cown:-}" = external ]; then
+        so_cache_owner_plan
+    fi
+
     case "$cachevol" in
         unset)
             want_engine=1
-            log_warning "  $who COMPILES FROM NOTHING on every start: $engine keeps its torch.compile, FlashInfer and Triton caches under /tmp (VLLM_CACHE_ROOT is unset)${pycwhy}." ;;
+            log_warning "  $who COMPILES FROM NOTHING on every start: $engine keeps its torch.compile, FlashInfer and Triton caches inside the container (VLLM_CACHE_ROOT is unset)${pycwhy}." ;;
         ephemeral:*)
             want_engine=1
             log_warning "  $who COMPILES FROM NOTHING on every start: $engine keeps its compile caches at ${cachevol#ephemeral:}, on no volume that outlives the pod${pycwhy}." ;;
         *)
             [ "$want_pyc" -eq 0 ] \
                 || log_warning "  $who RECOMPILES ITS PYTHON BYTECODE on every start: $engine sets no PYTHONPYCACHEPREFIX, so every container compiles its imports again (measured on vLLM: ~11 s of every start)." ;;
+    esac
+    # FLASHINFER_WORKSPACE_DIR, which FlashInfer does not read and which this
+    # patch wrote before v0.12.1. It never decided anything above -- the
+    # caches are judged by VLLM_CACHE_ROOT -- so a workload patched then reads
+    # as keeping its caches while FlashInfer builds its kernels under HOME on
+    # every start. With the engine-cache half the new variable comes with it;
+    # without it, the FlashInfer half (want_fib) sets FLASHINFER_WORKSPACE_BASE
+    # to the old value keyed by image (so_flashinfer_base): FlashInfer puts
+    # .cache/flashinfer/ under it, so the kernels land under the directory the
+    # old variable named. Once the workload
+    # sets FLASHINFER_WORKSPACE_BASE, fi is empty and this is silent.
+    case "$fi" in
+        dir:*)
+            fibase="${fi#dir:}"
+            if [ "$want_engine" -eq 1 ]; then
+                fibase=""
+                log_warning "  $who sets FLASHINFER_WORKSPACE_DIR, which FlashInfer does not read; the engine-cache half sets FLASHINFER_WORKSPACE_BASE instead -- drop FLASHINFER_WORKSPACE_DIR."
+            elif [[ "$fibase" =~ ^/[A-Za-z0-9._/-]*$ ]]; then
+                want_fib=1
+                local olddir="$fibase"
+                fibase="$(so_flashinfer_base "$olddir" "$image")"
+                log_warning "  $who BUILDS ITS FLASHINFER KERNELS AGAIN on every start: it sets FLASHINFER_WORKSPACE_DIR=$olddir, which FlashInfer does not read, so they go under \$HOME/.cache/flashinfer in the container. Set FLASHINFER_WORKSPACE_BASE=$fibase instead (FlashInfer adds .cache/flashinfer/ under it; the last component keys it by image); see docs/reference/workload-preparation.md#flashinfer-kernels."
+            else
+                # From a ConfigMap or a Secret, or not a plain absolute path:
+                # said, not written into a YAML value.
+                fibase=""
+                log_warning "  $who BUILDS ITS FLASHINFER KERNELS AGAIN on every start: it sets FLASHINFER_WORKSPACE_DIR, which FlashInfer does not read. Set FLASHINFER_WORKSPACE_BASE to the directory it names, from the same source, and drop FLASHINFER_WORKSPACE_DIR; see docs/reference/workload-preparation.md#flashinfer-kernels."
+            fi ;;
+        loop)
+            # Said, never patched: the command belongs to the chart.
+            log_warning "  $who: its command guards FLASHINFER_WORKSPACE_DIR, which FlashInfer does not read, and not FLASHINFER_WORKSPACE_BASE. Replace the whole guard with the one in the emitted file; renaming the variable in the old loop is not enough, since the new guard also checks the FlashInfer tree and who owns it. Unguarded, an engine that cannot write the FlashInfer tree fails instead of falling back. See docs/reference/workload-preparation.md#flashinfer-kernels." ;;
     esac
     # Where the bytecode goes: with the vLLM half, under its new mount; else
     # under the durable mount the engine already has (no new volume); else
@@ -2223,7 +2634,7 @@ so_workload_patch_cache_body() {
     # env, volumeMounts and volumes are each ONE list, filled from whichever
     # halves want them. Two `env:` keys in one mapping is a document yq reads as
     # the second one only, silently, and the API server as invalid.
-    if [ "$want_cache" -eq 1 ] || [ "$want_engine" -eq 1 ] || [ "$want_pyc" -eq 1 ]; then
+    if [ "$want_cache" -eq 1 ] || [ "$want_engine" -eq 1 ] || [ "$want_pyc" -eq 1 ] || [ "$want_fib" -eq 1 ]; then
         echo "        env:"
         if [ "$want_cache" -eq 1 ]; then
             cat <<CACHEENV
@@ -2234,18 +2645,48 @@ so_workload_patch_cache_body() {
           value: ${mountpath}/huggingface
 CACHEENV
         fi
-        if [ "$want_engine" -eq 1 ]; then
+        if [ "$want_engine" -eq 1 ] && [ -n "${eemit:-}" ]; then
+            # Owned externally: only the variables the pod spec does not set,
+            # each on its own; the owner's entries are not written at all.
+            echo "        # Engine caches owned externally ($SO_CACHE_OWNER_ANNOTATION=external):"
+            echo "        # only the cache variables the pod spec does not set are ours."
+            local ev evalue
+            for ev in $eemit; do
+                case "$ev" in
+                    VLLM_CACHE_ROOT) evalue="${emount}/vllm" ;;
+                    FLASHINFER_WORKSPACE_BASE) evalue="$(so_flashinfer_base "${emount}/flashinfer" "${image}")" ;;
+                    TRITON_CACHE_DIR) evalue="${emount}/triton" ;;
+                    *) continue ;;
+                esac
+                echo "        - name: ${ev}"
+                echo "          value: ${evalue}"
+            done
+        elif [ "$want_engine" -eq 1 ]; then
             cat <<ENGINEENV
         # The three caches vLLM keeps between runs. They are keyed by a hash of
         # the engine config, so a changed model, flag or version misses rather
         # than hits stale, and one claim serves every model in the namespace.
+        # FlashInfer is the exception: older releases key its directory by GPU
+        # architecture only, so the base is keyed by the image, as the bytecode
+        # is. FlashInfer adds .cache/flashinfer/ under it, so its kernels and
+        # downloaded cubins land in $(so_flashinfer_base "${emount}/flashinfer" "${image}")/.cache/flashinfer/.
         - name: VLLM_CACHE_ROOT
           value: ${emount}/vllm
-        - name: FLASHINFER_WORKSPACE_DIR
-          value: ${emount}/flashinfer
+        - name: FLASHINFER_WORKSPACE_BASE
+          value: $(so_flashinfer_base "${emount}/flashinfer" "${image}")
         - name: TRITON_CACHE_DIR
           value: ${emount}/triton
 ENGINEENV
+        fi
+        if [ "$want_fib" -eq 1 ]; then
+            cat <<FIBENV
+        # FlashInfer reads FLASHINFER_WORKSPACE_BASE and keeps its kernels in
+        # .cache/flashinfer/ under it. FLASHINFER_WORKSPACE_DIR, which this
+        # replaces, is read by nothing: drop it. If the container command
+        # carries the engine-cache guard, replace it with the one below.
+        - name: FLASHINFER_WORKSPACE_BASE
+          value: ${fibase}
+FIBENV
         fi
         if [ "$want_pyc" -eq 1 ]; then
             cat <<PYCENV
@@ -2431,22 +2872,108 @@ ENGINENEED
     # PYTHONPYCACHEPREFIX set Python reads bytecode ONLY under the prefix and
     # ignores the image's own __pycache__ directories, so a prefix it cannot
     # write (read-only, another UID's key directory, an SELinux label) is
-    # slower than no prefix. hack/check-workload-gaps.sh runs this text.
-    if [ "$want_engine" -eq 1 ] || [ "$want_pyc" -eq 1 ]; then
+    # slower than no prefix. The FlashInfer half alone too: it sets
+    # FLASHINFER_WORKSPACE_BASE, which the old guard does not check, so the
+    # file must carry the guard that replaces it. hack/check-workload-gaps.sh
+    # runs this text.
+    # Owned externally, the guard is still offered: restored files the engine
+    # cannot write make FlashInfer fail instead of compiling.
+    if [ "${cown:-}" = external ]; then
+        cat <<'OWNERGUARD'
+#
+#   Engine caches owned externally: the guard below is offered for whoever
+#   owns the container command. Files the manager restores must be writable
+#   by the engine's user; where they are not, FlashInfer fails instead of
+#   compiling.
+OWNERGUARD
+    fi
+    if [ "$want_engine" -eq 1 ] || [ "$want_pyc" -eq 1 ] || [ "$want_fib" -eq 1 ] || [ "${cown:-}" = external ]; then
         cat <<'ENGINEGUARD'
 #
 #   Keep the engine tolerant of a cache path that turns out not to
 #   be writable: vLLM fails hard on a read-only cache directory unless the
 #   variable is unset first, and a storage hiccup must cost one compile, not
 #   the replica. PYTHONPYCACHEPREFIX too: with it set, Python reads bytecode
-#   only from it, so one it cannot write is slower than none. In the
-#   container command, before the engine starts (the command belongs to the
-#   chart, so it is not patched here):
+#   only from it, so one it cannot write is slower than none. A cache that
+#   another user's engine started first on the node is that user's: an
+#   engine of a second user keeps its own directory beside it, so it is
+#   warm from its own second start and neither user writes the other's
+#   compiled code (on a filesystem that does not report owners, every user
+#   shares it, as before). FlashInfer fails on an entry under its base that
+#   it cannot write when it builds a kernel there, so its whole tree is
+#   checked. In the container command, before the engine starts (the command
+#   belongs to the chart, so it is not patched here). If the command carries
+#   an older copy of this guard,
+#   replace all of it; renaming its variables is not enough:
 #
-#     for v in VLLM_CACHE_ROOT FLASHINFER_WORKSPACE_DIR TRITON_CACHE_DIR PYTHONPYCACHEPREFIX; do
+#     for v in VLLM_CACHE_ROOT FLASHINFER_WORKSPACE_BASE TRITON_CACHE_DIR PYTHONPYCACHEPREFIX; do
 #       eval "d=\${$v:-}"
+#       d=${d%/}
 #       [ -n "$d" ] || continue
-#       if ! mkdir -p "$d" 2>/dev/null || ! touch "$d/.writable" 2>/dev/null; then
+#       if [ "$v" = FLASHINFER_WORKSPACE_BASE ] && ! command -v find >/dev/null 2>&1; then
+#         echo "engine cache $v=$d cannot be checked: this image has no find; using the engine default instead"
+#         unset $v
+#         continue
+#       fi
+#       # Does this filesystem report who owns a file? Some do not (SMB or Azure
+#       # Files with a fixed uid, a FUSE mount, NFSv4 mapping users to nobody):
+#       # a file this process just made reads as someone else's. There owners
+#       # decide nothing, and the check is only that the directory is writable.
+#       ecown=yes
+#       if mkdir -p "$d" 2>/dev/null && ecf=`mktemp "$d/.own.XXXXXX" 2>/dev/null`; then
+#         [ -O "$ecf" ] || ecown=no
+#         rm -f "$ecf"
+#       fi
+#       # The directory itself, then a directory of this user's own beside it,
+#       # else inside it. The first user to start an engine here wrote the
+#       # marker, a plain file, and owns the directory: what that engine made
+#       # under it is that user's. Another user's own directory is taken only
+#       # if it is a real directory this user made (-O, not a link), made 755
+#       # whatever the pod's umask, so no other user can write in it.
+#       ecu=`id -u 2>/dev/null || :`
+#       ecp=
+#       ecbad=
+#       ecmine=
+#       for p in "$d" "$d.uid-$ecu" "$d/.uid-$ecu"; do
+#         if [ "$p" = "$d" ]; then
+#           if [ "$ecown" = no ]; then
+#             touch "$d/.writable" 2>/dev/null || continue
+#           elif [ -L "$d/.writable" ] || ! touch "$d/.writable" 2>/dev/null || [ ! -O "$d/.writable" ]; then
+#             continue
+#           fi
+#           ecmine=yes
+#         else
+#           [ "$ecown" = yes ] && [ -n "$ecu" ] || break
+#           # One made here and then refused (a filesystem that does not
+#           # report owners, seen only now) is removed, not left empty.
+#           ecnew=
+#           if (umask 022; mkdir "$p") 2>/dev/null; then ecnew=yes; elif [ ! -d "$p" ]; then continue; fi
+#           if [ ! -d "$p" ] || [ -L "$p" ] || [ ! -O "$p" ] || ! chmod go-w "$p" 2>/dev/null || ! touch "$p/.writable" 2>/dev/null; then
+#             [ -z "$ecnew" ] || rmdir "$p" 2>/dev/null
+#             continue
+#           fi
+#         fi
+#         # FlashInfer: every entry of the tree, through a link at the top, but
+#         # not another user's own directory in it. A find that fails fails it.
+#         if [ "$v" = FLASHINFER_WORKSPACE_BASE ] && { ecf=`find "$p/" -path "$p/.uid-*" -prune -o ! -type l -exec sh -c 'for f in "$@"; do [ -w "$f" ] || [ ! -e "$f" ] || echo "$f"; done' sh {} + 2>/dev/null || echo find`; [ -n "$ecf" ]; }; then
+#           ecbad=$p
+#           continue
+#         fi
+#         ecp=$p
+#         break
+#       done
+#       if [ "$ecp" = "$d" ]; then
+#         [ "$ecown" = yes ] || echo "engine cache $v=$d: this filesystem does not report file owners; using it because it is writable"
+#       elif [ -n "$ecp" ] && [ -n "$ecmine" ]; then
+#         echo "engine cache $v=$d holds an entry this user cannot write; using $ecp, user $ecu's own"
+#         eval "$v=\$ecp"
+#       elif [ -n "$ecp" ]; then
+#         echo "engine cache $v=$d is another user's; using $ecp, user $ecu's own"
+#         eval "$v=\$ecp"
+#       elif [ -n "$ecbad" ]; then
+#         echo "engine cache $v=$d holds an entry this user cannot write; using the engine default instead"
+#         unset $v
+#       else
 #         echo "engine cache $v=$d is not writable; using the engine default instead"
 #         unset $v
 #       fi
@@ -2485,7 +3012,12 @@ ENGINEGUARD
         # on vLLM 0.26 (torch 2.11): compile 5.1 -> 0.8 s, same output. From
         # 0.27 it is the default (torch >= 2.12), so it is not set there; below
         # 0.26 it was never measured, so it is not set there either.
-        if [ "$want_engine" -eq 1 ] && [ "${LLMSM_ENGINE_CACHE_AOT:-true}" != "false" ]; then
+        # Not for an owner VLLM_CACHE_ROOT: what it compiles is the owner's.
+        local aot_ours=1
+        if [ -n "${eemit:-}" ]; then
+            case " $eemit " in *" VLLM_CACHE_ROOT "*) : ;; *) aot_ours=0 ;; esac
+        fi
+        if [ "$want_engine" -eq 1 ] && [ "$aot_ours" -eq 1 ] && [ "${LLMSM_ENGINE_CACHE_AOT:-true}" != "false" ]; then
             cat <<'AOTGUARD'
 #     # vLLM 0.26 loads its compile as one AOT artefact only when asked (the
 #     # default from 0.27). Released 0.26.x only, a +local suffix included;
@@ -2618,13 +3150,16 @@ so_kv_bytes_read() {
 
 so_workload_patch_doc() {
     local ns="$1" resource="$2" name="$3" pod="$4"
-    local gaps engine prestop grace pvcs onvol argv cachevol image pyc model
+    local gaps engine prestop grace pvcs onvol argv cachevol image pyc fi model
     local want_drain=0 want_cache=0 want_engine=0 grace_want mountpath claim claim_found=0
     local emount evol eclaim esub eclaim_found=0
     # want_pyc: emit PYTHONPYCACHEPREFIX; want_evol: emit the engine-cache
     # volume, for the vLLM caches or for the bytecode alone; pycdir: the mount
     # the bytecode goes under; pyckey: the image key under pycache/.
     local want_pyc=0 want_evol=0 pycdir="" pyckey="" pycwhy="" who model_hint=""
+    # want_fib: emit FLASHINFER_WORKSPACE_BASE alone, at fibase, in place of
+    # a FLASHINFER_WORKSPACE_DIR the workload sets.
+    local want_fib=0 fibase=""
 
     # A LeaderWorkerSet has two pod templates and no drain half; it has its own
     # emitter.
@@ -2640,7 +3175,7 @@ so_workload_patch_doc() {
         log_warning "  Could not read $resource/$name in $ns -- skipped. It is not being reported as healthy; it was not readable."
         return 3
     fi
-    IFS=$'\037' read -r engine prestop grace pvcs onvol argv cachevol image pyc <<< "$gaps"
+    IFS=$'\037' read -r engine prestop grace pvcs onvol argv cachevol image pyc fi <<< "$gaps"
 
     # No identifiable engine means no idea which container to patch, and the
     # fallback that guessed container 0 is what put hooks on routing proxies.
@@ -2650,9 +3185,36 @@ so_workload_patch_doc() {
     fi
 
     [ "${prestop:-0}" -eq 0 ] && want_drain=1
+    # The engine's own drain time (so_drain_times). Without a hook it sizes the
+    # grace period written below; with one, nothing is written and a grace
+    # period too short for it is reported (so_drain_short).
+    local dtimes="" dhook dsleep dtimeout=0 dunread dshort
+    if dtimes="$(so_drain_times "$ns" "$resource" "$name" "$pod" "$engine")"; then
+        IFS=$'\037' read -r dhook dsleep dtimeout dunread <<< "$dtimes"
+    elif [ "$want_drain" -eq 1 ]; then
+        log_warning "  $ns/$name: could not read the pod spec again for --shutdown-timeout; the grace period below is sized without it."
+    fi
+    case ",${dunread:-}," in *,timeout,*)
+        [ "$want_drain" -eq 1 ] && log_warning "  $ns/$name: --shutdown-timeout is not a number this can read; the grace period below is sized without it. Add it to terminationGracePeriodSeconds by hand." ;;
+    esac
+    if [ "$want_drain" -eq 0 ]; then
+        dshort="$(so_drain_short "$ns" "$resource" "$name" "$pod" "$engine" "${grace:-30}" "$dtimes")"
+        if [ -n "$dshort" ]; then
+            log_warning "  $ns/$name: $dshort"
+            short_grace=$(( ${short_grace:-0} + 1 ))
+        fi
+    fi
 
     who="$ns/$name"
+    # Who owns the engine caches (so_cache_owner_read); eemit and ext_fidir
+    # are set by so_cache_owner_plan.
+    local cown cown_raw ccov cours_vol cours_env cstore cstore_eng cshape eemit="" ext_fidir=0
+    if ! so_cache_owner_read "$ns" "$resource" "$name" "$pod" "$engine"; then
+        log_warning "  Could not read $resource/$name in $ns -- skipped. It is not being reported as healthy; it was not readable."
+        return 3
+    fi
     so_workload_patch_plan
+    so_cache_owner_report "$who"
     # A proposal, never a half: it rides along as a comment on whatever
     # document this writes, and on the console either way.
     local kvnote="" kvsay=""
@@ -2662,7 +3224,7 @@ so_workload_patch_doc() {
     local want_gate=0 gate_model="" gate_key="" gate_claim="" gate_vol="" gate_mount="" gate_sub="" gate_dir="" gate_aff="" gate_wait="" gate_init=1
     so_weights_gate_plan "$ns" "$resource" "$name" "$engine"
 
-    [ "$want_drain" -eq 1 ] || [ "$want_cache" -eq 1 ] || [ "$want_engine" -eq 1 ] || [ "$want_pyc" -eq 1 ] || [ "$want_gate" -eq 1 ] || return 0
+    [ "$want_drain" -eq 1 ] || [ "$want_cache" -eq 1 ] || [ "$want_engine" -eq 1 ] || [ "$want_pyc" -eq 1 ] || [ "$want_fib" -eq 1 ] || [ "$want_gate" -eq 1 ] || return 0
     [ -z "$kvsay" ] || log_info "$kvsay"
 
     cat <<HDR
@@ -2682,10 +3244,20 @@ GATEWHY
         # to print the old value in a comment while quietly reducing it.
         grace_want="${LLMSM_DRAIN_GRACE_SECONDS:-120}"
         [ "${grace:-30}" -gt "$grace_want" ] && grace_want="$grace"
+        # ...nor set it below what the drain needs: the preStop sleep, then the
+        # engine's --shutdown-timeout, then the margin.
+        local dneed=$(( $(so_drain_int "${LLMSM_DRAIN_SLEEP_SECONDS:-45}" 45) + ${dtimeout:-0} + SO_DRAIN_MARGIN_SECONDS ))
+        [ "$dneed" -gt "$grace_want" ] && grace_want="$dneed"
         cat <<DRAINWHY
 #   drain: ${engine} declares no preStop hook; terminationGracePeriodSeconds is ${grace:-30}.
 #          A replica removed mid-stream cuts the responses it is still writing.
 DRAINWHY
+        if [ "${dtimeout:-0}" -gt 0 ]; then
+            cat <<DRAINTIMEOUT
+#          Its --shutdown-timeout is ${dtimeout} s, so the drain needs ${LLMSM_DRAIN_SLEEP_SECONDS:-45} s of preStop
+#          + ${dtimeout} s + ${SO_DRAIN_MARGIN_SECONDS} s = ${dneed} s.
+DRAINTIMEOUT
+        fi
     fi
     if [ "$want_cache" -eq 1 ]; then
         cat <<CACHEWHY
@@ -2693,17 +3265,24 @@ DRAINWHY
 #          mounted volume, so every scale-up fetches the weights again.
 CACHEWHY
     fi
-    if [ "$want_engine" -eq 1 ]; then
+    if [ "$want_engine" -eq 1 ] && [ "$cown" != external ]; then
         cat <<ENGINEWHY
 #   engine-cache: the compile caches (torch.compile, FlashInfer, Triton) are on
 #          no volume that outlives the pod, so every start compiles from nothing.
 ENGINEWHY
     fi
+    [ "$cown" != external ] || so_cache_owner_comment
     if [ "$want_pyc" -eq 1 ]; then
         cat <<PYCWHY
 #   bytecode: ${engine} sets no PYTHONPYCACHEPREFIX, so every container compiles
 #          its Python imports again (measured on vLLM: ~11 s of every start).
 PYCWHY
+    fi
+    if [ "$want_fib" -eq 1 ]; then
+        cat <<FIBWHY
+#   flashinfer: ${engine} sets FLASHINFER_WORKSPACE_DIR, which FlashInfer does not
+#          read, so it builds its kernels again under \$HOME on every start.
+FIBWHY
     fi
     [ -z "$kvnote" ] || printf '%s\n' "$kvnote"
     cat <<HEAD
@@ -2724,7 +3303,8 @@ HEAD
         cat <<GRACE
       # The kubelet sends SIGKILL when this expires, hook or not, so it is the
       # total budget rather than the drain window. The drain window is the
-      # preStop sleep below; this only has to be comfortably larger.
+      # preStop sleep below plus the engine's --shutdown-timeout; this covers
+      # both with at least ${SO_DRAIN_MARGIN_SECONDS} s to spare.
       terminationGracePeriodSeconds: ${grace_want}
 GRACE
     fi
@@ -3042,12 +3622,19 @@ GATENOTE
 # patch.
 so_workload_patch_doc_lws() {
     local ns="$1" name="$2" obj tmpls t pod gaps label halves summary="" i n=0
-    local engine prestop grace pvcs onvol argv cachevol image pyc model
+    local engine prestop grace pvcs onvol argv cachevol image pyc fi model
     local who model_hint="" want_cache=0 want_engine=0 want_pyc=0 want_evol=0 pycdir="" pyckey="" pycwhy=""
+    local want_fib=0 fibase=""
     local mountpath claim claim_found=0 emount evol eclaim esub eclaim_found=0
-    local any_cache=0 any_engine=0 any_pyc=0 any_evol=0 first_model=""
+    local any_cache=0 any_engine=0 any_pyc=0 any_evol=0 any_fib=0 first_model=""
     local plan_lws=1 hooked=1 lgrace="" wgrace=""
+    local dshort="" lws_short=0
     local -a t_name=() t_engine=() t_image=() t_cache=() t_eng=() t_pyc=() t_evol=() t_pycdir=() t_pyckey=()
+    local -a t_fib=() t_fibase=()
+    # Engine-cache owner, per template (so_cache_owner_read).
+    local cown cown_raw ccov cours_vol cours_env cstore cstore_eng cshape eemit="" ext_fidir=0
+    local owner_pairs="" any_ext=0 any_engine_ours=0 any_eemit="" all_eemit=1
+    local -a t_eemit=() t_cown=()
 
     if ! obj="$(kubectl get leaderworkersets "$name" -n "$ns" -o json 2>/dev/null)" || [ -z "$obj" ] \
        || ! tmpls="$(printf '%s' "$obj" | jq -r '(.spec.leaderWorkerTemplate // {}) as $w
@@ -3069,14 +3656,29 @@ so_workload_patch_doc_lws() {
             log_warning "  Could not read leaderworkersets/$name in $ns -- skipped. It is not being reported as healthy; it was not readable."
             return 3
         fi
-        IFS=$'\037' read -r engine prestop grace pvcs onvol argv cachevol image pyc <<< "$gaps"
+        IFS=$'\037' read -r engine prestop grace pvcs onvol argv cachevol image pyc fi <<< "$gaps"
         if [ -z "$engine" ]; then
             log_warning "  No vLLM or SGLang container found in the $t of LeaderWorkerSet $ns/$name -- that template is skipped rather than guessing which one serves."
             continue
         fi
         want_cache=0 want_engine=0 want_pyc=0 want_evol=0 pycdir="" pyckey="" pycwhy="" model=""
+        want_fib=0 fibase=""
         who="$ns/$name ($t)"
+        eemit="" ext_fidir=0
+        if ! so_cache_owner_read "$ns" leaderworkersets "$name" "$pod" "$engine"; then
+            log_warning "  Could not read leaderworkersets/$name in $ns -- skipped. It is not being reported as healthy; it was not readable."
+            return 3
+        fi
         so_workload_patch_plan
+        so_cache_owner_report "$who"
+        owner_pairs="${owner_pairs:+$owner_pairs }$t=${cown:-none}"
+        t_eemit[n]="$eemit" t_cown[n]="$cown"
+        if [ "$cown" = external ]; then
+            any_ext=1
+            any_eemit="${any_eemit:+$any_eemit }$eemit"
+        elif [ "$want_engine" -eq 1 ]; then
+            any_engine_ours=1 all_eemit=0
+        fi
         if [ -z "$model" ] && [ -n "$argv" ]; then
             log_warning "  $who: the model could not be identified from the command (passed in a variable?), so whether its weights persist was not judged."
         fi
@@ -3084,18 +3686,33 @@ so_workload_patch_doc_lws() {
         so_weights_lws_notice "$ns" "$name" "$t" "$engine" "$obj"
         [ "${prestop:-0}" -eq 1 ] || hooked=0
         case "$t" in leaderTemplate) lgrace="${grace:-30}" ;; workerTemplate) wgrace="${grace:-30}" ;; esac
+        # A hooked template whose grace period is shorter than its own drain
+        # (so_drain_short): said per template, counted once per LWS below.
+        if [ "${prestop:-0}" -eq 1 ]; then
+            dshort="$(so_drain_short "$ns" leaderworkersets "$name" "$pod" "$engine" "${grace:-30}")"
+            if [ -n "$dshort" ]; then
+                log_warning "  LeaderWorkerSet $ns/$name ($t): $dshort"
+                lws_short=1
+            fi
+        fi
         [ "$want_cache" -eq 1 ] && [ -z "$first_model" ] && first_model="$model"
         t_name[n]="$t" t_engine[n]="$engine" t_image[n]="$image"
         t_cache[n]="$want_cache" t_eng[n]="$want_engine" t_pyc[n]="$want_pyc" t_evol[n]="$want_evol"
-        t_pycdir[n]="$pycdir" t_pyckey[n]="$pyckey"
+        t_pycdir[n]="$pycdir" t_pyckey[n]="$pyckey" t_fib[n]="$want_fib" t_fibase[n]="$fibase"
         [ "$want_cache" -eq 1 ] && any_cache=1
         [ "$want_engine" -eq 1 ] && any_engine=1
         [ "$want_pyc" -eq 1 ] && any_pyc=1
         [ "$want_evol" -eq 1 ] && any_evol=1
+        [ "$want_fib" -eq 1 ] && any_fib=1
         halves=""
         [ "$want_cache" -eq 1 ] && halves="$halves, weights"
-        [ "$want_engine" -eq 1 ] && halves="$halves, engine-cache"
+        if [ "$want_engine" -eq 1 ] && [ -n "$eemit" ]; then
+            halves="$halves, engine-cache (only $eemit; owned externally)"
+        elif [ "$want_engine" -eq 1 ]; then
+            halves="$halves, engine-cache"
+        fi
         [ "$want_pyc" -eq 1 ] && halves="$halves, bytecode"
+        [ "$want_fib" -eq 1 ] && halves="$halves, flashinfer"
         [ -n "$halves" ] || halves=", nothing"
         label="$t"
         [ "$tmpls" = "workerTemplate" ] && label="workerTemplate (leader and workers)"
@@ -3104,15 +3721,18 @@ so_workload_patch_doc_lws() {
     done
 
     [ "$n" -gt 0 ] || return 2
+    so_cache_owner_lws_line "LeaderWorkerSet $ns/$name" "$owner_pairs"
     # No drain half is ever written, so the line says what to do by hand --
     # and stays quiet once every template has a hook and the worker outlasts
     # the leader.
     if [ "$hooked" -eq 0 ] || { [ -n "$lgrace" ] && [ -n "$wgrace" ] && [ "$wgrace" -lt "$lgrace" ]; }; then
         log_warning "  LeaderWorkerSet $ns/$name: no drain half -- a worker that stops first aborts the leader's in-flight generations whatever hook either pod has. Add a preStop to the leader AND the worker, with the worker terminationGracePeriodSeconds at least the leader one; see docs/reference/workload-preparation.md#on-a-leaderworkerset."
         lws_undrained=$(( ${lws_undrained:-0} + 1 ))
+    elif [ "$lws_short" -eq 1 ]; then
+        short_grace=$(( ${short_grace:-0} + 1 ))
     fi
     # Checked and nothing missing: 0, the same answer a healthy Deployment gets.
-    [ "$any_cache" -eq 1 ] || [ "$any_engine" -eq 1 ] || [ "$any_pyc" -eq 1 ] || return 0
+    [ "$any_cache" -eq 1 ] || [ "$any_engine" -eq 1 ] || [ "$any_pyc" -eq 1 ] || [ "$any_fib" -eq 1 ] || return 0
 
     so_workload_patch_claims "$any_cache" "$any_evol"
 
@@ -3126,17 +3746,28 @@ HDR
 #          mounted volume, so every scale-up fetches the weights again.
 CACHEWHY
     fi
-    if [ "$any_engine" -eq 1 ]; then
+    if [ "$any_engine_ours" -eq 1 ]; then
         cat <<ENGINEWHY
 #   engine-cache: the compile caches (torch.compile, FlashInfer, Triton) are on
 #          no volume that outlives the pod, so every start compiles from nothing.
 ENGINEWHY
     fi
+    for ((i = 0; i < n; i++)); do
+        [ "${t_cown[i]}" = external ] || continue
+        eemit="${t_eemit[i]}" want_pyc="${t_pyc[i]}"
+        so_cache_owner_comment "${t_name[i]}"
+    done
     if [ "$any_pyc" -eq 1 ]; then
         cat <<PYCWHY
 #   bytecode: the engine sets no PYTHONPYCACHEPREFIX, so every container compiles
 #          its Python imports again (measured on vLLM: ~11 s of every start).
 PYCWHY
+    fi
+    if [ "$any_fib" -eq 1 ]; then
+        cat <<FIBWHY
+#   flashinfer: the engine sets FLASHINFER_WORKSPACE_DIR, which FlashInfer does
+#          not read, so it builds its kernels again under \$HOME on every start.
+FIBWHY
     fi
     printf '%s\n' "#   templates:"
     printf '%s' "$summary"
@@ -3163,7 +3794,9 @@ HEAD
     for ((i = 0; i < n; i++)); do
         want_cache="${t_cache[i]}" want_engine="${t_eng[i]}" want_pyc="${t_pyc[i]}" want_evol="${t_evol[i]}"
         pycdir="${t_pycdir[i]}" pyckey="${t_pyckey[i]}" image="${t_image[i]}"
-        [ "$want_cache" -eq 1 ] || [ "$want_engine" -eq 1 ] || [ "$want_pyc" -eq 1 ] || continue
+        want_fib="${t_fib[i]}" fibase="${t_fibase[i]}"
+        eemit="${t_eemit[i]}"
+        [ "$want_cache" -eq 1 ] || [ "$want_engine" -eq 1 ] || [ "$want_pyc" -eq 1 ] || [ "$want_fib" -eq 1 ] || continue
         cat <<TEMPLATE
     ${t_name[i]}:
       spec:
@@ -3172,9 +3805,14 @@ HEAD
 TEMPLATE
         so_workload_patch_cache_body | sed 's/^/  /'
     done
-    want_cache="$any_cache" want_engine="$any_engine" want_pyc="$any_pyc" want_evol="$any_evol"
+    want_cache="$any_cache" want_engine="$any_engine" want_pyc="$any_pyc" want_evol="$any_evol" want_fib="$any_fib"
+    # The notes see the group: the owner guard when any template is owned
+    # externally, and the AOT line only when some template's VLLM_CACHE_ROOT
+    # is ours.
+    cown=""; [ "$any_ext" -eq 0 ] || cown=external
+    eemit=""; [ "$all_eemit" -eq 0 ] || eemit="${any_eemit:-none}"
     so_workload_patch_notes
-    if [ "$any_engine" -eq 1 ] || [ "$any_pyc" -eq 1 ]; then
+    if [ "$any_engine" -eq 1 ] || [ "$any_pyc" -eq 1 ] || [ "$any_fib" -eq 1 ]; then
         cat <<'LWSGUARD'
 #
 #   On a LeaderWorkerSet the guard goes in the leader command AND the worker
@@ -3185,9 +3823,98 @@ LWSGUARD
     fi
 }
 
+# SO_DRAIN_MARGIN_SECONDS is what the grace period keeps beyond the preStop
+# sleep and the engine's --shutdown-timeout: the engine still has to exit after
+# its drain ends, and the kubelet does not wait for that.
+SO_DRAIN_MARGIN_SECONDS=15
+
+# so_drain_int prints $1 when it is a whole number of seconds (at most nine
+# digits, read as decimal), else $2. Arithmetic on a value like `45s` would
+# otherwise end the whole run, not just one line.
+so_drain_int() {
+    case "$1" in
+        ""|*[!0-9]*|??????????*) printf '%s' "$2" ;;
+        *) printf '%s' "$(( 10#$1 ))" ;;
+    esac
+}
+
+# so_drain_times prints how long the engine container $5 of the pod template
+# at $4 takes to drain, as four \037-separated fields:
+#
+#   hook \037 sleep \037 timeout \037 unread
+#
+# hook is 1 when the container has a preStop hook. sleep is how long that hook
+# sleeps: a sleep action's seconds, or the sum of every `sleep N` (N, Ns or Nm)
+# in an exec hook; 0 when it has neither. timeout is the engine's
+# --shutdown-timeout, the last one on the command line as argparse reads it;
+# 0 when it is not set. vLLM waits up to that long for in-flight requests after
+# SIGTERM, and SIGTERM comes only once the hook ends, so the pod needs
+# sleep + timeout before the kubelet kills it.
+#
+# unread names what is there but is not a number this can read: "sleep" (a
+# hook with no sleep in it, an httpGet, `sleep infinity`), "timeout" (a
+# variable), or both, comma-separated. Each then counts as 0 s, so a grace
+# period found too short from these numbers is too short in fact.
+#
+# The template falls back from leaderTemplate to workerTemplate the way
+# so_workload_gaps does, and the container is the one so_workload_gaps chose.
+# Returns 1 and prints nothing when the object cannot be read.
+so_drain_times() {
+    local ns="$1" resource="$2" name="$3" pod="$4" engine="$5" out
+    out=$(kubectl get "$resource" "$name" -n "$ns" -o json 2>/dev/null) || return 1
+    [ -n "$out" ] || return 1
+    # NOTE: no apostrophes in this program; it is a single-quoted shell string.
+    printf '%s' "$out" | jq -r --argjson p "$pod" --arg c "$engine" '
+        ( getpath($p)
+          // (if ($p | length) > 0 and ($p | last) == "leaderTemplate"
+              then getpath($p[:-1] + ["workerTemplate"]) else null end)
+          // {} ) as $t
+        | ([ $t.spec.containers[]? | select(.name == $c) ] | first) as $e
+        | ($e.lifecycle.preStop // null) as $h
+        | ( ($h.exec.command // []) | map(tostring | gsub("[\n\r]"; " ")) | join(" ") ) as $hcmd
+        | [ $hcmd | scan("(?:^|[^A-Za-z0-9_.-])sleep[ \t]+([0-9]{1,9})([sm]?)(?![A-Za-z0-9_.])")
+            | (.[0] | tonumber) * (if .[1] == "m" then 60 else 1 end) ] as $sleeps
+        | ( ($h.sleep.seconds | type) == "number" and $h.sleep.seconds >= 0 and $h.sleep.seconds < 1000000000 ) as $action
+        | ( if $h == null then 0 elif $action then $h.sleep.seconds else ($sleeps | add // 0) end ) as $sleep
+        | ( $h != null and ($action | not) and ($sleeps | length) == 0 ) as $sleepunread
+        | ( (($e.command // []) + ($e.args // [])) | map(tostring | gsub("[\n\r]"; " ")) | join(" ") ) as $argv
+        | ( [ $argv | scan("(?:^|[^A-Za-z0-9_-])--shutdown[-_]timeout(?:=|[ \t]+)([^ \t;&|]*)")
+              | .[0] | gsub("[\"" + ([39] | implode) + "]"; "") ] | last ) as $to
+        | ( $to != null and ($to | test("^[0-9]{1,9}$")) ) as $toread
+        | [ (if $h == null then 0 else 1 end),
+            $sleep,
+            (if $toread then ($to | tonumber) else 0 end),
+            ([ (if $sleepunread then "sleep" else empty end),
+               (if $to != null and ($toread | not) then "timeout" else empty end) ] | join(","))
+          ] | map(tostring) | join("\u001f")' 2>/dev/null || return 1
+}
+
+# so_drain_short prints why the grace period $6 of the engine $5 is too short
+# for the drain its own pod spec asks for, and nothing when it is long enough
+# or the engine has no preStop hook (so_drain_note says that). The rule:
+# sleep + --shutdown-timeout + the margin. $7, when given, is what
+# so_drain_times already printed for this template, so it is not read twice.
+# An object that cannot be read is said to be unknown, never long enough.
+so_drain_short() {
+    local ns="$1" resource="$2" name="$3" pod="$4" engine="$5" grace="${6:-30}" times="${7:-}"
+    local hook sleep timeout unread need extra=""
+    if [ -z "$times" ] && ! times="$(so_drain_times "$ns" "$resource" "$name" "$pod" "$engine")"; then
+        printf '%s' "Could not read the pod spec again, so whether terminationGracePeriodSeconds (${grace}) covers the preStop hook and --shutdown-timeout of ${engine} is unknown -- this is not a report that it does."
+        return 0
+    fi
+    IFS=$'\037' read -r hook sleep timeout unread <<< "$times"
+    [ "${hook:-0}" -eq 1 ] || return 0
+    need=$(( sleep + timeout + SO_DRAIN_MARGIN_SECONDS ))
+    [ "$grace" -lt "$need" ] || return 0
+    case ",$unread," in *,sleep,*) extra="${extra} The hook's own duration could not be read and counts as 0 s." ;; esac
+    case ",$unread," in *,timeout,*) extra="${extra} --shutdown-timeout is not a number this can read and counts as 0 s." ;; esac
+    printf '%s' "Scale-down can still cut in-flight requests: ${engine} has a preStop hook, but draining needs ${sleep} s of preStop + ${timeout} s of --shutdown-timeout + ${SO_DRAIN_MARGIN_SECONDS} s = ${need} s, and terminationGracePeriodSeconds is ${grace}; the kubelet kills the pod then.${extra} Set terminationGracePeriodSeconds to at least ${need} where the pod spec is owned -- see docs/reference/workload-preparation.md#sizing-the-grace-period."
+}
+
 so_drain_note() {
     local ns="$1" resource="$2" name="$3" pod="$4"
-    local gaps engine prestop grace pvcs onvol argv cachevol image pyc
+    local gaps engine prestop grace pvcs onvol argv cachevol image pyc fi
+    local times hook sleep timeout unread hint=""
 
     # preStop is checked on the ENGINE, not pod-wide. The previous copy counted
     # containers with a hook across the whole pod, so an llm-d deployment whose
@@ -3197,13 +3924,23 @@ so_drain_note() {
         printf '%s' "Could not read the pod spec, so whether scale-down drains cleanly is unknown -- this is not a report that it does."
         return 0
     fi
-    IFS=$'\037' read -r engine prestop grace pvcs onvol argv cachevol image pyc <<< "$gaps"
+    IFS=$'\037' read -r engine prestop grace pvcs onvol argv cachevol image pyc fi <<< "$gaps"
     [ -n "$engine" ] || return 0
-    # A hook of any shape counts. Whether it drains for long enough is the
-    # operator's judgement, and guessing at a threshold would produce a warning
-    # nobody can act on.
-    [ "${prestop:-0}" -gt 0 ] && return 0
-    printf '%s' "Scale-down will cut in-flight requests: ${engine} declares no preStop hook, and terminationGracePeriodSeconds is ${grace:-30}. A replica removed mid-stream terminates the responses it is still writing. The pod spec belongs to the model server's chart rather than to the scaling manager -- see docs/reference/operations.md#draining-before-scale-down."
+    # A hook of any shape counts as a hook. Whether the grace period covers it
+    # is judged only from what the pod spec itself states: the hook's sleep and
+    # the engine's --shutdown-timeout (so_drain_short).
+    if [ "${prestop:-0}" -gt 0 ]; then
+        so_drain_short "$ns" "$resource" "$name" "$pod" "$engine" "${grace:-30}"
+        return 0
+    fi
+    if times="$(so_drain_times "$ns" "$resource" "$name" "$pod" "$engine")"; then
+        IFS=$'\037' read -r hook sleep timeout unread <<< "$times"
+        local dsl
+        dsl="$(so_drain_int "${LLMSM_DRAIN_SLEEP_SECONDS:-45}" 45)"
+        [ "${timeout:-0}" -gt 0 ] && hint=" Its --shutdown-timeout is ${timeout} s, so with a ${dsl} s preStop the grace period needs at least $(( dsl + timeout + SO_DRAIN_MARGIN_SECONDS )) s."
+        case ",$unread," in *,timeout,*) hint=" Its --shutdown-timeout is not a number this can read; the grace period needs a ${dsl} s preStop, that timeout and ${SO_DRAIN_MARGIN_SECONDS} s more." ;; esac
+    fi
+    printf '%s' "Scale-down will cut in-flight requests: ${engine} declares no preStop hook, and terminationGracePeriodSeconds is ${grace:-30}. A replica removed mid-stream terminates the responses it is still writing.${hint} The pod spec belongs to the model server's chart rather than to the scaling manager -- see docs/reference/workload-preparation.md#draining-before-scale-down."
     return 0
 }
 

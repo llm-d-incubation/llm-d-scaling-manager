@@ -19,7 +19,9 @@ type replicasAnswer struct {
 	// query is the question as priced: the prefill knee may set its rate.
 	// ttft is the TTFT asked, nil with none; headroom the operating point's
 	// fraction of the knee.
-	query    whatif.ReplicasQuery
+	query whatif.ReplicasQuery
+	// tpotQ is the TPOT percentile asked, 0 with none.
+	tpotQ    float64
 	ttft     *operatingTTFT
 	headroom float64
 }
@@ -104,6 +106,7 @@ func replicasToSLO(ctx context.Context, args []string, out, warn io.Writer) erro
 			fleet = fleets[i]
 		}
 		a, priced := replicasAt(pv, fleet, ttft, query, given, h, r)
+		a.tpotQ = q
 		answers = append(answers, a)
 		results = append(results, priced...)
 	}
@@ -138,8 +141,9 @@ func replicasToSLO(ctx context.Context, args []string, out, warn io.Writer) erro
 				in.TPOT = f.tpotInputs(st, 0, q, a.ratio)
 			}
 			w.Roles = append(w.Roles, wireRole{Role: "decode", Variant: a.pv.state.Variant, Inputs: in, Results: wireResults{
-				Knee: toWire(a.slo.KneeRate, unitRate), OperatingRate: toWire(a.slo.Rate, unitRate),
-				MeanTPOT: toWire(a.slo.MeanTPOT, unitSeconds), PercentileTPOT: toWire(a.slo.PercentileTPOT, unitSeconds),
+				Knee: validated(toWire(a.slo.KneeRate, unitRate), decodeKneeValidation(a.class(), a.slo.KneeRate)), OperatingRate: toWire(a.slo.Rate, unitRate),
+				MeanTPOT:       validated(toWire(a.slo.MeanTPOT, unitSeconds), a.tpotValidation(0, a.slo.MeanTPOT)),
+				PercentileTPOT: validated(toWire(a.slo.PercentileTPOT, unitSeconds), a.tpotValidation(q, a.slo.PercentileTPOT)),
 			}})
 			if a.ttft != nil {
 				w.Roles = append(w.Roles, a.ttft.wire())
@@ -191,6 +195,10 @@ func replicasAt(pv pricedVariant, fleet *pricedFleet, ttft *ttftQuestion, query 
 		priced = append(priced, o.results()...)
 	}
 	slo := whatif.SLOAtReplicas(pv.decode, query)
+	// The rate the TPOTs are priced at, before an operating point's TTFT
+	// rewrites the answer (onRate). A refused rate reads as 0, which
+	// withLoopGain skips.
+	rate, _ := valueOf(slo.Rate)
 	if slo.PercentileTPOT != nil {
 		slo.PercentileTPOT = withRatioRefusal(slo.PercentileTPOT, r.refused)
 	}
@@ -204,13 +212,14 @@ func replicasAt(pv pricedVariant, fleet *pricedFleet, ttft *ttftQuestion, query 
 		slo.Rate = pv.band(slo.Rate, on(func(s whatif.DecodeSLO) whatif.Result { return s.Rate }))
 	}
 	slo.Rate = pv.qualify(slo.Rate)
-	slo.MeanTPOT = pv.qualify(pv.band(slo.MeanTPOT, on(func(s whatif.DecodeSLO) whatif.Result { return s.MeanTPOT })))
+	slo.MeanTPOT = pv.withLoopGain(pv.qualify(pv.band(slo.MeanTPOT, on(func(s whatif.DecodeSLO) whatif.Result { return s.MeanTPOT }))), rate)
 	if at != nil {
 		slo.Rate, slo.MeanTPOT = at.onRate(at.onDecode(slo.Rate)), at.onDecode(slo.MeanTPOT)
 	}
 	if slo.PercentileTPOT != nil {
 		p := pv.band(slo.PercentileTPOT, on(func(s whatif.DecodeSLO) whatif.Result { return s.PercentileTPOT }))
-		slo.PercentileTPOT = pv.qualify(onRatio(p, r.ratio, r.flags))
+		p = onHostBound(p, pv, r)
+		slo.PercentileTPOT = pv.withLoopGain(pv.qualify(onRatio(p, r.ratio, pv.tpotFlags(r, true))), rate)
 		if at != nil {
 			slo.PercentileTPOT = at.onDecode(slo.PercentileTPOT)
 		}
@@ -258,8 +267,9 @@ func writeReplicasText(out io.Writer, f *answerFlags, st *learnreplay.State, var
 		if u, ok := a.slo.KneeRate.(whatif.Unanswerable); ok {
 			fmt.Fprintf(&b, "%-16s%s\n", "decode", refusedText(u))
 			fmt.Fprintf(&b, "%-16s%s\n", "shape", a.pv.shapeText())
-			fmt.Fprintf(&b, "%-16s%s\n", "engine", engineRowText(a.pv.state.Params))
+			fmt.Fprintf(&b, "%-16s%s\n", "engine", engineRowText(&a.pv.state))
 			checkRow(&b, "%-16s%s\n", "line check", a.pv)
+			itlBRow(&b, "%-16s%s\n", "ITL B", a.pv)
 			if a.ttft != nil {
 				a.ttft.writeRows(&b)
 				flagsLine(&b, a.pv, a.ttft.results()...)
@@ -267,7 +277,8 @@ func writeReplicasText(out io.Writer, f *answerFlags, st *learnreplay.State, var
 			continue
 		}
 		knee := a.slo.KneeRate.(whatif.Answer)
-		row(&b, "knee", rateText(knee.Value), "", fmt.Sprintf("decode, %s binds at fill %.3f", boundText(knee.Basis.BoundBy), knee.Basis.Fill))
+		row(&b, "knee", rateText(knee.Value), "", fmt.Sprintf("decode, %s binds at fill %.3f; %s", boundText(knee.Basis.BoundBy), knee.Basis.Fill,
+			decodeKneeValidation(a.class(), knee)))
 		switch r := a.slo.Rate.(type) {
 		case whatif.Answer:
 			why := "--rate"
@@ -282,28 +293,30 @@ func writeReplicasText(out io.Writer, f *answerFlags, st *learnreplay.State, var
 				}
 				why = fmt.Sprintf("%s x %s (%s)", num(a.headroom), of, src)
 				if a.ttft != nil && a.ttft.prefillBinds {
-					why += "; " + a.ttft.fleet.verdict()
+					why += "; prefill knee " + a.ttft.fleet.verdict(a.ttft.fleet.kneeValidation(a.ttft.knee))
 				}
 			}
 			row(&b, "operating rate", rateText(r.Value), spanText(r.Sensitivity, "%.2f", 1, false), why)
 		case whatif.Unanswerable:
 			fmt.Fprintf(&b, "%-16s%s\n", "operating rate", refusedText(r))
 		}
-		tpotRow(&b, "mean TPOT", a.slo.MeanTPOT, lineText(a.pv)+a.ttft.decodeNote())
+		tpotRow(&b, "mean TPOT", a.slo.MeanTPOT, lineText(a.pv)+a.ttft.decodeNote()+"; "+a.tpotValidation(0, a.slo.MeanTPOT).String())
 		if a.slo.PercentileTPOT != nil {
-			tpotRow(&b, "TPOT p"+strings.TrimPrefix(pct, "p"), a.slo.PercentileTPOT, "per request; "+f.ratioNote(st, a.ratio)+a.ttft.decodeNote())
+			tpotRow(&b, "TPOT p"+strings.TrimPrefix(pct, "p"), a.slo.PercentileTPOT, "per request; "+f.ratioNote(st, a.ratio)+a.ttft.decodeNote()+"; "+a.tpotValidation(a.tpotQ, a.slo.PercentileTPOT).String())
 		}
 		if a.ttft != nil {
 			a.ttft.writeRows(&b)
 		}
 		fmt.Fprintf(&b, "%-16s%s\n", "shape", a.pv.shapeText())
-		fmt.Fprintf(&b, "%-16s%s\n", "engine", engineRowText(a.pv.state.Params))
+		fmt.Fprintf(&b, "%-16s%s\n", "engine", engineRowText(&a.pv.state))
 		checkRow(&b, "%-16s%s\n", "line check", a.pv)
+		itlBRow(&b, "%-16s%s\n", "ITL B", a.pv)
 		results := []whatif.Result{a.slo.KneeRate, a.slo.Rate, a.slo.MeanTPOT, a.slo.PercentileTPOT}
 		if a.ttft != nil {
 			results = append(results, a.ttft.results()...)
 		}
 		flagsLine(&b, a.pv, results...)
+		b.WriteString(kappaNote("", kappaAt{"the operating rate", kappaOf(a.slo.Rate)}, kappaAt{"the knee", kappaOf(a.slo.KneeRate)}))
 	}
 	if none != nil {
 		fmt.Fprintf(&b, "%-16s%s\n", "decode", refusedText(*none))
@@ -315,6 +328,9 @@ func writeReplicasText(out io.Writer, f *answerFlags, st *learnreplay.State, var
 	b.WriteString(footer(st, variants) + "\n")
 	if len(fleets) > 0 {
 		b.WriteString(footerNote(fleets) + "\n")
+		if n := busyFleetNote(fleets); n != "" {
+			b.WriteString(n + "\n")
+		}
 	}
 	_, err := io.WriteString(out, b.String())
 	return err
@@ -327,18 +343,38 @@ func checkRow(b *strings.Builder, layout, label string, pv pricedVariant) {
 	}
 }
 
+// itlBRow prints what --assume-itl-b did to the line, none when it was not
+// set.
+func itlBRow(b *strings.Builder, layout, label string, pv pricedVariant) {
+	if s := pv.itlBRowText(); s != "" {
+		fmt.Fprintf(b, layout, label, s)
+	}
+}
+
 // tpotRow is one TPOT row: the value in ms, its band, and its basis.
 func tpotRow(b *strings.Builder, label string, r whatif.Result, basis string) {
 	switch v := r.(type) {
 	case whatif.Answer:
 		band := ""
 		if v.Band != nil {
-			band = fmt.Sprintf("[%.2f .. %.2f]", 1000*v.Band.Lo, 1000*v.Band.Hi)
+			band = fmt.Sprintf("[%.2f .. %.2f%s]", 1000*v.Band.Lo, 1000*v.Band.Hi, fewBlocksText(*v.Band))
 		}
 		row(b, label, fmt.Sprintf("%.2f ms", 1000*v.Value), band, basis)
 	case whatif.Unanswerable:
 		fmt.Fprintf(b, "%-16s%s\n", label, refusedText(v))
 	}
+}
+
+// fewBlocksText names a band's effective sample size where it is under
+// whatif.FewBlocks: "; 2 blocks", the band widened for it. Empty otherwise.
+func fewBlocksText(b whatif.Interval) string {
+	if b.Blocks < 1 || b.Blocks >= whatif.FewBlocks {
+		return ""
+	}
+	if b.Blocks == 1 {
+		return "; 1 block"
+	}
+	return fmt.Sprintf("; %d blocks", b.Blocks)
 }
 
 // row is one line of question 2's output: the label, the value, and, for a
@@ -349,4 +385,24 @@ func row(b *strings.Builder, label, value, band, basis string) {
 		return
 	}
 	fmt.Fprintf(b, "%-16s%-12s%-16s %s\n", label, value, band, basis)
+}
+
+// tpotValidation judges one of the answer's TPOTs, read at its operating
+// rate: the mean (q 0) or a percentile.
+func (a replicasAnswer) tpotValidation(q float64, r whatif.Result) whatif.Validation {
+	rate := 0.0
+	if v, ok := a.slo.Rate.(whatif.Answer); ok {
+		rate = v.Value
+	}
+	return tpotValidation(a.class(), q, rate, a.slo.KneeRate, r)
+}
+
+// class is the class the answer's decode figures are judged in: the fleet's
+// where a TTFT was asked, which says the arrivals, the prefill pods and flow
+// control, else the variant's own.
+func (a replicasAnswer) class() whatif.FigureClass {
+	if a.ttft != nil {
+		return a.ttft.fleet.class()
+	}
+	return a.pv.class()
 }

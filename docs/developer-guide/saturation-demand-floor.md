@@ -92,6 +92,40 @@ so each must keep up with all of it), and on the total otherwise.
   full that long. That over-orders for a minute. We accept it: over-ordering
   is the cheap direction, and a shorter memory would let jitter flip the
   charge from cycle to cycle.
+
+  It is the cheap direction only while the budget has room. In a
+  utilization-share group whose roles together need more GPUs than its
+  budget, the share split divides the GPUs by these demands, and a model
+  whose router pinned a growing queue on one pod read as the neediest: a
+  request waiting in one engine is served by that engine alone, so the
+  replicas it won could not drain that queue. Measured on run 10 of the
+  GPU-sharing experiment: one model on two replicas at about 14 req/s, its
+  queue growing on one pod from 98 to 3 138, read 3.3 to 15.2 replicas,
+  while the drain price with each queue capped stayed at about 4.1 and the
+  arrivals alone needed about 3. With the switch
+  `share-split-capped-backlog` on (off in the controller; the planner runs
+  no share split and leaves it off), such a role also publishes
+  `AnalyzerResult.RoleSplitDemand`: the growing drain price without the
+  floor's uncapped tokens, `max(resident, N x P)` with each engine queue
+  capped at `mu x T`. A raise after the floor, such as a hot rank's keep,
+  stays in it, and a held role has none. `RoleDemand` and `TotalDemand` do
+  not move. The composite passes it through in
+  saturation's frame and drops it in another's, and the share planner
+  (`scarcitySplit`) moves the role's need toward it only where the group's
+  needs together exceed its budget. The move is continuous in the budget:
+  with `F` the needs' sum and `S` that sum on the claims, a budget of `S` or
+  less sizes each claiming role on its claim, a budget between them gives
+  each back the fraction `(budget - S) / (F - S)` of its cut, so the needs
+  sum to the budget, and a budget of `F` or more leaves every need full. One
+  GPU more of budget moves the needs by at most one GPU in all, so a budget
+  that jitters across `F` does not flip a model between its full need and
+  its claim. The share ledger records the need the split used (this
+  interpolated one) as the role's need history (`ShareLedger.RecordNeeds`),
+  and that history rises with the budget as the cut is given back. The floor
+  line carries the floor's figure as `shareSplitDemand` while the switch is
+  on (`TestShareSplitCappedBacklog_AGrowingPinnedQueueIsCapped`,
+  `TestShareSplit_UnderScarcityFollowsTheArrivalsNotTheQueue`,
+  `TestShareSplit_ABudgetStepMovesTheSplitByAtMostOneReplica`).
 - For a role with a `mu`, the queues enter the model this way, and their
   residency charge (every queued request at its full KV footprint, as if all
   were resident at once) comes out -- but only where the floor's figure can
@@ -108,6 +142,25 @@ so each must keep up with all of it), and on the total otherwise.
   two-namespace rerun (2026-10-23, 11:20:09): `lambda` 0.8 req/s with 160
   queued cut 499 446 to the 260 123 resident, and the analyzer's `rc` fell
   312 936 -> 47 265 in one cycle.
+
+  The same ratio reads alike on a load step **down** with a queue still
+  draining: `lambda` falls, the replicas keep completing out of the queue,
+  and the trust drops to 0, so the whole engine queue stays charged as
+  resident KV and the `localQueueBacklog` cap is bypassed. Measured on run 10
+  of the GPU-sharing experiment: one model read 4 456 609 tokens against a
+  supply of 164 485 at 08:51:15, a minute after its load fell from 18 to
+  2 req/s, and the
+  floor stayed silent for twelve minutes. With the switch
+  `floor-trust-on-shrinking-queue` on (off in the controller, on in the
+  planner), a role whose backlog only fell over `BacklogGrowthLookback`, by
+  more than `BacklogGrowthMinRequests`, trusts `lambda` in full
+  (`backlogShrank`, also a field of the `throughput-demand-floor` line while
+  the switch is on). It applies only with
+  `floor-trust-reads-completions` and `queue-priced-as-drain` on, whose
+  standing price keeps the role at the arrivals the queue implies (what it
+  completes plus its signed growth), so a lambda that lags a step up while an
+  old queue drains is still priced at those arrivals
+  (`TestFloorTrustOnShrinkingQueue_AStepDownPricesTheDrain`).
 
   Nor while the role's backlog has grown over the last minute
   (`noteBacklogGrowth`, logged as `backlogGrew`): past
@@ -180,6 +233,15 @@ so each must keep up with all of it), and on the total otherwise.
   zero and keeps none of the share, as before. With the switch off (a replay), the share is dropped, as before:
   a prefill replica holds a prompt only for its prefill time plus the
   hand-off.
+- On P/D, decode's share of the scheduler queue
+  (`SwitchDecodeOwesRouterBacklog`, replay switch
+  `saturation-decode-owes-router-backlog`, off from the constructor; issue
+  llm-d-incubation/llm-d-scaling-manager#51). Off, the queue's request count
+  is prefill's backlog alone. On, decode is charged `min(Q/H, rate)` beside
+  lambda: rate is what the prefill the analyzer orders completes beyond
+  lambda, or, with no prefill `mu`, the whole queue while decode is full (at
+  `kvCacheThreshold`) and completes its own `mu`, smoothed over 4 cycles. See
+  [the saturation analyzer](saturation-analyzer.md#the-throughput-floor).
 
 The floor writes the role's figure (`RoleDemand`) and the model total. A role
 it raises also lifts that role's variants (`raiseVariantsToRoles`, the same

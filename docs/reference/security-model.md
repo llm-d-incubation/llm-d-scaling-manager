@@ -121,7 +121,7 @@ in both).
 | get, list, watch | workloads (kueue.x-k8s.io) | managed namespace | cohort borrowing; granted cluster-wide below only when a policy counts borrowing |
 | get, list, watch | leaderworkersets; get leaderworkersets/scale | managed namespace | LWS scale targets |
 | get | disaggregatedsets, disaggregatedsetrolescalers, disaggregatedsetrolescalers/scale | managed namespace | DisaggregatedSet role scale targets |
-| get, list, **patch** | disaggregatedsets | managed namespace (`dset-role-writer-role`, **only with `DSET_ROLE_WRITER=true`**) | the [role writer](disaggregatedset.md): writing the replicas of Static roles. `patch` reaches every field of every set in the namespace. Not in the manager Role; the installer adds this Role and its binding only when asked, and removes them otherwise |
+| get, list, **patch** | disaggregatedsets | managed namespace (`dset-role-writer-role`, **only with `DSET_ROLE_WRITER=true` or `smt --dset-role-writer`**) | the [role writer](disaggregatedset.md): writing the replicas of Static roles. `patch` reaches every field of every set in the namespace. Not in the manager Role; the installer adds this Role and its binding only when asked, and removes them otherwise |
 | get, list, watch | servicemonitors | managed namespace | preflight of what is scraped |
 | get, list, watch, create, update, patch, delete | leases | own namespace (`leader-election-role`) | leader election |
 | create, patch | events | own namespace (`leader-election-role`) | |
@@ -129,6 +129,8 @@ in both).
 | get, update | configmaps named `scaling-manager-controller-status` | own namespace (`controller-status-role`) | publishing the policy version, limiter and optimizer mode the controller runs with ([status ConfigMap](operations.md#what-the-controller-is-running-with)) |
 | get, update | configmaps named `scaling-manager-learned-state` | own namespace (`learned-state-role`) | learned state across a restart, when `LEARNED_STATE_SNAPSHOT` is on |
 | create | configmaps (any name — `create` cannot be narrowed by name) | own namespace (`utilization-share-history-role`, `controller-status-role`, `learned-state-role`) | creating the history, status and learned-state ConfigMaps the first time |
+| update, delete | configmaps `scaling-manager-model-window-v1-0` to `-15` only | own namespace (`model-window-role`) | the slo analyzer's v2 windows, one ConfigMap per model, when `LEARNED_STATE_SNAPSHOT` and the window switch are on; delete removes the ConfigMap of a model no longer kept. The names are a fixed set of 16 slots, so no other ConfigMap in the namespace can be changed through this Role |
+| create | configmaps (any name: RBAC cannot limit create by name, as the object does not exist yet) | own namespace (`model-window-role`) | creates a slot the first time a model's window is written. A ConfigMap created under another name could not then be updated or deleted through this Role |
 | get, list, watch | nodes, nodes/status | **cluster** (`node-reader-role`) | resolving a variant's accelerator; required by the `gpu-inventory` limiter |
 | get, list | clusterqueues, cohorts, resourceflavors | **cluster** (`kueue-reader-role`) | the Kueue quota source; cohorts for cohort borrowing. Inert on a cluster without Kueue. Not created when the install sets `LLMSM_LIMITER=none` and no policy the controller reads uses Kueue |
 | get | namespaces, by name: the managed one only | **cluster** (`kueue-reader-role`) | its labels, to evaluate a ClusterQueue `namespaceSelector` |
@@ -194,7 +196,7 @@ cluster-wide. The differences that matter for review:
 | get, list | resourcequotas | **every namespace** | the GPU bound Kueue borrowing checks in each managed namespace |
 | get, list, watch | **deployments**, replicasets, statefulsets | **every namespace** | scale targets, the owners of GPU pods for the Kueue managed check, and the `kueue-controller-manager` Deployment (Kueue's version and whether it runs) |
 | get, list, **patch** | **horizontalpodautoscalers** | **every namespace** (ClusterRole `keda-hpa-repair-role-<suffix>`, **only with `KEDA_HPA_REPAIR=true`**) | the KEDA HPA repair. `patch` reaches every HPA in the cluster, including its `minReplicas`, `maxReplicas` and metrics, not only the annotation the repair writes: RBAC cannot narrow a patch to one key. The repair writes only to HPAs whose owner is a ScaledObject naming this scaler. Not part of `manager-role`: the installer adds it only when asked, and removes it otherwise |
-| get, list, **patch** | **disaggregatedsets** | **every namespace** (ClusterRole `dset-role-writer-role-<suffix>`, **only with `DSET_ROLE_WRITER=true`**) | the [DisaggregatedSet role writer](disaggregatedset.md). `patch` reaches every field of every set in the cluster, templates included, not only the replicas the writer applies. The writer applies only `spec.roles[].spec.replicas` of Static roles of sets annotated `scaling-manager.llmd.ai/role-writer`. Not part of `manager-role`: the installer adds it only when asked, and removes it otherwise |
+| get, list, **patch** | **disaggregatedsets** | **every namespace** (ClusterRole `dset-role-writer-role-<suffix>` from make, `scaling-manager-dset-role-writer-role` from the release files, **only with `DSET_ROLE_WRITER=true` or `smt --dset-role-writer`**) | the [DisaggregatedSet role writer](disaggregatedset.md). `patch` reaches every field of every set in the cluster, templates included, not only the replicas the writer applies. The writer applies only `spec.roles[].spec.replicas` of Static roles of sets annotated `scaling-manager.llmd.ai/role-writer`. Not part of `manager-role`: the installer adds it only when asked, and removes it otherwise |
 | get | leases, by name: `c1f6bfd2.kueue.x-k8s.io` | **every namespace** | Kueue's leader-election Lease, whether Kueue runs. `resourceNames` narrows the name, not the namespace |
 
 `node-reader` and `kueue-reader` are not rendered at this scope; `manager-role`
@@ -241,6 +243,34 @@ cluster-scoped Kueue (`kueue-reader`) and policy reads in place. With
 `LLMSM_LIMITER_TYPE=quota` or `all` it revokes the two Kueue reads that go with
 a quota: the Kueue controller read and the cluster-wide borrowing read.
 
+### The one-manifest install
+
+The [kubectl install](../guides/kubectl-install/) runs one controller in
+`scaling-manager-system`, with the cluster-wide reads above and these
+grants of its own, each by name where Kubernetes allows it:
+
+- **Scaler certificates**: a Role in its namespace, `get` and `update` on the
+  three Opaque Secrets `scaling-manager-scaler-{ca,serving,client}` by name,
+  and `get` on the earlier install's Secrets, to copy their CA once. No
+  `create` on Secrets anywhere.
+- **KEDA's copy**: a Role in KEDA's namespace (`scaling-manager-keda.yaml`),
+  `get` and `update` on that one Secret by name.
+- **Suggested plan**: a Role in its namespace, `get` and `update` on ConfigMap
+  `scaling-manager-scaledobjects-plan` by name.
+- **Self-check**: a read-only ClusterRole and Role for the in-controller
+  preflight, including listing RoleBindings, so the role writer finds the
+  namespaces that granted it.
+- **Per namespace, bound by the namespace owner**: `pod-writer` (`patch` on
+  pods) and `dset-role-writer` (`get`, `list`, `patch` on
+  DisaggregatedSets), from `scaling-manager-grants.yaml`. Never cluster-wide.
+- **EPP token reviews**: ClusterRole `scaling-manager-epp-tokenreview-*`
+  (`create` on tokenreviews and subjectaccessreviews), bound by the cluster
+  admin to an EPP's own ServiceAccount, never to the controller's.
+
+The scaler refuses, with `PermissionDenied`, every call from a namespace
+the `watchNamespaces` setting leaves out, and ends an open `StreamIsActive`
+stream at its next message once its namespace is left out.
+
 ## What it writes
 
 The controller **never writes Deployments, StatefulSets, LeaderWorkerSets or
@@ -259,6 +289,7 @@ the scaling, except of the Static roles of a DisaggregatedSet when the role writ
 | ConfigMap `scaling-manager-utilization-share-history` | the optimizer's need history | own namespace, utilization-share only |
 | ConfigMap `scaling-manager-controller-status` | the policy version, limiter and optimizer mode the controller runs with | own namespace, on every policy load |
 | ConfigMap `scaling-manager-learned-state` | the saturation analyzer's learned state | own namespace, `LEARNED_STATE_SNAPSHOT` only |
+| ConfigMaps `scaling-manager-model-window-v1-0` to `-15` | the slo analyzer's v2 windows, one per model | own namespace, `LEARNED_STATE_SNAPSHOT` and the window switch only (off in this release) |
 | Warm-pool supervisor (HTTP, not the API) | start, sleep, wake and stop engine instances | warm pool only |
 
 A cluster-scoped grant to patch pods is therefore a grant to change which pods
@@ -279,7 +310,7 @@ delete it when they go
 | `9090` | gRPC over **mutual TLS** when the install can turn it on, else plaintext ([when](install-options.md#external-scaler-mutual-tls)) | Service `scaling-manager-external-scaler` (ClusterIP); NetworkPolicy `scaling-manager-external-scaler` admits only KEDA's namespace, where the admin phase wrote it (below) | with TLS, only a client certificate the install's CA signed for `scaling-manager-keda-client`; in plaintext, **none** | the KEDA external scaler |
 | `8443` | HTTPS | Service `scaling-manager-controller-manager-metrics-service` (ClusterIP) | TokenReview + SubjectAccessReview on `get /metrics` | self-signed certificate unless `--metrics-cert-path` is set (OpenShift sets it, from the service CA) |
 | `8081` | HTTP | no Service; the kubelet's probes | none | `/healthz`, `/readyz` |
-| `8001` (warm pool only) | HTTP, **plaintext** | the warm-pool pod's launcher (supervisor); also `8002` (proxy control) and `9001`-`9016` (engine instances) | **none** | the supervisor starts engine processes with **caller-supplied argv and env**, in a pod that mounts the shared model cache (`model-pvc`) **read-write**. The only protection is the pool's NetworkPolicy, see below |
+| `8001` (warm pool only) | HTTP, **plaintext** | the warm-pool pod's launcher (supervisor); also `8002` (proxy control) and `9001`-`9016` (engine instances) | **none** | the supervisor starts engine processes with **caller-supplied argv and env**, in a pod that mounts the shared model cache (`model-pvc`) **read-write**. The launcher image runs as **root** (upstream publishes it that way), so the pool Pod does not set `runAsNonRoot`. The only protection is the pool's NetworkPolicy, see below |
 
 **The warm-pool NetworkPolicy.** `deploy/warmpool.sh` renders one per pool,
 `llmsm-warm-pool-<pool>`, in the pool's namespace:
@@ -290,6 +321,11 @@ delete it when they go
   controller pods (`app.kubernetes.io/name=scaling-manager`,
   `control-plane=controller-manager`) in the namespace given as
   `--scaling-manager-namespace`. Anyone who can start a pod with those labels there passes.
+  On `:8001` the launcher serves `/health`, `/v2/vllm/instances` (list, watch,
+  create, delete, log) and, since launcher v0.7.0, `GET /v2/gpu-debug`, which runs a fixed
+  `nvidia-smi` command and returns its output. It takes no input and changes
+  nothing, but it shows the Pod's GPUs, their memory use and any processes
+  `nvidia-smi` can see, so the same rule keeps it to the controller.
 - A pool whose unit spans several pods (`GROUP_SIZE` > 1) also admits **all
   ports, `:8001` included,** from any pod carrying that pool's labels, so the
   ranks can reach each other.
@@ -441,8 +477,9 @@ answers at that address. Set `PROMETHEUS_TLS_INSECURE_SKIP_VERIFY` to
 
 | Image | Default | Recommendation |
 | --- | --- | --- |
-| Controller | from a checkout of `main`: `ghcr.io/llm-d-incubation/llm-d-scaling-manager:main`, a **floating** tag rebuilt on every push to main. The installer sets `imagePullPolicy: Always` for it; a kustomize or GitOps render keeps the manifest's `IfNotPresent`, so a node keeps whichever `:main` it pulled first. From a checkout of a release tag: that release's image, signed with cosign | install a release: `git checkout v0.11.2`, which deploys `:v0.11.2`, or pin its digest from the [release notes](https://github.com/llm-d-incubation/llm-d-scaling-manager/releases), `IMG=ghcr.io/llm-d-incubation/llm-d-scaling-manager@sha256:<digest>` (the digest form has not been verified end to end through the installer yet) ([upgrade and uninstall](upgrade-and-uninstall.md#pin-the-version)). A floating tag means any pod restart can run different code. A registry host with a port (`host:5000/...`) is not parsed correctly by the installer yet; use a Kustomize overlay for that until it is fixed |
-| Warm-pool launcher | `ghcr.io/llm-d-incubation/llm-d-fast-model-actuation/launcher:v0.6.4@sha256:...` | pinned by digest in `config/warmpool/` |
+| Controller | from a checkout of `main`: `ghcr.io/llm-d-incubation/llm-d-scaling-manager:main`, a **floating** tag rebuilt on every push to main. The installer sets `imagePullPolicy: Always` for it; a kustomize or GitOps render keeps the manifest's `IfNotPresent`, so a node keeps whichever `:main` it pulled first. From a checkout of a release tag: that release's image, signed with cosign | install a release: `git checkout v0.13.1`, which deploys `:v0.13.1`, or pin its digest from the [release notes](https://github.com/llm-d-incubation/llm-d-scaling-manager/releases), `IMG=ghcr.io/llm-d-incubation/llm-d-scaling-manager@sha256:<digest>` (the digest form has not been verified end to end through the installer yet) ([upgrade and uninstall](upgrade-and-uninstall.md#pin-the-version)). A floating tag means any pod restart can run different code. A registry host with a port (`host:5000/...`) is not parsed correctly by the installer yet; use a Kustomize overlay for that until it is fixed |
+| Warm-pool launcher | `ghcr.io/llm-d-incubation/llm-d-fast-model-actuation/launcher:v0.8.0@sha256:...` (single-Pod pools) | pinned by digest in `config/warmpool/`. Not cosign-signed upstream, so the digest is the only integrity check |
+| Warm-pool launcher, built here (optional) | none: used only when passed with `--launcher-image` | `ghcr.io/llm-d-incubation/llm-d-scaling-manager/warmpool-launcher`, published by each release that carries it. Signed with cosign; pin its digest. Runs as **root**, like the vLLM image it is built on (`Dockerfile.warmpool-launcher` sets no `USER`). Built on vLLM v0.34.0, itself pinned by digest |
 | Warm-pool proxy | from a checkout of `main`: `ghcr.io/llm-d-incubation/llm-d-scaling-manager/warmpool-proxy:main`, a **floating** tag rebuilt on every push to main. From a checkout of a release tag: that release's image, signed with cosign | install a release, or pin the digest from the release run's summary with `--proxy-image` |
 
 `LLMSM_IMAGE_PULL_SECRET` names an existing pull Secret for a private registry; the

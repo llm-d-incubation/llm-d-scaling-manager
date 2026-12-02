@@ -67,13 +67,23 @@ Three derivations matter here:
   `AvgServiceTime` is the prefill time and `AvgTTFT − AvgServiceTime` is the
   engine wait. That difference holds a constant overhead (tokenization,
   scheduling, the HTTP path): on `ols-sweep` it is never below 2.5 ms with no
-  queue. Its low-load minimum is added to `a`. The wait derivation works for
+  queue. Its low-load minimum is added to `a`. Two planner-only replay
+  switches, which the capacity planner turns on (issue #306), add the
+  median instead
+  (`saturation.SwitchPrefillAMedianOverhead`), since the least of ten to
+  thirty noisy minutes sits under the typical one and a smaller `a` prices
+  TTFT lower, and read a minute as low load by its rate against its prompt
+  cluster's service time, not its own
+  (`saturation.SwitchPrefillALowLoadByRate`): read against its own, a
+  minute whose prefill ran slow is cut at a rate a fast one is kept at, and
+  the fit reads the fast ones. The wait derivation works for
   vLLM and SGLang (SGLang's service time is e2e minus `queue_time`).
 - **On an aggregated pod** it does not work: service time includes decode, and
   `AvgServiceTime − (OL − 1)·ITLPerToken` subtracts two large numbers. The
   per-stage `request_prefill_time_seconds` is needed.
 - **`ols-sweep`** has one prefill pod that never queued. It supports `a`
-  and the low-load slope, not `V_P` or `f`. `a` is 11.04 ms: an
+  and the low-load slope, not `V_P` or `f`. P1's `a` is 11.04 ms (the
+  capacity planner, with the median overhead, reads 13.24 ms): an
   intercept of 8.36 ms, fitted against the effective prompt over low-load
   minutes, plus the least overhead, 2.68 ms. An earlier
   revision said 10.1 ms: that was an intercept fitted against
@@ -187,6 +197,64 @@ alone: `S_work = I_eff/V_P`, `ρ = λ·E[I_eff]/V_P`.
 4. Otherwise `NoPrefillCapacity`. SGLang always lands here (no computed-token
    series).
 
+**The planner's floor under a lower bound** (planner-only switch
+`prefill-vp-floor-served`, `prefill.Cycle.VPFloorServed`; issue #280). A pod
+never computes faster than `V_P`, queued or not, so the highest rate it
+sustained over 3 minutes is a lower bound too, with the same noise as the
+peak under a queue. Where `V_P` is a lower bound (sources 2 and 3, and busy
+minutes of a data-parallel pod), the planner raises it to that served peak
+when the peak is higher, and keeps its source and its `VPLowerBound` flag. On
+a fleet whose pods queue for capacity only at light load, the peak under a
+queue is a light minute's and the knee priced from it sits far under the load
+the fleet served. Busy minutes of a single-rank pod are `V_P` itself and are
+not floored, and with no source the answer stays `NoPrefillCapacity`: a peak
+with no queue cannot tell capacity from the offered load. With the planner-only
+switch `prefill-vp-served-unqueued` (`prefill.Cycle.VPServedUnqueued`) that
+served peak becomes `V_P` where no source has a reading (`served-peak`,
+`NeverQueued`), as a lower bound and no more: the planner prices only the
+prefill knee from it, as at least its rate and at least the rate the prefill
+pods' sustained computed-token work serves at the prompt priced
+(`KneeAtServedWork`), and refuses every TTFT priced from it
+(`NoPrefillCapacity`; issue #369). The planner also
+prices no TTFT at or past a knee priced from a lower bound: such a rate is
+refused `PastLowerBoundKnee`, not `Saturated` (past decode's knee it is
+`Saturated`, past the decode gate's onset under flow control
+`AboveDecodeOnset`), and backtest and the self-check count the step as not
+priced, not overloaded. The controller's
+SLO analyzer is unchanged.
+
+**The occupancy plateau** (planner-only switch `prefill-vp-occupancy-plateau`,
+`prefill.Cycle.VPOccupancyPlateau`, source `occupancy-plateau`; issue #368). A
+fleet that never queues has no source above. By Little's law, a row's requests
+in prefill per engine over a minute are `x = completions/s · AvgPrefillTime /
+ranks`; against `x`, the row's served computed tokens a second rise and then
+flatten at `V_P`. Tokens over prefill time is not `V_P`: requests in prefill
+together share the steps, and under load it reads 0.10 to 0.59 of it. The rule
+(`prefill/plateau.go`), fixed before any recording was read against it: only
+minutes at `x ≥ 1` count (below, the engine idled part of the minute); they are
+binned four bins an octave from `x = 1`, a bin of 5 or more minutes counting at
+its median rate; the plateau's level is the highest bin, and the plateau the
+run of bins beside it within 10% under that level. Where the run spans 1.5× in
+occupancy and holds 15 or more minutes the curve has flattened, and the level
+is `V_P`; otherwise it is a lower bound, never extrapolated. It fills `V_P`
+only where `V_P` is refused for want of a queue, or is a lower bound under the
+level: busy minutes of a single-rank pod, and a lower bound at or above the
+level, stand. A rising plateau is floored at the served peak like every lower
+bound.
+
+Measured on the public recordings (the four ttft-staircase goldens,
+three-pods, saturated, the Qwen3-32B warm-ups and phases, the 0.6B staircase
+warm-ups and phases), the plateau's level reads 0.96 to 1.08 of the `V_P`
+learned from a queue on the 20 recordings that have one. The curve flattens by
+the rule on four Qwen3-32B phases (B-off, B-on, C-off, C-on), at 0.87 to 0.99
+of their warm-up's `V_P`; elsewhere it is still rising and gives a lower
+bound, on six recordings where `V_P` was refused. The switch stays off: with
+it on no backtest figure moves under what was measured, but most fleets it
+gives a `V_P` still lack `a` (`NoFixedLatency`), and the few TTFT figures it
+newly prices sit just under a knee priced from the lower bound and read 1.5
+to 1500 times what was measured. It waits on pricing TTFT under a lower-bound
+knee.
+
 The **low-load slope** of service time against prompt length is an upper bound,
 not a source. A lone prompt runs as `T(I) = s0 + c·I`, and a busy pod's steps of
 `B` tokens run at `B/(s0 + c·B) < 1/c`, so `1/slope ≥ V_P`: on `ols-sweep` about
@@ -254,7 +322,102 @@ from per-pod `PrefillComputedTokenRate`, over minutes with at least 100
 requests a pod on average, minus the expected max of `N_p` Poisson counts.
 That de-bias errs both ways ([where it is most wrong](#where-it-is-most-wrong)):
 low on a real imbalance at few requests, high on equal pods with variable
-prompts. Sticky routing
+prompts. The controller takes the median of every minute. The capacity planner
+takes the median of the busiest minutes, those at half the busiest one's
+computed tokens a pod or more (`saturation.SwitchPrefillFBusyMinutes`): the
+router spreads light load less evenly, and on the public staircase the median
+of every minute read `f` 1.23, where the busy minutes' raw shares were 1.01 to
+1.06 and their `f` 1.00, so the knee read about 20% low (issue #266). Below the knee the busy minutes' `f` prices
+the worst pod's queue a little low.
+
+Long prompts serve fewer than 100 requests a pod a minute even at the knee:
+the Qwen3-32B lab fleet, at about 16000 tokens a prompt, served about 78. It
+learned no `f`, so the planner priced every count above one at the 1.5 floor.
+The planner pools consecutive minutes on the same pods until they carry 100
+requests a pod between them, five minutes at most, and de-biases the pool at
+its pooled count (`saturation.SwitchPrefillFPooledMinutes`). A minute that
+carries 100 alone is read alone, as before, even after lighter minutes. The
+controller does not pool. Open: the lab fleet learned `f` at two pods only,
+1.00 there, and the count curve carries it to 1.00 at four, where four pods'
+pooled minutes measured about 1.13.
+
+**`f` by load** (issue #300). On every recording that learned `f`, the
+de-biased `f` of each minute falls as the pods fill. By the minute's mean pod
+utilization `ρ` (computed tokens a pod over `V_P`), median `f`, two pods, a
+band of fewer than five minutes left blank, and 0.6-0.7, where no recording
+kept five. Phases B and C learned no `V_P`; their ρ uses the warm-up's:
+
+| recording | ρ < 0.1 | 0.1-0.2 | 0.2-0.3 | 0.3-0.4 | 0.4-0.5 | 0.5-0.6 | 0.7-0.8 | 0.8+ | busy minutes (`ρ_m`) |
+|---|---|---|---|---|---|---|---|---|---|
+| 0.6B warm-up | 1.50 | | | | 1.00 | 1.00 | | 1.00 | 1.000 (0.59) |
+| 0.6B phase B | | 1.19 | 1.09 | 1.04 | 1.01 | | | | 1.021 (0.42) |
+| 0.6B phase C | | 1.14 | 1.08 | 1.05 | 1.03 | | | | 1.035 (0.42) |
+| Qwen3-32B capture | | | | 1.16 | 1.10 | 1.00 | 1.01 | 1.00 | 1.000 (0.93) |
+
+So the busy minutes' `f` is the `f` at the rates a knee and a headroom are
+priced at: at and above `ρ_m` the minutes read it or less. Below `ρ_m` they read
+more, and there the held `f` prices TTFT low, but the queue is short: at ρ 0.15
+on phase B, `f` 1.19 against 1.02 moves the busiest pod from 0.18 to 0.15
+utilization, about 1 ms of a 50 ms TTFT. A recording that never got busy reads
+its light minutes' `f`, which is high, and prices every higher rate safe.
+`prefill.Estimate.FLoad` (and `FLoadByPods`) is the load `f` was read at.
+
+**A load-aware router** (`--load-aware-router`, `Prefill.LoadAwareRouter`,
+opt-in). A router that scores the pods' queues (llm-d's EPP queue scorer)
+sends less to a pod as its queue grows, so near the pooled knee the busiest
+pod's share is the mean share. With the flag, `f` is held up to `ρ_m`
+(`ImbalanceUtilization`, `FLoad` over `V_P` at the question's prompt) and past
+it falls linearly to 1 at `ρ = 1`. At a count whose `f` comes off the curve,
+`ρ_m` is the load of the minutes `F` was read from, at the counts learned. With
+no load read, `f` is held:
+
+    f(ρ) = 1 + (f − 1)(1 − ρ)/(1 − ρ_m)
+
+The knee is then where `f(ρ)·ρ` reaches `1 − margin`: the pooled knee, but for
+the margin, unless `f − 1 > 1 − ρ_m`, a pod too hot for the idle capacity left
+to absorb, which saturates first. `f` prices only the latency below the knee.
+The linear fall is a stated shape: the table above has it falling, not its
+form near the knee. No recording says what the router scores (the backtest's
+`notRecordedConfig`), so the flag is the operator's statement, and it is off by
+default.
+
+**`f` against the load per pod** (`--prefill-f-load-curve`,
+`saturation.SwitchPrefillFLoadCurve`, opt-in; issue #482). The busiest pod
+carries a roughly fixed amount of prefill work over the mean (a prefix group
+or a long prompt the router keeps on one pod), and the router spreads the
+rest, so the busiest pod's excess share falls as the inverse of the load:
+
+    f(u) = f_inf + delta/u,     u = computed tokens a second a pod
+
+P1 fits it at each pod count by least squares of every kept minute's
+de-biased `f` on `1/u` (`prefill.FLoadCurve`, `Estimate.FCurveByPods`), and
+prices it only with at least 8 minutes, `delta > 0` and `f_inf > 0`. The
+planner prices `f` at a rate as the higher of its `f` (held, or falling with
+`--load-aware-router`) and `f(u)`, `u = rate · E[I_eff] / N_p`, at most
+`N_p`. `f(u)·ρ` is `(f_inf·u + delta)/V_P`, which rises with the rate, so
+TTFT stays monotone, and the knee is the lower of today's and the root of
+`f(u)·ρ = 1 − margin`, `ρ = (1 − margin − delta/V_P)/f_inf`. A count with no
+identified fit keeps its `f`, and the answer says so.
+
+It was scored once, against acceptance written first, on the lab's Qwen3-32B
+fleet of long prompts on 2 prefill pods with minutes pooled
+(`SwitchPrefillFPooledMinutes`, which it needs: no minute of those runs
+carries 100 requests a pod alone). The figures are the planner's own pools
+and fit. Fitted on one run (23 pools, 850 to 13,200 tokens a second a pod):
+`f_inf` 0.9575, `delta` 590.8; its four light pools read 1.52 to 1.71 and the
+curve 1.56 to 1.65 there. Held out, a later run at the same count (19 pools,
+3,000 to 13,400): mean absolute error 0.029 against 0.048 for one `f` at every
+load, median signed error on its light pools 0.000, and at the busy load
+`f(u)` within 0.03 of the busy `f`; the 2+2 knee on the fit run fell 0.6%
+(2.71 to 2.70 requests a second, the guard allowed 3%). Reported only, at 4 pods: the 2-pod curve
+gave 1.125 and 1.124 at the loads where 1.125 and 1.085 were measured.
+Limits: the held-out run has no pool under 3,000 tokens a second a pod, so
+the regime under 1,000 rests on the fit run alone, and those light pools were
+its first 12 minutes, where a warm-up (a cold prefix cache) is not ruled out. It stays
+off, and every figure it prices reads OUTSIDE VALIDATED REGION, until the
+public cross-validation shows no figure newly under what was measured.
+
+Sticky routing
 (one pod wins a whole refresh window `w`) averages back toward 1 per minute; the
 worst pod then gets `Ca² ≈ 1 + λ_w·w`, uncapped.
 
@@ -425,8 +588,10 @@ that is itself wrong (the exponential tail, Poisson arrivals, an omitted
 | `D` and `R` added at the mean to every percentile, but for their per-token parts | Over-promises at the tail. On the staircase run, bucket A's p90 and p95 read 9% and 13% under on average with the mean 8% over |
 | `D` read past the prompts or step times it was fitted on | Either way, and not flagged: the plane is a line in each. `MaxDecodeQueue` keeps the behind-on-pulls minutes out of the fit, so `D` does not reach them, and they read far above it |
 | `AssumedDecodeStepSlope`, `AssumedRouterHopSeconds` (no fit) | Under-promises if they stand above the fleet's true figures, which is the point. Each is flagged, and a refusal or a move of 25% that one alone decides says so. A long prompt may hop further than 20 ms |
-| `V_P` from a lower bound | Under-promises |
+| `V_P` from a lower bound | Under-promises. The planner floors it at the rate the pods were seen to compute and gives no figure past a knee priced from it (`PastLowerBoundKnee`) |
 | A mix of prompt lengths priced at its mean on a convex prefill curve ([a limit of P3](#prefill-capacity)) | Over-promises: an even 8k/52k mix at a `V_P` read at 30k is priced 32% under its prefill time. The rescale ([after P2](#as-built-p3-after-p2)) moves `V_P` to the mean, not the mix, and `VPShapeMoved`, comparing means, does not flag it |
+| `V_P` rescaled on computed tokens alone at a prefix hit (`slo-ttft-prefix-attention` off) | Over-promises: the cached tokens' attention is left out, about 1.7x on `V_P` at 32k with a 75% hit against fresh 8k. Flagged `VPShapeMoved` where the hit rate moved from the one `V_P` was read at. Measured on a lab Qwen3-32B P/D run (6000 computed tokens a request at hits 0, 0.5 and 0.75): priced on the computed prompt alone, the 0.75 phase read a median 0.56 of the measured mean TTFT (issue #311) |
+| `V_P` rescaled at a prefix hit (`slo-ttft-prefix-attention` on) on P1's low-load curve | Over-promises if the low-load minutes had hits: the curve is fitted on `I_eff`, so `b` absorbs about `2c·h` of the cached tokens' attention and the rescale `s(I_vp)/s(I)` flattens, reading `V_P` high. The fit assumes a hit rate near 0 at low load. On the same lab run, fitted on a staircase with no hits, it read a median 1.07 of the measured mean TTFT at the 0.75 hit, against 1.15 with no hit (issue #311) |
 | `V_P` rescaled along the curve with no fixed cost per step, `s(I_vp)/s(I)` | Under-promises for a longer prompt only if P1's low-load `b` and `c` are the busy step's per-token cost, which is not measured: on run 2 at 37k it read 1.5% above the served `V_P` (over-promises), covered by the margin only from `ρ` 0.6. No-act (`VPScaledToPrompt`) until a second point confirms it. Held (not raised) for a shorter prompt |
 | The decode engine's TTFT added at its mean to every percentile | Over-promises at the tail by `(r − 1)·D`, `r` decode's p90 over its mean, 1.1–1.8 on the P2 runs (coarse buckets): up to about 20% of the router's p90 at `r` 1.8 (37k: about 127 ms of 0.795 s, 16%; 1k: about 10 ms of 0.047 s, 21%). At each level's own measured `r` it is less: 37k `r` 1.48, about 76 ms (10%); 1k `r` 1.54, about 7 ms (14%) |
 | The decode engine's TTFT held at the rate it was measured at | Either way: `RateForTTFT` extrapolates to other rates with `D` frozen, and decode's own queue at a higher rate is not in it |
@@ -954,6 +1119,40 @@ saturated.
   prompt is more than `MaxVPShapeRatio` (1.2x) from `I_vp` either way, or
   `I_vp` is unknown. This is S1's rule, moved into P3 so that every caller
   gets it. An assumed `V_P` is neither rescaled nor flagged.
+- **Prefix hits** (issue #311). `I_vp` and `E[I_eff]` are computed tokens.
+  vLLM computes `I − h` of a prompt with `h` cached tokens, but each
+  computed token attends over the `h` cached ones as well. Its mean context
+  is `h + I_eff/2`, not `I_eff/2`, so the curve's argument is `I_eff + 2h`.
+  At 32k with a 75% hit a pod computes the 8k a fresh 8k prompt does, so
+  nothing rescales or flags, but on a curve with `c·8k = 0.13·b` a token
+  costs 1.91 units, not 1.13: `V_P` reads about 1.7x high. What ships:
+  - On by default: P1 records the whole prompt and the hit rate of the
+    minutes `V_P` rests on (`Estimate.VPWholePromptTokens`,
+    `VPPromptHitRate`), and P3 raises `VPShapeMoved` where the question's
+    hit rate is more than 0.1 from it, or its whole prompt more than 1.2x
+    from it with a hit rate above 0.1 on either side (`Prefill.prefixMoved`,
+    `MaterialPrefixHitMove`, stated, not measured). With no hit rate above
+    0.1 on either side nothing new is raised. A state that recorded no
+    whole prompt prices and flags as before.
+  - Off, behind the planner-only switch `slo-ttft-prefix-attention`: the
+    rescale reads `I_eff + 2h` at `I_vp` and at the question
+    (`Prefill.PrefixAttention`, `attentionSpan`), `h = I_eff·hit/(1 − hit)`
+    from each side's measured hit rate, where either is above 0.1. It is
+    not read as the whole prompt less `I_eff`: the two are read over
+    different windows, and their drift with no cache would read as cached
+    context. The planner nets an assumed prompt by a stated hit rate,
+    else the prefill variant's, not the decode variant's; and the KV
+    transfer scales with the tokens it moves, `I·(1 − decode hit)`.
+  - `--assume-transfer-base` states a fixed part of the KV transfer per
+    request (vLLM sees the NIXL pull complete at the next decode step, 15
+    to 30 ms). The recording holds one mean transfer, not its split, so the
+    base is not measured: it defaults to 0, as before, and the measured
+    mean less it goes with the tokens moved. It is named on the `assumed`
+    row, not raised as a flag, and is on `replicas-to-slo` and
+    `slo-to-rate` only: `at-replicas` refuses it, and backtest, the day
+    plan and the API do not take it.
+
+  No committed recording has a prefix hit, so none of this is measured.
 
 ### 3. A margin on `V_P` near the knee
 
@@ -1085,6 +1284,9 @@ priced.
 - **What a router window needs.** Steady rate and prompt, and no cycle with the
   router holding requests: the router's mean starts before flow control, and a
   held window would count the queue in R. A line needs every median above 0.
+  The planner also needs no cycle whose prefill pods held requests waiting for
+  compute (`slo-ttft-hop-unqueued`). With flow control off, that queue sits in
+  the engines and passes the other gates, and its R is the queue's timing.
 - **What admits a minute.** A row with a read mean of both, at least 0.05 r/s,
   its prompt steady to 15%, no speculation, its slot queue read and empty (an
   unknown queue is not an empty one, so SGLang, which publishes none, takes the
@@ -1093,6 +1295,16 @@ priced.
   3,300 staircase rows, 3% at 6 to 9 waiting read over 30 ms above the fit, against
   44% at 10 to 14 and 81% at 15 to 24, and none under 0.4 s against 49% at 0.4 to
   0.8 s. Both gates are stated from one model.
+- **A speculating row is held, never fitted.** With MTP or a draft model, vLLM's
+  ITL is a step that emits 1 + the accepted draft tokens, while the planner's
+  line is per accepted token, so such a row stays out of the fit. Where every
+  decode row speculates, the planner (`slo-ttft-decode-speculating-held`, on in
+  the planner only) holds a quiet speculating row's `AvgTTFT` for `D`, the
+  decode engine's own measured TTFT. The slope climbs from its ITL over
+  1 + accepted tokens, and is scaled by the same tokens so that it stays per
+  second of the step. Before it, such a fleet had no `D` and the old sum stood
+  for it: a step of the per-token line, a few percent of the measured decode
+  TTFT.
 - **What a slope needs.** Step time must span 1.5x. A fleet at flat load stays
   refused (`NoStepSpread`) and prices the assumed slope. One prompt length gives
   `base` as the whole prompt's part, held at the shortest prompt and scaled up
@@ -1644,6 +1856,28 @@ always in the CLI:
 - `T_X` is the KV pull, work `I·κ`, as a processor-sharing stage on the decode
   pod it lands on, the `N_d` pods sharing the arrivals evenly. A pull that
   saturates its pods is refused (`Saturated`).
+- `κ` is read from the decode rows' NIXL transfer time `T`
+  (`vllm:nixl_xfer_time_seconds`), which is the pull's time on a loaded pod,
+  already stretched. Read as the work, the stage stretches it a second time.
+  On the public P/D staircase with flow control on, the transfer window's last
+  cycles read 60 ms at about 21 r/s a decode pod. At 30.8 r/s the pull was
+  priced at utilization 0.93 and a wait of 0.78 s, and the mean TTFT at 1.02 s.
+  The router measured a p50 of 0.16 s and a p90 of 0.28 s, and the rows' own
+  transfer read 40 ms. The pull also set the decode count for a TTFT target:
+  4 decode pods where decode's own knee needs 3 (issue #301). With the
+  replay switch `slo-ttft-pull-work` on, each row's reading is the work at the
+  row's request rate `λ`, `S = T/(1 + λT)`: the work whose processor-sharing
+  time at `λ` is the `T` measured (the identity the joint sizing section below
+  checks on the Qwen3-32B 2+2 phases, 24.4-24.8 ms at every step). On the 0.6B
+  staircase it reads 25-28 ms at every load from 4 to 22 r/s a decode pod. It
+  takes Poisson arrivals: a burstier stream stretches the same work more, so
+  the work it reads is the larger, the safe side. `T` is the mean of one
+  transfer and `λ` the pod's request rate, so `S` is a request's work where a
+  request makes one transfer on each rank; with more, less stretch comes out,
+  again the safe side. `D` below is netted of `S`, not of the time the pull
+  took in `D`'s own windows, so the stretch those windows saw stays in `D`: a
+  surplus, small where `D` was fitted at a light load. Off by
+  default; the planner's replay does not turn it on yet.
 - `D`'s per-token part comes net of the pull, since `D` was fitted with the pull
   inside it. On the staircase's warm-up that is 5.616e-6 less 2.541e-6, 3.074e-6
   s a token: at 8000 tokens `D`'s per-token part falls from 44.9 to 24.6 ms, and
@@ -1712,6 +1946,71 @@ about four times the spread measured) the TTFT is the larger of processor
 sharing's and the first-come queue's, flagged `SpreadBeyondProcessorSharing`,
 until a run at a wide spread validates processor sharing there. S1's assumed
 cv 2 is always past it.
+
+**The prompt's support.** The cv a histogram reads is the widest its buckets
+allow: 8000-token prompts in a (5000, 10000] bucket read cv 0.31 against a
+true 0.06, so every 8k answer was flagged although processor sharing held on
+those steps, and the gamma of cv 0.31 put 19.8% of the prompts above 10000
+tokens, where the bucket proves there are none (p90 own time about 13% high
+on Qwen3-32B 8k). With the switch `slo-ttft-prompt-support` on (planner-only,
+off by default), the planner reads the longest prompt the histogram allows, the highest bucket bound that
+holds requests, over the mean (`whatif.PromptSpread.MaxRatio`), and prices it
+(`Prefill.PromptMaxRatio`):
+
+- the prompt is its gamma censored at that bound: the mass past it sits on it,
+  so no own time is longer than a prompt the histogram proves exists. The
+  gamma is stretched first (`holdScale`), so the held prompt's mean is still
+  the measured mean: censoring alone would read it 4.3% short at cv 0.31
+  held at 1.25, 3.4% at cv 0.61 held at 2;
+- processor sharing is priced alone, whatever the cv, while the bound is at
+  most 1.6 times the mean (`whatif.MaxPSPromptSupport`, under the 1.67 at
+  which the gamma at cv 0.25 has its 99th percentile) and the arrivals are no
+  burstier than Poisson (`Ca²` at most 1): no prompt is long enough for
+  chunked prefill to serve it first come. The 8k steps sit at 1.25. At `Ca²` 4
+  (the 8000-token phase run that bursty, backtested at `--arrival-cv2 4`)
+  processor sharing alone read p50 7% under (0.93) where the larger of it and
+  first come held, so a bursty step keeps the cv's rule, and is priced as
+  with the switch off: the router's wait is not priced in the prefill
+  (`--price-router-wait`, `--router-wait-in-prefill`) and the onset is the
+  lower of processor sharing and first come. The cut at 1 is where the
+  evidence brackets it (`Ca²` 1 held, 4 did not), not a calibrated threshold.
+
+With no bound (mass past the last bucket, or no histogram) the gamma runs on
+and the cv decides, as before. The queue's `Cs²` stays the cv read, the
+widest the buckets allow.
+
+**Off by default, in the planner too.** A backtest prices each step at its
+own histogram's cv and bound (`whatifapi.Knobs.PromptMaxRatio`). On the
+Qwen3-32B and 0.6B staircase backtests (the split, and the phases fitted on
+their warm-ups), turning the switch on moves 14 TTFT figures that read at or
+above measured to under it, the lowest at 0.92 of measured (15 before the
+bound cleared processor sharing only at Poisson arrivals). The hold moves
+them, not processor sharing: with the bound kept from clearing processor
+sharing at all, the same 14 go under at the same ratios, and with the bound
+clearing it but no hold, nothing at `Ca²` 1 moves by more than 1%; at `Ca²` 4 it read p50 under,
+which is why the bound now clears only at `Ca²` up to 1. The wait
+side cannot be what reads them low either: at `Ca²` up to 1 the
+processor-sharing stages do not read `Cs²` (`psBurst`, and the variance's
+`max(1, Cs²)`), and a held `Cs²` on first come would only lower its price.
+
+The processor-sharing tail is not what reads low. Against the tandem
+simulation of bucket B (two prefill pods, `Ca²` 1, 13.3 to 31.6 r/s), with
+the prompt drawn from the held gamma itself (cv 0.3 held at 1.25), the model
+reads p90 +0.6 to +1.9% and p95 -2.3 to +0.3% of the simulation; against a
+simulation at the true prompt (cv 0.058) it reads p90 +5.0 to +8.7% and p95
++3.2 to +8.0% (+8.7 to +16.5% unheld). So the held model is still above an
+exact processor-sharing fleet serving the prompts the pods were sent, and
+the pods' measured tail is above that: the cv the buckets' width reads was
+standing in for a spread of the service time itself, which no term prices.
+
+The 14 also sit inside the measurement's resolution: each one's predicted
+and measured figure fall in the same bucket of the router's TTFT histogram
+((0.1, 0.25] s on the 0.6B 8000-token phases; (0.25, 0.5], (1, 2.5] and
+(5, 7.5] s on Qwen3-32B; (0.04, 0.06] s on a 0.6B 1000-token phase), and the
+measured percentile is interpolated inside that bucket. The switch stays off
+under the rule that nothing reading at or above measured goes under; a
+priced service-time spread, or scoring a step at the histogram's own
+resolution, is what would turn it on.
 
 **Checked against a simulation** of the same tandem stages
 (`TestPS_AgainstATandemSimulation`, 180,000 requests a point, `V_P` unmargined):
@@ -1866,9 +2165,9 @@ default, in the CLI, the planner API and the SLO analyzer alike.
   `AboveFlowControlOnset` and is judged by its figure. No figure moves. It is
   one setting with one default (`whatif.DefaultPriceRouterWait`, off) for both
   consumers: `--price-router-wait` in the CLI, and the replay switch
-  `slo-ttft-router-wait` in the SLO analyzer. The planner API reads fleets
-  the way the CLI does and has no switch, so it always answers with the
-  default. `FlowControlWaitPriced` is on the analyzer's flag series, at 0
+  `slo-ttft-router-wait` in the SLO analyzer. The planner API states it as
+  `assume.routerWait` (`gateStage`, `inPrefill` or `none`); absent, it
+  answers with the default. `FlowControlWaitPriced` is on the analyzer's flag series, at 0
   while the switch is off.
 - **Where the switch takes.** Only on processor sharing, at a prompt cv up to
   0.25 (`MaxPSPromptCV`), and at a rate up to 0.9 of the prefill knee
@@ -2048,20 +2347,31 @@ issue proposed (above).
 - The router hop's per-token part is already learned (`prefill.HopFit`,
   `Base + PerToken*I`; 1.41 µs a token on the second staircase's warm-up, 11.3
   ms at 8000 tokens). On the Qwen3-32B staircase the warm-up learned 25.6 µs a
-  token (54 windows; 4 ms at 1000 tokens, 183 ms at 8000). The phases' 606
+  token (54 windows). The line gives 4 ms at 1000 tokens and 183 ms at 8000. It
+  was priced as 26 ms and 205 ms, because its negative intercept is clamped to 0. The phases' 606
   windows, replayed, fit 6.6 ms + 2.7 µs a token (95% bootstrap: 5.7 to 8.6 ms,
   0.8 to 3.6 µs), 9 ms at 1000 tokens and 28 ms at 8000. The 1000-token
   windows are tight (quartiles 8 to 12 ms); the 8000-token ones are not
   (quartiles -42 to +109 ms), because R is a difference of means of a few
   seconds read about 36 s apart. So the warm-up's slope read high, which
-  prices more, not less. The fit needs no change.
+  prices more, not less. It cost the planner its low-load TTFT, though
+  (llm-d-incubation/llm-d-scaling-manager#281). The warm-up's 8k windows all
+  fall in a burst at the prefill knee, with the prefill pods holding 6 to 38
+  requests in their capacity queue and a mean TTFT of 4 to 17 s. Over its first
+  half they read R at 0.03 to 0.56 s and put 0.31 s of hop on every 8k prompt.
+  Measured at low load, the router's mean less the two engines' was about 0.
+  Backtested on its own second half, its p90 TTFT read a median 1.90x high
+  over 9 steps. At 0.27 r/s it priced a mean of 1.02 s, where the router
+  measured 0.56 s. The planner's replay therefore reads R only from windows whose
+  prefill pods held no queue (`slo-ttft-hop-unqueued`, off in S1). On the
+  warm-up, R is then held at its 1k windows' 4 ms.
 
 ## As built: the router stage
 
 `TTFTFleet.PriceRouterWait`, on, now prices EPP flow control's gate past the
 prefill onset as a stage of the TTFT (`internal/signals/whatif/ttft_gate.go`).
 It is **opt-in and off by default** (`whatif.DefaultPriceRouterWait`) in the
-CLI (`--price-router-wait`), the planner API (no switch, the default) and the
+CLI (`--price-router-wait`), the planner API (`assume.routerWait: gateStage`) and the
 SLO analyzer (replay switch `slo-ttft-router-wait`): by default a TTFT past
 the onset is flagged `AboveFlowControlOnset`, a miss, as before. With it on,
 below the onsets and with flow control off no figure moves. It meets its
@@ -2236,6 +2546,108 @@ default if, at every step the fleet held, the priced mean, p90 and p95 are at
 least 0.9 of the client's, and the router wait's priced mean is within a
 factor of two of the EPP's `flow_control_request_queue_duration_seconds`
 mean, with no step below the onset moved. Until then it stays opt-in.
+
+## As built: router v1.0.0, the wait inside prefill
+
+In short: on router v1.0.0 the gate moves time from the prefill pods to the
+router; it does not add any. So past the onset the processor-sharing figure
+stands. A new opt-in switch, `TTFTFleet.RouterWaitInPrefill`
+(`--router-wait-in-prefill`), says so. It was off by default until #287's
+router v1.0.0 staircase, backtested, turned it on in the CLI and the planner
+API (docs/developer-guide/testing.md, "Router v1.0.0, backtested"). The SLO
+analyzer's switch for it, `slo-ttft-router-wait-in-prefill` (issue #367), is
+off from the constructor: on, the analyzer prices the planner's fleet as the
+planner does by default, and turning it on by default waits for a live check
+with the controller. The gate stage above stays the switch for v0.11.0, where
+this one must be set off.
+
+### What was measured
+
+The flow-control A/B (issue #132, 2026-11-16) ran router v0.11.0 and v1.0.0
+on one Qwen3-32B fleet: TP 2, 2 prefill and 2 decode pods on H200,
+8000-token prompts, 200-token outputs, Ca² 4, flow control on with a 30 s
+TTL. Each router ran 3.17, 3.39 and 3.54 r/s for 600 s with seeds 5001 and
+5003, so both saw the same arrivals. There was no warm-up or freeze. The
+fleet priced below is the earlier staircase's frozen bucket C on the same
+model, shape and hardware: prefill onset 3.10 r/s, prefill knee 4.05 r/s.
+
+On v1.0.0 every step asked held: no TTL evictions, the fleet stayed 2+2, and the
+one-pod jam of v0.11.0 never appeared. The router held each request 0.54 to
+2.03 s on average. One step was also run with flow control off at the same
+arrivals (seed 5001, 3.39 r/s): the client read 3.93 / 7.48 / 12.54 s (mean
+/ p90 / p95) off and 3.87 / 9.02 / 11.81 s on. The mean and p95 did not
+grow; the p90 rose 21%. That one pair is the evidence that the wait moves
+rather than adds. The likely mechanism is the scrape-lag credit v1.0.0 added
+to the utilization detector (llm-d-router #2066): it holds the gate's score
+near 1, so the router feeds the pods about as fast as they free. That is
+read from the router's change log, not measured here.
+
+### The model
+
+With `RouterWaitInPrefill`, past the prefill onset and up to 0.9 of the
+prefill knee, the figure is the processor-sharing price, unchanged, flagged
+`FlowControlWaitPriced` in place of `AboveFlowControlOnset`. The router's
+wait is taken as part of the prefill stretch, so `TTFTParts.RouterWait` and
+`BurstWait` are 0. A rate answer may stand past the onset, up to the same
+0.9 of the knee. With both switches on, the gate stage wins; the CLI refuses
+both at once.
+
+### Against the measurement
+
+Model over client, mean / p90 / p95, priced at the rate and Ca² asked and at
+those the load generator sent
+(`TestRouterV1_TheWaitIsInsidePrefill`):
+
+| Seed, r/s asked | Client, s | Router wait, s | At asked | At sent (r/s, Ca²) |
+| --- | --- | --- | --- | --- |
+| 5001, 3.17 | 3.61 / 7.01 / 8.75 | 1.28 | 1.46 / 1.69 / 1.73 | 2.03 / 2.36 / 2.42 (3.450, 3.57) |
+| 5001, 3.39 | 3.87 / 9.02 / 11.81 | 1.49 | 1.86 / 1.80 / 1.76 | 2.10 / 2.04 / 2.00 (3.475, 3.87) |
+| 5001, 3.54 | 4.56 / 10.34 / 12.60 | 2.03 | 2.07 / 2.07 / 2.19 | 2.31 / 2.32 / 2.46 (3.574, 4.22) |
+| 5003, 3.17 | 2.48 / 4.74 / 5.40 | 0.54 | 2.13 / 2.50 / 2.80 | 1.76 / 2.05 / 2.28 (3.027, 3.84) |
+| 5003, 3.39 | 3.23 / 5.79 / 6.63 | 0.92 | 2.22 / 2.81 / 3.14 | 2.64 / 3.33 / 3.73 (3.558, 3.30) |
+| 5003, 3.54 | 3.62 / 6.66 / 7.79 | 1.31 | 2.60 / 3.22 / 3.54 | 2.12 / 2.62 / 2.88 (3.367, 4.61) |
+
+All 36 readings are at or above the client (1.46x to 3.73x; one, seed 5003
+at the sent 3.027 r/s, is just under the onset, where the switch does not
+apply): the floor rule
+(at least 0.9 of the client) holds everywhere. They read long for the same
+reason as below the onset: the learned prefill throughput is a lower bound.
+That slack is larger than the router's measured wait, so the floor alone
+cannot tell a wait that moves from one that adds; the off/on pair above is
+what says it moves.
+Bucket C's frozen p95 target (22.7 s) now answers 3.44 r/s, past the onset
+(3.10 r/s); at 3.39 to 3.54 r/s v1.0.0's client p95 was 6.6 to 12.6 s.
+
+On v0.11.0 the same figure reads short at a step its fleet held: C at
+3.24 r/s, 0.80 / 0.84 / 0.57 of the client
+(`TestStaircaseQ32_SwitchOff_ReadsShortAtTheHeldStep`). The switch is for
+v1.0.0 only.
+
+### Why it stays opt-in
+
+- Bursty traffic only: no Poisson step past the onset has run on v1.0.0.
+- One off/on pair says the wait moves, and its p90 rose 21%.
+- One fleet, one shape, two seeds, and rates up to 0.88 of the knee; the 0.9
+  share is carried over, not measured.
+- The planner cannot read the router's version, so a default would also
+  apply to fleets on v0.11.0, where it reads short.
+- The SLO analyzer and the planner API do not have the switch. Turning it on
+  there would let the analyzer publish a rate past the onset.
+
+**What would make it the default:** a staircase on router v1.0.0, flow
+control on, at Ca² 1 and 4, with several seeds per rate from the onset to
+0.9 of the knee, and an off control at the same arrivals at every rate. The default flips
+if every held step reads at least 0.9 of the client at the mean, p90 and p95.
+
+### What is left of #56 and #132
+
+- #56 items 3 to 5 (onsets on processor sharing, the decode gate's closed
+  share, the router hop per token) are built behind their own switches or
+  learned, above. Item 2, the wait's price, is this switch on v1.0.0 and the
+  gate stage on v0.11.0.
+- #132's gate stage modelled v0.11.0's stale-score bursts. v0.11.0 is no
+  longer the pinned router, and its collapses were a cliff that a wait
+  cannot price. It stays as built, opt-in.
 
 ## As built: the onsets on processor sharing, and the decode gate's closed share
 

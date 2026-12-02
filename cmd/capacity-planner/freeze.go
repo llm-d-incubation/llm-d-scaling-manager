@@ -17,6 +17,7 @@ import (
 
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/domain"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/engines/analyzers/learnreplay"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/prefill"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
 )
 
@@ -223,23 +224,19 @@ func runFreeze(ctx context.Context, args []string, out, warn io.Writer) error {
 	if err != nil {
 		return err
 	}
-	a := answerFlags{question: "freeze", recording: f.recording, cycle: "last", warn: warn}
-	st, err := a.readState(ctx)
+	a := answerFlags{question: "freeze", recording: f.recording, cycle: "last", warn: warn,
+		imbalanceAcrossCounts: plannerImbalanceAcrossCounts, loadAwareRouter: whatif.DefaultPlannerLoadAwareRouter}
+	name, src, err := a.recordingSource(ctx)
 	if err != nil {
 		return err
 	}
-	_, raw, err := a.recordingData(ctx)
+	defer func() { _ = src.Close() }()
+	st, err := a.stateOf(ctx, name, src)
 	if err != nil {
 		return err
 	}
-	sum := sha256.Sum256(raw)
-	// The driver's prompts share no prefix: a warm-up's hit rate is not theirs.
-	// The CLI would price it; the file says what was dropped.
-	hitRates := map[string]float64{}
-	for i := range st.Variants {
-		hitRates[st.Variants[i].Variant] = st.Variants[i].Shape.PrefixHitRate
-		st.Variants[i].Shape.PrefixHitRate = 0
-	}
+	sum := src.sum
+	hitRates := dropWarmUpHits(st)
 	file := frozenFile{Version: frozenVersion, RecordingSHA256: hex.EncodeToString(sum[:]), SpecSHA256: specSum,
 		Cycle: st.Cycle, Cycles: st.Cycles, TPOTRatio: []frozenRatio{}}
 	for _, p := range spec.Percentiles {
@@ -269,6 +266,27 @@ func runFreeze(ctx context.Context, args []string, out, warn io.Writer) error {
 		return exitStatus(whatif.ExitRefused)
 	}
 	return nil
+}
+
+// dropWarmUpHits zeroes the prefix-cache hit rates the recording read, and
+// returns each variant's as read. The driver's prompts share no prefix: a
+// warm-up's hit rate is not theirs. The CLI would price it; the file says
+// what was dropped. V_P's whole prompt and hit rate go too
+// (prefill.Estimate.VPWholePromptTokens, VPPromptHitRate): left beside the
+// zeroed shapes, a V_P read at a warm-up's hits would be flagged
+// VPShapeMoved against the driver's none (whatif.Prefill.prefixMoved), a
+// flag the frozen file did not carry before the hits were recorded. With
+// the whole prompt unknown, V_P is shaped and flagged as before.
+func dropWarmUpHits(st *learnreplay.State) map[string]float64 {
+	hitRates := map[string]float64{}
+	for i := range st.Variants {
+		hitRates[st.Variants[i].Variant] = st.Variants[i].Shape.PrefixHitRate
+		st.Variants[i].Shape.PrefixHitRate = 0
+	}
+	for i := range st.Prefill {
+		st.Prefill[i].Estimate.VPWholePromptTokens, st.Prefill[i].Estimate.VPPromptHitRate = 0, 0
+	}
+	return hitRates
 }
 
 // readFreezeSpec reads and checks a spec, and hashes its bytes.
@@ -354,16 +372,28 @@ type frozenPercentileTPOT struct {
 	Seconds    float64       `json:"seconds"`
 	Fill       float64       `json:"fill"`
 	Flags      []whatif.Flag `json:"flags,omitempty"`
+	// Refused is why the percentile is not priced where the warm-up's
+	// histogram cannot place it on this decode variant (hostBoundRefusal),
+	// Seconds 0: the analyzer then scores no stand-in for it either.
+	Refused string `json:"refused,omitempty"`
 }
 
 // percentileTPOTs is decode's TPOT at each percentile at rate, priced on R_q
-// as the warm-up learned it, at the fill the rate runs at.
-func percentileTPOTs(st *learnreplay.State, d whatif.Decode, rate float64, percentiles []float64) []frozenPercentileTPOT {
+// as the warm-up learned it, at the fill the rate runs at. vs is the decode
+// variant priced, nil with none: a percentile on a host-bound one is refused
+// as the CLI refuses it (hostBoundRefusal).
+func percentileTPOTs(st *learnreplay.State, vs *learnreplay.VariantState, d whatif.Decode, rate float64, percentiles []float64) []frozenPercentileTPOT {
 	out := make([]frozenPercentileTPOT, 0, len(percentiles))
 	for _, p := range percentiles {
 		r, flags, u := whatif.TPOTRatioFromWindows(st.TPOTWindows, p/100)
 		if u != nil {
 			continue
+		}
+		if vs != nil {
+			if hb := hostBoundRefusal(*vs, resolvedRatio{ratio: r, flags: flags}); hb != nil {
+				out = append(out, frozenPercentileTPOT{Percentile: p, Flags: flags, Refused: refusalText(*hb)})
+				continue
+			}
 		}
 		q := whatif.ReplicasQuery{Rate: rate, PercentileTarget: &whatif.TPOTTarget{Percentile: p / 100, Ratio: r}}
 		if a, ok := whatif.SLOAtReplicas(d, q).PercentileTPOT.(whatif.Answer); ok {
@@ -387,10 +417,13 @@ func frozenRatioOf(st *learnreplay.State, q float64) frozenRatio {
 func gateOf(st *learnreplay.State) frozenGate {
 	g := frozenGate{SLOListed: st.Policy != nil && st.Policy.SLOAnalyzerListed()}
 	for _, ps := range st.Prefill {
-		g.VP = g.VP || ps.EstimateRead && ps.Estimate.VP > 0 && ps.Estimate.VPRefused == ""
+		// S2 runs with saturation.SwitchPrefillVPServedUnqueued off: a V_P
+		// that is only the served peak is the planner's, never S2's.
+		g.VP = g.VP || ps.EstimateRead && ps.Estimate.VP > 0 && ps.Estimate.VPRefused == "" &&
+			ps.Estimate.VPSource != prefill.SourceServedPeak
 		g.A = g.A || ps.EstimateRead && ps.Estimate.ARefused == ""
 	}
-	f := answerFlags{question: "freeze", cycle: "last"}
+	f := answerFlags{question: "freeze", cycle: "last", imbalanceAcrossCounts: plannerImbalanceAcrossCounts, loadAwareRouter: whatif.DefaultPlannerLoadAwareRouter}
 	if variants, err := f.decodeVariants(st); err == nil {
 		g.DecodeLine = slices.ContainsFunc(variants, func(pv pricedVariant) bool {
 			_, ok := whatif.KneeRate(pv.decode).(whatif.Answer)
@@ -404,43 +437,10 @@ func gateOf(st *learnreplay.State) frozenGate {
 // is a question this command cannot ask.
 func (f *freezeFlags) priceBucket(st *learnreplay.State, spec *freezeSpec, b freezeBucket,
 	held map[string]map[float64]float64) (frozenBucket, error) {
-	out := frozenBucket{freezeBucket: b, Flags: []whatif.Flag{}, Assumed: []string{}, Targets: []frozenTarget{}, Curve: []frozenPoint{}}
-	if v, ok := f.ca2[b.Name]; ok {
-		out.Ca2 = v
-	}
-	a := answerFlags{question: "freeze", cycle: "last", decode: b.Decode, prefill: b.Prefill,
-		inputTokens: b.Prompt, outputTokens: b.Output, assumeVP: f.assumeVP, seed: 1,
-		set: map[string]bool{"assume-input-tokens": true, "assume-output-tokens": true}}
-	if f.assumeVP > 0 {
-		a.set["assume-vp"] = true
-	}
-	variants, err := a.decodeVariants(st)
-	if err != nil {
+	out, off, pf, err := f.bucketFleet(st, spec, b)
+	if err != nil || pf == nil {
 		return out, err
 	}
-	if len(variants) != 1 {
-		return out, usagef("the recording holds %d decode variants, want 1: a staircase prices one fleet", len(variants))
-	}
-	ps, err := a.prefillState(st)
-	if err != nil {
-		return out, err
-	}
-	pf := a.fleetFor(st, ps, ttftQuestion{q: 0.9}, &variants[0])
-	out.Flags, out.Assumed = settledFlags(pf.flags, out.Ca2), settledAssumed(pf.in.Assumed)
-	if pf.refused != nil {
-		out.Refused = refusalText(*pf.refused)
-		return out, nil
-	}
-	off := pf.fleet
-	off.Prefill.PromptCV, off.Prefill.PromptCVAssumed = spec.PromptCV, false
-	out.TransferSecondsPerToken = off.Prefill.TransferSecondsPerToken
-	out.AllRowsTransferSeconds = variants[0].state.DecodeTTFT.AllRowsTransferSeconds
-	// ArrivalCV2 reads 0 as Poisson, and a Poisson bucket flags no burst.
-	off.Prefill.ArrivalCV2 = 0
-	if out.Ca2 != 1 {
-		off.Prefill.ArrivalCV2 = out.Ca2
-	}
-	off.FlowControl = whatif.FlowControl{State: whatif.FlowControlOff}
 	on := off
 	on.FlowControl = whatif.FlowControl{State: whatif.FlowControlOn,
 		QueueThreshold: whatif.FlowControlQueueThreshold, KVThreshold: whatif.FlowControlKVThreshold}
@@ -464,7 +464,11 @@ func (f *freezeFlags) priceBucket(st *learnreplay.State, spec *freezeSpec, b fre
 		if m, ok := whatif.SLOAtReplicas(*off.Decode, whatif.ReplicasQuery{Rate: out.OperatingRate}).MeanTPOT.(whatif.Answer); ok {
 			out.MeanTPOT = m.Value
 		}
-		out.PercentileTPOT = percentileTPOTs(st, *off.Decode, out.OperatingRate, spec.Percentiles)
+		var vs *learnreplay.VariantState
+		if pf.pv != nil && !pf.pv.itlB.Applied {
+			vs = &pf.pv.state
+		}
+		out.PercentileTPOT = percentileTPOTs(st, vs, *off.Decode, out.OperatingRate, spec.Percentiles)
 	}
 	for _, p := range spec.Percentiles {
 		t, why := pricedTarget(off, on, out.OperatingRate, p, spec.TargetFloorMargin, held[b.Name])
@@ -481,6 +485,51 @@ func (f *freezeFlags) priceBucket(st *learnreplay.State, spec *freezeSpec, b fre
 		out.Curve = append(out.Curve, modelPoint(off, rate))
 	}
 	return out, nil
+}
+
+// bucketFleet is one bucket's fleet as the freeze prices it, flow control
+// off: the spec's counts, shape, spread and arrivals on the recording's
+// terms, and the priced fleet it came from; pf is nil where the fleet
+// refused, with out saying why.
+func (f *freezeFlags) bucketFleet(st *learnreplay.State, spec *freezeSpec, b freezeBucket) (frozenBucket, whatif.TTFTFleet, *pricedFleet, error) {
+	out := frozenBucket{freezeBucket: b, Flags: []whatif.Flag{}, Assumed: []string{}, Targets: []frozenTarget{}, Curve: []frozenPoint{}}
+	if v, ok := f.ca2[b.Name]; ok {
+		out.Ca2 = v
+	}
+	a := answerFlags{question: "freeze", cycle: "last", decode: b.Decode, prefill: b.Prefill,
+		inputTokens: b.Prompt, outputTokens: b.Output, assumeVP: f.assumeVP, seed: 1,
+		imbalanceAcrossCounts: plannerImbalanceAcrossCounts, loadAwareRouter: whatif.DefaultPlannerLoadAwareRouter, set: map[string]bool{"assume-input-tokens": true, "assume-output-tokens": true}}
+	if f.assumeVP > 0 {
+		a.set["assume-vp"] = true
+	}
+	variants, err := a.decodeVariants(st)
+	if err != nil {
+		return out, whatif.TTFTFleet{}, nil, err
+	}
+	if len(variants) != 1 {
+		return out, whatif.TTFTFleet{}, nil, usagef("the recording holds %d decode variants, want 1: a staircase prices one fleet", len(variants))
+	}
+	ps, err := a.prefillState(st)
+	if err != nil {
+		return out, whatif.TTFTFleet{}, nil, err
+	}
+	pf := a.fleetFor(st, ps, ttftQuestion{q: 0.9}, &variants[0])
+	out.Flags, out.Assumed = settledFlags(pf.flags, out.Ca2), settledAssumed(pf.in.Assumed)
+	if pf.refused != nil {
+		out.Refused = refusalText(*pf.refused)
+		return out, whatif.TTFTFleet{}, nil, nil
+	}
+	off := pf.fleet
+	off.Prefill.PromptCV, off.Prefill.PromptCVAssumed = spec.PromptCV, false
+	out.TransferSecondsPerToken = off.Prefill.TransferSecondsPerToken
+	out.AllRowsTransferSeconds = variants[0].state.DecodeTTFT.AllRowsTransferSeconds
+	// ArrivalCV2 reads 0 as Poisson, and a Poisson bucket flags no burst.
+	off.Prefill.ArrivalCV2 = 0
+	if out.Ca2 != 1 {
+		off.Prefill.ArrivalCV2 = out.Ca2
+	}
+	off.FlowControl = whatif.FlowControl{State: whatif.FlowControlOff}
+	return out, off, pf, nil
 }
 
 // settledAssumed is the fleet's assumptions, less those the spec settles: what the

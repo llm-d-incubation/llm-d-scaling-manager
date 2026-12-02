@@ -2,6 +2,8 @@ package saturation
 
 import (
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/domain"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/capacity"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/prefill"
 )
 
 // decodeCapacityView returns rm, a replica of a disaggregated model, with its
@@ -77,17 +79,16 @@ import (
 // Aggregated replicas, prefill, and decode of a model with no prefill variant
 // serve whole requests, and their queue stays the full count.
 func decodeCapacityView(rm domain.ReplicaMetrics, role string, maxNumSeqs int64) domain.ReplicaMetrics {
-	if domain.CanonicalRole(role) != domain.RoleDecode || !rm.CapacityQueueKnown ||
-		rm.AtBatchCap(maxNumSeqs) {
+	if domain.CanonicalRole(role) != domain.RoleDecode {
 		return rm
 	}
-	full, fullBusiest := rm.QueueLength, rm.BusiestRankQueue()
-	rm.MaxRankQueueLength = rm.BusiestRankCapacityQueue()
-	rm.QueueLength = rm.CapacityQueueLength
-	if rm.LandedQueueKnown {
-		rm.QueueLength = min(full, rm.QueueLength+rm.LandedQueueLength)
-		rm.MaxRankQueueLength = min(fullBusiest, rm.MaxRankQueueLength+rm.BusiestRankLandedQueue())
+	// The capacity planner reads a decode TTFT's backlog by the same rule
+	// at its zero value (prefill.DecodeBacklog): the capacity queue alone.
+	waiting, busiest, ok := prefill.DecodeBacklogBy(rm, prefill.DecodeBacklogRule{Landed: true, MaxNumSeqs: maxNumSeqs})
+	if !ok {
+		return rm
 	}
+	rm.QueueLength, rm.MaxRankQueueLength = waiting, busiest
 	return rm
 }
 
@@ -105,4 +106,106 @@ func decodeCapacityViews(rows []domain.ReplicaMetrics, rolesByVariant map[string
 		out[i] = decodeCapacityView(rm, rolesByVariant[rm.VariantName], maxNumSeqs[rm.VariantName])
 	}
 	return out
+}
+
+// SwitchDecodeLandedNeedsABound is the replay switch for a landed request on
+// a decode replica that has room (issue
+// llm-d-incubation/llm-d-scaling-manager#201).
+//
+// decodeCapacityView adds the landed requests to the queue because the
+// scheduler promotes a landed pull only inside its waiting loop, which stops
+// at max_num_seqs and when a block cannot be allocated. A replica below its
+// stated cap on every rank, with its busiest rank's KV under the threshold,
+// stops at neither: a landed request waits for the next step, and the
+// one-minute peak of that wait is a burst of arrivals, not a backlog. Read as
+// one, five landed requests on a decode rank at 24 % KV, its pod running 9
+// sequences against a cap of 64 per rank, met the queue threshold of 5,
+// recorded a k2 at 24 % of the cache, and priced the variant there for the
+// rest of the day.
+//
+// The loop also stops when the step's token budget is spent. A rank whose
+// budget is known is clear of it only below the batch the budget holds in
+// steady state (steadyBatch, the derived k2's own: the prompt it computes per
+// request and the tokens a step takes with speculation, decodeStepBudget),
+// read against its busiest rank's running count (busiestRankRunning).
+// That, not one step's sum, is the test: with chunked prefill a landed
+// request is admitted on any budget left after the running requests, and
+// computes its prompt over the next steps. One step's sum of the landed
+// prompts reads every landed request as bound where B is small against the
+// prompt a decode computes: 256 tokens against 1,600 a request.
+//
+// On, such a replica's queue is the capacity part alone, as without the
+// landed series. Where the cap is not stated, the running count is not read,
+// the busiest rank's KV is at or over the threshold, or the busiest rank's
+// running count is at the cap or at the budget's steady batch, the landed
+// requests stay in, as before. Off, as before.
+//
+// On from the constructor (v0.12.2), beside
+// SwitchK2DecodeBudgetAtComputedPrompt: off, a burst of landed requests on a
+// roomy decode records a k2 at its low fill, which then prices the variant
+// in place of the budget's batch. A replay turns it off.
+const SwitchDecodeLandedNeedsABound = "decode-landed-queue-needs-a-bound"
+
+// landedWithoutBound returns view, decodeCapacityView's reading of raw, with
+// the landed requests taken back out where raw cannot be at a bound
+// (SwitchDecodeLandedNeedsABound): a decode of a P/D model whose stated cap
+// maxNumSeqs, one rank's, is above its busiest rank's running count
+// (busiestRankRunning), whose busiest rank's KV is under kvThreshold, and
+// whose running count is under the batch its token budget holds where params
+// state one (landedHasBudgetRoom). Any other row is view unchanged. The cap
+// is one rank's, and the engine reports running summed over ranks: read
+// against the sum, a pod of four ranks with a cap of 64 kept its landed
+// requests from 16 a rank on.
+func landedWithoutBound(view, raw domain.ReplicaMetrics, role string, maxNumSeqs int64, kvThreshold float64,
+	params *capacity.EngineParams) domain.ReplicaMetrics {
+	if domain.CanonicalRole(role) != domain.RoleDecode || !raw.CapacityQueueKnown || !raw.LandedQueueKnown ||
+		maxNumSeqs <= 0 || !raw.RunningRequestsKnown || !(busiestRankRunning(raw) < float64(maxNumSeqs)) ||
+		!(raw.BusiestRankKvUsage() < kvThreshold) || !landedHasBudgetRoom(raw, role, maxNumSeqs, params) {
+		return view
+	}
+	view.QueueLength = raw.CapacityQueueLength
+	view.MaxRankQueueLength = raw.BusiestRankCapacityQueue()
+	return view
+}
+
+// landedHasBudgetRoom reports whether raw, a decode replica, runs fewer
+// requests on its busiest rank (busiestRankRunning) than one rank holds at its
+// token budget in steady state: steadyBatch at params' budget B, capped at
+// maxNumSeqs, with the prompt the replica computes and the tokens a step
+// takes (decodeStepBudget; the whole prompt and one token where the replica
+// does not report them). Where params state no budget, B is unknown and the
+// budget is not what stops the waiting loop: true. A figure that is not a
+// number (an unread shape) is no room.
+func landedHasBudgetRoom(raw domain.ReplicaMetrics, role string, maxNumSeqs int64, params *capacity.EngineParams) bool {
+	if params == nil || params.EffectiveMaxBatchedTokens <= 0 {
+		return true
+	}
+	steady := steadyBatch(float64(params.EffectiveMaxBatchedTokens), float64(maxNumSeqs),
+		raw.AvgInputTokens, raw.AvgOutputTokens, decodeStepBudget(raw, role, params))
+	return busiestRankRunning(raw) < steady
+}
+
+// busiestRankRunning is the requests raw's busiest rank runs. The engine
+// reports the running count summed over ranks, so it is the mean a rank, scaled
+// by the busiest rank's KV over the pod's mean KV (requests hold KV, so the
+// busiest rank by KV runs about that share more), and never above the sum.
+// Where the mean KV or the busiest rank's KV is not read it is the sum, which
+// no rank can exceed. On a pod of one rank it is the count. It is an
+// estimate: the rank with the most KV need not run the most requests, and a
+// rank of short requests can reach its cap at less KV than its siblings.
+// Measured on a day-long P/D recording: a pod of four ranks running 12 at a
+// busiest-rank KV of 0.24 read as the sum was over a steady batch of 9.7 a
+// rank, where its ranks ran about 3 each.
+func busiestRankRunning(raw domain.ReplicaMetrics) float64 {
+	sum := float64(raw.RunningRequests)
+	ranks := raw.Ranks()
+	if ranks <= 1 || !(raw.MaxRankKvCacheUsage > 0) {
+		return sum
+	}
+	mean := raw.KvCacheUsage
+	if !(mean > 0) || !(mean <= 1) {
+		return sum
+	}
+	skew := max(1, raw.BusiestRankKvUsage()/mean)
+	return min(sum, sum/float64(ranks)*skew)
 }

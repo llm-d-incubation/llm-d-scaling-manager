@@ -2,6 +2,7 @@
 
 llm-d's side was checked on 2026-11-18, against llm-d commit
 [`fbc9d5c7`][recipe]. Line numbers below are in that commit's recipe README.
+llm-d-scaling-manager is not affiliated with or endorsed by llm-d.
 
 ## The short answer
 
@@ -268,7 +269,10 @@ way.
 What does not work, or is not shown yet:
 
 - **A namespace-scope entry** gives each namespace its own budget, so with one
-  model per namespace there is nothing to share.
+  model per namespace there is nothing to share. Such an entry can let a
+  model grow into GPUs its cohort leaves idle
+  ([Kueue borrowing](../guides/kueue-borrowing/)), but that is Kueue lending
+  idle quota, not GPUs moved by load.
 - **The recipe's fair-sharing layout** sets every `nominalQuota` to 0 and keeps
   the budget on a Cohort object, which the scaling manager does not read, so
   it sees a budget of zero.

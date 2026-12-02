@@ -1,15 +1,25 @@
 {
   "schemaVersion": 1,
   "whatifSchema": "schema-v3",
-  "dayPlanId": "sha256:ae0b14862cd2867adbd874dba43ea1e74632b8eb532406f655954b09042f1b52",
+  "dayPlanId": "sha256:17d9f4968fb6b53609b69f6409c9a910aecc2d2aeaf6b8ad95fe25c0c030ffd0",
   "inputsId": "sha256:615136db4ad0cc3f5fb97b94410f23727f1cb1cfe4d968f3564d287ee654b87b",
   "banner": "TTFT model UNVALIDATED. Not a bound, and which way it errs depends on the prompt spread. At the assumed cv 2 (flags AssumedPromptSpread, SpreadBeyondProcessorSharing) it reads high: over the router at 13 of 14 points, worst 3.15x at p90 and 4.13x at p95. At the spread actually sent it reads low: under at 9 of 14, worst 33% under.",
   "from": "2026-11-01T21:50:00Z",
   "to": "2026-11-01T22:55:00Z",
   "step": 300,
-  "sizeFor": "p95",
+  "sizeFor": "p95-modulation",
   "sizeForSource": "default",
   "minRequests": 30,
+  "lead": {
+    "prefill": {
+      "seconds": 67.33333333333333,
+      "source": "learned"
+    },
+    "decode": {
+      "seconds": 67.66666666666667,
+      "source": "learned"
+    }
+  },
   "ttft": {
     "statistic": "p95",
     "target": 0.5
@@ -28,7 +38,7 @@
       "role": "prefill",
       "term": "ttft",
       "reason": "TargetBelowFloor",
-      "detail": "target 0.5 s at or below the TTFT floor 0.6788 s",
+      "detail": "target 0.5 s at or below the TTFT floor 0.681 s",
       "hint": "The TTFT target is under the TTFT at zero load: no replica count meets it. Raise the TTFT target above the floor in the detail.",
       "effect": "Prefill is not sized: decode is sized alone, on its TPOT target and its knee times headroom.",
       "buckets": 4
@@ -48,6 +58,10 @@
         "source": "window"
       },
       "status": "tooLittleData",
+      "held": {
+        "prefill": 1,
+        "decode": 1
+      },
       "actual": {
         "prefill": 1,
         "decode": 1
@@ -63,10 +77,11 @@
       "rate": {
         "mean": 0.807831388888889,
         "p95": 1,
-        "max": 1.36
+        "max": 1.36,
+        "p95Modulation": 0.989499438130291
       },
-      "sizedFor": "p95",
-      "sizedRate": 1,
+      "sizedFor": "p95-modulation",
+      "sizedRate": 0.989499438130291,
       "shape": {
         "promptTokens": 1012.1148211105417,
         "outputTokens": 4025.2199583308234,
@@ -79,7 +94,7 @@
         "decode": 1
       },
       "limit": {
-        "value": 1.3622779373899458,
+        "value": 1.3621165894891216,
         "unit": "r/s",
         "boundBy": [
           "TTFT p95, end to end"
@@ -100,8 +115,12 @@
           "AssumedPoissonArrivals"
         ]
       },
+      "held": {
+        "prefill": 1,
+        "decode": 2
+      },
       "hadLimit": {
-        "value": 1.3622779373899458,
+        "value": 1.3621165894891216,
         "unit": "r/s",
         "boundBy": [
           "TTFT p95, end to end"
@@ -150,10 +169,11 @@
       "rate": {
         "mean": 1.677,
         "p95": 1.8800000000000001,
-        "max": 1.92
+        "max": 1.92,
+        "p95Modulation": 1.7130190856388376
       },
-      "sizedFor": "p95",
-      "sizedRate": 1.8800000000000001,
+      "sizedFor": "p95-modulation",
+      "sizedRate": 1.7130190856388376,
       "shape": {
         "promptTokens": 1002.1631265660521,
         "outputTokens": 4004.263677781811,
@@ -166,7 +186,7 @@
         "decode": 2
       },
       "limit": {
-        "value": 2.716313627870333,
+        "value": 2.715850980955678,
         "unit": "r/s",
         "boundBy": [
           "TTFT p95, end to end"
@@ -187,8 +207,12 @@
           "AssumedPoissonArrivals"
         ]
       },
+      "held": {
+        "prefill": 1,
+        "decode": 4
+      },
       "hadLimit": {
-        "value": 1.3622779373899458,
+        "value": 1.3621165894891216,
         "unit": "r/s",
         "boundBy": [
           "TTFT p95, end to end"
@@ -237,10 +261,11 @@
       "rate": {
         "mean": 2.42,
         "p95": 9.540000000000001,
-        "max": 16.64
+        "max": 16.64,
+        "p95Modulation": 9.532251440278916
       },
-      "sizedFor": "p95",
-      "sizedRate": 9.540000000000001,
+      "sizedFor": "p95-modulation",
+      "sizedRate": 9.532251440278916,
       "shape": {
         "promptTokens": 998.391777767987,
         "outputTokens": 2497.658584373436,
@@ -253,7 +278,7 @@
         "decode": 4
       },
       "limit": {
-        "value": 11.731843882702066,
+        "value": 11.716883768168724,
         "unit": "r/s",
         "boundBy": [
           "TTFT p95, end to end"
@@ -275,8 +300,12 @@
           "ExtrapolatedFill"
         ]
       },
+      "held": {
+        "prefill": 4,
+        "decode": 4
+      },
       "hadLimit": {
-        "value": 3.087802507640303,
+        "value": 3.0873295181928446,
         "unit": "r/s",
         "boundBy": [
           "TTFT p95, end to end"
@@ -327,10 +356,11 @@
       "rate": {
         "mean": 20.866999999999997,
         "p95": 29.560000000000002,
-        "max": 29.72
+        "max": 29.72,
+        "p95Modulation": 29.483319495115346
       },
-      "sizedFor": "p95",
-      "sizedRate": 29.560000000000002,
+      "sizedFor": "p95-modulation",
+      "sizedRate": 29.483319495115346,
       "shape": {
         "promptTokens": 1000.5400618212494,
         "outputTokens": 636.2656395914438,
@@ -343,7 +373,7 @@
         "decode": 2
       },
       "limit": {
-        "value": 35.39168272366424,
+        "value": 35.27416112709824,
         "unit": "r/s",
         "boundBy": [
           "TTFT p95, end to end"
@@ -364,8 +394,12 @@
           "AssumedPoissonArrivals"
         ]
       },
+      "held": {
+        "prefill": 4,
+        "decode": 2
+      },
       "hadLimit": {
-        "value": 13.555893210131739,
+        "value": 13.485721817078078,
         "unit": "r/s",
         "boundBy": [
           "TTFT p95, end to end"
@@ -412,10 +446,11 @@
       "rate": {
         "mean": 21.564999999999994,
         "p95": 29.8,
-        "max": 29.82
+        "max": 29.82,
+        "p95Modulation": 29.791405995113628
       },
-      "sizedFor": "p95",
-      "sizedRate": 29.8,
+      "sizedFor": "p95-modulation",
+      "sizedRate": 29.791405995113628,
       "shape": {
         "promptTokens": 1005.3894563592829,
         "outputTokens": 500.026165532458,
@@ -428,7 +463,7 @@
         "decode": 2
       },
       "limit": {
-        "value": 36.15022476314212,
+        "value": 35.96310104831588,
         "unit": "r/s",
         "boundBy": [
           "TTFT p95, end to end"
@@ -449,8 +484,13 @@
           "AssumedPoissonArrivals"
         ]
       },
+      "held": {
+        "prefill": 4,
+        "decode": 2,
+        "atLeast": true
+      },
       "hadLimit": {
-        "value": 13.56558476257338,
+        "value": 13.49522646812186,
         "unit": "r/s",
         "boundBy": [
           "TTFT p95, end to end"
@@ -498,10 +538,11 @@
       "rate": {
         "mean": 2.3105,
         "p95": 2.88,
-        "max": 2.9
+        "max": 2.9,
+        "p95Modulation": 2.834045377245353
       },
-      "sizedFor": "p95",
-      "sizedRate": 2.88,
+      "sizedFor": "p95-modulation",
+      "sizedRate": 2.834045377245353,
       "shape": {
         "promptTokens": 4098.16210609924,
         "outputTokens": 808.4694790373828,
@@ -517,8 +558,9 @@
         "value": 4.9032541764919895,
         "unit": "r/s",
         "band": {
-          "lo": 4.853534658316559,
-          "hi": 4.9304339998548885
+          "lo": 4.840525257078272,
+          "hi": 4.941201061607938,
+          "blocks": 6
         },
         "floor": 0.002222528576045067,
         "uncapped": 5.1239088475092895,
@@ -530,12 +572,17 @@
           "OutputSpreadUnread"
         ]
       },
+      "held": {
+        "decode": 2,
+        "atLeast": true
+      },
       "hadLimit": {
         "value": 4.9032541764919895,
         "unit": "r/s",
         "band": {
-          "lo": 4.853534658316559,
-          "hi": 4.9304339998548885
+          "lo": 4.840525257078272,
+          "hi": 4.941201061607938,
+          "blocks": 6
         },
         "floor": 0.002222528576045067,
         "uncapped": 5.1239088475092895,
@@ -552,6 +599,7 @@
         "decode": 1
       },
       "verdict": "match",
+      "scope": "decode only",
       "flags": [
         "PrefillNotPriced",
         "AssumedShape",
@@ -565,10 +613,11 @@
       "rate": {
         "mean": 2.2229997005939994,
         "p95": 2.88,
-        "max": 2.9
+        "max": 2.9,
+        "p95Modulation": 2.8499519661873354
       },
-      "sizedFor": "p95",
-      "sizedRate": 2.88,
+      "sizedFor": "p95-modulation",
+      "sizedRate": 2.8499519661873354,
       "shape": {
         "promptTokens": 6002.34770993272,
         "outputTokens": 997.8901203684339,
@@ -584,8 +633,9 @@
         "value": 5.29061969170168,
         "unit": "r/s",
         "band": {
-          "lo": 5.236408829673088,
-          "hi": 5.320678391659796
+          "lo": 5.222224242181412,
+          "hi": 5.332682976514021,
+          "blocks": 6
         },
         "floor": 0.002222528576045067,
         "uncapped": 5.503139442816849,
@@ -597,12 +647,17 @@
           "OutputSpreadUnread"
         ]
       },
+      "held": {
+        "decode": 2,
+        "atLeast": true
+      },
       "hadLimit": {
         "value": 2.64530984585084,
         "unit": "r/s",
         "band": {
-          "lo": 2.618204414836544,
-          "hi": 2.660339195829898
+          "lo": 2.611112121090706,
+          "hi": 2.6663414882570105,
+          "blocks": 6
         },
         "floor": 0.002222528576045067,
         "uncapped": 2.7515697214084245,
@@ -619,6 +674,7 @@
         "decode": 1
       },
       "verdict": "under",
+      "scope": "decode only",
       "flags": [
         "PrefillNotPriced",
         "AssumedShape",
@@ -632,10 +688,11 @@
       "rate": {
         "mean": 1.6760000000000002,
         "p95": 2,
-        "max": 2
+        "max": 2,
+        "p95Modulation": 1.722838615399589
       },
-      "sizedFor": "p95",
-      "sizedRate": 2,
+      "sizedFor": "p95-modulation",
+      "sizedRate": 1.722838615399589,
       "shape": {
         "promptTokens": 4852.230365888334,
         "outputTokens": 1678.5433932251847,
@@ -644,18 +701,19 @@
       },
       "status": "sized",
       "needed": {
-        "decode": 2,
+        "decode": 1,
         "atLeast": true
       },
       "limit": {
-        "value": 3.6601822437707376,
+        "value": 1.8300911218853688,
         "unit": "r/s",
         "band": {
-          "lo": 3.622738855906091,
-          "hi": 3.680897421386203
+          "lo": 1.8064707877979531,
+          "hi": 1.8445800438551734,
+          "blocks": 6
         },
         "floor": 0.002222528576045067,
-        "uncapped": 3.809999335331627,
+        "uncapped": 1.9049996676658134,
         "boundBy": [
           "operating-point cap"
         ],
@@ -664,12 +722,18 @@
           "OutputSpreadUnread"
         ]
       },
+      "held": {
+        "prefill": 2,
+        "decode": 2,
+        "atLeast": true
+      },
       "hadLimit": {
         "value": 1.8300911218853688,
         "unit": "r/s",
         "band": {
-          "lo": 1.8113694279530455,
-          "hi": 1.8404487106931016
+          "lo": 1.8064707877979531,
+          "hi": 1.8445800438551734,
+          "blocks": 6
         },
         "floor": 0.002222528576045067,
         "uncapped": 1.9049996676658134,
@@ -685,7 +749,8 @@
         "prefill": 1,
         "decode": 1
       },
-      "verdict": "under",
+      "verdict": "match",
+      "scope": "decode only",
       "flags": [
         "PrefillNotPriced",
         "AssumedShape",
@@ -699,10 +764,11 @@
       "rate": {
         "mean": 11.279999999999998,
         "p95": 15.96,
-        "max": 15.96
+        "max": 15.96,
+        "p95Modulation": 15.950816603933355
       },
-      "sizedFor": "p95",
-      "sizedRate": 15.96,
+      "sizedFor": "p95-modulation",
+      "sizedRate": 15.950816603933355,
       "shape": {
         "promptTokens": 1028.094213614944,
         "outputTokens": 1194.4959569319278,
@@ -715,7 +781,7 @@
         "decode": 2
       },
       "limit": {
-        "value": 17.179636983424583,
+        "value": 17.142151665821235,
         "unit": "r/s",
         "boundBy": [
           "TTFT p95, end to end"
@@ -736,8 +802,12 @@
           "AssumedPoissonArrivals"
         ]
       },
+      "held": {
+        "prefill": 5,
+        "decode": 2
+      },
       "hadLimit": {
-        "value": 9.075521922811769,
+        "value": 9.071385525289092,
         "unit": "r/s",
         "boundBy": [
           "TTFT p95, end to end"
@@ -785,10 +855,11 @@
       "rate": {
         "mean": 5.132,
         "p95": 15.860000000000001,
-        "max": 15.92
+        "max": 15.92,
+        "p95Modulation": 15.843003817337243
       },
-      "sizedFor": "p95",
-      "sizedRate": 15.860000000000001,
+      "sizedFor": "p95-modulation",
+      "sizedRate": 15.843003817337243,
       "shape": {
         "promptTokens": 1404.2223454139196,
         "outputTokens": 571.9106040769857,
@@ -801,7 +872,7 @@
         "decode": 1
       },
       "limit": {
-        "value": 16.76289886158615,
+        "value": 16.72989384359654,
         "unit": "r/s",
         "boundBy": [
           "TTFT p95, end to end"
@@ -823,8 +894,13 @@
           "AssumedPoissonArrivals"
         ]
       },
+      "held": {
+        "prefill": 5,
+        "decode": 2,
+        "atLeast": true
+      },
       "hadLimit": {
-        "value": 5.801037343836157,
+        "value": 5.746874313832301,
         "unit": "r/s",
         "boundBy": [
           "TTFT p95, end to end"
@@ -874,10 +950,11 @@
       "rate": {
         "mean": 0.9679998812239983,
         "p95": 2,
-        "max": 2.38
+        "max": 2.38,
+        "p95Modulation": 1.9632177018295827
       },
-      "sizedFor": "p95",
-      "sizedRate": 2,
+      "sizedFor": "p95-modulation",
+      "sizedRate": 1.9632177018295827,
       "shape": {
         "promptTokens": 4552.895020153841,
         "outputTokens": 1736.042004383983,
@@ -893,8 +970,9 @@
         "value": 3.6286913111141295,
         "unit": "r/s",
         "band": {
-          "lo": 3.5910551227809138,
-          "hi": 3.6499049285490184
+          "lo": 3.5812073951062615,
+          "hi": 3.6584544099779275,
+          "blocks": 6
         },
         "floor": 0.002222528576045067,
         "uncapped": 3.753800464705252,
@@ -907,12 +985,17 @@
           "ExtrapolatedFill"
         ]
       },
+      "held": {
+        "decode": 2,
+        "atLeast": true
+      },
       "hadLimit": {
         "value": 1.8143456555570647,
         "unit": "r/s",
         "band": {
-          "lo": 1.7955275613904569,
-          "hi": 1.8249524642745092
+          "lo": 1.7906036975531308,
+          "hi": 1.8292272049889637,
+          "blocks": 6
         },
         "floor": 0.002222528576045067,
         "uncapped": 1.876900232352626,
@@ -930,6 +1013,7 @@
         "decode": 1
       },
       "verdict": "under",
+      "scope": "decode only",
       "flags": [
         "PrefillNotPriced",
         "AssumedShape",
@@ -971,6 +1055,14 @@
         "prefill": 1,
         "decode": 1
       },
+      "busiest": {
+        "prefill": 1,
+        "decode": 1
+      },
+      "held": {
+        "prefill": 1,
+        "decode": 2
+      },
       "actual": {
         "prefill": 1,
         "decode": 1
@@ -987,8 +1079,18 @@
         "max": 29.82
       },
       "needed": {
+        "prefill": 5,
+        "decode": 4,
+        "atLeast": true
+      },
+      "busiest": {
         "prefill": 4,
         "decode": 2
+      },
+      "held": {
+        "prefill": 5,
+        "decode": 4,
+        "atLeast": true
       },
       "actual": {
         "prefill": 1,
@@ -1001,6 +1103,11 @@
   ],
   "summary": {
     "peakNeeded": {
+      "prefill": 5,
+      "decode": 4,
+      "atLeast": true
+    },
+    "busiestNeeded": {
       "prefill": 4,
       "decode": 2
     },
@@ -1009,7 +1116,7 @@
       "decode": 1
     },
     "neededReplicaHours": {
-      "decode": 1.75
+      "decode": 1.6666666666666665
     },
     "hadReplicaHours": {
       "decode": 0.9166666666666667
@@ -1017,6 +1124,9 @@
     "hadReplicaHoursAll": {
       "prefill": 1.0833333333333333,
       "decode": 1.0833333333333333
+    },
+    "heldReplicaHours": {
+      "decode": 1.7982407407407404
     },
     "gpusPerReplica": {
       "prefill": 1,
@@ -1027,6 +1137,7 @@
       "2026-11-01T22:00:00Z"
     ],
     "overHours": [],
+    "decodeOverHours": [],
     "refusedHours": [],
     "counts": {
       "sized": 11,
@@ -1034,22 +1145,53 @@
       "refused": 0,
       "tooLittleData": 2,
       "noData": 0,
-      "under": 9,
+      "under": 8,
       "over": 0,
-      "match": 2,
+      "match": 3,
       "sizedForMean": 0,
-      "sizedForP95": 11,
+      "sizedForP95": 0,
       "sizedForMax": 0,
-      "prefillNotPriced": 4
+      "sizedForP95Modulation": 11,
+      "prefillNotPriced": 4,
+      "measuredTTFT": 0,
+      "measuredTTFTOver": 0
     }
   },
-  "searched": 67,
+  "searched": 81,
+  "ttftModel": {
+    "model": "rank-mixture-nl-line",
+    "experimental": true,
+    "label": "Experimental TTFT model v2nl-line",
+    "abstained": "the experimental TTFT model rank-mixture-nl-line fits against the router's measured TTFT mean and p90 and the prefill ranks' own rates on stationary steps: of the fit window's 13 steps, 12 read no router TTFT, 0 no prefill rank's rate and 1 were not stationary"
+  },
+  "models": {
+    "ttft": {
+      "model": "",
+      "class": "R=pd M=unknown A=unknown B=unknown P=none F=lo T=none N=single X=unknown L=short",
+      "reason": "classic: v2nl-line without modes abstained (the experimental TTFT model rank-mixture-nl-line fits against the router's measured TTFT mean and p90 and the prefill ranks' own rates on stationary steps: of the fit window's 13 steps, 12 read no router TTFT, 0 no prefill rank's rate and 1 were not stationary)"
+    },
+    "tpot": {
+      "model": "",
+      "class": "R=pd M=unknown A=unknown B=unknown P=none F=lo T=none N=single X=unknown L=short",
+      "reason": "classic: no TPOT model validated for this class"
+    }
+  },
   "notes": [
-    "Steady state: each bucket is sized as if its rate held, with no scale-up lag. A fleet that follows the plan must start replicas one start time before the rate arrives.",
-    "Each bucket is sized for the p95 of its cycles' rates. A p95 needs 20 cycles in the bucket; with fewer the bucket is sized for its mean, which is less conservative (FewCyclesForP95).",
+    "Steady state: each bucket is sized as if its rate held. A replica must be Ready when its bucket starts, so it starts one lead time before (prefill 67 s learned, decode 68 s learned): held is each role's most need over the bucket and every bucket that starts within its lead after it ends, and the held replica-hours count each scale-up's replicas from one lead before their bucket. The verdicts judge the need, not the held fleet.",
+    "Each bucket is sized for the p95 less counting noise (the p95 less a steady one-minute rate's Poisson spread, var - share x mean/60, the share of it readings closer than a minute hold) of its cycles' rates. A p95 needs 20 cycles in the bucket; with fewer the bucket is sized for its mean, which is less conservative (FewCyclesForP95).",
     "Needed is the fewest replicas whose fleet limit, at the SLO and headroom 0.85, reaches the rate: the fewest in all, ties to fewer decode (POST /v1/size's search, whatifapi.SmallestFleet). Another mix may serve the rate too. The fleet the bucket had is judged as one fleet at the same rate: under when its limit falls short, over when one replica fewer of either role would still serve it.",
+    "An hour's need, and the peak, is a fleet that holds every sized bucket in it, priced again at each bucket's rate and shape: the cheapest of the buckets' own fleets that holds them all, in the order a bucket's need is chosen, else each role's most over them. It is not searched for the cheapest: a smaller mix may hold them too. The busiest bucket's own fleet is given beside it (busiest); it need not hold a bucket of a lower rate but longer requests.",
     "A bucket with fewer than 30 requests is not sized (too little data); a bucket no cycle fell in has no data.",
     "Had is the median serving pods of the priced prefill and decode variants over the bucket's cycles; the rate is the model's. A bucket in which another variant also served is flagged OtherVariantsServed. The prefix hit rate is reported, not priced.",
+    "Experimental TTFT model v2nl-line (rank-mixture-nl-line) asked: it abstained on this source (the experimental TTFT model rank-mixture-nl-line fits against the router's measured TTFT mean and p90 and the prefill ranks' own rates on stationary steps: of the fit window's 13 steps, 12 read no router TTFT, 0 no prefill rank's rate and 1 were not stationary), so the planner's own prices every bucket.",
     "Where prefill is not priced, decode is sized on its own limit alone: a lower bound (at least). The fleet's limit, which decode admission can hold down, is not priced."
-  ]
+  ],
+  "gaps": {
+    "cycleSeconds": 15.014273024,
+    "expectedCycles": 226,
+    "presentCycles": 226,
+    "missingShare": 0,
+    "largestGapSeconds": 0,
+    "flagged": false
+  }
 }

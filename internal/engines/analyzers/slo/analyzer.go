@@ -26,6 +26,7 @@ import (
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/config"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/constants"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/domain"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/inferenceengine"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/logging"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/metrics"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/capacity"
@@ -105,6 +106,9 @@ type Analyzer struct {
 	// turns them off (SetSwitchesForReplay).
 	batchCapAdmission bool
 	batchCapPerRank   bool
+	// capAtStepBudget is SwitchCapAtStepBudget (issue
+	// llm-d-incubation/llm-d-scaling-manager#302): off from the constructor.
+	capAtStepBudget bool
 
 	// settle is the engine's settle tracker, read-only (WithSettleView);
 	// nil when the engine gave none, and ownSettle, observed by the
@@ -169,9 +173,33 @@ type Analyzer struct {
 	// ttftMeasuredTransfer SwitchTTFTMeasuredTransfer (ttft.go): on from the
 	// constructor; a replay turns them off (SetSwitchesForReplay).
 	ttftMeasuredSpread, ttftMeasuredTransfer bool
+	// ttftPromptSupport is SwitchTTFTPromptSupport (ttft.go): off from the
+	// constructor, planner-only (learnreplay.PlannerSwitches).
+	ttftPromptSupport bool
+	// ttftPrefixAttention is SwitchTTFTPrefixAttention (ttft.go): off from
+	// the constructor, planner-only; the analyzer holds it for the name.
+	ttftPrefixAttention bool
+	// ttftComputedHit is SwitchTTFTComputedHit (ttft.go): off from the
+	// constructor, planner-only; the analyzer holds it for the name.
+	ttftComputedHit bool
+	// ttftTierLoad is SwitchTTFTTierLoad (ttft.go): off from the
+	// constructor, planner-only; the analyzer holds it for the name.
+	ttftTierLoad bool
+	// ttftTierKVWait is SwitchTTFTTierKVWait (ttft.go): off from the
+	// constructor, planner-only; the analyzer holds it for the name.
+	ttftTierKVWait bool
+	// ttftPSByEngine is SwitchTTFTPSByEngine (ttft.go): off from the
+	// constructor, planner-only; the analyzer holds it for the name.
+	ttftPSByEngine bool
+	// ttftCachedTokenCost is SwitchTTFTCachedTokenCost (ttft.go): off from
+	// the constructor, planner-only; the analyzer holds it for the name.
+	ttftCachedTokenCost bool
 	// ttftQuietTransfer is SwitchTTFTQuietTransfer (ttft.go): on from the
 	// constructor; a replay turns it off (SetSwitchesForReplay).
 	ttftQuietTransfer bool
+	// ttftPullWork is SwitchTTFTPullWork (ttft.go): off from the
+	// constructor.
+	ttftPullWork bool
 	// ttftDecodeTerm is SwitchTTFTDecodeTerm (ttft.go): on from the
 	// constructor; a replay turns it off (SetSwitchesForReplay).
 	ttftDecodeTerm bool
@@ -181,14 +209,77 @@ type Analyzer struct {
 	// ttftRouterWait is SwitchTTFTRouterWait (ttft.go): off from the
 	// constructor, at whatif.DefaultPriceRouterWait; a replay turns it on.
 	ttftRouterWait bool
+	// ttftRouterWaitInPrefill is SwitchTTFTRouterWaitInPrefill (ttft.go):
+	// off from the constructor, unlike the planner's default
+	// (whatif.DefaultRouterWaitInPrefill); a replay turns it on.
+	ttftRouterWaitInPrefill bool
 	// ttftPSOnsets is SwitchTTFTPSOnsets and ttftDecodeGateCharge
 	// SwitchTTFTDecodeGateCharge (ttft.go): off from the constructor, at
 	// whatif.DefaultPSOnsets and whatif.DefaultChargeDecodeGate; a replay
 	// turns them on.
 	ttftPSOnsets, ttftDecodeGateCharge bool
+	// ttftImbalanceAcrossCounts is SwitchTTFTImbalanceAcrossCounts
+	// (ttft_fleet.go): off from the constructor, at
+	// whatif.DefaultImbalanceAcrossCounts; a replay turns it on.
+	ttftImbalanceAcrossCounts bool
+	// ttftLowLoadDecodeTTFT is SwitchTTFTLowLoadDecodeTTFT (ttft_fleet.go):
+	// off from the constructor; only a replay turns it on.
+	ttftLowLoadDecodeTTFT bool
+	// ttftHopUnqueued is SwitchTTFTHopUnqueued (ttft.go): off from the
+	// constructor; only a replay turns it on.
+	ttftHopUnqueued bool
+	// ttftDecodeSpeculatingHeld is SwitchTTFTDecodeSpeculatingHeld (ttft.go):
+	// off from the constructor, planner-only; only a replay turns it on.
+	ttftDecodeSpeculatingHeld bool
+	// specAcceptedAtMostK is SwitchSpecAcceptedAtMostK (spec_accepted.go):
+	// off from the constructor; only a replay turns it on.
+	specAcceptedAtMostK bool
+	// ttftHopWindowMeans is SwitchTTFTHopWindowMeans (ttft.go): off from the
+	// constructor, planner-only; only a replay turns it on.
+	ttftHopWindowMeans bool
+	// ttftSizesPrefill is SwitchTTFTSizesPrefill (ttft_prefill_ask.go): off
+	// from the constructor; only a replay turns it on.
+	ttftSizesPrefill bool
 	// ttftJointInputs is SwitchTTFTJointInputs (ttft_joint.go): on from the
 	// constructor; a replay turns it off (SetSwitchesForReplay).
 	ttftJointInputs bool
+	// v2Inputs is SwitchV2Inputs (model_inputs.go): off from the
+	// constructor; the v2 latency models' inputs are neither collected nor
+	// reported until the default is flipped on evidence.
+	v2Inputs bool
+	// v2EmptyGateAbstains is SwitchV2EmptyGateAbstains and
+	// v2HeldOutFoldSpread SwitchV2HeldOutFoldSpread (model_learners.go):
+	// both off from the constructor; the planner's replay turns them on
+	// (learnreplay.PlannerSwitches).
+	v2EmptyGateAbstains bool
+	v2HeldOutFoldSpread bool
+	// latencyEstimates is SwitchLatencyEstimates (latency_estimates.go):
+	// off from the constructor; the planner's replay turns it on
+	// (learnreplay.PlannerSwitches). Analyze does not read it.
+	latencyEstimates bool
+	// v2NLLine, v2KVHold and v2RemainderSpread are SwitchV2NLLine,
+	// SwitchV2KVHold and SwitchV2RemainderSpread (model_learners.go): the
+	// planner's default TTFT recipe, all three off from the constructor; the
+	// planner's replay turns them on (learnreplay.PlannerSwitches).
+	v2NLLine          bool
+	v2KVHold          bool
+	v2RemainderSpread bool
+	// classTable is SwitchClassTable (model_class_table.go): the v2
+	// learners choose their models by the planner's class table. Off from
+	// the constructor; the planner's replay turns it on
+	// (learnreplay.PlannerSwitches). classModels is the table they choose
+	// by, nil for whatif.ModelByClass: a test's seam.
+	classTable  bool
+	classModels []whatif.ClassModels
+
+	// v2WindowEvidence is SwitchV2WindowEvidence (model_window_evidence.go):
+	// off from the constructor; the v2 windows are kept as cycles and lost
+	// on a restart until the default is flipped on evidence.
+	v2WindowEvidence bool
+	// tpotBelowBand is SwitchTPOTBelowBand (tpot_mean.go): off from the
+	// constructor; the planner's replay turns it on
+	// (learnreplay.PlannerSwitches).
+	tpotBelowBand bool
 	// kvOutputDispersion is SwitchKVPerRequestOutputDispersion (issue ev-shindin/llm-scaling-manager#276,
 	// output_dispersion.go): on from the constructor; a replay turns it off
 	// (SetSwitchesForReplay).
@@ -206,6 +297,26 @@ type Analyzer struct {
 	// prompts is each prefill variant's prompt window (ttft.go), under the
 	// same key, from the first row to carry a computed-token histogram.
 	prompts map[string]*promptSpreadWindow
+	// models is each model's v2 latency learners (model_learners.go), keyed
+	// namespace|model. Under mu.
+	models map[string]*modelWindow
+	// modelRefitEvery is how often the v2 learners refit, and
+	// modelRefitBackground whether a refit runs in the background
+	// (WithModelRefits); modelRefitting says one does, under mu.
+	modelRefitEvery      time.Duration
+	modelRefitBackground bool
+	modelRefitting       bool
+	// fitMixtureWindow and fitTPOTWindow are the v2 learners' fits,
+	// whatif.FitMixtureWindow and whatif.FitTPOTWindow from the constructor.
+	// A test replaces them on its own analyzer, before it observes, to fail
+	// a refit or hand it a fit of its choosing. They are the analyzer's, not
+	// the package's: a background refit another test left running reads its
+	// own analyzer's, so a test's stub is never raced or called by it.
+	fitMixtureWindow func([]whatif.FitCycle, time.Duration, int, float64, whatif.RankMixtureSwitches) whatif.MixtureWindowFit
+	fitTPOTWindow    func([]whatif.FitCycle, time.Duration, int, int, string, int) whatif.TPOTWindowFit
+	// modelMaxWindows is the most models whose v2 windows are kept at
+	// once: ModelMaxWindows from the constructor.
+	modelMaxWindows int
 }
 
 // The batch cap's readers in this analyzer (issue ev-shindin/llm-scaling-manager#420). Each took the cap
@@ -226,6 +337,20 @@ const SwitchBatchCapAdmission = "slo-batch-cap-admission"
 // and the parser's default where neither does. Off, as before, at the
 // flags' cap or the default (capacity.EngineParams.BatchCap).
 const SwitchBatchCapPerRank = "slo-batch-cap-per-rank"
+
+// SwitchCapAtStepBudget is the replay switch that holds the batch cap a vLLM
+// replica is priced at to the batch its step token budget runs:
+// ceil(budget / (1 + k)) sequences a rank with k speculative tokens
+// (whatif.StepBudgetCap), as saturation.SwitchMuAtStepBudget holds the
+// saturation analyzer's derived mu (issue
+// llm-d-incubation/llm-d-scaling-manager#302). vLLM's scheduler takes 1 + k
+// tokens of max_num_batched_tokens per running request and runs no more once
+// it is spent. Off from the constructor, as before: at the cap alone. On, it
+// moves nothing on a dense engine at the default budget, and prices a wide-EP
+// decode at the batched all-to-all's budget of 256 with MTP k = 3 at 64
+// sequences a rank where it priced 256. No recording holds such an engine:
+// the evidence is synthetic.
+const SwitchCapAtStepBudget = "slo-cap-at-step-budget"
 
 type acceleratorMemo struct {
 	name     string
@@ -286,6 +411,14 @@ func New(router RouterLatencySource, store *capacity.Store) *Analyzer {
 		decodeTTFT:           make(map[string]*decodeTTFTWindow),
 		decodeTerms:          make(map[string]*decodeTermWindow),
 		joint:                make(map[string]*jointWindow),
+		models:               make(map[string]*modelWindow),
+		modelRefitEvery:      ModelRefitEvery,
+		modelRefitBackground: true,
+		fitMixtureWindow:     whatif.FitMixtureWindow,
+		fitTPOTWindow:        whatif.FitTPOTWindow,
+		modelMaxWindows:      ModelMaxWindows,
+
+		ttftImbalanceAcrossCounts: whatif.DefaultImbalanceAcrossCounts,
 	}
 }
 
@@ -377,10 +510,20 @@ func (a *Analyzer) analyze(ctx context.Context, input domain.AnalyzerInput) (*do
 	// The threshold the engine publishes this analyzer's target with: the slo
 	// entry's own when it sets one, the tier's otherwise.
 	scaleUp, _ := cfg.AnalyzerThresholds(domain.SLOAnalyzerName)
+	// A model the v2 models run for publishes the predicted latency of both
+	// models (model_published.go): its generating variants' lines are kept
+	// for the TPOT figures.
+	var lines map[string]whatif.Decode
+	if a.modelObserved(input.Namespace, input.ModelID) {
+		lines = map[string]whatif.Decode{}
+	}
 	var decodeLines []ttftDecodeLine
 	for _, vs := range fleet.variants {
 		key := a.variantKey(input.Namespace, input.ModelID, vs)
 		vc, reading, d := a.priceVariant(input, vs, key, fleet, tpotTarget, scaleUp, now)
+		if lines != nil && d.line.Tier != "" {
+			lines[vs.VariantName] = a.decodeOf(input, fleet, vs.VariantName, d)
+		}
 		a.noteLineLearner(logger, input.Namespace, input.ModelID, vs, key, d, now)
 		if domain.CanonicalRole(vs.Role) == domain.RoleDecode {
 			decodeLines = append(decodeLines, ttftDecodeLine{state: vs, detail: d})
@@ -446,7 +589,20 @@ func (a *Analyzer) analyze(ctx context.Context, input domain.AnalyzerInput) (*do
 	// After the loop, whatever order the variants sort in: a prefill variant
 	// reads its decode variant's line. After the judge: the decode term reads
 	// the router's mean it collected.
-	snap.TTFT = a.priceTTFTVariants(logger, input, cfg, fleet, decodeLines, j.Latency, now)
+	var asks map[string]int
+	snap.TTFT, asks = a.priceTTFTVariants(logger, input, cfg, fleet, decodeLines, j.Latency, now)
+	if a.ttftSizesPrefill {
+		sizePrefill(result, asks, fleet, modelArrival(input, fleet))
+	}
+	if lines != nil {
+		snap.Predicted = a.modelPredictions(input, lines)
+		if reports := a.modelReports(input.Namespace, input.ModelID); len(reports) > 0 {
+			model := reportModel(input.Namespace, input.ModelID)
+			a.mu.Lock()
+			a.learnerReports[model] = append(a.learnerReports[model], reports...)
+			a.mu.Unlock()
+		}
+	}
 
 	// A window that covered a wake or a starting replica is not judged: the
 	// requests in it waited out capacity no steady-state sizing could have had
@@ -530,6 +686,9 @@ const (
 	batchCapFlags    = "flags"
 	batchCapDeclared = "declared"
 	batchCapDefault  = "default"
+	// batchCapStepBudget is a cap held to the step budget's batch
+	// (SwitchCapAtStepBudget).
+	batchCapStepBudget = "step-budget"
 	// batchCapNone is no cap to read: for the line's admission, none the
 	// flags or the annotation state; for the price, none at all (the scale
 	// target unread). Nothing is at it, and nothing is capped by it. The
@@ -556,7 +715,8 @@ func (a *Analyzer) priceVariant(input domain.AnalyzerInput, vs domain.VariantRep
 	// Prefill has no TPOT (the P/D sidecar asks it for one token), and its
 	// TTFT is priced in shadow only (ttft.go), so the result carries nothing
 	// of it. Left as no-data, so a combiner treats it as undefined rather
-	// than as zero.
+	// than as zero; SwitchTTFTSizesPrefill sizes it after the TTFT pricing
+	// (sizePrefill).
 	if !isGenerating(vs.Role) {
 		return vc, nil, d
 	}
@@ -651,6 +811,11 @@ func (a *Analyzer) pricedBatchCap(params *capacity.EngineParams) (int64, string)
 	}
 	if batchCap <= 0 {
 		source = batchCapNone
+	}
+	if a.capAtStepBudget && params != nil && params.Engine != inferenceengine.EngineSGLang && batchCap > 0 {
+		if held := whatif.StepBudgetCap(batchCap, params.EffectiveMaxBatchedTokens, params.SpeculativeTokens()); held < batchCap {
+			batchCap, source = held, batchCapStepBudget
+		}
 	}
 	return batchCap, source
 }
@@ -900,6 +1065,15 @@ func (a *Analyzer) evictStale(now time.Time) Evicted {
 			ev.TTFTWindows++
 		}
 	}
+	for key, w := range a.models {
+		if now.Sub(w.seen) > a.stateTimeout {
+			if ns, model, ok := strings.Cut(key, "|"); ok {
+				a.noteModelForgottenLocked(ns, model, w, learn.ByEvicted)
+			}
+			delete(a.models, key)
+			ev.Models++
+		}
+	}
 	a.evictOwnSettleLocked(now)
 	return ev
 }
@@ -909,11 +1083,13 @@ type Evicted struct {
 	Lines, Baselines, Transients, Accelerators int
 	// TTFTWindows counts the imbalance, decode-TTFT and prompt windows.
 	TTFTWindows int `learnrec:"omitzero"`
+	// Models counts the models whose v2 latency learners were evicted.
+	Models int `learnrec:"omitzero"`
 }
 
 // Any reports whether anything was evicted.
 func (e Evicted) Any() bool {
-	return e.Lines+e.Baselines+e.Transients+e.Accelerators+e.TTFTWindows > 0
+	return e.Lines+e.Baselines+e.Transients+e.Accelerators+e.TTFTWindows+e.Models > 0
 }
 
 // beginCycle marks the start of an engine cycle. The engine calls it once per

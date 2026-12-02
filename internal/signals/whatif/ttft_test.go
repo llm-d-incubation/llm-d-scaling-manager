@@ -443,8 +443,9 @@ func TestSpecialFunctionsRefuseWithNaN(t *testing.T) {
 		// doubling.
 		"gammaQuantile above 1": gammaQuantile(1, 1.5),
 		// The terms still rise at n = 1e6 (they peak near n = y), so the
-		// series is cut before it converges: NaN, not the partial sum.
-		"logSeries cut before it converges": logSeries(1, 1e7),
+		// series is cut before it converges: NaN, not the partial sum. At
+		// y < 4k the asymptotic expansion is not read (logSeriesLarge).
+		"logSeries cut before it converges": logSeries(1e7, 1e7),
 	} {
 		if !math.IsNaN(v) {
 			t.Errorf("%s: %g, want NaN", name, v)
@@ -945,6 +946,10 @@ func ttftReasonCases(t *testing.T) map[Reason]Result {
 			fl.Decode = nil
 			fl.DecodeTTFT = DecodeTTFT{Seconds: 16.6, PromptTokens: 8000, Waiting: 283}
 		}), 1, 0.9),
+		PastLowerBoundKnee: ttftAt(t, with(func(fl *TTFTFleet) {
+			fl.Prefill.VP, fl.Prefill.Replicas, fl.Prefill.Imbalance = 4000, 2, 1.25
+			fl.Prefill.VPLowerBound, fl.Prefill.VPAssumed, fl.LowerBoundKneeUnpriced = true, false, true
+		}), 8, 0.9),
 	}
 }
 

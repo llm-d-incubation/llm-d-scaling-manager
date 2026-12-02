@@ -56,6 +56,9 @@ import (
 // different remedies: a mismatch on a borrowed line says those two
 // configurations are not really alike and names who to look at, while a
 // mismatch on an own line says this variant's own fit has drifted.
+//
+// The comparison is the line rule the planner's line check reads its rows by
+// (itl.LineRule), at lineMismatchRule.
 func (a *SaturationAnalyzer) noteLineMismatch(model itl.Model, params *capacity.EngineParams,
 	rm domain.ReplicaMetrics, role string, kvReq float64, borrowedFrom string,
 	logger logr.Logger) {
@@ -63,19 +66,26 @@ func (a *SaturationAnalyzer) noteLineMismatch(model itl.Model, params *capacity.
 		return
 	}
 	capacityTokens := whatif.CapacityTokens(params, rm.Ranks(), rm.TotalKvCapacityTokens)
-	errPct, ok := itl.GPSErrorPct(model, rm.KvUsageInstant, capacityTokens,
+	errPct, ok := lineMismatchRule.ErrorPct(model, rm.KvUsageInstant, capacityTokens,
 		kvReq, rm.GenerationTokenRate)
-	if !ok || errPct <= itl.DefaultGPSMismatchThresholdPct {
+	if !ok || !itl.LinePast(errPct) {
 		return
 	}
 	logger.V(logging.DEFAULT).Info("itl-gps-mismatch",
 		"namespace", rm.Namespace, "variant", rm.VariantName, "pod", rm.PodName,
 		"k", rm.KvUsageInstant, "observedGPS", rm.GenerationTokenRate,
-		"predictedGPS", itl.TokenRate(model, rm.KvUsageInstant, capacityTokens, kvReq),
+		"predictedGPS", lineMismatchRule.TokenRate(model, rm.KvUsageInstant, capacityTokens, kvReq),
 		"errPct", errPct, "thresholdPct", itl.DefaultGPSMismatchThresholdPct,
 		"lineBorrowed", borrowedFrom != "", "from", borrowedFrom,
 		"gates", false)
 }
+
+// lineMismatchRule is the controller's line rule: the zero itl.LineRule,
+// the sequences uncapped and the error unsigned. The planner's
+// (whatif.PlannerLineRule) caps the sequences at the replica's batch cap and
+// keeps the sign. The two are pinned side by side in
+// TestParity_TheLineCheckIsOneRule.
+var lineMismatchRule = itl.LineRule{}
 
 // pricingK is the fill mu is priced at under cfg: whatif.PricingK over the
 // tier's two thresholds and the band its line is fitted over. A nil cfg has
@@ -110,15 +120,24 @@ func (a *SaturationAnalyzer) itlUnderArgs(key, args string) {
 	// The tracker's lock is taken under a.mu here, as EvictStaleHistory takes
 	// it: the tracker never calls back into the analyzer.
 	if b, ok := a.itlTracker.Baseline(key); ok {
-		a.itlBaselineStash[stashKey(key, tag)] = b
+		sk := stashKey(key, tag)
+		a.itlBaselineStash[sk] = b
+		if at := a.itlTracker.BaselineAdmittedAt(key); !at.IsZero() {
+			a.itlBaselineStashAt[sk] = at
+		} else {
+			delete(a.itlBaselineStashAt, sk)
+		}
 	}
 	a.itlTracker.Sweep(a.now(), func(k string) bool { return k == key })
 	// An aggregated variant's shape state was the dropped window's and
 	// slope's (itl_aggregated_shape.go).
 	delete(a.itlAggregated, key)
-	if b, ok := a.itlBaselineStash[stashKey(key, args)]; ok {
-		delete(a.itlBaselineStash, stashKey(key, args))
-		a.itlTracker.SetBaseline(key, b)
+	sk := stashKey(key, args)
+	if b, ok := a.itlBaselineStash[sk]; ok {
+		at := a.itlBaselineStashAt[sk]
+		delete(a.itlBaselineStash, sk)
+		delete(a.itlBaselineStashAt, sk)
+		a.itlTracker.SetBaselineAt(key, b, at)
 	}
 }
 
@@ -146,9 +165,10 @@ func (a *SaturationAnalyzer) itlUnderArgs(key, args string) {
 // 4.4 GiB free at 0.95 on an 80 GiB card). Its ITL(k) is the latency of an
 // engine sharing a card, which is not the latency of one of this variant's own
 // replicas -- and k itself is read against a KV budget the sleepers have
-// already eaten into. A pool that does set an explicit GPUMemoryUtilization
-// does also change the digest, but the exclusion cannot rest on that: zero
-// inherits the workload's value, and zero is the default.
+// already eaten into. A pool whose --gpu-memory-utilization differs from the
+// workload's does also change the digest, but the exclusion cannot rest on
+// that: with --warm-pool-gpu-memory-utilization=0 the copy inherits the
+// workload's value, and the 0.90 default can equal it.
 //
 // Above itl.DefaultMaxObservableK the
 // engine preempts rather than slowing down and the line stops describing it, so
@@ -265,10 +285,22 @@ func (a *SaturationAnalyzer) noteITL(key string, replicas []domain.ReplicaMetric
 		// k) priced higher there than the fit through the default B, which it
 		// replaced. priorBeyondReadings says the pricing k was past every
 		// such reading, where that line's bound no longer holds.
-		logger.V(logging.DEFAULT).Info("itl-fit", "variant", variantName, "tier", "pinned-B",
+		kv := []any{"variant", variantName, "tier", "pinned-B",
 			"a", r.Model.A, "b", r.Model.B, "held", r.Held, "baselineLearned", r.BaselineStored,
 			"slopeHeld", r.SlopeHeld, "tierHeld", r.TierHeld, "slopeAge", r.SlopeAge(now), "pinnedAtBPrior", r.PinnedAtBPrior,
-			"priorBeyondReadings", r.PriorBeyondReadings)
+			"priorBeyondReadings", r.PriorBeyondReadings}
+		if adm.BaselineFromFloor {
+			// Only with SwitchITLBaselineFromFloor on: off, the line is as
+			// it was.
+			kv = append(kv, "pinnedAtFloor", r.PinnedAtFloor, "floor", r.Floor, "floorK", r.FloorK)
+		}
+		if adm.HoldsFloorBaseline && r.PinnedAtFloor {
+			// Only with SwitchITLFloorBaselineHeld on (itl_baseline_floor.go):
+			// floorBHeld says this cycle read no floor and B is the last one
+			// read; floorBAge is how long ago that was, -1 when unknown.
+			kv = append(kv, "floorBHeld", r.FloorBHeld, "floorBAge", floorBAge(r.FloorBAt, now))
+		}
+		logger.V(logging.DEFAULT).Info("itl-fit", kv...)
 	case r.Declined:
 		logger.V(logging.DEFAULT).Info("itl-fit-declined", "variant", variantName, "held", r.Held)
 	}

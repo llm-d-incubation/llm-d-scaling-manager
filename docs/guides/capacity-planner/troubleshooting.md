@@ -10,7 +10,7 @@ Find the message you see; the sections follow the order you meet them.
 | Serve exits: "serve needs --prometheus, --recordings or both" | Give a source: a recordings directory, a Prometheus, or both. |
 | Serve exits: "--from: serve reads the window each request names" (or `--to`) | Drop `--from` and `--to`. The page's **Source**, or the request's `source`, names the window. |
 | Serve exits: `--recordings` is not a directory | Give a directory that holds the recordings (`run.jsonl.gz`), not a file. |
-| Serve exits: an address that is not loopback needs `--auth=kubernetes` | Keep `--listen 127.0.0.1:8080` and [tunnel to it](README.md#run-it-for-others), or set up [Kubernetes authentication](api.md#kubernetes-authentication). In a container whose port is published to `127.0.0.1` only, the image's default command already sets `--listen-all-in-container`. |
+| Serve exits: an address that is not loopback needs `--auth=kubernetes` | Keep `--listen 127.0.0.1:8080` and [tunnel to it](install-options.md#run-it-for-others), or set up [Kubernetes authentication](api.md#kubernetes-authentication). In a container whose port is published to `127.0.0.1` only, the image's default command already sets `--listen-all-in-container`. |
 | Serve exits: `--listen-all-in-container` refused | It is refused in a Kubernetes Pod, with `--auth=kubernetes`, and with any address but `0.0.0.0:PORT`, `[::]:PORT` or `:PORT`. In a Pod use `--auth=kubernetes` with TLS. |
 | Serve exits: `--auth=kubernetes` needs TLS | Give `--tls-cert-file` and `--tls-key-file`. |
 | Serve exits: `--plan-budget` out of range | Give 0 (the default, 5m) up to 9m. |
@@ -23,13 +23,13 @@ Find the message you see; the sections follow the order you meet them.
 | You see | Fix |
 | --- | --- |
 | "This server reads no source" | The recordings directory is empty, or holds no recording (with the image, the directory you mounted at `/recordings`). Put a `run.jsonl.gz` from [Record a window](../record-for-capacity-planner/), or [the sample](README.md#get-the-planner), in it and reload the page. |
-| "the model has 2 decode variants (a, b)" | The page prices one P/D fleet. Open **Source**, type one name in **Decode variant** (or **Prefill variant**), and press **Load**. |
+| "the model has 2 decode variants (a, b)" | The page prices one P/D fleet. Open **Source**, type one name in **Decode variant** (or **Prefill variant**), and press **Load**. If it adds that all were recorded as serving both roles, the recording has no roles: record again with `--role-of`, or with a role label such as `llm-d.ai/role` on the Pods. |
 | Refused figures everywhere | A term was not learned. See [Refused figures](#refused-figures). |
 | "Pricing..." for several seconds | A new replica count, statistic or view prices whole curves; a rate move is fast. A size takes about 20 to 45 s. |
 | A scenario, link or import is refused | It names a recording or namespace this server does not read, or fails the page's checks; the status line gives the reason. Start the server on the same source. |
 | The **Bucket edges** box is marked red | Give 1 to 8 edges, smallest first, each at most 1024k. The reason is under the box. |
 | A bucket line is dimmed and dotted (`EdgeBeyondContext`) | Its edge plus the output length passes the engines' `--max-model-len`. Lower the edge, or read the line as a request the engine would refuse. |
-| Nothing flagged past the context window, but you expect it | The source does not know the window (`maxModelLen` refused under **Inputs**). Pass the engine arguments (`--engine-args`) when you record or serve, or check your edges by hand. |
+| Nothing flagged past the context window, but you expect it | The source does not know the window (`maxModelLen` refused under **Inputs**). Pass the engine arguments (`--engine-args`, and `--prefill-engine-args` for a P/D fleet) when you record or serve, or check your edges by hand. |
 
 ## Refused figures
 
@@ -38,16 +38,20 @@ and under **Inputs**; the API puts it in `refused`.
 
 | Reason | What it means | Fix |
 | --- | --- | --- |
-| `NoPrefillCapacity` | No prefill capacity V_P: the prefill Pods never queued long enough to learn it. SGLang always lands here; it exports no computed-token series. | Record a busier window, or assume V_P (**Assume a term**, API `assume.vp`). |
+| `NoPrefillCapacity` | No prefill capacity V_P: the prefill Pods never queued for compute long enough to learn it (deferred requests, such as those waiting for a cached prefix to load, do not count). SGLang always lands here; it exports no computed-token series. | Record a busier window, or assume V_P (**Assume a term**, API `assume.vp`). On a fleet that never queues prefill, `--prefill-vp-plateau` (API `prefillVPPlateau`) reads V_P from the occupancy plateau instead: experimental, flagged `VPFromPlateau`, OUTSIDE VALIDATED REGION ([the page](page-and-commands.md#when-a-term-is-refused)). |
 | `NoFixedLatency` | No fixed latency a: it is learned from low-load minutes at more than one prompt length. | Record a window with quiet minutes and mixed prompts, or assume a (`assume.a`). |
+| `NoFixedLatency` with detail `P1 refused a: NoPromptSpread` or `TooFewLowLoadMinutes` | The quiet minutes did not span enough prompt lengths, or were too few, to tell the fixed cost a from the per-token cost. | As for `NoFixedLatency`. |
 | `NoImbalance` | More than one prefill Pod and no f, the busiest Pod's share of the work. f = 1 is never assumed silently. | Record a window in which every prefill Pod carried load. |
-| `NoLine` | No inter-token latency line to price TPOT from. | Record a window in which KV-cache use spans 0.30 or more ([what the line needs](metrics.md#what-your-prometheus-must-keep)). |
-| `NoCapacity`, `NoBatchCap` | No KV capacity, or no batch cap, for the replica. | Make sure Prometheus keeps `vllm:cache_config_info`; pass the engine arguments (`--engine-args`) or `--batch-cap` when you record or serve. |
+| `NoLine` | No inter-token latency line to price TPOT from. | Record a window in which decode's KV-cache use spans 0.30 or more between 0.15 and 0.80 full. If the recording has later cycles, answer at one where the line is learned (`--cycle N`, the page's **Cycle** box); the refusal offers this only when one exists ([what the line needs](metrics.md#what-your-prometheus-must-keep)). |
+| `PinnedDefaultB` | The decode line rests on a 6 ms default for its intercept B, the per-token latency with the cache empty. No engine measured it: no window spread the decode Pods' KV fill enough for a full fit. Common on real P/D windows. The controller takes B from the Pods' low-load readings where it has them; the planner does not unless asked, so it can refuse a cycle whose controller line was priced. `--assume-itl-b floor` reads the latest low-load readings in the recording, of any age. | Add `--assume-itl-b floor` (API `assume.itlBFromFloor: true`) to take B from what the decode Pods read at low KV fill, or a value: `--assume-itl-b 12ms` (API `assume.itlB: 0.012`; page **Assume a term**, ITL B in ms, which shows the floor's value: the page has no floor switch). Figures are flagged `AssumedITLB`. On a `held` or `borrowed` line it does nothing: pick a cycle where the line is `pinned-B` (`--cycle N`, the page's **Cycle** box). |
+| `NoCapacity`, `NoBatchCap` | No KV capacity, or no batch cap, for the replica. | Make sure Prometheus keeps `vllm:cache_config_info`; pass the engine arguments (`--engine-args`, and `--prefill-engine-args` for a P/D fleet) or `--batch-cap` when you record or serve. |
 | `NoTPOTHistogram` | A TPOT percentile asked with no ratio R_q of percentile to mean. | Type an assumed ratio (**TPOT percentile**, API `assume.tpotRatio`), or ask for the mean. |
 | `TargetBelowFloor` | The target is under what any number of replicas reaches. | Raise the target. More replicas do not help. |
 | `DecodeTTFTUnderLoad` | Decode has no ITL line, so TTFT uses the decode engine's measured TTFT. That TTFT was measured while requests waited on decode capacity, so it is a queue, not a floor. | For a recording, answer at the cycle the message names: the **Cycle** box (API `source.cycle`). For a Prometheus window, end the window at the time the message names (API `source.to`). On the CLI these are `--cycle` and `--to`. |
 | `Saturated` | The rate is at or past the lower knee. | Lower the rate, or add replicas of the role whose knee is lower. |
+| `PastLowerBoundKnee` | The rate is at or past a prefill knee priced from a V_P that is only a lower bound (the prefill Pods queued for compute only at a light load), so the true knee may be higher. The planner gives no TTFT there and does not call it saturated: `at-replicas` marks the cell `LB` and judges no verdict on that knee (NOT JUDGED, the knee "at least" its rate). Past decode's knee it still reads `Saturated`. Below that knee the TTFT is priced from that lower bound and flagged `VPLowerBound`; it is no bound either way, as only its V_P terms read high: over its target it is marked `LV`, and the verdict is NOT JUDGED, not UNDER-PROVISIONED. In a backtest such a step is scored apart (`vpLowerBound`) unless it read more than 20% low, which is a miss; the score counts how many read under the measured figure, and the self-check fails the TTFT where more than half did. A V_P from the occupancy plateau that has not flattened (`--prefill-vp-plateau`, flagged `VPFromPlateau` too) is such a lower bound. | Record a window in which the prefill Pods queue under load, or assume V_P (**Assume a term**, API `assume.vp`). |
 | `AboveDecodeOnset`, `FlowControlUnknown` | With router flow control on, the rate is at the decode gate's onset, or the onsets cannot be placed. | Lower the rate; record with the router's series ([metrics](metrics.md#router-epp)). |
+| `WindowGapAtPeak` (at-replicas load, day-plan bucket) | A gap in the window at least 2 minutes long (the time between the cycles either side of it, less one cycle; any gap, not only the largest) borders its busiest stretch: a cycle either side of the gap lies in the busiest 2 minutes or is the busiest cycle (at-replicas), or in the busiest sized bucket (day-plan). The gap could hide minutes busier than any the window holds, so the load, or that bucket's need, could read low. at-replicas does not judge the observed load (`NOT JUDGED`, exit 3); day-plan does not size that bucket, takes its need from the next busiest, and exits 3. | Capture the window again so that it holds the gap's minutes. Or, for at-replicas, state the load you plan for with `--load-seen` (API `loadSeen`), which is never refused; for a day plan from Prometheus, plan a window without the gap (`--from` and `--to`). A model parked at zero also leaves a gap, though nothing was lost there: state the load. |
 | `ReplicaBoundReached` (size) | No fleet within **Search up to** serves the rate. | Raise **Search up to** (API `maxReplicas`, at most 64), lower the rate, or raise the target that binds. |
 | A refused term in a size | The search hit a refusal no replica count changes. | Fix that term as above, or raise the target. With **Size for the worst corner** ticked, untick it. |
 | `NoPerRequestLengths` on the observed rate and bucket shares | Expected: the source carries no per-request lengths. | Nothing; the mix line uses the mean prompt and output. |
@@ -58,10 +62,33 @@ for a queue: the engine does not report why requests wait (SGLang, or vLLM
 before v0.20.0). If the floor is seconds where your clients see far less, it
 was measured while decode was saturated. Answer at an earlier cycle or window.
 
-A figure flagged `AssumedShape`, `AssumedTPOTRatio` or with an assumed term
+A figure flagged `AssumedShape`, `AssumedTPOTRatio`, `AssumedITLB` or with an assumed term
 stands, but rests on a value you typed. The **Flags** drawer says what clears
 each flag. A TPOT percentile flagged `GlobalTPOTRatio` is priced at a fill the
 source saw fewer than 5 windows at; record a window with more time at that load.
+
+## Engine configurations the planner does not model
+
+The decode model was checked on dense models, one data-parallel rank and
+NIXL. Speculative decoding is priced through the measured ITL, and flagged
+where its batch meets the step budget or the CUDA-graph ceiling. Where the recorded engine arguments say the
+engine is outside that, every decode figure carries a flag naming what the
+model cannot vouch for. The figure is still printed; read it as a guess on
+that point.
+
+| Flag | What it means | What to do |
+| --- | --- | --- |
+| `MoEDataParallel` | MoE with expert parallelism and more than one data-parallel rank. The ranks step together at the busiest rank's pace, but the fill priced is the mean over ranks, so the busiest rank can run out of KV first. | Leave headroom below the band's top. |
+| `StepBudgetBindsBatch` | The batch priced, times 1 plus the speculative tokens, is more than the step budget (`--max-num-batched-tokens`). The engine runs fewer sequences than the knee assumes. Wide-EP engines with a batched all-to-all default to 256 tokens a step. | Raise the budget, or price at the budget's batch with `--batch-cap`. |
+| `PastCUDAGraphCeiling` | The batch priced is past the largest CUDA graph the engine captures, or the engine runs without graphs (`--enforce-eager`, `-O0`, `cudagraph_mode` NONE, SGLang `--disable-cuda-graph`). Those steps run slower than the line. | Drop `--enforce-eager`; raise `--max-cudagraph-capture-size` (SGLang: `--cuda-graph-max-bs`); or lower `--batch-cap`. |
+| `HybridAttention` | Sliding-window, chunked-local or linear layers (for example gpt-oss, Gemma 2 and 3, Llama 4, Qwen3-Next, Nemotron-H, Jamba, Granite 4.0-H, Kimi Linear, MiniMax-M1, Command A). KV per request and the ITL line are not those of full attention. | Treat the figure as a rough guess. |
+| `MLAAttention` | Multi-head latent attention (for example DeepSeek V2, V3 and R1, Kimi K2, Mistral Large 3). KV is small, so the batch cap or the step budget usually bounds the batch. The CLI's `flags:` line says which one. | Nothing. This flag is for information. |
+| `HostBoundTPOTTail` | A TPOT percentile on an engine whose per-token latency with an empty cache is under 5 ms. The tail is host jitter and reads low. | Size on the mean TPOT. |
+| `KVConnectorUnmodeled`, `KVOffload` | A KV connector other than NIXL, or KV offloading past GPU memory. The KV transfer was modeled on NIXL only, and only the GPU's KV is priced. | Treat the figure as a rough guess. |
+| `SGLangNoMixedChunk` | An aggregated SGLang Pod without `--enable-mixed-chunk`. Each prefill step stalls every running sequence. | Add `--enable-mixed-chunk`. |
+| `ExtensibleKVCache` | vLLM v0.34's extensible KV cache. The KV capacity read at start-up can grow later. | Record after the cache has grown, or turn it off. |
+| `DefaultBatchCapBelowRelease` | The arguments set no `--max-num-seqs`, so the planner priced 256. This vLLM release runs 1024 on this accelerator, so the decode figures can ask for up to 4x too many replicas. | Set `--max-num-seqs` on the engine, or pass `--batch-cap`. |
+| `BatchBeyondFit` | Not an engine setting, and only on the figures it applies to. At the figure's load a decode Pod (each engine rank, on a Pod of several data-parallel ranks) runs more sequences than the most the rows the ITL line was fitted on held (for a held line, the rows of the fit it was held from), at any prompt or output length. ITL also rises with the batch, which the line does not carry, so TPOT may read low and the decode knee high. The flags line says both batches: "the decode line was fitted on up to N sequences a pod; this load runs about M". | Record a window that runs this many sequences a Pod. |
 
 ## The planner and the controller disagree on TPOT
 
@@ -81,6 +108,12 @@ readings, in a window whose replicas also ran below the band: a borrowed or
 default line, or one with no readings below the band, is read at the band's
 bottom by both. A figure read below the band carries `BelowFittedBand`.
 
+The planner never reads the line under the lowest ITL its replicas showed below
+the band, the floor. That floor stands for the number of requests a replica ran
+when it was read, and for more. A figure the floor would hold up, at fewer
+requests a replica than any of those readings, is held instead to the floor
+extended down to its own count, and carries `ExtrapolatedBelowFloor`.
+
 ## API errors
 
 | You see | Fix |
@@ -96,6 +129,25 @@ bottom by both. A figure read below the band carries `BelowFittedBand`.
 | `503` with `PlanBudgetExceeded` | The plan took longer than `--plan-budget` (default 5m) and was stopped. Untick "Show if all traffic were bucket b", use fewer bucket edges, or restart the server with a larger `--plan-budget` (at most 9m). [Details](api.md#the-plan-budget). |
 | `503` "the request ended before it was priced" | The client went away or timed out. Ask again. |
 | `500` | A server error; the message, or with `--auth=kubernetes` the server's stderr, says what. |
+| `504`, or the connection closes with no answer, while a long recording loads | A proxy in front of the planner gave up first: an OpenShift Route and oauth-proxy wait 30 s by default. Raise both to 31m ([Long recordings load slowly](in-cluster.md#long-recordings-load-slowly)). The planner itself lets a request run 30 minutes. |
+
+## A recording is refused: engine rows do not stand for the fleet
+
+You see "the engine rows do not stand for the fleet" (CLI exit 2, or a
+`400` from the server). The planner reads a replica as its engine rows. It
+refuses a recording where:
+
+- the engine rows' request rate is more than 20% under the router's, over
+  the cycles where the router's queue is empty (4 such cycles or more), or
+- a role's engine rows are under three quarters of its serving replicas, in
+  the median cycle.
+
+Both happen on multi-Pod groups (LeaderWorkerSet, DisaggregatedSet) where
+only one rank's engine is scraped. Every per-replica figure would read low.
+
+Fix: scrape every rank's engine metrics (a PodMonitor or ServiceMonitor
+that selects every Pod of the group, not only the leader), then record
+again. Until then the planner cannot price this fleet.
 
 ## Recording a window
 
@@ -112,6 +164,7 @@ only) for a refused role.
 | Exit 1: the token is refused over http | A token is sent over https only. Forward to Prometheus' https port and pass `--ca-file` ([Prometheus with a token](../record-for-capacity-planner/README.md#prometheus-with-a-token)). |
 | The capture stops: samples off the step grid | A query frontend (Thanos, Mimir) aligned the range query. Query Prometheus itself, or use the curl and jq path. |
 | `flag:` or `caveat:` lines | Not errors: something the window could not show. Read them before the answers. |
+| `vLLM release not recorded` on every engine line | The recording was made before v0.12.0, the first release that reads the vLLM release, so it cannot show which release ran, nor that a variant ran two. Record the window again with v0.12.0 or later: the capture names each variant's release and adds a `flag:` line when a variant ran more than one ([the engine's release](../record-for-capacity-planner/README.md#the-vllm-release)). |
 | Curl path: `MISSING` or `FAILED` lines, `bad=1` | Fetch those chunks again before you pack. On "too many samples", lower `CHUNK`. |
 | Curl path: `0` series for `vllm:kv_cache_usage_perc` | The namespace or window is wrong. |
 | Curl path: `window.txt NOT written` | A Deployment or its engine container was not found. Fix `DECODE_DEPLOYMENT` or `ENGINE_CONTAINER` and rerun the step. |

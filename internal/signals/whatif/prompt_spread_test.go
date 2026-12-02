@@ -3,6 +3,7 @@ package whatif
 import (
 	"math"
 	"math/rand/v2"
+	"slices"
 	"testing"
 	"time"
 
@@ -79,13 +80,113 @@ func TestReadPromptSpread(t *testing.T) {
 	// Mass past the last bound has no upper bound.
 	clamped := rowsSpread(withBuckets([]domain.LengthBucket{bucket(1000, 9), bucket(inf, 10)}), 800)
 	assert.Equal(t, PromptSpread{CV: 3, Clamped: true}, clamped)
-	// A cv above 3.
+	// A cv above 3: the longest prompt is still bounded, 100000 over 1000.
 	over := rowsSpread(withBuckets([]domain.LengthBucket{bucket(100, 99), bucket(100000, 100), bucket(inf, 100)}), 1000)
-	assert.Equal(t, PromptSpread{CV: 3, Clamped: true}, over)
+	assert.Equal(t, PromptSpread{CV: 3, MaxRatio: 100, Clamped: true}, over)
 
-	// Constant 3000-token prompts read about 1.3 in the 2000-5000 bucket.
+	// Constant 3000-token prompts read 0.47 in the 2000-5000 bucket: 2/3 of
+	// them at 2000 and 1/3 at 5000 also have that mean, and that spread.
 	coarse := rowsSpread(withBuckets([]domain.LengthBucket{bucket(2000, 0), bucket(5000, 1), bucket(inf, 1)}), 3000)
-	assert.InDelta(t, 1.33, coarse.CV, 0.01)
+	assert.InDelta(t, math.Sqrt((7000.0*3000-2000*5000)/(3000.0*3000)-1), coarse.CV, 1e-9)
+	assert.InDelta(t, 0.471, coarse.CV, 0.001)
+}
+
+// upperEdgeCV is the reading before the mean bounded it: every request at its
+// bucket's upper bound.
+func upperEdgeCV(pooled map[float64]float64, mean float64) float64 {
+	bounds := make([]float64, 0, len(pooled))
+	for b := range pooled {
+		if !math.IsInf(b, 1) {
+			bounds = append(bounds, b)
+		}
+	}
+	slices.Sort(bounds)
+	var second, below float64
+	for _, u := range bounds {
+		second += max(pooled[u]-below, 0) * u * u
+		below = max(below, pooled[u])
+	}
+	return math.Sqrt(max(second/pooled[math.Inf(1)]/(mean*mean)-1, 0))
+}
+
+// The staircase's fixed 8k prompts (issue #266): every one in the (5000,
+// 10000] bucket at a mean of 8000. Every request at the upper bound read cv
+// 0.75 (sqrt(10000^2/8000^2 - 1)), which set SpreadBeyondProcessorSharing.
+// With the mean held, the most spread the bucket can hold is 40% at 5000 and
+// 60% at 10000: cv 0.31.
+func TestReadPromptSpread_TheMeanBoundsTheSpread(t *testing.T) {
+	pooled := map[float64]float64{2000: 0, 5000: 0, 10000: 100, math.Inf(1): 100}
+	got := ReadPromptSpread(pooled, 8000)
+	assert.False(t, got.Assumed)
+	assert.False(t, got.Clamped)
+	assert.InDelta(t, math.Sqrt((0.4*5000*5000+0.6*10000*10000)/(8000.0*8000)-1), got.CV, 1e-9)
+	assert.InDelta(t, 0.306, got.CV, 0.001)
+	assert.InDelta(t, 0.75, upperEdgeCV(pooled, 8000), 1e-9)
+}
+
+// A mean below every request at its bucket's lower bound is two populations
+// as well; it reads every request at its upper bound, high, as before.
+func TestReadPromptSpread_AMeanBelowTheLowerEdges(t *testing.T) {
+	pooled := map[float64]float64{1000: 0, 2000: 3, math.Inf(1): 3}
+	got := ReadPromptSpread(pooled, 900)
+	assert.False(t, got.Assumed)
+	assert.InDelta(t, upperEdgeCV(pooled, 900), got.CV, 1e-12)
+	assert.InDelta(t, math.Sqrt(2000.0*2000/(900*900)-1), got.CV, 1e-12)
+
+	// The step at the lower edges is the price of reading two populations
+	// high: at 1000 every request is on its lower edge, cv 0; just under it
+	// every request is on its upper edge.
+	assert.InDelta(t, 0, ReadPromptSpread(pooled, 1000).CV, 1e-12)
+	assert.InDelta(t, math.Sqrt(2000.0*2000/(999.0*999)-1), ReadPromptSpread(pooled, 999).CV, 1e-12)
+}
+
+// Over random prompts, narrow and wide, the reading is never below the true
+// cv and never above every request at its upper bound.
+func TestReadPromptSpread_BetweenTheTruthAndTheUpperEdges(t *testing.T) {
+	r := rand.New(rand.NewPCG(3, 5))
+	bounds := []float64{128, 256, 512, 1000, 2000, 5000, 10000, 20000, 50000}
+	tighter := 0
+	for i := range 2000 {
+		xs := make([]float64, 0, 300)
+		center := 50 + r.Float64()*30000
+		width := []float64{0.001, 0.05, 0.3, 1, 3}[i%5]
+		for range 300 {
+			x := center * (1 + width*(r.Float64()-0.5))
+			if r.Float64() < 0.05 {
+				x *= 1 + 4*r.Float64()
+			}
+			xs = append(xs, min(max(x, 1), 49999))
+		}
+		pooled := map[float64]float64{}
+		var sum, sq float64
+		for _, x := range xs {
+			sum += x
+			sq += x * x
+			for _, u := range bounds {
+				if x <= u {
+					pooled[u]++
+				}
+			}
+			pooled[math.Inf(1)]++
+		}
+		// Every bound is a bucket, an empty one too, as the collector reads it.
+		for _, u := range bounds {
+			pooled[u] += 0
+		}
+		n := float64(len(xs))
+		mean := sum / n
+		truth := math.Sqrt(max(sq/n/(mean*mean)-1, 0))
+		got := ReadPromptSpread(pooled, mean)
+		require.False(t, got.Assumed, "case %d", i)
+		require.False(t, got.Clamped, "case %d", i)
+		old := upperEdgeCV(pooled, mean)
+		require.GreaterOrEqual(t, got.CV, truth*(1-1e-9)-1e-12, "case %d", i)
+		require.LessOrEqual(t, got.CV, old*(1+1e-9)+1e-12, "case %d", i)
+		if got.CV < old*0.9 {
+			tighter++
+		}
+	}
+	assert.Greater(t, tighter, 500, "the mean tightens the reading on narrow prompts")
 }
 
 // A mean above what the buckets allow proves two populations, so the reading
@@ -110,27 +211,27 @@ func TestReadPromptSpread_AMeanTheBucketsCannotHold(t *testing.T) {
 	assert.False(t, ReadPromptSpread(wide, 1090).Assumed, "a mean on the bound is a reading")
 
 	// The bound itself is a reading: constant prompts on a bucket's bound.
-	assert.Equal(t, PromptSpread{CV: 0}, ReadPromptSpread(map[float64]float64{1000: 3, inf: 3}, 1000))
+	assert.Equal(t, PromptSpread{CV: 0, MaxRatio: 1}, ReadPromptSpread(map[float64]float64{1000: 3, inf: 3}, 1000))
 	assert.Equal(t, assumed, ReadPromptSpread(map[float64]float64{1000: 3, inf: 3}, 1000.1))
 	// A low mean reads high, the safe side, and stays a reading.
 	assert.False(t, ReadPromptSpread(map[float64]float64{1000: 3, inf: 3}, 10).Assumed)
 }
 
-// Past the check cv is at least the buckets' own spread about their upper-bound
-// mean, so an inconsistent mean cannot land it near 0 unless they have none.
-func TestReadPromptSpread_TheFloorPastTheCheck(t *testing.T) {
-	pooled := map[float64]float64{100: 1, 10000: 2, math.Inf(1): 2}
-	const upper = (100.0 + 10000) / 2
-	floor := math.Sqrt((100.0*100+10000.0*10000)/2/(upper*upper) - 1)
-	for _, mean := range []float64{upper, upper * 0.9, upper / 2} {
-		assert.GreaterOrEqual(t, ReadPromptSpread(pooled, mean).CV, floor*(1-1e-12), "mean %v", mean)
-	}
+// The +Inf rate can read under the last bound's: each series' rate is
+// extrapolated on its own. The reading is then taken over the requests the
+// buckets hold, so it does not fall under the widest spread they allow: the
+// 8k case 1% short on +Inf reads 0.306, as it does when the two agree.
+func TestReadPromptSpread_AnInfRateUnderTheLastBound(t *testing.T) {
+	short := map[float64]float64{5000: 0, 10000: 101, math.Inf(1): 100}
+	assert.InDelta(t, math.Sqrt((0.4*5000*5000+0.6*10000*10000)/(8000.0*8000)-1), ReadPromptSpread(short, 8000).CV, 1e-9)
+	one := map[float64]float64{1000: 0, 2000: 110, math.Inf(1): 100}
+	assert.InDelta(t, math.Sqrt((3000.0*1500-1000*2000)/(1500.0*1500)-1), ReadPromptSpread(one, 1500).CV, 1e-9)
 }
 
 // The reviewed worked example, at the default 15 s cycle over a one-minute
 // rate: 98% of prompts at 1800 tokens, 2% at 20000, 40 requests a minute, true
 // cv 1.2. One cycle's histogram misses the long prompts in 45% of minutes and
-// reads 0.48 with no flag. The window misses them about 1% of the time at 15 s
+// reads 0.33 with no flag. The window misses them about 1.5% of the time at 15 s
 // a cycle, when it spans under 6 minutes, and at 60 s a cycle not at all. A
 // restart has no such span: at the minimum the window has counted 200 requests,
 // and the long prompts are in them all but about 1.8% of the time.
@@ -160,7 +261,7 @@ func TestPromptWindow_ARareLongPrompt(t *testing.T) {
 			ComputedTokensBuckets: []domain.LengthBucket{
 				bucket(2000, rate(n-l)), bucket(20000, rate(n)), bucket(math.Inf(1), rate(n))}}}
 	}
-	// missed is a read with no long prompt in it, the 0.48; low is under 1.
+	// missed is a read with no long prompt in it, the 0.33; low is under 1.
 	const missed, low = 0.5, 1.0
 	for _, tc := range []struct {
 		name      string
@@ -168,7 +269,11 @@ func TestPromptWindow_ARareLongPrompt(t *testing.T) {
 		maxMissed float64
 		maxLow    float64
 	}{
-		{"15 s cycle", 1, 0.02, 0.15},
+		// The window reads under 1 in 17.9% of its 15 s cycles, against
+		// 11.1% with every request at its upper bound: its few long prompts
+		// are the cv, and the upper bounds padded it. The case is seeded, so
+		// 0.2 leaves 2.1 points of margin and cannot flake.
+		{"15 s cycle", 1, 0.02, 0.2},
 		{"60 s cycle", 4, 0, 0.02},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -305,7 +410,7 @@ func TestPromptWindow(t *testing.T) {
 	for i := range PromptWindowMinCycles {
 		w.Note([]domain.ReplicaMetrics{row(900, 1, bucket(1000, 1), bucket(inf, 1))}, 30+i, at(30+i))
 	}
-	assert.InDelta(t, math.Sqrt(1e6/(900.0*900)-1), w.Spread().CV, 1e-9)
+	assert.InDelta(t, math.Sqrt(1000.0*900/(900*900)-1), w.Spread().CV, 1e-9)
 
 	copied := w.Clone()
 	w.Note([]domain.ReplicaMetrics{row(9000, 1)}, 40, at(40))
@@ -349,4 +454,43 @@ func TestPoolComputedBuckets(t *testing.T) {
 		bucket(math.NaN(), 1), bucket(100, math.NaN()), bucket(200, inf), bucket(300, -1))})
 	assert.Empty(t, junk)
 	assert.Equal(t, PromptSpread{CV: AssumedPromptCV, Assumed: true}, ReadPromptSpread(junk, 1000))
+}
+
+// The engines' context window closes the bucket past the histogram's last
+// bound: its mass is read in (last bound, window] as every bucket is, at
+// the largest second moment the mean allows, and the spread is a bound
+// again, with ClosedAt saying where. A window at or under the last bound,
+// none, or no mass past it change nothing.
+func TestReadPromptSpreadWithin_ClosesTheLastBucketAtTheContextWindow(t *testing.T) {
+	inf := math.Inf(1)
+	pooled := map[float64]float64{1000: 9, inf: 10}
+	assert.Equal(t, PromptSpread{CV: 3, Clamped: true}, ReadPromptSpreadWithin(pooled, 800, 0))
+	assert.Equal(t, PromptSpread{CV: 3, Clamped: true}, ReadPromptSpreadWithin(pooled, 800, 1000), "a window at the last bound")
+	assert.Equal(t, ReadPromptSpread(pooled, 800), ReadPromptSpreadWithin(pooled, 800, inf), "an infinite window bounds nothing")
+
+	// 9 requests in (0, 1000] and 1 in (1000, 4000] at a mean of 800: on
+	// the lower edges they hold 1000 tokens, and the other 7000 go to the
+	// top bucket first (3000, adding 3000 x 5000 to the second moment),
+	// then to the first (4000, adding 4000 x 1000).
+	got := ReadPromptSpreadWithin(pooled, 800, 4000)
+	assert.False(t, got.Clamped)
+	assert.Equal(t, 4000.0, got.ClosedAt)
+	second := (1000.0*1000 + 3000*5000 + 4000*1000) / 10
+	assert.InDelta(t, math.Sqrt(second/(800.0*800)-1), got.CV, 1e-9)
+	assert.InDelta(t, 4000.0/800, got.MaxRatio, 1e-9, "no prompt is longer than the window")
+
+	// No mass past the last bound: the window is not read.
+	inside := map[float64]float64{1000: 5, 10000: 10, inf: 10}
+	assert.Equal(t, ReadPromptSpread(inside, 5500), ReadPromptSpreadWithin(inside, 5500, 40960))
+	assert.Zero(t, ReadPromptSpreadWithin(inside, 5500, 40960).ClosedAt)
+
+	// A lab P/D run's computed prompts (6k-28k-token prompts, a 0.43 hit),
+	// pooled over its last 20 cycles: vLLM's edges stop at 20000 under a
+	// 40960-token window, and 18% of the requests sat past them. The clamp
+	// read 3; the window bounds it at 1.40.
+	lab := map[float64]float64{1000: 5.5, 2000: 16.9, 5000: 23.98, 10000: 32.56, 20000: 40.48, inf: 49.52}
+	assert.True(t, ReadPromptSpread(lab, 9159.84).Clamped)
+	lr := ReadPromptSpreadWithin(lab, 9159.84, 40960)
+	assert.False(t, lr.Clamped)
+	assert.InDelta(t, 1.399, lr.CV, 1e-3)
 }

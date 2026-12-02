@@ -481,7 +481,7 @@ changed to.
 throughput key: (model, namespace, variant, accelerator, gpus, role, outBucket, queueThreshold)
   outBucket = classifyOutputLength(O)      decode
             = "noout"                       prefill
-  keyInput  = ILeff                         prefill
+  keyInput  = ILeff                         prefill, at the role's computed hit
 ```
 
 | in | from | why it is in the key |
@@ -491,7 +491,7 @@ throughput key: (model, namespace, variant, accelerator, gpus, role, outBucket, 
 | `Role` | variant labels, via discovery | prefill and decode do different work |
 | `queueLengthThreshold` | ConfigMap (5) | it defines saturation, so changing it re-buckets history |
 | `O` | **-> produced above**, [the shape](#the-shape--signalsshape) | `classifyOutputLength(O)` picks decode's bucket from the table below |
-| `ILeff` | **-> produced above**, [the shape](#the-shape--signalsshape) | prefill's input axis, so a cached prefix does not inflate the key |
+| `ILeff` | **-> produced above**, [the shape](#the-shape--signalsshape), discounted at the prefill role's computed hit (`fleetComputedHitRate`), the GPU hit only where no prefill row reads the computed tokens | prefill's input axis, so a cached prefix, from any tier, does not inflate the key |
 | `model`, `namespace`, `variant` | the analyzer input | identity; a reading belongs to one variant of one model |
 
 Output buckets: short 100, medium 500, long 1500, extra long 3000, very long

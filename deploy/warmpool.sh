@@ -89,6 +89,10 @@ NETWORK_POLICY=1
 # A GROUP pool needs one carrying the follower fix -- see the --group-size check
 # in cmd_create for why the stock image cannot serve one.
 LAUNCHER_IMAGE=""
+# Host RAM per node, and the part serving engines hold, stated by hand for the
+# create check. Empty: read from the cluster (never on a dry run).
+NODE_RAM_GIB=""
+RESERVED_RAM_GIB=""
 
 usage() {
   cat <<'USAGE'
@@ -100,9 +104,11 @@ Warm pool lifecycle.
   warmpool.sh monitor -n NS --name NAME --monitoring-namespace NS
                                               scrape an EXISTING pool: adds the
                                               PodMonitor and admits the scraper
-  warmpool.sh sizing --params 744B [--dtype fp8]
+  warmpool.sh sizing --params 744B [--dtype fp8] [-n NS]
                                               should this model be warmed on THIS
                                               cluster? Reads the nodes and answers.
+                                              -n NS subtracts the host RAM that
+                                              namespace's engines hold (a CPU KV tier)
 
 create options:
   --name NAME          pool name (llm-d.ai/warm-pool). Default: default
@@ -165,6 +171,21 @@ create options:
                        the stock launcher sends every rank to vLLM's API server,
                        which has no follower path, so an engine spanning Pods
                        cannot start. Build one from the fork carrying that fix.
+                       Releases after v0.12.1 also publish one built here
+                       (vLLM v0.34.0, follower fix included, signed):
+                       ghcr.io/llm-d-incubation/llm-d-scaling-manager/warmpool-launcher
+                       Not yet run on a GPU, so not the default; pin its digest.
+                       The pool's engines run THIS image's vLLM, not the
+                       workload's: use an image whose vLLM matches the
+                       workload's (that one only for vLLM v0.34.0 workloads).
+                       Which image when: warmpool/README.md, "Which launcher
+                       image to use".
+  --ram-gib N          host RAM per node, stated by hand. With it (or on any
+                       real apply) create refuses a pool whose memory limit
+                       fits no node after what serving engines hold
+  --reserved-ram-gib N host RAM per node that serving engines hold (a CPU KV
+                       tier), stated by hand. Default: read from the GPU
+                       workloads in -n NS
   --no-network-policy  do not create the ingress boundary. For clusters where
                        policy is managed centrally -- NOT a convenience: without
                        one, :8001 accepts caller-supplied argv from anything that
@@ -472,6 +493,62 @@ cmd_create() {
     log_info "  and a worker template that hard-coded a rank would fight the fan-out."
   fi
 
+  # HOST RAM THE SERVING ENGINES ALREADY HOLD.
+  #
+  # The memory limit is the warm-set budget, and level-1 sleepers live in host
+  # RAM. Where the engines pin a CPU KV tier that RAM is taken: a pool sized
+  # from capacity is Pending there, or evicted under memory pressure with every
+  # resident model in it. Refused only when the pool fits NO candidate node.
+  # A dry run reads no cluster, so it checks only a node stated by hand.
+  local ram_flag
+  for ram_flag in "--ram-gib=$NODE_RAM_GIB" "--reserved-ram-gib=$RESERVED_RAM_GIB"; do
+    if [ -n "${ram_flag#*=}" ] && ! printf '%s' "${ram_flag#*=}" | grep -Eq '^[0-9]+(\.[0-9]+)?$'; then
+      log_error "${ram_flag%%=*} must be a number of GiB, such as 2016 or 1250, got '${ram_flag#*=}'"
+    fi
+  done
+  if [ -n "$NODE_RAM_GIB" ] && ! printf '%s' "$NODE_RAM_GIB" | grep -q '[1-9]'; then
+    log_error "--ram-gib must be more than 0, got '${NODE_RAM_GIB}'"
+  fi
+  if [ "$APPLY" -eq 0 ] && [ -z "$NODE_RAM_GIB" ] && [ -n "$RESERVED_RAM_GIB" ]; then
+    log_warning "--reserved-ram-gib is not checked on a dry run without --ram-gib: a dry run reads no node"
+  fi
+  if [ "$APPLY" -eq 1 ] || [ -n "$NODE_RAM_GIB" ]; then
+    local fit_out fit_rc=0 line
+    local fit_args=(--check-pool-gib "${memory%Gi}")
+    if [ -n "$NODE_RAM_GIB" ]; then
+      fit_args+=(--ram-gib "$NODE_RAM_GIB")
+    else
+      fit_args+=(-n "$NAMESPACE")
+      if [ -n "$ACCELERATOR" ]; then
+        fit_args+=(-l "${ACCELERATOR_LABEL}=${ACCELERATOR}")
+      fi
+    fi
+    if [ -n "$RESERVED_RAM_GIB" ]; then
+      fit_args+=(--reserved-ram-gib "$RESERVED_RAM_GIB")
+    fi
+    fit_out="$(python3 "$HERE/lib/warmpool_sizing.py" "${fit_args[@]}" 2>&1)" || fit_rc=$?
+    case "$fit_rc" in
+      0)
+        # NOTE lines are RAM that was not counted: the check passed without it.
+        while IFS= read -r line; do
+          case "$line" in
+            "NOTE: "*) log_warning "Host RAM: ${line#NOTE: }" ;;
+            *) log_info "Host RAM: ${line}" ;;
+          esac
+        done <<< "$fit_out"
+        ;;
+      3)
+        log_error "Nothing was created: a pool Pod with ${memory} fits no node once the host RAM serving workloads hold is taken off:
+${fit_out}
+Level-1 sleepers and a CPU KV tier compete for the same RAM. Hold fewer or smaller models (--models, --model-size), put the pool on nodes without the tier, or keep a replica up instead. If the held figure is wrong, state it with --reserved-ram-gib."
+        ;;
+      *)
+        log_warning "Could not check host RAM on the nodes, so the pool is created unchecked: ${fit_out}"
+        log_warning "  To check by hand: --ram-gib <node RAM> --reserved-ram-gib <RAM the serving engines hold>"
+        ;;
+    esac
+  fi
+
   # THE RUNTIME CLASS, ADOPTED RATHER THAN GUESSED.
   #
   # The pool runs the same engines on the same nodes as the models it warms, so
@@ -630,7 +707,7 @@ Then re-run this command." ;;
 # The proxy image config/warmpool pins, which is what --proxy-image
 # defaults to. Emitted here rather than written out again, so the
 # default and the manifest cannot disagree about which image a pool runs.
-WARMPOOL_DEFAULT_PROXY_IMAGE="ghcr.io/llm-d-incubation/llm-d-scaling-manager/warmpool-proxy:v0.12.0"
+WARMPOOL_DEFAULT_PROXY_IMAGE="ghcr.io/llm-d-incubation/llm-d-scaling-manager/warmpool-proxy:main"
 
 pool_pod_spec() {
   local memory="$1" indent="$2" role="${3:-leader}"
@@ -684,13 +761,88 @@ tolerations:
 terminationGracePeriodSeconds: 120
 containers:
 - name: inference-server
-  image: ghcr.io/llm-d-incubation/llm-d-fast-model-actuation/launcher:v0.6.4@sha256:9df3f3bee8c321c14d5c0265d94ab8ae533cff1899c65eeb2623a5dcd753647e
+  image: ghcr.io/llm-d-incubation/llm-d-fast-model-actuation/launcher:v0.8.0@sha256:9c9d03f0d485be9b0529a1623813ebfea24066156233ee13f4177c96bcbbf656
   imagePullPolicy: IfNotPresent
   command:
   - /bin/bash
   - -c
   args:
   - |
+    # The engine-cache guard (docs/reference/workload-preparation.md): a cache
+    # directory this user cannot write costs a compile, not the pool. The
+    # engines the launcher spawns inherit what it leaves set.
+    for v in VLLM_CACHE_ROOT FLASHINFER_WORKSPACE_BASE TRITON_CACHE_DIR; do
+      eval "d=\\\${\$v:-}"
+      d=\${d%/}
+      [ -n "\$d" ] || continue
+      if [ "\$v" = FLASHINFER_WORKSPACE_BASE ] && ! command -v find >/dev/null 2>&1; then
+        echo "engine cache \$v=\$d cannot be checked: this image has no find; using the engine default instead"
+        unset \$v
+        continue
+      fi
+      # Does this filesystem report who owns a file? Some do not (SMB or Azure
+      # Files with a fixed uid, a FUSE mount, NFSv4 mapping users to nobody):
+      # a file this process just made reads as someone else's. There owners
+      # decide nothing, and the check is only that the directory is writable.
+      ecown=yes
+      if mkdir -p "\$d" 2>/dev/null && ecf=\`mktemp "\$d/.own.XXXXXX" 2>/dev/null\`; then
+        [ -O "\$ecf" ] || ecown=no
+        rm -f "\$ecf"
+      fi
+      # The directory itself, then a directory of this user's own beside it,
+      # else inside it. The first user to start an engine here wrote the
+      # marker, a plain file, and owns the directory: what that engine made
+      # under it is that user's. Another user's own directory is taken only
+      # if it is a real directory this user made (-O, not a link), made 755
+      # whatever the pod's umask, so no other user can write in it.
+      ecu=\`id -u 2>/dev/null || :\`
+      ecp=
+      ecbad=
+      ecmine=
+      for p in "\$d" "\$d.uid-\$ecu" "\$d/.uid-\$ecu"; do
+        if [ "\$p" = "\$d" ]; then
+          if [ "\$ecown" = no ]; then
+            touch "\$d/.writable" 2>/dev/null || continue
+          elif [ -L "\$d/.writable" ] || ! touch "\$d/.writable" 2>/dev/null || [ ! -O "\$d/.writable" ]; then
+            continue
+          fi
+          ecmine=yes
+        else
+          [ "\$ecown" = yes ] && [ -n "\$ecu" ] || break
+          # One made here and then refused (a filesystem that does not
+          # report owners, seen only now) is removed, not left empty.
+          ecnew=
+          if (umask 022; mkdir "\$p") 2>/dev/null; then ecnew=yes; elif [ ! -d "\$p" ]; then continue; fi
+          if [ ! -d "\$p" ] || [ -L "\$p" ] || [ ! -O "\$p" ] || ! chmod go-w "\$p" 2>/dev/null || ! touch "\$p/.writable" 2>/dev/null; then
+            [ -z "\$ecnew" ] || rmdir "\$p" 2>/dev/null
+            continue
+          fi
+        fi
+        # FlashInfer: every entry of the tree, through a link at the top, but
+        # not another user's own directory in it. A find that fails fails it.
+        if [ "\$v" = FLASHINFER_WORKSPACE_BASE ] && { ecf=\`find "\$p/" -path "\$p/.uid-*" -prune -o ! -type l -exec sh -c 'for f in "\$@"; do [ -w "\$f" ] || [ ! -e "\$f" ] || echo "\$f"; done' sh {} + 2>/dev/null || echo find\`; [ -n "\$ecf" ]; }; then
+          ecbad=\$p
+          continue
+        fi
+        ecp=\$p
+        break
+      done
+      if [ "\$ecp" = "\$d" ]; then
+        [ "\$ecown" = yes ] || echo "engine cache \$v=\$d: this filesystem does not report file owners; using it because it is writable"
+      elif [ -n "\$ecp" ] && [ -n "\$ecmine" ]; then
+        echo "engine cache \$v=\$d holds an entry this user cannot write; using \$ecp, user \$ecu's own"
+        eval "\$v=\\\$ecp"
+      elif [ -n "\$ecp" ]; then
+        echo "engine cache \$v=\$d is another user's; using \$ecp, user \$ecu's own"
+        eval "\$v=\\\$ecp"
+      elif [ -n "\$ecbad" ]; then
+        echo "engine cache \$v=\$d holds an entry this user cannot write; using the engine default instead"
+        unset \$v
+      else
+        echo "engine cache \$v=\$d is not writable; using the engine default instead"
+        unset \$v
+      fi
+    done
     exec python3 /app/launcher.py \\
     --host 0.0.0.0 \\
     --log-level info \\
@@ -708,7 +860,7 @@ containers:
     value: /model-cache
   - name: VLLM_CACHE_ROOT
     value: /model-cache/vllm
-  - name: FLASHINFER_WORKSPACE_DIR
+  - name: FLASHINFER_WORKSPACE_BASE
     value: /model-cache/flashinfer
   - name: TRITON_CACHE_DIR
     value: /model-cache/triton
@@ -845,13 +997,88 @@ tolerations:
 terminationGracePeriodSeconds: 120
 containers:
 - name: inference-server
-  image: ghcr.io/llm-d-incubation/llm-d-fast-model-actuation/launcher:v0.6.4@sha256:9df3f3bee8c321c14d5c0265d94ab8ae533cff1899c65eeb2623a5dcd753647e
+  image: ghcr.io/llm-d-incubation/llm-d-fast-model-actuation/launcher:v0.8.0@sha256:9c9d03f0d485be9b0529a1623813ebfea24066156233ee13f4177c96bcbbf656
   imagePullPolicy: IfNotPresent
   command:
   - /bin/bash
   - -c
   args:
   - |
+    # The engine-cache guard (docs/reference/workload-preparation.md): a cache
+    # directory this user cannot write costs a compile, not the pool. The
+    # engines the launcher spawns inherit what it leaves set.
+    for v in VLLM_CACHE_ROOT FLASHINFER_WORKSPACE_BASE TRITON_CACHE_DIR; do
+      eval "d=\\\${\$v:-}"
+      d=\${d%/}
+      [ -n "\$d" ] || continue
+      if [ "\$v" = FLASHINFER_WORKSPACE_BASE ] && ! command -v find >/dev/null 2>&1; then
+        echo "engine cache \$v=\$d cannot be checked: this image has no find; using the engine default instead"
+        unset \$v
+        continue
+      fi
+      # Does this filesystem report who owns a file? Some do not (SMB or Azure
+      # Files with a fixed uid, a FUSE mount, NFSv4 mapping users to nobody):
+      # a file this process just made reads as someone else's. There owners
+      # decide nothing, and the check is only that the directory is writable.
+      ecown=yes
+      if mkdir -p "\$d" 2>/dev/null && ecf=\`mktemp "\$d/.own.XXXXXX" 2>/dev/null\`; then
+        [ -O "\$ecf" ] || ecown=no
+        rm -f "\$ecf"
+      fi
+      # The directory itself, then a directory of this user's own beside it,
+      # else inside it. The first user to start an engine here wrote the
+      # marker, a plain file, and owns the directory: what that engine made
+      # under it is that user's. Another user's own directory is taken only
+      # if it is a real directory this user made (-O, not a link), made 755
+      # whatever the pod's umask, so no other user can write in it.
+      ecu=\`id -u 2>/dev/null || :\`
+      ecp=
+      ecbad=
+      ecmine=
+      for p in "\$d" "\$d.uid-\$ecu" "\$d/.uid-\$ecu"; do
+        if [ "\$p" = "\$d" ]; then
+          if [ "\$ecown" = no ]; then
+            touch "\$d/.writable" 2>/dev/null || continue
+          elif [ -L "\$d/.writable" ] || ! touch "\$d/.writable" 2>/dev/null || [ ! -O "\$d/.writable" ]; then
+            continue
+          fi
+          ecmine=yes
+        else
+          [ "\$ecown" = yes ] && [ -n "\$ecu" ] || break
+          # One made here and then refused (a filesystem that does not
+          # report owners, seen only now) is removed, not left empty.
+          ecnew=
+          if (umask 022; mkdir "\$p") 2>/dev/null; then ecnew=yes; elif [ ! -d "\$p" ]; then continue; fi
+          if [ ! -d "\$p" ] || [ -L "\$p" ] || [ ! -O "\$p" ] || ! chmod go-w "\$p" 2>/dev/null || ! touch "\$p/.writable" 2>/dev/null; then
+            [ -z "\$ecnew" ] || rmdir "\$p" 2>/dev/null
+            continue
+          fi
+        fi
+        # FlashInfer: every entry of the tree, through a link at the top, but
+        # not another user's own directory in it. A find that fails fails it.
+        if [ "\$v" = FLASHINFER_WORKSPACE_BASE ] && { ecf=\`find "\$p/" -path "\$p/.uid-*" -prune -o ! -type l -exec sh -c 'for f in "\$@"; do [ -w "\$f" ] || [ ! -e "\$f" ] || echo "\$f"; done' sh {} + 2>/dev/null || echo find\`; [ -n "\$ecf" ]; }; then
+          ecbad=\$p
+          continue
+        fi
+        ecp=\$p
+        break
+      done
+      if [ "\$ecp" = "\$d" ]; then
+        [ "\$ecown" = yes ] || echo "engine cache \$v=\$d: this filesystem does not report file owners; using it because it is writable"
+      elif [ -n "\$ecp" ] && [ -n "\$ecmine" ]; then
+        echo "engine cache \$v=\$d holds an entry this user cannot write; using \$ecp, user \$ecu's own"
+        eval "\$v=\\\$ecp"
+      elif [ -n "\$ecp" ]; then
+        echo "engine cache \$v=\$d is another user's; using \$ecp, user \$ecu's own"
+        eval "\$v=\\\$ecp"
+      elif [ -n "\$ecbad" ]; then
+        echo "engine cache \$v=\$d holds an entry this user cannot write; using the engine default instead"
+        unset \$v
+      else
+        echo "engine cache \$v=\$d is not writable; using the engine default instead"
+        unset \$v
+      fi
+    done
     exec python3 /app/launcher.py \\
     --host 0.0.0.0 \\
     --log-level info \\
@@ -869,7 +1096,7 @@ containers:
     value: /model-cache
   - name: VLLM_CACHE_ROOT
     value: /model-cache/vllm
-  - name: FLASHINFER_WORKSPACE_DIR
+  - name: FLASHINFER_WORKSPACE_BASE
     value: /model-cache/flashinfer
   - name: TRITON_CACHE_DIR
     value: /model-cache/triton
@@ -1695,6 +1922,8 @@ while [ $# -gt 0 ]; do
     --cache-claim)   CACHE_CLAIM="$2"; shift 2 ;;
     --dry-run)       APPLY=0; shift ;;
     --launcher-image) LAUNCHER_IMAGE="$2"; shift 2 ;;
+    --ram-gib)       NODE_RAM_GIB="$2"; shift 2 ;;
+    --reserved-ram-gib) RESERVED_RAM_GIB="$2"; shift 2 ;;
     --no-network-policy) NETWORK_POLICY=0; shift ;;
     -h|--help)       usage; exit 0 ;;
     *) usage; log_error "unknown option: $1" ;;

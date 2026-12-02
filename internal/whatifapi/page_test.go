@@ -48,6 +48,7 @@ func TestPageServed(t *testing.T) {
 		"/page/planner.js":  {"text/javascript; charset=utf-8", "FLAG_WORDS"},
 		"/page/scenario.js": {"text/javascript; charset=utf-8", "function linkProblem"},
 		"/page/dayplan.js":  {"text/javascript; charset=utf-8", "function dayPlanSVG"},
+		"/page/backtest.js": {"text/javascript; charset=utf-8", "function btSVG"},
 		"/page/planner.css": {"text/css; charset=utf-8", "prefers-color-scheme: dark"},
 	} {
 		rec := get(h, path, "")
@@ -122,15 +123,17 @@ func TestPageLoadsNothingExternal(t *testing.T) {
 		}
 	}
 	html := pageText(t, "index.html")
-	// Three scripts by src, scenario.js first, then dayplan.js, which calls
-	// its esc, then planner.js, which calls both.
-	assert.Equal(t, 3, strings.Count(html, "<script"), "three scripts, by src")
+	// Four scripts by src, scenario.js first, then dayplan.js, which calls
+	// its esc, then backtest.js, which calls both, then planner.js, which
+	// calls all three.
+	assert.Equal(t, 4, strings.Count(html, "<script"), "four scripts, by src")
 	assert.Less(t, strings.Index(html, `<script src="page/scenario.js" defer></script>`), strings.Index(html, `<script src="page/dayplan.js" defer></script>`))
-	assert.Less(t, strings.Index(html, `<script src="page/dayplan.js" defer></script>`), strings.Index(html, `<script src="page/planner.js" defer></script>`))
+	assert.Less(t, strings.Index(html, `<script src="page/dayplan.js" defer></script>`), strings.Index(html, `<script src="page/backtest.js" defer></script>`))
+	assert.Less(t, strings.Index(html, `<script src="page/backtest.js" defer></script>`), strings.Index(html, `<script src="page/planner.js" defer></script>`))
 	assert.GreaterOrEqual(t, strings.Index(html, `<script src="page/scenario.js" defer></script>`), 0)
 	// The page reaches its files and the API by paths relative to itself, so
 	// that a proxy may serve it under a prefix.
-	for _, name := range []string{"planner.js", "scenario.js", "dayplan.js"} {
+	for _, name := range []string{"planner.js", "scenario.js", "dayplan.js", "backtest.js"} {
 		js := pageText(t, name)
 		for _, abs := range []string{`"/v1/`, "`/v1/", `'/v1/`, `"/page/`} {
 			assert.NotContains(t, js, abs, "an absolute path in %s", name)
@@ -171,6 +174,26 @@ func TestPageAsksSize(t *testing.T) {
 		`el("prefill").disabled = el("pdec").disabled = el("pinc").disabled = !state.inputs.fleet.prefill || sizing;`} {
 		assert.Contains(t, js, want)
 	}
+}
+
+// The page states a load-aware router under the assumptions: a checkbox in
+// the assume box, wired, sent as assume.loadAwareRouter only when ticked,
+// carried by the link, and cleared when new inputs load.
+// hack/check-planner-exec.mjs runs it.
+func TestPageStatesALoadAwareRouter(t *testing.T) {
+	html, js := pageText(t, "index.html"), pageText(t, "planner.js")
+	start := strings.Index(html, `id="assumebox"`)
+	require.GreaterOrEqual(t, start, 0, "no assume box")
+	end := strings.Index(html[start:], "</details>")
+	require.Positive(t, end, "the assume box does not end")
+	box := html[start : start+end]
+	assert.Contains(t, box, `<input type="checkbox" id="a-lar"> My router balances prefill by load`)
+	for _, want := range []string{`el("a-lar").onchange = () => {`, "k().assume.loadAwareRouter = true;", "delete k().assume.loadAwareRouter;",
+		`if (k.assume.loadAwareRouter) p.set("loadAwareRouter", "1");`, `if (g("loadAwareRouter") === "1") k.assume.loadAwareRouter = true;`,
+		`el("a-lar").checked = false;`, `el("a-lar").checked = !!k.assume.loadAwareRouter;`} {
+		assert.Contains(t, js, want)
+	}
+	assert.Contains(t, pageText(t, "scenario.js"), "loadAwareRouter: /^1$/")
 }
 
 // The page asks again only where retryDelay (scenario.js, checked under node
@@ -233,7 +256,7 @@ func TestPageSavesAndCompares(t *testing.T) {
 	astart := strings.Index(js, "const ASSUMABLE = [")
 	require.GreaterOrEqual(t, astart, 0, "ASSUMABLE not found")
 	assumed := regexp.MustCompile(`key: "([A-Za-z]+)"`).FindAllStringSubmatch(js[astart:astart+strings.Index(js[astart:], "];")], -1)
-	require.Len(t, assumed, 4, "the assumed terms' keys")
+	require.Len(t, assumed, 5, "the assumed terms' keys")
 	lstart, lend := strings.Index(sjs, "const LINK_NUMBERS"), strings.Index(sjs, "// CONTROL is")
 	require.True(t, lstart >= 0 && lend > lstart, "the link's keys not found")
 	admitted := sjs[lstart:lend]
@@ -366,10 +389,17 @@ func TestSourcesWithoutLister(t *testing.T) {
 // table view and a tooltip, and no second y axis on any chart.
 func TestPagePlansADay(t *testing.T) {
 	html, js, day := pageText(t, "index.html"), pageText(t, "planner.js"), pageText(t, "dayplan.js")
-	for _, id := range []string{"dayrun", "daystep", "daysize", "daychart", "daylegend", "daytable", "daysum", "daynotes"} {
+	for _, id := range []string{"dayrun", "daystep", "daysize", "daychart", "daylegend", "daytable", "daysum", "daynotes", "daystale", "dayused"} {
 		assert.Contains(t, html, `id="`+id+`"`)
 	}
-	assert.Contains(t, js, `api("POST", "v1/dayplan", dayRequest())`)
+	// The request asked is the one kept: a knob changed since marks the plan
+	// stale (its cases run under node in hack/check-planner-targets.mjs).
+	assert.Contains(t, js, "const req = dayRequest();")
+	// It can be cancelled (its running view runs under node in
+	// hack/check-planner-dayprogress.mjs).
+	assert.Contains(t, js, `api("POST", "v1/dayplan", req, abort.signal)`)
+	assert.Contains(t, html, `id="daycancel"`)
+	assert.Contains(t, js, "state.dayAsked = JSON.stringify(req);")
 	for _, want := range []string{"delete req.fleet", "delete req.traffic.classes", "dayPlanSVG(d)", "dayTipHTML(state.day, b)", "dayHoursTable(d)"} {
 		assert.Contains(t, js, want)
 	}
@@ -391,7 +421,7 @@ func TestPageJudgesTheFleet(t *testing.T) {
 	html, js, scen := pageText(t, "index.html"), pageText(t, "planner.js"), pageText(t, "scenario.js")
 	for _, want := range []string{`id="rshapes"`, `id="rshapeadd"`, `id="rloads"`, `id="rgrowth"`, `id="rrun"`, `id="rmatrix"`,
 		`id="rstatus" class="hint" aria-live="polite"`, `id="rlegend"`, `<span class="rmark met">ok</span>`, `<span class="rmark missed">MISS</span>`,
-		`<span class="rmark saturated">SAT</span>`, `<span class="rmark unknown">?</span>`, `<span class="rmark notarget">no SLO</span>`, `<select id="rloadstat"`, `<option value="p95" selected>`,
+		`<span class="rmark saturated">SAT</span>`, `<span class="rmark unknown">?</span>`, `<span class="rmark notarget">no SLO</span>`, `<select id="rloadstat"`, `<option value="p95-modulation" selected>`,
 		`<summary>How accurate is this?</summary>`} {
 		assert.Contains(t, html, want)
 	}
@@ -421,7 +451,7 @@ func TestPageJudgesTheFleet(t *testing.T) {
 func TestPageScriptsDeclareEachFunctionOnce(t *testing.T) {
 	decl := regexp.MustCompile(`(?m)^(?:async )?function (\w+)\(`)
 	seen := map[string]string{}
-	for _, file := range []string{"scenario.js", "dayplan.js", "planner.js"} {
+	for _, file := range []string{"scenario.js", "dayplan.js", "backtest.js", "planner.js"} {
 		for _, m := range decl.FindAllStringSubmatch(pageText(t, file), -1) {
 			if prev, ok := seen[m[1]]; ok {
 				t.Errorf("function %s is declared in %s and in %s", m[1], prev, file)
@@ -430,4 +460,75 @@ func TestPageScriptsDeclareEachFunctionOnce(t *testing.T) {
 		}
 	}
 	require.Greater(t, len(seen), 100, "found too few functions")
+}
+
+// A new source, or a plan that fails, takes the last plan off the page: every
+// element a plan fills is emptied (clearPlan), and the status says what to do.
+// Before, setInputs dropped state.plan alone and a failed plan set the status
+// alone, so a recording whose plan failed showed the previous recording's
+// limits and charts as its own. The note under the rate comes from rateNote
+// (scenario.js, run under node by hack/check-planner-scenarios.sh).
+func TestPageClearsAStalePlan(t *testing.T) {
+	html, js := pageText(t, "index.html"), pageText(t, "planner.js")
+	m := regexp.MustCompile(`(?s)const PLAN_FIGURES = \[(.*?)\];`).FindStringSubmatch(js)
+	require.NotNil(t, m, "PLAN_FIGURES is found")
+	ids := regexp.MustCompile(`"([a-z0-9]+)"`).FindAllStringSubmatch(m[1], -1)
+	require.Greater(t, len(ids), 15, "found too few ids")
+	seen := map[string]bool{}
+	for _, id := range ids {
+		assert.Contains(t, html, `id="`+id[1]+`"`, "clearPlan empties #%s", id[1])
+		seen[id[1]] = true
+	}
+	for _, id := range []string{"limits", "fleet", "chosen", "bars", "marginal", "ttftchart", "tpotchart", "ttftpoints", "tpotpoints", "curvetable", "ratenote"} {
+		assert.True(t, seen[id], "clearPlan leaves #%s", id)
+	}
+	setInputs := between(t, js, "function setInputs(", "\n}\n")
+	assert.Contains(t, setInputs, "clearPlan();", "a new source clears the last plan")
+	failed := between(t, js, `if (e.name !== "AbortError") {`, "\n    }\n")
+	assert.Contains(t, failed, "clearPlan();", "a failed plan clears the last plan")
+	assert.Contains(t, failed, "Nothing is shown until a plan prices: type a rate")
+	assert.Contains(t, js, `el("ratenote").textContent = rateNote(p.limits.chosen.rateSource);`)
+	assert.Contains(t, pageText(t, "scenario.js"), "function rateNote(source)")
+}
+
+// A page load runs no check of the planner: POST v1/backtest is asked from
+// runBacktest alone, which runs on a button, never from the load, the panel
+// or opening Check the planner. Before, the panel ran a check of the
+// source's last half after every load, and opening the tab ran another.
+// The panel's words before a check are execView's (scenario.js, run under
+// node by hack/check-planner-scenarios.sh).
+func TestPageChecksThePlannerOnlyWhenAsked(t *testing.T) {
+	html, js := pageText(t, "index.html"), pageText(t, "planner.js")
+	assert.Equal(t, 1, strings.Count(js, `"v1/backtest"`), "v1/backtest is asked from one place")
+	assert.Contains(t, between(t, js, "async function runBacktest(", "\n}\n"), `api("POST", "v1/backtest", req)`)
+	for _, fn := range []string{"async function startExecutive(", "function showView(", "function setInputs(", "function renderExec(", "async function loadInputs("} {
+		body := between(t, js, fn, "\n}\n")
+		assert.NotContains(t, body, "runBacktest", "%s runs no check", fn)
+		assert.NotContains(t, body, "v1/backtest", "%s asks no check", fn)
+	}
+	// Every call of runBacktest is a button's.
+	calls := regexp.MustCompile(`[^\n]*runBacktest\(\)[^\n]*`).FindAllString(js, -1)
+	require.NotEmpty(t, calls, "runBacktest is called")
+	for _, c := range calls {
+		assert.True(t, strings.Contains(c, "if (!el(\"btrun\").disabled) runBacktest();") || strings.Contains(c, "async function runBacktest()"),
+			"runBacktest is called from checkAccuracy alone: %s", strings.TrimSpace(c))
+	}
+	assert.Contains(t, js, `el("btrun").onclick = runBacktest;`)
+	// "Check accuracy on this recording" checks this recording, whichever
+	// test Check the planner had picked.
+	assert.Contains(t, js, `el("btstart").onclick = checkAccuracy;`)
+	assert.Contains(t, between(t, js, "function checkAccuracy(", "\n}\n"), `el("btsplitmode").checked = true;`)
+	assert.Contains(t, between(t, js, "function renderExec(", "\n}\n"), `a.act === "check" ? checkAccuracy`)
+	assert.Contains(t, html, `<button type="button" id="btstart" disabled>Check accuracy on this recording</button>`)
+}
+
+// between is s from the first start up to the end that follows it; both
+// must be found.
+func between(t *testing.T, s, start, end string) string {
+	t.Helper()
+	_, rest, ok := strings.Cut(s, start)
+	require.True(t, ok, "%q is found", start)
+	body, _, ok := strings.Cut(rest, end)
+	require.True(t, ok, "%q is found after %q", end, start)
+	return start + body
 }

@@ -78,10 +78,31 @@ type Options struct {
 	// stop, when set, is asked after each applied event; true ends the
 	// replay there (StateAt).
 	stop func(r *replayer, ev learnrec.RawEvent) bool
+	// discardRecording, when set, writes the replay's own recording nowhere
+	// (Report.Recording is nil): a replay read for its state (StateAt) would
+	// otherwise hold a second copy of the recording it reads.
+	discardRecording bool
+	// sloOptional, when set, sets no slo switch on a recording that ran no
+	// slo analyzer, where otherwise that is an error: the planner's replay
+	// (StateAt) reads its slo switches for its own windows too
+	// (PlannerSwitches), on any recording.
+	sloOptional bool
+	// series, when set, is given every saturation Analyze input of the
+	// recording, as decoded once for the replay (replayer.analyzedOf): those
+	// the replay applies, before it applies each, and, past the event the
+	// replay stops after, every one to the end (StatesRead).
+	series *SeriesSet
+	// start, when set, is the recording's start line as the caller decoded
+	// it (ReadOptions.Start): the replay builds from it, and does not decode
+	// the line's data again.
+	start *learnrec.Start
 }
 
 // build makes the analyzers and the store a recording's start describes.
 func build(start learnrec.Start, now time.Time, opts Options, rec *learnrec.Recorder) (*replayer, error) {
+	if err := start.CheckSchema(); err != nil {
+		return nil, err
+	}
 	if start.StoreRecords != 0 {
 		return nil, fmt.Errorf("learnreplay: the recording started with %d capacity records; a recording starts at a controller start, with an empty store", start.StoreRecords)
 	}
@@ -155,6 +176,14 @@ func (r *replayer) setSwitches() error {
 		case PackageSaturation:
 			err = r.sat.SetSwitchesForReplay(sw)
 		case PackageSLO:
+			if r.slo == nil && r.opts.sloOptional {
+				// No analyzer to set them on, but the names are still
+				// checked: a misspelled one is an error here too.
+				if err := slo.New(nil, nil).SetSwitchesForReplay(sw); err != nil {
+					return fmt.Errorf("learnreplay: %w", err)
+				}
+				continue
+			}
 			if r.slo == nil {
 				return errors.New("learnreplay: switches for the slo analyzer, which the run did not have")
 			}

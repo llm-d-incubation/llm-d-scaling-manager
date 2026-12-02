@@ -17,7 +17,8 @@ vm.runInContext(fs.readFileSync(file, "utf8"), ctx, {filename: file});
 const S = name => vm.runInContext(name, ctx);
 const {esc, linkProblem, checkScenario, readScenarioFile, parseStore, visibleScenarios, putScenario, dropScenario, freeName,
   cleanName, delta, fleetDelta, scenarioTitle, sourceProblem, linkAtLoadStart, linkAtLoadEnd, beginOpen, importPlan, sameCurve, figDelta,
-  compareRows, parseEdges, linkedEdges, edgesBoxProblem, beyondContext, contextNote, bucketSeries, retryDelay} = ctx;
+  compareRows, parseEdges, linkedEdges, edgesBoxProblem, beyondContext, contextNote, bucketSeries, retryDelay, measuredSplit,
+  ttftModelNote, tpotModelNote} = ctx;
 const MAX_NAME = S("MAX_NAME"), MAX_SCENARIOS = S("MAX_SCENARIOS"), MAX_LINK = S("MAX_LINK");
 
 let passed = 0;
@@ -45,7 +46,7 @@ check("esc of a number", esc(5) === "5");
 
 // linkProblem: every link linkParams writes is admitted ...
 const good = "recording=run.jsonl.gz&cycle=3&model=m&prefillVariant=p&decodeVariant=d&prefill=2&decode=1&rate=6.5&ttftStat=p90&ttft=0.8" +
-  "&tpotStat=mean&tpot=0.05&ratio=1.3&headroom=0.85&priceAs=1k&out=1000&vp=30000&a=0.02&promptCV=1.2&routerHop=0.003&perBucket=1";
+  "&tpotStat=mean&tpot=0.05&ratio=1.3&headroom=0.85&priceAs=1k&out=1000&vp=30000&a=0.02&promptCV=1.2&routerHop=0.003&loadAwareRouter=1&perBucket=1";
 for (const link of [good, "namespace=llm&headroom=0.85", "namespace=llm&mode=size&max=40&low=1&rate=2&headroom=0.85",
   "recording=r.jsonl.gz&ttftStat=p99.9&ttft=1"]) {
   check(`admits ${link.slice(0, 50)}`, linkProblem(link) === "", linkProblem(link));
@@ -65,6 +66,8 @@ for (const [link, want] of [
   ["recording=r&ttftStat=max", "ttftStat cannot be"],
   ["recording=r&mode=plan", "mode cannot be"],
   ["recording=r&low=true", "low cannot be"],
+  ["recording=r&loadAwareRouter=true", "loadAwareRouter cannot be"],
+  ["recording=r&loadAwareRouter=0", "loadAwareRouter cannot be"],
   ["recording=r&model=", "model is not a name"],
   ["recording=r&model=a%0Db", "model is not a name"],
   ["recording=r&model=" + "m".repeat(254), "model is not a name"],
@@ -449,30 +452,55 @@ check("retryDelay never retries a 500", retryDelay(500, "1", 0) === -1, retryDel
   const {reportShapeProblem, shapeText, reportShapes, parseReportLoads, reportRequest, reportView, reportMissing, reportCurrent,
     refusalText, flagSummary} = ctx;
   check("measured is a shape", reportShapeProblem("measured") === "");
+  check("load is a shape", reportShapeProblem("load") === "");
   check("IL/OL is a shape", reportShapeProblem("8k/200") === "");
   check("IL/OL/hit is a shape", reportShapeProblem("1k/4k/0.3") === "");
   check("one length is not a shape", reportShapeProblem("8k") !== "");
   check("a hit of 1 is not a shape", reportShapeProblem("1k/1k/1") !== "");
   check("a length past 1024k is refused", reportShapeProblem("2000k/200") !== "");
-  check("blank boxes are the measured shape", shapeText({il: "", ol: " ", hit: ""}) === "measured");
+  check("blank boxes are the load's own shape", shapeText({il: "", ol: " ", hit: ""}) === "load");
   check("a row with a hit", shapeText({il: "1k", ol: "4k", hit: "0.3"}) === "1k/4k/0.3");
-  check("blank rows are one measured shape", JSON.stringify(reportShapes([{}, {il: "1k", ol: "1k"}, {}, {il: "1k", ol: "1k"}])) ===
-    JSON.stringify(["measured", "1k/1k"]), JSON.stringify(reportShapes([{}, {il: "1k", ol: "1k"}, {}])));
-  check("no rows is the measured shape", JSON.stringify(reportShapes([])) === JSON.stringify(["measured"]));
+  check("blank rows beside a typed one are one load shape", JSON.stringify(reportShapes([{}, {il: "1k", ol: "1k"}, {}, {il: "1k", ol: "1k"}])) ===
+    JSON.stringify(["load", "1k/1k"]), JSON.stringify(reportShapes([{}, {il: "1k", ol: "1k"}, {}])));
+  check("no rows is the server's default shape", JSON.stringify(reportShapes([])) === JSON.stringify([]));
+  check("blank rows alone are the server's default shape", JSON.stringify(reportShapes([{}, {}])) === JSON.stringify([]));
   check("empty loads are the server's default", parseReportLoads("").loads.length === 0 && parseReportLoads("").problem === "");
   check("loads are read in order", JSON.stringify(parseReportLoads("50%, 5r/s ,seen").loads) === JSON.stringify(["50%", "5r/s", "seen"]));
   check("a share past 100% is refused", parseReportLoads("150%").problem !== "");
   check("a load with no unit is refused", parseReportLoads("5").problem !== "");
+  check("a concurrency is a load", JSON.stringify(parseReportLoads("64c, 2.5c").loads) === JSON.stringify(["64c", "2.5c"]),
+    JSON.stringify(parseReportLoads("64c, 2.5c")));
+  check("a concurrency of 0 is refused", parseReportLoads("0c").problem !== "");
+  check("a concurrency past the bound is refused", parseReportLoads("2000000c").problem !== "");
+  const {concurrencyShort, concurrencyNote} = ctx;
+  check("a cell names the requests in the system", concurrencyShort({fleet: {value: 12.4}}) === "~12 in system", concurrencyShort({fleet: {value: 12.4}}));
+  check("a small concurrency keeps a decimal", concurrencyShort({fleet: {value: 2.46}}) === "~2.5 in system");
+  check("a cell past the knee says unbounded", concurrencyShort({unbounded: true, fleet: {}}) === "in system: unbounded");
+  check("a refused concurrency prints nothing", concurrencyShort({fleet: {refused: {reason: "NoLine"}}}) === "");
+  const note = concurrencyNote({concurrency: {fleet: {value: 30}, prefill: {value: 4}, decode: {value: 25}, decodePerPod: {value: 12.5}},
+    fromConcurrency: {concurrency: 30, rate: 2.5}});
+  check("the plan's note gives the asked concurrency, its rate and the roles", note.includes("30 requests in the system on average is 2.5 r/s") &&
+    note.includes("About 30 requests in the system on average (4.0 in prefill, 25 decoding (13 a decode pod))"), note);
+  const sat = concurrencyNote({concurrency: {unbounded: true, fleet: {}}, fromConcurrency: {concurrency: 500, rate: 9, atKnee: true}});
+  check("a concurrency past what the fleet holds says it saturates", sat.includes("saturate this fleet") && sat.includes("queue without bound"), sat);
+  const atLimit = concurrencyNote({concurrency: {unbounded: true, fleet: {}}, fromConcurrency: {concurrency: 500, rate: 9, atKnee: true}}, 9);
+  check("a rate at the limit is the limit's", atLimit.includes("the limit's 9"), atLimit);
+  const short = concurrencyNote({concurrency: {fleet: {value: 40}}, fromConcurrency: {concurrency: 500, rate: 7, atKnee: true}}, 9);
+  check("a rate short of the limit is not called the limit's", short.includes("short of the limit") && !short.includes("limit's"), short);
+  const plainRate = concurrencyNote({concurrency: {fleet: {value: 30}}, fromConcurrency: {concurrency: 30, rate: 2.5}});
+  check("a rate from a time in system is its figure, never at least (#515)", plainRate.includes("is 2.5 r/s") && !plainRate.includes("at least"), plainRate);
+  const gate = concurrencyNote({concurrency: {fleet: {value: 30}, routerQueue: {value: 3}, prefill: {value: 2}, decode: {value: 20}}});
+  check("the router's gate is a term of its own", gate.includes("(3.0 held at the router, 2.0 in prefill, 20 decoding)"), gate);
 
   const slo = {ttft: {statistic: "p95", target: 2}, tpot: {statistic: "mean", target: 0.03}};
   const asked = reportRequest({inputsId: "sha256:x", fleet: {decode: 3}, shapes: [{}, {il: "1k", ol: "1k"}, {il: "16k", ol: "200", hit: "0.3"}, {}],
     loads: "50%, 80%, 5r/s, seen", growth: "1.2", loadStatistic: "p95", headroom: 0.8, slo, assume: {vp: 200000}});
-  const want = {inputsId: "sha256:x", shapes: ["measured", "1k/1k", "16k/200/0.3"], fleet: {decode: 3}, loads: ["50%", "80%", "5r/s", "seen", "seen x1.2"],
+  const want = {inputsId: "sha256:x", shapes: ["load", "1k/1k", "16k/200/0.3"], fleet: {decode: 3}, loads: ["50%", "80%", "5r/s", "seen", "seen x1.2"],
     loadStatistic: "p95", headroom: 0.8, slo, ttftStatistics: ["p95"], tpotStatistic: "mean", assume: {vp: 200000}};
   check("the body carries every control", asked.problem === "" && JSON.stringify(asked.body) === JSON.stringify(want), JSON.stringify(asked));
   check("the headroom knob is sent", reportRequest({inputsId: "i", headroom: 0.7}).body.headroom === 0.7);
   check("a headroom of 1 is left to the policy", !("headroom" in reportRequest({inputsId: "i", headroom: 1}).body));
-  check("no rows asks for the measured shape", JSON.stringify(reportRequest({inputsId: "i"}).body) === JSON.stringify({inputsId: "i", shapes: ["measured"]}));
+  check("no rows leaves the shape to the server", JSON.stringify(reportRequest({inputsId: "i"}).body) === JSON.stringify({inputsId: "i"}));
   check("a growth of 1 is left out", !("loads" in reportRequest({inputsId: "i", growth: "1"}).body));
   check("a bad growth is refused", reportRequest({inputsId: "i", growth: "-2"}).body === null);
   check("a bad shape is refused before asking", reportRequest({inputsId: "i", shapes: [{il: "8k"}]}).body === null);
@@ -532,6 +560,16 @@ check("retryDelay never retries a 500", retryDelay(500, "1", 0) === -1, retryDel
   check("a p90 TPOT SLO shows the p90", vp.rows[0].cells[0].text === "TTFT 500 ms · TPOT 16 ms", vp.rows[0].cells[0].text);
   check("a p90 TPOT SLO is named in the legend", vp.legendStats.startsWith("Each cell is TTFT p95 · TPOT p90."), vp.legendStats);
   check("a rate load is not named twice", vp.header[0] === "10r/s", vp.header[0]);
+  // A p99 TPOT SLO over a table that prints p90: the cell carries the p99,
+  // and a cell with none never shows the p90 under the p99's name (#299).
+  const p99 = {ttft: {statistic: "p95", target: 2}, tpot: {statistic: "p99", target: 0.03}};
+  const at99 = cell => reportView({slo: p99, load: {rate: {value: 10}}, loads: ["10r/s"], shapes: [{label: "measured", capacity: knees(38.14, "decode"),
+    verdict: {}, utilization: {decode: {}, prefill: {}}, table: [Object.assign(row("10r/s", 10, {value: 0.5}, {value: 0.00699}, "met"), {cell})]}]}).rows[0].cells[0].text;
+  check("a p99 TPOT SLO shows the cell's p99", at99({mark: "met", tpot: {statistic: "p99", value: 0.0251}}) === "TTFT 500 ms · TPOT 25 ms",
+    at99({mark: "met", tpot: {statistic: "p99", value: 0.0251}}));
+  check("a p99 TPOT SLO never shows the table's p90; the mean says so", at99({mark: "met"}) === "TTFT 500 ms · TPOT 7.0 ms (mean)",at99({mark: "met"}));
+  check("a verdict carries what the self-check says of it", S("verdictLine")({verdict: "RIGHT-SIZED", summary: "RIGHT-SIZED: holds.", trust: "not trusted: x"}).trust === "not trusted: x");
+  check("a verdict the self-check says nothing of has no trust", S("verdictLine")({verdict: "RIGHT-SIZED", summary: "RIGHT-SIZED: holds."}).trust === "");
   check("a TTFT is read at the SLO's statistic, not the first one", v.rows[0].cells[0].text.startsWith("TTFT 637 ms"), v.rows[0].cells[0].text);
   check("a cell's parts stay apart for wrapping", JSON.stringify(vp.rows[0].cells[0].parts) === JSON.stringify(["TTFT 500 ms", "TPOT 16 ms"]));
 
@@ -564,6 +602,24 @@ check("retryDelay never retries a 500", retryDelay(500, "1", 0) === -1, retryDel
   check("the load line names the statistic and the others", vg.load ===
     "Judged at the p95 load of 41.7 r/s; the source saw mean 31.6, p95 41.7, peak 43.2 r/s over 282 busy cycles.", vg.load);
   check("a missed-at-onset cell says so", S("REPORT_MARKS")["missed at onset"][1] === "MISS at onset");
+  check("a cell past a lower-bound knee is not called saturated", S("REPORT_MARKS")["past a lower-bound knee"][0] === "unknown" &&
+    S("REPORT_MARKS")["past a lower-bound knee"][1] === "past prefill's lower-bound limit");
+  const lb = reportView({slo, load: {rate: {value: 12.48}}, loads: [], shapes: [{label: "measured", utilization: {decode: {}, prefill: {}}, table: [],
+    capacity: Object.assign(knees(4.04, "prefill"), {prefillKnee: {value: 4.04, lowerBound: true}, fleetKnee: {value: 4.04, binds: "prefill", lowerBound: true}}),
+    verdict: {verdict: "NOT JUDGED", scope: "fleet", summary: "NOT JUDGED: at the p95 load of 12.5 r/s, 3.1x a prefill knee of at least 4.0 r/s."}}]});
+  check("a lower-bound knee reads as at least its rate", lb.details[0].lines.some(l => l.startsWith("Knees: prefill at least 4.04 r/s,") &&
+    l.includes("the fleet's is at least 4.04 r/s")), JSON.stringify(lb.details[0].lines));
+  // A TTFT priced from a lower bound of V_P is no bound (#515): it reads as
+  // its figure; over the target, its miss is not known.
+  const ubTTFT = {statistic: "p95", value: 6.922, unit: "s", flags: ["VPLowerBound"]};
+  const ub = reportView({slo, load: {rate: {value: 3}}, loads: ["50%"], shapes: [{label: "measured", utilization: {decode: {}, prefill: {}},
+    capacity: knees(4.04, "prefill"), verdict: {verdict: "NOT JUDGED", scope: "fleet", summary: "NOT JUDGED: TTFT p95 is 6.9 s."},
+    table: [{load: "50%", rate: 2.02, ttft: [ubTTFT], tpotMean: {value: 0.0108}, cell: {mark: "over target, V_P a lower bound", ttft: ubTTFT,
+      tpot: {statistic: "mean", value: 0.0108}}}]}]});
+  const ubCell = ub.rows[0].cells[0];
+  check("a TTFT priced from a lower bound of V_P reads as its figure", ubCell.parts[0] === "TTFT 6922 ms", JSON.stringify(ubCell));
+  check("its miss over the target is not known, never MISS", ubCell.cls === "unknown" && ubCell.word === "over target from a lower bound of V_P: not known",
+    JSON.stringify(ubCell));
   // The fleet needed: a chip of its own, the sentence not repeating it.
   const {neededText, verdictLine, roleLines, loadLine} = ctx;
   const has = {prefill: 2, decode: 2};
@@ -580,18 +636,49 @@ check("retryDelay never retries a 500", retryDelay(500, "1", 0) === -1, retryDel
   check("the sentence does not repeat the fleet needed", vl.rest === "at the p95 load of 41.7 r/s, 1.6x the fleet knee of 26.7 r/s, the fleet saturates (prefill f 1.5 assumed at 19 pods).",
     vl.rest);
   check("the chip carries it", vl.needs === "needs 19 prefill + 5 decode (has 2 + 2), or 18 + 6");
+  const fs = verdictLine({verdict: "UNDER-PROVISIONED", needed: {prefill: 3, decode: 3, maxReplicas: 32,
+    fSensitivity: [{f: 1, prefill: 3, decode: 3}, {f: 1.5, prefill: 4, decode: 3}]},
+    summary: "UNDER-PROVISIONED: at the p95 load of 41.7 r/s, 1.1x the fleet knee of 38 r/s, the fleet saturates; needs 3 prefill + 3 decode (has 2 + 2); at f 1 needs 3 + 3, at f 1.5 needs 4 + 3 (prefill f 1 assumed at 3 pods)."}, "", has);
+  check("the fleet needed at each f is part of the clause", fs.rest === "at the p95 load of 41.7 r/s, 1.1x the fleet knee of 38 r/s, the fleet saturates (prefill f 1 assumed at 3 pods).", fs.rest);
+  check("the chip carries the fleet at each f", fs.needs === "needs 3 prefill + 3 decode (has 2 + 2); at f 1 needs 3 + 3, at f 1.5 needs 4 + 3", fs.needs);
+  check("an f that moves nothing says so", neededText({prefill: 3, decode: 3, maxReplicas: 32,
+    fSensitivity: [{f: 1, prefill: 3, decode: 3}, {f: 1.5, prefill: 3, decode: 3}]}, has) === "needs 3 prefill + 3 decode (has 2 + 2); the same at f 1 to 1.5");
+  check("an f no fleet holds at says so", neededText({prefill: 3, decode: 3, maxReplicas: 32,
+    fSensitivity: [{f: 1, prefill: 3, decode: 3}, {f: 1.5, unmet: "fleet"}]}, has) === "needs 3 prefill + 3 decode (has 2 + 2); at f 1 needs 3 + 3, at f 1.5 no fleet holds");
   const vs = verdictLine({verdict: "UNDER-PROVISIONED", needed: {prefill: 5, decode: 5, maxReplicas: 32},
     summary: "UNDER-PROVISIONED: 1.6x the fleet knee (38.1 r/s); needs 5 prefill + 5 decode (has 2 + 2)."}, "", has);
   check("a short growth sentence loses only the clause", vs.rest === "1.6x the fleet knee (38.1 r/s).", vs.rest);
+  const bound = {prefill: 3, decode: 3, decodeAtErrorBound: 6, decodeKneeError: 0.991, maxReplicas: 32};
+  check("the chip gives the decode count at the knee's error bound", neededText(bound, has) ===
+    "needs 3 prefill + 3 decode (has 2 + 2), 6 decode if the decode knee reads 99% high", neededText(bound, has));
+  const vb = verdictLine({verdict: "UNDER-PROVISIONED", needed: bound,
+    summary: "UNDER-PROVISIONED: at the p95 load of 41.7 r/s, 1.1x the fleet knee of 37.0 r/s, the fleet saturates; needs 3 prefill + 3 decode (has 2 + 2), 6 decode if the decode knee reads 99% high (prefill f 1.5 assumed at 3 pods)."}, "", has);
+  check("the sentence does not keep the bound count", vb.rest === "at the p95 load of 41.7 r/s, 1.1x the fleet knee of 37.0 r/s, the fleet saturates (prefill f 1.5 assumed at 3 pods).", vb.rest);
+  const vo = verdictLine({verdict: "OVER-PROVISIONED", needed: {prefill: 2, decode: 2, decodeAtErrorBound: 3, decodeKneeError: 0.991, maxReplicas: 32},
+    summary: "OVER-PROVISIONED: at the stated load of 20.0 r/s, decode: one fewer holds; prefill: no spare (52.9% under its operating point); needs 2 prefill + 2 decode (has 2 + 3), 3 decode if the decode knee reads 99% high."}, "", {prefill: 2, decode: 3});
+  check("an OVER sentence does not hang the bound count on prefill", vo.rest === "at the stated load of 20.0 r/s, decode: one fewer holds; prefill: no spare (52.9% under its operating point).", vo.rest);
   check("each role says whether it has a replica to spare", JSON.stringify(roleLines({roles: [{role: "decode", spare: true, detail: "3 decode hold"},
     {role: "prefill", spare: false}]})) === JSON.stringify(["Decode: has a replica to spare (3 decode hold).", "Prefill: no replica to spare."]));
   check("a p95 that is the peak says so", loadLine({rate: {value: 12}, statistic: "p95", p95IsPeak: true, p95: 12, peak: 12, cyclesWithTraffic: 9})
     .startsWith("Judged at the p95 load of 12 r/s (= peak: fewer than 20 cycles);"));
+  check("a p95 less noise of few cycles says so", loadLine({rate: {value: 11}, statistic: "p95-modulation", p95IsPeak: true, p95: 12, cyclesWithTraffic: 9})
+    .includes("(from the peak: fewer than 20 cycles)"));
+  check("the p95 less counting noise is said in words", loadLine({rate: {value: 11}, statistic: "p95-modulation", p95: 12, p95Modulation: 11, cyclesWithTraffic: 40})
+    .startsWith("Judged at the p95 less counting noise load of 11 r/s; the source saw p95 12, p95 less counting noise 11 r/s"));
   check("a half rounds up", ctx.roundRate(62.55) === "62.6");
   check("a TTFT is never marked as a floor", ctx.reportView({slo, load: {rate: {value: 10}}, loads: ["10r/s"], shapes: [{label: "m", capacity: knees(38.14, "decode"), verdict: {},
     utilization: {decode: {}, prefill: {}}, table: [Object.assign(row("10r/s", 10, {value: 0.5, flags: ["BelowFittedBand"]}, {value: 0.007}, "met"))]}]}).rows[0].cells[0].parts[0] === "TTFT 500 ms");
   check("decode use reads in words", ctx.decodeUse({kvFill: {value: 0.168}, bandTop: 0.8, slotsOccupied: {value: 48.2}, slots: 228, waitProbability: {value: 0.004}}) ===
     "decode KV 17% full (of 80% usable), 48 of 228 batch slots busy, 0% of requests wait for a slot", ctx.decodeUse({kvFill: {value: 0.168}, bandTop: 0.8}));
+  check("a KV pull that sets TTFT is named", ctx.decodeUse({kvFill: {value: 0.006}, bandTop: 0.8, kvPull: {utilization: 0.62, wait: 0.05, setsTTFT: true}}) ===
+    "decode KV 1% full (of 80% usable); KV pull 62% busy per decode pod, the larger mean wait in TTFT (it sits on the decode pods)",
+    ctx.decodeUse({kvFill: {value: 0.006}, bandTop: 0.8, kvPull: {utilization: 0.62, wait: 0.05, setsTTFT: true}}));
+  check("a KV pull that does not set TTFT is not named as its wait", ctx.decodeUse({kvFill: {value: 0.006}, bandTop: 0.8, kvPull: {utilization: 0.2, wait: 0.001, setsTTFT: false}}) ===
+    "decode KV 1% full (of 80% usable); KV pull 20% busy per decode pod",
+    ctx.decodeUse({kvFill: {value: 0.006}, bandTop: 0.8, kvPull: {utilization: 0.2, wait: 0.001, setsTTFT: false}}));
+  check("a saturating KV pull stands beside a refused KV fill", ctx.decodeUse({kvFill: {refused: {reason: "Saturated"}}, kvPull: {utilization: 1.3, setsTTFT: false}}).endsWith(
+    "; KV pull 130% busy per decode pod, saturated"),
+    ctx.decodeUse({kvFill: {refused: {reason: "Saturated"}}, kvPull: {utilization: 1.3, setsTTFT: false}}));
   check("prefill use reads in words", ctx.prefillUse({pooled: {value: 0.6312}, worstPod: {value: 0.71}}) === "prefill 63% busy pooled, 71% on the busiest pod");
   check("a verdict word is set apart from its sentence", v.verdicts[1].verdict === "OVER-PROVISIONED" && v.verdicts[1].rest.startsWith("if all 47.4 r/s were 1k/1k requests, one prefill"));
   check("a refusal code in a reason reads in words", v.details[0].lines.includes("The numbers: TTFT p95 router-queued misses 2000.0 ms"),
@@ -606,6 +693,120 @@ check("retryDelay never retries a 500", retryDelay(500, "1", 0) === -1, retryDel
   check("an answer for the inputs on the page is drawn", reportCurrent("sha256:a", "sha256:a"));
   check("an answer for replaced inputs is dropped", !reportCurrent("sha256:a", "sha256:b"));
 }
+
+// rateNote: where a plan with no rate started, in words, for each of the
+// API's rateSource values; with one knee refused it is not called the
+// operating point, and asks for a rate.
+// recordingLabel: a file in --recordings is shown by its name; an upload by
+// the file name it was sent under, its size and time, then its hash's start.
+{
+  const {recordingLabel} = ctx;
+  const h = "upload:8c5f4000f4e3ba32a4f009eee168c4183045004ee9e1b9cad279681b93b11367.jsonl.gz";
+  const ups = [{name: h, fileName: "Qwen3-32B run.jsonl.gz", bytes: 3774873, uploadedAt: "2026-11-17T15:25:09Z"}];
+  let l = recordingLabel("ols-sweep.jsonl.gz", ups);
+  check("a recording file is shown by its name", l === "ols-sweep.jsonl.gz", l);
+  l = recordingLabel(h, ups);
+  check("an upload is shown by its file name, size, time and hash", l === "\u2068Qwen3-32B run.jsonl.gz\u2069 (3.6 MiB, 2026-11-17 15:25Z) · upload 8c5f4000f4e3", l);
+  l = recordingLabel(h, [{name: h, bytes: 116332, uploadedAt: "2026-11-20T12:05:00Z"}]);
+  check("an upload sent with no file name is unnamed, in KiB", l === "\u2068unnamed\u2069 (114 KiB, 2026-11-20 12:05Z) · upload 8c5f4000f4e3", l);
+  l = recordingLabel(h, [{name: h, fileName: "a\u0000b", bytes: 10}]);
+  check("control characters in a file name are blanked, a missing time left out", l === "\u2068a b\u2069 (1 KiB) · upload 8c5f4000f4e3", l);
+  l = recordingLabel(h, [{name: h, fileName: "x".repeat(300), bytes: 1, uploadedAt: "now"}]);
+  check("a long file name is cut to a typed name's length", l.startsWith("\u2068" + "x".repeat(MAX_NAME) + "\u2069 (1 KiB)"), l);
+  l = recordingLabel(h, [{name: h, fileName: "f", bytes: 1048500}]);
+  check("just under 1 MiB reads as MiB, not 1024 KiB", l.includes("(1.0 MiB)"), l);
+  l = recordingLabel(h, null);
+  check("an upload the server does not list is shown by its name", l === h, l);
+  check("the label is text: esc escapes it", esc(recordingLabel(h, [{name: h, fileName: "<b>", bytes: 1}])).startsWith("\u2068&lt;b&gt;"));
+}
+{
+  const {rateNote} = ctx;
+  check("a typed rate has no note", rateNote("request") === "");
+  check("the operating point is named", rateNote("operating point").includes("the operating point"));
+  for (const [source, knee, unpriced] of [["prefill knee; decode not priced", "prefill", "decode"],
+    ["decode knee; prefill not priced", "decode", "prefill"]]) {
+    const n = rateNote(source);
+    check(`${source}: names the knee`, n.includes(`headroom times the ${knee} knee`), n);
+    check(`${source}: names the knee not priced`, n.includes(`the ${unpriced} knee is not priced`), n);
+    check(`${source}: no operating point`, n.includes("there is no operating point"), n);
+    check(`${source}: asks for a rate`, n.includes("Type your request rate."), n);
+  }
+}
+// One wording for a prefill capacity the source could not learn, in size
+// mode and the plan view alike: a lower bound says "at least", and neither
+// says the source learned nothing when it learned a lower bound.
+{
+  const {noPrefillWords, kneeLowerBound, refusalText} = ctx;
+  const lb = {reason: "NoPrefillCapacity", flags: ["VPLowerBound"],
+    detail: "V_P 18000 tokens/s is only the rate a prefill pod was seen to compute (it never queued for capacity): no TTFT is priced from it; pass --assume-vp for a flagged answer"};
+  const none = {reason: "NoPrefillCapacity", detail: "V_P 0 tokens/s"};
+  const w = noPrefillWords(lb);
+  check("a lower-bound V_P is at least its speed", w.includes("at least 18,000 tokens/s (a lower bound)"), w);
+  check("a lower-bound V_P never reads as nothing learned", !w.includes("learned no"), w);
+  check("a lower-bound V_P names no CLI flag", !w.includes("--assume-vp"), w);
+  check("no V_P learned says so", noPrefillWords(none).includes("learned no prefill speed per pod"), noPrefillWords(none));
+  check("both open alike", w.startsWith("Prefill capacity unknown") && noPrefillWords(none).startsWith("Prefill capacity unknown"));
+  check("the report says a lower bound too", refusalText({refused: lb}).includes("only a lower bound"), refusalText({refused: lb}));
+  check("a knee on a lower-bound V_P is at least", kneeLowerBound({value: 20.5, flags: ["VPLowerBound"]}) && !kneeLowerBound({value: 20.5}));
+}
+
+// measuredSplit: the experimental TTFT model's curve is solid up to the
+// highest load measured and dashed beyond it, the dashed part starting at
+// the last measured point so that the two meet, and no point lost.
+{
+  const q = (x, e) => ({x, y: x / 10, extrapolated: e});
+  const curve = [q(1, false), q(2, false), q(3, true), q(4, true)];
+  const s = measuredSplit(curve);
+  check("measuredSplit: solid up to the last measured point", s.measured.map(p => p.x).join() === "1,2", JSON.stringify(s.measured));
+  check("measuredSplit: dashed from the last measured point on", s.beyond.map(p => p.x).join() === "2,3,4", JSON.stringify(s.beyond));
+  check("measuredSplit: every extrapolated point is dashed", curve.filter(p => p.extrapolated).every(p => s.beyond.includes(p)));
+  check("measuredSplit: no extrapolated point is solid", s.measured.every(p => !p.extrapolated));
+  const none = measuredSplit([q(1, false), q(2, false)]);
+  check("measuredSplit: nothing extrapolated, nothing dashed", none.beyond.length === 0 && none.measured.length === 2);
+  const all = measuredSplit([q(1, true), q(2, true)]);
+  check("measuredSplit: all extrapolated, all dashed", all.measured.length === 0 && all.beyond.length === 2);
+  check("measuredSplit: an empty curve", measuredSplit([]).measured.length === 0 && measuredSplit([]).beyond.length === 0);
+}
+
+// ttftModelNote: the label, the evidence and the dashed part in one line;
+// the reason the planner's TTFT stands where the model did not price.
+{
+  const m = {label: "Experimental TTFT model", priced: true, evidence: "held-out steps: 9 of 12 within 20%", measuredUpTo: 4.5678,
+    beyond: "beyond the highest load measured", rightEnd: "the curve's right end is an estimate from the fitted prefill service rate"};
+  const n = ttftModelNote(m);
+  check("ttftModelNote: names the model", n.startsWith("Experimental TTFT model"), n);
+  check("ttftModelNote: the evidence", n.includes("held-out steps: 9 of 12 within 20%"), n);
+  check("ttftModelNote: what is dashed, and from where", n.includes("dashed: beyond the highest load measured (4.57 r/s)"), n);
+  check("ttftModelNote: the right end", n.includes("right end is an estimate"), n);
+  const bare = ttftModelNote({label: "Experimental TTFT model", priced: true});
+  check("ttftModelNote: no evidence, no claim", bare === "Experimental TTFT model.", bare);
+  const not = ttftModelNote({label: "Experimental TTFT model", priced: false, notPriced: "the model abstained: x"});
+  check("ttftModelNote: not priced says why", not.includes("not used here (the model abstained: x)") && not.includes("planner's own"), not);
+  check("ttftModelNote: no model, no note", ttftModelNote(undefined) === "" && ttftModelNote(null) === "");
+}
+
+// tpotModelNote: the experimental TPOT model's note on the TPOT figure, the
+// same parts as the TTFT's; not priced, the planner's own percentile is
+// drawn, never its TTFT.
+{
+  const m = {label: "Experimental TPOT model", priced: true, measuredUpTo: 13.456, beyond: "beyond the highest load measured",
+    evidence: "held-out steps, at the measured mean: p90 in the measured bucket on 20 of 24, p95 on 19"};
+  const n = tpotModelNote(m);
+  check("tpotModelNote: names the model", n.startsWith("Experimental TPOT model"), n);
+  check("tpotModelNote: the evidence", n.includes("p90 in the measured bucket on 20 of 24"), n);
+  check("tpotModelNote: what is dashed, and from where", n.includes("dashed: beyond the highest load measured (13.5 r/s)"), n);
+  check("tpotModelNote: no right end of its own", !n.includes("right end"), n);
+  const not = tpotModelNote({label: "Experimental TPOT model", priced: false, notPriced: "the model prices p90 and p95, not p99"});
+  check("tpotModelNote: not priced says why", not.includes("not used here (the model prices p90 and p95, not p99)"), not);
+  check("tpotModelNote: the planner's own percentile stands", not.includes("planner's own TPOT percentile is drawn") && !not.includes("TTFT"), not);
+  check("tpotModelNote: no model, no note", tpotModelNote(undefined) === "" && tpotModelNote(null) === "");
+  // A TPOT curve the model prices splits where its points are marked, as
+  // the TTFT's does.
+  const curve = [{x: 1, y: 0.01, extrapolated: false}, {x: 2, y: 0.02, extrapolated: true}];
+  const s = measuredSplit(curve);
+  check("measuredSplit: a TPOT curve meets at its last measured point", s.measured.length === 1 && s.beyond.map(p => p.x).join() === "1,2",
+    JSON.stringify(s));
+}
 } catch (e) {
   failures.push("a case threw, and the cases after it did not run: " + e.message);
 }
@@ -617,7 +818,7 @@ if (failures.length) {
 }
 // EXPECTED_CASES is how many cases this file runs: a case that silently
 // stops running (an early return, a renamed function) fails the check.
-const EXPECTED_CASES = 300;
+const EXPECTED_CASES = 384;
 if (passed !== EXPECTED_CASES) {
   console.error(`check-planner-scenarios: ${passed} cases ran; expected ${EXPECTED_CASES}`);
   process.exit(1);

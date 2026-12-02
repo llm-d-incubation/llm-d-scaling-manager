@@ -217,3 +217,23 @@ func TestFlowControlPoolQueries(t *testing.T) {
 		t.Errorf("the flow-control window %q must be the router latency's %q", FlowControlWindow, SLORouterWindow)
 	}
 }
+
+// The timing histograms read each rank once however often its target is
+// scraped, then sum a pod's ranks, as the computed-token histogram does: a
+// pod scraped twice would otherwise count every request twice.
+func TestTimingBucketsQueriesReadEachRankOnce(t *testing.T) {
+	metrics := map[string]string{
+		QueryPrefillTimeBuckets:    "vllm:request_prefill_time_seconds_bucket",
+		QueryDecodeTimeBuckets:     "vllm:request_decode_time_seconds_bucket",
+		QueryKVTransferTimeBuckets: "vllm:nixl_xfer_time_seconds_bucket",
+	}
+	q := builtQueries(t, inferenceengine.EngineVLLM, QueryPrefillTimeBuckets, QueryDecodeTimeBuckets,
+		QueryKVTransferTimeBuckets)
+	for name, metric := range metrics {
+		want := `sum by (model_name, instance, pod, le) (max by (model_name, instance, pod, engine, le) (` +
+			`rate(` + metric + `{namespace="ns"}[1m])))`
+		if q[name] != want {
+			t.Errorf("%s:\n got %s\nwant %s", name, q[name], want)
+		}
+	}
+}

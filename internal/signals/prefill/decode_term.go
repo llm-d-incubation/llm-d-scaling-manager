@@ -65,6 +65,12 @@ const (
 	MinStepSpread = 1.5
 	// MinHopWindows is the fewest admitted router windows R is read from.
 	MinHopWindows = 5
+	// MinHopMeanWindows is the fewest admitted router windows R is read from
+	// on window means (DecodeTermCycle.HopWindowMeans): half an hour of
+	// windows, one a SampleSpacing, so that the median spans six router
+	// windows that share no cycle. Stated, fixed before any recording was
+	// read with it.
+	MinHopMeanWindows = 30
 	// MinHopCycles is the fewest cycles a router window must hold for its
 	// engines' means to be read over it.
 	MinHopCycles = 4
@@ -171,6 +177,10 @@ type HopFit struct {
 	HeldPromptTokens float64
 	// Windows is the admitted router windows.
 	Windows int
+	// FromWindowMeans says R was read on its windows' means
+	// (DecodeTermCycle.HopWindowMeans): the median of every admitted window,
+	// held at their median prompt, with no line in the prompt.
+	FromWindowMeans bool
 	// Refused says why no R stands; "" with one.
 	Refused Refusal
 }
@@ -179,9 +189,15 @@ type HopFit struct {
 // largest of the last HeldDecodeAge, as a pair with its prompt and step time.
 // Quiet is what admits a row to the fit, so it holds no slot wait, which the
 // model prices apart, and no speculating row, whose AvgITL is a step and not a
-// token. Zero with no such row.
+// token. With DecodeTermCycle.SpeculatingHeld, a speculating quiet row is held
+// where no other is (StepTokens). Zero with no such row.
 type HeldDecode struct {
 	Seconds, PromptTokens, ITLSeconds float64
+	// StepTokens is the tokens a step of a speculating row emitted, 1 + its
+	// SpecAcceptedPerStep, when ITLSeconds is that row's AvgITL over them
+	// (DecodeTermCycle.ITLPerToken): per token, as the line it is set
+	// against. 0 for a row read as it is.
+	StepTokens float64
 }
 
 // DecodeTermEstimate is what a decode variant's window has learned.
@@ -213,12 +229,75 @@ type DecodeTermCycle struct {
 	// RouterHeld says the router held requests this cycle: a router window
 	// over it holds a flow-control wait, which is not the hop.
 	RouterHeld bool
+	// HopUnqueued admits a router window to R only when no cycle of it had a
+	// prefill row with requests waiting (prefillQueued). Off, the queue is
+	// no gate, as before. A queued prefill pod's mean TTFT is its queue: the
+	// window's R is then the router's five-minute mean less the engines'
+	// one-minute means, two figures of many seconds read while both climb,
+	// and not the hop. On the Qwen3-32B staircase's warm-up the 15 windows
+	// of a burst at the prefill knee read R from 0.03 to 0.56 s, against 4 ms
+	// at low load, and the line through them put 0.31 s on every 8k prompt
+	// (slo.SwitchTTFTHopUnqueued).
+	HopUnqueued bool
+	// SpeculatingHeld reads a decode row that speculates (SpecAcceptedPerStep
+	// above 0), quiet by every other gate, for the held D alone, never for
+	// D's fit: its AvgTTFT is the decode engine's own measured mean, the KV
+	// pull, the queue for it and the first steps, whatever a step emits. Its
+	// AvgITL is a step, so where the line it is set against is per token
+	// (ITLPerToken) it is read over the tokens a step emits. Off, as before,
+	// such a row is no reading, and where every decode row speculates the
+	// term is omitted: T_xfer + ITL stands for a measured decode TTFT
+	// (slo.SwitchTTFTDecodeSpeculatingHeld). It counts the decode engine
+	// once: R is the router's mean less both engines' means (hopOver), every
+	// decode row's TTFT taken out whether it speculates or not, so R never
+	// holds the decode engine's time, and D supplies it. The switch reads no
+	// router window and leaves R as it is.
+	SpeculatingHeld bool
+	// ITLPerToken says the line the term is priced on is per accepted token
+	// (saturation.SwitchITLPerToken), as the planner's is; the slo analyzer's
+	// is per step. Read with SpeculatingHeld only.
+	ITLPerToken bool
+	// HopWindowMeans reads R on its router windows' means, not on each
+	// cycle's (slo.SwitchTTFTHopWindowMeans). Off, as before.
+	//
+	// Why: the per-cycle gates hold every cycle of a window to
+	// MaxHopRateRatio on the rate and MaxPromptDrift on the prompt, largest
+	// over least. They are there to keep out a ramp, which parts the
+	// router's request-weighted mean from the engines' cycle means. On a
+	// production fleet the one-minute rate and prompt a 15 s cycle reads
+	// move past both from noise alone, ramp or none: a P/D fleet's day
+	// admitted no window, and R was priced at the assumed
+	// AssumedRouterHopSeconds against a measured remainder many times it.
+	//
+	// The rule, stated before any recording was read with it:
+	//   - Admission (hopOverMeans), per router window: the cycles enough and
+	//     spanning the window, as before; no cycle with the router holding
+	//     requests, as before; no cycle with a prefill row queued
+	//     (prefillQueued), whatever HopUnqueued says; the window's mean rate
+	//     at least MinHopRequestRate. The steadiness gates are read on means:
+	//     the window's cycles split in time into an earlier and a later half,
+	//     the halves' mean rates within MaxHopRateRatio of each other, and
+	//     their rate-weighted mean prompts within 1+MaxPromptDrift. A ramp
+	//     moves the halves apart; noise around a level averages out of both.
+	//   - R of a window: the router's mean less the engines' rate-weighted
+	//     means, as before.
+	//   - The fit (fitHopMeans): with fewer than MinHopMeanWindows admitted
+	//     windows, TooFewHopWindows. Otherwise R is the median of every
+	//     admitted window's, and is held at the median of their prompts
+	//     (HeldPromptTokens): flat below it, scaled up with the prompt above
+	//     it, so that a line through it with a base at or above zero never
+	//     reads higher. No line is fitted: a noisy prompt makes clusters of
+	//     no real length. A median not above zero is NonPositiveHop.
+	//   - The fit is flagged HopFit.FromWindowMeans.
+	HopWindowMeans bool
 }
 
 // decodeSample is one pod-minute of a decode row.
 type decodeSample struct {
 	at                time.Time
 	ttft, itl, prompt float64
+	// stepTokens is HeldDecode.StepTokens.
+	stepTokens float64
 }
 
 // engineCycle is one cycle's engine means, for the router's window.
@@ -226,7 +305,9 @@ type engineCycle struct {
 	at                    time.Time
 	prefill, decode, rate float64
 	prompt                float64
-	held                  bool
+	// held is the router holding requests; queued a prefill row with
+	// requests waiting (prefillQueued).
+	held, queued bool
 }
 
 // hopSample is one router window's R.
@@ -239,8 +320,11 @@ type hopSample struct {
 // persisted state, as the rest of the package does not, and takes its lock from
 // its owner.
 type DecodeTermWindow struct {
-	lastAt  map[string]time.Time
-	decode  []decodeSample
+	lastAt map[string]time.Time
+	decode []decodeSample
+	// spec is the speculating rows' minutes, read with
+	// DecodeTermCycle.SpeculatingHeld for held alone, never for D's fit.
+	spec    []decodeSample
 	engines []engineCycle
 	hops    []hopSample
 	lastHop time.Time
@@ -249,6 +333,9 @@ type DecodeTermWindow struct {
 	now        time.Time
 	whole      float64
 	routerSeen bool
+	// windowMeans is the last cycle's DecodeTermCycle.HopWindowMeans: which
+	// fit reads the windows.
+	windowMeans bool
 	// accelerator and args are what the readings were taken under.
 	accelerator, args string
 	// decodeLatch and hopLatch say whether a fit of D and of R is priced, and
@@ -289,6 +376,9 @@ func (l *fitLatch) step(admissible bool) bool {
 // settle fits this cycle's readings and latches each fit against its fall-back.
 func (w *DecodeTermWindow) settle() {
 	d, h := fitDecode(w.decode), fitHop(w.hops)
+	if w.windowMeans {
+		h = fitHopMeans(w.hops)
+	}
 	if !w.routerSeen {
 		h.Refused = NoRouterMean
 	}
@@ -311,7 +401,7 @@ func (w *DecodeTermWindow) settle() {
 	case priced:
 		w.hopFit = w.stoodHop
 	case hOK:
-		w.hopFit = HopFit{Windows: h.Windows, Refused: FitNotSettled}
+		w.hopFit = HopFit{Windows: h.Windows, FromWindowMeans: h.FromWindowMeans, Refused: FitNotSettled}
 	default:
 		w.hopFit = h
 	}
@@ -347,6 +437,7 @@ func (w *DecodeTermWindow) Under(accelerator, args string) {
 func (w *DecodeTermWindow) Observe(c DecodeTermCycle) {
 	defer w.settle()
 	w.now = c.Now
+	w.windowMeans = c.HopWindowMeans
 	w.prune(c.Now)
 	if whole, ok := wholePrompt(c.Decode); ok {
 		w.whole = whole
@@ -355,7 +446,8 @@ func (w *DecodeTermWindow) Observe(c DecodeTermCycle) {
 		return
 	}
 	for _, rm := range c.Decode {
-		itl, ttft, prompt, ok := admittedDecodeRow(rm)
+		speculating := c.SpeculatingHeld && rm.SpecAcceptedPerStep > 0
+		itl, ttft, prompt, ok := admittedDecodeRow(rm, speculating)
 		if !ok || !c.Settled.Settled(rm, c.Now) {
 			continue
 		}
@@ -363,10 +455,22 @@ func (w *DecodeTermWindow) Observe(c DecodeTermCycle) {
 			continue
 		}
 		w.lastAt[rm.PodName] = c.Now
-		w.decode = append(w.decode, decodeSample{at: c.Now, ttft: ttft, itl: itl, prompt: prompt})
+		s := decodeSample{at: c.Now, ttft: ttft, itl: itl, prompt: prompt}
+		if !speculating {
+			w.decode = append(w.decode, s)
+			continue
+		}
+		if c.ITLPerToken {
+			s.stepTokens = 1 + rm.SpecAcceptedPerStep
+			s.itl /= s.stepTokens
+		}
+		w.spec = append(w.spec, s)
 	}
 	if len(w.decode) > maxDecodeSamples {
 		w.decode = slices.Clone(w.decode[len(w.decode)-maxDecodeSamples:])
+	}
+	if len(w.spec) > maxDecodeSamples {
+		w.spec = slices.Clone(w.spec[len(w.spec)-maxDecodeSamples:])
 	}
 	w.observeRouter(c)
 }
@@ -376,12 +480,14 @@ func (w *DecodeTermWindow) Observe(c DecodeTermCycle) {
 // requests at the prompt it states, with its slot queue read and empty (that
 // wait is W_decode, priced apart; an unknown queue is not an empty one) and no
 // more than MaxDecodeQueue waiting at all, and with no speculation, where AvgITL
-// is a step and the line a token.
-func admittedDecodeRow(rm domain.ReplicaMetrics) (itl, ttft, prompt float64, ok bool) {
+// is a step and the line a token. speculating admits a row that speculates,
+// every other gate held: the caller reads it for the held D alone, never for
+// D's fit (DecodeTermCycle.SpeculatingHeld).
+func admittedDecodeRow(rm domain.ReplicaMetrics, speculating bool) (itl, ttft, prompt float64, ok bool) {
 	switch {
 	case !Serving(rm), !rm.AvgTTFTKnown, !finitePositive(rm.AvgTTFT),
 		rm.ITLState() != domain.ITLFinite, !finitePositive(rm.AvgITL),
-		rm.SpecAcceptedPerStep > 0, !rm.CapacityQueueKnown, rm.CapacityQueueLength > 0, rm.QueueLength > MaxDecodeQueue:
+		rm.SpecAcceptedPerStep > 0 && !speculating, !rm.CapacityQueueKnown, rm.CapacityQueueLength > 0, rm.QueueLength > MaxDecodeQueue:
 		return 0, 0, 0, false
 	}
 	rate, known := requestRate(rm)
@@ -401,7 +507,8 @@ func (w *DecodeTermWindow) observeRouter(c DecodeTermCycle) {
 	p, pRate, pOK := engineMean(c.Prefill)
 	d, _, dOK := engineMean(c.Decode)
 	if pOK && dOK {
-		w.engines = append(w.engines, engineCycle{at: c.Now, prefill: p, decode: d, rate: pRate, prompt: c.PromptTokens, held: c.RouterHeld})
+		w.engines = append(w.engines, engineCycle{at: c.Now, prefill: p, decode: d, rate: pRate, prompt: c.PromptTokens,
+			held: c.RouterHeld, queued: prefillQueued(c.Prefill)})
 	}
 	r := c.Router
 	if r == nil || !(r.WindowSeconds > 0) || !finitePositive(r.TTFTSumRate) || !finitePositive(r.TTFTCountRate) {
@@ -418,7 +525,11 @@ func (w *DecodeTermWindow) observeRouter(c DecodeTermCycle) {
 	if !w.lastHop.IsZero() && c.Now.Sub(w.lastHop) < SampleSpacing {
 		return
 	}
-	hop, prompt, ok := hopOver(w.engines, r.TTFTSumRate/r.TTFTCountRate, span)
+	over := hopOver
+	if c.HopWindowMeans {
+		over = hopOverMeans
+	}
+	hop, prompt, ok := over(w.engines, r.TTFTSumRate/r.TTFTCountRate, span, c.HopUnqueued)
 	if !ok {
 		return
 	}
@@ -434,8 +545,10 @@ func (w *DecodeTermWindow) observeRouter(c DecodeTermCycle) {
 // window is steady: cycles enough, spanning it, the prompt held to
 // MaxPromptDrift, the rate to MaxHopRateRatio, and no cycle with the router
 // holding requests: the router's mean starts before flow control, so such a
-// window would count the queue in R, and the model prices it apart.
-func hopOver(cycles []engineCycle, router float64, span time.Duration) (hop, prompt float64, ok bool) {
+// window would count the queue in R, and the model prices it apart. With
+// unqueued (DecodeTermCycle.HopUnqueued), no cycle with a prefill row
+// holding requests waiting either.
+func hopOver(cycles []engineCycle, router float64, span time.Duration, unqueued bool) (hop, prompt float64, ok bool) {
 	if len(cycles) < MinHopCycles {
 		return 0, 0, false
 	}
@@ -446,7 +559,7 @@ func hopOver(cycles []engineCycle, router float64, span time.Duration) (hop, pro
 	loRate, hiRate, loPrompt, hiPrompt := first.rate, first.rate, first.prompt, first.prompt
 	var p, d, weight, tokens float64
 	for _, e := range cycles {
-		if e.held {
+		if e.held || unqueued && e.queued {
 			return 0, 0, false
 		}
 		loRate, hiRate = min(loRate, e.rate), max(hiRate, e.rate)
@@ -461,6 +574,84 @@ func hopOver(cycles []engineCycle, router float64, span time.Duration) (hop, pro
 	}
 	hop = router - p/weight - d/weight
 	return hop, tokens / weight, isFinite(hop)
+}
+
+// hopOverMeans is R over one router window read on its means
+// (DecodeTermCycle.HopWindowMeans, where the rule is): hopOver's cycle, span
+// and held gates; no cycle with a prefill row queued, unqueued or not; and the
+// rate and prompt gates read on the window's earlier and later halves, not on
+// each cycle. unqueued is taken for hopOver's signature: the queue's gate
+// always holds here.
+func hopOverMeans(cycles []engineCycle, router float64, span time.Duration, _ bool) (hop, prompt float64, ok bool) {
+	if len(cycles) < MinHopCycles {
+		return 0, 0, false
+	}
+	first, last := cycles[0], cycles[len(cycles)-1]
+	if float64(last.at.Sub(first.at)) < minHopWindowShare*float64(span) {
+		return 0, 0, false
+	}
+	for _, e := range cycles {
+		if e.held || e.queued {
+			return 0, 0, false
+		}
+	}
+	half := len(cycles) / 2
+	early, late := halfMeans(cycles[:half]), halfMeans(cycles[half:])
+	whole := halfMeans(cycles)
+	if !(whole.rate >= MinHopRequestRate) || !(early.rate > 0) || !(late.rate > 0) || !(early.prompt > 0) || !(late.prompt > 0) {
+		return 0, 0, false
+	}
+	if !(max(early.rate, late.rate) <= MaxHopRateRatio*min(early.rate, late.rate)) ||
+		!(max(early.prompt, late.prompt) <= (1+MaxPromptDrift)*min(early.prompt, late.prompt)) {
+		return 0, 0, false
+	}
+	hop = router - whole.prefill - whole.decode
+	return hop, whole.prompt, isFinite(hop)
+}
+
+// cycleMeans is a run of cycles' means: the rate a plain mean, the engines'
+// TTFTs and the prompt weighted by each cycle's rate, as hopOver weighs them.
+type cycleMeans struct {
+	rate, prefill, decode, prompt float64
+}
+
+// halfMeans is the means of cycles; zero with no rate among them.
+func halfMeans(cycles []engineCycle) cycleMeans {
+	var out cycleMeans
+	var weight float64
+	for _, e := range cycles {
+		out.rate += e.rate
+		out.prefill += e.prefill * e.rate
+		out.decode += e.decode * e.rate
+		out.prompt += e.prompt * e.rate
+		weight += e.rate
+	}
+	if len(cycles) == 0 || !(weight > 0) {
+		return cycleMeans{}
+	}
+	out.rate /= float64(len(cycles))
+	out.prefill, out.decode, out.prompt = out.prefill/weight, out.decode/weight, out.prompt/weight
+	return out
+}
+
+// prefillQueued says a serving prefill row holds requests waiting for compute:
+// its capacity queue where the row reads one (the deferred part is not a
+// queue, as Cycle.QueueByCapacity reads it), else its whole waiting count. An
+// unread waiting count reads as none, as queuedForCapacity reads it.
+func prefillQueued(rows []domain.ReplicaMetrics) bool {
+	for _, rm := range rows {
+		if !Serving(rm) {
+			continue
+		}
+		waiting := rm.QueueLength
+		if rm.CapacityQueueKnown {
+			waiting = rm.CapacityQueueLength
+		}
+		if waiting > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // wholePrompt is the serving rows' mean one-minute prompt, weighted by request
@@ -502,6 +693,7 @@ func engineMean(rows []domain.ReplicaMetrics) (mean, rate float64, ok bool) {
 // prune drops what is older than Retention.
 func (w *DecodeTermWindow) prune(now time.Time) {
 	w.decode = slices.DeleteFunc(w.decode, func(s decodeSample) bool { return now.Sub(s.at) > Retention })
+	w.spec = slices.DeleteFunc(w.spec, func(s decodeSample) bool { return now.Sub(s.at) > Retention })
 	w.hops = slices.DeleteFunc(w.hops, func(s hopSample) bool { return now.Sub(s.at) > Retention })
 	w.engines = slices.DeleteFunc(w.engines, func(e engineCycle) bool { return now.Sub(e.at) > engineHorizon })
 	maps.DeleteFunc(w.lastAt, func(_ string, at time.Time) bool { return now.Sub(at) > Retention })
@@ -515,12 +707,22 @@ func (w *DecodeTermWindow) Estimate() DecodeTermEstimate {
 
 // held is the largest TTFT of the last HeldDecodeAge's quiet rows, a pair from
 // one row: the largest, as S1 reads the measured figure, the side that asks for
-// more.
+// more. With no such row that does not speculate, the largest of the
+// speculating ones (DecodeTermCycle.SpeculatingHeld), by the same rule.
 func (w *DecodeTermWindow) held() HeldDecode {
+	if top := w.largest(w.decode); top.Seconds > 0 {
+		return top
+	}
+	return w.largest(w.spec)
+}
+
+// largest is the sample of the last HeldDecodeAge with the largest TTFT, as a
+// held pair.
+func (w *DecodeTermWindow) largest(samples []decodeSample) HeldDecode {
 	var top HeldDecode
-	for _, s := range w.decode {
+	for _, s := range samples {
 		if w.now.Sub(s.at) <= HeldDecodeAge && s.ttft > top.Seconds {
-			top = HeldDecode{Seconds: s.ttft, PromptTokens: s.prompt, ITLSeconds: s.itl}
+			top = HeldDecode{Seconds: s.ttft, PromptTokens: s.prompt, ITLSeconds: s.itl, StepTokens: s.stepTokens}
 		}
 	}
 	return top
@@ -656,5 +858,28 @@ func fitHop(samples []hopSample) HopFit {
 		return out
 	}
 	out.Base, out.HeldPromptTokens = held, shortest
+	return out
+}
+
+// fitHopMeans reads R on window means (DecodeTermCycle.HopWindowMeans, where
+// the rule is): the median of the admitted windows' R, held at the median of
+// their prompts, from MinHopMeanWindows windows; no line in the prompt.
+func fitHopMeans(samples []hopSample) HopFit {
+	out := HopFit{Windows: len(samples), FromWindowMeans: true}
+	if len(samples) < MinHopMeanWindows {
+		out.Refused = TooFewHopWindows
+		return out
+	}
+	prompt := make([]float64, len(samples))
+	r := make([]float64, len(samples))
+	for i, s := range samples {
+		prompt[i], r[i] = s.prompt, s.r
+	}
+	held := median(r)
+	if !(held > 0) || !isFinite(held) {
+		out.Refused = NonPositiveHop
+		return out
+	}
+	out.Base, out.HeldPromptTokens = held, median(prompt)
 	return out
 }

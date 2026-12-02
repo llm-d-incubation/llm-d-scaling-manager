@@ -53,11 +53,21 @@ type captureFlags struct {
 	step                          time.Duration
 	policy                        string
 	engine, engineArgs            string
-	batchCap, gpus                int
+	prefillEngineArgs             argsFlag
+	batchCap                      int
+	gpus                          gpusFlag
 	accelerator                   string
 	vllmVersion, engineImage      string
-	force                         bool
-	out                           string
+	// modelConfig is --model-config: the served model's config.json.
+	modelConfig string
+	force       bool
+	out         string
+	// lmcacheNamespace is capture's --lmcache-namespace.
+	lmcacheNamespace string
+	// engineDetail is capture's --record-engine-detail.
+	engineDetail bool
+	// routerDetail is capture's --record-router-detail.
+	routerDetail bool
 }
 
 func runCapture(ctx context.Context, args []string, out, warn io.Writer) error {
@@ -67,6 +77,15 @@ func runCapture(ctx context.Context, args []string, out, warn io.Writer) error {
 	fs.StringVar(&f.namespace, "namespace", "", "the namespace whose models to capture (required)")
 	fs.IntVar(&f.batchCap, "batch-cap", 0, "the engine's batch cap (--max-num-seqs); 0 leaves the engine's default")
 	fs.StringVar(&f.out, "o", "", "where to write the capture, gzipped JSON lines (required)")
+	fs.StringVar(&f.modelConfig, modelConfigFlag, "", modelConfigUsage+"; recorded with every variant, which must all serve one model")
+	fs.StringVar(&f.lmcacheNamespace, "lmcache-namespace", "", "the namespace LMCache's multi-process server runs in, "+
+		"where its series are checked; --namespace when empty")
+	fs.BoolVar(&f.engineDetail, "record-engine-detail", false, "also record vLLM's prefill, decode and NIXL transfer time "+
+		"histograms, and each variant's engine configuration from llmsm_engine_config and vllm:cache_config_info, "+
+		"once per change (five more range queries)")
+	fs.BoolVar(&f.routerDetail, "record-router-detail", false, "also record the router's per-request prompt, cached-prompt "+
+		"and output token histograms per model, and its prefix producers' predicted cached tokens histogram per producer, "+
+		"at every step (four more range queries, in --namespace only)")
 	if ok, err := parse(fs, args); !ok {
 		return err
 	}
@@ -74,6 +93,9 @@ func runCapture(ctx context.Context, args []string, out, warn io.Writer) error {
 	if err != nil {
 		return redactedError(err, f.prometheus)
 	}
+	opts.LMCacheNamespace = f.lmcacheNamespace
+	opts.RecordEngineDetail = f.engineDetail
+	opts.RecordRouterDetail = f.routerDetail
 	// Written beside -o and renamed over it once whole: a failed or
 	// cancelled capture leaves the file that was there.
 	var sum *whatifsource.Summary
@@ -93,10 +115,26 @@ func runCapture(ctx context.Context, args []string, out, warn io.Writer) error {
 		if role == "" {
 			role = "both"
 		}
-		fmt.Fprintf(out, "  %s/%s  %s  %d GPU %s  %s\n", v.ModelID, v.Name, role, v.GpuCount, v.Accelerator, engineText(&v.Params))
+		accel := v.Accelerator
+		if v.AcceleratorMiB > 0 {
+			accel = fmt.Sprintf("%s (%d MiB)", accel, v.AcceleratorMiB)
+		}
+		fmt.Fprintf(out, "  %s/%s  %s  %d GPU %s  %s\n", v.ModelID, v.Name, role, v.GpuCount, accel, engineText(&v.Params))
 	}
 	for _, flag := range sum.Flags {
 		fmt.Fprintf(out, "  flag: %s\n", flag)
+	}
+	for _, note := range sum.Notes {
+		fmt.Fprintf(out, "  note: %s\n", note)
+	}
+	lines, present, absent := whatifsource.OptionalText(sum.Optional)
+	fmt.Fprintf(out, "optional series (cache tiers, offloading, KV transfer, TTFT outside the engines): %d present, %d absent, %d unchecked\n",
+		present, absent, len(sum.Optional)-present-absent)
+	for _, line := range lines {
+		fmt.Fprintf(out, "  %s\n", line)
+	}
+	if opts.RecordEngineDetail {
+		fmt.Fprintf(out, "engine configurations recorded: %d\n", sum.EngineConfigs)
 	}
 	fmt.Fprintf(out, "wrote %s\n", f.out)
 	return nil
@@ -149,8 +187,13 @@ func (f *captureFlags) registerWindow(fs *flag.FlagSet) {
 	fs.DurationVar(&f.step, "step", 15*time.Second, "the interval between cycles, taken as the run's optimize interval")
 	fs.StringVar(&f.policy, "policy", "", "a scaling-policy entry (YAML), applied as the default entry; the defaults when absent")
 	fs.StringVar(&f.engine, "engine", "vllm", "the inference engine the variants run: vllm or sglang")
-	fs.StringVar(&f.engineArgs, "engine-args", "", "the engine's arguments, space-separated, for its parameters (kube-state-metrics has none)")
-	fs.IntVar(&f.gpus, "gpus-per-replica", 1, "GPUs per replica, where kube-state-metrics gives none")
+	fs.StringVar(&f.engineArgs, "engine-args", "", "the engine's arguments, space-separated, for its parameters (kube-state-metrics has none); "+
+		"the decode role's, and every role's without --prefill-engine-args")
+	fs.Var(&f.prefillEngineArgs, "prefill-engine-args", "the prefill role's engine arguments, space-separated, in place of --engine-args; "+
+		"given, even empty (the engine's defaults, not the decode role's arguments), --engine-args and --batch-cap are the decode role's only "+
+		"and --batch-cap never applies to prefill")
+	f.gpus = gpusFlag{n: 1}
+	fs.Var(&f.gpus, "gpus-per-replica", "GPUs per replica: the whole group's for a LeaderWorkerSet (32 for 4 Pods x 8), not one Pod's; 1 where kube-state-metrics gives none, and given, it replaces what kube-state-metrics gives")
 	fs.StringVar(&f.accelerator, "accelerator", "", "the accelerator, where kube-state-metrics gives none")
 	fs.StringVar(&f.vllmVersion, "vllm-version", "", "the vLLM release the engines run (0.34), where kube-state-metrics shows none; it sets the defaults of the flags the engine is not given")
 	fs.StringVar(&f.engineImage, "engine-image", "", "the engine container's image, where kube-state-metrics shows none; a vllm-openai tag names the vLLM release")
@@ -209,13 +252,18 @@ func (f captureFlags) options(cmd string, warn io.Writer) (whatifsource.Options,
 	default:
 		return opts, usagef("--engine %q is not vllm or sglang", f.engine)
 	}
-	if f.batchCap < 0 || f.gpus < 1 {
+	if f.batchCap < 0 || f.gpus.n < 1 {
 		return opts, usagef("--batch-cap must not be negative and --gpus-per-replica must be at least 1")
 	}
 	if f.vllmVersion != "" && !capacity.ParseVLLMVersion(f.vllmVersion).Known() {
 		return opts, usagef("--vllm-version %q is not a vLLM release such as 0.34", f.vllmVersion)
 	}
 	opts.EngineArgs = strings.Fields(f.engineArgs)
+	if f.prefillEngineArgs.set {
+		// Not nil when given, even empty: a prefill engine run with no
+		// arguments is not one run with the decode role's.
+		opts.PrefillEngineArgs = append([]string{}, strings.Fields(f.prefillEngineArgs.s)...)
+	}
 	if f.batchCap > 0 && hasFlag(opts.EngineArgs, batchFlag) {
 		fmt.Fprintf(warn, "capacity-planner: warning: --batch-cap %d and %s in --engine-args both set the batch cap, "+
 			"and may disagree; give one of them\n", f.batchCap, batchFlag)
@@ -242,8 +290,12 @@ func (f captureFlags) options(cmd string, warn io.Writer) (whatifsource.Options,
 	opts.Namespace = f.namespace
 	opts.From, opts.To, opts.Step = from, to, f.step
 	opts.KubeStateMetrics = f.ksm
-	opts.BatchCap, opts.GPUsPerReplica, opts.Accelerator = f.batchCap, f.gpus, f.accelerator
+	opts.BatchCap, opts.GPUsPerReplica, opts.Accelerator = f.batchCap, f.gpus.n, f.accelerator
+	opts.GPUsPerReplicaSet = f.gpus.set
 	opts.VLLMVersion, opts.EngineImage = f.vllmVersion, f.engineImage
+	if opts.ModelConfig, err = readModelConfigFlag(f.modelConfig); err != nil {
+		return opts, err
+	}
 	opts.Force = f.force
 	return opts, nil
 }
@@ -348,4 +400,47 @@ func (b bearer) RoundTrip(req *http.Request) (*http.Response, error) {
 		req.Header.Set("Authorization", "Bearer "+b.token)
 	}
 	return b.base.RoundTrip(req)
+}
+
+// argsFlag is a string flag that says whether it was given: an empty
+// --prefill-engine-args is a role run with no arguments, not one that
+// takes --engine-args.
+type argsFlag struct {
+	s   string
+	set bool
+}
+
+func (a *argsFlag) String() string {
+	if a == nil {
+		return ""
+	}
+	return a.s
+}
+
+func (a *argsFlag) Set(s string) error {
+	a.s, a.set = s, true
+	return nil
+}
+
+// gpusFlag is --gpus-per-replica: its count, and whether it was given, which
+// makes it replace what kube-state-metrics reads.
+type gpusFlag struct {
+	n   int
+	set bool
+}
+
+func (g *gpusFlag) String() string {
+	if g == nil {
+		return ""
+	}
+	return strconv.Itoa(g.n)
+}
+
+func (g *gpusFlag) Set(s string) error {
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		return err
+	}
+	g.n, g.set = n, true
+	return nil
 }

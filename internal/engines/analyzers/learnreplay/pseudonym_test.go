@@ -134,14 +134,31 @@ func TestExport_EveryRecordedStringIsClassified(t *testing.T) {
 	// 137 since learner PR 5d: settle.RestoreEvent's namespace and model, and
 	// each sighting's Pod and variant. 144 with S1: SLOTTFTReading's six, and
 	// SLOPolicy.FlowControl. 146 with J1: the joint reading's reason and flags.
-	// 148 with EngineParams.VLLMVersionFrom, on the filing and the record.
-	assert.Len(t, values, 148, "string value sites")
+	// 148 with EngineParams.VLLMVersionFrom, on the filing and the record. 149
+	// with ReplicaMetrics.GroupEngines: each engine's PodName, a pod. 155 with
+	// the external analyzer's rule form: a demand rule's query, threshold and
+	// role, and a target query, its token and the reduction. 157 with the
+	// cache tiers: ReplicaMetrics.CachedTokenRateBySource's source and
+	// KVTransferRates' kind, both vocabulary. 161 with the predicted
+	// latency beside the default's (issue #440): SLOPrediction's objective,
+	// variant, statistic and learner. 164 with the router's per-endpoint
+	// series (#475): an endpoint's Pod, a prefix producer's plugin and role.
+	// 167 with EngineParams.ModelConfig (issues #501, #503): its Source and
+	// Error, redacted, and its Attention, vocabulary. 170 with the config's
+	// sizes: its Architectures, redacted, and its DType and QuantMethod,
+	// vocabulary (capacity.ModelConfigWords). 172 with the router's
+	// predicted-cached-tokens histogram per producer: its plugin and role.
+	// 175 with the class table (issue #169): a predicted figure's Model,
+	// Source and Reason, vocabulary.
+	assert.Len(t, values, 175, "string value sites")
 	// 51 since learner PR 5c: LearnedState.StartSamples and StartAdmittedAt,
 	// keyed like StartSeconds, and AnalyzerResult.RoleStartSeeded, by role.
 	// 52 since 5d: LearnedState.StartCounted. 53 since ev-shindin/llm-scaling-manager#495's
 	// LearnedState.ITLBaselineAdmittedAt, keyed like ITLBaseline. 54 with J1's
-	// joint reading's Inputs, keyed by input.
-	assert.Len(t, keys, 54, "string-keyed maps")
+	// joint reading's Inputs, keyed by input. 55 with the TTFT reading's
+	// Statistics, keyed by statistic (issue #440). 56 with
+	// AnalyzerResult.RoleSplitDemand, keyed by role.
+	assert.Len(t, keys, 56, "string-keyed maps")
 }
 
 // canaryRecording is a small recording with one more event, of an owner the

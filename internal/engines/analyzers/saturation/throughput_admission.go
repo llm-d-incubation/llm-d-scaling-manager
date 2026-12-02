@@ -124,7 +124,9 @@ import (
 // it was one replica's. With no line there is no derived figure to give way
 // to, and the measurement stands, whoever wrote it: the weighed sample
 // (mu_slow_pod.go) is what keeps one slow replica's reading from being the
-// fleet's figure.
+// fleet's figure. Prefill is the exception: it never has a line, so the
+// same served rule yields its measurement to what the pods serve
+// (servedOverMeasured).
 //
 // Nor does a measurement outrank what the variant's Ready replicas serve
 // with a full cache, at least one of them unqueued: under SiblingMuTolerance
@@ -485,8 +487,10 @@ func (a *SaturationAnalyzer) lowHeldOut(fresh time.Time, reading throughputReadi
 func (a *SaturationAnalyzer) unknownLatchLocked(key string) {
 	if c, ok := a.throughputMuChoice[key]; ok {
 		c.latchKnown = false
-		// The smoothed ratio was the window's that was replaced.
+		// The smoothed ratio was the window's that was replaced, and so
+		// was the served yield's latch (servedOverMeasured).
 		c.ratio, c.ratioAt = 0, time.Time{}
+		c.servedYielded = false
 	}
 }
 
@@ -500,6 +504,9 @@ type muChoice struct {
 	// yielded is set while a stale measurement has given way to the derived
 	// figure, and latches it (measuredYieldsToDerived).
 	yielded bool
+	// servedYielded is set while a prefill measurement has given way to what
+	// its pods serve, and latches it (servedOverMeasured).
+	servedYielded bool
 	// latchKnown is set once yielded rests on evidence: a window seen from
 	// its first sample, a choice made, an agreeing reading, or a new
 	// episode. A window restored, or brought back, has none until then, and
@@ -691,6 +698,59 @@ func (a *SaturationAnalyzer) noteSaturatedReading(key, pod string, mu float64, r
 // cycle's own.
 func (a *SaturationAnalyzer) measuredYieldsToDerived(key string, reading throughputReading, derived whatif.DerivedMu, served float64, t tuning, now time.Time) bool {
 	return a.measuredYield(key, reading, derived, served, t, now) != muYieldNone
+}
+
+// servedYield is what servedOverMeasured decided for a key this cycle: the
+// rate the measured mu yields to, whether it does, and whether it started
+// yielding this cycle (the transition, which is what is logged).
+type servedYield struct {
+	rate            float64
+	yields, started bool
+}
+
+// servedOverMeasured is measuredYield's served rule for a prefill key, which
+// has no derived figure to give way to: the measured mu yields to served --
+// the variant's highest served rate this cycle (servedBounds), a lower bound
+// on its mu -- once that is more than MuChoice.MaxRatio times the
+// measurement, and stays yielded while it is more than
+// MuChoice.ReturnRatio times it, so a served rate hovering at the ratio
+// does not flip the priced mu between the two each cycle. The latch is
+// muChoice.servedYielded, not persisted: a restart reads the ratio afresh.
+//
+// measuredYield runs only where an ITL-derived mu exists, and prefill never
+// has one, so prefill's measured mu had no guard at all: a window that read
+// a quarter of what its pods complete (fleetComputedHitRate says how) priced
+// the fleet at four times the replicas while every pod served past it. The
+// admission refuses new samples in that state (throughputRefusal,
+// refusedUnderServed), so the low window is never displaced by one; only
+// this yield prices what the pods serve. Every other role keeps the rule
+// above: with no line the measurement stands.
+func (a *SaturationAnalyzer) servedOverMeasured(key, role string, derived whatif.DerivedMu, reading throughputReading,
+	served float64, t tuning) servedYield {
+	if domain.CanonicalRole(role) != domain.RolePrefill || (derived.OK && derived.Rate > 0) {
+		return servedYield{}
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	c := a.throughputMuChoice[key]
+	latched := c != nil && c.servedYielded
+	readable := reading.rate > 0 && !math.IsInf(reading.rate, 1) && !math.IsInf(served, 1)
+	yields := readable && (served > t.MuChoice.MaxRatio*reading.rate ||
+		(latched && served > t.MuChoice.ReturnRatio*reading.rate))
+	if !yields {
+		if latched {
+			c.servedYielded = false
+		}
+		return servedYield{}
+	}
+	if c == nil {
+		// latchKnown is measuredYield's, which a prefill key never reaches:
+		// it has no derived figure to latch against.
+		c = &muChoice{}
+		a.throughputMuChoice[key] = c
+	}
+	c.servedYielded = true
+	return servedYield{rate: served, yields: true, started: !latched}
 }
 
 // muYield is which way a measured mu gave way to the derived figure, if it

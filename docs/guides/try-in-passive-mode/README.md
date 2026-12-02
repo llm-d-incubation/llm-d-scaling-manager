@@ -17,7 +17,11 @@ setting is described in [the scaling policy](../../reference/scaling-policy.md#p
 
 - [ ] llm-d model servers in the namespace. No model yet? [Install a small
   llm-d model](../install-small-model/).
-- [ ] KEDA and a Prometheus, as for [any install](../install-in-namespace/#prerequisites).
+- [ ] A Prometheus, as for [any install](../install-in-namespace/#prerequisites).
+  KEDA is optional here: without it every model stays passive, and you
+  register the models with a label ([No KEDA in the
+  cluster](#3-register-the-models)). You need KEDA only to make a model
+  active.
 - [ ] `kubectl`, and the release files you installed from.
 
 <!-- guide:prerequisites start -->
@@ -36,6 +40,10 @@ Follow [Install the scaling manager in a namespace](../install-in-namespace/),
 steps 1 to 4. Leave `passive: "true"` in the settings, as shipped. Install it
 before you register any model, so that it never acts on one.
 
+To try the utilization-share optimizer as well, give its settings to `smt
+install` in this step: see [one install for the
+share](#one-install-for-the-share).
+
 ### 2. Check it is passive
 
 <!-- guide:deploy.passivedefault start -->
@@ -51,8 +59,49 @@ yet; wait a minute and run it again.
 
 ### 3. Register the models
 
-The scaling manager sees a model only through a KEDA ScaledObject with its
-trigger. What you do depends on what scales the model today.
+With KEDA, the scaling manager sees a model only through a KEDA ScaledObject
+with its trigger. What you do depends on what scales the model today.
+
+**No KEDA in the cluster.** The controller finds no KEDA at start, so every
+model is passive and it registers the Deployments and LeaderWorkerSets
+labelled `scaling-manager.llmd.ai/observe=true` instead. Label each model's
+workload and name its model:
+
+<!-- guide:deploy.labelvars start -->
+```bash
+# The model's Deployment (or LeaderWorkerSet), and the model it serves.
+export WORKLOAD=deployment/<its Deployment>
+export MODEL_ID=<the model it serves>
+```
+<!-- guide:deploy.labelvars end -->
+
+<!-- guide:deploy.label start -->
+```bash
+# Register the workload with no KEDA. The bounds stand in for a ScaledObject's minReplicaCount and maxReplicaCount.
+kubectl annotate ${WORKLOAD} -n ${NAMESPACE} --overwrite \
+  scaling-manager.llmd.ai/model-id=${MODEL_ID} \
+  scaling-manager.llmd.ai/min-replicas=1 scaling-manager.llmd.ai/max-replicas=10
+kubectl label ${WORKLOAD} -n ${NAMESPACE} scaling-manager.llmd.ai/observe=true
+```
+<!-- guide:deploy.label end -->
+
+The controller reads the labels every 30 seconds. The mode is `hold`, and
+nothing moves the count but you. A `scaling-manager.llmd.ai/scaling-policy`
+annotation names the model's tier, as a trigger's `scalingPolicy` does. The
+controller status says why: its `kedaAbsent` key is present. Without KEDA
+the steps under [Make one model active](#make-one-model-active) do not apply:
+a model set active is refused and stays passive, and the log says `Active
+refused`. To scale, install KEDA: the controller asks for it every minute
+and, once it is served, restarts itself on the KEDA path, so you restart
+nothing. Then run `scaling-manager-admin.sh upgrade` without `--no-keda`
+to apply KEDA's side, and give the model a ScaledObject as below. It is a
+restart rather than a switch in place because the scaler's TLS mode and
+KEDA's copy of its client certificate are chosen at start.
+
+With `--self-check-interval` set, as on the one-manifest install, the
+controller status's `preflight.keda.crd` reads `ok: absent: passive only`
+while every model is passive. It fails, and `ready` names it, while the
+configuration sets a model active, since nothing would scale that model.
 
 **Scaled by hand, or not at all.** Create its ScaledObject as in
 [Register the workloads](../install-in-namespace/#register-the-workloads). Set
@@ -265,6 +314,30 @@ export GPUS=<gpus>
 ```
 <!-- guide:share.vars end -->
 
+### One install for the share
+
+On a first install, the namespace owner's `smt install` of [step
+1](#1-install-the-controller) takes the share settings. It writes the quota
+and the mode into the settings it creates, and for `active` applies the
+pod-patch grant first, in each namespace the controller manages:
+
+<!-- guide:share.install start -->
+```bash
+# Namespace owner, on a first install. The quota, the share mode and, for active, the pod-patch grant, with the controller. Add --prometheus-ca <file> for a private CA.
+smt install -n ${CONTROLLER_NAMESPACE} --prometheus-url https://<prometheus>:9090 \
+  --quota "${ACCELERATOR}=${GPUS}" --utilization-share active
+```
+<!-- guide:share.install end -->
+
+The install refuses a share mode without a quota, and a value it does not
+know, before it writes anything. Where you may not grant `patch` on pods in a
+model namespace, it stops with exit 3 and prints the command for your admin;
+`--utilization-share shadow` needs no grant. The settings exist already? The
+install never writes them: it prints the patch for each value that differs.
+Run those, or the steps below.
+
+### Turn it on in a running install
+
 Each step is a patch of the settings, read live:
 
 <!-- guide:share.quota start -->
@@ -305,7 +378,9 @@ kubectl patch configmap scaling-manager-settings -n ${CONTROLLER_NAMESPACE} --ty
 ```
 <!-- guide:share.activate end -->
 
-The status now says `active`, because that is how the optimizer is configured.
+### Read what it would move
+
+The status says `active`, because that is how the optimizer is configured.
 What tells you it is held is `llmsm_utilization_share_passive_shadow`: it is
 `1` for every group that holds a passive model. During a busy period the log
 says what it would move:
@@ -356,6 +431,124 @@ For two to three minutes nothing in the group scales. Then
 `llmsm_utilization_share_passive_shadow` reads `0`, and a transfer shows as
 `UtilizationShareGiving` and `UtilizationShareReceiving` Events, then
 `UtilizationShareReceived` once the receiver's replica is up.
+
+## On a DisaggregatedSet
+
+For a P/D model served by a DisaggregatedSet, on plain Kubernetes with KEDA
+and the Prometheus Operator. The scaling manager sizes each role, prefill and
+decode, as its own variant. Passive, it changes no role's replicas on either
+kind of role ([details](../../reference/disaggregatedset.md#passive-mode)).
+
+### 1. Check LeaderWorkerSet
+
+<!-- guide:dset.lws start -->
+```bash
+# External roles need LeaderWorkerSet v0.10.0 or later, its CRDs and its controller. The first must list disaggregatedsetrolescalers; the second prints the controller image.
+kubectl api-resources --api-group=disaggregatedset.x-k8s.io
+kubectl get deployments -A -l app.kubernetes.io/name=lws \
+  -o jsonpath='{range .items[*]}{.spec.template.spec.containers[0].image}{"\n"}{end}'
+```
+<!-- guide:dset.lws end -->
+
+You should see `disaggregatedsetrolescalers` and an image of `v0.10.0` or
+later. The preflight (`lws.disaggregatedset`) checks the same. With an older
+LeaderWorkerSet, External roles are not observed at all in passive mode: KEDA
+never calls the trigger, so nothing is published for them. Use Static roles
+with the role writer (step 3), or upgrade.
+
+### 2. External roles: register them with KEDA
+
+<!-- guide:dset.vars start -->
+```bash
+# The DisaggregatedSet and the model it serves.
+export SET=<your DisaggregatedSet>
+export MODEL_ID=<the model it serves>
+```
+<!-- guide:dset.vars end -->
+
+A role in `scaling.mode: External` is scaled through its
+`DisaggregatedSetRoleScaler`, named `<set>-<role>`. Register it as in
+[step 3 of the install](#3-register-the-models): the plan writes one
+ScaledObject per role, targeting the role scaler.
+
+### 3. Static roles: turn on the role writer
+
+A Static role has no `/scale` for KEDA. The role writer reads it instead. It
+needs `patch` on DisaggregatedSets, so it is off by default. Re-run the
+install with the flags you used, plus:
+
+<!-- guide:dset.writer start -->
+```bash
+# Static roles only. The grant (cluster admin) and the switch. Passive, the writer reads the roles and writes nothing.
+smt admin-setup -n ${NAMESPACE} --dset-role-writer
+smt install -n ${NAMESPACE} --prometheus-url <url> --dset-role-writer
+```
+<!-- guide:dset.writer end -->
+
+<!-- guide:dset.annotate start -->
+```bash
+# Static roles only. Opt the set in; max-replicas is groups per role.
+kubectl annotate disaggregatedset ${SET} -n ${NAMESPACE} \
+  scaling-manager.llmd.ai/role-writer=true \
+  scaling-manager.llmd.ai/model-id=${MODEL_ID} \
+  scaling-manager.llmd.ai/min-replicas=1 \
+  scaling-manager.llmd.ai/max-replicas=<max>
+```
+<!-- guide:dset.annotate end -->
+
+Use `force` instead of `true` if the set was created with `kubectl create`,
+plain `kubectl apply` or Helm
+([ownership](../../reference/disaggregatedset.md#ownership-of-replicas)).
+While the model is passive the writer writes nothing either way.
+
+### 4. Turn sharing on
+
+As in [Utilization share in passive mode](#utilization-share-in-passive-mode):
+the quota, then `shadow` or `active`. All roles of all models in the
+namespace on one GPU product form one group.
+
+### 5. Check
+
+The would-be counts and the share are published as for any model. For an
+External role the variant is its ScaledObject; for a Static role it is
+`<set>-<role>-llmsm`:
+
+```promql
+llmsm_desired_replicas{exported_namespace="<namespace>"}
+llmsm_utilization_share_target_gpus{exported_namespace="<namespace>"}
+llmsm_utilization_share_passive_shadow == 1
+```
+
+A role whose would-be count differs from what it runs gets a
+`PassiveRecommendation` Event ([verify, step 2](#2-compare-what-it-would-order-with-what-runs)).
+For a Static role the Event names a ScaledObject `<set>-<role>-llmsm` that
+does not exist: read it with `kubectl get events`, not `kubectl describe`.
+With the quota spent, a role that needs more cannot get it without a
+transfer, so its would-be count stays at what it runs; the growth shows in
+`llmsm_utilization_share_target_gpus`. Nothing moves:
+
+<!-- guide:dset.held start -->
+```bash
+# The replicas of each role, and of each role scaler. They do not change while the model is passive.
+kubectl get disaggregatedset ${SET} -n ${NAMESPACE} \
+  -o jsonpath='{range .spec.roles[*]}{.name}={.spec.replicas} {end}{"\n"}'
+kubectl get disaggregatedsetrolescalers -n ${NAMESPACE}
+```
+<!-- guide:dset.held end -->
+
+### Not yet tested
+
+The e2e behind this section runs both role kinds on LeaderWorkerSet v0.10.0
+with groups of one and two pods, one emulated GPU each. It does not run:
+
+- a whole 8-GPU node per group, or data-parallel ranks: the simulator serves
+  one rank per pod;
+- dozens of groups per role;
+- the plan (`scaledobjects-plan`) writing the role ScaledObjects: the e2e
+  writes them itself.
+
+On such a fleet, compare the would-be counts with what you know of its
+capacity before you go live.
 
 ## Cleanup
 

@@ -41,8 +41,9 @@
   readiness, so ReadySince does not change on a re-lend, and a re-lend to
   the same variant keeps the key.
 - **PR 2's decisions.** Where an LWS group's Ready time comes from (4.3):
-  the collector builds one row per group, the leader's; a worker's instance
-  is dropped before its row is built (`isLWSWorker`), and the row carries
+  the collector builds one row per group, named for the leader; workers
+  that run engines of their own are merged into it (`collapseToGroups`),
+  and the row carries
   the latest Ready time over the leader and its live, Ready workers,
   matched by the LWS set-name and group-index labels (`groupReadyTimes`,
   `replicaReadySince`; `TestLWSGroupReadyTimeIsTheLatestOfItsPods`). Under
@@ -294,6 +295,7 @@ A measured mu and a derived mu are both offered every cycle, and
 | Yields to the full siblings (`siblingYield`, ev-shindin/llm-scaling-manager#282) | the measurement is under `admission.siblingMuTolerance` (0.8) of the lower median served by every Ready replica with a full cache, queued ones included. A yield opens only when at least one of them is unqueued. Logged as `saturated-throughput-yields-to-siblings`, bucket `served-siblings`. Remembered in `muChoice` until the measurement comes within 0.8 or the window starts over |
 | Yields when stale | freshness is the last saturated reading that **agreed** with it within 2x. Above derived: after `muChoice.freshFor` (5 min). Below derived: after `muChoice.lowHoldFor` (30 min) |
 | Latch | out at `muChoice.maxRatio` (2.0), back at `muChoice.returnRatio` (1.6) |
+| Prefill, no derived figure (`servedOverMeasured`) | the measurement yields to the highest rate a Ready replica served while that is more than `muChoice.maxRatio` it, latched down to `muChoice.returnRatio`. Bucket `served-max`, reason `yield-served-no-derived`. Other roles with no line keep the measurement |
 
 **Restored to the safe side (PR 3):** the latch is not persisted. Before PR
 3, after a restart a measured mu between 1.6x and 2x **above** derived came
@@ -3761,7 +3763,9 @@ Built on main 1573829cd. One replay switch, `saturation.SwitchITLBaselineStamped
   no held slope and no above-band fit, where it published 0. A B put back from
   `itlBaselineStash` has none: the stash holds bare floats. The series reads a
   report only when it names a pricing key, and a B restored alone prices no line
-  on an empty window, so no series changes. Nor does a live line: the stamp is
+  on an empty window, so no series changes. (Since #366: a B put aside keeps its
+  stamp in `itlBaselineStashAt`, and a report whose B a snapshot restored names
+  it `RestoredKey`, which the series reads when no key priced.) Nor does a live line: the stamp is
   read for a line with an empty window and no held slope, and `Observe` makes
   none, since both windows age out on `DefaultObservationMaxAge` and an empty
   main window leaves no steady reading to fit. What the stamp gives today is a

@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
 )
 
 // The scenario's ranges.
@@ -198,12 +200,24 @@ func (sc *Scenario) traffic(t *Traffic) error {
 			if cr := cl.cr; cr != nil && cr.Rate != nil && *cr.Rate != 0 {
 				return InputErrorf("traffic.classes.%s.rate %g: v1 prices one class, the total, as critical; regular and batch need traffic split by priority", cl.name, *cr.Rate)
 			}
+			if cr := cl.cr; cr != nil && cr.Concurrency != nil && *cr.Concurrency != 0 {
+				return InputErrorf("traffic.classes.%s.concurrency %g: v1 prices one class, the total, as critical", cl.name, *cr.Concurrency)
+			}
+		}
+		if cr := c.Critical; cr != nil && cr.Rate != nil && cr.Concurrency != nil {
+			return InputErrorf("traffic.classes.critical: give a rate or a concurrency, not both")
 		}
 		if cr := c.Critical; cr != nil && cr.Rate != nil {
 			if !usable(*cr.Rate) {
 				return InputErrorf("traffic.classes.critical.rate %g, want a finite rate above 0", *cr.Rate)
 			}
 			sc.Rate = ptr(*cr.Rate)
+		}
+		if cr := c.Critical; cr != nil && cr.Concurrency != nil {
+			if x := *cr.Concurrency; !usable(x) || x > MaxConcurrency {
+				return InputErrorf("traffic.classes.critical.concurrency %g, want requests in the system above 0 and at most %d", x, MaxConcurrency)
+			}
+			sc.Concurrency = ptr(*cr.Concurrency)
 		}
 	}
 	if m := t.Mix; m != nil && !m.Observed {
@@ -307,11 +321,33 @@ func (sc *Scenario) checkAssume() error {
 			return InputErrorf("assume.%s %g, want a finite value of 0 or more", t.name, *t.x)
 		}
 	}
+	if a.PromptCV != nil && *a.PromptCV > whatif.PromptCVStop {
+		return InputErrorf("assume.promptCV %g, want a cv from 0 to %g", *a.PromptCV, whatif.PromptCVStop)
+	}
 	if a.TPOTRatio != nil && (sc.TPOT == nil || sc.TPOT.Statistic == statisticMean) {
 		return InputErrorf("assume.tpotRatio needs a TPOT percentile (slo.tpot.statistic pNN)")
 	}
+	if err := a.CheckFlowControl(); err != nil {
+		return err
+	}
+	switch {
+	case a.ITLB != nil && a.ITLBFromFloor:
+		return InputErrorf("assume.itlB and assume.itlBFromFloor both state B; give one")
+	case a.ITLB != nil && !(usable(*a.ITLB) && *a.ITLB >= MinAssumedITLB && *a.ITLB <= MaxAssumedITLB):
+		return InputErrorf("assume.itlB %g, want seconds from %g to %g", *a.ITLB, MinAssumedITLB, MaxAssumedITLB)
+	}
 	return nil
 }
+
+// MaxAssumedITLB is the largest intercept B, in seconds, assume.itlB takes
+// (the CLI's --assume-itl-b takes the same): a token a second with the cache
+// empty is no engine's floor.
+const MaxAssumedITLB = 1.0
+
+// MinAssumedITLB is the smallest intercept B, in seconds, assume.itlB takes:
+// a microsecond, under any engine's step and well above the CLI's nanosecond
+// rounding.
+const MinAssumedITLB = 1e-6
 
 // bucketTargets sets a target per bucket on the "if all traffic were bucket
 // b" view: the request's, else the mix target.

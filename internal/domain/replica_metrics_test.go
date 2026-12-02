@@ -134,3 +134,65 @@ func TestITLPerToken(t *testing.T) {
 		}
 	}
 }
+
+// AcceptedPerStep reads a finite, non-negative count that was read, held at
+// a positive maxAccepted and taken as read at zero.
+func TestAcceptedPerStep(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		v        float64
+		known    bool
+		max      int
+		want     float64
+		wantRead bool
+	}{
+		{"unread", 2, false, 3, 0, false},
+		{"under k", 2, true, 3, 2, true},
+		{"held at k", 3.5, true, 3, 3, true},
+		{"no hold", 3.5, true, 0, 3.5, true},
+		{"zero", 0, true, 3, 0, true},
+		{"negative", -1, true, 3, 0, false},
+		{"NaN", math.NaN(), true, 0, 0, false},
+		{"infinite", math.Inf(1), true, 0, 0, false},
+	} {
+		m := ReplicaMetrics{SpecAcceptedPerStep: c.v, SpecAcceptedPerStepKnown: c.known}
+		got, ok := m.AcceptedPerStep(c.max)
+		if got != c.want || ok != c.wantRead {
+			t.Errorf("%s: %g, %v; want %g, %v", c.name, got, ok, c.want, c.wantRead)
+		}
+	}
+}
+
+// AcceptedOverMax is over k by more than the one rounding allowance, and
+// never with k unstated. It is the ITL line's bound: ITLPerToken withholds
+// exactly the readings it calls over, and reads the rest, the rounding band
+// included, as read.
+func TestAcceptedOverMax_IsTheITLLinesBound(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		v    float64
+		k    int
+		over bool
+	}{
+		{"under k", 1.5, 2, false},
+		{"at k", 2, 2, false},
+		{"within the allowance", 2 * (1 + AcceptedRoundingAllowance/2), 2, false},
+		{"at the allowance", 2 * (1 + AcceptedRoundingAllowance), 2, false},
+		{"just past the allowance", 2 * (1 + 2*AcceptedRoundingAllowance), 2, true},
+		{"over k", 4.5, 3, true},
+		{"k unstated", 7, 0, false},
+		{"k negative", 7, -1, false},
+	} {
+		if got := AcceptedOverMax(c.v, c.k); got != c.over {
+			t.Errorf("%s: AcceptedOverMax(%v, %d) = %v, want %v", c.name, c.v, c.k, got, c.over)
+		}
+		m := ReplicaMetrics{AvgITL: 0.03, AvgITLKnown: true, SpecAcceptedPerStep: c.v, SpecAcceptedPerStepKnown: true}
+		got, why := m.ITLPerToken(ITLStep{Speculates: true, MaxAccepted: c.k})
+		if (why == ITLOverMax) != c.over {
+			t.Errorf("%s: ITLPerToken withheld %v, AcceptedOverMax says %v", c.name, why, c.over)
+		}
+		if !c.over && math.Abs(got.AvgITL-0.03/(1+c.v)) > 1e-15 {
+			t.Errorf("%s: ITLPerToken read %v, want the count as read, %v", c.name, got.AvgITL, 0.03/(1+c.v))
+		}
+	}
+}

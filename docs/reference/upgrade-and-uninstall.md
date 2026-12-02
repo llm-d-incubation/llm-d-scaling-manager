@@ -7,6 +7,11 @@ in.
 > Part of the [deployment guide](../../deploy/). Day-to-day checks are in
 > [After the install](operations.md); symptoms in [Troubleshooting](troubleshooting.md).
 
+Installed with kubectl from the one manifest? Its
+[upgrade and rollback](../guides/kubectl-install/README.md#upgrade-and-rollback) and
+[uninstall](../guides/kubectl-install/README.md#uninstall) are in its guide.
+This page covers the `smt`, release-file and checkout installs.
+
 ## Pin the version
 
 An install from a checkout of `main` deploys
@@ -19,20 +24,18 @@ production on it.
 Pin a release tag or a digest, and deploy with the manifests from the **same**
 release. An image older than the manifests crash-loops on flags it does not
 know. Releases are listed on the
-[Releases page](https://github.com/llm-d-incubation/llm-d-scaling-manager/releases);
-the current one is `v0.11.2`.
-A checked-out release deploys its own tag, so `IMG_TAG` below only makes that
-explicit. Each release's notes list its image digest; a digest names one build,
-and a tag could in principle be re-pushed.
+[Releases page](https://github.com/llm-d-incubation/llm-d-scaling-manager/releases).
+Each release's notes list its image digest. A digest names one build, and a
+tag could in principle be re-pushed.
 
 ```bash
-git checkout v0.11.2
-make deploy-scaling-manager NAMESPACE=<namespace> IMG_TAG=v0.11.2
-# or by digest (v0.11.2's, from its release notes)
-make deploy-scaling-manager NAMESPACE=<namespace> \
-  IMG=ghcr.io/llm-d-incubation/llm-d-scaling-manager@sha256:71a7296d067466d08342216048c026c1f09b5f1fb1bd18c6aa84a2454355990b
+CONTROLLER_VERSION=v0.13.1
+CONTROLLER_IMAGE=ghcr.io/llm-d-incubation/llm-d-scaling-manager@sha256:a61b2dcec9d0e4c6de1a6c5cb7aad1e5705e748f3646bf8ab7b88d25abb213d3
+git checkout "$CONTROLLER_VERSION"
+make deploy-scaling-manager NAMESPACE=<namespace> IMG="$CONTROLLER_IMAGE"
 # out-of-reach shape (the cluster admin runs it): the controller runs in llmsm-<namespace>
-NAMESPACE=<namespace> make deploy-scaling-manager LLMSM_NS=llmsm-<namespace> LLMSM_WATCH_NS=<namespace> IMG_TAG=v0.11.2
+NAMESPACE=<namespace> make deploy-scaling-manager LLMSM_NS=llmsm-<namespace> \
+  LLMSM_WATCH_NS=<namespace> IMG="$CONTROLLER_IMAGE"
 ```
 
 `IMG_TAG` sets the tag of the default `IMG`; `IMG` replaces the whole reference.
@@ -129,7 +132,398 @@ changed, and there is no compatibility path. Reinstall.
 3. Install from this tree and re-create what you need. Learned state, tuned
    policy, labels on namespaces and ScaledObject addresses are not carried over.
 
+### Upgrading from v0.13.0 to v0.13.1
+
+[Upgrade](#upgrade) as for any release. An existing install is unchanged: the
+controller's RBAC, settings and alerts are the same as in v0.13.0, and
+`make workload-patch` need not be run again.
+
+- **P/D verdicts and sizes can move.** On a P/D fleet whose prefill pods serve
+  part of the prompt from cache, v0.13.0's report priced the cached tokens as
+  computed at the load's shape, its default, and read the prefill knee low by
+  the cache hit. v0.13.1 nets the prompt by the prefill pods' own hit, so the
+  prefill knee rises, and a fleet v0.13.0 called UNDER-PROVISIONED, or sized
+  larger, can read as it serves. Aggregated fleets and a stated shape are
+  unchanged. On v0.13.0, `--shape measured` gives the right knee. A day plan's
+  buckets and a backtest's steps net the prompt the same way, so their sizes,
+  verdicts and figures move too.
+- **Recordings move forward only.** A learner recording or a capture made with
+  v0.13.1 keeps the router's request-processing histogram whenever the router
+  exports it, and a v0.13.0 `capacity-planner` refuses it with an unknown-field
+  error. Read it with the v0.13.1 planner, which reads every older recording.
+- **Backtests and the experimental models.** A backtest step is priced at its
+  own output spread; no flag gives the v0.13.0 figure back. With
+  `--experimental-ttft=v2`, the rank mixture prices with stratified service
+  moments by default; `--rank-mixture-stratified=false` prices the v0.13.0 way.
+- **More of the default model's answers move.** None has an opt-out.
+  - *Decode at light load.* The ITL floor is read at the number of sequences a
+    replica runs, so the TPOT mean, the decode knee, the admission wait and the
+    rate at a TPOT target move at light load. A TPOT target under v0.13.0's
+    floor is now answered instead of refused, flagged `ExtrapolatedBelowFloor`.
+  - *Long prompts.* The prompt spread is bounded by the engine's
+    `--max-model-len`, and the prefill imbalance is learned from pooled
+    minutes, so on a long-prompt fleet the rate at a TTFT target and the prefill
+    knee rise, often by a large factor. The controller's shadow TTFT uses the
+    same spread bound.
+  - *A lower-bound prefill knee* is floored only at work the pods held steady for
+    5 minutes, so it can read a little lower, flagged `ServedWorkUnsteady`.
+  - *Backtests* read the measured TPOT p90 and p95 from the router's and the
+    decode engines' histograms together, so TPOT scores and verdicts move.
+- **The in-cluster planner requests 1 CPU** (was 100m), and a request that
+  computes may run for 30 minutes. Behind an OpenShift Route or oauth-proxy,
+  raise their timeouts to `31m` as the in-cluster guide shows, or a day-long
+  recording's load is cut.
+- **The page** keeps the SLO targets, the safety margin, the request shape and
+  the assumed terms above the tabs, shared by every view. A saved link keeps
+  its values as assumptions.
+- **Two series gain a `learner` label.** For passive models, and for every
+  model while the utilization share plans in shadow, the slo analyzer now
+  also prices TTFT and TPOT with the capacity planner's v2 models
+  ([SLO analyzer v2 latency models](prometheus.md#slo-analyzer-v2-latency-models)).
+  `llmsm_slo_predicted_ttft_seconds` carries `learner="slo"` on the figure
+  v0.13.0 published and `learner="ttft-mixture"` on the v2 model's.
+  `llmsm_replicas_suggested` carries an empty `learner` on the analyzers'
+  own ask and `learner="ttft-mixture"` on the v2 model's would-be prefill
+  ask. A query that sums or joins either series without the label now
+  matches both: `sum by (variant_name) (llmsm_replicas_suggested)` counts a
+  passive model's prefill twice. Filter on `learner="slo"` and `learner=""`
+  for the v0.13.0 figures.
+- **The controller keeps up to 16 v2 windows**, about 15 MiB each for a large
+  P/D model, inside its 512 MiB memory limit.
+
+### Upgrading from v0.12.4 to v0.13.0
+
+[Upgrade](#upgrade) as for any release. An existing install is unchanged: `smt`,
+the existing release files and `make deploy-scaling-manager` install as in
+v0.12.4, the controller's RBAC, settings and alerts are the same, and
+`make workload-patch` need not be run again.
+
+- **A new install, opt-in.** The release also carries the kubectl install from
+  one manifest (`scaling-manager.yaml` and its companions, applied by
+  `scaling-manager-admin.sh` and `scaling-manager-owner.sh`). Its behaviour is
+  behind flags only that manifest sets. To move an existing install to it, see
+  [Install with kubectl, from one manifest](../guides/kubectl-install/).
+- **New controller metrics.** `llmsm_replicas_suggested`,
+  `llmsm_replicas_provided`, `llmsm_replicas_short`, `llmsm_replicas_borrowed`
+  and `llmsm_quota_remaining_after_suggested_gpus` appear with no change to
+  scaling. The `ResourceConstrained` Event states both numbers.
+- **Capacity planner verdicts and sizes can move.** Each has a flag that gives
+  the v0.12.4 figure back:
+  - `at-replicas` and `day-plan` judge and size at the p95 of the arrival rate
+    less its one-minute counting noise: `--load-statistic p95` or
+    `--size-for p95` for the old figure;
+  - the report judges at the traffic's own shape: `--shape measured` for the
+    old answer;
+  - an OVER-PROVISIONED verdict keeps decode at its error bound, and a shape
+    priced more than 20% lighter than the load reads NOT JUDGED.
+- **The page checks its accuracy only when asked** ("Check accuracy on this
+  recording"); it no longer runs the check after each load.
+- **The experimental models stay off by default.** A planner served with
+  `--experimental-ttft=v2 --experimental-tpot=v2` now also prices the page's
+  main view, its sizes and the growth row with them
+  ([the experimental models](../guides/capacity-planner/page-and-commands.md)).
+- **Recordings.** `capture` collects more optional series. Record with v0.13.0
+  tools for this planner.
+
+### Upgrading from v0.12.3 to v0.12.4
+
+[Upgrade](#upgrade) as for any release. Nothing in the controller changes: its
+RBAC, settings and alerts are as in v0.12.3, and `make workload-patch` need not
+be run again. The changes are in the capacity planner and the recording tools:
+
+- **Two experimental models, off by default.** `capacity-planner backtest`
+  takes `--experimental-ttft=v2` and `--experimental-tpot=v2`. Without the
+  flags every answer is byte for byte as in v0.12.3. With them, every figure the
+  models price is flagged and reads OUTSIDE VALIDATED REGION
+  ([the experimental models](../guides/capacity-planner/page-and-commands.md)).
+- **`capacity-planner serve` takes the same flags**, so a planner served to
+  people (for example in a cluster) uses the models for every backtest without
+  anyone switching them on. Add them to the StatefulSet's `args`
+  ([run it in a cluster](../guides/capacity-planner/in-cluster.md)).
+- **Recordings.** `capture` also saves the speculative-decoding acceptance per
+  draft position. A recording made with v0.12.4 tools loads in a v0.12.4
+  planner; record with v0.12.4 tools for this planner.
+- **Hiding names.** The export accepts recordings made with v0.12.3's capture,
+  which it refused before.
+
+### Upgrading from v0.12.2 to v0.12.3
+
+[Upgrade](#upgrade) as for any release, then read each part below that
+applies to you. The controller's RBAC and the alerts are unchanged, and
+`make workload-patch` need not be run again.
+
+#### Decode replica counts can move
+
+Three changes reprice decode capacity, with no change in load. No setting
+turns them off.
+
+- **KV above the context.** A decode request is priced at the KV it is
+  measured to hold, even where that is more than its prompt and output. A
+  model that keeps extra KV per request, such as one with a sparse-attention
+  indexer or a speculative draft model, may get more decode replicas. A
+  request is never priced at less KV than v0.12.2 priced it from the same
+  reading. SGLang is unchanged. Look for `residentKVBound=above-context` on
+  the `derived-mu` log line at `--v=3`.
+- **The ITL intercept from the low-load floor.** Where a variant's replicas
+  never spread far enough in KV fill for a full ITL fit (the usual case on a
+  P/D decode fleet), the intercept B is read from the latency they showed at
+  low load, instead of a 6 ms default. Where that B is above 6 ms, decode
+  capacity per replica usually goes up and the fleet may ask for fewer decode
+  replicas; below 6 ms, more. At `--v=2` the `itl-fit` line shows
+  `pinnedAtFloor`, `floor` and `floorK`, and
+  [`llmsm_itl_line_intercept`](prometheus.md#llmsm_itl_line_intercept) the B.
+- **The floor's B is held.** It is kept after its readings are 30 minutes
+  old, up to 7 days, until a newer low-load stretch or a full fit replaces it,
+  readings under it end it, or a rollout, a change of request shape or of the
+  engine arguments does. With `LEARNED_STATE_SNAPSHOT` on it is kept across a
+  restart. At `--v=2` the `itl-fit` line shows `floorBHeld` and `floorBAge`.
+
+With `slo.tpot` set and the `slo` analyzer listed, the TPOT bound on decode
+packing now applies to these variants too; before, it reported
+`default-intercept` and bounded nothing. To hold a count, set
+`minReplicaCount` on the decode ScaledObject. Before and after the upgrade,
+compare decode replicas and TPOT:
+
+```promql
+max by (exported_namespace, variant_name) (llmsm_desired_replicas)
+max by (exported_namespace, model_name) (llmsm_slo_observed_seconds{objective="tpot"})
+```
+
+#### DisaggregatedSet roles on LeaderWorkerSet v0.10.0
+
+LeaderWorkerSet v0.10.0 writes no status on a DisaggregatedSet. The scaling
+manager read such a set as rolling out for ever, so no utilization-share
+transfer could take GPUs from its roles. It now reads each role's groups from
+its child LeaderWorkerSets. The preflight's `lws.disaggregatedset` check now
+also warns when the LeaderWorkerSet controller is older than v0.10.0 behind
+newer CRDs ([preflight](preflight.md)). Nothing to do.
+
+#### A re-run of `smt admin-setup` adds an EPP ServiceMonitor
+
+Where nothing scrapes the EPP yet, on a cluster with the Prometheus Operator,
+`smt admin-setup` and `smt install --scope cluster` add ServiceMonitor
+`scaling-manager-epp-metrics`, and the ServiceAccount, token Secret and
+`/metrics` ClusterRoleBinding it scrapes as, as `make setup-prereqs` does.
+`--no-epp-monitor` skips it. A re-run without `--modelserver-port` keeps the
+PodMonitor's live port ([tools install](tools-install.md)).
+
+#### Capacity planner
+
+- **On router v0.11.0, turn the router's wait off.** `--router-wait-in-prefill`
+  is now on by default (the API's `assume.routerWait` defaults to
+  `inPrefill`). On router v0.11.0 pass `--router-wait-in-prefill=false`
+  (`assume.routerWait: none`): there the gate collapses on its TTL and the
+  default's TTFT reads short
+  ([accuracy](../guides/capacity-planner/accuracy.md)).
+- **Record with v0.12.3 tools.** `capacity-planner capture` and the record
+  guide's export now collect the cache-tier, offloading and KV-transfer
+  series ([metrics](../guides/capacity-planner/metrics.md#cache-tiers-offloading-and-kv-transfer)).
+  A recording made with older tools lacks them. Read recordings with the
+  v0.12.3 planner: one that carries the held B above does not load in an
+  older planner.
+- **New exit codes and verdicts.** `at-replicas` and `day-plan` exit 4 when
+  a verdict rests on figures the self-check found inconsistent (exit 3 still
+  takes precedence). A verdict on a knee the window does not support, or past
+  a prefill knee that is only a lower bound, is NOT JUDGED, not
+  UNDER-PROVISIONED. A script that reads the verdict should expect both.
+
+#### A TPOT target that bounds nothing is now visible
+
+v0.12.2 started bounding decode packing at a `slo.tpot` target
+([below](#decode-replicas-are-packed-fuller-and-a-tpot-target-bounds-it)),
+but said whether it applied only in a `--v=3` log line. Now, per decode
+variant of a model whose policy sets `slo.tpot` and lists `slo`:
+
+- `llmsm_decode_packing_bound{bound, reason}` says whether the target held
+  the variant's k2 (`bound="itl"`) or not, and why not;
+- `llmsm_decode_packing_k2_tokens{k2="unbounded|bounded"}` gives k2 before
+  and after the bound;
+- a `DecodePackingBoundInert` Warning event is recorded on the ScaledObject
+  once the target has bounded nothing for 15 minutes, once per episode (and
+  once more after a controller restart, if it is still inert).
+
+Nothing sizes differently. Find the variants a target does not bound:
+
+```promql
+llmsm_decode_packing_bound{bound="none", reason!="k2-under-bound"}
+```
+
+What each reason means: [the metrics](prometheus.md#llmsm_decode_packing_bound).
+
+### Upgrading from v0.12.1 to v0.12.2
+
+[Upgrade](#upgrade) as for any release, then work through each part below
+that applies to you.
+
+#### Re-apply the alerts
+
+v0.12.2 adds the `LLMSMReplicasNotArriving` alert (a variant whose replicas
+never arrive). If you install the alerts, they are not updated unless you
+re-apply them:
+
+- a `make deploy-scaling-manager` install: re-run it with
+  `DEPLOY_ALERTING_RULES=true`, as every upgrade must
+  ([Installing the alerts](prometheus.md#installing-the-alerts));
+- alerts applied by hand: apply the rule from the release again,
+  `kubectl apply -n "$NS" -f config/components/prometheus-alerts/prometheusrule.yaml`
+  from a checkout of the release.
+
+Check that it loaded: `kubectl get prometheusrule -n "$NS" controller-manager-alerts -o yaml | grep LLMSMReplicasNotArriving`.
+
+#### Re-run workload-patch for the drain grace period
+
+`make workload-patch` now sizes `terminationGracePeriodSeconds` from the
+preStop sleep plus the engine's `--shutdown-timeout` plus 15 s. Before, it set
+120 s whatever the engine waited, so an engine with a long
+`--shutdown-timeout` was killed while it still drained. For each model
+server:
+
+1. Run `make workload-patch NAMESPACE=<ns>`.
+2. A workload that already has a preStop hook is only reported, never
+   rewritten. That includes every workload an earlier `workload-patch`
+   patched, since that patch added the hook. Raise its
+   `terminationGracePeriodSeconds` by hand, in your chart values, to the
+   figure the report gives.
+3. A workload without a preStop hook gets the longer grace period in the
+   patch file the command writes. Apply it as you applied the first one,
+   with your next planned rollout: it restarts every replica.
+
+What it reads: [Sizing the grace period](workload-preparation.md#sizing-the-grace-period).
+
+#### Decode replicas are packed fuller, and a TPOT target bounds it
+
+On a P/D model, v0.12.2 no longer reads decode capacity 10-18x low when
+`--max-num-batched-tokens` is small and prompts are long. Expect **fewer
+decode replicas** where the fleet had headroom, and a higher per-token
+latency: on a live check, TPOT p90 went from 12 ms to 15-16 ms at one decode
+replica fewer. No setting turns this off. A k2 learned before the upgrade
+keeps pricing until it ages out, so the change can arrive hours after the
+upgrade.
+
+To bound it, any of:
+
+1. **Set a TPOT target.** Set `slo.tpot` and list the `slo` analyzer
+   ([how a TPOT target bounds decode packing](scaling-policy.md#how-a-tpot-target-bounds-decode-packing)).
+   Saturation then holds each decode replica at the KV fill where its own
+   ITL line reaches the target. It applies only on a line the variant
+   measured: on many P/D decode variants it does not apply yet, because the
+   line rests on the default intercept. `slo.tpot` is a mean over requests;
+   a percentile target cannot be written there
+   ([what each component measures](latency-definitions.md)). On v0.12.2 the
+   only way to see whether it applied is the `k2-itl-bound` line at
+   `--v=3`; from the next release, `llmsm_decode_packing_bound`.
+2. **Lower the decode's `--max-num-seqs`.** It caps the batch whatever the
+   target.
+3. **Hold replicas** with `minReplicaCount` on the decode ScaledObject.
+
+Before and after the upgrade, compare decode replicas and TPOT:
+
+```promql
+max by (exported_namespace, variant_name) (llmsm_desired_replicas)
+max by (exported_namespace, model_name) (llmsm_slo_observed_seconds{objective="tpot"})
+```
+
+#### Engine caches another component owns
+
+`make workload-patch` now reads the pod-template annotation
+`scaling-manager.llmd.ai/engine-cache-owner`. A workload without it gets the
+same patch as before; the report may add a line suggesting the annotation.
+
+If another component owns the engine's compile caches (a cache-manager
+sidecar):
+
+1. Add `scaling-manager.llmd.ai/engine-cache-owner: external` to the pod
+   template, with your next planned rollout: it restarts every replica.
+2. Run `make workload-patch NAMESPACE=<ns>`. If an earlier run's
+   `engine-cache` volume or `/engine-cache` variables are still in the pod
+   spec, the report flags a conflict and says how to revert it.
+
+What it changes: [An external cache manager](workload-preparation.md#an-external-cache-manager).
+
+### Upgrading from v0.12.0 to v0.12.1
+
+#### FlashInfer kernels now reach the engine cache
+
+Before v0.12.1, `make workload-patch` and the warm pool set
+`FLASHINFER_WORKSPACE_DIR`. FlashInfer does not read that variable; it reads
+`FLASHINFER_WORKSPACE_BASE`. So no engine cache held FlashInfer kernels, and
+every start built them again under `$HOME` in the container. Nodes prepared
+with `make engine-cache` need nothing. For each model server:
+
+1. Run `make workload-patch NAMESPACE=<ns>`. A workload that still sets the
+   old variable is reported as `BUILDS ITS FLASHINFER KERNELS AGAIN`. The file
+   sets `FLASHINFER_WORKSPACE_BASE` under the same path, keyed by image, and
+   carries the guard. This change is never applied for you.
+2. In your chart values, set `FLASHINFER_WORKSPACE_BASE` to the value in the
+   file and remove `FLASHINFER_WORKSPACE_DIR`.
+3. If your container command carries the engine-cache guard, replace the
+   whole guard with the one in the file. On a LeaderWorkerSet, do it in the
+   leader and the worker command. Do not only rename the variable in the old
+   loop: the new guard also checks the whole FlashInfer tree, and gives a
+   second user on the node its own copy of each cache. The old one does
+   neither.
+4. Roll the workload out. The first start of each engine configuration on
+   each node fills the tree. With a seed, run `make engine-cache-publish` once
+   after that.
+5. Run `make workload-patch NAMESPACE=<ns>` again. Silence for the workload is
+   the all-clear.
+
+Warm pools get the new variable and the guard when you apply them again.
+Their FlashInfer kernels then live on the pool's shared claim, beside the
+torch.compile and Triton caches. That is the trade the warm pool manifest
+already names: compiled code on a volume every pool engine can write.
+
+What this opens up, and what to do when two users run engines on one node:
+[FlashInfer kernels](workload-preparation.md#flashinfer-kernels).
+
+#### Seeded nodes and non-root engines
+
+`make engine-cache-publish` now works when non-root engines wrote to the node
+cache, and a node seeded from v0.12.1 restores its directories as `1777`, so a
+non-root engine can add to them. A node seeded before v0.12.1 keeps `755`
+directories, owned by root, until you wipe and reseed it: see "reseed the
+node" in
+[Engine caches on the node's disk](workload-preparation.md#engine-caches-on-the-nodes-disk).
+
 ### Upgrading from v0.11.2 to v0.12.0
+
+#### The warm-pool launcher moves to v0.8.0
+
+Single-Pod warm pools now run FMA launcher v0.8.0; v0.11.2 ran v0.6.4. With
+v0.8.0, evicting a model stops every process of its engine, so its GPU memory
+is freed, and the launcher keeps answering health checks while it evicts. (If
+the engine's API server has already died, a `DELETE` still leaves its other
+processes behind, as before.)
+
+- **Existing pools stay on v0.6.4.** The controller does not update a pool's
+  Deployment. A pool picks up v0.8.0 only when you change its image.
+- **Do it in a quiet window.** The pool Deployment uses `strategy: Recreate`,
+  so the update restarts every pool Pod at once and drops every warm engine.
+  The pool is cold until the new Pods have pulled the image and loaded their
+  models again.
+
+To update one pool in place, with no need to remember its `create` flags:
+
+```bash
+IMAGE=ghcr.io/llm-d-incubation/llm-d-fast-model-actuation/launcher:v0.8.0@sha256:9c9d03f0d485be9b0529a1623813ebfea24066156233ee13f4177c96bcbbf656
+kubectl -n <namespace> set image deployment/llmsm-warm-pool-<pool> inference-server=$IMAGE
+kubectl -n <namespace> rollout status deployment/llmsm-warm-pool-<pool>
+# check: prints the v0.8.0 reference
+kubectl -n <namespace> get deployment llmsm-warm-pool-<pool> \
+  -o jsonpath='{.spec.template.spec.containers[?(@.name=="inference-server")].image}'
+```
+
+Or run `deploy/warmpool.sh create` again with the pool's flags, or re-apply
+the `config/warmpool/` overlay. If you passed `--launcher-image` for a
+single-Pod pool, drop it, or the pool keeps that image.
+
+To shorten the cold window, hold the image on the GPU nodes first:
+`make prepull IMAGES=$IMAGE NAMESPACE=<namespace>`
+([holding the image on the nodes](workload-preparation.md#holding-the-image-on-the-nodes)).
+
+- **Staying on v0.6.4 is safe.** The controller talks to both the same way.
+- **Group pools do not change.** They keep the v0.6.4-based headless image
+  given with `--launcher-image` ([pools of groups](../guides/warm-pool/groups.md#a-group-needs-a-patched-supervisor-image)).
 
 #### The weights labeller
 
@@ -258,14 +652,14 @@ The `whatif` command is now `capacity-planner`. Nothing on the cluster changes.
 - Build it with `make capacity-planner` and run `bin/capacity-planner`. The
   subcommands and flags are the same. `go build ./cmd/whatif` and
   `go run ./cmd/whatif` are now `./cmd/capacity-planner`.
-- `make whatif` and `bin/whatif` still work for this release. whatif will be
-  removed in v0.12.0, so update your scripts now.
+- `make whatif` and `bin/whatif` still work through v0.12. whatif will be
+  removed in v0.13.0, so update your scripts now.
 - Errors and warnings on stderr now start with `capacity-planner:`, also when
   you run `bin/whatif`. `bin/whatif` also prints one deprecation line on
   stderr first. Keep stderr out of JSON output: do not use `2>&1` when you
   parse `-o json`.
 - The TTFT staircase reads `STAIRCASE_CAPACITY_PLANNER`. It still reads the
-  old `STAIRCASE_WHATIF` until v0.12.0.
+  old `STAIRCASE_WHATIF` until v0.13.0.
 - The developer pages moved: `whatif-capture.md` is now
   [capacity-planner-capture.md](../developer-guide/capacity-planner-capture.md)
   and `whatif-serve.md` is now

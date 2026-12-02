@@ -15,6 +15,12 @@ cannot have a role scaler. Not supported on either path: sets with
 `spec.slices` above 1, and sub-roles. How the scaling manager reads a set is in
 the [proposal](../proposals/disaggregatedset.md).
 
+LeaderWorkerSet v0.10.0 writes no status on the set (`roleStatuses` and
+`observedGeneration` arrived in v0.11.0). On such a set the scaling manager
+reads each role's groups, ready groups and revisions from the role's child
+LeaderWorkerSets instead, with the `list` on `leaderworkersets` its manager
+role already has.
+
 ## Passive mode
 
 For a [passive](scaling-policy.md) model the scaling manager changes no
@@ -52,7 +58,7 @@ you can compare before turning passive off.
    For a split install, the cluster admin runs `make setup-prereqs` with
    `DSET_ROLE_WRITER=true` (the grant), then the namespace owner runs
    `make deploy-scaling-manager INSTALL_PHASE=scaling-manager` with it (the
-   switch). Installed from the release files, see
+   switch). Installed with `smt` or the release files, see
    [below](#installed-from-the-release-files).
 
 2. Annotate each set the writer should scale:
@@ -110,7 +116,11 @@ It holds what KEDA and the HPA hold on the other path:
   alone keeps `max(min-replicas, 1)` groups.
 - **During a rollout.** A replica change does not start a roll. A scale-up
   lands in the rollout's pace; a scale-down waits for the old revision to drain
-  (`Deferred`, the default).
+  (`Deferred`, the default). A replica that starts while the set rolls out is
+  not used to learn the role's start time: its start is the rollout's.
+- **A refused scale-down.** A lower count counts as done only once the
+  set's child LeaderWorkerSets run it. See
+  [When the cluster refuses a scale-down](#when-the-cluster-refuses-a-scale-down).
 - **Role order.** The write lists the roles in the set's own order. LWS before
   v1.0.0 hashes `spec.roles` in order into the revision, so a reordered list
   would roll every group.
@@ -146,10 +156,54 @@ spec:
 
 `jsonPointers` take no wildcard, so they cannot name every role.
 
+## When the cluster refuses a scale-down
+
+Some clusters remove a group only after it is drained: an admission policy or
+webhook denies any lower `replicas` until a drain tool has taken the group out
+of the router and waited for it to go idle. The role writer does not drain.
+Pick how scale-down works on such a cluster:
+
+- **Let the drain tool act on the writer's count.** Works when the policy
+  guards the child LeaderWorkerSets, not the set: the set then keeps the lower
+  count as a request. Your drain tool drains the groups above it and lets the
+  decrease through; the set controller applies it. Scale-up works as usual.
+  A drain that takes longer than 2 minutes shows as `RoleScaleDownRefused`
+  until it ends; that is expected here.
+- **Leave the set to your own tooling.** Remove the
+  `scaling-manager.llmd.ai/role-writer` annotation.
+
+What the writer does when a lower count is refused:
+
+- **Refused on the set itself.** The write fails and the set keeps its count.
+  The writer records `RoleScaleDownRefused` with the API server's message and
+  keeps the role at its count. Changes to other roles are written without it
+  on the next pass. It
+  asks again after 5 minutes, then 10, 20, and so on, at most once an hour,
+  until the cluster accepts or the engines want the count back.
+- **Refused on the set's child LeaderWorkerSets.** The set takes the lower
+  count, but its controller cannot apply it, so the groups keep running. If
+  the children still run more groups 2 minutes after the write, the writer
+  records `RoleScaleDownRefused` once and does not lower the role again until
+  the children follow, the count goes up, or someone else changes it. While a
+  rollout runs, the 2 minutes do not count.
+
+To see it: `kubectl get events --field-selector reason=RoleScaleDownRefused -n <namespace>`,
+or the controller log line `The cluster refused a role scale-down`.
+
+The writer keeps this state in memory. After a restart it compares each
+role's children with the set once, so a refusal on the children from before
+is reported again 2 minutes later. A refusal on the set itself is found again
+at the next write.
+
+It reads the child LeaderWorkerSets with the `list` on `leaderworkersets`
+that the controller's manager role has. If that read fails, the writer logs
+it once, reports nothing new, and keeps holding a role it already reported.
+
 ## Events
 
 On the DisaggregatedSet. A warning is recorded once, and again only after a
-pass that went right.
+pass that went right. A scale-down refused on the set itself is recorded at
+each try.
 
 | reason | type | meaning |
 | --- | --- | --- |
@@ -157,6 +211,7 @@ pass that went right.
 | `RoleReplicasConflict` | Warning | another field manager owns `replicas`; see [Ownership](#ownership-of-replicas) |
 | `RoleWriterRefused` | Warning | the set is not scaled: no `model-id`, `spec.slices` above 1, or a bad `min-replicas` or `max-replicas` |
 | `RoleReplicasWriteFailed` | Warning | the write failed for another reason, such as the set's validation |
+| `RoleScaleDownRefused` | Warning | the cluster refused a lower count; see [When the cluster refuses a scale-down](#when-the-cluster-refuses-a-scale-down) |
 
 ## Turn it off
 
@@ -167,47 +222,62 @@ pass that went right.
 3. Re-install without `DSET_ROLE_WRITER=true`. That removes the grant and the
    switch; for a split install, run `make setup-prereqs` and then
    `make deploy-scaling-manager INSTALL_PHASE=scaling-manager`, both without it.
-   The uninstall removes the grant always.
+   With `smt`, run `smt install` and then `smt admin-setup` with
+   `--no-dset-role-writer`. The uninstall removes the grant always.
 
 The writer's field ownership stays in the set's `managedFields` until another
 manager writes the field; it does nothing on its own.
 
 ## Installed from the release files
 
-The release files (`kubectl apply`, `smt install`) carry neither the grant
-nor the switch. Grant both by hand, named after the controller's namespace so
-two installs never share a binding. `<ctl>` is the controller's namespace.
-
-Cluster-scoped install:
+With the tools image, add `--dset-role-writer`
+([flags](tools-install.md#flags)). Namespace-scoped install: the cluster
+admin grants it, then the namespace owner turns it on:
 
 ```bash
-kubectl create clusterrole scaling-manager-dset-role-writer-role-<ctl> \
-  --verb=get,list,patch --resource=disaggregatedsets.disaggregatedset.x-k8s.io
-kubectl create clusterrolebinding scaling-manager-dset-role-writer-rolebinding-<ctl> \
-  --clusterrole=scaling-manager-dset-role-writer-role-<ctl> \
-  --serviceaccount=<ctl>:scaling-manager-controller-manager
+smt admin-setup -n <namespace> --dset-role-writer
+smt install -n <namespace> --prometheus-url <url> --dset-role-writer
+```
+
+With `--model-namespace`, `admin-setup` puts the grant in each model
+namespace, where the controller lists the sets. `install` stops with exit 3
+until `admin-setup` has granted it. Cluster-wide install, one command:
+
+```bash
+smt install --scope cluster --keda-namespace <keda> --prometheus-url <url> --model-namespace <ns> --dset-role-writer
+```
+
+A re-run without the flag keeps the grant and the switch, as it keeps the
+model namespaces. `--no-dset-role-writer` removes them.
+
+With the release files and `kubectl` only, apply the grant file and set the
+switch. `<ctl>` is the controller's namespace:
+
+```bash
+# Namespace-scoped install: a Role in <ctl>.
+sed "s/__NAMESPACE__/<ctl>/g" scaling-manager-dset-role-writer.yaml | kubectl apply -f -
+# Cluster-wide install, in scaling-manager-system: a ClusterRole.
+kubectl apply -f scaling-manager-dset-role-writer-cluster.yaml
+
 kubectl set env deployment/scaling-manager-controller-manager -n <ctl> DSET_ROLE_WRITER=true
 ```
 
-Namespace-scoped install, for each namespace the controller manages,
-`<namespace>`:
+A namespaced controller that manages other namespaces needs the grant in each
+of them: use `smt admin-setup --model-namespace <ns> --dset-role-writer`,
+which writes it there.
 
-```bash
-kubectl create role scaling-manager-dset-role-writer-role -n <namespace> \
-  --verb=get,list,patch --resource=disaggregatedsets.disaggregatedset.x-k8s.io
-kubectl create rolebinding scaling-manager-dset-role-writer-rolebinding-<ctl> -n <namespace> \
-  --role=scaling-manager-dset-role-writer-role \
-  --serviceaccount=<ctl>:scaling-manager-controller-manager
-```
-
-then the same `kubectl set env`.
+Upgrading from a grant made by hand (the `kubectl create` commands of earlier
+releases): those objects carry no `app.kubernetes.io/instance` label, so `smt` does not
+remove them with `--no-dset-role-writer`. Delete them yourself once `smt` has
+made its own.
 
 To remove it, turn it off as above, then:
 
 ```bash
 kubectl set env deployment/scaling-manager-controller-manager -n <ctl> DSET_ROLE_WRITER-
-kubectl delete clusterrolebinding scaling-manager-dset-role-writer-rolebinding-<ctl>   # cluster scope
-kubectl delete clusterrole scaling-manager-dset-role-writer-role-<ctl>
-kubectl delete rolebinding scaling-manager-dset-role-writer-rolebinding-<ctl> -n <namespace>   # namespace scope
-kubectl delete role scaling-manager-dset-role-writer-role -n <namespace>
+sed "s/__NAMESPACE__/<ctl>/g" scaling-manager-dset-role-writer.yaml | kubectl delete -f -   # namespace scope
+kubectl delete -f scaling-manager-dset-role-writer-cluster.yaml                              # cluster scope
 ```
+
+Passive mode holds either way: the writer writes no replicas for a passive
+model, grant or not ([Passive mode](#passive-mode)).

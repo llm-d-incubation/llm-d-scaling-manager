@@ -44,13 +44,18 @@ const (
 	// the calm figure, and the next cycles read it higher. The planner names
 	// the latest calm cycle to answer at.
 	DecodeTTFTUnderLoad Reason = "DecodeTTFTUnderLoad"
+	// PastLowerBoundKnee is a TTFT asked at a rate at or above a prefill knee
+	// priced from a V_P that is only a lower bound, with
+	// TTFTFleet.LowerBoundKneeUnpriced. The true knee is at or above it, so
+	// the rate is not priced, and is not called saturated.
+	PastLowerBoundKnee Reason = "PastLowerBoundKnee"
 )
 
 // ttftReasons are the reasons this file adds, in the order Reasons() lists
 // them.
 func ttftReasons() []Reason {
 	return []Reason{NoPrefillCapacity, NoFixedLatency, NoImbalance, NoPrefillReplicas,
-		FlowControlUnknown, AboveDecodeOnset, DecodeTTFTUnderLoad}
+		FlowControlUnknown, AboveDecodeOnset, DecodeTTFTUnderLoad, PastLowerBoundKnee}
 }
 
 // The flags the TTFT model raises.
@@ -72,6 +77,15 @@ const (
 	// of the line, or the curve's 1/(b + c*I) at V_P's prompt length,
 	// prefill.Estimate.SlopeBound): one of the two readings is wrong.
 	VPAboveSlopeBound Flag = "VPAboveSlopeBound"
+	// VPFromPlateau is a V_P read from the occupancy plateau
+	// (prefill.SourceOccupancyPlateau), with no queue: experimental, the
+	// planner's opt-in --prefill-vp-plateau, never validated against a
+	// client. A plateau that is only a lower bound carries VPLowerBound too.
+	VPFromPlateau Flag = "VPFromPlateau"
+	// ExperimentalTTFT is a figure priced with the planner's opt-in
+	// --experimental-ttft: the TTFT model's switches that are off by
+	// default, on for one answer. For demonstration, never validated.
+	ExperimentalTTFT Flag = "ExperimentalTTFT"
 	// AssumedImbalance is f supplied by the caller rather than learned.
 	AssumedImbalance Flag = "AssumedImbalance"
 	// AssumedPromptSpread is a prompt coefficient of variation the caller
@@ -134,13 +148,40 @@ const (
 	OutputSpreadUnread Flag = "OutputSpreadUnread"
 	// VPScaledToPrompt is a V_P read at one mean prompt and rescaled along
 	// P1's curve to a longer one (Prefill.shapedVP): V_P * s(I_vp)/s(I),
-	// s(I) = b + c*I.
+	// s(I) = b + c*I. It is raised too where V_P is priced at a prompt more
+	// than MaxVPShapeRatio from I_vp along its source's split of a request's
+	// work (Prefill.VPRequestSeconds), in place of VPShapeMoved: the
+	// per-request part held, the rest per token.
 	VPScaledToPrompt Flag = "VPScaledToPrompt"
+	// PrefixHitAtCount is a prefill figure priced at fewer prefill pods than
+	// the prefix hit was read on, whose priced hit moved from the read one
+	// by more than MaterialPrefixHitMove/2 (prefill.HitAtCountOf; the
+	// planner's prefill-hit-at-count switch): the hit, and so the computed
+	// tokens a request, are extrapolated, by the floor hit x N'/N or the
+	// reuse-gap rule. The floor reads the computed tokens at or over the
+	// truth where the router keeps each prefix on one pod at both counts.
+	PrefixHitAtCount Flag = "PrefixHitAtCount"
+	// PrefixHitHeld is a prefill figure priced at more prefill pods than the
+	// prefix hit was read on, with the hit above MaterialPrefixHitMove/2:
+	// the read hit is held. A cache-aware router spreads the prefixes over
+	// more caches, so the true hit is likely higher and the capacity reads
+	// low.
+	PrefixHitHeld Flag = "PrefixHitHeld"
 	// VPShapeMoved is a V_P read at a mean prompt more than MaxVPShapeRatio
 	// from the one asked, either way, or at one not known, with no curve to
-	// rescale it by: the V_P is held, and on a longer prompt it reads high
-	// and over-promises. No caller acts on it.
+	// rescale it by and no split of a request's work to price it along
+	// (Prefill.VPRequestSeconds): the V_P is held, and on a longer prompt it reads high
+	// and over-promises. It is raised too, curve or not, where the prefix
+	// hits moved from those V_P was read at (Prefill.prefixMoved): the
+	// cached tokens' attention is not in E[I_eff]. No caller acts on it.
 	VPShapeMoved Flag = "VPShapeMoved"
+	// VPPromptNotCovered is a learned V_P priced at a mean prompt outside
+	// the prompts of the minutes it was read over, by more than
+	// MaxVPShapeRatio either way (Prefill.VPPromptLow, VPPromptHigh): out of
+	// the region it was learned in. The knee priced from it carries the
+	// flag, and no TTFT is priced from it (issue
+	// llm-d-incubation/llm-d-scaling-manager#405).
+	VPPromptNotCovered Flag = "VPPromptNotCovered"
 	// FlowControlInferredOff is flow control taken as off because its queue
 	// series does not exist (a scrape gap looks the same).
 	FlowControlInferredOff Flag = "FlowControlInferredOff"
@@ -148,8 +189,8 @@ const (
 	// with flow control on: the router holds the excess and the answer is the
 	// per-pod model, which is not proven conservative there. The pooled
 	// figure is the optimistic bound beside it. With
-	// TTFTFleet.PriceRouterWait taking, FlowControlWaitPriced stands in its
-	// place.
+	// TTFTFleet.PriceRouterWait or RouterWaitInPrefill taking,
+	// FlowControlWaitPriced stands in its place.
 	AboveFlowControlOnset Flag = "AboveFlowControlOnset"
 	// FlowControlWaitPriced is a rate at or above the prefill gate's onset
 	// with flow control on, priced with the opt-in TTFTFleet.PriceRouterWait:
@@ -160,6 +201,9 @@ const (
 	// the client. The stage's parameters are derived, not fitted; its waits'
 	// shape (exponential, not the uniform a fixed cycle gives) is chosen to
 	// cover the measured tail, and the fit there may be partly coincidence.
+	// With the opt-in TTFTFleet.RouterWaitInPrefill instead (router v1.0.0)
+	// the wait is taken as inside the processor-sharing prefill price: the
+	// figure is that price, and TTFTParts.RouterWait and BurstWait are 0.
 	FlowControlWaitPriced Flag = "FlowControlWaitPriced"
 	// HeldByDecodeAdmission is a TTFT rate the prefill side alone would
 	// set higher: decode admission's wait holds it down.
@@ -171,9 +215,15 @@ const (
 	DecodeOnsetUnchecked Flag = "DecodeOnsetUnchecked"
 	// SpreadBeyondProcessorSharing is a TTFT priced with
 	// TTFTFleet.ProcessorSharing at a prompt spread past MaxPSPromptCV, wider
-	// than any run has validated processor sharing at: the figure is the
-	// larger of processor sharing's and the first-come queue's.
+	// than any run has validated processor sharing at, that no bound on the
+	// longest prompt clears (Prefill.BeyondProcessorSharing): the figure is
+	// the larger of processor sharing's and the first-come queue's.
 	SpreadBeyondProcessorSharing Flag = "SpreadBeyondProcessorSharing"
+	// PSSlotsExceeded is a TTFT priced with QueueProcessorSharing at a rate
+	// where the busiest pod likely holds more prompts than it runs at once
+	// (QueueChoice.Slots, MaxPSOverSlots): the figure is the larger of processor
+	// sharing's and the first-come queue's.
+	PSSlotsExceeded Flag = "PSSlotsExceeded"
 )
 
 // The bounds a TTFT rate or a prefill knee can be set by.
@@ -194,8 +244,8 @@ const (
 	// the target's margin, it does not stand for the decode side's capacity.
 	BoundDecodeGateCharge Bound = "decode gate closed share"
 	// BoundPrefillOnset is the prefill gate's onset with flow control on,
-	// or with TTFTFleet.PriceRouterWait the share of the prefill knee it
-	// takes up to: past it the router holds requests the price does not take
+	// or with TTFTFleet.PriceRouterWait or RouterWaitInPrefill the share of
+	// the prefill knee they take up to: past it the router holds requests the price does not take
 	// as priced, and the verdict there is a miss.
 	BoundPrefillOnset Bound = "prefill flow-control onset"
 	// BoundPrefillKnee is the prefill knee, N_p * V_P / (f * E[I_eff]).
@@ -303,14 +353,28 @@ type TTFTParts struct {
 	// the requests, the busiest pod's and the others' by their shares: the
 	// time a prompt shares its pod beyond its own work.
 	EngineWait float64
+	// PrefillWork is the prompt's own compute on its prefill pod, E[I]/V_P
+	// at the V_P margin taken at the rate: the part of OwnPrefill the
+	// prefill engine computes. OwnPrefill holds besides a and the per-token
+	// parts of the transfer and of the decode and router terms, all spent
+	// outside the prefill engine, and TierLoad, which it waits on. With EngineWait and TierLoad it is a
+	// request's time in the prefill engine. A freeze does not write it: it
+	// writes the parts as they were.
+	PrefillWork float64 `json:"-"`
 	// KVPullWait is the KV pull's mean stretch on the decode pod, the time
 	// the pull shares the pod beyond its own work: 0 unless
 	// TTFTFleet.ProcessorSharing prices it, with a decode line. The pull's
 	// own work is in OwnPrefill.
 	KVPullWait float64
+	// KVPullUtilization is the KV pull stage's utilization on one decode
+	// pod: the rate over the decode pods times the prompt's pull time,
+	// E[I] * kappa/BW. 0 where KVPullWait is not priced. The decode KV fill
+	// leaves it out: a pod can pull near its limit at a fill near 0.
+	KVPullUtilization float64
 	// OwnPrefill is a + E[I_eff]/V_P, plus the part of decode's term that
 	// goes with the prompt: T_xfer on the old sum, the per-token parts of D
-	// and R with a DecodeTerm. It follows the prompt's quantile.
+	// and R with a DecodeTerm. It follows the prompt's quantile. It holds
+	// TierLoad too.
 	OwnPrefill float64
 	// DecodeWait is W_decode, the admission chain's mean wait.
 	DecodeWait float64
@@ -332,6 +396,11 @@ type TTFTParts struct {
 	// (ttft_gate.go). Both are 0 unless TTFTFleet.PriceRouterWait prices the
 	// gate, past the prefill onset (FlowControlWaitPriced).
 	RouterWait, BurstWait float64
+	// TierLoad is the load of a request's cached KV from a tier outside the
+	// GPU (Prefill.TierLoadSeconds), a part of OwnPrefill; 0 with none, and
+	// then left out of a freeze's JSON, which writes these parts as they
+	// are, so its output does not move with the switch off.
+	TierLoad float64 `json:",omitempty"`
 }
 
 // Onsets are the rates, in requests per second over the fleet, at which EPP

@@ -60,7 +60,9 @@ func TestArrivalCV2_ReachesThePrefillQueue(t *testing.T) {
 
 // The fleet that showed a burstier arrival priced better than Poisson at the
 // default cv: 300 ms at p95 read 5.26 r/s at Poisson and 5.53 at Ca^2 1.0001, and
-// p95 at 10 r/s read 396.0 ms and 361.5 ms. Kingman's decay outran Poisson's root.
+// p95 at 10 r/s read 396.0 ms and 361.5 ms (with a 11.04 ms; at the planner's 13.24 ms
+// since issue llm-d-incubation/llm-d-scaling-manager#306, Poisson reads
+// 5.14 r/s and 398.2 ms). Kingman's decay outran Poisson's root.
 // The figures are the first-come model's, where that was; the property holds
 // on processor sharing too.
 func TestArrivalCV2_TheWorkedFleetPricesNoBetterThanPoisson(t *testing.T) {
@@ -97,8 +99,8 @@ func TestArrivalCV2_TheWorkedFleetPricesNoBetterThanPoisson(t *testing.T) {
 	}
 	monotone("processor sharing")
 	firstCome(t)
-	near(t, "the Poisson rate", rate(), 5.26, 0.005)
-	near(t, "the Poisson p95", p95(), 0.3960, 0.00005)
+	near(t, "the Poisson rate", rate(), 5.14, 0.005)
+	near(t, "the Poisson p95", p95(), 0.3982, 0.00005)
 	monotone("first come")
 }
 
@@ -189,7 +191,7 @@ func TestPromptCV_TheNoteQuotesTheTableAtItsOwnCV(t *testing.T) {
 	note := footerNote([]*pricedFleet{bursty})
 	assert.NotContains(t, note, "4.1x")
 	assert.NotContains(t, note, "33%")
-	assert.Contains(t, note, "no recording has checked it at a stated Ca^2")
+	assert.Contains(t, note, "the P2 recordings never checked it at a stated Ca^2")
 	// Above Ca^2 1 the burst rule reads high at light load, and says so;
 	// below it there is no such rule.
 	assert.Contains(t, note, "Above Ca^2 1 it reads high at light load")
@@ -199,9 +201,14 @@ func TestPromptCV_TheNoteQuotesTheTableAtItsOwnCV(t *testing.T) {
 
 // A fleet refused before pricing still says what the flags stated, in its
 // assumed row, its flags and its note: none of it may read as dropped, nor quote
-// the row of the cv the flag replaced. Run 4 refuses V_P with no flag for it.
+// the row of the cv the flag replaced. The staircase's b-on phase refuses a
+// (too few low-load minutes) with no flag for it. (Run 4 refused V_P here
+// before the planner took a never-queued pod's served peak as a lower bound,
+// prefill-vp-served-unqueued: it now prices its knee and refuses its TTFT
+// later, in the price.)
 func TestInputs_ARefusedFleetKeepsTheStatedInputs(t *testing.T) {
-	args := []string{"replicas-to-slo", "--recording", shortRun, "--assume-prompt-cv", "1", "-o", "json"}
+	refusedRun := stair("ttft-staircase-b-on")
+	args := []string{"replicas-to-slo", "--recording", refusedRun, "--assume-prompt-cv", "1", "-o", "json"}
 	out, code := runCmd(t, args...)
 	require.Equal(t, 3, code, out)
 	w := decodeOutput(t, out)
@@ -209,10 +216,10 @@ func TestInputs_ARefusedFleetKeepsTheStatedInputs(t *testing.T) {
 	assert.Contains(t, out, "prompt cv 1 (--assume-prompt-cv)")
 	assert.Contains(t, out, string(whatif.AssumedPromptSpread))
 
-	out, code = runCmd(t, "replicas-to-slo", "--recording", shortRun, "--arrival-cv2", "4", "-o", "json")
+	out, code = runCmd(t, "replicas-to-slo", "--recording", refusedRun, "--arrival-cv2", "4", "-o", "json")
 	require.Equal(t, 3, code, out)
 	w = decodeOutput(t, out)
-	assert.Contains(t, w.Note, "no recording has checked it at a stated Ca^2")
+	assert.Contains(t, w.Note, "the P2 recordings never checked it at a stated Ca^2")
 	assert.Contains(t, out, "arrivals Ca^2 4 (--arrival-cv2)")
 	assert.Contains(t, out, string(assumedArrivalCV2))
 }
@@ -245,9 +252,9 @@ func TestInputs_TheWorkedExampleAtTheStatedInputs(t *testing.T) {
 		flags []string
 		want  string
 	}{
-		{nil, "fleet    0.25 r/s"},
-		{[]string{"--assume-prompt-cv", "1"}, "fleet    9.64 r/s"},
-		{[]string{"--assume-prompt-cv", "1", "--arrival-cv2", "4"}, "fleet    4.21 r/s"},
+		{nil, "fleet    0.15 r/s"},
+		{[]string{"--assume-prompt-cv", "1"}, "fleet    9.45 r/s"},
+		{[]string{"--assume-prompt-cv", "1", "--arrival-cv2", "4"}, "fleet    4.11 r/s"},
 	} {
 		text, code := runCmd(t, slices.Concat(asked, c.flags)...)
 		assert.Equal(t, 0, code, text)

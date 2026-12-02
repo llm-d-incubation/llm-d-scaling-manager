@@ -39,6 +39,21 @@ type Prefill struct {
 	// (VPLowerBound), VPAboveSlopeBound one above the low-load slope's
 	// bound, and VPAssumed one the caller supplied (AssumedVP).
 	VPLowerBound, VPAboveSlopeBound, VPAssumed bool
+	// VPServedOnly marks a V_P that is only the rate a pod was seen to
+	// compute, on a fleet that never queued (prefill.SourceServedPeak,
+	// NeverQueued): the knee priced from it stands as a lower bound, and
+	// every TTFT priced from it is refused NoPrefillCapacity, since the true
+	// V_P may be far higher and the figure would be an upper bound at best
+	// (issue llm-d-incubation/llm-d-scaling-manager#369). A V_P the caller
+	// supplies (VPAssumed) is priced as given.
+	VPServedOnly bool
+	// VPFromPlateau marks a V_P read from the occupancy plateau
+	// (VPFromPlateau).
+	VPFromPlateau bool
+	// ExperimentalTTFT marks a fleet priced with the planner's
+	// --experimental-ttft: every figure priced from it carries the flag
+	// ExperimentalTTFT.
+	ExperimentalTTFT bool
 	// FixedLatency is a, in seconds: the latency one request pays on a pod
 	// besides its prompt's work. It enters the request's own latency only,
 	// never the queue's work (busy-minute V_P is already net of it).
@@ -49,6 +64,28 @@ type Prefill struct {
 	// ImbalanceAssumed marks one the caller supplied (AssumedImbalance).
 	Imbalance        float64
 	ImbalanceAssumed bool
+	// LoadAwareRouter prices f as a load-aware router spreads it
+	// (prefillPlan.fAt): f up to ImbalanceUtilization, then falling to 1 as
+	// the pods fill, so the knee is the pooled one and f prices only the
+	// latency below it. Off, f holds at every rate. Opt-in
+	// (DefaultPlannerLoadAwareRouter): no recording says what the router
+	// scores.
+	LoadAwareRouter bool
+	// ImbalanceUtilization is rho_m, the mean prefill pod utilization f was
+	// read at: P1's load over VP (prefill.Estimate.FLoad), in
+	// [0, MaxImbalanceUtilization], rescaled to the question's prompt where
+	// V_P is (prefillPlan.rhoM). 0 is not known, and f is then held. Read
+	// only with LoadAwareRouter.
+	ImbalanceUtilization float64
+	// ImbalanceCurveFloor and ImbalanceCurveExcess are f against the load
+	// per pod, f(u) = floor + excess/u, u = rate * E[I_eff] / N_p the
+	// computed tokens a second a pod (prefill.FLoadCurve, learned at this
+	// count). Set, f at a rate is the higher of the plan's f, as it would
+	// price it, and the curve's, at most N_p (fAt), and the knee is where
+	// f(u) * rho reaches 1 - VPMargin. Both 0 is none; set, both are above
+	// 0. The planner sets them with --prefill-f-load-curve; the SLO analyzer
+	// never does.
+	ImbalanceCurveFloor, ImbalanceCurveExcess float64
 	// Replicas is N_p.
 	Replicas int
 	// PromptTokens is E[I_eff], the mean prompt a pod computes (prefix
@@ -60,6 +97,17 @@ type Prefill struct {
 	// caller assumed (AssumedPromptSpread).
 	PromptCV        float64
 	PromptCVAssumed bool
+	// PromptMaxRatio is the longest effective prompt over the mean, as the
+	// computed-prompt histogram bounds it (PromptSpread.MaxRatio): a figure
+	// of the traffic, as PromptCV is, so it holds at any prompt asked. Set,
+	// the prompt is priced as its gamma held at that bound (censored there)
+	// and processor sharing holds at any cv while it is at most
+	// MaxPSPromptSupport. 0 is no bound: the gamma runs on and the spread
+	// alone decides (MaxPSPromptCV). The slo analyzer sets it with
+	// slo.SwitchTTFTPromptSupport, the planner where its replay turns that
+	// switch on (off by default, and not in learnreplay.PlannerSwitches;
+	// issue llm-d-incubation/llm-d-scaling-manager#304).
+	PromptMaxRatio float64
 	// ArrivalCV2 is Ca^2, the arrivals' squared coefficient of variation:
 	// Kingman's 1 + Cs^2 becomes Ca^2 + Cs^2 in the mean wait, and the wait's
 	// tail stretches by their ratio (engineWait). 0 means Poisson, 1.
@@ -73,6 +121,51 @@ type Prefill struct {
 	// VPPromptTokens is I_vp, the mean effective prompt V_P was read at
 	// (prefill.Estimate.VPPromptTokens); 0 is unknown.
 	VPPromptTokens float64
+	// VPWholePromptTokens is the mean whole prompt V_P was read at, prefix
+	// hits included, and VPPromptHitRate the prefix-cache hit rate then
+	// (prefill.Estimate.VPWholePromptTokens, VPPromptHitRate);
+	// WholePromptTokens and PromptHitRate are the question's. A whole prompt
+	// of 0 is unknown: with either unknown, V_P is shaped as before
+	// (shapedVP, prefixMoved).
+	VPWholePromptTokens, VPPromptHitRate float64
+	WholePromptTokens, PromptHitRate     float64
+	// VPPromptLow and VPPromptHigh are the range of effective prompts the
+	// minutes V_P rests on read (prefill.Estimate.VPPromptLow, VPPromptHigh,
+	// set with saturation.SwitchPrefillVPPromptCoverage); 0 is not known.
+	// Known, a mean prompt more than MaxVPShapeRatio outside them is out of
+	// the region V_P was learned in (promptNotCovered): the knee carries
+	// VPPromptNotCovered and no TTFT is priced. An assumed V_P is never
+	// checked against them.
+	VPPromptLow, VPPromptHigh float64
+	// VPRequestSeconds is r, the part of a request's work on a pod that does
+	// not grow with its prompt, in pod-seconds, where V_P's source measured
+	// it (prefill.Estimate.VPRequestSeconds): at I_vp (VPPromptTokens) a
+	// request's work is I_vp/V_P, r of it paid per request. Set with I_vp
+	// known and r under I_vp/V_P, V_P is priced at the question's prompt
+	// along that split (shapedVP), r held and the rest per token; 0 is not
+	// measured, and V_P is one token rate at every prompt, as before. An
+	// assumed V_P never reads it.
+	VPRequestSeconds float64
+	// PrefixAttention prices the attention over a prefix hit's cached
+	// tokens in the curve's rescale (shapedVP): off, I_eff stands for the
+	// context, as if no token were cached. The replay switch
+	// slo.SwitchTTFTPrefixAttention, planner-only and off.
+	PrefixAttention bool
+	// CachedContextRead says CachedContextTokens and VPCachedContextTokens
+	// were read: the cached context of the question's mean request and of
+	// V_P's minutes, as the whole prompt less the computed one, every
+	// tier's hits counted (read with slo.SwitchTTFTPrefixAttention, issue
+	// llm-d-incubation/llm-d-scaling-manager#383). With PrefixAttention
+	// on, shapedVP takes the attention span from them in place of the
+	// prefix-cache hit rates, which count the GPU's hits alone.
+	CachedContextRead                          bool
+	CachedContextTokens, VPCachedContextTokens float64
+	// TierLoadSeconds is the time a request waits for its cached KV to load
+	// from a tier outside the GPU (a host, disk or peer tier), in seconds:
+	// like a it enters the request's own latency, never the queue's work,
+	// and it is reported apart (TTFTParts.TierLoad). 0 is none
+	// (slo.SwitchTTFTTierLoad off, or no such hit).
+	TierLoadSeconds float64
 	// CurveSlope and CurveCurvature are b and c of P1's low-load curve
 	// s0 + b*I + c*I*I (prefill.Estimate.ASlope and ACurve, with AModel
 	// quadratic): a prompt of length I costs b + c*I per token in a busy
@@ -93,7 +186,47 @@ type Prefill struct {
 	// processor sharing's at a cap of 1, the least an engine runs, and the
 	// first-come one, so never above the onset with PSOnsets off.
 	RunningCap int
+	// Queue is the queue model the caller chose for the prefill pods, and
+	// why. The zero value is the model's own rule, as before: with
+	// TTFTFleet.ProcessorSharing, processor sharing, or the larger of it and
+	// first come past MaxPSPromptCV (BeyondProcessorSharing).
+	Queue QueueChoice
 }
+
+// QueueModel names a model of the prefill pods' queue. The planner chooses one
+// per fleet (Prefill.Queue); issue llm-d-incubation/llm-d-scaling-manager#387
+// is to choose among them by their fit on held-out data, with the engine's
+// configuration as the prior.
+type QueueModel string
+
+const (
+	// QueueByRule is the model's own rule (the zero value): processor sharing
+	// where the spread allows it, else the larger of it and first come.
+	QueueByRule QueueModel = ""
+	// QueueProcessorSharing is processor sharing whatever the prompt's spread:
+	// the engine runs several prompts at once in a step budget that holds
+	// several typical computed prompts, so a long prompt is chunked between
+	// the short ones rather than served first come. Past QueueChoice.Slots
+	// prompts on the busiest pod (rho^(slots+1) above MaxPSOverSlots) the
+	// excess waits first come, and the price is the larger of the two queues',
+	// flagged PSSlotsExceeded.
+	QueueProcessorSharing QueueModel = "processor-sharing"
+)
+
+// QueueChoice is the prefill queue model chosen for a fleet, the prompts one
+// pod runs at once under it (0 is not known), and the reason, in words.
+type QueueChoice struct {
+	Model  QueueModel
+	Slots  int
+	Reason string
+}
+
+// MaxPSOverSlots is the largest chance, at the busiest pod's utilization, that
+// a processor-sharing pod holds more prompts than it runs at once
+// (QueueChoice.Slots) for QueueProcessorSharing to price it alone. Stated,
+// not measured: past it the first-come queue in front of the running prompts
+// is no longer rare.
+const MaxPSOverSlots = 0.05
 
 // MaxVPShapeRatio is how far, either way, the mean prompt may be from the one
 // V_P was read at before V_P is flagged VPShapeMoved, when there is no curve
@@ -155,8 +288,21 @@ const minPromptCV = 1e-4
 // validates processor sharing there.
 const MaxPSPromptCV = 0.25
 
+// MaxPSPromptSupport is the longest prompt over the mean
+// (Prefill.PromptMaxRatio) at which processor sharing is priced alone,
+// whatever the cv read. The cv a histogram reads is the widest its buckets
+// allow (ReadPromptSpread): every 8000-token prompt in a (5000, 10000] bucket
+// read 0.31 against a true 0.06, past MaxPSPromptCV, although processor
+// sharing held on those steps. What MaxPSPromptCV guards is a prompt long
+// enough for chunked prefill to serve it closer to first come, and a support
+// bound says there is none: 1.6 is under the 99th percentile of the gamma at
+// MaxPSPromptCV (1.67 times the mean), so no prompt it admits is longer than
+// one in a hundred of a spread the cv rule already prices under processor
+// sharing alone. The 8000-token steps sit at 1.25.
+const MaxPSPromptSupport = 1.6
+
 // DefaultPriceRouterWait is TTFTFleet.PriceRouterWait's default, for the CLI
-// (--price-router-wait), the planner API and the SLO analyzer
+// (--price-router-wait), the planner API (assume.routerWait gateStage) and the SLO analyzer
 // (slo.SwitchTTFTRouterWait) alike: off, so a TTFT past the prefill onset is
 // flagged AboveFlowControlOnset, a miss. On (opt-in) prices the gate as a
 // stage (ttft_gate.go). It reads at least 0.9 of the client at the mean, p90
@@ -164,14 +310,49 @@ const MaxPSPromptCV = 0.25
 // held, and moves no figure below the onsets
 // (TestStaircaseQ32_SwitchOn_TheGateStageHoldsTheClient); off, the price
 // reads short there (TestStaircaseQ32_SwitchOff_ReadsShortAtTheHeldStep).
-// One held step is not enough to make it the default: a cluster staircase
-// with several held steps between the onset and MaxRouterWaitKneeShare of
-// the knee gates that.
+// One held step is not enough to make it the default, and the backtests of
+// four runs' flow-control-on phases (router v0.11.0, 41 steps past the
+// prefill onset) keep it off: the gate there either held or collapsed on its
+// TTL, at nearly one rate, so at held steps the stage read up to 5.1 times
+// the router's TTFT, at all 15 collapses it still read more than 20 % short,
+// and at 2 of the 26 held steps too (docs/developer-guide/testing.md, "Flow
+// control past the prefill onset, backtested"). Router v1.0.0 releases no
+// burst to one pod, so the stage is not its model.
 const DefaultPriceRouterWait = false
 
+// DefaultRouterWaitInPrefill is TTFTFleet.RouterWaitInPrefill's default, for
+// the CLI (--router-wait-in-prefill) and the planner API (assume.routerWait
+// absent): on, so past the prefill onset, up to MaxRouterWaitKneeShare of the
+// prefill knee, a TTFT is flagged FlowControlWaitPriced and stands, and a
+// rate answer may pass the onset. --price-router-wait, or
+// --router-wait-in-prefill=false (assume.routerWait gateStage or none), turns
+// it off. The SLO analyzer's switch for it, slo.SwitchTTFTRouterWaitInPrefill,
+// is off from its constructor until a live check with the controller; the
+// capacity planner lists it at this value in learnreplay.PlannerSwitches,
+// and reads its flag's default from there.
+//
+// On by the router v1.0.0 staircase of issue #287 (Qwen3-32B, 2 prefill and
+// 2 decode, three seeds at Ca^2 4 and two at Poisson), backtested against its
+// warm-up: at the 15 scored steps past the onset where the switch took, the
+// figure read 1.33 to 3.39 times the router's measured TTFT at the mean, p90
+// and p95, never under; no step at or under 0.9 of the knee collapsed; and
+// the client's mean and p95 TTFT with flow control on were 0.88 to 0.99 of
+// those with it off at the same arrivals, so the wait moves rather than
+// adds. One further switched step, which the backtest excludes as
+// warm-up, read 0.78 at the p95: both prefill pods were replaced in its
+// window. Its exclusion was decided after the run.
+//
+// Router v0.11.0 is not this model: there the backtests read this figure
+// more than 20 % short at 18 of 41 steps past the onset, 15 of them where
+// the gate collapsed on its TTL. The planner cannot read the router's
+// version: on v0.11.0 set --router-wait-in-prefill=false (or
+// --price-router-wait).
+const DefaultRouterWaitInPrefill = true
+
 // MaxRouterWaitKneeShare is the highest rate, as a share of the prefill knee,
-// at which TTFTFleet.PriceRouterWait takes; past it the wait keeps
-// AboveFlowControlOnset.
+// at which TTFTFleet.PriceRouterWait or RouterWaitInPrefill takes; past it
+// the wait keeps AboveFlowControlOnset. The router v1.0.0 steps behind
+// RouterWaitInPrefill reached 0.88 of the knee.
 //
 // Carried over from the switch's earlier form, which took the gate as
 // moving the wait rather than adding to it, and was bounded by a paired
@@ -187,7 +368,11 @@ const MaxRouterWaitKneeShare = 0.9
 // DefaultPSOnsets is TTFTFleet.PSOnsets's default, for the CLI
 // (--ps-onsets) and the SLO analyzer (slo.SwitchTTFTPSOnsets) alike: off.
 // The placement it switches to is derived, not measured: the second
-// staircase could not tell it from the first-come one.
+// staircase could not tell it from the first-come one, and on the Qwen3-32B
+// staircase, at the engine's own running cap, it put bucket C's onset past a
+// step that measured a wait of seconds, where the first-come onset fell
+// between the last step with no wait and the first with one
+// (TestPSOnsets_TheQ32CrossingKeepsThemOff).
 const DefaultPSOnsets = false
 
 // DefaultChargeDecodeGate is TTFTFleet.ChargeDecodeGate's default, for the
@@ -262,6 +447,15 @@ type TTFTFleet struct {
 	// prefill pod and the pull at its unloaded time. On with
 	// slo.SwitchTTFTProcessorSharing, and in the CLI.
 	ProcessorSharing bool
+	// LowerBoundKneeUnpriced refuses a rate at or above a prefill knee priced
+	// from a V_P that is a lower bound (Prefill.VPLowerBound) as
+	// PastLowerBoundKnee, not Saturated: the true knee is at or above it, so
+	// a rate past it is one the model cannot price, not one the fleet cannot
+	// carry. A rate past the decode line's knee stays Saturated, and one past
+	// the decode gate's onset under flow control AboveDecodeOnset: both are
+	// known whatever bound V_P is. Off, Saturated, as the SLO analyzer reads
+	// it; the planner sets it (issue llm-d-incubation/llm-d-scaling-manager#280).
+	LowerBoundKneeUnpriced bool
 	// PriceRouterWait prices EPP flow control's gate past the prefill onset,
 	// opt-in, off by default (DefaultPriceRouterWait). On, a TTFT at or above the
 	// prefill gate's onset carries the gate as a stage in front of the
@@ -287,6 +481,28 @@ type TTFTFleet struct {
 	// past the share, it reads about 20 times short
 	// (TestStaircaseR2_TheStepWithARouterWaitReadsShort).
 	PriceRouterWait bool
+	// RouterWaitInPrefill takes the router's wait past the prefill onset as
+	// already inside the processor-sharing prefill price: the figure does not
+	// move, and the answer is flagged FlowControlWaitPriced in place of
+	// AboveFlowControlOnset where it takes (as PriceRouterWait: processor
+	// sharing at a prompt spread up to MaxPSPromptCV, a rate up to
+	// MaxRouterWaitKneeShare of the prefill knee), so a rate answer may stand
+	// past the onset. The CLI and the planner API turn it on by default
+	// (DefaultRouterWaitInPrefill); it is measured on llm-d-router v1.0.0
+	// only. The struct's zero value is off, and so is the SLO analyzer's
+	// (slo.SwitchTTFTRouterWaitInPrefill), which a replay turns on.
+	//
+	// On v1.0.0 the gate moves the wait from the pods to the router rather
+	// than adding to it: on the Qwen3-32B flow-control A/B, at six bursty
+	// steps past the prefill onset that the fleet held, the router held each
+	// request 0.5 to 2.0 s on average, and at the one step also run with flow
+	// control off at the same arrivals the client's mean and p95 did not grow
+	// (its p90 rose 21%). The price reads at least the client there
+	// (TestRouterV1_TheWaitIsInsidePrefill), though by a margin that would
+	// also cover a wait that adds. On v0.11.0 the gate
+	// adds time and this reads short; PriceRouterWait prices that router's
+	// gate. With both set, PriceRouterWait takes.
+	RouterWaitInPrefill bool
 	// PSOnsets places the prefill gate's onset on the processor-sharing
 	// model the price runs on, with ProcessorSharing and flow control on: a
 	// pod's waiting count is the prompts on it past its running cap
@@ -360,6 +576,10 @@ func (d DecodeTTFT) at(i float64) float64 {
 	return d.Seconds * max(1, i/d.PromptTokens)
 }
 
+// At is the decode term for a prompt of i tokens, as the TTFT prices it:
+// 0 when unmeasured.
+func (d DecodeTTFT) At(i float64) float64 { return d.at(i) }
+
 // TTFTTarget is a TTFT service level, end to end.
 type TTFTTarget struct {
 	// Seconds is the target.
@@ -419,11 +639,12 @@ func (pl prefillPlan) marginAt(rho0 float64) float64 {
 // rho0/(1 - marginAt(rho0)), rises with rho0, so TTFT still rises with the
 // rate; it reaches 1 at rho0 = 1 - margin, the margined knee.
 func (pl prefillPlan) atRate(rate float64) prefillPlan {
-	m := pl.marginAt(pl.utilization(rate))
-	if m == 0 {
-		return pl
-	}
 	q := pl
+	q.f = pl.fAt(rate)
+	m := q.marginAt(q.utilization(rate))
+	if m == 0 {
+		return q
+	}
 	q.applied = m
 	q.setVP(pl.vp * (1 - m))
 	return q
@@ -449,12 +670,119 @@ func (pl prefillPlan) atRate(rate float64) prefillPlan {
 // V_P is held, and a mean prompt more than MaxVPShapeRatio from I_vp either
 // way, or an unknown I_vp, is flagged VPShapeMoved. An assumed V_P is the
 // caller's for the prompt asked, and is neither rescaled nor flagged.
+//
+// c*I stands for the attention over a fresh prompt's mean context, I/2. A
+// prefix hit of h tokens is not computed, but each of the I_eff = I - h
+// tokens that are attends over the h cached ones too: mean context
+// h + I_eff/2, so the curve's argument is I_eff + 2h (attentionSpan). With
+// PrefixAttention on, both whole prompts known (the hit rates are read with
+// them) and either hit rate above MaterialPrefixHitMove, the rescale reads
+// that argument at I_vp and at the question, h from each side's own hit rate.
+// With CachedContextRead (the planner reads it with PrefixAttention), h is each side's cached
+// context as read, the whole prompt less the computed one, and the span is
+// priced where either side's h is above MaterialPrefixHitMove of its whole
+// prompt: the prefix-cache hit rate counts the GPU's hits alone, and reads a
+// hit from a host, disk or peer tier as a miss though the prompt attends
+// over it. Otherwise I_eff stands for it, as if nothing were cached, and reads V_P
+// high at a hit (issue llm-d-incubation/llm-d-scaling-manager#311).
+//
+// With VPRequestSeconds r measured (requestSplit), V_P is not one token
+// rate. A request's work at I_vp is I_vp/V_P, of which r is paid per request
+// and the rest, k = (I_vp/V_P - r)/I_vp a token, per token, so at E[I] it is
+// r + E[I]*k*g: the mean work of the prompt mix, since the work is linear in
+// the prompt at a given cost a token. g is how far the cost a token grows
+// from I_vp to E[I]: with the curve, as the token rate is rescaled above;
+// with none, 1 at or below I_vp, and above it the growth of the attention
+// span, I_eff + 2h with h the cached context (spanGrowth), as if every
+// per-token cost were attention, which is the most it can grow. Above I_vp
+// the work is never priced above the one-rate figure, E[I]/V_P with V_P
+// held, the price before the split: there V_P is held and flagged as
+// before. Otherwise V_P at E[I] is E[I] over that work, flagged
+// VPScaledToPrompt where it would have been flagged VPShapeMoved: it is
+// priced at the prompt, not held.
+//
+// Held as one token rate, a prompt longer than I_vp paid r once per I_vp
+// tokens, and one shorter paid it less than once a request. Where r is two
+// thirds of the work at I_vp and the context is mostly cached (g near 1),
+// the one-rate knee at twice I_vp is two thirds of the split's, and at half
+// I_vp it is 5/3 of it, over-promising. Above I_vp the span bounds the
+// raise: a line through the prompts of a warm-up read the per-token cost of
+// its longest prompts low, and the split alone priced a knee above the rate
+// the pods saturated at (issue llm-d-incubation/llm-d-scaling-manager#368).
+// On fresh prompts the span doubles with the prompt, so at twice I_vp the
+// bound reaches the one-rate figure, and the knee holds, wherever r is at
+// most two thirds of the work at I_vp. Where r is more, even the span's
+// growth leaves the work under the one-rate figure, and the knee rises.
 func (p Prefill) shapedVP() (float64, Flag) {
+	vp, flag := p.tokenRateVP()
+	r, ok := p.requestSplit()
+	if !ok {
+		return vp, flag
+	}
+	i, ivp := p.PromptTokens, p.VPPromptTokens
+	g := p.VP / vp
+	if !(p.CurveSlope > 0 && p.CurveCurvature > 0) && i > ivp {
+		g = p.spanGrowth()
+	}
+	work := r + i*(ivp/p.VP-r)/ivp*g
+	if i > ivp && !(work < i/vp) {
+		return vp, flag
+	}
+	if flag == VPShapeMoved {
+		flag = VPScaledToPrompt
+	}
+	return i / work, flag
+}
+
+// spanGrowth is the attention span at the question's prompt over the one at
+// I_vp, I_eff + 2h each, at least 1 (shapedVP). h is the cached context, the
+// whole prompt less the computed one, every tier's hits counted: as read
+// (CachedContextRead), else from the whole prompts where both are known,
+// else none on either side. Not the prefix-cache hit rates, which count the
+// GPU's hits alone and read a hit from another tier as computed: the span
+// they give is short, and its growth read high, on one side and not the
+// other (issue llm-d-incubation/llm-d-scaling-manager#383).
+func (p Prefill) spanGrowth() float64 {
+	i, ivp := p.PromptTokens, p.VPPromptTokens
+	switch {
+	case p.CachedContextRead:
+		i, ivp = i+2*p.CachedContextTokens, ivp+2*p.VPCachedContextTokens
+	case p.WholePromptTokens > 0 && p.VPWholePromptTokens > 0:
+		i, ivp = i+2*max(p.WholePromptTokens-i, 0), ivp+2*max(p.VPWholePromptTokens-ivp, 0)
+	}
+	return max(1, i/ivp)
+}
+
+// requestSplit is VPRequestSeconds where shapedVP prices V_P along it: a
+// learned V_P read at a known I_vp, and r above 0 and under I_vp/V_P, the
+// whole of a request's work there. Otherwise false, and V_P is one token
+// rate.
+func (p Prefill) requestSplit() (float64, bool) {
+	r := p.VPRequestSeconds
+	if p.VPAssumed || !(r > 0) || !(p.VPPromptTokens > 0) || !(r < p.VPPromptTokens/p.VP) {
+		return 0, false
+	}
+	return r, true
+}
+
+// tokenRateVP is V_P at the question's mean prompt as one token rate, and
+// the flag it raises (shapedVP).
+func (p Prefill) tokenRateVP() (float64, Flag) {
 	if p.VPAssumed {
 		return p.VP, ""
 	}
 	i, ivp := p.PromptTokens, p.VPPromptTokens
 	if p.CurveSlope > 0 && p.CurveCurvature > 0 && ivp > 0 {
+		switch {
+		case !p.PrefixAttention:
+		case p.CachedContextRead:
+			if h, hvp := p.CachedContextTokens, p.VPCachedContextTokens; max(cachedShare(h, i), cachedShare(hvp, ivp)) > MaterialPrefixHitMove {
+				i, ivp = i+2*h, ivp+2*hvp
+			}
+		case p.VPWholePromptTokens > 0 && p.WholePromptTokens > 0 &&
+			max(p.PromptHitRate, p.VPPromptHitRate) > MaterialPrefixHitMove:
+			i, ivp = attentionSpan(i, p.PromptHitRate), attentionSpan(ivp, p.VPPromptHitRate)
+		}
 		if i > ivp {
 			s := func(x float64) float64 { return p.CurveSlope + p.CurveCurvature*x }
 			return p.VP * s(ivp) / s(i), VPScaledToPrompt
@@ -465,6 +793,77 @@ func (p Prefill) shapedVP() (float64, Flag) {
 		return p.VP, VPShapeMoved
 	}
 	return p.VP, ""
+}
+
+// attentionSpan is the curve's argument for a computed prompt of eff tokens
+// at a prefix-cache hit rate hit in [0, 1): eff + 2h, h = eff*hit/(1 - hit)
+// the cached tokens (shapedVP). h is taken from the measured hit rate, not
+// as the whole prompt less eff: the two prompts are read over different
+// windows, and their drift with no cache would read as cached context.
+func attentionSpan(eff, hit float64) float64 {
+	return eff + 2*eff*hit/(1-hit)
+}
+
+// MaterialPrefixHitMove is how far a prefix-cache hit rate must move, or
+// stand above 0, for prefixMoved to read the prefix hits as moved, and how
+// high one must stand for shapedVP to price the cached tokens' attention
+// (PrefixAttention): below it a hit rate is taken as noise around none.
+// Stated, not measured: no committed recording has prefix hits.
+const MaterialPrefixHitMove = 0.1
+
+// prefixMoved reports whether the prefix hits V_P was read at moved from the
+// question's, which the computed prompt alone does not show: the hit rate
+// by more than MaterialPrefixHitMove, or, with either hit rate above it, the
+// whole prompt by more than MaxVPShapeRatio either way. At 32k with a 75% hit
+// a pod computes the 8k a fresh 8k prompt does, so I_vp and E[I_eff] agree,
+// but each token attends over 24k cached ones (issue
+// llm-d-incubation/llm-d-scaling-manager#311). False with either whole
+// prompt unknown, as before, and for an assumed V_P. With no hit on either
+// side it is false: the whole prompt then moves with E[I_eff], which
+// shapedVP reads. With CachedContextRead, each side's hit is its cached
+// share of the whole prompt, every tier's hits counted, as shapedVP prices
+// the span: like with like, not the prefix-cache hit rates, which count the
+// GPU's hits alone (issue llm-d-incubation/llm-d-scaling-manager#383).
+func (p Prefill) prefixMoved() bool {
+	if p.VPAssumed || !(p.VPWholePromptTokens > 0) || !(p.WholePromptTokens > 0) {
+		return false
+	}
+	hit, hitVP := p.PromptHitRate, p.VPPromptHitRate
+	if p.CachedContextRead {
+		hit, hitVP = cachedShare(p.CachedContextTokens, p.PromptTokens), cachedShare(p.VPCachedContextTokens, p.VPPromptTokens)
+	}
+	if math.Abs(hit-hitVP) > MaterialPrefixHitMove {
+		return true
+	}
+	if max(hit, hitVP) <= MaterialPrefixHitMove {
+		return false
+	}
+	w, wvp := p.WholePromptTokens, p.VPWholePromptTokens
+	return w > MaxVPShapeRatio*wvp || w*MaxVPShapeRatio < wvp
+}
+
+// cachedShare is h cached tokens' share of a whole prompt of h + eff
+// computed ones; 0 where the prompt is empty.
+func cachedShare(h, eff float64) float64 {
+	if !(h+eff > 0) {
+		return 0
+	}
+	return h / (h + eff)
+}
+
+// promptNotCovered reports whether the question's mean prompt lies outside
+// the prompts V_P was read over (VPPromptLow, VPPromptHigh) by more than
+// MaxVPShapeRatio either way. A V_P is the speed of the steps of the minutes
+// it was read in: on longer prompts each token costs more attention, and on
+// shorter ones each request's fixed step cost is shared by fewer tokens, so
+// it is not the capacity at a prompt those minutes never ran, whatever its
+// source says it bounds (issue llm-d-incubation/llm-d-scaling-manager#405).
+// False with the range unknown and for an assumed V_P.
+func (p Prefill) promptNotCovered() bool {
+	if p.VPAssumed || !(p.VPPromptLow > 0) || !(p.VPPromptHigh > 0) {
+		return false
+	}
+	return p.PromptTokens > MaxVPShapeRatio*p.VPPromptHigh || p.PromptTokens*MaxVPShapeRatio < p.VPPromptLow
 }
 
 // check refuses a Prefill the model cannot price, naming the first input
@@ -485,18 +884,42 @@ func (p Prefill) check() (prefillPlan, *Unanswerable) {
 		u = refuse(NoImbalance, fmt.Sprintf("no f for %d prefill pods, learned or assumed", p.Replicas))
 	case p.Imbalance != 0 && !(p.Imbalance >= 1 && p.Imbalance <= float64(p.Replicas)):
 		u = refuse(InvalidInput, fmt.Sprintf("f %g, want 1 <= f <= %d (the pods)", p.Imbalance, p.Replicas))
+	case (p.ImbalanceCurveFloor != 0 || p.ImbalanceCurveExcess != 0) &&
+		!(Finite(p.ImbalanceCurveFloor) && p.ImbalanceCurveFloor > 0 && Finite(p.ImbalanceCurveExcess) && p.ImbalanceCurveExcess > 0):
+		u = refuse(InvalidInput, fmt.Sprintf("f against the load %g + %g/u, want both above 0", p.ImbalanceCurveFloor, p.ImbalanceCurveExcess))
 	case !Finite(p.PromptTokens) || !(p.PromptTokens > 0):
 		u = refuse(NoTraffic, fmt.Sprintf("prompt %g tokens", p.PromptTokens))
 	case !(p.PromptCV >= 0 && p.PromptCV <= maxPromptCV):
 		// The spread is assumed or read from a histogram; a value outside
 		// [0, 10] is the caller's mistake, not the traffic's.
 		u = refuse(InvalidInput, fmt.Sprintf("prompt cv %g, want 0 <= cv <= %d", p.PromptCV, maxPromptCV))
+	case p.PromptMaxRatio != 0 && !(Finite(p.PromptMaxRatio) && p.PromptMaxRatio >= 1):
+		// No prompt is longer than the bound, so the mean is not either.
+		u = refuse(InvalidInput, fmt.Sprintf("longest prompt %g times the mean, want 0 (none) or at least 1", p.PromptMaxRatio))
 	case !Finite(p.ArrivalCV2) || p.ArrivalCV2 < 0:
 		u = refuse(InvalidInput, fmt.Sprintf("Ca^2 %g, want a finite value of at least 0 (0 is Poisson)", p.ArrivalCV2))
 	case !Finite(p.TransferSecondsPerToken) || p.TransferSecondsPerToken < 0:
 		u = refuse(InvalidInput, fmt.Sprintf("transfer %g s per token", p.TransferSecondsPerToken))
 	case !Finite(p.VPPromptTokens) || p.VPPromptTokens < 0:
 		u = refuse(InvalidInput, fmt.Sprintf("V_P read at %g prompt tokens", p.VPPromptTokens))
+	case !Finite(p.VPRequestSeconds) || p.VPRequestSeconds < 0:
+		u = refuse(InvalidInput, fmt.Sprintf("V_P's per-request work %g s, want a finite value of at least 0 (0 is not measured)", p.VPRequestSeconds))
+	case !Finite(p.VPWholePromptTokens) || p.VPWholePromptTokens < 0 || !Finite(p.WholePromptTokens) || p.WholePromptTokens < 0:
+		u = refuse(InvalidInput, fmt.Sprintf("whole prompt %g, V_P's %g, want finite values of at least 0 (0 is unknown)",
+			p.WholePromptTokens, p.VPWholePromptTokens))
+	case p.WholePromptTokens > 0 && !(p.PromptHitRate >= 0 && p.PromptHitRate < 1) ||
+		p.VPWholePromptTokens > 0 && !(p.VPPromptHitRate >= 0 && p.VPPromptHitRate < 1):
+		// A hit rate is read only beside a known whole prompt; with the whole
+		// prompt unknown, nothing reads it (shapedVP, prefixMoved).
+		u = refuse(InvalidInput, fmt.Sprintf("prefix hit rate %g, V_P's %g, want 0 <= hit < 1", p.PromptHitRate, p.VPPromptHitRate))
+	case !Finite(p.CachedContextTokens) || p.CachedContextTokens < 0 || !Finite(p.VPCachedContextTokens) || p.VPCachedContextTokens < 0:
+		u = refuse(InvalidInput, fmt.Sprintf("cached context %g tokens, V_P's %g, want finite values of at least 0",
+			p.CachedContextTokens, p.VPCachedContextTokens))
+	case !Finite(p.TierLoadSeconds) || p.TierLoadSeconds < 0:
+		u = refuse(InvalidInput, fmt.Sprintf("tier load %g s, want a finite value of at least 0", p.TierLoadSeconds))
+	case !Finite(p.VPPromptLow) || p.VPPromptLow < 0 || !Finite(p.VPPromptHigh) || p.VPPromptHigh < p.VPPromptLow:
+		u = refuse(InvalidInput, fmt.Sprintf("V_P read over prompts %g to %g, want finite values, 0 <= low <= high (0 is unknown)",
+			p.VPPromptLow, p.VPPromptHigh))
 	case !Finite(p.CurveSlope) || p.CurveSlope < 0 || !Finite(p.CurveCurvature) || p.CurveCurvature < 0:
 		u = refuse(InvalidInput, fmt.Sprintf("curve b %g, c %g, want finite values of at least 0", p.CurveSlope, p.CurveCurvature))
 	case !(p.VPMargin >= 0 && p.VPMargin <= MaxVPMargin):
@@ -522,7 +945,8 @@ func (p Prefill) check() (prefillPlan, *Unanswerable) {
 			f  Flag
 		}{
 			{p.VPAssumed, AssumedVP}, {p.VPLowerBound, VPLowerBound}, {p.VPAboveSlopeBound, VPAboveSlopeBound},
-			{shape != "", shape},
+			{p.VPFromPlateau, VPFromPlateau}, {p.ExperimentalTTFT, ExperimentalTTFT}, {shape != "", shape}, {shape != VPShapeMoved && p.prefixMoved(), VPShapeMoved},
+			{p.promptNotCovered(), VPPromptNotCovered},
 			{p.ImbalanceAssumed, AssumedImbalance}, {p.PromptCVAssumed, AssumedPromptSpread},
 			{p.TransferSecondsPerToken == 0, TransferOmitted},
 		} {
@@ -538,8 +962,155 @@ func (p Prefill) check() (prefillPlan, *Unanswerable) {
 // knee is the prefill knee, N_p * V_P * (1 - VPMargin) / (f * E[I_eff]), V_P
 // at the question's prompt: the rate at which the worst pod saturates. The
 // margin is whole there (MaxVPMargin).
+//
+// With LoadAwareRouter f falls with the load (fAt), and the knee is where
+// f(rho) * rho reaches 1 - VPMargin, rho the mean pod utilization at the
+// unmargined V_P: past rho_m that is k rho^2 - (1 + k) rho + (1 - VPMargin)
+// = 0, k = (f - 1)/(1 - rho_m), at its smaller root. With no margin that
+// root is 1, the pooled knee, unless f - 1 > 1 - rho_m: a pod that hot
+// saturates before the router has the idle pods to steer its excess to.
+//
+// With f against the load (ImbalanceCurveFloor) it is the lower of that
+// knee and the curve's (curveKnee).
 func (pl prefillPlan) knee() float64 {
-	return float64(pl.p.Replicas) * pl.vp * (1 - pl.margin) / (pl.f * pl.p.PromptTokens)
+	k := pl.flatKnee()
+	if pl.loadCurve() {
+		k = min(k, pl.curveKnee())
+	}
+	return k
+}
+
+// flatKnee is knee without the load curve (ImbalanceCurveFloor).
+func (pl prefillPlan) flatKnee() float64 {
+	f := pl.baseF()
+	pooled := float64(pl.p.Replicas) * pl.vp / pl.p.PromptTokens
+	held := (1 - pl.margin) / f
+	rm := pl.rhoM()
+	if !pl.loadAware() || held <= rm {
+		// The held knee, in the order of operations it has always had, so a
+		// fleet the switch does not touch prices to the bit as before.
+		return float64(pl.p.Replicas) * pl.vp * (1 - pl.margin) / (f * pl.p.PromptTokens)
+	}
+	k := (f - 1) / (1 - rm)
+	disc := (1-k)*(1-k) + 4*k*pl.margin
+	// The smaller root in the form that keeps its digits as k goes to 0.
+	return pooled * 2 * (1 - pl.margin) / ((1 + k) + math.Sqrt(disc))
+}
+
+// loadCurve is whether f against the load is priced (ImbalanceCurveFloor):
+// set, on more than one pod.
+func (pl prefillPlan) loadCurve() bool {
+	return pl.p.Replicas > 1 && pl.p.ImbalanceCurveFloor > 0 && pl.p.ImbalanceCurveExcess > 0
+}
+
+// curveKnee is the rate at which the curve's f(u) * rho reaches
+// 1 - VPMargin, rho = u/V_P the mean pod utilization at the unmargined V_P.
+// f(u) * rho is (floor * u + excess)/V_P, held to N_p * rho, so the root is
+// rho = (1 - VPMargin - excess/V_P)/floor, and at least (1 - VPMargin)/N_p
+// where the cap holds there. fAt is the higher of the flat f and the curve's,
+// each f(rho) * rho rising with the rate, so the knee is the lower of the
+// two roots.
+func (pl prefillPlan) curveKnee() float64 {
+	n := float64(pl.p.Replicas)
+	rho := max((1-pl.margin-pl.p.ImbalanceCurveExcess/pl.vp)/pl.p.ImbalanceCurveFloor, (1-pl.margin)/n)
+	return n * pl.vp * rho / pl.p.PromptTokens
+}
+
+// baseF is the f the plan was given: Prefill.Imbalance, at least 1.
+func (pl prefillPlan) baseF() float64 { return max(pl.p.Imbalance, 1) }
+
+// loadAware is whether f falls with the load: LoadAwareRouter, on more than
+// one pod, with an f above 1 and the utilization it was read at known. With
+// rho_m unknown f is held: a fall from no load would lift the knee on no
+// reading at all.
+func (pl prefillPlan) loadAware() bool {
+	return pl.p.LoadAwareRouter && pl.p.Replicas > 1 && pl.baseF() > 1 && pl.p.ImbalanceUtilization > 0
+}
+
+// rhoM is ImbalanceUtilization at the V_P the plan prices, the question's
+// prompt (shapedVP): the load is the same, and where the prompt's V_P is
+// lower the same load fills more of it. Held to [0, MaxImbalanceUtilization].
+func (pl prefillPlan) rhoM() float64 {
+	rm := pl.p.ImbalanceUtilization
+	if pl.vp > 0 && pl.p.VP > 0 {
+		rm *= pl.p.VP / pl.vp
+	}
+	return min(max(rm, 0), MaxImbalanceUtilization)
+}
+
+// MaxImbalanceUtilization is the most of rho_m that fAt reads: rho_m is
+// clamped to it, so the fall past it is never steeper than (f - 1)/0.05.
+const MaxImbalanceUtilization = 0.95
+
+// PrefillLoadAt is f at rate (fAt) and the pooled prefill utilization there,
+// rate * E[I] / (N_p * V_P * (1 - VPMargin)), V_P at the question's prompt;
+// false where p cannot be priced. The busiest pod's utilization is their
+// product.
+func PrefillLoadAt(p Prefill, rate float64) (f, pooled float64, ok bool) {
+	pl, u := p.check()
+	if u != nil {
+		return 0, 0, false
+	}
+	return pl.fAt(rate), rate * p.PromptTokens / (float64(p.Replicas) * pl.vp * (1 - pl.margin)), true
+}
+
+// fAt is f at rate: flatFAt, or with a load curve (ImbalanceCurveFloor) the
+// higher of it and the curve's f at the rate's load.
+//
+// flatFAt off LoadAwareRouter is the plan's f at every rate.
+// On, it is f up to rho_m (ImbalanceUtilization), the mean pod utilization
+// it was read at, and past it the excess falls in proportion to the pods'
+// idle capacity:
+//
+//	f(rho) = 1 + (f - 1)(1 - rho)/(1 - rho_m),
+//
+// rho the mean pod utilization at the unmargined V_P, so 1 at rho = 1. A
+// router that scores each pod's queue (llm-d's EPP queue scorer) sends less
+// to a pod as its queue grows: what spreads the shares at light load (a
+// prefix the router keeps on one pod, a slower node) loses to the queue as
+// the pods fill, and near the pooled knee the busiest pod's share is the
+// mean share (join-the-shortest-queue). Measured: on the public staircase
+// the busiest pod's raw share fell from about 1.5 at 10 requests/s to 1.01
+// to 1.06 near capacity (busiestMinutes, issue #266). The linear fall is a
+// stated shape, not a fit: f is held, never raised, below rho_m, where the
+// minutes it was read from say it held, and the shares near the knee are
+// not read until a run sits there.
+func (pl prefillPlan) fAt(rate float64) float64 {
+	f := pl.flatFAt(rate)
+	if !pl.loadCurve() {
+		return f
+	}
+	// f against the load (ImbalanceCurveFloor): the higher of the two, at
+	// most the pods, where the whole load is on one.
+	n := float64(pl.p.Replicas)
+	u := rate * pl.p.PromptTokens / n
+	c := n
+	if u > 0 {
+		c = min(n, pl.p.ImbalanceCurveFloor+pl.p.ImbalanceCurveExcess/u)
+	}
+	return max(f, c)
+}
+
+// flatFAt is fAt without the load curve (ImbalanceCurveFloor).
+func (pl prefillPlan) flatFAt(rate float64) float64 {
+	f := pl.baseF()
+	if !pl.loadAware() {
+		return f
+	}
+	rho := rate * pl.p.PromptTokens / (float64(pl.p.Replicas) * pl.vp)
+	rm := pl.rhoM()
+	if !(rho > rm) {
+		return f
+	}
+	return loadAwareFall(f, rho, rm)
+}
+
+// loadAwareFall is f past rho_m (fAt): 1 + (f - 1)(1 - rho)/(1 - rho_m), at
+// least 1. It is a variable only so a test can put a non-monotone f(rho) in
+// its place and show the TTFT sweeps catch it (ttft_load_aware_test.go):
+// nothing else assigns it.
+var loadAwareFall = func(f, rho, rm float64) float64 {
+	return max(1, 1+(f-1)*(1-rho)/(1-rm))
 }
 
 // utilization is rho_w, the worst pod's: f * rate * E[I_eff] / (N_p * V_P),
@@ -548,15 +1119,52 @@ func (pl prefillPlan) utilization(rate float64) float64 {
 	return pl.f * rate * pl.work / float64(pl.p.Replicas)
 }
 
+// overSlots says the busiest pod, processor sharing by its engine's
+// configuration (QueueProcessorSharing), is likely to hold more prompts than it
+// runs at once at rate: rho^(slots+1), the M/G/1-PS chance of more than
+// slots prompts on the pod, above MaxPSOverSlots.
+func (pl prefillPlan) overSlots(rate float64) bool {
+	if pl.p.Queue.Model != QueueProcessorSharing || pl.p.Queue.Slots < 1 {
+		return false
+	}
+	rho := pl.atRate(rate).utilization(rate)
+	return !(rho < 1) || math.Pow(rho, float64(pl.p.Queue.Slots+1)) > MaxPSOverSlots
+}
+
 // waitScale is theta, E[S_work](Ca^2 + Cs^2) / (2(1 - rho)), Kingman's mean
 // wait given a wait: the mean wait is rho * theta.
 func (pl prefillPlan) waitScale(rho float64) float64 {
 	return pl.work * (pl.ca2 + pl.cs2) / (2 * (1 - rho))
 }
 
-// own is the request's own latency less a: I * (1/V_P + kappa/BW).
+// own is the request's own latency less a: I * (1/V_P + kappa/BW), held at
+// the longest prompt with a bound (Prefill.PromptMaxRatio).
 func (pl prefillPlan) own() ownTime {
-	return newOwnTime(pl.p.PromptTokens*pl.ownRate, pl.cv)
+	mean := pl.p.PromptTokens * pl.ownRate
+	return newOwnTime(mean, pl.cv).capped(pl.p.PromptMaxRatio * mean)
+}
+
+// BeyondProcessorSharing says processor sharing is not priced alone on p's
+// prompt (SpreadBeyondProcessorSharing): a spread past MaxPSPromptCV that no
+// support bound at MaxPSPromptSupport or under clears. The bound clears it
+// only at a fleet Ca^2 no burstier than Poisson (ArrivalCV2 at most 1, 0
+// being Poisson), not at each pod's split one: the steps processor sharing
+// was measured to hold on were all at Poisson arrivals, and on the
+// 8000-token phase run at Ca^2 4 the bound read p50 7% under the measured,
+// where the larger of the two held it (issue
+// llm-d-incubation/llm-d-scaling-manager#304). The cut at 1 is where that
+// evidence brackets it (Ca^2 1 held, 4 did not), not a calibrated threshold.
+// A step it does not clear is priced as with the switch off, the router's
+// wait included: no gate stage and no processor-sharing onsets
+// (ttftPlan.routerWait, psOnsets).
+func (p Prefill) BeyondProcessorSharing() bool {
+	if p.Queue.Model == QueueProcessorSharing {
+		return false
+	}
+	if r := p.PromptMaxRatio; r > 0 && r <= MaxPSPromptSupport && p.ArrivalCV2 <= 1 {
+		return false
+	}
+	return p.PromptCV > MaxPSPromptCV
 }
 
 // engineWait is the worst pod's wait tail at utilization rho, and its decay
@@ -696,17 +1304,28 @@ type ttftPlan struct {
 	flags  []Flag
 	// ps is TTFTFleet.ProcessorSharing.
 	ps bool
-	// psCapped is ps at a prompt spread past MaxPSPromptCV: each price is
-	// the larger of processor sharing's and first come's.
+	// psCapped is ps at a prompt spread past MaxPSPromptCV, with no support
+	// bound clearing it (Prefill.BeyondProcessorSharing): each price is the larger of
+	// processor sharing's and first come's.
 	psCapped bool
-	// routerWait is TTFTFleet.PriceRouterWait where it takes: processor
-	// sharing alone, at a prompt spread up to MaxPSPromptCV.
-	routerWait bool
+	// routerWait is TTFTFleet.PriceRouterWait or RouterWaitInPrefill where it
+	// takes: processor sharing alone, at a prompt spread up to MaxPSPromptCV.
+	// gateStage is PriceRouterWait among them: the gate priced as a stage
+	// (ttft_gate.go); without it the wait is inside the prefill price.
+	routerWait, gateStage bool
 	// psOnsets is TTFTFleet.PSOnsets where it takes: processor sharing.
 	psOnsets bool
 	// chargeGate is TTFTFleet.ChargeDecodeGate where it takes: flow control
 	// on and a decode line.
 	chargeGate bool
+	// kneeUnpriced is TTFTFleet.LowerBoundKneeUnpriced on a V_P that is a
+	// lower bound and not the caller's.
+	kneeUnpriced bool
+	// servedOnly is Prefill.VPServedOnly on a V_P not the caller's: no TTFT
+	// is priced from it.
+	servedOnly bool
+	// notCovered is Prefill.promptNotCovered: no TTFT is priced from V_P.
+	notCovered bool
 }
 
 // plan checks a fleet and places its flow-control onsets.
@@ -721,8 +1340,12 @@ func (fl TTFTFleet) plan() (ttftPlan, *Unanswerable) {
 		}
 	}
 	pl := ttftPlan{pf: pf, d: fl.Decode, fc: fl.FlowControl, ps: fl.ProcessorSharing,
-		psCapped: fl.ProcessorSharing && pf.cv > MaxPSPromptCV}
-	pl.routerWait = fl.PriceRouterWait && pl.ps && !pl.psCapped
+		psCapped:     fl.ProcessorSharing && fl.Prefill.BeyondProcessorSharing(),
+		kneeUnpriced: fl.LowerBoundKneeUnpriced && fl.Prefill.VPLowerBound && !fl.Prefill.VPAssumed,
+		servedOnly:   fl.Prefill.VPServedOnly && !fl.Prefill.VPAssumed,
+		notCovered:   fl.Prefill.promptNotCovered()}
+	pl.routerWait = (fl.PriceRouterWait || fl.RouterWaitInPrefill) && pl.ps && !pl.psCapped
+	pl.gateStage = pl.routerWait && fl.PriceRouterWait
 	pl.psOnsets = fl.PSOnsets && pl.ps
 	if fl.ProcessorSharing && fl.Decode != nil {
 		// The pull is its own stage on the decode pods. With no decode line
@@ -1051,7 +1674,8 @@ type priced struct {
 // queues' prices (the plan carries SpreadBeyondProcessorSharing): the figure
 // and its parts are the larger one's. A refusal from either is the answer.
 func (pl ttftPlan) price(rate, q float64, withDecodeWait, extras bool) priced {
-	if !pl.psCapped {
+	overSlots := pl.ps && pl.pf.overSlots(rate)
+	if !pl.psCapped && !overSlots {
 		return pl.priceOne(rate, q, withDecodeWait, extras)
 	}
 	ps := pl.priceOne(rate, q, withDecodeWait, extras)
@@ -1064,10 +1688,31 @@ func (pl ttftPlan) price(rate, q float64, withDecodeWait, extras bool) priced {
 	if first.u != nil {
 		return first
 	}
+	out := ps
 	if first.out.Seconds > ps.out.Seconds {
-		return first
+		out = first
 	}
-	return ps
+	if overSlots && !pl.psCapped {
+		out.out.Flags = addFlags(out.out.Flags, PSSlotsExceeded)
+	}
+	return out
+}
+
+// decodeSaturates says rate is at or above the decode line's knee (the line
+// was checked with the plan, as lowestKnee reads it): there the fleet
+// saturates on decode, whatever bound V_P is.
+func (pl ttftPlan) decodeSaturates(rate float64) bool {
+	return pl.d != nil && rate >= pl.d.kneeRate()
+}
+
+// aboveDecodeOnset is the refusal of a rate at or above the decode gate's
+// onset under flow control, nil below it or with flow control off.
+func (pl ttftPlan) aboveDecodeOnset(rate float64) *Unanswerable {
+	if pl.fc.State != FlowControlOn || pl.d == nil || rate < pl.onsets.Decode {
+		return nil
+	}
+	u := refuse(AboveDecodeOnset, fmt.Sprintf("%.4g r/s at or above the decode gate's onset %.4g r/s", rate, pl.onsets.Decode))
+	return &u
 }
 
 // priceOne is price on the plan's one queue: processor sharing with pl.ps,
@@ -1075,22 +1720,55 @@ func (pl ttftPlan) price(rate, q float64, withDecodeWait, extras bool) priced {
 func (pl ttftPlan) priceOne(rate, q float64, withDecodeWait, extras bool) priced {
 	pk := pl.pf.knee()
 	out := TTFT{PrefillKnee: pk, Onsets: pl.onsets, Flags: append([]Flag(nil), pl.flags...)}
+	if pl.servedOnly {
+		// A V_P known only as the rate a pod computed prices no TTFT, at any
+		// rate: under its knee the figure would rest on a V_P that may be
+		// far higher, and at or past it the knee is only a lower bound, which
+		// the planner may raise to the work the pods served besides.
+		u := refuse(NoPrefillCapacity, fmt.Sprintf("V_P %.0f tokens/s is only the rate a prefill pod was seen to compute "+
+			"(it never queued for capacity): no TTFT is priced from it; pass --assume-vp for a flagged answer", pl.pf.p.VP))
+		u.Flags = []Flag{VPLowerBound}
+		return priced{u: &u}
+	}
+	if pl.notCovered {
+		// A V_P read at other prompts prices no TTFT here: the queue under it
+		// would rest on a speed the pods were never seen to run at this
+		// prompt, and a lower bound there is not one here.
+		p := pl.pf.p
+		u := refuse(NoPrefillCapacity, fmt.Sprintf("V_P %.0f tokens/s was read over prompts of %.0f to %.0f tokens; "+
+			"a mean prompt of %.0f is outside them, so no TTFT is priced from it; pass --assume-vp for a flagged answer",
+			p.VP, p.VPPromptLow, p.VPPromptHigh, p.PromptTokens))
+		u.Flags = []Flag{VPPromptNotCovered}
+		return priced{u: &u}
+	}
 	if rate >= pk {
-		u := refuse(Saturated, fmt.Sprintf("%g r/s at or above the prefill knee %g r/s", rate, pk))
+		if pl.kneeUnpriced && !pl.decodeSaturates(rate) {
+			// The decode gate's onset is known whatever bound V_P is: a
+			// rate past it is the miss it was before the knee went unpriced.
+			if u := pl.aboveDecodeOnset(rate); u != nil {
+				return priced{u: u}
+			}
+			u := refuse(PastLowerBoundKnee, fmt.Sprintf("%.4g r/s at or above the prefill knee %.4g r/s, "+
+				"priced from a V_P that is only a lower bound: the true knee may be higher, so it is not priced", rate, pk))
+			u.Flags = []Flag{VPLowerBound}
+			return priced{u: &u}
+		}
+		u := refuse(Saturated, fmt.Sprintf("%.4g r/s at or above the prefill knee %.4g r/s", rate, pk))
 		return priced{u: &u}
 	}
 	// gated is the flow-control gate priced as a stage (ttft_gate.go): with
-	// TTFTFleet.PriceRouterWait taking, at or above the prefill onset.
+	// TTFTFleet.PriceRouterWait taking, at or above the prefill onset. With
+	// RouterWaitInPrefill instead the wait is flagged priced and the figure
+	// is the processor-sharing price.
 	var gated bool
 	if pl.fc.State == FlowControlOn {
-		if pl.d != nil && rate >= pl.onsets.Decode {
-			u := refuse(AboveDecodeOnset, fmt.Sprintf("%g r/s at or above the decode gate's onset %g r/s", rate, pl.onsets.Decode))
-			return priced{u: &u}
+		if u := pl.aboveDecodeOnset(rate); u != nil {
+			return priced{u: u}
 		}
 		if rate >= pl.onsets.Prefill {
 			f := AboveFlowControlOnset
 			if pl.routerWait && rate <= MaxRouterWaitKneeShare*pk {
-				f, gated = FlowControlWaitPriced, true
+				f, gated = FlowControlWaitPriced, pl.gateStage
 			}
 			out.Flags = append(out.Flags, f)
 		}
@@ -1100,9 +1778,12 @@ func (pl ttftPlan) priceOne(rate, q float64, withDecodeWait, extras bool) priced
 	out.VPMarginApplied = pf.applied
 	rho := pf.utilization(rate)
 	own := pf.own()
-	a := pl.pf.p.FixedLatency
+	// The tier load waits as a does: a request's own, before its prefill.
+	a := pl.pf.p.FixedLatency + pl.pf.p.TierLoadSeconds
+	out.Parts.TierLoad = pl.pf.p.TierLoadSeconds
 	out.PrefillUtilization = rho
 	out.Parts.OwnPrefill = a + own.mean
+	out.Parts.PrefillWork = pf.work
 	// side is block 1 for a plan's own time: the worst pod's wait and the own
 	// time, or the PS stages; old at the old sum's transfer; pooled, the pods
 	// pooled with no imbalance. Under processor sharing each of the four is
@@ -1164,13 +1845,13 @@ func (pl ttftPlan) priceOne(rate, q float64, withDecodeWait, extras bool) priced
 			return m, nil
 		}
 		mixes[key{}] = withGate(m, false)
-		out.Parts.EngineWait, out.Parts.KVPullWait = parts.prefill, parts.pull
+		out.Parts.EngineWait, out.Parts.KVPullWait, out.Parts.KVPullUtilization = parts.prefill, parts.pull, parts.pullRho
 	} else {
 		theta := pf.waitScale(rho)
 		var tail float64
 		wait, tail = pf.engineWait(rho)
 		if rho > 0 && (!Finite(tail) || !(tail > 0)) {
-			u := refuse(Saturated, fmt.Sprintf("no finite wait tail at %g r/s (decay rate %g)", rate, tail))
+			u := refuse(Saturated, fmt.Sprintf("no finite wait tail at %.4g r/s (decay rate %.3g)", rate, tail))
 			return priced{u: &u}
 		}
 		out.WaitScale = 1 / tail
@@ -1216,23 +1897,32 @@ func (pl ttftPlan) priceOne(rate, q float64, withDecodeWait, extras bool) priced
 		}
 		k, ok := d.fillAtReplicaRate(rate / float64(d.Replicas))
 		if !ok {
-			u := refuse(Saturated, fmt.Sprintf("no decode fill carries %g r/s", rate))
+			u := refuse(Saturated, fmt.Sprintf("no decode fill carries %.4g r/s", rate))
 			return priced{u: &u}
 		}
-		fill := k
-		if k < d.Band.Lo {
+		// fill is the fill the request runs at (seenFill): its first step
+		// and the term are read there, as its TPOT is; k for Poisson
+		// arrivals, higher where they cluster.
+		fill := d.seenFill(k)
+		if fill < d.Band.Lo {
 			out.Flags = addFlags(out.Flags, BelowFittedBand)
 		}
-		lowest := d.lowestFill()
-		k = max(k, lowest)
-		first, floorStep = d.Line.ITLAt(k), d.Line.ITLAt(lowest)
+		// The floor is the one at the request's own count (lowestFillAt),
+		// as its TPOT reads it (issue
+		// llm-d-incubation/llm-d-scaling-manager#485).
+		lowest, _ := d.lowestFillAt(fill)
+		if _, extrapolated := d.readFill(fill); extrapolated {
+			out.Flags = addFlags(out.Flags, ExtrapolatedBelowFloor)
+		}
+		k = max(fill, lowest)
+		first, floorStep = d.itlAt(k), d.itlAt(lowest)
 		oldFirst, oldFloorStep = first, floorStep
 		if t := pl.term; t != nil {
 			// The term reads the line at the actual fill: D is several steps,
 			// so the clamp's reading, harmless on one step, would be the
 			// figure's largest error at light load. No rate has a fill under
 			// 0, which is the floor's.
-			engine, hop := t.at(d.Line.ITLAt(fill), first)
+			engine, hop := t.at(d.itlAt(fill), first)
 			out.Parts.RouterHop = hop
 			if t.omitted {
 				out.Parts.FirstStep = engine
@@ -1240,7 +1930,7 @@ func (pl ttftPlan) priceOne(rate, q float64, withDecodeWait, extras bool) priced
 				out.Parts.DecodeEngine = engine
 			}
 			first = engine + hop
-			engine, hop = t.at(d.Line.ITLAt(0), floorStep)
+			engine, hop = t.at(d.itlAt(0), floorStep)
 			floorStep = engine + hop
 		}
 		out.Flags = addFlags(out.Flags, adm.Flags...)
@@ -1306,7 +1996,7 @@ func (pl ttftPlan) priceOne(rate, q float64, withDecodeWait, extras bool) priced
 		}
 		floored(&mean, &oldMean, a+pl.pf.own().mean+floorStep, oldMeanFloor)
 		if !Finite(mean) {
-			u := refuse(Saturated, fmt.Sprintf("no finite mean TTFT at %g r/s", rate))
+			u := refuse(Saturated, fmt.Sprintf("no finite mean TTFT at %.4g r/s", rate))
 			return priced{u: &u}
 		}
 		out.Seconds, out.Independent = mean, mean
@@ -1322,11 +2012,11 @@ func (pl ttftPlan) priceOne(rate, q float64, withDecodeWait, extras bool) priced
 	v, beta := split(b1, dec, q)
 	if !Finite(v) {
 		// Only within rounding of a knee, where the wait's scale overflows.
-		u := refuse(Saturated, fmt.Sprintf("no finite TTFT at %g r/s", rate))
+		u := refuse(Saturated, fmt.Sprintf("no finite TTFT at %.4g r/s", rate))
 		return priced{u: &u}
 	}
 	if !Finite(a + v + first) {
-		u := refuse(InvalidInput, fmt.Sprintf("no finite TTFT at %g r/s: a %g s, decode %g s", rate, a, first))
+		u := refuse(InvalidInput, fmt.Sprintf("no finite TTFT at %.4g r/s: a %g s, decode %g s", rate, a, first))
 		return priced{u: &u}
 	}
 	out.Seconds, out.DecodeShare = a+v+first, beta
@@ -1449,7 +2139,8 @@ func checkPercentile(q float64) *Unanswerable {
 // It refuses (Saturated) at or above the lower knee, and, with flow control
 // on, at or above the decode gate's onset (AboveDecodeOnset); at or above the
 // prefill gate's onset it answers, flagged AboveFlowControlOnset, or
-// FlowControlWaitPriced where TTFTFleet.PriceRouterWait takes. TTFTMeets
+// FlowControlWaitPriced where TTFTFleet.PriceRouterWait or
+// RouterWaitInPrefill takes. TTFTMeets
 // reads the answer against a target.
 func TTFTAt(fl TTFTFleet, rate, q float64) Result {
 	// The question first: a usage error outranks what the fleet's data says,
@@ -1494,8 +2185,8 @@ func TTFTAt(fl TTFTFleet, rate, q float64) Result {
 //
 // With flow control on it is also capped where the router starts holding
 // requests the price does not take as priced (BoundPrefillOnset): the prefill
-// onset, or with TTFTFleet.PriceRouterWait taking, MaxRouterWaitKneeShare of
-// the prefill knee where that is higher. Above that cap a TTFT is flagged
+// onset, or with TTFTFleet.PriceRouterWait or RouterWaitInPrefill taking,
+// MaxRouterWaitKneeShare of the prefill knee where that is higher. Above that cap a TTFT is flagged
 // AboveFlowControlOnset, which TTFTMeets reads as a miss, so a rate answer
 // never stands there: the answer is always a rate whose own verdict is met.
 //

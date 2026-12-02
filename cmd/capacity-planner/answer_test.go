@@ -170,8 +170,9 @@ func TestWorkedExampleFromTheRecording(t *testing.T) {
 // write, with its JSON type, is in testdata/schema-v<schemaVersion>.txt. A
 // change to the wire types fails here until the list is rewritten (-update
 // writes it for the current version). Removing, renaming or retyping a key, or
-// changing its meaning, also bumps the version; a key absent unless a new
-// flag asks for it does not.
+// changing its meaning, also bumps the version; adding a key does not (a key
+// only a new flag asks for, or one beside the others that an older reader
+// ignores, as validation is).
 func TestJSONSchemaIsPinned(t *testing.T) {
 	var paths []string
 	schemaPaths(reflect.TypeFor[wireOutput](), "", &paths)
@@ -189,7 +190,7 @@ func TestJSONSchemaIsPinned(t *testing.T) {
 		t.Fatalf("%v: a schema version with no pinned key list", err)
 	}
 	if w := strings.ReplaceAll(string(want), "\r\n", "\n"); got != w {
-		t.Errorf("the JSON schema moved from its pinned list (schemaVersion %d): bump it unless every change is a key only a new flag asks for\ngot:\n%s\nwant:\n%s", schemaVersion, got, w)
+		t.Errorf("the JSON schema moved from its pinned list (schemaVersion %d): bump it unless every change adds a key (wire.go)\ngot:\n%s\nwant:\n%s", schemaVersion, got, w)
 	}
 	if len(paths) < 40 {
 		t.Fatalf("walked only %d key paths: %v", len(paths), paths)
@@ -314,7 +315,7 @@ func TestExitCodes(t *testing.T) {
 		{"usage: a --tpot-percentile of 0", q2("--tpot-percentile", "0", "--assume-tpot-ratio", "1.3"), 2, ""},
 		{"usage: a --tpot at p0", q1("--tpot", "4ms@p0", "--assume-tpot-ratio", "1.3"), 2, ""},
 		{"refused: no line learned by the cycle", []string{"replicas-to-slo", "--recording", olsSweep, "--cycle", "1"}, 3,
-			"NoLine (no ITL line learned by cycle 1)"},
+			"NoLine (no ITL line learned by cycle 1; "},
 		// The library's InvalidInput: printed as a refusal, exit 2.
 		{"invalid: a percentile outside (0, 100)", q2("--tpot-percentile", "150", "--assume-tpot-ratio", "1.3"), 2, "InvalidInput"},
 		{"invalid: an assumed ratio below 1", q2("--tpot-percentile", "90", "--assume-tpot-ratio", "0.5"), 2, "InvalidInput"},
@@ -512,7 +513,7 @@ func TestJSONSchemaIsDocumented(t *testing.T) {
 // The band's seed is the flag's: the same seed gives the same bands, and
 // another seed other bands.
 func TestSeedSetsTheBands(t *testing.T) {
-	band := func(seed string) wireInterval {
+	band := func(seed string) wireBand {
 		out, _ := runCmd(t, slices.Concat([]string{"replicas-to-slo", "--recording", olsSweep, "-o", "json", "--seed", seed}, workedShape)...)
 		return *decodeOutput(t, out).Roles[0].Results.MeanTPOT.Answer.Band
 	}

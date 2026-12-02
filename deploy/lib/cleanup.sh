@@ -267,6 +267,14 @@ EOF
         log_warning "The learned-state ConfigMap $learned_cm in $LLMSM_NS was not removed:"
         printf '%s\n' "$learned_err" | sed 's/^/    /'
     fi
+    # The slo analyzer's v2 windows, one ConfigMap per model, for the same
+    # reason. Deleted by their label: scaling-manager-model-window-v1-0 to -15.
+    local window_err
+    window_err="$(kubectl delete configmap -n "$LLMSM_NS" -l app.kubernetes.io/component=model-window,app.kubernetes.io/part-of=scaling-manager --ignore-not-found 2>&1 >/dev/null)" && window_err=""
+    if [ -n "$window_err" ]; then
+        log_warning "The model window ConfigMaps (app.kubernetes.io/component=model-window) in $LLMSM_NS were not removed:"
+        printf '%s\n' "$window_err" | sed 's/^/    /'
+    fi
 
     # The controller-status ConfigMap is written by the controller too. Left
     # behind, it would report a policy version and modes no controller is

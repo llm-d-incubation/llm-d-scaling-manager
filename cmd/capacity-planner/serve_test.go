@@ -27,6 +27,7 @@ var servedRecordings = map[string]string{
 	"throughput-sweep.jsonl.gz": outputSpreadRun,
 	"short.jsonl.gz":            shortRun,
 	"saturated.jsonl.gz":        saturatedRun,
+	"q32.jsonl.gz":              q32Recording,
 }
 
 // servedAPI is the API on a directory holding the goldens' recordings, and
@@ -109,9 +110,13 @@ func wantOf(r *wireResult) whatifapi.Figure {
 		return whatifapi.Figure{Refused: refusalWant(r.Refused)}
 	}
 	a := r.Answer
-	f := whatifapi.Figure{Value: fp(a.Value), BoundBy: a.Basis.BoundBy, Flags: a.Flags, Sensitivity: spanWant(a.Sensitivity, a.Unit == unitSeconds)}
+	f := whatifapi.Figure{Value: fp(a.Value), BoundBy: a.Basis.BoundBy, Flags: a.Flags, Sensitivity: spanWant(a.Sensitivity, a.Unit == unitSeconds),
+		Validation: a.Validation}
 	if a.Band != nil {
-		f.Band = &whatifapi.Band{Lo: a.Band.Lo, Hi: a.Band.Hi}
+		f.Band = &whatifapi.FigureBand{Lo: a.Band.Lo, Hi: a.Band.Hi, Blocks: a.Band.Blocks}
+	}
+	if a.Kappa != nil {
+		f.Kappa = fp(*a.Kappa)
 	}
 	if a.Basis.Uncapped > 0 {
 		f.Uncapped = fp(a.Basis.Uncapped)
@@ -122,6 +127,9 @@ func wantOf(r *wireResult) whatifapi.Figure {
 	if a.Basis.PrefillOnlyRate > 0 {
 		f.PrefillOnlyRate = fp(a.Basis.PrefillOnlyRate)
 	}
+	if b := a.Basis.BatchBeyondFit; b != nil {
+		f.BatchBeyondFit = &whatifapi.BatchBeyondFit{Priced: b.Priced, Fitted: b.Fitted, Ranks: b.Ranks}
+	}
 	return f
 }
 
@@ -131,7 +139,7 @@ func wantTTFT(r *wireTTFTResult) whatifapi.Figure {
 		return whatifapi.Figure{Refused: refusalWant(r.Refused)}
 	}
 	a := r.Answer
-	f := whatifapi.Figure{Value: fp(a.Value), Flags: a.Flags, Sensitivity: spanWant(a.Sensitivity, true)}
+	f := whatifapi.Figure{Value: fp(a.Value), Flags: a.Flags, Sensitivity: spanWant(a.Sensitivity, true), Validation: a.Validation}
 	if a.Basis.Floor > 0 {
 		f.Floor = fp(a.Basis.Floor)
 	}
@@ -263,6 +271,18 @@ func parityCases() []parityCase {
 				Assume: &whatifapi.Assume{VP: fp(30000), A: fp(0.009), PromptCV: fp(0.06)},
 				SLO:    &whatifapi.SLORequest{TTFT: obj("p90", 1), TPOT: obj(statMean, 0.01)}}
 		}, replicasQuestion},
+		{"ttft-q32-as-priced-json", "q32.jsonl.gz", "", func(r float64) whatifapi.PlanRequest {
+			sent := &whatifapi.Traffic{Mix: &whatifapi.Mix{PromptTokens: 8000, OutputTokens: 200}, ArrivalCV2: fp(1)}
+			return whatifapi.PlanRequest{Fleet: &whatifapi.FleetKnob{Prefill: ip(2), Decode: ip(2)}, Traffic: at(r, sent),
+				Assume: &whatifapi.Assume{PromptCV: fp(0.0577)},
+				SLO:    &whatifapi.SLORequest{TTFT: obj("p90", 1), TPOT: obj(statMean, 0.01)}}
+		}, replicasQuestion},
+		{"ttft-q32-load-aware-json", "q32.jsonl.gz", "", func(r float64) whatifapi.PlanRequest {
+			sent := &whatifapi.Traffic{Mix: &whatifapi.Mix{PromptTokens: 8000, OutputTokens: 200}, ArrivalCV2: fp(1)}
+			return whatifapi.PlanRequest{Fleet: &whatifapi.FleetKnob{Prefill: ip(2), Decode: ip(2)}, Traffic: at(r, sent),
+				Assume: &whatifapi.Assume{PromptCV: fp(0.0577), LoadAwareRouter: true},
+				SLO:    &whatifapi.SLORequest{TTFT: obj("p90", 1), TPOT: obj(statMean, 0.01)}}
+		}, replicasQuestion},
 		{"ttft-assume-a-json", "saturated.jsonl.gz", "", func(r float64) whatifapi.PlanRequest {
 			return whatifapi.PlanRequest{Traffic: at(r, nil), Assume: &whatifapi.Assume{A: fp(0.011)},
 				SLO: &whatifapi.SLORequest{TTFT: obj("p95", 1), TPOT: obj(statMean, 0.01)}}
@@ -271,24 +291,30 @@ func parityCases() []parityCase {
 }
 
 // Every JSON golden in testdata has its parity case: a day plan's in
-// dayPlanParity (TestDayPlanAPIParity), every other in parityCases.
+// dayPlanParity (TestDayPlanAPIParity), a backtest's in backtestParity
+// (TestBacktestAPIParity), every other in parityCases.
 func TestServeParityCoversEveryJSONGolden(t *testing.T) {
 	paths, err := filepath.Glob(filepath.Join("testdata", "*-json.golden"))
 	require.NoError(t, err)
 	names := make([]string, 0, len(paths))
-	var days []string
+	var days, backtests []string
 	for _, p := range paths {
 		name := strings.TrimSuffix(filepath.Base(p), ".golden")
 		if strings.HasPrefix(name, "day-plan-") {
 			days = append(days, name)
 			continue
 		}
+		if strings.HasPrefix(name, "backtest-") {
+			backtests = append(backtests, name)
+			continue
+		}
 		names = append(names, name)
 	}
 	dayCovered := slices.Collect(maps.Keys(dayPlanParity()))
 	slices.Sort(dayCovered)
-	require.Len(t, days, 2, "the day plan's JSON goldens")
+	require.Len(t, days, 3, "the day plan's JSON goldens")
 	assert.Equal(t, days, dayCovered)
+	assert.Equal(t, backtestParity, backtests, "the backtest's JSON goldens")
 	cases := parityCases()
 	covered := make([]string, 0, len(cases))
 	for _, c := range cases {
@@ -296,7 +322,7 @@ func TestServeParityCoversEveryJSONGolden(t *testing.T) {
 	}
 	slices.Sort(names)
 	slices.Sort(covered)
-	require.Len(t, names, 10, "the JSON goldens")
+	require.Len(t, names, 12, "the JSON goldens")
 	assert.Equal(t, names, covered)
 }
 
@@ -318,9 +344,13 @@ func TestServeParity(t *testing.T) {
 				if i := slices.IndexFunc(w.Roles, func(r wireRole) bool { return r.Role == roleDecode }); i >= 0 {
 					require.NotNil(t, out.Limits.Decode)
 					sameFigure(t, "decode limit", wantOf(w.Roles[i].Results.Rate), *out.Limits.Decode)
-					sameFigure(t, "TPOT point B", wantOf(w.Roles[i].Results.Rate), out.TPOT.AtTarget.Rate)
+					// With no TPOT asked, a decode row is the decode knee's
+					// refusal, and there is no TPOT line.
+					if out.TPOT != nil {
+						sameFigure(t, "TPOT point B", wantOf(w.Roles[i].Results.Rate), out.TPOT.AtTarget.Rate)
+					}
 				} else {
-					assert.Nil(t, out.Limits.Decode, "no TPOT asked, no decode limit")
+					assert.Nil(t, out.Limits.Decode, "no TPOT asked and the decode knee priced, no decode limit")
 				}
 				// A golden with no TTFT asked has no prefill or fleet role: the
 				// API always asks one, at its own target, which the CLI did not.

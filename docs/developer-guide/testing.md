@@ -50,6 +50,13 @@ go test ./internal/engines/steadystate/ -run TestSaturationEngine \
 
 Three packages start an envtest API server and need `KUBEBUILDER_ASSETS`:
 `internal/controller`, `internal/actuator` and `internal/engines/steadystate`.
+In `internal/engines/steadystate`, `TestModelWindowStore_OnAnAPIServer` starts
+its own API server outside the Ginkgo suite and skips without
+`KUBEBUILDER_ASSETS`; run it with `-v` and check it reports `PASS`, not `SKIP`:
+
+```bash
+go test ./internal/engines/steadystate/ -run TestModelWindowStore_OnAnAPIServer -v
+```
 
 Always read the spec count. A focus that matches nothing runs 0 specs and
 exits 0. E2E specs also `Skip()` at runtime on environment flags (for example
@@ -262,6 +269,19 @@ What it writes:
   cap does not fit, it takes what is left, down to 64Ki, and deletes no
   recording with data. Only when less than 64Ki would be left do the older
   recordings with data go, oldest first, and the newest of them last.
+- With `LEARNER_RECORDING_TIMINGS=true` (or `--learner-recording-timings`),
+  vLLM's prefill-time, decode-time and NIXL transfer-time histograms on every
+  row (`PrefillTimeBuckets`, `DecodeTimeBuckets`, `KVTransferTimeBuckets`):
+  three more queries per namespace a cycle, and a larger recording. The start
+  line then names `Schema: 2`. Off by default; off, a recording is written as
+  before.
+- With `LEARNER_RECORDING_ROUTER_DETAIL=true` (or
+  `--learner-recording-router-detail`), the router's per-request prompt,
+  cached-prompt, output and predicted-cached token histograms on every router
+  latency (`InputTokenBuckets`, `CachedTokenBuckets`, `OutputTokenBuckets`,
+  `PrefixPredictedBuckets`): four more queries per namespace a cycle. The
+  start line then names `Schema: 3`, with or without the timings. Off by
+  default; off, a recording is written as before.
 - How long a recording lasts. The in-process acceptance run measured about
   1.7 KB per replica per cycle for each analyzer a model lists (each
   `Analyze` carries its input), before the TTFT inputs
@@ -379,8 +399,9 @@ the slo analyzer listed, streamed load, router TTFT recorded.
    ```
 
    The summary lists each variant and every flag the capture carries:
-   engine parameters from flags, roles inferred from Pod names, Pods read as
-   Ready without kube-state-metrics, rollouts not seen. Read them before
+   engine parameters from flags, roles inferred from Pod names, roles read
+   from engine signals where nothing states one (with the evidence per Pod),
+   Pods read as Ready without kube-state-metrics, rollouts not seen. Read them before
    trusting the window; the generated recording carries them too.
 
    Every query is required. One that fails (often `query.max-samples` on a
@@ -641,7 +662,7 @@ these changes:
    target of 2s at the 95th percentile. Name it as `scalingPolicy:
    slo-watch` in the trigger metadata of both the decode and the prefill
    ScaledObject. See
-   [the slo section of the scaling policy reference](../reference/scaling-policy.md#slo-observe-only).
+   [the slo section of the scaling policy reference](../reference/scaling-policy.md#slo-observes-bounds-decode-packing).
 
    Write the tier into the map the model actually reads. If the model's
    namespace has its own `scaling-manager-scaling-policy-config`, that map replaces
@@ -782,7 +803,8 @@ in the validation table only, left out for size and test time; their recordings
 are outside the repository.
 `ttft_staircase_test.go` freezes what the recordings say of S2's gate and of the
 flow-control series. The load driver and the run's other files live outside
-the repository.
+the repository. `ttft_sizes_prefill_staircase_test.go` replays them with
+`slo-ttft-sizes-prefill` on and off.
 
 The `throughput-sweep` and `throughput-sweep-restart` goldens are one run
 of the `ols-sweep` scenario with the throughput analyzer listed beside
@@ -1966,15 +1988,20 @@ How a reading becomes a crossing:
   less the client's, which r1 put within 4 ms.
 
 **Above the prefill flow-control onset.** Once the router's prefill gate closes,
-requests wait in its queue. By default the model flags that wait
-(`AboveFlowControlOnset`) and does not price it, in the CLI and the SLO analyzer
-alike; the opt-in `--price-router-wait` prices it as a stage
-(`FlowControlWaitPriced`) up to 0.9 of the prefill knee (see the TTFT page, "As
-built: the router stage"). The second run's onset steps are replayed by
+requests wait in its queue. The SLO analyzer flags that wait
+(`AboveFlowControlOnset`) and does not price it. The capacity planner, by default
+since #287, takes it as inside the processor-sharing prefill price
+(`--router-wait-in-prefill`, router v1.0.0) and flags the figure
+`FlowControlWaitPriced` up to 0.9 of the prefill knee; with
+`--router-wait-in-prefill=false` it flags the wait as the analyzer does. The opt-in
+`--price-router-wait` prices it as a stage instead, for router v0.11.0 (see the TTFT
+page, "As built: the router stage"). The second run's onset steps are replayed by
 `TestStaircaseR2_PSPriceReadsAboveTheClientNearTheOnset` and
 `TestStaircaseR2_TheStepWithARouterWaitReadsShort`, the Qwen3-32B run's by
 `TestStaircaseQ32_SwitchOff_ReadsShortAtTheHeldStep` and
-`TestStaircaseQ32_SwitchOn_TheGateStageHoldsTheClient`. A bucket's `measureAboveOnset` in the spec adds steps at those
+`TestStaircaseQ32_SwitchOn_TheGateStageHoldsTheClient`, and the router v1.0.0
+A/B's steps, for `--router-wait-in-prefill`, by
+`TestRouterV1_TheWaitIsInsidePrefill`. A bucket's `measureAboveOnset` in the spec adds steps at those
 multiples of its frozen prefill onset, after its scored steps and held the same way.
 They are never scored: no crossing, knee or falsifier reads them. The report's "Above
 the prefill onset" table lists every flow-control-on step past the onset, with the
@@ -1992,6 +2019,76 @@ poll interval measured: a sampled lower bound on the engine's running cap L, equ
 L only where a pod held at the cap with requests waiting, with `max_num_seqs` from the
 prefill Deployment's args when set; reported and not scored. The share waited is past
 the largest bucket edge at or under 10 ms, which the table names.
+
+**Flow control past the prefill onset, backtested.** `capacity-planner backtest` takes
+`--flow-control on`, `--router-wait-in-prefill`, `--price-router-wait` and
+`--assume-prompt-cv` (the API's `assume.flowControl`, `assume.routerWait` and
+`assume.promptCV`), so a flow-control-on phase can be scored against the run's warm-up
+with each way of carrying the router's wait:
+
+```bash
+capacity-planner backtest --fit warmup.jsonl --test C-on.jsonl --allow-config-mismatch \
+  --arrival-cv2 4 --assume-prompt-cv 0.0577 --flow-control on --price-router-wait -o json
+```
+
+`--assume-prompt-cv` is needed: each step reads the prompts' spread from the histogram,
+0.3 on these 8000-token prompts against the spec's 0.0577, and past `MaxPSPromptCV`
+neither switch takes. Run on every flow-control-on phase with a saturation cycle (router
+v0.11.0 and earlier: Qwen3-32B runs j and q132d, Qwen3-0.6B runs r1 and r2), 41 steps sat past the
+prefill onset. They split two ways, at nearly one rate: 26 held, and 15 collapsed, with
+the measured mean TTFT at 18 s or more, the router evicting requests on its TTL.
+
+| Past the onset | Unpriced, or `--router-wait-in-prefill` | `--price-router-wait` |
+| --- | --- | --- |
+| Held: steps more than 20% low at mean, p90 or p95 | 3 of 26 | 2 of 26 |
+| Held: predicted over measured, range | 0.10 to 4.74 | 0.17 to 5.07 |
+| Collapsed: steps more than 20% low | 15 of 15 | 15 of 15 |
+| Collapsed: predicted over measured, range | 0.01 to 0.45 | 0.02 to 0.95 |
+
+The two unpriced ways give one figure; they differ only in the flag. The gate stage
+roughly doubles the figure at held steps and still reads short at every collapse. No
+wait added to a fixed service rate reaches a collapse, where the gate itself starves
+the pods, so on router v0.11.0 neither switch is safe: there, set
+`--router-wait-in-prefill=false`, and past the onset the figure is flagged a miss and
+the rate answer capped at the onset. Router v1.0.0's A/B did not collapse, but its
+recordings hold no saturation cycle, so no backtest replays them; its steps are checked
+against the client by `TestRouterV1_TheWaitIsInsidePrefill`.
+
+**Router v1.0.0, backtested (#287).** A router v1.0.0 staircase recorded with saturation
+cycles decided `--router-wait-in-prefill`'s default by a rule written before the run.
+Qwen3-32B at TP 2, 2 prefill and 2 decode, with a warm-up and seven phases: bucket C
+(8000/200 tokens, Ca2 4) with flow control on at three seeds and off at the first
+seed's arrivals, bucket B (Poisson) on at two seeds and off at the first. C's steps ran
+at 0.95 to 1.10 of the frozen prefill onset (3.09 r/s) and at 0.9 of the knee (3.64 r/s).
+Each flow-control-on phase was backtested against the warm-up:
+
+```bash
+capacity-planner backtest --fit warmup.jsonl --test C-on-r1.jsonl --allow-config-mismatch \
+  --arrival-cv2 4 --assume-prompt-cv 0.0577 --flow-control on --router-wait-in-prefill -o json
+```
+
+| Rule | Result |
+| --- | --- |
+| At least 8 steps past the onset where the switch took, from 2 of C's 3 seeds | 15 scored steps, 5 per seed |
+| No step at or under 0.9 of the knee collapsed (mean TTFT 15 s or more, or TTL evictions) | Largest router mean 7.98 s; no eviction in any phase |
+| No switched step more than 20% under the router's TTFT at the mean, p90 or p95 | Predicted over measured 1.33 to 2.53 (mean), 1.47 to 3.05 (p90), 1.51 to 3.39 (p95) |
+| Client mean and p95 TTFT, on over off at the same arrivals, at most 1.2 | 0.94 to 0.97 (mean), 0.88 to 0.99 (p95) at C's six levels and B's one under 0.9 of the knee |
+
+One switched step is not among the 15. C-on-r2's step at 00:55 reads 1.18 (mean),
+1.27 (p90) and **0.78** (p95) against a measured p95 of 20.18 s: more than 20% under,
+so as written the third rule fails there. The backtest excludes that step as warm-up
+(its window starts within 2 minutes of the recording's first cycle). Both prefill pods
+were replaced between 00:58 and 01:01, the client got 311 HTTP 503 responses, and the
+backtest excluded the next step as scaling. The exclusion was decided after the run,
+and the switch was turned on with it. B's steps under 0.9 of the knee all sat below
+B's onset, so the third rule rests on C alone. The figure reads high past the onset,
+1.3 to 3.4 times the router's TTFT: it does not claim an SLO the run missed, and it
+overstates the wait. On router v0.11.0 the same figure reads short at every collapse
+(the table above), so an operator on that router sets `--router-wait-in-prefill=false`.
+`TestTTFT_RouterWaitInPrefillIsTheDefault` pins the default. The onset placement is
+pinned by `TestPSOnsets_TheQ32CrossingKeepsThemOff`: first come falls between the last
+step with no router wait and the first with one in both Qwen3-32B buckets, and
+processor sharing at the engine's running cap puts bucket C's past it.
 
 For bursty buckets the freeze sizes each step's window for the top of the Ca2 band
 (1.25 times the Ca2 asked), because the analysis judges a step at the Ca2 it actually
@@ -2232,7 +2329,7 @@ read the `-v` output.
 
 ### Passive-mode specs (own CI job)
 
-Label `passive`, 19 specs in seven containers, about 45 minutes. They check
+Label `passive`, 22 specs in eight containers, about 65 minutes. They check
 [passive mode](../reference/scaling-policy.md#passive) against a real KEDA,
 HPA and controller. They carry the `full` label, but the full tier's label
 filter excludes them: with them it outgrew its 90-minute CI job. They run in
@@ -2248,11 +2345,13 @@ USE_SIMULATOR=true SCALE_TO_ZERO_ENABLED=true make test-e2e-passive
 ```
 
 `USE_SIMULATOR=true` and `SCALE_TO_ZERO_ENABLED=true` are required: without
-the simulator's `--fake-metrics` or EPP flow control the specs skip. Check the
-summary says `Ran 19 of ... Specs` with no skips. The budget is
-`E2E_PASSIVE_TIMEOUT=70m` (ginkgo), `E2E_PASSIVE_GO_TIMEOUT=75m` and a
-95-minute job: the 19 specs took 43 minutes on a 22-CPU kind host, and setup
-about 15.
+the simulator's `--fake-metrics` or EPP flow control the specs skip. The setup
+installs LeaderWorkerSet (`DEPLOY_LWS=true`, chart `LWS_CHART_VERSION`) for the
+DisaggregatedSet spec, which fails without it. Check the summary says
+`Ran 22 of ... Specs` with no skips. The budget is `E2E_PASSIVE_TIMEOUT=100m`
+(ginkgo), `E2E_PASSIVE_GO_TIMEOUT=105m` and a 125-minute job: the first 19
+specs took 43 minutes on a 22-CPU kind host, the DisaggregatedSet container
+about 20 more, and setup about 15.
 
 - **`passive_mode_test.go`**: hold controller-wide (`LLMSM_PASSIVE=true`) and per
   model, hold at zero under queued requests, a `kubectl scale` that sticks,
@@ -2262,6 +2361,15 @@ about 15.
 - **`passive_mode_pool_test.go`**: a utilization-share group holding a passive
   donor, and a warm pool beside a passive model. Each ends by switching the
   model to active, which must start the transfer or the borrow.
+- **`passive_mode_dset_share_test.go`**: utilization share `active` under the
+  release settings (passive as shipped) on two DisaggregatedSet P/D models,
+  one with External roles (KEDA, role scalers) and one with Static roles
+  (the role writer), beside a Deployment, under a spent quota. Checks the
+  shares and would-be counts are published in shadow, then that nothing moves
+  for 5 minutes (set roles, role scalers, child LeaderWorkerSets, pods, share
+  marks, transfer counters, role-writer events). The control switches passive
+  off and needs a transfer of a decode group from the Static set to the
+  External one. Lines starting `DSET-PASSIVE-` are its evidence.
 
 Every hold is a 90 s window, three HPA syncs plus the 30 s scale-down window
 the specs set on each ScaledObject. A window fails if `spec.replicas` moves
@@ -2271,6 +2379,34 @@ nothing proves nothing. They need Prometheus and fail, not skip, without
 it. Lines starting `PASSIVE-` in the `-v` output are the evidence: the
 replica timeline, the metrics, the HPA's own `desiredReplicas`, and the log
 lines.
+
+### Passive mode without KEDA (own cluster)
+
+Label `no-keda`, 4 specs in one container, in `passive_no_keda_test.go`.
+They check [passive mode without KEDA](../proposals/passive-without-keda.md)
+on a cluster that serves no KEDA, so they need a kind cluster of their own:
+`deploy-e2e-infra` with `SCALER_BACKEND=none` installs no KEDA, and a cluster
+an earlier run installed KEDA on fails the specs' first check.
+
+```bash
+CREATE_CLUSTER=true make test-e2e-no-keda-with-setup    # a fresh cluster, without KEDA
+# or, on a cluster deployed with SCALER_BACKEND=none make deploy-e2e-infra:
+make test-e2e-no-keda
+```
+
+The model's Deployment carries `scaling-manager.llmd.ai/observe=true` and
+its model ID, and its per-model entry says `passive: false` with thresholds
+that want one more replica. The specs check the controller status's
+`kedaAbsent`, the `Passive mode entered` line with `"source": "noKEDA"` and
+the `Active refused` line, `llmsm_passive_mode{mode="hold"}` and a
+`llmsm_desired_replicas` above the held count, `spec.replicas` held at 1 for
+the 90 s window, and the series gone once the label is removed. The suite's
+KEDA check is skipped for `SCALER_BACKEND=none`; the specs check the
+opposite themselves and fail, never skip, when `keda.sh/v1alpha1` is served.
+`-ginkgo.fail-on-empty` fails a filter that matches nothing. Lines starting
+`NO-KEDA-EVIDENCE` and `PASSIVE-` are the evidence. That KEDA installed
+changes nothing is what every other suite checks. CI runs them in the job
+`e2e-tests-no-keda`.
 
 ### Whole-node utilization-share specs (own cluster shape)
 
@@ -2459,6 +2595,104 @@ deploy-scaling-manager`
 The upgrade from the previous release's files is covered by the tools-image
 e2e below.
 
+### Install from the one manifest
+
+`make test-e2e-manifest-install` installs from `scaling-manager.yaml`, the one
+manifest, with the commands of
+[the guide](../guides/kubectl-install/), on the same prerequisites as
+the release-files e2e:
+
+```bash
+CREATE_CLUSTER=true make test-e2e-manifest-install-with-setup
+# or, on a cluster you keep (after make test-e2e-release-manifests-setup):
+make test-e2e-manifest-install
+```
+
+Run it on its own cluster, not after the release-files e2e: KEDA keeps the
+scaler CA of its first connection.
+
+`test/manifest-install/e2e.sh` copies the release files to a scratch
+directory and works there, with the two scripts of the guide,
+`scaling-manager-admin.sh` and `scaling-manager-owner.sh`. No file is edited:
+KEDA runs in `keda-system`, and the files' sums are checked again at the end.
+In order, and a step that fails stops the run:
+
+1. Checks every file against `SHA256SUMS`, then `scaling-manager-admin.sh
+   upgrade --keda-namespace keda-system`: the manifest and
+   `scaling-manager-keda.yaml` in `keda-system`, with no settings yet.
+2. `scaling-manager-admin.sh install` with the Prometheus CA (`caFromSecret`),
+   `kedaNamespace` and `watchNamespaces` `llm-d-sim`; then
+   `scaling-manager-owner.sh monitor llm-d-sim`.
+3. Waits for the rollout, for `settingsSources` to show `prometheusURL` from
+   the settings (the controller waits for it and starts in place, with no
+   restart), and for the status `ready: ok`. The checks that are not `ok` go
+   to the summary. There must be an Event on the status ConfigMap,
+   `namespacesManaged` must be `llm-d-sim`, and `namespace.llm-d-sim` must
+   be there.
+4. `scalerTLS` must start with `mutual TLS`, with no step by a person. KEDA's
+   copy in `keda-system` must hold the client certificate,
+   `kedaCopyStale` must be `false`, no marker ConfigMap may exist, and
+   `preflight.keda.mtls` must turn `ok`. Then `scaling-manager-admin.sh set
+   logVerbosity=3`, a restart setting: the controller must restart itself,
+   show `logVerbosity=settings` in `settingsSources`, and be `ready` again.
+5. Patches `utilizationShare: shadow`, then `scaling-manager-admin.sh
+   upgrade`. The scaler CA, KEDA's copy and the patched key must not change.
+6. `scaling-manager-owner.sh grant` of each grant gives the controller its
+   right in the model namespace only once applied there.
+7. The plan: a model-server Deployment appears in
+   `scaling-manager-scaledobjects-plan`; the suggestion, registered with
+   `scaling-manager-owner.sh register`, becomes a Ready ScaledObject, and
+   `scaling-manager-owner.sh status` shows a `ScalingManagerNamespace` Event
+   in the model namespace.
+8. The negative control: a namespace `watchNamespaces` leaves out, with a
+   Deployment and a ScaledObject on the scaler. `namespacesRefused` must name
+   it, and its owner must read a `ScalingManagerNamespaceNotManaged` Event
+   there. Then `scaling-manager-admin.sh namespaces` lists it: it must be
+   managed and its ScaledObject Ready, with no controller restart.
+9. The smoke suite with `watchNamespaces` empty (every namespace, since its
+   specs make namespaces with generated names) and passive off
+   (`RELEASE_E2E_SMOKE=true`, the default). Then `kedaConnection` must be
+   `current`.
+10. `scaling-manager-admin.sh uninstall`. Nothing labelled
+    `app.kubernetes.io/instance=scaling-manager-system` may be left, the
+    namespace must be gone, KEDA's namespace unlabelled, and every release
+    file as downloaded.
+
+Before the settings exist, the controller must wait with 0 restarts and the
+reason in `ready`, then start with no restart.
+
+The scripts themselves are checked without a cluster by
+`hack/check-kubectl-scripts.sh` (in `make lint-deploy-scripts`): `--print` of
+every command against `hack/testdata/kubectl-scripts/` (`UPDATE=1` rewrites
+it), the same calls in run mode against a stub `kubectl` with nothing else on
+`PATH`, and the refusals.
+
+The summary and the smoke log are in `dist/manifest-e2e-logs`
+(`MANIFEST_E2E_LOGS`). Not in CI yet. Not covered: the upgrade from the
+previous release, Argo CD and Flux.
+
+#### The move from an smt install
+
+`make test-e2e-manifest-migrate` (`test/manifest-install/migrate.sh`), on the
+same prerequisites and on a cluster where no scaling manager was installed:
+
+1. Builds the tools image with the rendered release files, and runs `smt
+   install --scope cluster` from it.
+2. Applies a probe Deployment and a ScaledObject on the scaler over mutual
+   TLS, and waits until KEDA reports it Ready with the scaler's metric.
+3. `scaling-manager-admin.sh move` over the `smt` install (the manifest
+   with `--force-conflicts`, KEDA's side in `keda-system`), then `upgrade`
+   without it, and `namespaces llm-d-sim`.
+4. The controller's new Opaque CA Secret must hold the `smt` CA, the log must
+   say it copied it, KEDA's copy must be unchanged, and `scalerTLS` must be
+   mutual TLS.
+5. `kedaConnection` must turn `current` and the probe stay Ready, with
+   KEDA's operator Pod unchanged: the move needs no restart of KEDA.
+
+Then it removes what both installs made. Run it before the manifest e2e on
+the same cluster, or on its own: it refuses a cluster where
+`scaling-manager-system` exists.
+
 ### Install with the tools image
 
 `make test-e2e-tools-install` installs with `smt admin-setup`, `smt install`
@@ -2527,6 +2761,45 @@ stamp is a namespace-scope step.
   release keda-auth file, the release workflow's baked-files check). The PR
   job `tools-image` builds the image with freshly rendered files and runs
   `hack/check-tools-image.sh`, which fails when the image carries none.
+
+### The capacity planner in a cluster
+
+`make test-e2e-capacity-planner-in-cluster` deploys
+`config/capacity-planner/kubernetes` with the planner image built from the
+tree and checks the
+[in-cluster guide](../guides/capacity-planner/in-cluster.md). It needs only
+docker, kind, kubectl, curl and jq: it makes its own kind cluster,
+`capacity-planner-e2e` (`PLANNER_E2E_CLUSTER`), if there is none, and never
+deletes it.
+
+```bash
+make test-e2e-capacity-planner-in-cluster    # builds PLANNER_E2E_IMG if the daemon lacks it
+```
+
+`test/capacity-planner/e2e.sh`, in order, 16 cases:
+
+1. Nothing exposes the planner (no Service or Ingress), it logs
+   `127.0.0.1:8080 (auth none)`, and no token is mounted.
+2. The loader Pod copies a 0600 recording in with `kubectl cp`.
+3. A ServiceAccount token in its own kubeconfig (`tokenFile`), with nothing
+   but the shipped RoleBinding: no Secrets, no exec, no list of Pods; it port-forwards to `capacity-planner-0`; `GET /`
+   is 200, `GET /` with `Host: planner.example.com` is 403, `POST /v1/inputs`
+   on the copied recording is 200; it port-forwards over SPDY too
+   (`KUBECTL_PORT_FORWARD_WEBSOCKETS=false`), which needs `create` where the
+   WebSocket upgrade needs `get`. It is refused a second Pod in the namespace,
+   over both, and `auth can-i` grants `pods/portforward` on `capacity-planner-0`
+   alone.
+4. The RoleBinding narrowed to the group `planners`, as the guide does: an
+   impersonated member gets 200; a non-member and the ServiceAccount are
+   denied; the ServiceAccount with `view` alone is denied
+   `pods/portforward`; bound to the Role alone, it gets 200 again.
+
+- In CI: the `capacity-planner-image` job runs it after
+  `hack/check-capacity-planner-image.sh`, on the image that job built.
+- Without a cluster, `make lint-deploy-scripts` runs
+  `hack/check-capacity-planner-in-cluster.sh`, which renders every
+  `config/capacity-planner` overlay, asserts it, and fails each assertion on a
+  broken copy of the render. The OpenShift overlays are checked this way only.
 
 ### Controller state between runs
 
@@ -2628,12 +2901,13 @@ test, lint or e2e, so retarget it to `main` before review.
 | `ci-pr-checks.yaml` / `lint-and-test` | golangci-lint v2.9.0, `make build`, `make test` | `make lint build test` |
 | `ci-pr-checks.yaml` / `deploy-scripts-check` | `make lint-deploy-scripts`, with yq pinned to v4.54.1 | `make lint-deploy-scripts`, with yq v4.54.1 on `PATH` |
 | `ci-pr-checks.yaml` / `tools-image` | builds `Dockerfile.tools` for `linux/arm64` and `linux/amd64`, runs `hack/check-tools-image.sh` against the amd64 image, then the release's blocking Trivy scan; skipped step by step when a PR changes only docs or metadata | `make tools-image-check` (needs docker with BuildKit) |
-| `ci-pr-checks.yaml` / `capacity-planner-image` | builds `Dockerfile.capacity-planner` for `linux/arm64` and `linux/amd64`, runs `hack/check-capacity-planner-image.sh` against the amd64 image (start it as the guide does, `POST /v1/inputs` on a committed recording and `POST /v1/plan`, 200 and a TTFT curve; a foreign Host is 403; `0.0.0.0` without `--listen-all-in-container` exits 2), then the blocking Trivy scan, then `hack/check-capacity-planner-dist.sh` (the four release binaries, `-trimpath` and ldflags, `version` on the host one); skipped step by step when a PR changes only docs or metadata | `make capacity-planner-image-check` (needs docker with BuildKit, curl and jq), `bash hack/check-capacity-planner-dist.sh` |
+| `ci-pr-checks.yaml` / `capacity-planner-image` | builds `Dockerfile.capacity-planner` for `linux/arm64` and `linux/amd64`, runs `hack/check-capacity-planner-image.sh` against the amd64 image (start it as the guide does, `POST /v1/inputs` on a committed recording and `POST /v1/plan`, 200 and a TTFT curve; a foreign Host is 403; `0.0.0.0` without `--listen-all-in-container` exits 2), then the blocking Trivy scan, then `hack/check-capacity-planner-dist.sh` (the five release binaries, `-trimpath` and ldflags, `version` on the host one, the windows-only files vetted and their tests built); skipped step by step when a PR changes only docs or metadata | `make capacity-planner-image-check` (needs docker with BuildKit, curl and jq), `bash hack/check-capacity-planner-dist.sh` |
 | `ci-pr-checks.yaml` / `docs-check` | `make guides-check` (guide blocks vs `guide.yaml`, plus `hack/check-doc-links.py`), `make warmpool-check`, `make dashboards-check` | the same three targets (needs Python with PyYAML) |
 | `ci-pr-checks.yaml` / `kustomize-build` | `kustomize build` of the cluster-scoped kubernetes, namespace-scoped kubernetes and namespace-scoped openshift overlays | `make kustomize`, then `bin/kustomize build config/overlays/<scope>/<env> > /dev/null` |
 | `ci-pr-checks.yaml` / `e2e-tests-smoke` | `make test-e2e-smoke-with-setup` on a fresh Kind cluster, then the release's blocking Trivy scan (fixable CRITICAL) of the image it built; skipped when a PR changes only docs or metadata | `CREATE_CLUSTER=true make test-e2e-smoke-with-setup` |
 | `ci-pr-checks.yaml` / `e2e-tests-full` | `make test-e2e-full-with-setup` with `SCALE_TO_ZERO_ENABLED=true`; returns early when no compiled file (Go, Makefile, `config/`, `test/`, workflows) changed | `CREATE_CLUSTER=true SCALE_TO_ZERO_ENABLED=true make test-e2e-full-with-setup` |
 | `ci-pr-checks.yaml` / `e2e-tests-passive` | `make test-e2e-passive-with-setup` with `SCALE_TO_ZERO_ENABLED=true`, in parallel with `e2e-tests-full`; same triggers, and returns early on the same rule | `CREATE_CLUSTER=true USE_SIMULATOR=true SCALE_TO_ZERO_ENABLED=true make test-e2e-passive-with-setup` |
+| `ci-pr-checks.yaml` / `e2e-tests-no-keda` | `make test-e2e-no-keda-with-setup` with `SCALER_BACKEND=none`, on a fresh cluster with no KEDA; same triggers as `e2e-tests-passive`, and returns early on the same rule | `CREATE_CLUSTER=true USE_SIMULATOR=true SCALER_BACKEND=none make test-e2e-no-keda-with-setup` |
 | `ci-signed-commits.yaml` / `signed-commits` | fails if any commit in the PR lacks a verified signature; in the merge queue a job of the same name reports, since the PR's commits were checked already | `git log --show-signature origin/main..HEAD` |
 
 On a push to `main`, only `lint-and-test`, `deploy-scripts-check`,

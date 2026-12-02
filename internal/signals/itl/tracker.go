@@ -66,6 +66,11 @@ type Tracker struct {
 	latches map[string]tierLatch
 	// revisions holds, per key, the revision its readings are of (rollout.go).
 	revisions map[string]revisionState
+	// belowBand is each key's steady readings below the band, kept only
+	// under Admission.BaselineFromFloor (below_band.go). Cleared with the
+	// key's window (clearWindowLocked), swept with the key, and aged out at
+	// DefaultObservationMaxAge.
+	belowBand map[string]*Evidence
 }
 
 // heldSlope is a key's last fitted A, when it was fitted, and the engine
@@ -74,6 +79,39 @@ type heldSlope struct {
 	a        float64
 	fittedAt time.Time
 	args     string
+	// floorB is the intercept a was fitted through when that was the floor
+	// below the band (Admission.BaselineFromFloor), 0 otherwise: a hold
+	// pairs a with the B it was fitted through (pin), never with another.
+	floorB float64
+	// floorBAt is when floorB was last read from a floor below the band:
+	// the cycle floorIntercept admitted it, kept while a later fit pins
+	// through it held (Admission.HoldsFloorBaseline). Zero for none, or for
+	// one of unknown age (a snapshot written without it).
+	floorBAt time.Time
+	// floorBGone says floorB's floor was read under an engine or a request
+	// shape the key no longer runs: a rollout or a shape move dropped the
+	// floor's readings (clearWindowLocked, ForgetFloor). A hold of a still
+	// pairs a with floorB (pin), but a pinned fit no longer pins through it
+	// (heldFloorB).
+	floorBGone bool
+	// steady: a was fitted on steady readings, by the full fit or by the
+	// pinned fit while DefaultMinSamples of them were held
+	// (Admission.HoldsSteadySlope).
+	steady bool
+}
+
+// pin is the intercept a hold of h pairs with, for a key whose learned B is
+// baseline when learned: that B; else the floor's B h was fitted through,
+// or DefaultBaselineSec when it was fitted through that. A floor read this
+// cycle is never paired with a slope fitted through another B.
+func (h heldSlope) pin(baseline float64, learned bool) float64 {
+	switch {
+	case learned:
+		return baseline
+	case h.floorB > 0:
+		return h.floorB
+	}
+	return DefaultBaselineSec
 }
 
 // NewTracker returns an empty Tracker.
@@ -90,6 +128,7 @@ func NewTracker() *Tracker {
 		aboveSteady: map[string]*Window{},
 		latches:     map[string]tierLatch{},
 		revisions:   map[string]revisionState{},
+		belowBand:   map[string]*Evidence{},
 	}
 }
 
@@ -106,6 +145,19 @@ type Reading struct {
 	// earlier full fit. BaselineLearned is that intercept being positive, so
 	// the pinned B is this key's measurement rather than DefaultBaselineSec.
 	BaselineStored, BaselineLearned bool
+	// PinnedAtFloor says the pinned B was read through the key's floor
+	// below the band (Admission.BaselineFromFloor, floorIntercept). Floor
+	// and FloorK are that floor and the fill it was read at, read with the
+	// admission set whether or not B was pinned through it; 0 with too few
+	// readings.
+	PinnedAtFloor bool
+	Floor, FloorK float64
+	// FloorBHeld is set with PinnedAtFloor when this cycle read no B from a
+	// floor and the line was pinned through the key's last one
+	// (Admission.HoldsFloorBaseline). FloorBAt is when the B pinned through
+	// was read from a floor: this cycle when it was, zero when unknown.
+	FloorBHeld bool
+	FloorBAt   time.Time
 
 	// What the window was offered this cycle, by why a row was turned away.
 	// Offered counts the readings the window kept; BelowBand those it dropped
@@ -260,6 +312,12 @@ func (r Reading) SlopeAge(now time.Time) time.Duration {
 // light load, or above the band (SlopeHeld says so, SlopeFittedAt when the A
 // was fitted). Both holds end once the A is older than adm.SlopeHoldFor or was
 // fitted under other engine arguments than adm.Args.
+//
+// rows may be the engines of a LeaderWorkerSet group (domain.EngineRows),
+// which carry only domain.EngineReading's fields and their group's identity:
+// a ReplicaMetrics field newly read here, in Admission or in the settle must
+// be kept there too, or it reads zero on every engine
+// (TestEngineRows_CarryEveryFieldTheLineReads).
 func (t *Tracker) Observe(key, variant string, rows []domain.ReplicaMetrics, adm Admission, now time.Time) Reading {
 	var r Reading
 	lo, hi := adm.band()
@@ -352,6 +410,16 @@ func (t *Tracker) Observe(key, variant string, rows []domain.ReplicaMetrics, adm
 			r.NoK++
 		case k < lo:
 			r.BelowBand++
+			if adm.BaselineFromFloor && steady && rm.AvgITL > 0 && !math.IsInf(rm.AvgITL, 0) {
+				st := t.belowBand[key]
+				if st == nil {
+					st = &Evidence{}
+					t.belowBand[key] = st
+				}
+				// The tracker does not read a reading's sequences yet: 0 is
+				// "not read" (BelowBandByCount).
+				st.KeepBelowBand(Observation{K: k, ITLSec: rm.AvgITL, Timestamp: now, pod: rm.PodName}, 0)
+			}
 		case k > hi && !adm.atSequenceCap(rm):
 			r.AboveBand++
 			if !atOrPastKSat(k) {
@@ -371,7 +439,7 @@ func (t *Tracker) Observe(key, variant string, rows []domain.ReplicaMetrics, adm
 			// Add drops nothing the cases above let through but a k above a
 			// full cache, which the collector never reports; counted as
 			// above the band all the same.
-			if w.add(Observation{K: k, ITLSec: rm.AvgITL, Timestamp: now, settling: settling, pod: rm.PodName}) {
+			if w.add(Observation{K: k, ITLSec: rm.AvgITL, Timestamp: now, settling: settling, pod: rm.PodName, tokens: adm.readingTokens(rm)}) {
 				r.AboveBand++
 			} else {
 				r.Offered++
@@ -381,7 +449,7 @@ func (t *Tracker) Observe(key, variant string, rows []domain.ReplicaMetrics, adm
 				}
 				switch {
 				case steady:
-					sw.add(Observation{K: k, ITLSec: rm.AvgITL, Timestamp: now, pod: rm.PodName})
+					sw.add(Observation{K: k, ITLSec: rm.AvgITL, Timestamp: now, pod: rm.PodName, tokens: adm.readingTokens(rm)})
 				case settling:
 					r.Unsteady++
 					r.Settling++
@@ -423,18 +491,44 @@ func (t *Tracker) Observe(key, variant string, rows []domain.ReplicaMetrics, adm
 	}
 	r.Held, r.Ready, r.SteadyHeld, r.SteadySpread = len(obs), sw.Ready(), len(steadyObs), sw.KSpread()
 	baseline, stored := t.baselines[key]
+	var floor Observation
+	var haveFloor bool
+	if st := t.belowBand[key]; adm.BaselineFromFloor && st != nil {
+		st.PruneBelowBand(now)
+		floor, haveFloor = st.BelowBandPoint(lo)
+	}
 	t.mu.Unlock()
 
 	r.BaselineStored = stored
 	r.BaselineLearned = stored && baseline > 0
+	if haveFloor {
+		r.Floor, r.FloorK = floor.ITLSec, floor.K
+	}
+	floorB := 0.0
+	var floorBAt time.Time
 	if !r.BaselineLearned {
 		baseline = DefaultBaselineSec
+		pinned, havePinned := pinnedReadings(obs, steadyObs)
+		if haveFloor && havePinned {
+			if b, ok := floorIntercept(pinned, floor); ok {
+				baseline, floorB, floorBAt = b, b, now
+			}
+		}
+		if floorB == 0 && havePinned && adm.BaselineFromFloor && adm.HoldsFloorBaseline {
+			if b, at, ok := t.heldFloorB(key, pinned, floor, haveFloor, adm, now); ok {
+				baseline, floorB, floorBAt = b, b, at
+				r.FloorBHeld = true
+			}
+		}
 	}
 	// The fits run outside the lock: they read a copy of the window.
 	c := chooseFit(obs, steadyObs, t.fullFitReady(key, r.Ready, steadyObs, adm, now), baseline, s.MinSettledSamples)
 	if adm.TierHysteresis {
 		c, r.TierHeld = t.dwellTier(key, c, tierInputs{obs: obs, steady: steadyObs, baseline: baseline,
 			learned: r.BaselineLearned, set: r.Ready, minSettled: s.MinSettledSamples}, adm, now)
+	}
+	if adm.HoldsSteadySlope && c.tier == TierPinnedB && c.everyReading && t.holdsSteadySlope(key, adm, now) {
+		c = fitChoice{hold: true}
 	}
 	if c.tier == TierOLS {
 		// B is what is remembered as the key's: B is the hardware floor,
@@ -452,7 +546,7 @@ func (t *Tracker) Observe(key, variant string, rows []domain.ReplicaMetrics, adm
 				t.baselines[key] = c.model.B
 				t.baselineAt[key] = newestOf(steadyObs, now)
 			}
-			t.slopes[key] = heldSlope{a: c.model.A, fittedAt: now, args: adm.Args}
+			t.slopes[key] = heldSlope{a: c.model.A, fittedAt: now, args: adm.Args, steady: true}
 			t.mu.Unlock()
 		}
 		r.Model, r.Tier = c.model, TierOLS
@@ -494,7 +588,11 @@ func (t *Tracker) Observe(key, variant string, rows []domain.ReplicaMetrics, adm
 		if !have || !adm.mayHold(held, now) {
 			return aboveBandLine(r, aboveObs, aboveSteadyObs, s)
 		}
-		r.Model, r.Tier, r.SlopeHeld = Model{A: held.a, B: baseline}, TierPinnedB, true
+		r.Model, r.Tier, r.SlopeHeld = Model{A: held.a, B: held.pin(baseline, r.BaselineLearned)}, TierPinnedB, true
+		r.PinnedAtFloor = !r.BaselineLearned && held.floorB > 0
+		if r.PinnedAtFloor {
+			r.FloorBAt = held.floorBAt
+		}
 		r.SlopeFittedAt = held.fittedAt
 		return r
 	}
@@ -511,11 +609,79 @@ func (t *Tracker) Observe(key, variant string, rows []domain.ReplicaMetrics, adm
 		r.PriorBeyondReadings = r.PinnedAtBPrior && beyond
 	}
 	t.mu.Lock()
-	t.slopes[key] = heldSlope{a: heldA, fittedAt: now, args: adm.Args}
+	t.slopes[key] = heldSlope{a: heldA, fittedAt: now, args: adm.Args, floorB: floorB, floorBAt: floorBAt, steady: !c.everyReading}
 	t.mu.Unlock()
-	r.Model, r.Tier = m, TierPinnedB
+	r.Model, r.Tier, r.PinnedAtFloor = m, TierPinnedB, floorB > 0
+	r.FloorBAt = floorBAt
 	r.FitRows, r.FitPods = len(c.read), fitPods(c.read)
 	return r
+}
+
+// heldFloorB is the B key's last pinned fit was pinned through when that was
+// a floor's (heldSlope.floorB), for a cycle that reads none
+// (Admission.HoldsFloorBaseline), and when it was read from the floor.
+//
+// The floor is read from readings at most DefaultObservationMaxAge old
+// (Evidence.PruneBelowBand), so a fleet held inside the band longer than that, none of
+// its replicas below it, reads no floor; without the hold its line went back
+// to DefaultBaselineSec, and its slope stepped up with no change in load
+// (issue llm-d-incubation/llm-d-scaling-manager#333). B is the engine's own
+// floor and does not move with the load, so the last one read holds as a
+// learned B does: until a newer floor or a full fit replaces it, or the key is
+// swept. It ends sooner where the evidence says otherwise:
+//
+//   - a rollout or a shape move dropped the floor it was read from
+//     (heldSlope.floorBGone): it was read under an engine or a shape the key
+//     no longer runs, and an old shape's floor sets a B under the truth;
+//   - a slope fitted under other engine arguments (Admission.mayHold's rule);
+//   - an age past Admission.SlopeHoldFor since it was read from a floor
+//     (heldSlope.floorBAt), the horizon a held slope is kept on: a request
+//     shape that drifts too slowly to count as a move is not held against
+//     for ever. A B of unknown age (a snapshot written without the stamp) is
+//     held, as a learned B of unknown age is;
+//   - a floor read this cycle, though refused by floorIntercept, under it: a
+//     floor's ITL is an upper bound on B;
+//   - the pinned readings' low quantile under it (heldFloorContradicted): no
+//     line through it passes them, since every reading is B plus A times its
+//     fill.
+func (t *Tracker) heldFloorB(key string, pinned []Observation, floor Observation, haveFloor bool, adm Admission, now time.Time) (float64, time.Time, bool) {
+	t.mu.Lock()
+	held, have := t.slopes[key]
+	t.mu.Unlock()
+	if !have || held.floorBGone || !(held.floorB > 0) || math.IsInf(held.floorB, 0) {
+		return 0, time.Time{}, false
+	}
+	if adm.Args != "" && held.args != "" && adm.Args != held.args {
+		return 0, time.Time{}, false
+	}
+	if adm.SlopeHoldFor > 0 && !held.floorBAt.IsZero() && now.Sub(held.floorBAt) > adm.SlopeHoldFor {
+		return 0, time.Time{}, false
+	}
+	if haveFloor && floor.ITLSec > 0 && floor.ITLSec < held.floorB {
+		return 0, time.Time{}, false
+	}
+	if heldFloorContradicted(pinned, held.floorB) {
+		return 0, time.Time{}, false
+	}
+	return held.floorB, held.floorBAt, true
+}
+
+// heldFloorContradicted reports whether the pinned readings say b is above
+// the engine's intercept: their BelowBandQuantile quantile by ITL (the least
+// of fewer than ten) is under b. A quantile, not the least, as the floor
+// itself is read: one noisy reading does not end the hold.
+func heldFloorContradicted(pinned []Observation, b float64) bool {
+	xs := make([]float64, 0, len(pinned))
+	for _, o := range pinned {
+		if o.ITLSec > 0 && !math.IsInf(o.ITLSec, 0) {
+			xs = append(xs, o.ITLSec)
+		}
+	}
+	if len(xs) == 0 {
+		return false
+	}
+	slices.Sort(xs)
+	return xs[int(BelowBandQuantile*float64(len(xs)))] < b
 }
 
 // oneSidedLine is the pinned fit c, through baseline, set against the line
@@ -711,6 +877,9 @@ type fitChoice struct {
 	tier           string
 	hold, declined bool
 	read           []Observation
+	// everyReading: the pinned fit read every reading of the main window,
+	// fewer than DefaultMinSamples being steady (pinnedReadings).
+	everyReading bool
 }
 
 // chooseFit is Observe's choice of fit over a key's readings, in one place
@@ -731,11 +900,21 @@ func chooseFit(obs, steady []Observation, ready bool, baseline float64, minSettl
 	if !settled || len(pinned) < minSettled {
 		return fitChoice{hold: true}
 	}
+	every := len(steady) < DefaultMinSamples
 	m, ok := FitPinnedB(pinned, baseline)
 	if !ok {
-		return fitChoice{declined: true, read: pinned}
+		return fitChoice{declined: true, read: pinned, everyReading: every}
 	}
-	return fitChoice{model: m, tier: TierPinnedB, read: pinned}
+	return fitChoice{model: m, tier: TierPinnedB, read: pinned, everyReading: every}
+}
+
+// holdsSteadySlope reports whether key holds an A fitted on steady readings
+// that adm may hold at now (Admission.HoldsSteadySlope).
+func (t *Tracker) holdsSteadySlope(key string, adm Admission, now time.Time) bool {
+	t.mu.Lock()
+	held, have := t.slopes[key]
+	t.mu.Unlock()
+	return have && held.steady && adm.mayHold(held, now)
 }
 
 // Refitted is a line fitted again from readings a key's windows held, by the
@@ -1056,6 +1235,11 @@ func (t *Tracker) sweep(now time.Time, stale func(key string) bool, keepTraces b
 			delete(t.slopes, key)
 		}
 	}
+	for key := range t.belowBand {
+		if stale(key) {
+			delete(t.belowBand, key)
+		}
+	}
 	for key := range t.latches {
 		if stale(key) {
 			delete(t.latches, key)
@@ -1147,7 +1331,39 @@ func (t *Tracker) clearWindowLocked(key string) bool {
 			w.Clear()
 		}
 	}
+	// The floor below the band was read under the engine or shape the
+	// window was: a rollout or a shape move clears it with them, and the B a
+	// pinned fit held from it (heldSlope.floorBGone).
+	t.dropFloorLocked(key)
 	return had
+}
+
+// dropFloorLocked drops key's readings below the band, and marks the B its
+// held slope was fitted through from them as gone (heldSlope.floorBGone).
+// Called with t.mu held.
+func (t *Tracker) dropFloorLocked(key string) {
+	delete(t.belowBand, key)
+	if h, ok := t.slopes[key]; ok && h.floorB > 0 {
+		h.floorBGone = true
+		t.slopes[key] = h
+	}
+}
+
+// ForgetFloor drops key's readings below the band
+// (Admission.BaselineFromFloor): the saturation analyzer calls it while a
+// decode variant's request shape changes, whose window is kept.
+func (t *Tracker) ForgetFloor(key string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.dropFloorLocked(key)
+}
+
+// ForgetFloors drops every key's readings below the band
+// (Admission.BaselineFromFloor), for a forget of all learned state.
+func (t *Tracker) ForgetFloors() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	clear(t.belowBand)
 }
 
 // ForgetTraces drops the replicas' settle traces of every key match reports
@@ -1267,6 +1483,16 @@ type Slope struct {
 	A        float64
 	FittedAt time.Time
 	Args     string
+	// FloorB is the intercept A was fitted through when that was the floor
+	// below the band (Admission.BaselineFromFloor), 0 otherwise: restored,
+	// a hold pairs A with it, as before the restart (heldSlope.pin).
+	FloorB float64
+	// FloorBAt is when FloorB was last read from a floor (heldSlope.floorBAt),
+	// zero when unknown.
+	FloorBAt time.Time
+	// FloorBGone is heldSlope.floorBGone: a rollout or a shape move dropped
+	// FloorB's floor, so a pinned fit no longer pins through it.
+	FloorBGone bool
 }
 
 // Slopes returns a copy of every key's last fitted A.
@@ -1275,7 +1501,7 @@ func (t *Tracker) Slopes() map[string]Slope {
 	defer t.mu.Unlock()
 	out := make(map[string]Slope, len(t.slopes))
 	for key, s := range t.slopes {
-		out[key] = Slope{A: s.a, FittedAt: s.fittedAt, Args: s.args}
+		out[key] = Slope{A: s.a, FittedAt: s.fittedAt, Args: s.args, FloorB: s.floorB, FloorBAt: s.floorBAt, FloorBGone: s.floorBGone}
 	}
 	return out
 }
@@ -1295,23 +1521,40 @@ func (t *Tracker) ForgetSlopes() {
 // RestoreSlope sets the key's last A unless it already holds one: what was
 // fitted since the process started wins over what a snapshot carried. The
 // hold it allows is bounded as a live one is, from FittedAt and by Args
-// (Admission).
+// (Admission), and pairs A with the B it was fitted through (Slope.FloorB;
+// a FloorB that is not a positive finite number reads as none).
 func (t *Tracker) RestoreSlope(key string, s Slope) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if _, have := t.slopes[key]; !have {
-		t.slopes[key] = heldSlope{a: s.A, fittedAt: s.FittedAt, args: s.Args}
+		floorB, floorBAt := s.FloorB, s.FloorBAt
+		if !(floorB > 0) || math.IsInf(floorB, 0) {
+			floorB, floorBAt = 0, time.Time{}
+		}
+		t.slopes[key] = heldSlope{a: s.A, fittedAt: s.FittedAt, args: s.Args, floorB: floorB, floorBAt: floorBAt,
+			floorBGone: floorB > 0 && s.FloorBGone}
 		t.restored[key] = struct{}{}
 	}
 }
 
-// SetBaseline sets the key's intercept, of unknown age: one put back from a
-// stash carries no stamp.
+// SetBaseline sets the key's intercept, of unknown age: SetBaselineAt with a
+// zero stamp.
 func (t *Tracker) SetBaseline(key string, b float64) {
+	t.SetBaselineAt(key, b, time.Time{})
+}
+
+// SetBaselineAt sets the key's intercept and when it was last admitted: one
+// put back from a stash carries the stamp it was put aside with. A zero stamp
+// is an intercept of unknown age.
+func (t *Tracker) SetBaselineAt(key string, b float64, at time.Time) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.baselines[key] = b
-	delete(t.baselineAt, key)
+	if at.IsZero() {
+		delete(t.baselineAt, key)
+	} else {
+		t.baselineAt[key] = at
+	}
 }
 
 // WindowLen is how many readings the window filed under key holds, 0 when there

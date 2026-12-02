@@ -18,6 +18,7 @@ import (
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/capacity"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/learnrec"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/settle"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
 )
 
 // recordedTypes is every type a recorded event can reach. What a Raw or an
@@ -155,6 +156,13 @@ const (
 	// or holdGracePrefix and an analyzer's name, held as classAnalyzer holds
 	// one.
 	classHoldReason
+	// classMemoryLayout: an engine's memory-layout flags
+	// (capacity.EngineParams.MemoryLayout), "key=value" pairs joined by ';';
+	// kept when every key is a flag the parsers write and every value a
+	// number, a switch or a backend the engine defines
+	// (capacity.KnownMemoryLayout), refused otherwise. Nothing in it is
+	// renamed: a value that could be a name is refused whole.
+	classMemoryLayout
 )
 
 // holdGracePrefix is the hold reason naming the analyzer inside its grace.
@@ -180,6 +188,17 @@ var valueRules = map[string]rule{
 	"VariantName": rename("variant"), "Variants": rename("variant"),
 	"Variant": {classComposite, "variant"}, "Donor": {classComposite, "variant"},
 	"PodName": rename("pod"), "UnplacedPods": rename("pod"), "AffectedPods": rename("pod"),
+
+	// The router's view of a model-server Pod (domain.RouterEndpoint): the
+	// same Pod, so the same pseudonym, as its ReplicaMetrics row.
+	"Endpoints.Pod": rename("pod"),
+	// A router prefix producer's plugin_name: a name the router's
+	// configuration gives it.
+	"PrefixProducers.Plugin": rename("name"),
+	// The same producer's name on its predicted-cached-tokens histogram
+	// (domain.RouterPrefixBuckets).
+	"PrefixPredictedBuckets.Plugin": rename("name"),
+
 	"Image":    rename("image"),
 	"Revision": rename("revision"), "ModelRevision": rename("revision"),
 	"Token":             rename("token"),
@@ -193,6 +212,11 @@ var valueRules = map[string]rule{
 	"RateSource": {class: classVocab}, "Source": {class: classVocab}, "Excluded": {class: classVocab},
 	"Objective": {class: classVocab}, "Statistic": {class: classVocab}, "LearnedFrom": {class: classVocab},
 	"VPSource": {class: classVocab}, "Refused": {class: classVocab}, "Flags": {class: classVocab},
+	// The learner a predicted figure is published under (metrics.SLOPrediction).
+	"Learner": {class: classVocab},
+	// The model that priced it, as the class table chose it: a whatif model
+	// name, not the served model (ModelID).
+	"Predicted.Model": {class: classVocab},
 	"FlowControl":     {class: classVocab},
 	"FreshnessStatus": {class: classVocab}, "Quantity": {class: classVocab}, "Engine": {class: classVocab},
 	"Scope": {class: classVocab}, "Type": {class: classVocab}, "AnalyzerName": {class: classAnalyzer},
@@ -204,7 +228,11 @@ var valueRules = map[string]rule{
 	"Effect":      {class: classVocab}, "KvCacheDtype": {class: classVocab}, "WeightDtype": {class: classVocab},
 	"Quantization": {class: classVocab}, "KVConnector": {class: classVocab},
 	"VLLMVersionFrom":     {class: classVocab},
-	"KVOffloadingBackend": {class: classVocab}, "MemoryLayout": {class: classVocab},
+	"KVOffloadingBackend": {class: classVocab}, "MemoryLayout": {class: classMemoryLayout},
+	// The attention kind a model config reads (capacity.AttentionKind).
+	"Attention": {class: classVocab},
+	// A KV transfer's kind (domain.KVTransferOffloadLoad and the others).
+	"KVTransferRates.Kind": {class: classVocab},
 
 	"Accelerator": {classAccelerator, "accelerator"}, "AcceleratorName": {classAccelerator, "accelerator"},
 	"Answer": {classAccelerator, "accelerator"}, "Accelerators.Name": {classAccelerator, "accelerator"},
@@ -227,6 +255,22 @@ var valueRules = map[string]rule{
 	"Error": {class: classText}, "Issues": {class: classText}, "Caveats": {class: classText},
 
 	"Query": {class: classRedact}, "DecodeErr": {class: classRedact}, "Err": {class: classRedact},
+	// The model config's source can be a local path (the planner's
+	// --model-config), and its error can quote the config's own keys, which
+	// an annotation's author chose: neither passes through.
+	"ModelConfig.Source": {class: classRedact}, "ModelConfig.Error": {class: classRedact},
+	// A config's architectures name the model's family, which an export
+	// renames everywhere else: they do not pass through. The sizes do (the
+	// planner prices from them), and together they identify a public
+	// architecture as surely as its name: a hidden size, vocabulary size and
+	// latent rank name one family. So the export hides names, not the model's
+	// shape, and a fine-tuned model's sizes still name its public base. Its
+	// dtype and quantization method are a word of capacity.ModelConfigWords.
+	"ModelConfig.Architectures": {class: classRedact},
+	"ModelConfig.DType":         {class: classVocab}, "ModelConfig.QuantMethod": {class: classVocab},
+	// An external analyzer's target query names which fallback answered with a
+	// word the operator chose; how it reduces Pods is the code's own word.
+	"E": {class: classRedact}, "TargetReduce": {class: classVocab},
 	"Threshold": {class: classRedact},
 }
 
@@ -259,11 +303,13 @@ var keyRules = map[string]rule{
 
 	"HeldRoleDemand": {class: classVocab}, "HotRankDemand": {class: classVocab},
 	"RoleDemand": {class: classVocab}, "RoleStartSeconds": {class: classVocab},
-	"RoleStartSeeded":     {class: classVocab},
+	"RoleStartSeeded": {class: classVocab}, "RoleSplitDemand": {class: classVocab},
 	"AnalyzerDefinitions": {class: classVocab}, "Engines": {class: classVocab},
 	"Parameters": {class: classVocab},
 	// The joint TTFT model's inputs, keyed by input (J1).
 	"Inputs": {class: classVocab},
+	// The default TTFT model's figures, keyed by statistic (issue #440).
+	"Statistics": {class: classVocab},
 	// The composite's per-role maps, keyed by role.
 	"Holds": {class: classVocab}, "HoldReasons": {class: classVocab}, "ReleaseBound": {class: classVocab},
 	"OtherFrames": {class: classVocab}, "RoleCapacities": {class: classVocab}, "RoleSpare": {class: classVocab},
@@ -275,7 +321,7 @@ var keyRules = map[string]rule{
 // may hold. A value not here stops the export, naming the field: add the
 // word here when it is the code's own, or classify the field as a rename
 // when it is a name someone chose.
-var vocabulary = withWords(saturation.LowerBoundRoles(), withWords(ttftWords(), withWords(enginerec.Words(), setOf(
+var vocabulary = withWords(capacity.ModelConfigWords(), withWords(cacheTierWords(), withWords(saturation.LowerBoundRoles(), withWords(ttftWords(), withWords(enginerec.Words(), setOf(
 	// Roles and analyzers.
 	"both", "decode", "prefill", "saturation", "slo", "throughput", "saturation-token-based",
 	"queueing-model", "default",
@@ -289,7 +335,7 @@ var vocabulary = withWords(saturation.LowerBoundRoles(), withWords(ttftWords(), 
 	"k1-bound", "pinned-default", "slo-pinned-default", "no-output-length", "declined", "infeasible",
 	"input-invalid",
 	"itl-line", "k2", "mu", "deployment", "live", "store", "unobserved", "whole", "partial", "none",
-	"tpot", "ttft", "mean", "p50", "p90", "p95", "p99",
+	"tpot", "ttft", "mean", "p50", "p90", "p95", "p99", "avg", "median", "min", "max",
 	// Freshness, limiter scopes and types, optimizer types, toleration operators and effects.
 	"fresh", "stale-ok", "unavailable", "namespace", "cluster", "quota", "gpu-inventory", "kueue",
 	"utilization-share", "utilizationShare", "Exists", "Equal", "In", "NotIn", "DoesNotExist", "Gt", "Lt",
@@ -303,11 +349,21 @@ var vocabulary = withWords(saturation.LowerBoundRoles(), withWords(ttftWords(), 
 	// (whatifsource.VLLMVersionFromFlag, VLLMVersionFromEngineImage).
 	capacity.VLLMVersionFromAnnotation, capacity.VLLMVersionFromImageTag, "--vllm-version", "--engine-image",
 	"MultiConnector", "P2pNcclConnector", "native", "lmcache", "cpu",
+	// The attention kinds a model config reads (capacity.EngineParams.ModelConfig).
+	string(capacity.AttentionFull), string(capacity.AttentionSlidingWindow), string(capacity.AttentionMLA),
+	string(capacity.AttentionHybrid),
 	// The tier's slo.flowControl.
 	string(config.SLOFlowControlEnabled), string(config.SLOFlowControlDisabled),
 	// The redaction marker.
 	"redacted",
-))))
+))))))
+
+// cacheTierWords is what a replica's cache-tier and KV-transfer series hold:
+// the tiers of ReplicaMetrics.CachedTokenRateBySource (whatif.Sources) and
+// the kinds of ReplicaMetrics.KVTransferRates (domain.KVTransferKinds).
+func cacheTierWords() []string {
+	return slices.Concat(whatif.Sources(), domain.KVTransferKinds())
+}
 
 // withWords adds words to a set and returns it: the composite's own words
 // (enginerec.Words), read from the code that writes them.
@@ -322,7 +378,7 @@ func withWords(words []string, set map[string]bool) map[string]bool {
 // model's included.
 func ttftWords() []string {
 	return slices.Concat(constants.SLOTTFTReasons, constants.SLOTTFTVPSources, constants.SLOTTFTFlags,
-		constants.SLOTTFTJointInputs, constants.SLOTTFTJointReasons)
+		constants.SLOTTFTJointInputs, constants.SLOTTFTJointReasons, constants.SLOTTFTJointFlags)
 }
 
 func setOf(names ...string) map[string]bool {

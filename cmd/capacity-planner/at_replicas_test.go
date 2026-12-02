@@ -60,7 +60,7 @@ func TestAtReplicasGolden(t *testing.T) {
 		{"at-replicas-over", atStair("--decode", "3", "--load-seen", "20"), 0},
 		// V_P is refused on the sweep: the report answers for decode alone,
 		// which is under-provisioned at the p95: an answer, exit 0.
-		{"at-replicas-decode-only", []string{"at-replicas", "--recording", outputSpreadRun, "--tpot", "5ms"}, 0},
+		{"at-replicas-decode-only", []string{"at-replicas", "--recording", outputSpreadRun, "--tpot", "5ms"}, 3},
 		// Three shapes by four loads: the measured one, a short and a long
 		// prompt the recording never saw (EXTRAPOLATED), at two shares of each
 		// shape's knee, a stated rate and the load seen grown by a fifth. Past
@@ -168,17 +168,26 @@ func TestAtReplicas_VerdictMonotoneInN(t *testing.T) {
 }
 
 // The verdict names the role that can shrink, and is judged at the load, not
-// at the operating point: at 20 r/s, two prefill and three decode replicas
-// hold with one decode replica fewer, not with one prefill replica fewer.
+// at the operating point: at 20 r/s, two prefill and four decode replicas
+// hold with one decode replica fewer, not with one prefill replica fewer;
+// three decode replicas are what the load needs if the decode knee reads
+// 99% high, so the cut stops there (#363).
 // An over-provisioned decode carries the decode knee's caveat in its one
 // sentence; an under-provisioned fleet names the replica that makes it hold.
 func TestAtReplicas_OverProvisionedNamesTheRole(t *testing.T) {
-	rep := stairReport(t, stairQuery(2, 3, 20))
+	rep := stairReport(t, stairQuery(2, 4, 20))
 	v := rep.Shapes[0].Verdict
 	assert.Equal(t, whatifapi.VerdictOver, v.Verdict, v.Reason)
 	assert.Equal(t, []string{roleDecode}, v.Shrink)
 	assert.Equal(t, whatifapi.ScopeFleet, v.Scope)
-	assert.Contains(t, v.Summary, "decode knee unvalidated")
+	// The staircase-b decode knee is outside its validated region: the
+	// caveat says so, and the needed fleet keeps decode at the count the
+	// 0.6B goldens' 99.1% needs (#297, #363), not the 2 the point estimate
+	// would cut to.
+	assert.Contains(t, v.Summary, "decode knee outside its validated region")
+	assert.Contains(t, v.Summary, "needs 2 prefill + 3 decode (has 2 + 4)")
+	require.NotNil(t, v.Needed)
+	assert.Equal(t, 3, v.Needed.DecodeAtErrorBound)
 	require.Len(t, v.Checks, 3)
 	for _, c := range v.Checks {
 		assert.True(t, strings.HasPrefix(c.Reason, "20.00 r/s "), "each fleet is checked at the load: %s", c.Reason)
@@ -188,9 +197,15 @@ func TestAtReplicas_OverProvisionedNamesTheRole(t *testing.T) {
 		require.GreaterOrEqual(t, i, 0)
 		return v.Checks[i]
 	}
-	assert.True(t, byFleet(2, 3).Holds)
-	assert.True(t, byFleet(2, 2).Holds, byFleet(2, 2).Reason)
-	assert.False(t, byFleet(1, 3).Holds, byFleet(1, 3).Reason)
+	assert.True(t, byFleet(2, 4).Holds)
+	assert.True(t, byFleet(2, 3).Holds, byFleet(2, 3).Reason)
+	assert.False(t, byFleet(1, 4).Holds, byFleet(1, 4).Reason)
+
+	// Three decode replicas are right-sized at that load: two hold at the
+	// point estimate, but not if the decode knee reads 99% high.
+	rep = stairReport(t, stairQuery(2, 3, 20))
+	assert.Equal(t, whatifapi.VerdictRight, rep.Shapes[0].Verdict.Verdict, rep.Shapes[0].Verdict.Reason)
+	assert.Empty(t, rep.Shapes[0].Verdict.Shrink)
 
 	// Two decode replicas are right-sized at that load: one fewer of either
 	// role misses.
@@ -204,7 +219,13 @@ func TestAtReplicas_OverProvisionedNamesTheRole(t *testing.T) {
 	assert.Equal(t, whatifapi.VerdictUnder, v.Verdict, v.Reason)
 	assert.Equal(t, []string{roleDecode}, v.Grow, v.Summary)
 	require.NotNil(t, v.Needed)
-	assert.Equal(t, whatifapi.ReportNeeded{Prefill: 2, Decode: 2, MaxReplicas: whatifapi.DefaultSizeBound}, *v.Needed)
+	got := *v.Needed
+	assert.Len(t, got.FSensitivity, len(sensitivityImbalances), "two prefill pods rest on f")
+	got.FSensitivity = nil // TestAtReplicas_TheFleetNeededAtEachF
+	gpus := 4
+	assert.Equal(t, whatifapi.ReportNeeded{Prefill: 2, Decode: 2, MaxReplicas: whatifapi.DefaultSizeBound, Minimizes: whatifapi.MinimizesGPUs,
+		GPUsPerReplica: &whatifapi.FleetCounts{Prefill: 1, Decode: 1}, GPUs: &gpus,
+		DecodeAtErrorBound: 3, DecodeKneeError: decodeKneeGoldensHigh}, got)
 	assert.Contains(t, v.Summary, "needs 2 prefill + 2 decode (has 2 + 1)")
 }
 
@@ -281,7 +302,13 @@ func TestAtReplicas_LoadStatistics(t *testing.T) {
 		}
 	}
 	require.Len(t, st.ArrivalRates, st.Cycles, "one rate per cycle")
-	rep := stairReport(t, stairQuery(0, 0, 0))
+	require.NotEmpty(t, st.ServingReplicas)
+	for v, row := range st.ServingReplicas {
+		require.Len(t, row, st.Cycles, "%s: one serving count per cycle", v)
+	}
+	pq := stairQuery(0, 0, 0)
+	pq.LoadStatistic = whatifapi.LoadP95
+	rep := stairReport(t, pq)
 	l := rep.Load
 	require.NotNil(t, l.P95)
 	assert.Equal(t, whatifapi.LoadP95, l.Statistic)
@@ -327,13 +354,13 @@ func TestAtReplicas_LoadStatistics(t *testing.T) {
 }
 
 // Growth is a what-if beside the verdict, never in its place: at 20 r/s two
-// prefill and three decode replicas are over-provisioned, and asking what
+// prefill and four decode replicas are over-provisioned, and asking what
 // twice the traffic does (--load-seen-x 2) leaves that verdict, the load
 // judged and every other row as they were, and adds its own column and its
 // own verdict, which differs. "seen x2" in the loads asks the same.
 func TestAtReplicas_GrowthIsAWhatIf(t *testing.T) {
-	base := stairReport(t, stairQuery(2, 3, 20))
-	q := stairQuery(2, 3, 20)
+	base := stairReport(t, stairQuery(2, 4, 20))
+	q := stairQuery(2, 4, 20)
 	q.LoadSeenX = 2
 	grown := stairReport(t, q)
 
@@ -360,11 +387,60 @@ func TestAtReplicas_GrowthIsAWhatIf(t *testing.T) {
 
 	sh, err := whatifapi.ParseReportLoad("seen\u00d72")
 	require.NoError(t, err)
-	q = stairQuery(2, 3, 20)
+	q = stairQuery(2, 4, 20)
 	q.Loads = []whatifapi.ReportLoadAsk{sh}
 	byLoad := stairReport(t, q)
 	require.Len(t, byLoad.Shapes[0].Growth, 1)
 	assert.Equal(t, g, byLoad.Shapes[0].Growth[0])
+}
+
+// A cell prints each latency at the statistic its target is judged at, not
+// p90 whatever the SLO says (#299): with TTFT judged at p95 and TPOT at p99
+// while the tables print p50/p90 and p90, every cell is at p95 and p99, to
+// the bit what a table asked for those statistics prints, and the legend
+// names them; a TPOT target on the mean puts the mean in the cell. On this
+// staircase every p99 TPOT is refused as host-bound (#291), so the TPOT half
+// is the mean standing in, and this test exercises no p99 TPOT cell.
+func TestAtReplicas_CellAtTheSLOStatistics(t *testing.T) {
+	q := stairQuery(2, 3, 20)
+	q.TTFTPercentiles = []float64{0.5, 0.9}
+	q.TTFT = &whatifapi.ReportTarget{Seconds: 2, Percentile: 0.95}
+	q.TPOT = &whatifapi.ReportTarget{Seconds: 0.030, Percentile: 0.99}
+	rep := stairReport(t, q)
+	at := stairQuery(2, 3, 20)
+	at.TTFTPercentiles, at.TPOTPercentile = []float64{0.95}, 0.99
+	at.TTFT, at.TPOT = q.TTFT, q.TPOT
+	want := stairReport(t, at)
+	rows, wantRows := rep.Shapes[0].Table, want.Shapes[0].Table
+	require.Len(t, wantRows, len(rows))
+	valued := 0
+	for i, row := range rows {
+		c := row.Cell
+		assert.Equal(t, "p95", c.TTFT.Statistic, row.Label)
+		assert.Equal(t, wantRows[i].TTFT[0].Figure, c.TTFT.Figure, row.Label)
+		if c.TPOT.Statistic == whatifapi.ReportStatisticName(0) {
+			assert.Nil(t, wantRows[i].TPOTPercentile.Value, "%s: the mean stands in only where the p99 is refused", row.Label)
+			// On the staircase the p99 TPOT is refused as host-bound
+			// (#291), so the cell's TPOT is the mean standing in.
+			if c.TTFT.Value != nil && c.TPOT.Value != nil {
+				valued++
+			}
+			continue
+		}
+		assert.Equal(t, "p99", c.TPOT.Statistic, row.Label)
+		assert.Equal(t, wantRows[i].TPOTPercentile.Figure, c.TPOT.Figure, row.Label)
+		if c.TTFT.Value != nil && c.TPOT.Value != nil {
+			valued++
+		}
+	}
+	assert.Positive(t, valued, "a cell with both figures")
+	assert.Contains(t, summaryText(rep), "cell = TTFT p95 ms / TPOT p99 ms")
+
+	q.TPOT = &whatifapi.ReportTarget{Seconds: 0.030}
+	for _, row := range stairReport(t, q).Shapes[0].Table {
+		assert.Equal(t, whatifapi.ReportStatisticName(0), row.Cell.TPOT.Statistic, row.Label)
+		assert.Equal(t, row.TPOTMean, row.Cell.TPOT.Figure, row.Label)
+	}
 }
 
 // at-replicas prices on the paths the other questions take: on the same
@@ -438,6 +514,25 @@ func TestAtReplicas_APIIsTheCommand(t *testing.T) {
 	want.Source.Recording = ""
 	assert.Equal(t, want, got)
 	assert.Contains(t, got.Shapes[0].Assumed, "arrivals Ca^2 2 (--arrival-cv2)", "the stated Ca^2 is priced")
+
+	// The load seen, not stated: the API reads the load's shape off the only
+	// decode variant, which it does not name, and prices the shape "load" as
+	// the command does.
+	code, body = apiPost(t, h, "/v1/report", whatifapi.ReportRequest{InputsID: in.InputsID,
+		Fleet: &whatifapi.FleetKnob{Decode: ip(3)}, Shapes: []string{"measured", "load"},
+		SLO:    &whatifapi.SLORequest{TTFT: &whatifapi.Objective{Statistic: "p90", Target: fp(2)}, TPOT: &whatifapi.Objective{Statistic: statMean, Target: fp(0.030)}},
+		Assume: &whatifapi.Assume{VP: fp(200000), A: fp(0.020)}})
+	require.Equal(t, http.StatusOK, code, "%s", body)
+	var seen whatifapi.ReportResponse
+	require.NoError(t, json.Unmarshal(body, &seen))
+	text, exit = runCmd(t, atStair("--decode", "3", "--shape", "measured", "--shape", "load", "-o", "json")...)
+	require.Equal(t, 0, exit, text)
+	var cmd whatifapi.ReportResponse
+	require.NoError(t, json.Unmarshal([]byte(text), &cmd))
+	require.Len(t, seen.Shapes, 2)
+	require.NotNil(t, seen.Shapes[0].LoadShape, "the served report reads the load's shape")
+	assert.Equal(t, cmd.Shapes[0].LoadShape, seen.Shapes[0].LoadShape)
+	assert.Equal(t, cmd.Shapes[1].InputTokens, seen.Shapes[1].InputTokens, "the shape load is the load's cycles'")
 }
 
 // A report asked wrongly is refused before anything is priced.
@@ -454,6 +549,7 @@ func TestAtReplicas_RefusesABadQuestion(t *testing.T) {
 		{"ttft without a unit", atStair("--ttft", "2"), "--ttft"},
 		{"tpot percentile 100", atStair("--tpot-percentile", "100"), "--tpot-percentile"},
 		{"a flag it does not read", atStair("--ps-onsets"), "--ps-onsets"},
+		{"the router-wait switch it does not read", atStair("--router-wait-in-prefill"), "--router-wait-in-prefill"},
 		{"a load statistic it does not know", atStair("--load-statistic", "p99"), "--load-statistic"},
 		{"a load statistic and a stated load", atStair("--load-statistic", "peak", "--load-seen", "20"), "--load-statistic"},
 		{"a growth of 0", atStair("--load", "seen x0"), "--load"},
@@ -537,7 +633,7 @@ func TestAtReplicas_NeededFleetHolds(t *testing.T) {
 	for _, c := range []struct {
 		np, nd int
 		load   float64
-	}{{2, 2, 0}, {2, 1, 20}, {3, 4, 0}} {
+	}{{2, 2, 0}, {2, 1, 20}, {3, 7, 0}} {
 		t.Run(fmt.Sprintf("%d+%d", c.np, c.nd), func(t *testing.T) {
 			rep := stairReport(t, stairQuery(c.np, c.nd, c.load))
 			v := rep.Shapes[0].Verdict
@@ -554,7 +650,9 @@ func TestAtReplicas_NeededFleetHolds(t *testing.T) {
 			if n.Prefill > 1 {
 				assert.False(t, holds(n.Prefill-1, n.Decode), "%d + %d at %.2f r/s", n.Prefill-1, n.Decode, load)
 			}
-			if n.Decode > 1 {
+			// A decode cut stops at the count the decode knee's error bound
+			// needs (#363): one fewer may hold at the point estimate.
+			if n.Decode > 1 && (n.Decode >= c.nd || n.Decode != n.DecodeAtErrorBound) {
 				assert.False(t, holds(n.Prefill, n.Decode-1), "%d + %d at %.2f r/s", n.Prefill, n.Decode-1, load)
 			}
 			assert.Contains(t, v.Summary, fmt.Sprintf("needs %d prefill + %d decode (has %d + %d)", n.Prefill, n.Decode, c.np, c.nd))
@@ -562,13 +660,13 @@ func TestAtReplicas_NeededFleetHolds(t *testing.T) {
 	}
 }
 
-// The verdict judges each role on its own: three prefill and four decode
+// The verdict judges each role on its own: three prefill and seven decode
 // replicas at the staircase's p95 have a decode replica to spare even at the
-// peak, and no prefill to spare, prefill being 1.9% under its operating
-// point; the sentence says both, and the f the third prefill pod is priced
-// with, which no run learned.
+// peak (six meet the decode knee's error bound), and no prefill to spare,
+// prefill being 2.0% under its operating point; the sentence says both, and
+// the f the third prefill pod is priced with, which no run learned.
 func TestAtReplicas_ShrinkIsPerRole(t *testing.T) {
-	v := stairReport(t, stairQuery(3, 4, 0)).Shapes[0].Verdict
+	v := stairReport(t, stairQuery(3, 7, 0)).Shapes[0].Verdict
 	assert.Equal(t, whatifapi.VerdictOver, v.Verdict, v.Summary)
 	assert.Equal(t, []string{roleDecode}, v.Shrink)
 	require.Len(t, v.Roles, 2)
@@ -579,14 +677,98 @@ func TestAtReplicas_ShrinkIsPerRole(t *testing.T) {
 	assert.True(t, byRole[roleDecode].Spare)
 	assert.Contains(t, byRole[roleDecode].Detail, "even at the peak 43.2 r/s")
 	assert.False(t, byRole[rolePrefill].Spare)
-	assert.Contains(t, byRole[rolePrefill].Detail, "1.9% under its operating point")
+	assert.Contains(t, byRole[rolePrefill].Detail, "2.0% under its operating point")
 	assert.Contains(t, v.Summary, "prefill f 1.5 assumed at 3 pods")
 
 	// Stated at the peak, decode still has one to spare and prefill is past
 	// its edge: the fleet is under-provisioned, and the fleet it needs has
-	// one decode replica fewer than it runs.
-	v = stairReport(t, stairQuery(3, 4, 43.24)).Shapes[0].Verdict
+	// one decode replica fewer than it runs: the six the decode knee's error
+	// bound needs, not the three the point estimate would cut to. An UNDER
+	// verdict's trade cuts decode no lower than an OVER verdict's (#363).
+	v = stairReport(t, stairQuery(3, 7, 43.24)).Shapes[0].Verdict
 	assert.Equal(t, whatifapi.VerdictUnder, v.Verdict, v.Summary)
 	require.NotNil(t, v.Needed)
-	assert.Less(t, v.Needed.Decode, 4, v.Summary)
+	assert.Less(t, v.Needed.Decode, 7, v.Summary)
+	assert.Equal(t, 6, v.Needed.DecodeAtErrorBound, v.Summary)
+	assert.Equal(t, v.Needed.DecodeAtErrorBound, v.Needed.Decode, v.Summary)
+}
+
+// TestNoRoleHint: two variants a capture read as both roles (a P/D fleet with
+// no role map) get the role-map hint, not only "name one"; a real decode
+// variant among them, or none read as both, gets nothing added.
+func TestNoRoleHint(t *testing.T) {
+	pv := func(role string) pricedVariant {
+		return pricedVariant{state: learnreplay.VariantState{Variant: "v-" + role, Role: role}}
+	}
+	assert.Contains(t, noRoleHint([]pricedVariant{pv("both"), pv("")}), "--role-of")
+	for _, vs := range [][]pricedVariant{{pv("decode"), pv("decode")}, {pv("both"), pv("decode")}} {
+		assert.Empty(t, noRoleHint(vs), "roles %s, %s", vs[0].state.Role, vs[1].state.Role)
+	}
+}
+
+// The fleet needed never cuts a role the verdict says has no spare: four
+// prefill and seven decode replicas at the staircase's p95 (41.7 r/s) have a
+// decode replica to spare even at the peak (43.2 r/s), and no prefill to
+// spare, since three prefill replicas hold at the p95 but miss at the peak.
+// The fleet needed was once found at the p95 alone, and said "needs 3
+// prefill + 3 decode (has 4 + 4)" right after "prefill: no spare".
+func TestAtReplicas_NeededKeepsARoleWithNoSpare(t *testing.T) {
+	v := stairReport(t, stairQuery(4, 7, 0)).Shapes[0].Verdict
+	require.Equal(t, whatifapi.VerdictOver, v.Verdict, v.Summary)
+	assert.Equal(t, []string{roleDecode}, v.Shrink)
+	require.NotNil(t, v.Needed, v.Summary)
+	// Decode is cut to the 6 the decode knee's error bound needs (#363).
+	assert.Equal(t, whatifapi.ReportNeeded{Prefill: 4, Decode: 6, MaxReplicas: whatifapi.DefaultSizeBound},
+		whatifapi.ReportNeeded{Prefill: v.Needed.Prefill, Decode: v.Needed.Decode, MaxReplicas: v.Needed.MaxReplicas}, v.Summary)
+	assert.Contains(t, v.Summary, "prefill: no spare: one fewer misses at the peak 43.2 r/s")
+	assert.Contains(t, v.Summary, "needs 4 prefill + 6 decode (has 4 + 7)")
+	for _, alt := range v.Needed.Alternatives {
+		assert.GreaterOrEqual(t, alt.Prefill, 4, "alternative %d + %d: %s", alt.Prefill, alt.Decode, v.Summary)
+	}
+}
+
+// Across fleets over-provisioned at the staircase's p95, the fleet needed
+// and the roles agree: a role with no spare is cut only in trade for more
+// of the other role, and the fleet needed is smaller than the one judged.
+// Spares are judged one role at a time, so with two the fewest in all may
+// cut only one of them. The 16k-prompt shape is judged at TTFT p95, where
+// decode admission sets most of its TTFT. Every fleet here is
+// over-provisioned: one that is not fails rather than skips.
+func TestAtReplicas_NeededAgreesWithSpare(t *testing.T) {
+	for _, c := range []struct {
+		shape  string
+		np, nd int
+	}{{"measured", 3, 7}, {"measured", 4, 8}, {"measured", 5, 4}, {"measured", 5, 5},
+		{"measured", 4, 7}, {"16k/200/0.3", 5, 12}, {"16k/200/0.3", 6, 7}, {"16k/200/0.3", 8, 10}} {
+		np, nd := c.np, c.nd
+		t.Run(fmt.Sprintf("%s %d+%d", c.shape, np, nd), func(t *testing.T) {
+			q := stairQuery(np, nd, 0)
+			if c.shape != "measured" {
+				sh, err := whatifapi.ParseReportShape(c.shape)
+				require.NoError(t, err)
+				q.TTFT.Percentile = 0.95
+				q.Shapes = []whatifapi.ReportShapeAsk{sh}
+			}
+			v := stairReport(t, q).Shapes[0].Verdict
+			require.Equal(t, whatifapi.VerdictOver, v.Verdict, v.Summary)
+			require.NotNil(t, v.Needed, v.Summary)
+			has := map[string]int{rolePrefill: np, roleDecode: nd}
+			got := map[string]int{rolePrefill: v.Needed.Prefill, roleDecode: v.Needed.Decode}
+			assert.Less(t, v.Needed.Prefill+v.Needed.Decode, np+nd, v.Summary)
+			for _, r := range v.Roles {
+				other := rolePrefill
+				if r.Role == rolePrefill {
+					other = roleDecode
+				}
+				if r.Spare || got[r.Role] >= has[r.Role] {
+					continue
+				}
+				// A role with no spare is cut: only in trade for more of
+				// the other, and the sentence says so.
+				assert.Greater(t, got[other], has[other], "%s has no spare but is cut: %s", r.Role, v.Summary)
+				assert.Contains(t, v.Grow, other, v.Summary)
+				assert.Contains(t, v.Summary, "trading "+r.Role+" for "+other)
+			}
+		})
+	}
 }

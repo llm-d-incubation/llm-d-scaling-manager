@@ -28,11 +28,12 @@ import (
 
 var ttftReadNames = []string{
 	registration.QueryQueueMin, registration.QueryComputedTokensBuckets, registration.QueryAvgKVTransferTime,
+	registration.QueryAvgQueueTime, registration.QueryAvgPrefillTime,
 }
 
 var ttftRecordOnlyNames = []string{
-	registration.QueryPromptTokensBuckets, registration.QueryTTFTBuckets, registration.QueryAvgQueueTime,
-	registration.QueryQueueTimeBuckets, registration.QueryAvgPrefillTime, registration.QueryTPOTBuckets,
+	registration.QueryPromptTokensBuckets, registration.QueryTTFTBuckets,
+	registration.QueryQueueTimeBuckets, registration.QueryTPOTBuckets,
 }
 
 // askedIn runs one cycle over namespaces, two models each, reading the TTFT
@@ -75,8 +76,9 @@ func TestTTFTReadQueries_OncePerNamespaceWithATarget(t *testing.T) {
 }
 
 // The budget: what a target adds to a namespace's replica queries a cycle, by
-// engine. Three on vLLM, and on a mixed namespace one more, SGLang's variant
-// of the queue minimum. Recording adds to the scaling queries, as ever.
+// engine. Five on vLLM, and on a mixed namespace two more: SGLang's
+// variants of the queue minimum and of the mean queue time. Recording adds
+// to the scaling queries, as ever.
 func TestTTFTReadQueries_TheBudget(t *testing.T) {
 	vllm := []inferenceengine.Engine{inferenceengine.EngineVLLM}
 	sglang := []inferenceengine.Engine{inferenceengine.EngineSGLang}
@@ -92,9 +94,9 @@ func TestTTFTReadQueries_TheBudget(t *testing.T) {
 		ttft    int
 		record  int
 	}{
-		{"vLLM", vllm, 26, 29, 35},
-		{"SGLang", sglang, 26, 29, 35},
-		{"mixed", mixed, 45, 49, 59},
+		{"vLLM", vllm, 27, 32, 52},
+		{"SGLang", sglang, 27, 32, 52},
+		{"mixed", mixed, 46, 53, 76},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.Equal(t, tc.scaling, count(tc.engines, false, false), "scaling")
@@ -144,7 +146,7 @@ func TestTTFTReadQueries_TheNamespacesAreTheCyclesOwn(t *testing.T) {
 	assert.False(t, c.readsTTFTInputs("ns"))
 }
 
-// A failed query of the three is counted once per query sent, not per model
+// A failed query of the five is counted once per query sent, not per model
 // reading it from the memo, under its own type and with no recording on.
 func TestTTFTReadQueries_FailureCountedOnceUnderItsOwnType(t *testing.T) {
 	registry := promclient.NewRegistry()
@@ -154,12 +156,12 @@ func TestTTFTReadQueries_FailureCountedOnceUnderItsOwnType(t *testing.T) {
 	}}
 	c := NewReplicaMetricsCollector(src, nil, nil, nil, nil)
 	askedIn(c, src, map[string]bool{"ns": true}, "ns")
-	assert.Equal(t, 3.0, errorsOfType(t, registry, constants.QueryTypeTTFTInputs))
+	assert.Equal(t, 5.0, errorsOfType(t, registry, constants.QueryTypeTTFTInputs))
 	assert.Zero(t, errorsOfType(t, registry, constants.QueryTypeLearnerRecording))
 }
 
 // A namespace with a target pays no log line: at the shipped verbosity a
-// collection logs the same with the three queries on as with them off, and
+// collection logs the same with the five queries on as with them off, and
 // with each of them failing.
 func TestTTFTReadQueries_AddNoLogLine(t *testing.T) {
 	lines := func(targets map[string]bool, fail bool) int {
@@ -191,7 +193,7 @@ func TestTTFTReadQueries_AddNoLogLine(t *testing.T) {
 	assert.Equal(t, lines(nil, false), lines(target, true), "with the queries failing")
 }
 
-// The three reach the row through the real parse path with no recording on,
+// The five reach the row through the real parse path with no recording on,
 // and the record-only ones do not.
 func TestTTFTInputs_ReachTheRowInANamespaceWithATarget(t *testing.T) {
 	series := map[string]model.Value{
@@ -199,6 +201,7 @@ func TestTTFTInputs_ReachTheRowInANamespaceWithATarget(t *testing.T) {
 		registration.QueryAvgKVTransferTime:     presenceSample(0.03),
 		registration.QueryComputedTokensBuckets: ttftBucketSamples("test-model", map[string]float64{"1000": 1, "+Inf": 2}),
 		registration.QueryAvgPrefillTime:        presenceSample(0.5),
+		registration.QueryAvgQueueTime:          presenceSample(0.002),
 		registration.QueryPromptTokensBuckets:   ttftBucketSamples("test-model", map[string]float64{"+Inf": 2}),
 	}
 	rows := func(targets map[string]bool) domain.ReplicaMetrics {
@@ -216,13 +219,21 @@ func TestTTFTInputs_ReachTheRowInANamespaceWithATarget(t *testing.T) {
 	assert.True(t, on.AvgKVTransferTimeKnown)
 	assert.Equal(t, 0.03, on.AvgKVTransferTime)
 	assert.Equal(t, []domain.LengthBucket{{UpperBound: 1000, Rate: 1}, {UpperBound: math.Inf(1), Rate: 2}}, on.ComputedTokensBuckets)
-	assert.False(t, on.AvgPrefillTimeKnown, "record-only")
+	// The joint window's queue-free minutes read the mean prefill time: a
+	// controller that records nothing reads it too.
+	assert.True(t, on.AvgPrefillTimeKnown, "read with a TTFT target")
+	assert.Equal(t, 0.5, on.AvgPrefillTime)
+	// So does the prefill busy share, which subtracts the mean queue time.
+	assert.True(t, on.AvgQueueTimeKnown, "read with a TTFT target")
+	assert.Equal(t, 0.002, on.AvgQueueTime)
 	assert.Nil(t, on.PromptTokensBuckets, "record-only")
 
 	off := rows(map[string]bool{"elsewhere": true})
 	assert.False(t, off.QueueMinKnown)
 	assert.False(t, off.AvgKVTransferTimeKnown)
 	assert.Nil(t, off.ComputedTokensBuckets)
+	assert.False(t, off.AvgPrefillTimeKnown)
+	assert.False(t, off.AvgQueueTimeKnown)
 }
 
 // A pod that exports the series not at all, which is every SGLang pod and
@@ -241,6 +252,12 @@ func TestTTFTInputs_AMissingSeriesReadsUnknown(t *testing.T) {
 		assert.False(t, rm.AvgKVTransferTimeKnown, name)
 		assert.Zero(t, rm.AvgKVTransferTime, name)
 		assert.Nil(t, rm.ComputedTokensBuckets, name)
+		// The mean queue time unknown, the prefill busy share compares the
+		// whole TTFT, as in a namespace without a target.
+		assert.False(t, rm.AvgQueueTimeKnown, name)
+		assert.Zero(t, rm.AvgQueueTime, name)
+		assert.False(t, rm.AvgPrefillTimeKnown, name)
+		assert.Zero(t, rm.AvgPrefillTime, name)
 	}
 	absent := collectParsedCycle(t, nil, nil, nil, begin)
 	require.Len(t, absent, 1)
@@ -250,6 +267,8 @@ func TestTTFTInputs_AMissingSeriesReadsUnknown(t *testing.T) {
 		registration.QueryQueueMin:              presenceSample(math.NaN()),
 		registration.QueryAvgKVTransferTime:     presenceSample(math.NaN()),
 		registration.QueryComputedTokensBuckets: ttftBucketSamples("test-model", map[string]float64{"+Inf": math.NaN()}),
+		registration.QueryAvgQueueTime:          presenceSample(math.NaN()),
+		registration.QueryAvgPrefillTime:        presenceSample(math.NaN()),
 	}, nil, nil, begin)
 	require.Len(t, nan, 1)
 	check("NaN", nan[0])
@@ -257,14 +276,15 @@ func TestTTFTInputs_AMissingSeriesReadsUnknown(t *testing.T) {
 	failed := collectParsedCycle(t, nil, map[string]bool{
 		registration.QueryQueueMin: true, registration.QueryAvgKVTransferTime: true,
 		registration.QueryComputedTokensBuckets: true,
+		registration.QueryAvgQueueTime:          true, registration.QueryAvgPrefillTime: true,
 	}, nil, begin)
 	require.Len(t, failed, 1)
 	check("failed", failed[0])
 }
 
 // The query names the failure counter and the log carry are the logical ones
-// a mixed namespace splits by engine: SGLang's queue minimum is one of the
-// three too.
+// a mixed namespace splits by engine: SGLang's queue minimum and mean queue
+// time are among them too.
 func TestTTFTReadQueries_AMixedNamespaceTypesBothVariants(t *testing.T) {
 	mixed := []inferenceengine.Engine{inferenceengine.EngineVLLM, inferenceengine.EngineSGLang}
 	got := buildEngineQueryList(mixed, ttftReadEngineSpecificQueries, ttftReadAgnosticQueries)
@@ -272,5 +292,6 @@ func TestTTFTReadQueries_AMixedNamespaceTypesBothVariants(t *testing.T) {
 	sglang := registration.EngineQuery(inferenceengine.EngineSGLang, registration.QueryQueueMin)
 	assert.Contains(t, got, sglang)
 	assert.True(t, strings.Contains(sglang, registration.QueryQueueMin))
-	assert.Len(t, got, 4)
+	assert.Contains(t, got, registration.EngineQuery(inferenceengine.EngineSGLang, registration.QueryAvgQueueTime))
+	assert.Len(t, got, 7, "two engine-specific queries for each engine, and three agnostic")
 }

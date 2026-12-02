@@ -32,12 +32,14 @@ Three things decide whether a scale-up helps:
 
 None are scaling-manager settings; they are properties of the model server.
 `make workload-patch` writes the first two. It also writes the engine compile
-cache mount and variables (`VLLM_CACHE_ROOT`, `FLASHINFER_WORKSPACE_DIR`,
+cache mount and variables (`VLLM_CACHE_ROOT`, `FLASHINFER_WORKSPACE_BASE`,
 `TRITON_CACHE_DIR`), but the storage behind them must exist first: a node
 directory from `make engine-cache`, or a claim you already have
 (`LLMSM_ENGINE_CACHE_CLAIM`). Applying that half is its own opt-in
 ([Engine caches on the node's disk](#engine-caches-on-the-nodes-disk)). The
 rest of the start path is a checklist, below.
+If another component owns the caches, see
+[An external cache manager](#an-external-cache-manager).
 
 > Part of the [deployment guide](../../deploy/). For what to watch once it is
 > running, see [Watching what the scaling manager decides](monitoring.md).
@@ -61,7 +63,7 @@ Deployment has `.spec.template`.
 | 7 | `preStop` hook on the engine container and `terminationGracePeriodSeconds` above it | every scale-down cuts in-flight streams | `make workload-patch NAMESPACE=<ns>` names workloads without a drain ([below](#draining-before-scale-down)) |
 | 8 | Weights read from a mounted model cache | every scale-up is a download | `make workload-patch NAMESPACE=<ns>` reports `RE-DOWNLOADS ITS WEIGHTS` ([below](#weights-and-the-model-cache)) |
 | 9 | Fast start: image held on the GPU nodes, short probe period | each scale-up pays the pull | `make prepull-status NAMESPACE=<ns>` ([below](#the-rest-of-the-start-path)) |
-| 10 | Engine compile caches (`VLLM_CACHE_ROOT`, `FLASHINFER_WORKSPACE_DIR`, `TRITON_CACHE_DIR`) and Python bytecode (`PYTHONPYCACHEPREFIX`, any Python engine) on a path that outlives the pod | every replica recompiles: about 14 s of torch.compile against about 3 s cached, and about 11 s of bytecode | `make engine-cache-status NAMESPACE=<ns>`; `make workload-patch` reports `COMPILES FROM NOTHING` or `RECOMPILES ITS PYTHON BYTECODE` ([below](#engine-caches-on-the-nodes-disk)) |
+| 10 | Engine compile caches (`VLLM_CACHE_ROOT`, `FLASHINFER_WORKSPACE_BASE`, `TRITON_CACHE_DIR`) and Python bytecode (`PYTHONPYCACHEPREFIX`, any Python engine) on a path that outlives the pod | every replica recompiles: about 14 s of torch.compile against about 3 s cached, and about 11 s of bytecode | `make engine-cache-status NAMESPACE=<ns>`; `make workload-patch` reports `COMPILES FROM NOTHING` or `RECOMPILES ITS PYTHON BYTECODE` ([below](#engine-caches-on-the-nodes-disk)) |
 | 11 | A ScaledObject whose trigger is `external-push` with this `modelID` | nothing scales it — the controller has no watch of its own | `kubectl get scaledobject -n <ns> -o custom-columns='NAME:.metadata.name,MODEL:.spec.triggers[0].metadata.modelID,READY:.status.conditions[0].status'` |
 
 ## Weights and the model cache
@@ -94,7 +96,9 @@ the same order as a cold start.
 The disk is not the reason. Measured with direct I/O, the shared RWX PVC reads
 at ~1.8 GB/s and local NVMe at ~5.2 GB/s, so an 8B model is a few seconds of
 I/O. The cost is the *load*: parsing safetensors, sharding and copying to the
-device runs at about 2 GB/s even from page cache.
+device runs at about 2 GB/s even from page cache. On a cold page cache the
+loader flags in [Weights on the node's disk](#weights-on-the-nodes-disk) cut
+it by a quarter or more.
 
 So the cache removes the *download*, not the *load*, and faster storage does not
 remove the load either. That takes a different mechanism: keeping a process
@@ -124,7 +128,7 @@ LeaderWorkerSet), with or without a benchmark harness:
 |---|---|
 | **Nothing installed at container start.** | The container's command runs the engine and nothing else: no `apt`, `pip`, `curl` or clone before it. Anything the engine needs is in the image. A start that depends on a package mirror is as slow as the mirror that day, which is the one term that makes start time *vary* between otherwise identical replicas. |
 | **`startupProbe` period.** | `periodSeconds` of a few seconds; a probe that fires every 30 s reports a started engine up to 30 s late, every time. Keep the time budget by raising `failureThreshold` (period 5 with threshold 360 is the same 30 minutes as period 30 with threshold 60). The first probes fail on connection refused while the server binds; that is what the threshold is for. |
-| **Engine caches that outlive the pod.** | vLLM writes its torch.compile artefacts, the FlashInfer autotune table and Triton's JIT cache under `/tmp` unless told otherwise, so every replica recompiles from nothing. Point `VLLM_CACHE_ROOT`, `FLASHINFER_WORKSPACE_DIR` and `TRITON_CACHE_DIR` at a read-write path that outlives the pod and the second replica finds the first one's. The best home is the node's own disk -- [Engine caches on the node's disk](#engine-caches-on-the-nodes-disk), `make engine-cache` -- a shared RWX claim is the other. If the model claim is mounted read-only, use another claim rather than mounting it a second time: a CSI driver publishes a claim once per pod, and the second mount inherits read-only. And make the engine tolerate a cache path that turns out not to be writable -- a storage hiccup must cost one compile, not the replica; vLLM fails hard on a read-only cache directory unless the variable is unset first. The cache is keyed by a hash of the engine config, so a changed model, flag or version misses rather than hits stale. Python bytecode is the same kind of cache, for any Python engine: set `PYTHONPYCACHEPREFIX` beside them, one directory per image ([Python bytecode](#python-bytecode); about 11 s per start). |
+| **Engine caches that outlive the pod.** | vLLM keeps its torch.compile artefacts and its FlashInfer autotune results, FlashInfer its JIT kernels and Triton its JIT cache inside the container unless told otherwise, so every replica recompiles from nothing. Point `VLLM_CACHE_ROOT`, `FLASHINFER_WORKSPACE_BASE` and `TRITON_CACHE_DIR` at a read-write path that outlives the pod and the second replica finds the first one's. The best home is the node's own disk -- [Engine caches on the node's disk](#engine-caches-on-the-nodes-disk), `make engine-cache` -- a shared RWX claim is the other. If the model claim is mounted read-only, use another claim rather than mounting it a second time: a CSI driver publishes a claim once per pod, and the second mount inherits read-only. And make the engine tolerate a cache path that turns out not to be writable -- a storage hiccup must cost one compile, not the replica; vLLM fails hard on a read-only cache directory unless the variable is unset first. The cache is keyed by a hash of the engine config, so a changed model, flag or version misses rather than hits stale. Python bytecode is the same kind of cache, for any Python engine: set `PYTHONPYCACHEPREFIX` beside them, one directory per image ([Python bytecode](#python-bytecode); about 11 s per start). |
 | **The image is already on the node.** | An engine image is 10-20 GB; a node that has to pull it adds a minute or more before the container even starts, and the kubelet evicts unused images under disk pressure, so "it was pulled once" does not stay true. `make prepull IMAGES=<image> NAMESPACE=<ns>` holds the image open on every accelerator node (one DaemonSet per image, the image itself asleep, no accelerator requested), and `make prepull-status` says per node whether the kubelet has it -- see [Holding the image on the nodes](#holding-the-image-on-the-nodes). With the image held, a pinned tag should pull `IfNotPresent`: `Always` contacts the registry at every start for a digest that cannot have changed. |
 | **The weights** | are the [section above](#weights-and-the-model-cache) -- the download; for a large model, also [Weights on the node's disk](#weights-on-the-nodes-disk) -- the read. |
 
@@ -423,14 +427,61 @@ says so when the cluster has SecurityContextConstraints:
   it as `excluded` and leaves it out of the count, since no engine can start
   there either. Nothing in the namespace fixes that node.
 
-On node-local NVMe use the engine's default loader (memory-mapped
-safetensors); `--safetensors-load-strategy prefetch` is for network filesystems
-and buys nothing here. Direct-I/O, many-thread loaders are a further step, not
-measured here.
+On node-local NVMe the loader still matters when the page cache is cold.
+`--safetensors-load-strategy prefetch` cuts the weights load by a quarter to a
+third, and the `instanttensor` loader (direct I/O) by a little more. To
+`/health` that is 5 to 25 s, about 10 to 18 % of the start. These are engine
+arguments: add them to the `vllm serve` arguments of your Deployment or
+LeaderWorkerSet, and check that `vllm serve --help=all` lists the flag (or the
+`--load-format` choice) in your vLLM version. Measured on one H200 node, vLLM
+0.34.0, the image and compile caches warm from one earlier start, the model's
+pages dropped from the page cache before each start; median of three starts
+(the weights load is the slowest rank's, from the engine log; `/health` is
+counted from container start):
+
+| Loader flags | Qwen3-32B load | Qwen3-32B to `/health` | Qwen3-235B-A22B-FP8 load | Qwen3-235B-A22B-FP8 to `/health` |
+| --- | ---: | ---: | ---: | ---: |
+| none (default, memory-mapped) | 17.6 s | 53.1 s | 61.4 s | 142.6 s |
+| `--safetensors-load-strategy prefetch` | 13.1 s | 47.7 s | 41.5 s | 122.0 s |
+| `--load-format instanttensor` | 11.0 s | 46.0 s | 37.7 s | 117.9 s |
+| `--enable-ep-weight-filter` | - | - | 35.1 s | 117.3 s |
+| `--enable-ep-weight-filter` and prefetch | - | - | 39.9 s | 123.0 s |
+
+Qwen3-32B: TP=1, 61 GiB. Qwen3-235B-A22B-FP8: TP=4 with
+`--enable-expert-parallel`, 223 GiB.
+
+- **`instanttensor`** reads around the page cache: after a start, under 0.2 %
+  of the model is in memory, so it pays its own read on every start. Choose it
+  where every start is cold, such as nodes that release the page cache (next
+  paragraph). Where the page cache is kept, the default loader's later starts
+  may be faster (not measured on 0.34). It needs an image that ships the
+  `instanttensor` package; check with `python3 -c 'import instanttensor'` in
+  the image.
+- **`--enable-ep-weight-filter`** gave the shortest load on the MoE (35.1 s),
+  tied `instanttensor` to `/health`, and leaves the page cache warm. It does
+  nothing without `--enable-expert-parallel` or with `--enable-eplb`. On one
+  node each rank parses only its own experts, but every expert is local to
+  some rank, so the node still reads the whole model (223 GiB in every row).
+  Do not combine it with prefetch, which reads whole files: the filter alone
+  loads 4.8 s faster. Across nodes, the filter would also cut each node's
+  read; that was not measured.
+- **`--enable-ep-weight-filter` changes vLLM's compile-cache key** (prefetch
+  and `instanttensor` do not): the first start with it compiled again (39 s)
+  and took 167 s, the next ones 123 s and 122 s. Fill the
+  [engine cache](#engine-caches-on-the-nodes-disk) with a start that uses the
+  same flags as the engines.
 
 The benchmark standup has the same measure under
 `BENCHMARK_MODEL_HOSTPATH=<dir>`; what the harness does with it is in
 [Benchmark the scaling manager](../guides/benchmarking/README.md#replica-start-time-in-the-harness).
+
+**A warm page cache is not guaranteed.** Some deployments drop the weight
+files from memory at engine start or right after the load, to give the RAM
+to a CPU KV tier (vLLM's `--release-weight-page-cache`, or a `posix_fadvise(POSIX_FADV_DONTNEED)`
+walk over the model mount). On those nodes expect the cold load, ~10 s more on
+Qwen3-32B ([start time](start-time.md#qwen3-32b-on-one-h200)). The scaling
+manager's replica start estimate is measured from the third start on, so it
+includes this.
 
 ### Gate replicas on the weights
 
@@ -576,7 +627,7 @@ refuses to drop a namespace the running labeller watches (`--merge` keeps them).
 
 ### Engine caches on the node's disk
 
-The caches in the table above (torch.compile, FlashInfer autotune, Triton JIT,
+The caches in the table above (torch.compile, FlashInfer autotune, FlashInfer kernels, Triton JIT,
 Python bytecode) pay only if the next replica finds them, and a shared RWX claim can fail that.
 Measured on one cluster: nine starts of one decode pod spec, three per node on
 three nodes, were repeatable within 2.5 s per node but split by node into
@@ -625,9 +676,12 @@ the replica. The directory must be:
   before `make engine-cache` (`chgrp 0`, `chmod 2775`,
   `chcon -t container_file_t`, below).
 
-You also need rights to create PersistentVolumes, which are cluster-scoped and
-which a namespace tenant lacks (`storage-admin` on OpenShift). Ask the cluster
-admin to run `make engine-cache`, or to create the volume.
+The caller needs `get`, `create`, and `patch` access to cluster-scoped
+PersistentVolumes (`storage-admin` on OpenShift). Ask the cluster admin to run
+`make engine-cache` if your role lacks that access. If you delete and recreate
+the namespace with the same name, run `make engine-cache` again with the same
+path. The new claim binds to the retained volume, and the caches on the nodes
+stay warm.
 
 **Without a node directory.** The caches only need a read-write path that
 outlives the pod; a shared `ReadWriteMany` claim the namespace already has
@@ -673,7 +727,7 @@ containers:
         mountPath: /engine-cache
     env:
       - {name: VLLM_CACHE_ROOT,          value: /engine-cache/vllm}
-      - {name: FLASHINFER_WORKSPACE_DIR, value: /engine-cache/flashinfer}
+      - {name: FLASHINFER_WORKSPACE_BASE, value: /engine-cache/flashinfer/<image key>}
       - {name: TRITON_CACHE_DIR,         value: /engine-cache/triton}
       - {name: PYTHONPYCACHEPREFIX,      value: /engine-cache/pycache/<image key>}
 ```
@@ -737,8 +791,9 @@ kubectl delete pod -n <ns> <preparer pod>
 ```
 
 Each copy belongs to the user the preparer runs as (root on Kubernetes), not to
-the user that compiled it. An engine under another user can read what was
-seeded, but cannot change it. Any image with `/bin/sh` works: with GNU `cp` the
+the user that compiled it. The directories it copies are `1777`, so an engine
+under any user can read what was seeded and add files beside it, but cannot
+change or remove a seeded file. Any image with `/bin/sh` works: with GNU `cp` the
 copies keep their file times; with busybox `cp` they do not.
 
 With a seed, a node is Ready only once it carries it, so `engine-cache-status`
@@ -785,6 +840,26 @@ If a node does not, publish fails and says so. The seed stays stamped, so run
 `make engine-cache-status` to see which node, and read that node's preparer log
 to see why.
 
+Engines that run as a non-root user write some cache files readable only by
+that user (vLLM's `modelinfos/*.json`, for example). The publish pod runs as
+root and adds one capability, `DAC_OVERRIDE`, so it can read them. Pod Security
+"baseline" admits it. On OpenShift (not yet run there) `restricted-v2` does
+not: the publish pod needs an SCC whose `allowedCapabilities` lists
+`DAC_OVERRIDE`.
+
+If a file still cannot be read, publish skips it and the cache key that holds
+it (one compile, one Triton or FlashInfer build, or one image's bytecode),
+names it in its output, and still stamps the seed. A file that disappears
+while publish copies it fails the publish: an engine was writing that cache,
+so run publish again once it is done.
+
+On a seeded node, the copied directories are writable by every user (`1777`,
+as the cache directories themselves are), so an engine of any UID can add new
+keys beside them. Under `flashinfer/` they are writable and not sticky, and
+the files writable too, because FlashInfer rewrites and replaces its own build
+files. Nodes seeded before v0.12.1 keep `755` directories until they are wiped
+and reseeded (see the commands above).
+
 #### Python bytecode
 
 Engine images ship almost no compiled bytecode for their Python packages
@@ -827,9 +902,33 @@ its first CUDA context from 4.6 s to 2.3 s. The first start writes about 150 MB
   image that already ships its bytecode compiled (vLLM 0.32 does). The guard
   does the second by itself: it unsets the variable when every top-level
   module of the engine package has its `.pyc`.
-- **One user per image.** The first engine to start an image creates its key
-  directory as its own user, mode `755`. An engine of that image under another
-  user cannot write there; the guard then unsets the variable.
+- **A second user gets its own copy.** The first engine to start on a node
+  owns what it creates there (its key directory is `755`). An engine of the
+  same image under another user cannot write there, so the guard gives it a
+  directory of its own beside it (`<dir>.uid-<uid>`, else `<dir>/.uid-<uid>`)
+  and logs `... is another user's; using ...`. That user compiles once on each
+  node and is warm from its second start. The same holds for `vllm/` and
+  `triton/`.
+  - It costs one more copy per extra user on each node, as large as that
+    user's own cache (the bytecode alone is about 150 MB per image).
+    `make engine-cache-verify` checks the first user's keys, and lists every
+    other user's copy with its size.
+  - The guard takes only a real directory the user made itself, made `755`.
+    That keeps users out of each other's copies on one node; it does not make
+    the directory a trust boundary (see [What it costs](#what-it-costs)).
+    Where the node directory is group-writable and not sticky (OpenShift
+    makes it `2775`, group 0), another pod in that group can rename a copy.
+  - On a seeded node this holds only for directories a user made. The
+    directories the seed brought are `1777`, and the preparer makes the four
+    cache directories `1777` again on every start. So any engine that uses
+    the node's cache can add a file beside a seeded one, such as a `.pyc` for
+    a module the seed lacked, though it cannot change or remove a seeded
+    file. Users in one trust domain can share such a node; keep separate
+    trust domains on separate nodes or separate engine-cache directories.
+  - Seed and publish skip these copies and the `.writable` markers.
+  - On a filesystem that does not report file owners (SMB or Azure Files
+    with a fixed uid, some FUSE and NFSv4 mounts) every user shares the one
+    directory, as before; the guard logs `does not report file owners`.
 - **It is code, like the other caches.** The key comes from the public image
   name and `pycache/` is `1777`, so anyone who can run a pod that mounts the
   same node directory can create a key directory first and put bytecode in it
@@ -862,10 +961,74 @@ The guard goes in each container command, before the engine starts (on a
 LeaderWorkerSet, the leader's and the worker's):
 
 ```bash
-for v in VLLM_CACHE_ROOT FLASHINFER_WORKSPACE_DIR TRITON_CACHE_DIR PYTHONPYCACHEPREFIX; do
+for v in VLLM_CACHE_ROOT FLASHINFER_WORKSPACE_BASE TRITON_CACHE_DIR PYTHONPYCACHEPREFIX; do
   eval "d=\${$v:-}"
+  d=${d%/}
   [ -n "$d" ] || continue
-  if ! mkdir -p "$d" 2>/dev/null || ! touch "$d/.writable" 2>/dev/null; then
+  if [ "$v" = FLASHINFER_WORKSPACE_BASE ] && ! command -v find >/dev/null 2>&1; then
+    echo "engine cache $v=$d cannot be checked: this image has no find; using the engine default instead"
+    unset $v
+    continue
+  fi
+  # Does this filesystem report who owns a file? Some do not (SMB or Azure
+  # Files with a fixed uid, a FUSE mount, NFSv4 mapping users to nobody):
+  # a file this process just made reads as someone else's. There owners
+  # decide nothing, and the check is only that the directory is writable.
+  ecown=yes
+  if mkdir -p "$d" 2>/dev/null && ecf=`mktemp "$d/.own.XXXXXX" 2>/dev/null`; then
+    [ -O "$ecf" ] || ecown=no
+    rm -f "$ecf"
+  fi
+  # The directory itself, then a directory of this user's own beside it,
+  # else inside it. The first user to start an engine here wrote the
+  # marker, a plain file, and owns the directory: what that engine made
+  # under it is that user's. Another user's own directory is taken only
+  # if it is a real directory this user made (-O, not a link), made 755
+  # whatever the pod's umask, so no other user can write in it.
+  ecu=`id -u 2>/dev/null || :`
+  ecp=
+  ecbad=
+  ecmine=
+  for p in "$d" "$d.uid-$ecu" "$d/.uid-$ecu"; do
+    if [ "$p" = "$d" ]; then
+      if [ "$ecown" = no ]; then
+        touch "$d/.writable" 2>/dev/null || continue
+      elif [ -L "$d/.writable" ] || ! touch "$d/.writable" 2>/dev/null || [ ! -O "$d/.writable" ]; then
+        continue
+      fi
+      ecmine=yes
+    else
+      [ "$ecown" = yes ] && [ -n "$ecu" ] || break
+      # One made here and then refused (a filesystem that does not
+      # report owners, seen only now) is removed, not left empty.
+      ecnew=
+      if (umask 022; mkdir "$p") 2>/dev/null; then ecnew=yes; elif [ ! -d "$p" ]; then continue; fi
+      if [ ! -d "$p" ] || [ -L "$p" ] || [ ! -O "$p" ] || ! chmod go-w "$p" 2>/dev/null || ! touch "$p/.writable" 2>/dev/null; then
+        [ -z "$ecnew" ] || rmdir "$p" 2>/dev/null
+        continue
+      fi
+    fi
+    # FlashInfer: every entry of the tree, through a link at the top, but
+    # not another user's own directory in it. A find that fails fails it.
+    if [ "$v" = FLASHINFER_WORKSPACE_BASE ] && { ecf=`find "$p/" -path "$p/.uid-*" -prune -o ! -type l -exec sh -c 'for f in "$@"; do [ -w "$f" ] || [ ! -e "$f" ] || echo "$f"; done' sh {} + 2>/dev/null || echo find`; [ -n "$ecf" ]; }; then
+      ecbad=$p
+      continue
+    fi
+    ecp=$p
+    break
+  done
+  if [ "$ecp" = "$d" ]; then
+    [ "$ecown" = yes ] || echo "engine cache $v=$d: this filesystem does not report file owners; using it because it is writable"
+  elif [ -n "$ecp" ] && [ -n "$ecmine" ]; then
+    echo "engine cache $v=$d holds an entry this user cannot write; using $ecp, user $ecu's own"
+    eval "$v=\$ecp"
+  elif [ -n "$ecp" ]; then
+    echo "engine cache $v=$d is another user's; using $ecp, user $ecu's own"
+    eval "$v=\$ecp"
+  elif [ -n "$ecbad" ]; then
+    echo "engine cache $v=$d holds an entry this user cannot write; using the engine default instead"
+    unset $v
+  else
     echo "engine cache $v=$d is not writable; using the engine default instead"
     unset $v
   fi
@@ -916,6 +1079,133 @@ when its directory is not writable (then the faster choice), or when the image
 ships its bytecode, and the check leaves an empty `.writable` file in that
 directory. The last block is emitted for vLLM only
 ([Depends on the vLLM version](#depends-on-the-vllm-version)).
+The FlashInfer checks are explained in
+[FlashInfer kernels](#flashinfer-kernels). If your command carries an older
+copy of this guard, replace all of it.
+
+#### FlashInfer kernels
+
+FlashInfer reads one variable for where it keeps what it builds,
+`FLASHINFER_WORKSPACE_BASE`, and adds `.cache/flashinfer/` under it.
+`make workload-patch` writes
+`FLASHINFER_WORKSPACE_BASE=/engine-cache/flashinfer/<image key>`, with the
+same `<image key>` as the bytecode. Then:
+
+| what | where |
+|---|---|
+| kernels it compiles on first use | `/engine-cache/flashinfer/<image key>/.cache/flashinfer/<arch>/cached_ops/` |
+| the sources it generates for them | `/engine-cache/flashinfer/<image key>/.cache/flashinfer/<arch>/generated/` |
+| kernels it downloads (cubins, FlashInfer 0.3 and later) | `/engine-cache/flashinfer/<image key>/.cache/flashinfer/cubins/` |
+
+Newer FlashInfer releases put a version directory before `<arch>`. Unset, the
+same tree goes under `$HOME` in the container and is built again on every
+start.
+
+- **`FLASHINFER_CUBIN_DIR` is not set.** Its default is already the
+  `cubins/` directory above, so the base carries it. Setting it would also
+  override where an image that bundles its cubins keeps them.
+- **Before v0.12.1, `make workload-patch` set `FLASHINFER_WORKSPACE_DIR`.**
+  FlashInfer does not read that variable, so no engine cache held FlashInfer
+  kernels. [Upgrading from v0.12.0 to v0.12.1](upgrade-and-uninstall.md#upgrading-from-v0120-to-v0121)
+  has the steps. In short: `make workload-patch` reports such a workload as
+  `BUILDS ITS FLASHINFER KERNELS AGAIN` and writes `FLASHINFER_WORKSPACE_BASE`
+  under the same path, keyed by image, with the guard. That variable has no
+  volume of its own, so it is written to the file and never applied. Once the
+  workload sets `FLASHINFER_WORKSPACE_BASE`, the report is quiet.
+- **Replace the guard, do not rename it.** The guard from before v0.12.1 only
+  checks the top directory. The new one also checks the whole FlashInfer tree
+  (below). Renaming the variable in the old loop leaves that check out.
+  Replace the whole block with the one in the file.
+- **FlashInfer fails on an entry it cannot write.** When it builds a kernel
+  it takes a lock file and writes its build files and its ninja log under the
+  base, and an engine that cannot write there fails instead of compiling. On
+  a cache hit it writes nothing there (measured with FlashInfer 0.7.4). So the
+  guard, before the engine starts:
+  - checks every entry of the tree, following a symbolic link at the top. It
+    skips other users' own directories (`<base>/.uid-<uid>`). An entry this
+    user cannot write, or a `find` that fails, fails the check;
+  - unsets the variable when the image has no `find`, since it cannot check.
+
+  The tree belongs to the first user to start an engine on it, as for the
+  other caches. A tree that fails the check is not used: the guard tries the
+  user's own directory (`<base>.uid-<uid>`, else `<base>/.uid-<uid>`), and
+  only then the engine default. For the owner of the tree it logs
+  `holds an entry this user cannot write; using <dir>, user <uid>'s own`.
+  Each fallback to the default logs one line, and FlashInfer works under
+  `$HOME`: slower, never a lost replica.
+- **Two users on one node.** The second user's engines get their own
+  `flashinfer/<image key>.uid-<uid>` and log `is another user's`
+  ([A second user gets its own copy](#python-bytecode)). Each user builds
+  its kernels once per node.
+  `umask 000` in the engine command, so that every user could write every
+  tree, is not used: a umask applies to everything the engine writes, so the vLLM,
+  Triton and bytecode caches and any weights it downloads to a shared volume
+  would become writable by every user too.
+- **What it opens up.** `flashinfer/` is `1777`, like the other three
+  directories. Seed and publish copy FlashInfer files writable by every user,
+  because a copy belongs to the preparer and the tree check needs every entry
+  writable. So any user whose pod mounts the node directory can rewrite a seeded
+  FlashInfer kernel, and the next engine to start loads and runs it. A tree an
+  engine built itself keeps the modes its umask gave it. The preparer sets the
+  four directories back to `1777` at every start wherever it owns them: where
+  it runs as the engines' UID (OpenShift), or where the engines run as root.
+  There the `chmod 1770` lockdown in [What it costs](#what-it-costs) does not
+  hold.
+- **Filling it.** On each node the first start of each engine configuration
+  fills it. With a seed, run `make engine-cache-publish` once every
+  configuration has started, as for the other directories.
+- **Check it.** After an engine has started and served a request, its
+  FlashInfer tree is on the cache, not under `$HOME`. If the guard logged
+  `cannot be checked`, `is not writable`, or `holds an entry this user cannot
+  write; using the engine default`, the variable was unset and the tree is
+  not used:
+
+  ```bash
+  kubectl exec -n <ns> <engine pod> -- sh -c 'ls "$FLASHINFER_WORKSPACE_BASE/.cache/flashinfer"'
+  kubectl logs -n <ns> <engine pod> | grep 'engine cache FLASHINFER_WORKSPACE_BASE'
+  ```
+
+  Not every engine configuration uses FlashInfer: an empty or missing tree
+  can mean it compiled nothing, not that the cache failed.
+- **One directory per image.** FlashInfer 0.2 and 0.3 put no version in the
+  path, so two images with different FlashInfer builds would share one tree.
+  That is why the base is keyed by image. The warm pool and the benchmark
+  scenarios use a plain `flashinfer/` directory instead: each pins one engine
+  image. Do not point two images at one of them.
+
+#### What `VLLM_CACHE_ROOT` already covers
+
+With `VLLM_CACHE_ROOT` on the engine cache, vLLM keeps more there than
+torch.compile:
+
+- **DeepGEMM kernels.** When `DG_JIT_CACHE_DIR` is unset, vLLM sets it to
+  `$VLLM_CACHE_ROOT/deep_gemm`. Models with FP8 block-scaled weights can build
+  these kernels on a cold start; on Qwen3-30B-A3B-FP8 on an H200, vLLM built
+  them for the linear layers.
+- **The compiled model.** vLLM saves the torch.compile output under
+  `VLLM_CACHE_ROOT`, and a warm start loads it from there instead of compiling.
+
+A warm start still writes about 1 MB outside the engine cache: a few small
+Inductor kernels under `/tmp/torchinductor_<user>`, two files under
+`~/.tensorrt_llm`, and two files no cache variable covers. Pointing four more
+variables at the engine cache (`DG_JIT_CACHE_DIR`, `TRTLLM_DG_CACHE_DIR`,
+`TORCHINDUCTOR_CACHE_DIR`, `CUDA_CACHE_PATH`) keeps the Inductor and
+TensorRT-LLM files too, but did not shorten a warm start by more than starts
+vary, so `make workload-patch` does not set them. Measured on
+Qwen3-30B-A3B-FP8, one H200, a vLLM 0.34 development build:
+
+| Start | Seconds from container start to `/health` |
+| --- | --- |
+| cold engine cache | 198.5, 207.2 |
+| warm, what `make workload-patch` sets | 50.0, 51.0, 51.1 |
+| warm, with the four variables on the engine cache (one start) | 48.5 |
+| the first start after adding the four | 140.5, 144.0 |
+
+**If `VLLM_CACHE_ROOT` is on the engine cache, leave `DG_JIT_CACHE_DIR`
+unset.** Setting it to another directory moves DeepGEMM out of
+`$VLLM_CACHE_ROOT/deep_gemm`, so the first start on each node (once per claim
+on a shared claim) builds every kernel again: about 90 s on the model above,
+nearly all of it DeepGEMM warmup.
 
 #### Check the cache without a second start
 
@@ -1089,13 +1379,17 @@ paths). Wipe `<dir>/engine-cache` on the nodes when a namespace or directory
 changes hands: `delete` keeps the caches, and a new tenant with the same
 namespace name and directory would load the old one's. 1777 is a trade-off so
 the engines need no `fsGroup`. A namespace that runs its engines as one UID can
-`chown` the four directories to it and `chmod 1770` them on each node.
+`chown` the four directories to it and `chmod 1770` them on each node. That
+holds only where the preparer does not run as that UID: the preparer sets the
+four directories back to `1777` at each start wherever it owns them (OpenShift,
+or engines that run as root). Seeded FlashInfer files are writable by every
+user ([FlashInfer kernels](#flashinfer-kernels)).
 
 Nothing cleans the cache. The bytecode alone grows about 150 MB per image per
 node, and an old image's key stays after the image is gone: delete
 `<dir>/engine-cache/pycache/<key>` on the nodes when you retire an image.
 
-The rest is the same: rights to create PersistentVolumes (the claim's
+The rest is the same: the PersistentVolume permissions above (the claim's
 `ENGINE_CACHE_CAPACITY`, 200Gi unless set, is what a storage quota charges), and
 Pod Security `baseline` (the preparer mounts the claim, not a hostPath). On
 OpenShift (by analysis, not yet run there) `restricted-v2` runs the preparer and
@@ -1111,6 +1405,104 @@ The benchmark standup has the same measure under
 `BENCHMARK_ENGINE_CACHE_HOSTPATH=<dir>` (default `BENCHMARK_MODEL_HOSTPATH`).
 That, and the harness's own steps on the engine's start path, are in
 [Benchmark the scaling manager](../guides/benchmarking/README.md#replica-start-time-in-the-harness).
+
+### An external cache manager
+
+Use this when another component owns the engine's compile caches: usually a
+sidecar that restores them before the engine starts and publishes them to a
+shared store after it has served.
+
+1. Annotate the **pod template**, not the Deployment:
+   ```yaml
+   spec:
+     template:
+       metadata:
+         annotations:
+           scaling-manager.llmd.ai/engine-cache-owner: external
+   ```
+   On a LeaderWorkerSet or a DisaggregatedSet role, annotate each template
+   the manager runs in. Each template is decided on its own annotation.
+2. Run `make workload-patch NAMESPACE=<ns>` and read the report.
+
+Adding the annotation changes the pod template, so it **restarts every
+replica**, and each restart of a large model is a cold start. Add it with your
+next planned rollout.
+
+**What `external` changes.** The cache variables are `VLLM_CACHE_ROOT`,
+`FLASHINFER_WORKSPACE_BASE`, `TRITON_CACHE_DIR` and `PYTHONPYCACHEPREFIX`.
+
+- A variable the engine container sets in the pod spec is the owner's. The
+  patch writes no variable, mount or volume for it.
+- A variable it does not set is patched as before, under `/engine-cache`, and
+  the report names it. A value set only inside the image counts as not set:
+  repeat it in the pod spec, under the owner's directory, to leave it to the
+  owner.
+- `FLASHINFER_WORKSPACE_DIR` without `FLASHINFER_WORKSPACE_BASE` is left to the
+  owner, with a warning: FlashInfer reads only `FLASHINFER_WORKSPACE_BASE`.
+- When every variable is set, the report says the caches are deferred to the
+  owner. `LLMSM_WORKLOAD_PATCH_APPLY_ENGINE_CACHE=true` (`--apply-engine-cache`)
+  then refuses and the run exits non-zero: there is nothing of ours to apply.
+- `FLASHINFER_WORKSPACE_BASE` written without `VLLM_CACHE_ROOT` beside it is
+  emitted, never applied, as the [FlashInfer half](#flashinfer-kernels) is.
+- The drain half, the weights half and the [weights gate](#gate-replicas-on-the-weights)
+  do not change.
+- The emitted file, when one is written, still carries the writable guard,
+  for whoever owns the container command. Restored files must be writable by
+  the engine's user, or FlashInfer fails instead of compiling.
+
+`make engine-cache-keys` prints no key for an annotated pod, and says its
+caches are managed elsewhere; one whose `VLLM_CACHE_ROOT` is still under
+`/engine-cache` is the conflict below, and its key is printed. `make engine-cache-verify` in a namespace with
+no engine-cache DaemonSet says the same and exits 0, when every engine pod
+there is annotated; an engine pod of ours there still fails it.
+
+`ours`, or no annotation, is today's behaviour. Any other value (`External`,
+`yes`) is treated as `ours`, with a warning that names it.
+
+**What the report shows:**
+
+```
+ns/qwen-decode: engine caches owned externally (scaling-manager.llmd.ai/engine-cache-owner=external)
+    store: claim jit-store, mounted read-write by cache-sync in every pod, ...
+    TRITON_CACHE_DIR: not set in the pod spec; patched under /engine-cache. ...
+```
+
+The store line reads `not visible in the pod spec; check who can write it` when
+the store is mounted somewhere the pod spec does not show.
+
+**Without the annotation**, a container that shares the engine's cache
+`emptyDir` and also mounts storage (a claim, hostPath, NFS, CSI or ephemeral
+volume) gets a suggestion to add it. The patch does not change: a weights
+downloader with scratch space has the same shape.
+
+**Patched before it was annotated.** The pod spec still carries our
+`engine-cache` volume, or cache variables under `/engine-cache`. The report
+flags a conflict, gives no all-clear, and writes nothing more of ours until
+you revert. `--apply-engine-cache` is refused for it, with a non-zero exit.
+
+1. Remove the `engine-cache` volume, its mounts, every cache variable that
+   points under `/engine-cache`, and our engine-cache guard if the container
+   command carries one, in the chart that owns the pod spec. (If you set
+   `LLMSM_ENGINE_CACHE_VOLUME_NAME` or `LLMSM_ENGINE_CACHE_PATH` when you
+   patched, set them again now: the conflict is found by those names.)
+2. Delete the copies the manager stored while our patch was applied. They lack
+   the moved caches, and are restored until the manager replaces them.
+3. Run `make workload-patch` again.
+
+If that volume was a shared ReadWriteMany claim rather than the node-local one
+`make engine-cache` makes: several pods compiling into one claim have lost
+files, and left a pod Running and never Ready.
+
+**Trust.** Compiled caches are code. With a shared store, one bad copy reaches
+every node that starts that key, and stays until it is replaced.
+
+- Whoever can write the store runs code in every later pod of that key. Where
+  every pod publishes, every pod can write it; the report says so.
+- Prefer a publisher you control as the only writer, with serving pods
+  mounting the store read-only.
+- The engine container should never mount the store itself. The report warns
+  when it does.
+- Pin images by digest, so the cached code is tied to the image you checked.
 
 ## The engine's memory budget (`gpuMemoryUtilization`)
 
@@ -1194,9 +1586,56 @@ routing to it meanwhile. So the window covers new arrivals still being sent here
 as well as generations already running. That is why the emitted patch sleeps 45s,
 not the 30s above. If the engine has a drain endpoint, call that instead.
 
-Set `terminationGracePeriodSeconds` above the preStop duration plus the longest
-generation. The grace period is the total budget; the kubelet sends SIGKILL when
-it expires, whatever the hook is doing.
+The grace period is the total budget: the kubelet sends SIGKILL when it
+expires, whatever the hook is doing. How long it must be is
+[below](#sizing-the-grace-period).
+
+### Sizing the grace period
+
+The grace period must cover the whole drain:
+
+```
+terminationGracePeriodSeconds >= preStop sleep + --shutdown-timeout + 15
+```
+
+The engine gets SIGTERM only after the preStop hook ends. With vLLM's
+`--shutdown-timeout N`, it then waits up to N seconds for in-flight requests
+before it exits. The 15 seconds are for the exit itself. Without
+`--shutdown-timeout`, the preStop sleep is the only drain, and it is what has
+to cover your longest generation.
+
+Example: `--shutdown-timeout 90` and the 45 s preStop the patch adds need at
+least 150 s. A grace of 120 is 30 s short: it cuts the last 15 s of the drain
+and leaves no time to exit.
+
+What `make workload-patch` does with it:
+
+- **No preStop hook on the engine.** The patch adds the hook and sets the grace
+  to the largest of the current value, `LLMSM_DRAIN_GRACE_SECONDS`, and
+  `LLMSM_DRAIN_SLEEP_SECONDS + --shutdown-timeout + 15`.
+- **A preStop hook already there.** Nothing is written. If the grace is shorter
+  than the hook's sleep plus `--shutdown-timeout` plus 15, the console says so
+  (`Scale-down can still cut in-flight requests ... Set
+  terminationGracePeriodSeconds to at least N`), and the workload is left out of
+  the all-clear. Fix the grace where the pod spec is owned.
+- **LeaderWorkerSet and DisaggregatedSet.** The same check runs on the leader
+  and the worker template of a LeaderWorkerSet, and on the leader template of
+  each role of a set (its worker template when it has no leader). It is
+  reported, never written. `make scaledobjects-plan` checks the leader template
+  only.
+
+How the numbers are read:
+
+- `--shutdown-timeout N`, `--shutdown-timeout=N` and `--shutdown_timeout`, in
+  `args` or inside a `sh -c` command. The last one wins, as in vLLM. Not set
+  means 0.
+- The hook's sleep: a `sleep` action's `seconds`, or the sum of every
+  `sleep N` (`N`, `Ns` or `Nm`) in an `exec` hook. A sleep inside a loop counts
+  once; sleeps on two branches of an `if`, or one sent to the background, both
+  count.
+- A value it cannot read (an `httpGet` hook, `sleep infinity`, a timeout in a
+  variable, more than nine digits) counts as 0 s, and the message says so. Read the numbers in the
+  message against your hook before you raise the grace.
 
 `make scaledobjects-plan` reports a missing hook per workload, because
 registering a ScaledObject is when scale-down becomes possible:
@@ -1264,8 +1703,9 @@ kubectl get deploy -n <ns> -o custom-columns=NAME:.metadata.name,GRACE:.spec.tem
 A null grace period or preStop in either output means the key path is wrong for
 your chart version. Last check: `make scaledobjects-plan` drops the
 `Scale-down will cut in-flight requests` note once the engine container has a
-preStop hook. It ignores the grace period (`so_drain_note` in
-`deploy/lib/scaledobject.sh`), so check that with the `kubectl` line above.
+preStop hook. It then checks the grace period only against the hook's sleep
+and `--shutdown-timeout` ([above](#sizing-the-grace-period)), not against your
+longest generation, so check that with the `kubectl` line above.
 
 ### On a LeaderWorkerSet
 
@@ -1520,7 +1960,7 @@ objects. Read what it prints first:
 | `LLMSM_WORKLOAD_PATCH_APPLY` | `false` | `true` also applies the drain half to the live workloads |
 | `LLMSM_WEIGHTS_NODE_AFFINITY` | `preferred` | the weights gate's node affinity: `preferred`, `required` or `none` ([Gate replicas on the weights](#gate-replicas-on-the-weights)) |
 | `LLMSM_WEIGHTS_WAIT_TIMEOUT` | `3600` | seconds the `wait-for-weights` init container waits for the node's copy before it exits 1 |
-| `LLMSM_DRAIN_GRACE_SECONDS` | `120` | `terminationGracePeriodSeconds` in the emitted patch. An existing longer value is kept, never lowered |
+| `LLMSM_DRAIN_GRACE_SECONDS` | `120` | `terminationGracePeriodSeconds` in the emitted patch. An existing longer value is kept, never lowered, and it is raised to the preStop sleep plus `--shutdown-timeout` plus 15 when that is longer ([Sizing the grace period](#sizing-the-grace-period)) |
 | `LLMSM_DRAIN_SLEEP_SECONDS` | `45` | the preStop sleep — the drain window itself |
 | `LLMSM_MODEL_PVC_NAME` | discovered, else `model-pvc` | the claim the emitted weights volume names. Setting it wins over discovery |
 | `LLMSM_MODEL_VOLUME_NAME` | `model-storage` | the volume name in the emitted patch |
@@ -1528,7 +1968,7 @@ objects. Read what it prints first:
 | `LLMSM_WORKLOAD_PATCH_APPLY_ENGINE_CACHE` | `false` | `true` also applies the engine-cache half where it cannot break the workload |
 | `LLMSM_ENGINE_CACHE_CLAIM` | `engine-cache` | the claim the emitted engine-cache volume names, `<claim>[:<subPath>]` — the one `make engine-cache` makes, or a shared RWX claim you already have (whoever can write it runs code in every engine; see above) |
 | `LLMSM_ENGINE_CACHE_VOLUME_NAME` | `engine-cache` | the volume name in the emitted patch |
-| `LLMSM_ENGINE_CACHE_PATH` | `/engine-cache` | where that volume is mounted, and the parent of the emitted `VLLM_CACHE_ROOT`, `FLASHINFER_WORKSPACE_DIR` and `TRITON_CACHE_DIR` |
+| `LLMSM_ENGINE_CACHE_PATH` | `/engine-cache` | where that volume is mounted, and the parent of the emitted `VLLM_CACHE_ROOT`, `FLASHINFER_WORKSPACE_BASE` and `TRITON_CACHE_DIR` |
 | `LLMSM_ENGINE_CACHE_AOT` | `true` | `false` leaves the `VLLM_USE_MEGA_AOT_ARTIFACT` block (vLLM 0.26 only) out of the emitted guard ([Depends on the vLLM version](#depends-on-the-vllm-version)) |
 
 The `*_NAME` and `*_PATH` variables affect the emitted file only — without the

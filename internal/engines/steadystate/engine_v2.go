@@ -211,6 +211,9 @@ func (e *Engine) runAnalyzers(
 	// thresholds after it runs (buildNamedResult).
 	input := e.buildAnalyzerInput(ctx, modelID, namespace, replicaMetrics, config,
 		variantStates, variantMetadata, scaleTargets, variants, schedulerQueue, arrivalRate)
+	// Observe only: what the router scores, read from its series on the
+	// input (load_balance.go).
+	e.observeRouterPolicy(logger, namespace, modelID, input, now)
 
 	// Run saturation analyzer (always needed for PerReplicaCapacity).
 	baseResult, err := e.runSaturation(ctx, input)
@@ -675,6 +678,9 @@ func (e *Engine) evictStaleLearnedState(ctx context.Context) {
 func (e *Engine) onNothingObserved(namespace, modelID string) {
 	e.zeroObservedReplicas(namespace, modelID)
 	e.dropServiceRateSeries(namespace, modelID)
+	// Nothing priced, so no k2 bound either; and a park is not an inert
+	// bound, so its episode starts again when the model returns.
+	e.forgetDecodePacking(namespace, modelID)
 	// No ready replica, so no distribution: a parked role must not keep
 	// reporting the imbalance it had.
 	e.forgetLoadBalance(namespace, modelID)
@@ -804,8 +810,15 @@ func (e *Engine) pruneAnalyzerSeries(activeKeys map[string]bool) {
 			delete(e.lastAnalyzerSeries, modelKey)
 		}
 	}
+	for modelKey, state := range e.decodePacking {
+		if !activeKeys[modelKey] {
+			e.metricsEmitter.DeleteDecodePackingForModel(state.namespace, state.modelID)
+			delete(e.decodePacking, modelKey)
+		}
+	}
 	// Published before the model reached recordAnalyzerMetrics, so tracked
 	// apart from lastAnalyzerSeries.
+	e.retainModelInputs(activeKeys)
 	e.retainLoadBalance(activeKeys)
 	e.retainSettle(activeKeys)
 	e.retainRouting(activeKeys)
@@ -818,6 +831,11 @@ func (e *Engine) pruneAnalyzerSeries(activeKeys map[string]bool) {
 // Safe to call repeatedly — it empties its own bookkeeping, so subsequent idle
 // cycles are no-ops.
 func (e *Engine) evictAllAnalyzerSeries() {
+	e.retainModelInputs(nil)
+	for modelKey, state := range e.decodePacking {
+		e.metricsEmitter.DeleteDecodePackingForModel(state.namespace, state.modelID)
+		delete(e.decodePacking, modelKey)
+	}
 	for modelKey, published := range e.publishedEngineConfig {
 		e.metricsEmitter.DeleteEngineConfigForModel(published.namespace, published.modelID)
 		delete(e.publishedEngineConfig, modelKey)
@@ -1459,6 +1477,11 @@ func (e *Engine) collectV2ModelRequest(
 	// what the other had published, and each variant's engine configuration
 	// with it.
 	e.recordAnalyzerMetrics(namespace, modelID, append(slices.Clone(namedResults), composite))
+	if t := e.analyzers.saturationCaps().packing; t != nil {
+		if packing, ok := t.TakeDecodePacking(namespace, modelID); ok {
+			e.reportDecodePacking(namespace, modelID, packing, variants, e.observeClock())
+		}
+	}
 	logAnalyzerResult(ctx, modelID, namespace, composite)
 
 	return &allocation.ModelScalingRequest{
