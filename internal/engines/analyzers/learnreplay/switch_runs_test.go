@@ -260,12 +260,15 @@ var replaySwitches = withMoves(staircaseSwitchMoves, map[string][]string{
 	//   - SwitchMuUnreadAtTarget moves nothing: no recording has an unread
 	//     replica under the KV line beside readers under the tolerance of
 	//     it. The unit tests and the closed-loop probe hold it (heldBy).
+	//
+	// Since the ITL window spans cycles (issue
+	// llm-d-incubation/llm-d-scaling-manager#617), ttft-staircase-b-off no
+	// longer moves with it alone from all off: replayed with it on and off,
+	// its four outputs are now byte-identical (the cause is not traced).
 	saturation.SwitchMuWeighsFleet: {
 		"mu-paths/learned-state.csv", "mu-paths/variant-capacities.csv",
 		"start-seed-restart-2/composite-results.csv", "start-seed-restart-2/learned-state.csv",
 		"start-seed-restart-2/results.csv", "start-seed-restart-2/variant-capacities.csv",
-		"ttft-staircase-b-off/composite-results.csv", "ttft-staircase-b-off/composite-roles.csv",
-		"ttft-staircase-b-off/results.csv", "ttft-staircase-b-off/variant-capacities.csv",
 	},
 	saturation.SwitchMuYieldCappedAtMeasurement: {
 		"mu-paths/variant-capacities.csv",
@@ -1136,7 +1139,13 @@ var replaySwitches = withMoves(staircaseSwitchMoves, map[string][]string{
 	//     held-demand row of ttft-three-pods 1.64x). RequiredCapacity moves on
 	//     4 rows of b-off (up to 1.08x) and 2 of c-on (0.999x); no decode
 	//     replica ask moves.
-	saturation.SwitchKVPerRequestAboveContext: slices.Clone(kvAboveContextMoves),
+	//
+	// Since the ITL window spans cycles (issue
+	// llm-d-incubation/llm-d-scaling-manager#617), ttft-three-pods'
+	// composite roles no longer move with it alone from all off; from all on
+	// (its seam row) they still do.
+	saturation.SwitchKVPerRequestAboveContext: slices.DeleteFunc(slices.Clone(kvAboveContextMoves),
+		func(o string) bool { return o == "ttft-three-pods/composite-roles.csv" }),
 })
 
 // kvAboveContextMoves is what llm-d-incubation/llm-d-scaling-manager#188's
@@ -2929,29 +2938,29 @@ var switchBase = withDigests(staircaseBase, map[string]string{
 	// Its results digest is that replay's too, though no row here names
 	// that output.
 
-	"acceptance/results.csv":            "7aef7e7391f761fe984f89720d61b0583048b330989c449098dce8ec2d285981",
-	"acceptance/variant-capacities.csv": "47ad82ad3c017924b6cc5398d9578ddd28ab95fdc547adcec6decb69abcc91b3",
+	"acceptance/results.csv":            "c08d0bc34b4b5a4255f7503725c30e10e93cd0905a017f457a4ca7331565a02e",
+	"acceptance/variant-capacities.csv": "520ae69a42974e8d9402de93fe07d3bb997530e066729ca04075534c829a8975",
 	"engine/composite-holds.csv":        "ce02c822639f90959858c2ddc1e4681dc5b65d281a13d033520cfaa9945d3e0c",
 	"engine/composite-release.csv":      "f796638c7d8c1f0544cd3ab0d9850a206a470b166cad3b2318ea323f4ed03eaf",
 	"engine/composite-variants.csv":     "9cb3149dc328096552a9b5aa640ffb2195e92f562e73266d5d89e92fd9e09828",
-	"engine/results.csv":                "fdef165cd21f47deb81d73870af4953c05d9c303180975e713e39e4a138845e9",
-	"engine/variant-capacities.csv":     "bded174c24f569874299866fb541e7f4ac4cc72294adbaf8e626f1e9ea06712f",
+	"engine/results.csv":                "b9c96462125f55d74d324d1e31c1bb7953fce1a43c5d2bbff9d3bc3751c56282",
+	"engine/variant-capacities.csv":     "9ea70e818016f5d1e29278d97f9f182bdc61eedde5778ea8255ea40b69fb23b4",
 	"mu-paths/results.csv":              "91a410e98c0de050c229df70a3339988b1ac208353a7f710ec1dd4bb4d13c586",
-	"mu-paths/variant-capacities.csv":   "623812ec147882b8685d97c4791f0fefd49e17262de04c313c47d39f2d5c99bf",
+	"mu-paths/variant-capacities.csv":   "3a36899b2bd7763ab0517dacb152c77719de7951e71b46cd7f64f9ab525c0206",
 
 	// Issue ev-shindin/llm-scaling-manager#467's saturation switch, as main holds them at 602054e98.
-	"e1/lines.csv":                    "d2691a9743301a74e2fdff1b301d2e7f5349edf987604ecadc52a8bddc44fd58",
-	"e1/results.csv":                  "67b1a3af97f5951c65a8c8797a122428e85ad7aae624be4c33171b230651c2e4",
-	"e1/variant-capacities.csv":       "5fc3ce5024a4e49d5712e20741a24d09dfe82d8270d8528f129294f618db13b8",
-	"e1-tuned/lines.csv":              "eadedb4b3076f0c9ce1d998f6719004c26bf790155fe7bd5c390a85a959f507e",
-	"e1-tuned/results.csv":            "9658cb3c3e302386715bfaac80ee245581eea3ec1bf6b528906a0756d1ef93fa",
-	"e1-tuned/variant-capacities.csv": "919fd2193f111f1edc49b20a0db348a98355ecab7be221af5a35925a0d1ac3e4",
+	"e1/lines.csv":                    "423bc3cb14416e4e628f462769ea33201cc01ee2c4c39848986adfdb841f732e",
+	"e1/results.csv":                  "0b010711841e91b8bbaf5ff5bced277aa314ccc604a15249d48bbef8ce23c8df",
+	"e1/variant-capacities.csv":       "ec510a27cbf57129f508a71272ecf1d0f277566c674d716c5b2982366ea6b00c",
+	"e1-tuned/lines.csv":              "190ebc7f779caccd86ccdda02c56280e4a551c34a5aa31fd1a80cdb33a146abe",
+	"e1-tuned/results.csv":            "7a15d7ecf668ca14e0b4fe93307e8c39160ed2d389047b172da42da3c5cae862",
+	"e1-tuned/variant-capacities.csv": "a5fda8722e5426e081307b15a2e9fedfe440e90987e798a211813988d8725216",
 
 	// Learner PR 5c's outputs (SwitchStartBlendsFirstSamples), at main
 	// 602054e98, 5b merged. e1-tuned/results.csv is ev-shindin/llm-scaling-manager#467's row above, the same digest.
 	"acceptance/learned-state.csv":                "da4251071addee288ecbe495759e2af257fa54b3511bbb93c5eddf4517ecc7a9",
 	"engine/learned-state.csv":                    "d823bbfe7f483ebca87d84224c0ae3faa5daef6546f14ffd5648937dc885dacf",
-	"mu-paths/learned-state.csv":                  "7466e203dd78463c4cfad68d9ead9be90b441a5803a8731c04d52fbc05cac4e6",
+	"mu-paths/learned-state.csv":                  "5fbdfb995f6ca3b8ae8f2afd596bbc142af98a4c41de7735f7601761ba87f7a5",
 	"ols-sweep/composite-results.csv":             "d8a462aaa27a4c08077f8974172dd140d11a5ed2d675b932c632659d752db432",
 	"ols-sweep/results.csv":                       "06edf09352f73434d7a519884cccd872f8a68152d83b7b926b78c937052482a5",
 	"ols-sweep-slo/composite-results.csv":         "e7fbf20c0e73f463cb6c772129a2b97ed5664dc77103abef83a9b550ba660ce1",
@@ -2965,9 +2974,9 @@ var switchBase = withDigests(staircaseBase, map[string]string{
 	// no other switch names, at main 051086c, where it was off from the
 	// constructor.
 	"pd-restart/lines.csv":           "978e82e489d5db3ec72a436b754ef9fa57eb72f3363ced51f41630f5ebfe84ad",
-	"ttft-staircase-b-off/lines.csv": "b7daf594ce9cbedbf413ed4169ec1ca5c26f1b17ad4742719053ff003baff923",
-	"ttft-staircase-c-on/lines.csv":  "c3c81e8a3fd0e144020f407286eb4cbc43859fd386bf2ed1804410d6666ce1dc",
-	"ttft-three-pods/lines.csv":      "c631b79aade5b2c83e32c35424637b82bf8add7b12bc7039721dca798c3076af",
+	"ttft-staircase-b-off/lines.csv": "8cae87c5a02227c53f307f92e3ac12c3fe76c625d8b52c07f1300f873c8468a7",
+	"ttft-staircase-c-on/lines.csv":  "755a7f84bb2d086d20098c2034d1bfc64f82aa52a6b1c4c9f41844c683d432a0",
+	"ttft-three-pods/lines.csv":      "933c7ea6712519fcf8c74313dbcaf7b5a20f20d8b62dde9bebd820bc6cb002ce",
 
 	// ttft-saturated as ev-shindin/llm-scaling-manager#482 added it, before 5c (1ffdb6ad8).
 	"ttft-saturated/composite-results.csv": "a94dd5a36fea549888a525795b152e7199969f46319e25d95bf2f5c8211688bd",
@@ -2982,8 +2991,8 @@ var switchBase = withDigests(staircaseBase, map[string]string{
 	"start-seed-restart-2/composite-results.csv":  "f480bd7e4261f38c4bdeef64fb03b0162dd85c42c56b00a4d3bc51b014f13247",
 	"start-seed-restart-2/results.csv":            "fb1768ede3cb1665c71f5574054132c4e7cbe1086833cfbaa10bff676203bfe0",
 	"start-seed-restart-2/variant-capacities.csv": "adaec2e4376b0aa6b6b769a71cf3b01d1085dbe72b90ab3718e6bb0a345d33d0",
-	"ttft-staircase-b-off/composite-roles.csv":    "24e843f4e3662d587f5b0f6e7d7411562399800eab0a37387b0281c4c8e7bf36",
-	"ttft-staircase-b-off/variant-capacities.csv": "686fe4129bda89bb1edd369d15400443b36897fce34047acecda2059d80bd027",
+	"ttft-staircase-b-off/composite-roles.csv":    "20ce658c6237624f7d1498edf1d09e1beb8510fba799536d1e2445749fe56d16",
+	"ttft-staircase-b-off/variant-capacities.csv": "e04a43ebf62943fc09693cb9fb89bca5e892a2db35b466d4d23de8aa88fa84a7",
 
 	// The start-seed goldens have no base commit: each digest is the output
 	// replayed with every switch of replaySwitches off, at 59772fce2.
@@ -3031,11 +3040,11 @@ var switchBase = withDigests(staircaseBase, map[string]string{
 	"throughput-sweep/variant-capacities.csv":         "4dddae1473f723feaeabe6ce16b5cc8e3cce8e188df255a08ab1ba2a5808db3e",
 	"throughput-sweep/warm-pool-pressure.csv":         "87ea51257f009bbc7fc85aefda7bd014568a94ccdc29093596a4083b455e979b",
 	// Issue ev-shindin/llm-scaling-manager#495's staircase outputs, every switch of replaySwitches off, at bef629924.
-	"ttft-staircase-b-on/composite-results.csv":  "5cd25e0d0b1dc60385ccadfd7898f4528cbafbbb0cbd71da8854bd287936cd89",
-	"ttft-staircase-b-on/composite-roles.csv":    "1b7e97c61bfa58d2e513692b315751d6d3515fdcd767082d2440eaa7540485f3",
-	"ttft-staircase-b-on/lines.csv":              "38728de29b3e63458dfdb0c7293dfeef385402fb353ce28cd88df33ba232d22d",
-	"ttft-staircase-b-on/results.csv":            "6d9d32f9a37f382e0693cd42b2993bf3ad6c82e180243094a767c98689ccb373",
-	"ttft-staircase-b-on/variant-capacities.csv": "69cbc99387df181e10a4f3bfb3e8c80e1f2f761716a6129847946d2d53b60755",
+	"ttft-staircase-b-on/composite-results.csv":  "70582f3e6f9a3d75f88dfb5075bc80000177adf32d8ee713badc72968ba759f1",
+	"ttft-staircase-b-on/composite-roles.csv":    "64a05964065adf624287f87595dd0757a21e0c3d232e005b102f0eeb87273445",
+	"ttft-staircase-b-on/lines.csv":              "b2fcfec65ec2d2482a36ca76b5519827e52774047999f7cd18d8307db40e0c24",
+	"ttft-staircase-b-on/results.csv":            "7f13222856bcb997593f66b747bc6233c655d7ed5bde9575f14ddc3aed0240af",
+	"ttft-staircase-b-on/variant-capacities.csv": "90845ab53403160d0890b5c14619f528383f8d487f2cbfeb86fa4414646d2457",
 
 	// ev-shindin/llm-scaling-manager#495's floor-raises-variants outputs not named above, at main
 	// 01049df61: no other switch of replaySwitches moves them, so all off is
@@ -3045,7 +3054,7 @@ var switchBase = withDigests(staircaseBase, map[string]string{
 	"ols-sweep/composite-variants.csv":            "898e278939cf6750f52e87640e70b5129caf563766f7fec0fa75f9c434510d67",
 	"ols-sweep/warm-pool-pressure.csv":            "c8ccafc83dac49c19f6dd30c22369fda2f12fc8a48dc2435729e0e9304cbc52a",
 	"pd-restart/composite-variants.csv":           "bc0cc61c7979745d5b92ce167c4f2e4c3db6021b5ca51ceb39ea7c16c542e69a",
-	"pd-restart/variant-capacities.csv":           "f09dacf3f464643a688dea5b6fb57b7834e59477319d7d6de7e107908f06faf1",
+	"pd-restart/variant-capacities.csv":           "40b01bc998e8610b502735ebbcef0069e88e8008152da9cfab72466fc6a41298",
 	"pd-restart/warm-pool-pressure.csv":           "1a7b144dcae1121ea79eefc28932afcd101191c54bc6c05ace5af390ddd2b764",
 	"ttft-saturated/composite-variants.csv":       "30ecdac39ae64326dee977a6c6a59f28165416afabdc8d1646b903bd52cfacde",
 	"ttft-saturated/variant-capacities.csv":       "7dec1b8fd2a4f2e3d01a76bb772b34220349ab1697fc0bfe8f02ca1bd679b073",
@@ -3055,16 +3064,16 @@ var switchBase = withDigests(staircaseBase, map[string]string{
 	"ttft-staircase-b-on/composite-variants.csv":  "9fd199551ef54c5f6a5ca85a79eb6aaca86936ff542f29bb360fd3f08c2b45b3",
 	"ttft-staircase-b-on/warm-pool-pressure.csv":  "21f247e097916027c392ef2924c6d74fe7bf4b585b068a976e5a4533a3d7f7f0",
 	"ttft-staircase-c-on/composite-variants.csv":  "f59f1d700c197f22351d81102272675a2508d75d6be1d93bef5d9a185c5154aa",
-	"ttft-staircase-c-on/variant-capacities.csv":  "6f0a3ac167ec7977653d41ddf2dc19d6f3cf7cc7caa2f2835f7c755cc088a37c",
+	"ttft-staircase-c-on/variant-capacities.csv":  "16130bc5b4f4c8f93b9d4283ef942663b51ba36392505e4cf648274f80b3a49c",
 	"ttft-staircase-c-on/warm-pool-pressure.csv":  "f35be0c77ac63d282561676bc6e0fa61afafee83515fb8345277a450ef47fb10",
 	"ttft-three-pods/composite-variants.csv":      "0c7aca65a555d5a39de684ee7db853956f386fb214f9c026113d437ec197db83",
-	"ttft-three-pods/variant-capacities.csv":      "7d68c9e1678b68410d5bf6a0915a37203e12ef265a14a0d742c5bb4dff78cf0a",
+	"ttft-three-pods/variant-capacities.csv":      "87e0b6e2178d3622b648f3747933d077a958ae3363a8069e20cfc5b88c6aef33",
 	"ttft-three-pods/warm-pool-pressure.csv":      "56504bb5742a691393ebb6b33642a5d29fb3518f2bc70588376baee370a90fb4",
 	// Issue ev-shindin/llm-scaling-manager#520's outputs no earlier switch names, as main holds them at
 	// 98ac6fc22.
 	"start-seed-restart/composite-results.csv": "fdd5b5d08bd3a1f00808059dd69ace8f2ea4663b8fb4644954466457201ad479",
 	"start-seed-restart/results.csv":           "bb9aa0f3e3c65b6238d347078e77f676b0177fa5cd4c1eff7f655a51c1810704",
-	"ttft-staircase-c-on/composite-roles.csv":  "15209adb30d085aa0a77ffd46b98c9ad3612732647c7b4992d57faecb3c22f92",
+	"ttft-staircase-c-on/composite-roles.csv":  "7b0f84cc4cc97b4cef68a3a9d54381869daf5d40c3c3a181a7a32d7bfa281ae1",
 
 	// ev-shindin/llm-scaling-manager#392's joined-clock outputs not named above, at main 39551b9be: no
 	// other switch of replaySwitches moves them, so all off is main's golden.
@@ -3102,9 +3111,9 @@ var switchBase = withDigests(staircaseBase, map[string]string{
 	"ttft-staircase-a-off/composite-variants.csv": "be84dd0695a07f9b0ce28eda7800972febf9fab772ce0ab318c891f0447f4d4b",
 	"ttft-staircase-a-off/variant-capacities.csv": "4667e45f5071acd7e44e3fef6ed9aa97d889f036d50cf8c5d206ca9b3f972f53",
 	"ttft-staircase-a-off/warm-pool-pressure.csv": "e1e4184614e27d89b98d04cc724fa61d0aa26b34bc5027426a7d7d8565ca4854",
-	"ttft-three-pods/composite-results.csv":       "64bac89a52b8f0e074071f0e0589af0ce2eb90fe695710b799fe3d70aa313d22",
-	"ttft-three-pods/composite-roles.csv":         "2c3a760244cf8716819c5df0cc8ae50a33a5ce0beecede41dd641a17c9c6cb4b",
-	"ttft-three-pods/results.csv":                 "71710411b93d1e1004983761847dc3ebc31589e7cdb4ea68ab6b9bc33259cf87",
+	"ttft-three-pods/composite-results.csv":       "64b27cf89a0c39afd76a9fe054a78f91ece0f9c02c0cb0d0d505142c62dbb905",
+	"ttft-three-pods/composite-roles.csv":         "afd3173f09a8218f5701cb76739f9dbebbe4ceae6cf47d11d44935e02c0c69c1",
+	"ttft-three-pods/results.csv":                 "70d746d1d7c19318d8d5f003484f4dcc37e433db6c8b7c5c9cec33dbf8fbfe5c",
 })
 
 // The slow tests of this package run in parallel with each other (each

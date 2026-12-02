@@ -40,14 +40,17 @@ type heldTable struct {
 // it keeps the last floor's B, and no replica ask moves. Three-pods does not
 // move: the cycles it would hold are in a shape change, which ends the hold
 // (heldSlope.floorBGone). No fixture asks for fewer replicas on any cycle.
+// Restated for the ITL window bounded in cycles (issue
+// llm-d-incubation/llm-d-scaling-manager#617): the same moves, b-off holds
+// 68 cycles where 64, and the replica-cycles and mu are the floor table's.
 var heldReplicaTables = []heldTable{
-	{"e1", 762, 0, 0, 0, 0, 1439, 1439, 5.270, 5.270},
-	{"e1-tuned", 748, 0, 0, 0, 0, 1387, 1387, 4.783, 4.783},
+	{"e1", 762, 0, 0, 0, 0, 1433, 1433, 5.281, 5.281},
+	{"e1-tuned", 748, 0, 0, 0, 0, 1369, 1369, 5.004, 5.004},
 	{"pd-restart", 233, 0, 0, 0, 0, 830, 830, 6.294, 6.294},
-	{"ttft-staircase-b-off", 289, 64, 0, 0, 0, 283, 283, 21.785, 21.785},
-	{"ttft-staircase-b-on", 289, 23, 0, 0, 0, 284, 284, 22.473, 22.473},
-	{"ttft-staircase-c-on", 292, 49, 0, 0, 0, 286, 286, 22.135, 22.049},
-	{"ttft-three-pods", 203, 0, 0, 0, 0, 482, 482, 4.146, 4.146},
+	{"ttft-staircase-b-off", 289, 68, 0, 0, 0, 283, 283, 21.901, 21.901},
+	{"ttft-staircase-b-on", 289, 23, 0, 0, 0, 284, 284, 22.470, 22.470},
+	{"ttft-staircase-c-on", 292, 49, 0, 0, 0, 286, 286, 22.361, 22.266},
+	{"ttft-three-pods", 203, 0, 0, 0, 0, 481, 481, 4.161, 4.161},
 }
 
 // The replicas the decode role asks for with the B last read from the floor

@@ -138,14 +138,23 @@ type floorTable struct {
 // and c-on's mu reads 22.049 where it read 22.135. Three-pods does not
 // move: every cycle it would hold is in a shape change, which ends the hold.
 // TestGoldens_ITLFloorBaselineHeldReplicas holds that switch's own table.
+//
+// Restated for the ITL window bounded in cycles (issue
+// llm-d-incubation/llm-d-scaling-manager#617), which moves the lines the
+// floor is set against: off, e1 asks 1437 replica-cycles where it asked
+// 1454 and its floor moves 4 cycles down where it moved 15, e1-tuned 1371
+// and 2 where 1388 and 1; three-pods moves 32 cycles up where 31. The
+// median mu off reads 0.2-2.8% higher (e1 5.288, the staircases 31.897,
+// 33.329 and 29.748, three-pods 4.785), on 0.1-1.0% higher, and no
+// staircase replica count moves.
 var floorReplicaTables = []floorTable{
-	{"e1", 762, 552, 15, 15, 0, 1454, 1439, 5.277, 5.270},
-	{"e1-tuned", 748, 545, 1, 1, 0, 1388, 1387, 4.755, 4.783},
+	{"e1", 762, 552, 4, 4, 0, 1437, 1433, 5.288, 5.281},
+	{"e1-tuned", 748, 545, 2, 2, 0, 1371, 1369, 4.978, 5.004},
 	{"ttft-staircase-a-off", 128, 0, 0, 0, 0, 125, 125, 0, 0},
-	{"ttft-staircase-b-off", 289, 194, 0, 0, 0, 283, 283, 31.239, 21.785},
-	{"ttft-staircase-b-on", 289, 190, 0, 0, 0, 284, 284, 32.646, 22.473},
-	{"ttft-staircase-c-on", 292, 196, 0, 0, 0, 286, 286, 28.938, 22.049},
-	{"ttft-three-pods", 203, 102, 31, 0, 31, 451, 482, 4.676, 4.146},
+	{"ttft-staircase-b-off", 289, 194, 0, 0, 0, 283, 283, 31.897, 21.901},
+	{"ttft-staircase-b-on", 289, 190, 0, 0, 0, 284, 284, 33.329, 22.470},
+	{"ttft-staircase-c-on", 292, 196, 0, 0, 0, 286, 286, 29.748, 22.266},
+	{"ttft-three-pods", 203, 102, 32, 0, 32, 449, 481, 4.785, 4.161},
 }
 
 // median is the median of xs, 0 with none.

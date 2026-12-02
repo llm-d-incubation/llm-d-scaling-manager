@@ -58,10 +58,15 @@ func TestITLLineAtFloor_TheStaircaseLineThroughItsFloor(t *testing.T) {
 	assert.Equal(t, off.Tier, on.Tier)
 	assert.Len(t, on.LineReadings, len(off.LineReadings))
 
+	// Not held, the pinned fit reads its own readings, steeper, and nearly
+	// at its floor: lifted by a quarter of what the held line is (0.036 ms
+	// against 0.146). With the ITL window bounded in readings it read just
+	// over its floor and was not lifted at all; over the window's 20 cycles
+	// it reads under it (issue llm-d-incubation/llm-d-scaling-manager#617).
 	steep := at(false, true)
-	assert.Zero(t, steep.LineLift, "the pinned fit reads over its floor: nothing to lift")
+	assert.Less(t, steep.LineLift, 0.5*on.LineLift, "the pinned fit reads near its floor: little to lift")
 	assert.True(t, steep.LineAtFloor, "its resamples are still lifted where they read under it")
-	assert.GreaterOrEqual(t, steep.Line.ITLAt(steep.BelowBandFill), steep.BelowBandITL)
+	assert.InDelta(t, steep.BelowBandITL, steep.Line.ITLAt(steep.BelowBandFill), 1e-12, "lifted, it passes through its floor")
 }
 
 // Only a decode variant of a P/D model is lifted: a variant serving both
