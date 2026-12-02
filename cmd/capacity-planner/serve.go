@@ -134,6 +134,7 @@ func runServe(ctx context.Context, args []string, out, warn io.Writer) error {
 	f.slo.register(fs)
 	f.rankMixtureFit.registerModes(fs)
 	f.rankMixtureFit.registerWindow(fs)
+	f.rankMixtureFit.registerSizingLevel(fs)
 	f.tpotFit.register(fs)
 	fs.StringVar(&f.experimentalTPOT, experimentalTPOTFlag, "", "price every backtest, and the main view's TPOT p90 and p95 (plan, size, report), with the experimental per-request TPOT distribution, as if each asked for tpotModel "+whatif.TPOTRenewalLognormal+": "+experimentalTPOTUsage)
 	fs.BoolVar(&f.noSelfCheck, "no-self-check", false, "do not check the planner on each source beside its inputs, unless a request asks (selfCheck true)")
@@ -323,8 +324,8 @@ func (f *serveFlags) handler(fs *flag.FlagSet, warn io.Writer) (http.Handler, er
 	cfg := whatifapi.Config{Resolver: src, WhatifSchema: "schema-v" + strconv.Itoa(schemaVersion), PlannerVersion: plannerVersion(), SelfCheck: defaultSelfCheck && !f.noSelfCheck, PlanBudget: f.planBudget,
 		MaxInputs: f.maxInputs, MaxInputsBytes: cacheBytes, NoRankMixtureStratified: !stratifiedOr(f.rankMixtureStratified),
 		RankMixtureKVHold: f.rankMixtureFit.kvHold, RankMixtureRemainderSpread: f.rankMixtureFit.remainderSpread,
-		RankMixtureRemainderServer: f.rankMixtureFit.remainderServer,
-		RankMixtureMinFitWindow:    f.rankMixtureFit.window(), TPOTDistMinFitSteps: f.tpotFit.steps(),
+		RankMixtureRemainderServer: f.rankMixtureFit.remainderServer, RankMixtureStructuralLevel: f.rankMixtureFit.structuralLevel,
+		RankMixtureMinFitWindow: f.rankMixtureFit.window(), TPOTDistMinFitSteps: f.tpotFit.steps(),
 		Estimates: plannerLatencyEstimates}
 	// A model flag given asks its model over the class table, as on the
 	// other commands (modelChoiceOf): =off, or a TTFT value that is not a

@@ -428,12 +428,19 @@ type RankMixtureSwitches struct {
 // provisionally. On the client days' time, load and cross-day folds it
 // beat v2 alone on every fold kind, with no p90 read under measured;
 // confirmation on two new client days is pending, and it goes back off if
-// that fails. It is a backtest default only. The level is a step's measured
-// queue, so fleet pricing at another load refuses with it
-// (MixtureWindowFit.Price), and the planner's replay
-// (learnreplay.PlannerSwitches) and the slo analyzer's constructor leave it
-// off: neither the fleets nor the controller price with it (#169).
+// that fails. The level is a step's measured queue, so a backtest prices it
+// at each step's own load; the fleets, at loads no step measured, price it
+// carried from an anchor step (RankMixture.CarryLevel), by the sizing
+// default DefaultPlannerSizingStructuralLevel.
 const DefaultPlannerStructuralLevel = true
+
+// DefaultPlannerSizingStructuralLevel is the planner's switch G for sizing:
+// v2's fleets (the main view's plan, size and day plan) priced at the
+// structural TTFT's level carried from its anchor step
+// (RankMixture.CarryLevel). Off: the sizing check has not passed yet. The
+// slo analyzer's constructor leaves its own switch off
+// (slo.SwitchV2StructuralLevel, #169).
+const DefaultPlannerSizingStructuralLevel = false
 
 // DefaultRankMixtureHeldOutFoldSpread is the planner's
 // RankMixtureSwitches.HeldOutFoldSpread: on. Off, the held-out mean is
@@ -787,6 +794,12 @@ type MixtureWindowFit struct {
 	Steps  []MixtureStep
 	Pooled MixtureStep
 	Top    float64
+	// carried is the model as Price prices it where the fit holds the
+	// structural TTFT's level (RankMixture.CarryLevel at Pooled), carryErr
+	// why the level is not carried; both read once, by mixtureWindowOf, and
+	// otherwise at each Price.
+	carried  *RankMixture
+	carryErr *Unanswerable
 	// HeldOut is the model's mean TTFT scored on the window's self-check
 	// folds (RankMixtureHeldOut); zero Steps where nothing was scored.
 	HeldOut HeldOutScore
@@ -835,7 +848,27 @@ func mixtureWindowOf(rq *RankMixtureFitted, steps []MixtureStep, err error, pool
 	}
 	w.Pooled = pooled()
 	w.HeldOut = mixtureHeldOut(steps, rq, sw, tolerance)
+	if w.Fitted.M.StructuralLevel != nil {
+		m, u := w.Fitted.M.CarryLevel(w.Pooled, 1)
+		w.carried, w.carryErr = &m, u
+	}
 	return w
+}
+
+// priced is the model Price draws from: the fit's, at Pooled's own load
+// where it is the aggregated model or the structural TTFT, and with the
+// structural TTFT's level carried from Pooled (RankMixture.CarryLevel)
+// where it holds that level; ok false where the level is not carried.
+func (w MixtureWindowFit) priced() (RankMixture, bool) {
+	m := w.Fitted.M
+	if m.StructuralLevel == nil {
+		return m.atStep(w.Pooled), true
+	}
+	if w.carried != nil {
+		return *w.carried, w.carryErr == nil
+	}
+	c, u := m.CarryLevel(w.Pooled, 1)
+	return c, u == nil
 }
 
 // mixtureHeldOut is the held-out score FitMixtureWindow reads for the fit
@@ -863,12 +896,16 @@ func mixtureHeldOut(steps []MixtureStep, rq *RankMixtureFitted, sw RankMixtureSw
 // fitted at scaled by scale (the fitted prefill replicas over the priced
 // fleet's), at the pooled window: the mean and each quantile of qs, from
 // one set of draws. ok is false where the model abstained or refused the
-// rate.
+// rate. A fit with the structural TTFT's level prices it carried from the
+// pooled window to the rate (RankMixture.CarryLevel).
 func (w MixtureWindowFit) Price(rate, scale float64, qs ...float64) (mean float64, quantiles []float64, ok bool) {
 	if w.Abstained() != "" {
 		return 0, nil, false
 	}
-	m := w.Fitted.M.atStep(w.Pooled)
+	m, ok := w.priced()
+	if !ok {
+		return 0, nil, false
+	}
 	d, u := m.Draws(rate*scale, w.Pooled.Computed, w.Pooled.Prompt, DefaultMixtureDraws)
 	if u != nil {
 		return 0, nil, false

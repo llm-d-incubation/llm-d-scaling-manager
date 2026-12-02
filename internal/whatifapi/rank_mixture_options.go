@@ -72,7 +72,10 @@ func (s *Server) rankMixtureDefaults(req *BacktestRequest) {
 // as a backtest checks them. Stratified is the caller's to set.
 func (s *Server) mainTTFTOptions(req InputsRequest) (TTFTModelOptions, error) {
 	o := TTFTModelOptions{Model: req.TTFTModel, KVHold: req.RankMixtureKVHold, RemainderSpread: req.RankMixtureRemainderSpread,
-		RemainderServer: req.RankMixtureRemainderServer}
+		RemainderServer: req.RankMixtureRemainderServer, StructuralLevel: s.structuralLevel}
+	if req.RankMixtureStructuralLevel != nil {
+		o.StructuralLevel = *req.RankMixtureStructuralLevel
+	}
 	if err := checkMinFitWindow(req.RankMixtureMinFitWindow, req.TTFTModel); err != nil {
 		return o, err
 	}

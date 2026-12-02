@@ -158,6 +158,9 @@ type bucketHists struct {
 	mixture                       whatif.MixtureStep
 	mixtureOK                     bool
 	prompt, computed, computedP90 float64
+	// prefill is the window's mean prefill replicas over its cycles, 0
+	// where none reads one: the fleet the mixture was measured at.
+	prefill float64
 	// lengths is the window's mean prompt and output length as its cycles
 	// read them (bucketShape), lengthsOK where they read any: the
 	// planner's own terms at the bucket's shape over the same window.
@@ -203,6 +206,15 @@ func (q *dayQuestion) bucketHistsOf(bs []dayBucket, req []float64, from, to int,
 	}
 	if p, o, _, ok := bucketShape(samples); ok {
 		h.lengths, h.lengthsOK = [2]float64{p, o}, true
+	}
+	var pods, n float64
+	for _, s := range samples {
+		if s.Prefill > 0 {
+			pods, n = pods+float64(s.Prefill), n+1
+		}
+	}
+	if n > 0 {
+		h.prefill = pods / n
 	}
 	// The cycles are in [lo, hi): mixtureWindow reads (from, to].
 	a, b := lo.Add(-time.Nanosecond), hi.Add(-time.Nanosecond)
@@ -259,6 +271,14 @@ func (m *experimentalModels) atBucket(h *bucketHists) *experimentalModels {
 		c := *m.ttft
 		c.pooled, c.bucket = h.mixture, true
 		c.prices, c.atTarget = map[mixturePriceKey]mixturePrice{}, map[mixturePriceKey]mixturePrice{}
+		if m.ttft.carried != nil && c.rq.m.StructuralLevel != nil && h.prefill > 0 && c.prefill > 0 {
+			// The structural TTFT's level is anchored at the bucket's own
+			// window, measured at its own fleet; where it is not priced
+			// there, the source window's anchor stands.
+			if cm, u := c.rq.m.CarryLevel(h.mixture, float64(c.prefill)/h.prefill); u == nil {
+				c.carried = &cm
+			}
+		}
 		out.ttft = &c
 	}
 	if m.tpot.priced() {

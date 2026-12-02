@@ -118,6 +118,12 @@ type Config struct {
 	// where the request does not, for a request whose remainder spread is
 	// on. The CLI's serve sets it with --rank-mixture-remainder-server.
 	RankMixtureRemainderServer bool
+	// RankMixtureStructuralLevel prices v2 at the structural TTFT's level,
+	// carried to every load, where a source's request does not say
+	// (InputsRequest.RankMixtureStructuralLevel). The CLI's serve sets it
+	// with --rank-mixture-structural-level, whose default is
+	// whatif.DefaultPlannerSizingStructuralLevel.
+	RankMixtureStructuralLevel bool
 	// TPOTDistMinFitSteps is the fewest fit steps the TPOT distribution
 	// fits on where a backtest or a source's request names none: 0 is
 	// MinTPOTDistFitSteps. The CLI's serve sets it with
@@ -233,6 +239,8 @@ type Server struct {
 	// RankMixtureMinFitWindow.
 	kvHold, remainderSpread bool
 	minFitWindow            time.Duration
+	// structuralLevel is Config.RankMixtureStructuralLevel.
+	structuralLevel bool
 	// remainderServer is Config.RankMixtureRemainderServer.
 	remainderServer bool
 	// estimates is Config.Estimates.
@@ -319,7 +327,7 @@ func New(c Config) *Server {
 		uploader: c.Uploader, uploadMax: uploadMax, uploadSlots: make(chan struct{}, 1), uploadIdle: uploadIdle, uploadDeadline: uploadDeadline,
 		longDeadline: LongRequestDeadline, ttftModel: c.TTFTModel, tpotModel: c.TPOTModel, noStratified: c.NoRankMixtureStratified,
 		kvHold: c.RankMixtureKVHold, remainderSpread: c.RankMixtureRemainderSpread, minFitWindow: c.RankMixtureMinFitWindow,
-		remainderServer: c.RankMixtureRemainderServer,
+		remainderServer: c.RankMixtureRemainderServer, structuralLevel: c.RankMixtureStructuralLevel,
 		tpotMinFitSteps: c.TPOTDistMinFitSteps, estimates: c.Estimates}
 	s.playback = s.newPlayback(c.Playback)
 	return s
@@ -673,6 +681,14 @@ func (s *Server) admitInputs(ctx context.Context, p preparedInputs, res *Resolve
 			ID       string
 			Fallback string
 		}{doc.InputsID, opts.Fallback})
+	}
+	if model == string(whatif.QueueRankMixture) && opts.StructuralLevel {
+		// And so is v2 at the structural TTFT's level, hashed apart so
+		// every inputsId without it stays as it was.
+		doc.InputsID = contentID("inputs", struct {
+			ID              string
+			StructuralLevel bool
+		}{doc.InputsID, true})
 	}
 	if model != "" && opts.RemainderServer {
 		// And so is the remainder drawn from the pods' API servers, hashed

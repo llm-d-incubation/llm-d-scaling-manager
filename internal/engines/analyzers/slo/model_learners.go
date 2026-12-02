@@ -317,7 +317,9 @@ const SwitchV2Structural = "slo-v2-structural"
 // constructor and in the planner's switches; carrying it to the controller
 // is tracked under llm-d-incubation/llm-d-scaling-manager#169. The window
 // keeps the pod token rows (windowCycle) and a refit holds costs as with
-// SwitchV2Structural.
+// SwitchV2Structural. On, the replicas-to-SLO fleets price the level
+// carried from the window pooled (whatif.MixtureWindowFit.Price,
+// whatif.RankMixture.CarryLevel), as the planner's fleets do.
 const SwitchV2StructuralLevel = "slo-v2-structural-level"
 
 // HeldOutPasses says a TTFT fit's held-out folds put at least

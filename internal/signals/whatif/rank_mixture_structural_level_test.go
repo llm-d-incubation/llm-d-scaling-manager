@@ -179,13 +179,13 @@ func TestStructural_FitReadsASumOfAnySign(t *testing.T) {
 }
 
 // The structural TTFT's level is the step's measured engine queue plus its
-// costs, so it is known only at a step's own load: fleet pricing
+// costs, so it is known only at a step's own load. Fleet pricing
 // (MixtureWindowFit.Price, the planner's main view and the slo analyzer's
-// replicas-to-SLO) at any other rate or pod count refuses with it on, as
-// every candidate fleet was refused. This is why the planner's default
-// turns it on for backtests only, never for fleet pricing
-// (learnreplay.PlannerSwitches leaves slo-v2-structural-level off).
-func TestStructuralLevel_FleetPricingRefusesAnUnmeasuredLoad(t *testing.T) {
+// replicas-to-SLO) carries it from the pooled step (CarryLevel): at the
+// pooled step's own load the figure is G's; at any other rate or pod count
+// it is v2's mean plus G's offset at the pooled step, each quantile over
+// the mean v2's. Without the carry every candidate fleet was refused.
+func TestStructuralLevel_FleetPricingCarriesTheLevel(t *testing.T) {
 	steps := structuralSteps(t, wideSpread)
 	o := RankMixtureOptions{StratifiedMoments: true, NoSpread: true}
 	v2, _, err := FitRankMixture(steps, o)
@@ -196,12 +196,62 @@ func TestStructuralLevel_FleetPricingRefusesAnUnmeasuredLoad(t *testing.T) {
 	pooled := steps[len(steps)/2]
 	plain := MixtureWindowFit{Fitted: &RankMixtureFitted{M: v2}, Pooled: pooled}
 	level := MixtureWindowFit{Fitted: &RankMixtureFitted{M: g}, Pooled: pooled}
+
+	own, _, ok := level.Price(pooled.Rate, 1)
+	require.True(t, ok, "at the pooled step's own load it prices")
+	assert.InDelta(t, pooled.RouterMean, own, 1e-9, "there it is G's figure: the synthetic step's level is its router mean")
+	v2own, _, ok := plain.Price(pooled.Rate, 1)
+	require.True(t, ok)
+	shift := own - v2own
+	require.Greater(t, math.Abs(shift), 1e-3, "the level moves v2's mean, so the checks below are not v2's figures read twice")
+
 	for _, c := range []struct{ rate, scale float64 }{{pooled.Rate * 1.5, 1}, {pooled.Rate, 0.5}, {pooled.Rate * 0.7, 2}} {
-		_, _, ok := plain.Price(c.rate, c.scale, 0.9)
+		mv, qv, ok := plain.Price(c.rate, c.scale, 0.9)
 		require.True(t, ok, "v2 prices a fleet at %v", c)
-		_, _, ok = level.Price(c.rate, c.scale, 0.9)
-		assert.False(t, ok, "the level refuses a load it did not measure: %v", c)
+		mg, qg, ok := level.Price(c.rate, c.scale, 0.9)
+		require.True(t, ok, "the level is carried to a load it did not measure: %v", c)
+		assert.InDelta(t, mv+shift, mg, 1e-9, "v2's mean plus the pooled step's offset at %v", c)
+		assert.InEpsilon(t, qv[0]/mv, qg[0]/mg, 1e-12, "the p90 over the mean is v2's at %v", c)
 	}
-	_, _, ok := level.Price(pooled.Rate, 1, 0.9)
-	assert.True(t, ok, "at the pooled step's own load it prices")
+
+	// The cached carry is the one Price would read without it.
+	fresh := MixtureWindowFit{Fitted: level.Fitted, Pooled: pooled}
+	fresh.carried, fresh.carryErr = nil, nil
+	a, _, _ := fresh.Price(pooled.Rate*1.3, 1)
+	b, _, _ := level.Price(pooled.Rate*1.3, 1)
+	assert.InDelta(t, a, b, 1e-12)
+}
+
+// CarryLevel refuses an anchor the level does not price (no measured queue),
+// and a shift that takes a mean to 0 or below is no TTFT: every figure is
+// NaN, which fleet pricing refuses.
+func TestStructuralLevel_CarryRefusesWhatItCannotPrice(t *testing.T) {
+	steps := structuralSteps(t, wideSpread)
+	o := RankMixtureOptions{StratifiedMoments: true, NoSpread: true, StructuralLevel: true}
+	g, _, err := FitRankMixture(steps, o)
+	require.NoError(t, err)
+	st := steps[3]
+	st.Ranks = append([]MixtureRank(nil), st.Ranks...)
+	for i := range st.Ranks {
+		st.Ranks[i].QueueTime = math.NaN()
+	}
+	_, u := g.CarryLevel(st, 1)
+	require.NotNil(t, u)
+	assert.Contains(t, u.Error(), "queue time is not measured")
+
+	c, u := g.CarryLevel(steps[3], 1)
+	require.Nil(t, u)
+	assert.Nil(t, c.StructuralLevel, "the carried model is v2's")
+	assert.True(t, c.LevelShiftOn)
+	assert.Contains(t, c.Assumed(), "carried to every load")
+
+	mean, qs := shiftedLevel(1, []float64{2}, -1)
+	assert.True(t, math.IsNaN(mean) && math.IsNaN(qs[0]), "a mean shifted to 0 is no TTFT")
+	mean, qs = shiftedLevel(1, []float64{2}, 0.5)
+	assert.InDelta(t, 1.5, mean, 1e-12)
+	assert.InDelta(t, 3, qs[0], 1e-12, "the quantile moves by the mean's ratio")
+	none := RankMixture{}
+	same, u := none.CarryLevel(steps[3], 1)
+	require.Nil(t, u)
+	assert.False(t, same.LevelShiftOn, "a model without the level is returned as it is")
 }

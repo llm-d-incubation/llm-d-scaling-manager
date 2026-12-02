@@ -187,6 +187,24 @@ const rankMixtureRemainderServerFlag = "rank-mixture-remainder-server"
 type rankMixtureFit struct {
 	kvHold, remainderSpread, remainderServer bool
 	minFitWindow                             time.Duration
+	// structuralLevel is --rank-mixture-structural-level on a sizing
+	// command (whatifapi.TTFTModelOptions.StructuralLevel).
+	structuralLevel bool
+}
+
+// rankMixtureSizingLevelUsage is --rank-mixture-structural-level's help on
+// the sizing commands (serve, plan, size, day-plan), where backtest's
+// rankMixtureStructuralLevelUsage prices each step at its own load.
+const rankMixtureSizingLevelUsage = "with v2 (--experimental-ttft=v2, or chosen by the class table), price the fleets at the " +
+	"structural TTFT's level: v2's mean moved by the level less v2's mean at an anchor step (the source window, or a day-plan " +
+	"bucket's window), carried to every load, each quantile by the same ratio; every TTFT is flagged RankMixtureStructuralLevel; " +
+	"where the window cannot fit or carry the level, v2 prices alone and the answer says why; read only with v2"
+
+// registerSizingLevel registers --rank-mixture-structural-level on a sizing
+// command, at the planner's sizing default
+// (whatif.DefaultPlannerSizingStructuralLevel).
+func (r *rankMixtureFit) registerSizingLevel(fs *flag.FlagSet) {
+	fs.BoolVar(&r.structuralLevel, rankMixtureStructuralLevelFlag, whatif.DefaultPlannerSizingStructuralLevel, rankMixtureSizingLevelUsage)
 }
 
 // registerModes registers the variant's modes.
@@ -266,7 +284,7 @@ func (r rankMixtureFit) windowField() string {
 // Resolved.TTFTModel), stratified as given.
 func (r rankMixtureFit) options(model string, stratified bool) whatifapi.TTFTModelOptions {
 	return whatifapi.TTFTModelOptions{Model: model, Stratified: stratified, KVHold: r.kvHold, RemainderSpread: r.remainderSpread,
-		RemainderServer: r.remainderServer, MinFitWindow: r.window()}
+		RemainderServer: r.remainderServer, MinFitWindow: r.window(), StructuralLevel: r.structuralLevel}
 }
 
 // tpotDistMinFitStepsFlag is the TPOT distribution's fewest-fit-steps flag,

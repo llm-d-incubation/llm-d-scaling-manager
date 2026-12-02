@@ -1403,6 +1403,7 @@ dayPlan.ttftModel.heldOut.within number
 dayPlan.ttftModel.label string
 dayPlan.ttftModel.measuredUpTo number
 dayPlan.ttftModel.model string
+dayPlan.ttftModel.structuralLevelOff string
 dayPlan.whatifSchema string
 dayPlanRequest object
 dayPlanRequest.assume object
@@ -2043,6 +2044,7 @@ inputs.ttftModel.heldOut.within number
 inputs.ttftModel.label string
 inputs.ttftModel.measuredUpTo number
 inputs.ttftModel.model string
+inputs.ttftModel.structuralLevelOff string
 inputs.whatifSchema string
 inputsRequest object
 inputsRequest.decodeLoopGain boolean
@@ -2059,6 +2061,7 @@ inputsRequest.rankMixtureMinFitWindow string
 inputsRequest.rankMixtureRemainderServer boolean
 inputsRequest.rankMixtureRemainderSpread boolean
 inputsRequest.rankMixtureStratified boolean
+inputsRequest.rankMixtureStructuralLevel boolean
 inputsRequest.selfCheck boolean
 inputsRequest.source object
 inputsRequest.source.cycle number
@@ -2425,6 +2428,7 @@ replay.inputs.rankMixtureMinFitWindow string
 replay.inputs.rankMixtureRemainderServer boolean
 replay.inputs.rankMixtureRemainderSpread boolean
 replay.inputs.rankMixtureStratified boolean
+replay.inputs.rankMixtureStructuralLevel boolean
 replay.inputs.selfCheck boolean
 replay.inputs.source object
 replay.inputs.source.cycle number
@@ -3215,6 +3219,7 @@ report.ttftModel.heldOut.within number
 report.ttftModel.label string
 report.ttftModel.measuredUpTo number
 report.ttftModel.model string
+report.ttftModel.structuralLevelOff string
 reportRequest object
 reportRequest.arrivalCV2 number
 reportRequest.assume object

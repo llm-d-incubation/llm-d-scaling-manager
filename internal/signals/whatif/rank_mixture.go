@@ -254,6 +254,12 @@ type RankMixture struct {
 	// (DrawStats). It is priced at a step's own inputs (AtStep). nil is
 	// v2's mean. Only v2 sets it, and not with Structural.
 	StructuralLevel *StructuralTTFT
+	// LevelShiftOn says the model is v2 with the structural TTFT's level
+	// carried to any load (CarryLevel): DrawStats adds LevelShift, seconds,
+	// to v2's mean at every rate and moves each quantile by the same ratio.
+	// Only CarryLevel sets it, with StructuralLevel cleared.
+	LevelShiftOn bool
+	LevelShift   float64
 	// Step is an aggregated pod's step cost (QueueRankMixtureAgg,
 	// rank_mixture_agg.go): set, each rank's prompt is served inside the
 	// decode steps it shares, and a rate whose step-time equation has no
@@ -808,7 +814,11 @@ func (m RankMixture) DrawStats(d RankMixtureDraws, qs ...float64) (mean float64,
 	} else {
 		mean, quantiles = d.Stats(m.A0, m.Spread*m.Beta, qs...)
 	}
-	return d.leveled(mean, quantiles)
+	mean, quantiles = d.leveled(mean, quantiles)
+	if m.LevelShiftOn {
+		return shiftedLevel(mean, quantiles, m.LevelShift)
+	}
+	return mean, quantiles
 }
 
 // Assumed is the model's parameters in words, for an answer's assumed line.
@@ -818,6 +828,9 @@ func (m RankMixture) Assumed() string {
 	}
 	if m.StructuralLevel != nil {
 		return m.assumedStructuralLevel()
+	}
+	if m.LevelShiftOn {
+		return m.assumedCarriedLevel()
 	}
 	if m.Step != nil {
 		return m.assumedAgg()

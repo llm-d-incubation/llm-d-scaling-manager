@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"slices"
 	"strings"
@@ -523,4 +524,49 @@ func neededWords(n *DayNeeded) string {
 		return fmt.Sprintf("at least %d decode (prefill not sized)", n.Decode)
 	}
 	return fmt.Sprintf("%d prefill + %d decode", *n.Prefill, n.Decode)
+}
+
+// Switch G for sizing (TTFTModelOptions.StructuralLevel): the fleets price
+// v2 at the structural TTFT's level carried from the source window, so a
+// fleet's TTFT is v2's plus one offset at every load, each quantile moved
+// by the mean's ratio; off, the fleets are v2's as before.
+func TestMainView_StructuralLevelCarriesToEveryFleet(t *testing.T) {
+	_, e := mainEntry(t, true)
+	v2 := e.ttftModel
+	require.True(t, v2.priced())
+	require.Nil(t, v2.carried, "off by default: no carried model")
+	sw := TTFTModelOptions{Model: string(whatif.QueueRankMixture), Stratified: whatif.DefaultRankMixtureStratified, StructuralLevel: true}.switches()
+	// Without the pods' token rows the level is not fitted: v2 prices alone, and says why.
+	alone := fitMainMixture(e, sw)
+	require.True(t, alone.priced())
+	assert.Contains(t, alone.info.StructuralLevelOff, "structural TTFT's level")
+	assert.Nil(t, alone.carried)
+	e.mixture = withTokenRows(e.mixture)
+	v2 = fitMainMixture(e, rankMixtureSwitches{stratified: whatif.DefaultRankMixtureStratified})
+	g := fitMainMixture(e, sw)
+	require.True(t, g.priced())
+	require.Empty(t, g.info.StructuralLevelOff)
+	require.NotNil(t, g.carried)
+	require.True(t, g.carried.LevelShiftOn)
+	require.NotNil(t, g.info.Fit.StructuralLevel, "the report carries the level's fit")
+	var shift float64
+	for i, n := range []int{1, 2, 3} {
+		for _, rate := range []float64{0.5, 1.5, 3} {
+			fl := stubFleetFor(t, e, n)
+			k := Knobs{Prefill: n, Decode: 1}
+			mv, okv := v2.fleet(fl, k).(*mixtureFleet).price(rate * float64(n))
+			mg, okg := g.fleet(fl, k).(*mixtureFleet).price(rate * float64(n))
+			require.True(t, okv && okg, "n %d rate %g", n, rate)
+			if i == 0 && rate == 0.5 {
+				shift = mg - mv
+				require.Greater(t, math.Abs(shift), 1e-4, "the level moves the TTFT")
+			}
+			assert.InDelta(t, shift, mg-mv, 1e-9, "one offset at every fleet and load: n %d rate %g", n, rate)
+		}
+	}
+	assert.True(t, slices.ContainsFunc(g.fleet(stubFleetFor(t, e, 1), Knobs{Prefill: 1, Decode: 1}).Assumed(), func(s string) bool {
+		return strings.Contains(s, "carried to every load")
+	}), "the assumed lines say so")
+	nl := TTFTModelOptions{Model: string(whatif.QueueRankMixtureNLLine), StructuralLevel: true}.switches()
+	assert.False(t, nl.structuralLevel, "the variant does not read it")
 }

@@ -88,6 +88,9 @@ var (
 		// (refused without), whose every TTFT is flagged RankMixtureTTFT; a
 		// window under 12h adds RankMixtureShortFitWindow.
 		"rank-mixture-kv-hold", "rank-mixture-remainder-spread", rankMixtureRemainderServerFlag, rankMixtureMinFitWindowFlag,
+		// Read only by v2, whose every TTFT is flagged RankMixtureTTFT
+		// (and, with the level, RankMixtureStructuralLevel).
+		rankMixtureStructuralLevelFlag,
 		// Read only with --experimental-tpot=v2 (refused without), whose
 		// every percentile is flagged TPOTDistribution; under 24 steps it
 		// adds TPOTDistributionShortFit.

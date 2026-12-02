@@ -61,6 +61,11 @@ type TTFTModelInfo struct {
 	// variant's modes (TTFTModelOptions.Fallback); both absent otherwise.
 	FellFrom string `json:"fellFrom,omitempty"`
 	FellWhy  string `json:"fellWhy,omitempty"`
+	// StructuralLevelOff is why v2 prices alone where the structural
+	// TTFT's level was asked (TTFTModelOptions.StructuralLevel): the window
+	// does not fit it, or it is not carried from the anchor step; absent
+	// otherwise.
+	StructuralLevelOff string `json:"structuralLevelOff,omitempty"`
 }
 
 // HeldOutScore is the experimental model scored on the source's held-out
@@ -137,6 +142,20 @@ type mainMixture struct {
 	// between requests.
 	prices   map[mixturePriceKey]mixturePrice
 	atTarget map[mixturePriceKey]mixturePrice
+	// carried is the model the fleets are priced with where the fit holds
+	// the structural TTFT's level (TTFTModelOptions.StructuralLevel): v2
+	// with the level carried from pooled (whatif.RankMixture.CarryLevel),
+	// or v2 alone where it is not carried; nil without the level.
+	carried *whatif.RankMixture
+}
+
+// model is the model the fleets are priced with: carried where set, the
+// fit's otherwise.
+func (mm *mainMixture) model() whatif.RankMixture {
+	if mm.carried != nil {
+		return *mm.carried
+	}
+	return mm.rq.m
 }
 
 // mixturePriceKey is one TTFT the model priced: at the computed-token
@@ -228,13 +247,21 @@ type TTFTModelOptions struct {
 	// Model abstains: the class table's chain (whatif.ClassModels
 	// TTFTFallback), "" none.
 	Fallback string
+	// StructuralLevel prices v2 (whatif.QueueRankMixture, not the variant
+	// or the aggregated model, nor a fallback to either) at the structural
+	// TTFT's level, carried from its anchor step to every load the fleets
+	// are priced at (whatif.RankMixture.CarryLevel): switch G for sizing,
+	// InputsRequest.RankMixtureStructuralLevel. Where the window cannot fit
+	// or carry the level, v2 prices alone and TTFTModelInfo says why.
+	StructuralLevel bool
 }
 
 // switches is the backtest's switches the options turn on.
 func (o TTFTModelOptions) switches() rankMixtureSwitches {
 	return rankMixtureSwitches{stratified: o.Stratified, nlLine: o.Model == string(whatif.QueueRankMixtureNLLine),
 		kvHold: o.KVHold, remainderSpread: o.RemainderSpread, remainderServer: o.RemainderServer, minFitWindow: o.MinFitWindow,
-		agg: o.Model == string(whatif.QueueRankMixtureAgg)}
+		agg:             o.Model == string(whatif.QueueRankMixtureAgg),
+		structuralLevel: o.StructuralLevel && o.Model == string(whatif.QueueRankMixture)}
 }
 
 // moved says the options fit the model other than its defaults do, apart
@@ -319,6 +346,17 @@ func fitMainMixture(e *inputsEntry, sw rankMixtureSwitches) *mainMixture {
 	// The slo analyzer's v2 TTFT learner fits and prices its own cycles with
 	// the same call.
 	w := whatif.FitMixtureWindow(fitCycles(e, idx), DefaultBacktestStep, e.engine.PrefillSlots, BacktestTolerance, sw.shared())
+	if w.FitErr != nil && sw.structuralLevel {
+		// The structural TTFT's level is not fitted on this window: v2
+		// prices alone, and the answer says why (as a backtest's default).
+		alone := sw
+		alone.structuralLevel = false
+		levelErr := w.FitErr
+		w = whatif.FitMixtureWindow(fitCycles(e, idx), DefaultBacktestStep, e.engine.PrefillSlots, BacktestTolerance, alone.shared())
+		if w.FitErr == nil {
+			mm.info.StructuralLevelOff = levelErr.Error()
+		}
+	}
 	if w.FitErr != nil {
 		return abstain(w.FitErr.Error())
 	}
@@ -328,6 +366,15 @@ func fitMainMixture(e *inputsEntry, sw rankMixtureSwitches) *mainMixture {
 	if r.Abstained != "" {
 		mm.info.Abstained = r.Abstained
 		return mm
+	}
+	if w.Fitted.M.StructuralLevel != nil {
+		c, u := w.Fitted.M.CarryLevel(w.Pooled, 1)
+		if u != nil {
+			c = w.Fitted.M
+			c.StructuralLevel = nil
+			mm.info.StructuralLevelOff = u.Error()
+		}
+		mm.carried = &c
 	}
 	mm.top = w.Top
 	mm.fit = mixtureRangeOf(w.Steps)
@@ -438,7 +485,7 @@ func (f *mixtureFleet) price(rate float64) (float64, bool) {
 	if p, ok := f.mm.prices[key]; ok {
 		return p.v, p.ok
 	}
-	v, _, u := f.mm.rq.m.Price(key.x, f.computed, f.mm.pooled.Prompt, f.q)
+	v, _, u := f.mm.model().Price(key.x, f.computed, f.mm.pooled.Prompt, f.q)
 	p := mixturePrice{v: v, ok: u == nil && whatif.Finite(v) && !math.IsNaN(v)}
 	if !p.ok {
 		p.v = 0
@@ -542,6 +589,16 @@ func (f *mixtureFleet) Assumed() []string {
 		mix = "the bucket's own prompt and computed-token histograms"
 	}
 	out = append(out, f.mm.rq.report.Assumed+"; TTFT priced at "+mix+", up to the planner's own lower knee")
+	if c := f.mm.carried; c != nil && c.LevelShiftOn {
+		anchor := "the source window's"
+		if f.mm.bucket {
+			anchor = "the bucket's"
+		}
+		out = append(out, fmt.Sprintf("structural TTFT level: v2's mean moved by %+.3g s, the level less v2's mean at %s "+
+			"measured load, carried to every load", c.LevelShift, anchor))
+	} else if why := f.mm.info.StructuralLevelOff; why != "" {
+		out = append(out, "structural TTFT level asked, v2 prices alone: "+why)
+	}
 	if f.scale != 1 {
 		out = append(out, fmt.Sprintf("experimental TTFT model at %d prefill replicas, %d recorded: each replica's ranks take the recorded "+
 			"share profile, at the rate per replica", int(math.Round(float64(f.mm.prefill)/f.scale)), f.mm.prefill))
@@ -663,7 +720,7 @@ func (mm *mainMixture) applyToReport(out *ReportResponse, q ReportQuery) {
 				if err != nil {
 					continue
 				}
-				v, _, u := mm.rq.m.Price(row.Rate*scale, computed, mm.pooled.Prompt, p)
+				v, _, u := mm.model().Price(row.Rate*scale, computed, mm.pooled.Prompt, p)
 				if u != nil || !whatif.Finite(v) {
 					continue
 				}

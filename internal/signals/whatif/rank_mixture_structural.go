@@ -76,6 +76,16 @@ import (
 // the slowest pod's. It does not read the measured shape, the p90 closure,
 // the KV-wait mean or the per-request slope, which change the shape whose
 // ratios it reads, nor F itself, whose shape it replaces.
+//
+// G at another load (CarryLevel): a fleet is priced at loads no step
+// measured, so G's level, which holds the step's measured queue, is carried
+// as an offset. At an anchor step (the window pooled, or a day-plan
+// bucket's window) the offset is G's level less v2's mean there, at the
+// step's own rate on the fit's ranks; at any rate the mean is v2's plus
+// that offset, and each quantile moves by the same ratio. At the anchor's
+// own rate it is G's figure; elsewhere the load response is v2's queue and
+// KV-deferral wait, and the level's correction (the fixed latency, the hop
+// and the tiers' costs, against v2's a0 and slope) is held as measured.
 
 // The structural TTFT's flags.
 const (
@@ -560,6 +570,68 @@ func (d RankMixtureDraws) leveled(mean float64, quantiles []float64) (float64, [
 		quantiles[i] *= k
 	}
 	return d.Level, quantiles
+}
+
+// CarryLevel is m, v2 with the structural TTFT's level (StructuralLevel),
+// as a fleet prices it at any load: v2 with the level's offset at st, the
+// anchor step, carried (LevelShift). The offset is the level at st's own
+// measured inputs less v2's mean at st's rate times scale (the fit's prefill
+// pods over st's: the load on the fitted ranks, as AtScaledStep reads it),
+// drawn from st's histograms. It refuses where the level does not price st
+// or v2 refuses its rate. A model without the level is returned as it is.
+func (m RankMixture) CarryLevel(st MixtureStep, scale float64) (RankMixture, *Unanswerable) {
+	if m.StructuralLevel == nil {
+		return m, nil
+	}
+	p := m.StructuralLevel.atStep(st).at
+	if p.why != "" {
+		u := refuse(NoPrefillCapacity, "the structural TTFT's level at the anchor step: "+p.why)
+		return RankMixture{}, &u
+	}
+	v2 := m
+	v2.StructuralLevel = nil
+	d, u := v2.Draws(st.Rate*scale, st.Computed, st.Prompt, DefaultMixtureDraws)
+	if u != nil {
+		return RankMixture{}, u
+	}
+	mean, _ := v2.DrawStats(d)
+	if !(mean > 0) || !Finite(mean) {
+		u := refuse(NoPrefillCapacity, "v2 prices no mean TTFT at the anchor step to carry the structural TTFT's level from")
+		return RankMixture{}, &u
+	}
+	v2.LevelShiftOn, v2.LevelShift = true, p.level-mean
+	return v2, nil
+}
+
+// shiftedLevel is a mean and its quantiles with shift added to the mean and
+// each quantile moved by the same ratio (RankMixture.LevelShift). A mean
+// that is not above 0 is returned as given; one the shift takes to 0 or
+// below is no TTFT, and every figure is then NaN, which the callers refuse.
+func shiftedLevel(mean float64, quantiles []float64, shift float64) (float64, []float64) {
+	if !(mean > 0) || !Finite(mean) {
+		return mean, quantiles
+	}
+	nm := mean + shift
+	if !(nm > 0) {
+		for i := range quantiles {
+			quantiles[i] = math.NaN()
+		}
+		return math.NaN(), quantiles
+	}
+	k := nm / mean
+	for i := range quantiles {
+		quantiles[i] *= k
+	}
+	return nm, quantiles
+}
+
+// assumedCarriedLevel is Assumed for v2 with the structural TTFT's level
+// carried (CarryLevel): v2's line, and the offset.
+func (m RankMixture) assumedCarriedLevel() string {
+	v2 := m
+	v2.LevelShiftOn, v2.LevelShift = false, 0
+	return v2.Assumed() + fmt.Sprintf("; the mean moved by %+.3g s, the structural TTFT's level less v2's mean at the anchor "+
+		"step's measured load, carried to every load, each quantile by the same ratio", m.LevelShift)
 }
 
 // fitStructuralLevel sets m's level to the structural TTFT's, fitted on

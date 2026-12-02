@@ -17,11 +17,10 @@ import (
 // three (listed off: the study held them), and v2's seven tail switches
 // (listed off), which are off, and every one is a switch its package
 // accepts. Six have passed no scored check. The seventh, the structural
-// TTFT's level, is on by default in the planner's backtests only
-// (whatif.DefaultPlannerStructuralLevel), never in the replay that prices
-// fleets: its level is a step's measured queue, and fleet pricing at any
-// other load refuses with it (whatif
-// TestStructuralLevel_FleetPricingRefusesAnUnmeasuredLoad).
+// TTFT's level, is on by default in the planner's backtests
+// (whatif.DefaultPlannerStructuralLevel); the planner's fleets take it by
+// their own sizing default (whatif.DefaultPlannerSizingStructuralLevel),
+// and the slo analyzer's learner switch stays off here (#169).
 func TestPlannerSwitches_StateAtTurnsThemOn(t *testing.T) {
 	got := withPlannerSwitches(nil)
 	require.Equal(t, PlannerSwitches(), got)

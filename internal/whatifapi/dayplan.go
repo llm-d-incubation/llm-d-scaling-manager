@@ -695,7 +695,8 @@ func DayPlan(ctx context.Context, res *Resolved, req DayPlanRequest, whatifSchem
 		// and read each bucket's own shape from the same series.
 		o := res.TTFTModel
 		if o.Model == "" {
-			o = TTFTModelOptions{Model: string(whatif.QueueRankMixture), Stratified: whatif.DefaultRankMixtureStratified}
+			o = TTFTModelOptions{Model: string(whatif.QueueRankMixture), Stratified: whatif.DefaultRankMixtureStratified,
+				StructuralLevel: whatif.DefaultPlannerSizingStructuralLevel}
 		}
 		withModels(e, res, o)
 		e.mixture, e.decode, e.engine = res.Mixture, res.Decode, res.Engine

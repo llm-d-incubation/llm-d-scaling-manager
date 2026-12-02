@@ -90,6 +90,14 @@ type InputsRequest struct {
 	// --rank-mixture-remainder-server); only with the variant and its
 	// remainder spread. It changes the inputsId.
 	RankMixtureRemainderServer bool `json:"rankMixtureRemainderServer,omitempty"`
+	// RankMixtureStructuralLevel prices the main view's v2 (TTFTModel
+	// rank-mixture, asked or chosen by the class table) at the structural
+	// TTFT's level, carried from its anchor step to every load
+	// (TTFTModelOptions.StructuralLevel): absent, the server's default
+	// (serve --rank-mixture-structural-level, else
+	// whatif.DefaultPlannerSizingStructuralLevel). Read only with v2; on, it
+	// changes the inputsId.
+	RankMixtureStructuralLevel *bool `json:"rankMixtureStructuralLevel,omitempty"`
 	// TPOTDistMinFitSteps is BacktestRequest's for the main view's TPOT
 	// distribution: absent, the server's default (serve
 	// --tpot-dist-min-fit-steps), else 24. Only with a TPOTModel; another

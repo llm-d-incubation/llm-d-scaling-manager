@@ -792,10 +792,11 @@ func PlannerSwitches() map[string]map[string]bool {
 		slo.SwitchV2HeldOutFoldSpread:       whatif.DefaultRankMixtureHeldOutFoldSpread,
 		// v2's tail switches, off: six have passed no scored check. The
 		// seventh, the structural TTFT's level, is on by default in the
-		// planner's backtests only (whatif.DefaultPlannerStructuralLevel,
-		// provisional: client CV), never here: its level is a step's
-		// measured queue, so fleet pricing at any other load refuses with it
-		// (whatif TestStructuralLevel_FleetPricingRefusesAnUnmeasuredLoad).
+		// planner's backtests (whatif.DefaultPlannerStructuralLevel,
+		// provisional: client CV); the fleets carry its level from an anchor
+		// step (whatif.RankMixture.CarryLevel) by the planner's sizing default
+		// (whatif.DefaultPlannerSizingStructuralLevel), not by this switch,
+		// which only the slo analyzer's learner reads.
 		// The planner's backtest --rank-mixture-measured-shape,
 		// --rank-mixture-fit-p90-closure, --rank-mixture-kv-wait-mean,
 		// --rank-mixture-per-request-slope, --rank-mixture-slowest-pod and
