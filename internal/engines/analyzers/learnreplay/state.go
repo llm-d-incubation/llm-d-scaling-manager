@@ -626,6 +626,18 @@ type shapeSample struct {
 // served). It goes on once the public cross-validation shows no figure
 // newly under what was measured and no worse self-check.
 //
+// saturation.SwitchPrefillVPEngineRate is planner-only and not listed: it
+// reads V_P from the engines' prefill timing, the median rate a row computes
+// at a request's own work (the prefill time with processor sharing taken
+// out), where no queue gives one. On the public goldens it reads above the
+// queue's V_P: 1.19 of the busy minutes on ttft-saturated, about 1.5 of the
+// peak under a queue on ttft-three-pods and ttft-staircase-c-on, 1.03 on the
+// Qwen3-32B warm-up. A chunked-prefill engine serves the oldest request
+// first rather than sharing its steps, so dividing the prefill time by one
+// plus the requests in prefill takes out more than the sharing. A V_P read
+// high prices a knee past the measured one, so it stays off until a reader
+// shows no V_P above a saturated lab fleet's.
+//
 // saturation.SwitchPrefillHitAtCount is planner-only and not listed (issue
 // llm-d-incubation/llm-d-scaling-manager#384): it prices the prefix hit at a
 // prefill count other than the fit's, the floor hit x N'/N at fewer pods and

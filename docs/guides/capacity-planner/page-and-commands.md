@@ -664,6 +664,17 @@ it read some TTFT figures under what was measured. Set, every figure reads
 OUTSIDE VALIDATED REGION. The same commands take it, and `POST /v1/inputs`
 takes `prefillVPServiceLine` ([API](api.md)).
 
+**V_P from the engines' prefill timing (`--prefill-vp-engine-rate`, not
+validated).** Where the prefill pods never queued, this flag reads their
+speed from the engines' own timing: the tokens a request computed over its
+prefill time, with the time it shared the engine with other requests taken
+out, at the minutes the engines held one request or more. Where the pods did
+queue, the queue's speed stands. It is off by default because on the public
+recordings that did saturate it read the speed above what the queue measured
+(up to about 1.5 times), which would ask for too few prefill pods. Set, every
+figure reads OUTSIDE VALIDATED REGION. The same commands take it, and
+`POST /v1/inputs` takes `prefillVPEngineRate` ([API](api.md)).
+
 **f against the load (`--prefill-f-load-curve`, lab-validated only).** The
 busiest prefill pod's extra share is largest at a light load. This flag fits
 f, the imbalance, against the tokens a pod computes a second at each prefill

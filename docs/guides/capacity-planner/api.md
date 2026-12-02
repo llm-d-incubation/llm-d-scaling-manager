@@ -80,6 +80,12 @@ where the prefill pods never queued; a V_P read under a queue stands
 validated: every figure's `validation` reads OUTSIDE VALIDATED REGION, and
 the answer carries `prefillVPServiceLine: true` and its own `inputsId`.
 
+`prefillVPEngineRate: true` reads V_P from the engines' prefill timing
+where the prefill pods never queued; a V_P read under a queue stands (the
+CLI's `--prefill-vp-engine-rate`). It is off by default and not validated:
+every figure's `validation` reads OUTSIDE VALIDATED REGION, and the answer
+carries `prefillVPEngineRate: true` and its own `inputsId`.
+
 `prefillFLoadCurve: true` prices f, the prefill imbalance, against the load
 per pod at each prefill count whose fit is identified (the CLI's
 `--prefill-f-load-curve`). It is off by default and validated on lab
