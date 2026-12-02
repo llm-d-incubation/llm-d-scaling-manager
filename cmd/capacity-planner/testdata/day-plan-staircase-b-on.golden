@@ -12,10 +12,10 @@ hour (UTC)        rate mean  rate p95 need P need D busiest    held  had P  had 
 2026-11-06 02:00      25.81     34.52      -    >=3    D>=3    D>=3      2      2  UNDER (SLO risk), decode only
 2026-11-06 03:00      37.64     42.50      -    >=3    D>=3    D>=3      2      2  UNDER (SLO risk), decode only
 
-buckets: 16 sized (9 under, 2 over, 5 match; 13 for the p95 less counting noise, 3 for the mean, 0 for the max), 0 beyond the bound, 0 refused, 0 too little data, 0 no data
+buckets: 16 sized (7 under, 2 over, 7 match; 13 for the p95 less counting noise, 3 for the mean, 0 for the max), 0 beyond the bound, 0 refused, 0 too little data, 0 no data
 needed: to hold every bucket at least 3 decode (prefill not priced); the busiest bucket alone at least 3 decode (prefill not priced), the quietest at least 1 decode (prefill not priced) (each the fewest replicas in all; another mix may serve too)
-replica-hours over the 16 sized buckets: needed 3.25 decode (prefill not priced in 16 of the 16), had 2.67 decode (prefill not priced in 16 of the 16)
-replica-hours held with the scale-up lead, each scale-up's replicas from one lead before their bucket: 3.31 decode (prefill not priced in 16 of the 16)
+replica-hours over the 16 sized buckets: needed 3.08 decode (prefill not priced in 16 of the 16), had 2.67 decode (prefill not priced in 16 of the 16)
+replica-hours held with the scale-up lead, each scale-up's replicas from one lead before their bucket: 3.14 decode (prefill not priced in 16 of the 16)
 had over every bucket with data: 2.67 prefill + 2.67 decode replica-hours, 5.33 GPU-hours (GPUs per replica: 1 prefill, 1 decode)
 hours under (SLO risk): 02:00, 03:00
 hours over (waste): none

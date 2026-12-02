@@ -192,7 +192,10 @@ const goldenDir = "../../internal/engines/analyzers/learnreplay/testdata/goldens
 // a row reads more KV a request than the window it is priced from. The
 // staircase's B off reads the opposite: its line predicts half the
 // tokens read. It is the line the planner refuses, PinnedDefaultB, so no
-// answer rests on it, and the check prints all the same.
+// answer rests on it, and the check prints all the same. The staircases' two
+// moved with the ITL window bounded in cycles (issue
+// llm-d-incubation/llm-d-scaling-manager#617): B off from 51.8 to 53.9, C on
+// from 63.0 to 61.0.
 func TestLineCheck_OnTheGoldens(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -202,8 +205,8 @@ func TestLineCheck_OnTheGoldens(t *testing.T) {
 	}{
 		{"ols-sweep", checkOtherShape, 10, 4.6},
 		{"ttft-three-pods", checkOK, 57, 2.6},
-		{"ttft-staircase-b-off", checkMismatch, 36, 51.8},
-		{"ttft-staircase-c-on", checkMismatch, 26, 63.0},
+		{"ttft-staircase-b-off", checkMismatch, 36, 53.9},
+		{"ttft-staircase-c-on", checkMismatch, 26, 61.0},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

@@ -717,11 +717,14 @@ func TestAtReplicas_NeededKeepsARoleWithNoSpare(t *testing.T) {
 	require.Equal(t, whatifapi.VerdictOver, v.Verdict, v.Summary)
 	assert.Equal(t, []string{roleDecode}, v.Shrink)
 	require.NotNil(t, v.Needed, v.Summary)
-	// Decode is cut to the 6 the decode knee's error bound needs (#363).
-	assert.Equal(t, whatifapi.ReportNeeded{Prefill: 4, Decode: 6, MaxReplicas: whatifapi.DefaultSizeBound},
+	// Decode is cut to the 5 the decode knee's error bound needs (#363): 6
+	// while the decode knee read 37.0 r/s on an ITL window of 20 readings,
+	// 5 on 20 cycles, where it reads 40.0 (issue
+	// llm-d-incubation/llm-d-scaling-manager#617).
+	assert.Equal(t, whatifapi.ReportNeeded{Prefill: 4, Decode: 5, MaxReplicas: whatifapi.DefaultSizeBound},
 		whatifapi.ReportNeeded{Prefill: v.Needed.Prefill, Decode: v.Needed.Decode, MaxReplicas: v.Needed.MaxReplicas}, v.Summary)
 	assert.Contains(t, v.Summary, "prefill: no spare: one fewer misses at the peak 43.2 r/s")
-	assert.Contains(t, v.Summary, "needs 4 prefill + 6 decode (has 4 + 7)")
+	assert.Contains(t, v.Summary, "needs 4 prefill + 5 decode (has 4 + 7)")
 	for _, alt := range v.Needed.Alternatives {
 		assert.GreaterOrEqual(t, alt.Prefill, 4, "alternative %d + %d: %s", alt.Prefill, alt.Decode, v.Summary)
 	}

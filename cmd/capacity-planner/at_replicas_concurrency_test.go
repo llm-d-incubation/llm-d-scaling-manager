@@ -57,8 +57,16 @@ func TestAtReplicas_Concurrency(t *testing.T) {
 	assert.Nil(t, full.Concurrency.Fleet.Value)
 	require.NotNil(t, s.Capacity.FleetKnee.Concurrency)
 	assert.True(t, s.Capacity.FleetKnee.Concurrency.Unbounded)
+	// The highest rate at the SLO is under the knee and holds a mean. The
+	// operating point (0.85 x the fleet knee, 34.0 r/s) is past where the KV
+	// pull on the decode pods saturates, so its TTFT, and its concurrency,
+	// has none: it was under that onset while the decode knee read 37.0 r/s
+	// on an ITL window of 20 readings, 10 cycles of the 2 decode pods; on 20
+	// cycles it reads 40.0 (issue llm-d-incubation/llm-d-scaling-manager#617).
+	require.NotNil(t, s.Capacity.MaxAtSLO.Concurrency)
+	assert.NotNil(t, s.Capacity.MaxAtSLO.Concurrency.Fleet.Value, "the highest rate at the SLO, under the knee, holds a mean")
 	require.NotNil(t, s.Capacity.Operating.Concurrency)
-	assert.NotNil(t, s.Capacity.Operating.Concurrency.Fleet.Value, "the operating point, under the knee, holds a mean")
+	assert.True(t, s.Capacity.Operating.Concurrency.Unbounded, "the operating point is past the KV pull's saturation")
 
 	n := *half.Concurrency.Fleet.Value
 	asked := strconv.FormatFloat(n, 'f', -1, 64) + "c"
