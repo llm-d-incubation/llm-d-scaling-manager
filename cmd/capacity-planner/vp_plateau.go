@@ -69,6 +69,9 @@ func (f *answerFlags) replayOptions() learnreplay.Options {
 	if f.vpServiceLine {
 		on(sw, learnreplay.PackageSaturation, saturation.SwitchPrefillVPServiceLine)
 	}
+	if f.vpEngineRate {
+		on(sw, learnreplay.PackageSaturation, saturation.SwitchPrefillVPEngineRate)
+	}
 	if f.fLoadCurve {
 		on(sw, learnreplay.PackageSaturation, saturation.SwitchPrefillFLoadCurve)
 	}

@@ -48,6 +48,11 @@ type InputsRequest struct {
 	// --prefill-vp-service-line): opt-in, off by default, and not validated,
 	// so every figure reads outside the validated region.
 	PrefillVPServiceLine bool `json:"prefillVPServiceLine,omitempty"`
+	// PrefillVPEngineRate reads V_P from the engines' prefill timing where
+	// no prefill pod queued: a V_P read under a queue stands (the CLI's
+	// --prefill-vp-engine-rate): opt-in, off by default, and not validated,
+	// so every figure reads outside the validated region.
+	PrefillVPEngineRate bool `json:"prefillVPEngineRate,omitempty"`
 	// PrefillFLoadCurve prices f, the prefill imbalance, against the load
 	// per pod at each prefill count whose fit is identified (the CLI's
 	// --prefill-f-load-curve): opt-in, off by default, validated on lab
@@ -166,6 +171,10 @@ type InputsResponse struct {
 	// prefill service line (InputsRequest.PrefillVPServiceLine); absent
 	// otherwise.
 	PrefillVPServiceLine bool `json:"prefillVPServiceLine,omitempty"`
+	// PrefillVPEngineRate says the source was read with V_P from the
+	// engines' prefill timing (InputsRequest.PrefillVPEngineRate); absent
+	// otherwise.
+	PrefillVPEngineRate bool `json:"prefillVPEngineRate,omitempty"`
 	// PrefillFLoadCurve says the source was read with f against the load
 	// (InputsRequest.PrefillFLoadCurve); absent otherwise.
 	PrefillFLoadCurve bool `json:"prefillFLoadCurve,omitempty"`

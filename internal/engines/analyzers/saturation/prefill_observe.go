@@ -213,6 +213,18 @@ const SwitchPrefillVPLoneRate = "prefill-vp-lone-rate"
 // Planner-only, as SwitchPrefillALowLoadPerRank is.
 const SwitchPrefillVPServiceLine = "prefill-vp-service-line"
 
+// SwitchPrefillVPEngineRate is the replay switch for V_P read from the
+// engines' prefill timing (prefill.Cycle.VPEngineRate,
+// prefill/engine_rate.go). On, V_P refused for want of a queue, or the
+// served peak of a fleet that never queued under it, is the median over
+// the minutes at one request in prefill per engine or more of the row's
+// rate at a request's own work, ranks * x * (1 + occ) / T: the engine's
+// prefill time T with processor sharing taken out, at x computed tokens a
+// request. Not a bound. A V_P read under a queue, a lower bound or not,
+// stands. Off, as before this switch. Planner-only, as
+// SwitchPrefillALowLoadPerRank is.
+const SwitchPrefillVPEngineRate = "prefill-vp-engine-rate"
+
 // SwitchPrefillFLoadCurve is the replay switch for f against the load per
 // pod (prefill.Cycle.FLoadCurve, prefill.FLoadCurve). On, each pod count's
 // minutes give f(u) = f_inf + delta/u, u the computed tokens a second a pod,
@@ -466,7 +478,7 @@ func (c *cycle) observePrefill() {
 			QueueByCapacity: a.prefillQueueByCapacity, FBusyMinutes: a.prefillFBusyMinutes, FLoadCurve: a.prefillFLoadCurve,
 			FPooledMinutes: a.prefillFPooledMinutes, VPFloorServed: a.prefillVPFloorServed, VPServedUnqueued: a.prefillVPServedUnqueued, VPWindowBest: a.prefillVPWindowBest,
 			VPOccupancyPlateau: a.prefillVPOccupancyPlateau, VPPromptCoverage: a.prefillVPPromptCoverage, VPLoneRate: a.prefillVPLoneRate,
-			VPServiceLine: a.prefillVPServiceLine, ALowLoadByRate: a.prefillALowLoadByRate, AMedianOverhead: a.prefillAMedianOverhead, Now: now,
+			VPServiceLine: a.prefillVPServiceLine, VPEngineRate: a.prefillVPEngineRate, ALowLoadByRate: a.prefillALowLoadByRate, AMedianOverhead: a.prefillAMedianOverhead, Now: now,
 		})
 		a.stashPrefillEstimate(c.input.Namespace, c.input.ModelID, variant, est, now)
 		logger := c.logger
@@ -478,6 +490,11 @@ func (c *cycle) observePrefill() {
 			// Only with the switch on, so the line is unchanged off.
 			logger = logger.WithValues("vpLine", est.VPLine, "vpLineS0", est.VPLineS0, "vpLineSlope", est.VPLineSlope,
 				"vpLineMinutes", est.VPLineMinutes, "vpLineRefused", string(est.VPLineRefused))
+		}
+		if a.prefillVPEngineRate {
+			// Only with the switch on, so the line is unchanged off.
+			logger = logger.WithValues("vpEngineRate", est.VPEngineRate, "vpEngineRateMinutes", est.VPEngineRateMinutes,
+				"vpEngineRateRefused", string(est.VPEngineRateRefused))
 		}
 		logger.V(perReplicaLogLevel).Info("prefill-capacity-observed",
 			"modelID", c.input.ModelID, "namespace", c.input.Namespace, "variant", variant, "key", key,

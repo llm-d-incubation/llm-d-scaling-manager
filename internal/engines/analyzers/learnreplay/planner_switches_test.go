@@ -71,8 +71,8 @@ func TestPlannerSwitches_TheTTFTModelStates(t *testing.T) {
 	assert.True(t, sw[PackageSLO][slo.SwitchTTFTDecodeSpeculatingHeld])
 	for _, name := range []string{saturation.SwitchPrefillVPWindowBest, saturation.SwitchPrefillVPAtServedWork,
 		saturation.SwitchPrefillVPOccupancyPlateau, saturation.SwitchPrefillVPPromptCoverage,
-		saturation.SwitchPrefillVPLoneRate, saturation.SwitchPrefillVPServiceLine, saturation.SwitchPrefillHitAtCount,
-		saturation.SwitchPrefillFLoadCurve} {
+		saturation.SwitchPrefillVPLoneRate, saturation.SwitchPrefillVPServiceLine, saturation.SwitchPrefillVPEngineRate,
+		saturation.SwitchPrefillHitAtCount, saturation.SwitchPrefillFLoadCurve} {
 		assert.NotContains(t, sw[PackageSaturation], name, "off in the planner by default")
 	}
 	for _, name := range []string{slo.SwitchTTFTComputedHit, slo.SwitchTTFTTierLoad, slo.SwitchTTFTTierKVWait,

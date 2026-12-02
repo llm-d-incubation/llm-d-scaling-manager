@@ -646,6 +646,10 @@ type SaturationAnalyzer struct {
 	// constructor, so the controller and its slo analyzer never read it;
 	// planner-only (learnreplay.PlannerSwitches).
 	prefillVPServiceLine bool
+	// prefillVPEngineRate is SwitchPrefillVPEngineRate: off from the
+	// constructor, so the controller and its slo analyzer never read it;
+	// planner-only (learnreplay.PlannerSwitches).
+	prefillVPEngineRate bool
 	// prefillFLoadCurve is SwitchPrefillFLoadCurve: off from the
 	// constructor, planner-only (the capacity planner's
 	// --prefill-f-load-curve).

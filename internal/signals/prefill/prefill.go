@@ -259,6 +259,12 @@ type Cycle struct {
 	// (serviceline.go;
 	// saturation.SwitchPrefillVPServiceLine).
 	VPServiceLine bool
+	// VPEngineRate reads V_P from the engines' prefill timing, the median
+	// row rate at a request's own work, ranks*x*(1+occ)/T over the minutes
+	// at one request in prefill or more, where V_P is refused for want of a
+	// queue or is the served peak of a fleet that never queued, under it
+	// (engine_rate.go; saturation.SwitchPrefillVPEngineRate).
+	VPEngineRate bool
 	// ALowLoadByRate reads a minute as low load, for the fit of a, by its
 	// request rate against its prompt cluster's service time
 	// (lowLoadByRate), not against its own: a minute whose prefill ran slow
@@ -340,6 +346,13 @@ type Estimate struct {
 	VPLineSlope   float64
 	VPLineMinutes int
 	VPLineRefused Refusal
+	// VPEngineRate is V_P from the engine rate (engine_rate.go), read with
+	// Cycle.VPEngineRate, whether or not V_P is taken from it; zero where it
+	// is refused (VPEngineRateRefused). VPEngineRateMinutes is how many
+	// minutes it counted.
+	VPEngineRate        float64
+	VPEngineRateMinutes int
+	VPEngineRateRefused Refusal
 	// VPQueuedMinutes, VPLongestQueuedRun and VPBusyMinutes say why V_P was
 	// refused or where it stands: the samples kept that held a queue on
 	// some sample, the longest run of them (a peak needs PeakRun), and the
@@ -695,7 +708,7 @@ func (o *Observer) Observe(c Cycle) Estimate {
 				s.overhead, s.overheadOK = rm.AvgTTFT-svc, true
 			}
 		}
-		if (c.AFromTiming || c.VPServiceLine) && c.Disaggregated && ieffOK && rrOK {
+		if (c.AFromTiming || c.VPServiceLine || c.VPEngineRate) && c.Disaggregated && ieffOK && rrOK {
 			s.timed, s.timedOK = timed(rowTiming{prefill: rm.AvgPrefillTime, prefillKnown: rm.AvgPrefillTimeKnown,
 				ttft: rm.AvgTTFT, ttftKnown: rm.AvgTTFTKnown, queue: rm.AvgQueueTime, queueKnown: rm.AvgQueueTimeKnown,
 				ranks: rm.Ranks()}, ieff, rr)
@@ -720,6 +733,9 @@ func (o *Observer) Observe(c Cycle) Estimate {
 	}
 	if c.VPServiceLine {
 		est.lineFill(ks)
+	}
+	if c.VPEngineRate {
+		est.engineRateFill(ks)
 	}
 	est.fixed(ks, c)
 	if c.AFromTiming {

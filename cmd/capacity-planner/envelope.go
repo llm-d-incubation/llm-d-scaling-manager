@@ -106,6 +106,9 @@ var (
 		// V_P from the prefill service line failed the public cross-validation
 		// (vp_service_line.go), and its figures carry no flag of their own.
 		vpServiceLineFlag,
+		// V_P from the engine rate is not validated (vp_engine_rate.go), and
+		// its figures carry no flag of their own.
+		vpEngineRateFlag,
 		// f against the load passed one offline test on the lab's own
 		// recordings (f_load_curve.go), and its figures carry no flag of
 		// their own.
@@ -143,6 +146,12 @@ func (f *answerFlags) statedOutside() []string {
 		// Read from the field, which the server sets from its request too.
 		if name == vpServiceLineFlag {
 			if f.vpServiceLine {
+				out = append(out, "--"+name)
+			}
+			continue
+		}
+		if name == vpEngineRateFlag {
+			if f.vpEngineRate {
 				out = append(out, "--"+name)
 			}
 			continue

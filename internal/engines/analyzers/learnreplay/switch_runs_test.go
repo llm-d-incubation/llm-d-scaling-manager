@@ -1436,6 +1436,10 @@ var earlierSeams = withMoves(kvAboveContextSeamMoves, withMoves(queueDrainSeamMo
 	// golden replay runs it off and off alone from all on moves nothing. Its
 	// unit tests hold it (heldBy).
 	saturation.SwitchPrefillVPServiceLine: nil,
+	// V_P from the engines' prefill timing, the engine rate. Planner-only,
+	// off from the constructor, so every golden replay runs it off and off
+	// alone from all on moves nothing. Its unit tests hold it (heldBy).
+	saturation.SwitchPrefillVPEngineRate: nil,
 	// llm-d-incubation/llm-d-scaling-manager#384: the prefix hit at another
 	// prefill count. Planner-only, off from the constructor, so every golden
 	// replay runs it off and off alone from all on moves nothing. Its unit
@@ -2076,6 +2080,16 @@ var heldBy = map[string][]heldTest{
 		{"../../../signals/prefill", "TestServiceLine_AServedPeakStandsOnlyAboveTheLine"},
 		{"../../../signals/prefill", "TestServiceLine_AWindowPeakStandsWithItsAge"},
 		{"../saturation", "TestPrefillVPServiceLine_ThroughAnalyze"},
+	},
+	saturation.SwitchPrefillVPEngineRate: {
+		{"../saturation", "TestPlannerSwitches_OffFromTheConstructor"},
+		{"../../../signals/prefill", "TestEngineRate_FillsAFleetThatNeverQueued"},
+		{"../../../signals/prefill", "TestEngineRate_TheSharingIsTakenOut"},
+		{"../../../signals/prefill", "TestEngineRate_AbstainsWithTooFewMinutes"},
+		{"../../../signals/prefill", "TestEngineRate_LightMinutesDoNotCount"},
+		{"../../../signals/prefill", "TestEngineRate_APeakUnderAQueueStands"},
+		{"../../../signals/prefill", "TestEngineRate_AServedPeakStandsOnlyAboveIt"},
+		{"../saturation", "TestPrefillVPEngineRate_ThroughAnalyze"},
 	},
 	saturation.SwitchPrefillFLoadCurve: {
 		{"../saturation", "TestPlannerSwitches_OffFromTheConstructor"},
