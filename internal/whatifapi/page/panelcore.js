@@ -317,7 +317,7 @@ function panelLive(day, bt, win) {
       provided: b.actual || null, controller: c.planned || null, ctlNeeded: c.needed || null, short: c.short || null,
       ctlFrom: own ? "own" : rep ? "replayed" : "", warmUp: !!(rep && b.controllerReplayedWarmUp),
       ctlLat: {ttft: l.ttft || null, tpot: l.tpot || null}, planner: b.needed || null, verdict: b.verdict || "",
-      sizedBy: c.sizedBy || null, paths: c.paths || null};
+      sizedBy: c.sizedBy || null, paths: c.paths || null, bracket: b.prefillBracket || null};
     const ok = x => x != null && isFinite(x);
     row.lI = ok(lam) && ok(I) ? lam * I : null;
     row.C = ok(row.lI) && ok(h) ? row.lI * h : null;
@@ -652,6 +652,39 @@ function panelRepShade(live, role) {
     out.push({t: r.t, lo: Math.min(run, plan), hi: Math.max(run, plan), kind: plan > run ? "short" : "spare", n: Math.abs(plan - run)});
   }
   return out;
+}
+
+// panelBracketBand is the planner's prefill count as a range, where the day
+// plan gives a bracket (DayBucket.prefillBracket: V_P only a lower bound):
+// [t, lo, hi] per bucket that has one. None for decode, or with no bracket.
+function panelBracketBand(live, role) {
+  if (role !== "prefill") return [];
+  return live.traffic.filter(r => r.bracket && r.bracket.lo >= 1 && r.bracket.hi >= r.bracket.lo).map(r => [r.t, r.bracket.lo, r.bracket.hi]);
+}
+
+// PANEL_BRACKET_POINT names each source of a bracket's point.
+const PANEL_BRACKET_POINT = {model: "the TTFT model's count", trend: "the measured TTFT trend's count", "served-peak": "the upper end (no other source)"};
+
+// panelBracketText is a bracket in words: both ends, what each is, and the
+// point's band where it has one.
+function panelBracketText(b) {
+  if (!b) return "";
+  const side = b.pointBound === "atMost" ? "at most " : b.pointBound === "atLeast" ? "at least " : "";
+  const band = b.pointBand ? `, ${Math.round(b.pointBand.coverage * 100)}% band ${b.pointBand.lo}–${b.pointBand.hi}${b.pointBand.wide ? " (too wide to plan on)" : ""}` : "";
+  const upper = b.upper > 0 ? `; upper ${b.upperAtLeast ? "≥ " : ""}${b.upper}, sized at the served peak (cannot under-ask)` : "; no upper end: the served peak prices no count";
+  return `bracket ${b.lo}–${b.hi}: point ${side}${b.point}, ${PANEL_BRACKET_POINT[b.pointSource] || b.pointSource}${band}${upper}`;
+}
+
+// panelBracketJudge is where a fleet's prefill count stands against a
+// bracket: below its low end (under the point, it may miss the SLO), inside
+// it, or at or above the safe end. Null with no bracket or no count.
+function panelBracketJudge(prefill, b) {
+  if (!b || !(prefill >= 1)) return null;
+  const ends = `${b.lo}–${b.hi}`;
+  if (prefill < b.lo) return {where: "below", tone: "bad", text: `prefill ${prefill} below the bracket ${ends}: may miss the SLO`};
+  if (b.upper > 0 && prefill >= b.upper && !b.upperAtLeast) return {where: "safe", tone: "good", text: `prefill ${prefill} at or above the safe end ${b.upper}`};
+  if (prefill > b.hi) return {where: "above", tone: "amber", text: `prefill ${prefill} above the bracket ${ends}`};
+  return {where: "inside", tone: "amber", text: `prefill ${prefill} inside the bracket ${ends}`};
 }
 
 // panelShadeText is what a gap says: "short by n" or "n to spare".
@@ -1019,8 +1052,10 @@ const PANEL_GRID_PLANNER = "planner at this SLO";
 
 // panelGridRow is one candidate fleet's row from its plan at the rate:
 // the TTFT and TPOT there with their provenance, the most it serves under
-// the SLO, and whether that reaches the rate.
-function panelGridRow(cand, plan, rate, ctx) {
+// the SLO, and whether that reaches the rate. With the latest bucket's
+// prefill bracket, the row's prefill count is judged against both its ends
+// too (panelBracketJudge), beside the verdict.
+function panelGridRow(cand, plan, rate, ctx, bracket) {
   const ttft = panelProvenance(plan.ttft && plan.ttft.line ? plan.ttft.line.atRate.figure : null, "ttft", ctx, plan.ttft && plan.ttft.statistic);
   const tpot = plan.tpot ? panelProvenance(plan.tpot.atRate.figure, "tpot", ctx, plan.tpot.statistic) : null;
   const L = panelLimit(plan.limits && plan.limits.fleet ? plan.limits.fleet : {});
@@ -1030,7 +1065,9 @@ function panelGridRow(cand, plan, rate, ctx) {
   else if (L.bound === "atMost" && L.value >= rate) verdict = "not known: at most " + panelNum(L.value, "r/s") + " r/s" + on;
   else if (L.value >= rate) { verdict = "meets the SLO at " + panelNum(rate, "r/s") + " r/s" + on; meets = true; }
   else verdict = "misses: serves " + (L.fallback ? L.text : panelNum(L.value, "r/s")) + " r/s" + on;
-  return {cand, ttft, tpot, max: L.value, maxText: L.value != null ? L.text + (L.fallback ? " " + L.band : "") : L.text, limit: L, verdict, meets};
+  const br = panelBracketJudge(cand.fleet && cand.fleet.prefill, bracket);
+  if (br) verdict += "; " + br.text;
+  return {cand, ttft, tpot, max: L.value, maxText: L.value != null ? L.text + (L.fallback ? " " + L.band : "") : L.text, limit: L, verdict, meets, bracket: br};
 }
 
 // PANEL_TIE_KEYS are the seven sliders, in order: the request quantities
@@ -1360,7 +1397,7 @@ async function panelReadLive(o) {
     try {
       const p = await o.ask("POST", "v1/plan", panelGridRequest(o.planBase, cand, last.lambda, o.hasPrefill));
       if (!o.current()) return false;
-      rows.push(Object.assign(panelGridRow(cand, p, last.lambda, o.ctx), {plan: p}));
+      rows.push(Object.assign(panelGridRow(cand, p, last.lambda, o.ctx, o.hasPrefill ? last.bracket : null), {plan: p}));
     } catch (e) {
       rows.push({cand, error: e.message});
     }

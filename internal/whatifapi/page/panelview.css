@@ -268,6 +268,7 @@ svg .ln-running { fill: none; stroke: var(--running); stroke-width: 2; }
 svg .ln-planned { fill: none; stroke: var(--series); stroke-width: 2.2; }
 svg .ln-needed { fill: none; stroke: var(--needed); stroke-width: 2; stroke-dasharray: 1.5 3; stroke-linecap: round; }
 svg .ln-planner { fill: none; stroke: var(--text2); stroke-width: 1.2; opacity: 0.4; }
+svg .ln-bracket { fill: var(--text2); stroke: var(--text2); stroke-width: 0.6; fill-opacity: 0.12; stroke-opacity: 0.35; }
 svg .ln-measured { fill: none; stroke: var(--strong); stroke-width: 2; stroke-linejoin: round; }
 svg .ln-atrunning { fill: none; stroke: var(--strong); stroke-width: 1.6; stroke-dasharray: 6 4; opacity: 0.8; }
 svg .ln-atplanned { fill: none; stroke: var(--series); stroke-width: 2.2; stroke-dasharray: 1.5 3; stroke-linecap: round; }

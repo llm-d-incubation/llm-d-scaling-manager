@@ -637,6 +637,38 @@ try {
   const mods = pvModels({models: {ttft: {model: "rank-mixture", provisional: true}, tpot: {model: "renewal-lognormal", provisional: true}}});
   check("models: no family named twice", mods === "TTFT v2 · provisional · TPOT v2 · provisional", mods);
   check("models: classic on both", pvModels({}) === "TTFT classic · TPOT classic", pvModels({}));
+
+  // The prefill count bracket (DayBucket.prefillBracket, V_P only a lower
+  // bound): the planner's prefill line drawn as a range, its words naming
+  // both ends, and each fleets-table row judged against both ends.
+  const fnOf = n => (typeof ctx[n] === "function" ? ctx[n] : () => null);
+  const [brBand, brJudge, brText] = ["panelBracketBand", "panelBracketJudge", "panelBracketText"].map(fnOf);
+  const brDay = {step: 300, buckets: [
+    {start: "2026-11-17T10:00:00Z", status: "sized", rate: {mean: 4}, actual: {prefill: 6, decode: 4}, needed: {decode: 3, atLeast: true},
+      prefillBracket: {label: "bracket", lo: 4, hi: 7, point: 4, pointSource: "trend", pointBand: {lo: 3, hi: 6, coverage: 0.8, calibration: "own-fit"},
+        upper: 7, vp: 19000, reason: "r"}},
+    {start: "2026-11-17T10:05:00Z", status: "sized", rate: {mean: 5}, actual: {prefill: 6, decode: 4}, needed: {decode: 3, atLeast: true}}]};
+  const brLive = panelLive(brDay, null, {});
+  check("bracket: panelLive carries the bucket's bracket", brLive.traffic[0].bracket && brLive.traffic[0].bracket.hi === 7 && brLive.traffic[1].bracket === null);
+  const band = brBand(brLive, "prefill") || [];
+  check("bracket: the prefill range is the buckets that have one", band.length === 1 && band[0][1] === 4 && band[0][2] === 7, JSON.stringify(band));
+  check("bracket: no range for decode", (brBand(brLive, "decode") || [1]).length === 0);
+  const words = brText(brDay.buckets[0].prefillBracket) || "";
+  check("bracket: the words name both ends, the point's source and band, and the safe end",
+    /bracket 4–7/.test(words) && /point 4, the measured TTFT trend's count/.test(words) && /80% band 3–6/.test(words) && /upper 7, sized at the served peak/.test(words), words);
+  const pb = brDay.buckets[0].prefillBracket;
+  const jb = brJudge(3, pb), ji = brJudge(5, pb), js = brJudge(7, pb);
+  check("bracket: a count under the low end may miss", jb && jb.where === "below" && /below the bracket 4–7/.test(jb.text), JSON.stringify(jb));
+  check("bracket: a count inside it", ji && ji.where === "inside", JSON.stringify(ji));
+  check("bracket: the upper end is the safe end", js && js.where === "safe" && /safe end 7/.test(js.text), JSON.stringify(js));
+  check("bracket: no bracket, no judgement", brJudge(5, null) === null);
+  const gBelow = panelGridRow({fleet: {prefill: 3, decode: 4}, labels: []}, {ttft: {line: {atRate: {figure: {value: 0.5}}}}, limits: {fleet: {value: 9}}}, 4, {}, pb);
+  check("bracket: a fleets-table row is judged against both ends", /meets the SLO/.test(gBelow.verdict) && /below the bracket 4–7/.test(gBelow.verdict) && gBelow.bracket.where === "below", gBelow.verdict);
+  const gNone = panelGridRow({fleet: {prefill: 3, decode: 4}, labels: []}, {ttft: {line: {atRate: {figure: {value: 0.5}}}}, limits: {fleet: {value: 9}}}, 4, {});
+  check("bracket: a row with no bracket reads as before", !/bracket/.test(gNone.verdict) && !gNone.bracket, gNone.verdict);
+  const brChart = pvRepChart(brLive, "prefill", {running: "on", planned: "on", needed: "auto", planner: "auto"}, "recording").markup;
+  check("bracket: the replica chart draws the range, named", (brChart.match(/data-series="prefill-bracket"/g) || []).length === 1 && /planner bracket 4–7/.test(brChart));
+  check("bracket: none on decode's chart", !/bracket/.test(pvRepChart(brLive, "decode", {running: "on", planned: "on", needed: "auto", planner: "auto"}, "recording").markup));
 } catch (e) {
   failures.push("threw: " + (e.stack || e));
 }

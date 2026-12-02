@@ -368,7 +368,10 @@ function pvLatChart(live, kind, slo, ctx, yFrozen, state, at) {
 // it says where the latest bucket stands.
 function pvRepChart(live, role, state, sourceKind) {
   const lines = panelRepLines(live, role, state);
-  const all = [];
+  // The planner's prefill count as a range where the day plan gives a
+  // bracket (panelBracketBand), drawn whenever the planner's figure is.
+  const bracket = state.planner === "off" && state.planned === "off" ? [] : panelBracketBand(live, role);
+  const all = bracket.map(p => p[2]);
   for (const l of lines) for (const p of l.pts) if (p[1] != null) all.push(p[1]);
   const rMax = Math.max(6, all.length ? Math.max(...all) + 1 : 0);
   const X = t => 40 + (Math.min(Math.max(t, live.t0), live.t1) - live.t0) / Math.max(live.t1 - live.t0, 1) * 590;
@@ -393,6 +396,11 @@ function pvRepChart(live, role, state, sourceKind) {
       g += `<rect class="shade-${sh.kind}" data-shade="${role}-${sh.kind}" x="${x.toFixed(1)}" y="${Y(sh.hi).toFixed(1)}" width="${w.toFixed(1)}" height="${(Y(sh.lo) - Y(sh.hi)).toFixed(1)}"><title>${esc(panelShadeText(sh))}</title></rect>`;
     }
   }
+  for (const b of bracket) {
+    const x = X(b[0]), w = Math.max(1, X(b[0] + live.step) - x);
+    const r = live.traffic.find(t => t.t === b[0]);
+    g += `<rect class="ln-bracket" data-series="${role}-bracket" x="${x.toFixed(1)}" y="${Y(b[2]).toFixed(1)}" width="${w.toFixed(1)}" height="${Math.max(1, Y(b[1]) - Y(b[2])).toFixed(1)}"><title>${esc("planner " + panelBracketText(r && r.bracket))}</title></rect>`;
+  }
   for (const l of lines) g += `<path class="${l.cls}" data-series="${role}-${l.key}" d="${pvStepPath(l.pts, X, Y, live.step)}"/>`;
   for (const m of panelRepMarks(live, role)) {
     const x0 = X(m.t0), x1 = X(m.t1);
@@ -414,7 +422,8 @@ function pvRepNote(live, role) {
     if (run == null || plan == null) continue;
     const gap = run === plan ? "Running = Planned" : panelShadeText({kind: plan > run ? "short" : "spare", n: Math.abs(plan - run)});
     const cut = live.controller && need != null && need !== plan ? ` · Needed ${need}, ${panelCause(r, role)}` : "";
-    return `Running ${run}, Planned ${plan}: ${gap}${cut}`;
+    const br = role === "prefill" && r.bracket ? ` · planner ${panelBracketText(r.bracket)}` : "";
+    return `Running ${run}, Planned ${plan}: ${gap}${cut}${br}`;
   }
   return live.controller ? "no bucket of the window has the controller's figure" : "no bucket of the window was sized";
 }
@@ -510,8 +519,9 @@ function pvGridRows(grid, slo, foot) {
     const spare = r.meets && r.max > grid.rate * 1.25;
     out.push({fleet, ttft: panelFigureHTML(r.ttft, foot), ttftTone: tone(r.ttft, slo.ttftT),
       tpot: r.tpot ? panelFigureHTML(r.tpot, foot) : "no TPOT asked", tpotTone: tone(r.tpot, slo.tpotT),
-      max: r.maxText, verdict: !r.meets ? (r.max == null || r.limit.fallback ? r.verdict : "misses") : spare ? "meets, spare" : "meets",
-      verdictTone: !r.meets ? "bad" : spare ? "amber" : "good", title: r.verdict});
+      max: r.maxText, verdict: (!r.meets ? (r.max == null || r.limit.fallback ? r.verdict : "misses") : spare ? "meets, spare" : "meets") +
+        (r.bracket && !(r.meets === false && (r.max == null || r.limit.fallback)) ? "; " + r.bracket.text : ""),
+      verdictTone: !r.meets ? "bad" : r.bracket && r.bracket.where === "below" ? "bad" : spare ? "amber" : "good", title: r.verdict});
   }
   return out;
 }
