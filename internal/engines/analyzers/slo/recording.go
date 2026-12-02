@@ -284,6 +284,9 @@ func (a *Analyzer) switchFields() map[string]*bool {
 		// The capacity planner's latency estimates beside a refused figure
 		// (latency_estimates.go). Off from the constructor.
 		SwitchLatencyEstimates: &a.latencyEstimates,
+		// The capacity planner's prefill count bracket where V_P is a lower
+		// bound (prefill_bracket.go). Off from the constructor.
+		SwitchPrefillCountBracket: &a.prefillCountBracket,
 		// The planner's default TTFT recipe in the v2 TTFT learner: the
 		// variant v2nl-line and its two modes (model_learners.go). Off from
 		// the constructor.

@@ -277,6 +277,9 @@ type Analyzer struct {
 	// (learnreplay.PlannerSwitches). Analyze reads it only to band the
 	// report-only v2 figures (predictionBand).
 	latencyEstimates bool
+	// prefillCountBracket is SwitchPrefillCountBracket (prefill_bracket.go):
+	// off from the constructor; Analyze reads it nowhere yet (#169).
+	prefillCountBracket bool
 	// v2NLLine, v2KVHold and v2RemainderSpread are SwitchV2NLLine,
 	// SwitchV2KVHold and SwitchV2RemainderSpread (model_learners.go): the
 	// planner's default TTFT recipe, all three off from the constructor; the

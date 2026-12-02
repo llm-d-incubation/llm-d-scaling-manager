@@ -735,6 +735,21 @@ type servedFleet struct {
 	assumed []string
 }
 
+// LowerBoundVP is the V_P sf prices from where it is only a lower bound: a
+// served peak (VPServedOnly) or a peak under a queue too short to show
+// capacity (VPLowerBound), never one --assume-vp supplied
+// (whatifapi.LowerBoundVPFleet).
+func (sf *servedFleet) LowerBoundVP() (float64, bool) {
+	if sf.pf == nil || sf.pf.refused != nil || sf.pf.assumedVP {
+		return 0, false
+	}
+	p := sf.pf.fleet.Prefill
+	if p.VPAssumed || !(p.VPLowerBound || p.VPServedOnly) || !(p.VP > 0) {
+		return 0, false
+	}
+	return p.VP, true
+}
+
 // WithTPOTRatio is sf with its TPOT percentile priced at the experimental
 // model's R_q, as an assumed R_q is priced, flagged r.Flag where the
 // assumed one is flagged AssumedTPOTRatio: the percentile curve, its point

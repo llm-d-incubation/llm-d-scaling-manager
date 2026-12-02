@@ -229,6 +229,11 @@ type DayPlanRequest struct {
 	// reached (DayBucket.ControllerReplayed), and how far it has
 	// (DayPlanResponse.ControllerReplay). Empty asks for none.
 	ControllerReplay string `json:"controllerReplay,omitempty"`
+	// PrefillBracket gives each bucket whose V_P is only a lower bound a
+	// prefill count bracket (DayBucket.PrefillBracket,
+	// slo.SwitchPrefillCountBracket); absent, the server's default
+	// (Config.PrefillBracket).
+	PrefillBracket *bool `json:"prefillBracket,omitempty"`
 }
 
 // DayLead is each role's scale-up lead time, seconds; a role left out takes
@@ -489,6 +494,12 @@ type DayBucket struct {
 	// otherwise (JudgeTrust).
 	Trust string   `json:"trust,omitempty"`
 	Flags []string `json:"flags,omitempty"`
+	// PrefillBracket is the bucket's prefill count as a bracket, where V_P
+	// is only a lower bound (DayPlanRequest.PrefillBracket): Needed's
+	// prefill, where priced, does not move, and where prefill was not
+	// sized the bracket carries the count. Absent with the switch off, with
+	// V_P learned or assumed, or where no end is read.
+	PrefillBracket *PrefillBracket `json:"prefillBracket,omitempty"`
 }
 
 // DayHour is one hour of buckets, for a table: its rate over every cycle,
@@ -649,6 +660,9 @@ func (s *Server) dayPlan(ctx context.Context, req DayPlanRequest) ([]byte, error
 	e, ok := s.inputs.get(req.InputsID)
 	if !ok {
 		return nil, errUnknownInputs
+	}
+	if req.PrefillBracket == nil {
+		req.PrefillBracket = &s.prefillBracket
 	}
 	q, err := dayQuestionOf(e, req)
 	if err != nil {
@@ -820,11 +834,16 @@ type dayQuestion struct {
 	noTTFT bool
 	// lead is each role's scale-up lead time.
 	lead DayLeads
+	// bracket gives a bucket whose V_P is a lower bound a prefill count
+	// bracket (DayPlanRequest.PrefillBracket); trends is the source's
+	// measured trends it reads, once per plan.
+	bracket bool
+	trends  *trendSet
 }
 
 // key is what names the day plan's answer.
 func (q *dayQuestion) key() any {
-	plain := struct {
+	var plain any = struct {
 		Scenario    Scenario
 		Step        time.Duration
 		SizeFor     string
@@ -833,6 +852,13 @@ func (q *dayQuestion) key() any {
 		NoTTFT      bool
 		Lead        DayLeads
 	}{q.sc, q.step, q.sizeFor, q.minRequests, q.bound, q.noTTFT, q.lead}
+	if q.bracket {
+		// A plan with brackets is another plan; one without keeps its id.
+		plain = struct {
+			Plain   any
+			Bracket bool
+		}{plain, true}
+	}
 	if q.models == nil {
 		return plain
 	}
@@ -877,7 +903,8 @@ func dayQuestionOfRequest(req DayPlanRequest) (*dayQuestion, error) {
 	if t := req.Traffic; t != nil && t.Mix != nil && t.Mix.PrefixHitRate != nil {
 		return nil, InputErrorf("traffic.mix.prefixHitRate: a day plan prices each bucket's prompt as its own cycles read it; state a hit on a plan or a size")
 	}
-	q := &dayQuestion{step: DefaultDayPlanStep, minRequests: DefaultMinRequests, sizeFor: SizeForP95Modulation}
+	q := &dayQuestion{step: DefaultDayPlanStep, minRequests: DefaultMinRequests, sizeFor: SizeForP95Modulation,
+		bracket: req.PrefillBracket != nil && *req.PrefillBracket}
 	if req.Step != "" {
 		d, err := time.ParseDuration(req.Step)
 		if err != nil || d < minDayPlanStep || d > maxDayPlanStep {
@@ -1295,6 +1322,9 @@ type dayGroup struct {
 	// noTTFTHow is how decode alone is sized with no TTFT target, in words;
 	// "" with one.
 	noTTFTHow string
+	// br prices the group's brackets (DayPlanRequest.PrefillBracket), nil
+	// until the first bucket asks.
+	br *bracketer
 }
 
 // isRefusal reports whether r is a refusal.
@@ -1845,6 +1875,9 @@ func (q *dayQuestion) plan(ctx context.Context) (*DayPlanResponse, error) {
 		if err := q.sizeBucket(ctx, g, &db, rate, &out.Refused); err != nil {
 			return nil, err
 		}
+		if err := q.bracketBucket(ctx, g, &db, rate); err != nil {
+			return nil, err
+		}
 		if db.Needed != nil {
 			sized[len(out.Buckets)] = sizedBucket{g: g, rate: rate}
 		}
@@ -1965,6 +1998,7 @@ func (q *dayQuestion) plan(ctx context.Context) (*DayPlanResponse, error) {
 			"(PrefillNotPriced) and decode is sized alone, on "+how+". State one to size prefill: --ttft 2s@p90, or in the API slo.ttft.target.")
 	}
 	out.Notes = append(out.Notes, q.modelNotes(out, sized)...)
+	out.Notes = append(out.Notes, bracketNotes(out.Buckets)...)
 	if q.e != nil && q.e.doc.Models != nil {
 		// The inputs' models, as this plan priced with them: a model that
 		// abstained, or that the plan was not asked to price with, is

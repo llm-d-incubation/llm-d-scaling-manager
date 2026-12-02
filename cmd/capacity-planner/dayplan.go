@@ -52,6 +52,8 @@ type dayPlanFlags struct {
 	// vpEngineRate is --prefill-vp-engine-rate, as answerFlags'
 	// (vp_engine_rate.go).
 	vpEngineRate bool
+	// prefillBracket is --prefill-count-bracket (prefill_bracket.go).
+	prefillBracket bool
 	// fLoadCurve is --prefill-f-load-curve, as answerFlags'
 	// (f_load_curve.go).
 	fLoadCurve bool
@@ -128,6 +130,7 @@ func runDayPlan(ctx context.Context, args []string, out, warn io.Writer) error {
 	fs.BoolVar(&f.hitAtCount, hitAtCountFlag, false, hitAtCountUsage)
 	fs.BoolVar(&f.vpServiceLine, vpServiceLineFlag, false, vpServiceLineUsage)
 	fs.BoolVar(&f.vpEngineRate, vpEngineRateFlag, false, vpEngineRateUsage)
+	fs.BoolVar(&f.prefillBracket, prefillBracketFlag, plannerPrefillBracket, prefillBracketUsage)
 	fs.BoolVar(&f.fLoadCurve, fLoadCurveFlag, false, fLoadCurveUsage)
 	fs.BoolVar(&f.decodeLoopGain, decodeLoopGainFlag, false, decodeLoopGainUsage)
 	fs.Var(experimentalTTFTValue{switches: &f.experimentalTTFT, v2: &f.rankMixtureTTFT, nlLine: &f.rankMixtureNLLine, agg: &f.rankMixtureAgg}, experimentalTTFTFlag, experimentalTTFTUsage+
@@ -369,7 +372,7 @@ func (f *dayPlanFlags) resolve(ctx context.Context, warn io.Writer) (*whatifapi.
 // request is the day plan the flags ask.
 func (f *dayPlanFlags) request() (whatifapi.DayPlanRequest, error) {
 	req := whatifapi.DayPlanRequest{Step: f.bucket, SizeFor: f.sizeFor, MinRequests: &f.minRequests,
-		ExperimentalModels: f.rankMixtureTTFT || f.tpotDistribution}
+		ExperimentalModels: f.rankMixtureTTFT || f.tpotDistribution, PrefillBracket: &f.prefillBracket}
 	slo := &whatifapi.SLORequest{}
 	var err error
 	if req.Lead, err = leadOf(f.lead); err != nil {

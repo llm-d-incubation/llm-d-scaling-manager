@@ -128,6 +128,11 @@ type Config struct {
 	// serve sets it from slo.SwitchLatencyEstimates in
 	// learnreplay.PlannerSwitches. No figure moves.
 	Estimates bool
+	// PrefillBracket gives a day plan or a size that does not say a prefill
+	// count bracket where V_P is only a lower bound (PrefillBracket): the
+	// CLI's serve sets it from slo.SwitchPrefillCountBracket in
+	// learnreplay.PlannerSwitches, and --prefill-count-bracket overrides it.
+	PrefillBracket bool
 	// Playback is replay mode's recording and cursor (playback.go): nil
 	// serves no GET /v1/replay. The CLI's serve sets it with --replay.
 	Playback *PlaybackConfig
@@ -237,6 +242,8 @@ type Server struct {
 	remainderServer bool
 	// estimates is Config.Estimates.
 	estimates bool
+	// prefillBracket is Config.PrefillBracket.
+	prefillBracket bool
 	// tpotMinFitSteps is Config.TPOTDistMinFitSteps.
 	tpotMinFitSteps int
 	// playback is replay mode's state, nil out of it (Config.Playback).
@@ -320,7 +327,7 @@ func New(c Config) *Server {
 		longDeadline: LongRequestDeadline, ttftModel: c.TTFTModel, tpotModel: c.TPOTModel, noStratified: c.NoRankMixtureStratified,
 		kvHold: c.RankMixtureKVHold, remainderSpread: c.RankMixtureRemainderSpread, minFitWindow: c.RankMixtureMinFitWindow,
 		remainderServer: c.RankMixtureRemainderServer,
-		tpotMinFitSteps: c.TPOTDistMinFitSteps, estimates: c.Estimates}
+		tpotMinFitSteps: c.TPOTDistMinFitSteps, estimates: c.Estimates, prefillBracket: c.PrefillBracket}
 	s.playback = s.newPlayback(c.Playback)
 	return s
 }

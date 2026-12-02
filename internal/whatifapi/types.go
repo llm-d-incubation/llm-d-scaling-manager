@@ -1143,6 +1143,11 @@ type SizeRequest struct {
 	// BucketEdges are refused: a size prices the mix line alone, and the
 	// edges shape only a plan's "if all traffic were bucket b" view.
 	BucketEdges []int `json:"bucketEdges,omitempty"`
+	// PrefillBracket gives the size a prefill count bracket where V_P is
+	// only a lower bound (SizeResponse.PrefillBracket,
+	// slo.SwitchPrefillCountBracket); absent, the server's default
+	// (Config.PrefillBracket).
+	PrefillBracket *bool `json:"prefillBracket,omitempty"`
 }
 
 // SizeResponse is a size: the answer, or why no fleet within the bound
@@ -1170,6 +1175,10 @@ type SizeResponse struct {
 	Searched int         `json:"searched"`
 	Answer   *SizeAnswer `json:"answer,omitempty"`
 	Unmet    *SizeUnmet  `json:"unmet,omitempty"`
+	// PrefillBracket is the prefill count as a bracket where V_P is only a
+	// lower bound (SizeRequest.PrefillBracket), beside the answer or the
+	// unmet size; the answer's fleet does not move.
+	PrefillBracket *PrefillBracket `json:"prefillBracket,omitempty"`
 }
 
 // SizeAnswer is the cheapest fleet that serves the rate: the fewest GPUs, or

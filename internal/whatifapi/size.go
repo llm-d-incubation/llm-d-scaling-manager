@@ -160,12 +160,18 @@ func (s *Server) size(ctx context.Context, req SizeRequest) ([]byte, error) {
 	}
 	// Spare hashes only when asked, so that a size with none keeps the id it
 	// had before spares were asked of it.
+	bracket := s.prefillBracket
+	if req.PrefillBracket != nil {
+		bracket = *req.PrefillBracket
+	}
+	// The bracket, like the spare, hashes only when asked.
 	id := contentID("size", struct {
 		Scenario Scenario
 		Bound    FleetCounts
 		On       string
-		Spare    int `json:",omitempty"`
-	}{sc, bound, on, spare})
+		Spare    int  `json:",omitempty"`
+		Bracket  bool `json:",omitempty"`
+	}{sc, bound, on, spare, bracket})
 	// The search does not depend on the spare: it is kept under the id of
 	// the same size with none, so that asking for a spare searches once.
 	searchID := contentID("size", struct {
@@ -207,6 +213,11 @@ func (s *Server) size(ctx context.Context, req SizeRequest) ([]byte, error) {
 				a.GPUsPerReplica, a.GPUs = &g, FleetGPUs(a.Fleet, g)
 			}
 			a.WithSpare = WithSpare(a.Fleet, spare, e.doc.Fleet.GPUsPerReplica())
+		}
+		if bracket {
+			if out.PrefillBracket, err = sizeBracket(ctx, e, sc, k, bound, *sc.Rate, out.Answer); err != nil {
+				return nil, err
+			}
 		}
 		out.SchemaVersion, out.WhatifSchema, out.SizeID, out.InputsID, out.Banner = SchemaVersion, s.whatifSchema, id, e.id, banner
 		out.Rate, out.MaxReplicas, out.SizeOn, out.Spare = *sc.Rate, bound, on, spare

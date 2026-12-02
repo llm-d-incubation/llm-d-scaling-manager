@@ -55,6 +55,11 @@ type stubResolver struct {
 	knees atomic.Int64
 	// gpus, when set, is each role's GPUs per replica the inputs state.
 	gpus *FleetCounts
+	// lowerBoundVP, when set, is a V_P known only as a lower bound (a
+	// served peak): every prefill figure is refused NoPrefillCapacity,
+	// flagged VPLowerBound, and the fleet says so (LowerBoundVPFleet),
+	// unless the knobs assume a V_P, which prices as the stub always does.
+	lowerBoundVP float64
 	// noPolicyTTFT, when set, is a policy that sets no TTFT target.
 	noPolicyTTFT bool
 }
@@ -68,6 +73,9 @@ var noPrefillVariant = whatif.Unanswerable{Reason: whatif.NoPrefillReplicas, Det
 func (f *stubFleet) prefillRefusal() whatif.Unanswerable {
 	if f.r.noPrefillRole {
 		return noPrefillVariant
+	}
+	if f.r.lowerBoundVP > 0 {
+		return whatif.Unanswerable{Reason: whatif.NoPrefillCapacity, Detail: "stub: V_P is only the served peak", Flags: []whatif.Flag{whatif.VPLowerBound}}
 	}
 	return noVP
 }
@@ -124,7 +132,14 @@ func (r *stubResolver) Fleet(k Knobs) (Fleet, error) {
 		}
 	}
 	r.fleets.Add(1)
-	return &stubFleet{k: k, refusePrefill: r.refusePrefill || r.noPrefillRole, r: r}, nil
+	lb := r.lowerBoundVP > 0 && k.Assume.VP == nil
+	return &stubFleet{k: k, refusePrefill: r.refusePrefill || r.noPrefillRole || lb, r: r}, nil
+}
+
+// LowerBoundVP is the resolver's lower-bound V_P where the knobs assume
+// none (LowerBoundVPFleet).
+func (f *stubFleet) LowerBoundVP() (float64, bool) {
+	return f.r.lowerBoundVP, f.r.lowerBoundVP > 0 && f.k.Assume.VP == nil
 }
 
 // stubFleet is one synthetic fleet.

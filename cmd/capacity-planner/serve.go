@@ -56,6 +56,9 @@ type serveFlags struct {
 	allowUpload bool
 	// noSelfCheck is --no-self-check: inputs do not self-check unless asked.
 	noSelfCheck bool
+	// prefillBracket is --prefill-count-bracket (prefill_bracket.go): the
+	// server's default for a day plan or a size that does not say.
+	prefillBracket bool
 	// experimentalTTFT is --experimental-ttft: every request is priced with
 	// the experimental TTFT model, so a page user need not ask for it;
 	// rankMixtureTTFT is its =v2, every backtest priced with the
@@ -136,6 +139,7 @@ func runServe(ctx context.Context, args []string, out, warn io.Writer) error {
 	f.rankMixtureFit.registerWindow(fs)
 	f.tpotFit.register(fs)
 	fs.StringVar(&f.experimentalTPOT, experimentalTPOTFlag, "", "price every backtest, and the main view's TPOT p90 and p95 (plan, size, report), with the experimental per-request TPOT distribution, as if each asked for tpotModel "+whatif.TPOTRenewalLognormal+": "+experimentalTPOTUsage)
+	fs.BoolVar(&f.prefillBracket, prefillBracketFlag, plannerPrefillBracket, prefillBracketUsage)
 	fs.BoolVar(&f.noSelfCheck, "no-self-check", false, "do not check the planner on each source beside its inputs, unless a request asks (selfCheck true)")
 	fs.BoolVar(&f.allowUpload, "allow-upload", false, "take recordings uploaded from the page (POST /v1/recordings): kept as sent, in a private temporary directory (TMPDIR; TMP on Windows), the last 4, until the server stops. Off by default: whoever may open the planner may then upload")
 	fs.StringVar(&f.uploadMax, "upload-max-size", whatifapi.Quantity(whatifapi.DefaultUploadBytes), "with --allow-upload, the largest upload, a quantity (256Mi); it may gunzip to 16 times that")
@@ -325,7 +329,7 @@ func (f *serveFlags) handler(fs *flag.FlagSet, warn io.Writer) (http.Handler, er
 		RankMixtureKVHold: f.rankMixtureFit.kvHold, RankMixtureRemainderSpread: f.rankMixtureFit.remainderSpread,
 		RankMixtureRemainderServer: f.rankMixtureFit.remainderServer,
 		RankMixtureMinFitWindow:    f.rankMixtureFit.window(), TPOTDistMinFitSteps: f.tpotFit.steps(),
-		Estimates: plannerLatencyEstimates}
+		Estimates: plannerLatencyEstimates, PrefillBracket: f.prefillBracket}
 	// A model flag given asks its model over the class table, as on the
 	// other commands (modelChoiceOf): =off, or a TTFT value that is not a
 	// rank mixture, the classic one.

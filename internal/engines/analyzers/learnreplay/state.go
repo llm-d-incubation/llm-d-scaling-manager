@@ -826,6 +826,10 @@ func PlannerSwitches() map[string]map[string]bool {
 		slo.SwitchClassTable:        true,
 		slo.SwitchTPOTBelowBand:     true,
 		slo.SwitchOnlineLatency:     true,
+
+		// The prefill count bracket, off until its pre-registration scores
+		// (prefill-bracket-prereg).
+		slo.SwitchPrefillCountBracket: false,
 	}}
 }
 
