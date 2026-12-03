@@ -27,7 +27,7 @@ func TestPlannerSwitches_StateAtTurnsThemOn(t *testing.T) {
 	require.Equal(t, PlannerSwitches(), got)
 	off := map[string]bool{saturation.SwitchITLBaselineFromFloor: true, saturation.SwitchITLFloorBaselineHeld: true,
 		saturation.SwitchITLSequenceAxis: true, saturation.SwitchITLLineRowWeighted: true,
-		saturation.SwitchITLAggregatedPrefillShare: true, saturation.SwitchITLLineMeanFillSEGate: true}
+		saturation.SwitchITLAggregatedPrefillShare: true}
 	for name, on := range got[PackageSaturation] {
 		assert.Equal(t, !off[name], on, name)
 	}

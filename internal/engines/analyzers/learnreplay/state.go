@@ -688,9 +688,9 @@ type shapeSample struct {
 // 120 per rank, 0.034 ms per sequence) to read it, so a recording of one
 // shape cannot. A replay turns it on by name.
 //
-// saturation.SwitchITLLineMeanFillSEGate is listed off until its
-// pre-registered DEV score: the decode line read per group at its
-// minute-mean fill, its full fit gated on the slope's standard error.
+// saturation.SwitchITLLineMeanFillSEGate is on: the decode line read per
+// group at its minute-mean fill, its full fit gated on the slope's
+// standard error, which passed its pre-registered DEV score.
 //
 // Three planner-only switches are listed off, so that one list names them
 // (issue llm-d-incubation/llm-d-scaling-manager#561):
@@ -794,7 +794,7 @@ func PlannerSwitches() map[string]map[string]bool {
 		saturation.SwitchITLSequenceAxis:              false,
 		saturation.SwitchITLAggregatedPrefillShare:    false,
 		saturation.SwitchITLLineRowWeighted:           false,
-		saturation.SwitchITLLineMeanFillSEGate:        false,
+		saturation.SwitchITLLineMeanFillSEGate:        true,
 		saturation.SwitchFloorTrustOnShrinkingQueue:   true,
 		saturation.SwitchStartKeepsAdmittedStarts:     true,
 		saturation.SwitchITLBaselineFromFloor:         false,
