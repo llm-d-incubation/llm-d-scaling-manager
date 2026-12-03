@@ -93,6 +93,9 @@ func (c *controllerStepper) withFitter(ttft, tpot *whatifapi.PolicyObjective) er
 		return err
 	}
 	c.fit, c.raw, c.events = fit, raw, learnrec.NewScanner(raw)
+	// A replay steps faster than the cycles came: each job is published
+	// when a goroutine started at its cycle would have been done.
+	fit.jobs = &replayJobs{ctx: context.Background()}
 	c.r.SetPlannerFitter(fit)
 	return nil
 }

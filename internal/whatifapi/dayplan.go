@@ -840,6 +840,9 @@ type dayQuestion struct {
 	// oneBucket sizes the series as one bucket, at its last cycle's aligned
 	// start, whatever buckets its cycles fall in (DayPlanFit.Bucket).
 	oneBucket bool
+	// capture, set, ends the plan at its one bucket's group, before the
+	// bucket is sized (DayPlanFit.Curve).
+	capture *bucketCapture
 }
 
 // key is what names the day plan's answer.
@@ -1519,6 +1522,9 @@ func (q *dayQuestion) decodeLimit(ctx context.Context, g *dayGroup, d int) (what
 	if r, ok := g.limits[d]; ok {
 		return r, nil
 	}
+	if g.z.cachedOnly {
+		return nil, errCurveMiss
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -1907,6 +1913,10 @@ func (q *dayQuestion) plan(ctx context.Context) (*DayPlanResponse, error) {
 		}
 		if err != nil {
 			return nil, err
+		}
+		if q.capture != nil {
+			q.capture.g, q.capture.db, q.capture.rate = g, db, rate
+			return out, nil
 		}
 		if err := q.sizeBucket(ctx, g, &db, rate, &out.Refused); err != nil {
 			return nil, err

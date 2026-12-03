@@ -2,6 +2,7 @@ package learnreplay
 
 import (
 	"bytes"
+	"slices"
 	"time"
 
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/engines/analyzers/saturation"
@@ -58,6 +59,14 @@ func (w *CycleWindow) Add(ev learnrec.RawEvent) {
 	if ev.Kind == saturation.KindAnalyze {
 		w.open.at = append(w.open.at, ev.Now)
 	}
+}
+
+// Snapshot is a copy of the window that Add and Trim on w do not change, to
+// be read on another goroutine: the closed cycles' events are shared, as
+// nothing writes them once closed. It costs one slice of the cycles.
+func (w *CycleWindow) Snapshot() *CycleWindow {
+	return &CycleWindow{head: slices.Clip(w.head), opened: w.opened, blocks: slices.Clone(w.blocks),
+		open: windowBlock{events: slices.Clone(w.open.events), at: slices.Clone(w.open.at)}}
 }
 
 // Trim drops every closed cycle whose last Analyze is before from: the

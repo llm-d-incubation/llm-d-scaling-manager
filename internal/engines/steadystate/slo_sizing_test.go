@@ -81,3 +81,32 @@ func TestSLOSizing_JoinsTheCompositeAndHoldsSaturationToMemory(t *testing.T) {
 		t.Errorf("negative control: shipped decode need %g, want saturation's 10", shipped.N)
 	}
 }
+
+// Sized on the planner's fit, the memory floor is in the slo analyzer's
+// count already: saturation is priced out of that variant, so the
+// composite's need is the slo analyzer's even below saturation's memory
+// floor, and a variant it did not size keeps saturation's own price.
+func TestSLOSizing_OnFitPricesSaturationOut(t *testing.T) {
+	var policy config.ScalingPolicy
+	on := sloSizingEntries(true)
+	for i := range on[1].Result.VariantCapacities {
+		if vc := &on[1].Result.VariantCapacities[i]; vc.Reason == slo.ReasonPlannerSized {
+			// The slo analyzer asks 2, under saturation's 2.5 at its memory floor.
+			vc.Reason, vc.PerReplicaCapacity = slo.ReasonPlannerFitSized, 500
+		}
+	}
+	if !sloSizes(on) {
+		t.Fatal("sized on the fit, read as sizing nothing")
+	}
+	floored := memoryFloorSaturation(on)
+	dec := allocation.ResolveSO(eligibleEntries(floored, policy), &floored[0], "d")
+	if !dec.OK || dec.N != 2 {
+		t.Errorf("decode need %g (ok %v), want the slo analyzer's 2", dec.N, dec.OK)
+	}
+	if p, _ := allocation.FindVariantCapacity(floored[0].Result, "p"); p.PerReplicaCapacity != 10 {
+		t.Errorf("prefill, which the slo analyzer did not size, priced at %g, want its own 10", p.PerReplicaCapacity)
+	}
+	if orig, _ := allocation.FindVariantCapacity(on[0].Result, "d"); orig.PerReplicaCapacity != 100 {
+		t.Errorf("saturation's own entry changed to %g", orig.PerReplicaCapacity)
+	}
+}

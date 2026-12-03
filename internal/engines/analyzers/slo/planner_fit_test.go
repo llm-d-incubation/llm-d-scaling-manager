@@ -2,12 +2,14 @@ package slo
 
 import (
 	"context"
+	"math"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/config"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/domain"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/engines/aggregation"
 )
@@ -71,13 +73,14 @@ func TestPlannerFit_EntersTheFittersCounts(t *testing.T) {
 	require.NotNil(t, got)
 	assert.Empty(t, got.Unmet)
 	require.Len(t, fit.got, 1)
-	assert.Equal(t, PlannerFitQuery{Namespace: "ns", ModelID: "m", Now: now, Decode: "d1", Prefill: "p1"}, fit.got[0])
+	assert.Equal(t, PlannerFitQuery{Namespace: "ns", ModelID: "m", Now: now, Decode: "d1", Prefill: "p1", Rate: 20, RateKnown: true}, fit.got[0],
+		"the cycle's arrival rate as the planner's series reads it")
 	assert.Equal(t, 7, got.Decode)
 	assert.Equal(t, 3, got.Prefill)
 	assert.Equal(t, PlannerFitFull, got.Source)
 	assert.True(t, got.Fit.Trusted)
 	for _, vc := range res.VariantCapacities {
-		assert.Equal(t, ReasonPlannerSized, vc.Reason, vc.VariantName)
+		assert.Equal(t, ReasonPlannerFitSized, vc.Reason, vc.VariantName)
 		want := map[string]int{"d1": 7, "p1": 3}[vc.VariantName]
 		assert.Equal(t, want, replicasAt(t, res, vc, scaleUp), "%s: the composite reads the fitter's count", vc.VariantName)
 	}
@@ -120,7 +123,7 @@ func TestPlannerFit_SizesBeforeAnyShape(t *testing.T) {
 	assert.Equal(t, 5, got.Decode)
 	assert.Zero(t, got.Prefill, "the fitter sized no prefill")
 	d := res.VariantCapacities[1]
-	assert.Equal(t, ReasonPlannerSized, d.Reason)
+	assert.Equal(t, ReasonPlannerFitSized, d.Reason)
 	assert.Equal(t, 20.0, d.TotalDemand)
 	scaleUp, _ := cfg.AnalyzerThresholds(domain.SaturationAnalyzerName)
 	if !(scaleUp > 0 && scaleUp <= 1) {
@@ -128,4 +131,47 @@ func TestPlannerFit_SizesBeforeAnyShape(t *testing.T) {
 	}
 	assert.Equal(t, 5, replicasAt(t, res, d, scaleUp))
 	assert.Equal(t, domain.ReasonNoData, res.VariantCapacities[0].Reason, "prefill not sized")
+}
+
+// The memory floor comes after the fitter's count and only as a memory
+// bound: the KV the decode replicas hold, at the sized rate, over k1 at the
+// policy's kvCacheThreshold. Where it does not bind the count is the
+// fitter's; where it does, the count is the floor's, and both are kept.
+func TestPlannerFit_MemoryFloorAfterTheCount(t *testing.T) {
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	cfg := policy(30*time.Millisecond, 0)
+	kv := config.DefaultKvCacheThreshold
+	if cfg.KvCacheThreshold > 0 {
+		kv = cfg.KvCacheThreshold
+	}
+	a := plannerAnalyzer(t, false)
+	require.NoError(t, a.SetSwitchesForReplay(map[string]bool{SwitchSizesOnPlannerFit: true}))
+	a.SetPlannerFitter(&stubFitter{ans: PlannerFitAnswer{Decode: 3, Prefill: 2, Sized: 24, Source: PlannerFitFull, Trusted: true}, ok: true})
+
+	in := plannerCycle(20)
+	got := a.sizeOnPlannerFit(context.Background(), in, cfg, readFleet(in), []generatingLine{plannerLine()}, plannerResult(), now)
+	require.NotNil(t, got)
+	// 4 replicas at 0.3 of 500k tokens, scaled 24/20, over k1.
+	floor := int(math.Ceil(4 * 0.3 * 500000 * 24 / 20 / (kv * 500000)))
+	require.Less(t, floor, 3, "the fixture's floor does not bind")
+	assert.Equal(t, floor, got.MemoryFloor)
+	assert.Equal(t, 3, got.Lookup)
+	assert.Equal(t, 3, got.Decode, "the fitter's count")
+
+	for i := range in.ReplicaMetrics {
+		if in.ReplicaMetrics[i].VariantName == "d1" {
+			in.ReplicaMetrics[i].KvUsageInstant = 0.9
+		}
+	}
+	got = a.sizeOnPlannerFit(context.Background(), in, cfg, readFleet(in), []generatingLine{plannerLine()}, plannerResult(), now.Add(15*time.Second))
+	require.NotNil(t, got)
+	floor = int(math.Ceil(4 * 0.9 * 500000 * 24 / 20 / (kv * 500000)))
+	require.Greater(t, floor, 3, "the KV runs out at 3")
+	assert.Equal(t, floor, got.MemoryFloor)
+	assert.Equal(t, 3, got.Lookup, "the count before the floor is kept")
+	assert.Equal(t, floor, got.Decode, "the floor raises the count")
+
+	// A lower sized rate than this cycle's does not lower the floor.
+	assert.Equal(t, memoryFloorCount(in, "d1", cfg, 20, 20), memoryFloorCount(in, "d1", cfg, 10, 20))
+	assert.Zero(t, memoryFloorCount(in, "nope", cfg, 20, 20), "no replica read")
 }

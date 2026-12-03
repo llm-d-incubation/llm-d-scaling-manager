@@ -33,7 +33,7 @@ func sloSizes(namedResults []allocation.NamedAnalyzerResult) bool {
 			continue
 		}
 		for _, vc := range nr.Result.VariantCapacities {
-			if vc.Reason == slo.ReasonPlannerSized {
+			if vc.Reason == slo.ReasonPlannerSized || vc.Reason == slo.ReasonPlannerFitSized {
 				return true
 			}
 		}
@@ -51,15 +51,26 @@ func sloSizes(namedResults []allocation.NamedAnalyzerResult) bool {
 // price. namedResults is returned as it is when the slo analyzer sized
 // nothing; otherwise saturation's entry is a copy, so its published series
 // stay its own.
+// pricedOutFactor is how far over its demand a variant saturation is priced
+// out of is priced: one replica holds it, whatever the thresholds.
+const pricedOutFactor = 1e3
+
 func memoryFloorSaturation(namedResults []allocation.NamedAnalyzerResult) []allocation.NamedAnalyzerResult {
 	sized := map[string]bool{}
+	// onFit is each variant sized on the planner's fit
+	// (slo.ReasonPlannerFitSized), its memory floor already in its count:
+	// saturation is priced out of it, so the composite reads that count.
+	onFit := map[string]bool{}
 	for _, nr := range namedResults {
 		if nr.Name != domain.SLOAnalyzerName || nr.Result == nil {
 			continue
 		}
 		for _, vc := range nr.Result.VariantCapacities {
-			if vc.Reason == slo.ReasonPlannerSized {
+			switch vc.Reason {
+			case slo.ReasonPlannerSized:
 				sized[vc.VariantName] = true
+			case slo.ReasonPlannerFitSized:
+				sized[vc.VariantName], onFit[vc.VariantName] = true, true
 			}
 		}
 	}
@@ -75,6 +86,14 @@ func memoryFloorSaturation(namedResults []allocation.NamedAnalyzerResult) []allo
 		res.VariantCapacities = slices.Clone(nr.Result.VariantCapacities)
 		for j := range res.VariantCapacities {
 			vc := &res.VariantCapacities[j]
+			if onFit[vc.VariantName] && vc.TotalDemand > 0 {
+				// Priced out: one replica holds all of its demand.
+				vc.PerReplicaCapacity = max(vc.PerReplicaCapacity, vc.MemoryPerReplicaCapacity, pricedOutFactor*vc.TotalDemand)
+				if vc.ReplicaCount > 0 {
+					vc.Utilization = vc.TotalDemand / (float64(vc.ReplicaCount) * vc.PerReplicaCapacity)
+				}
+				continue
+			}
 			if !sized[vc.VariantName] || !(vc.MemoryPerReplicaCapacity > vc.PerReplicaCapacity) {
 				continue
 			}

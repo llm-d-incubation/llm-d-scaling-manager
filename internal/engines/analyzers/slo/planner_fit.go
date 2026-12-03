@@ -2,6 +2,8 @@ package slo
 
 import (
 	"context"
+	"math"
+	"slices"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -9,6 +11,7 @@ import (
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/config"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/domain"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/logging"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
 )
 
 // SwitchSizesOnPlannerFit is the replay switch for the controller sizing a
@@ -16,18 +19,22 @@ import (
 // inputs the controller and the planner's day plan give the same count by
 // construction (issue llm-d-incubation/llm-d-scaling-manager#169, v0.14.1).
 //
-// On, each cycle the analyzer asks its PlannerFitter for the model's count:
-// the fitter fits the planner's models (the replay the planner reads a
-// recording with) on the controller's own trailing cycles, periodically and
-// more often while its fit is not trusted, and sizes the trailing five
-// minutes of cycles as the day plan sizes a bucket (whatifapi.DayPlanFit),
-// at the policy's targets. Each role the fitter sized is entered at exactly
-// that count (ReasonPlannerSized), every other variant no-data; the engine
-// then adds this analyzer to the composite and holds saturation to its
-// memory floor on the roles sized (steadystate.memoryFloorSaturation), so
-// saturation raises a count only where the KV cache would run out. A cycle
-// the fitter gives no count for (no fit yet, or a fit that sizes nothing)
-// leaves saturation's own count standing: the prior, labelled so.
+// On, each cycle the analyzer asks its PlannerFitter for the model's count.
+// Off the cycle path the fitter fits the planner's models (the replay the
+// planner reads a recording with) on the controller's own trailing cycles
+// every five minutes, at the day plan's bucket boundaries, and makes the
+// current bucket's limit curve on that fit, at the bucket's shape so far
+// (whatifapi.LimitCurve). On the cycle it looks up the bucket's sized rate
+// so far (the day plan's statistic over the same aligned bucket) on the
+// last curve: at a bucket's last cycle, the day plan's count for that
+// bucket. The memory floor comes after the count, and only as a memory
+// bound (memoryFloorCount: the KV held at the sized rate over k1). Each role
+// sized is entered at that count (ReasonPlannerFitSized), every other
+// variant no-data; the engine adds this analyzer to the composite and
+// prices saturation out of the roles sized
+// (steadystate.memoryFloorSaturation). A cycle the fitter gives no count
+// for (no fit yet, or a curve that sizes nothing) leaves saturation's own
+// count standing: the prior, labelled so.
 //
 // Off from the constructor and in the planner; with no fitter set it sizes
 // nothing. It replaces SwitchSizesThroughPlanner's own estimators: the two
@@ -42,6 +49,10 @@ type PlannerFitQuery struct {
 	// Decode and Prefill are the variants the cycle sizes, Prefill "" on a
 	// fleet with no prefill role.
 	Decode, Prefill string
+	// Rate is the cycle's arrival rate as the planner's series reads it
+	// (whatif.ArrivalOf), RateKnown whether it is the scheduler's.
+	Rate      float64
+	RateKnown bool
 }
 
 // PlannerFitAnswer is a fitter's count for one model on one cycle.
@@ -66,6 +77,18 @@ type PlannerFitAnswer struct {
 	FitCost     time.Duration
 	// Status is the bucket's status as the day plan gives it.
 	Status string
+	// CurveStart is the aligned start of the bucket whose shape the limit
+	// curve looked up was read at, CurveCycles how many of its cycles it
+	// read. Miss says the curve could not place the rate, and the count is
+	// the last one placed. Lookup is what the lookup took, the job aside.
+	CurveStart  time.Time
+	CurveCycles int
+	Miss        bool
+	Lookup      time.Duration
+	// Job is the time a replay spent running the fitter's job inline on
+	// this cycle, which a controller runs on its own goroutine: not part of
+	// the cycle's cost. 0 outside a replay.
+	Job time.Duration
 }
 
 // The sources of a planner-fit count (PlannerFitAnswer.Source).
@@ -147,7 +170,9 @@ func (a *Analyzer) sizeOnPlannerFit(ctx context.Context, input domain.AnalyzerIn
 			pv = ""
 		}
 	}
-	ans, ok := fitter.SizeOnFit(ctx, PlannerFitQuery{Namespace: input.Namespace, ModelID: input.ModelID, Now: now, Decode: dv, Prefill: pv})
+	rate, known, _ := whatif.ArrivalOf(input)
+	ans, ok := fitter.SizeOnFit(ctx, PlannerFitQuery{Namespace: input.Namespace, ModelID: input.ModelID, Now: now, Decode: dv, Prefill: pv,
+		Rate: rate, RateKnown: known})
 	out.Fit = ans
 	if !ok || ans.Decode < 1 {
 		out.Unmet = plannerUnmetNoFit
@@ -177,15 +202,66 @@ func (a *Analyzer) sizeOnPlannerFit(ctx context.Context, input domain.AnalyzerIn
 			}
 		}
 	}
-	if !plannerApply(result, dv, ans.Decode, scaleUp, 0) {
+	// The memory floor after the lookup: only where the KV cache would run
+	// out at the sized rate.
+	out.Lookup = ans.Decode
+	out.MemoryFloor = memoryFloorCount(input, dv, cfg, ans.Sized, rate)
+	n := max(ans.Decode, out.MemoryFloor)
+	if !plannerApply(result, dv, n, scaleUp, 0) {
 		out.Unmet = plannerUnmetNoDemand
 		return out
 	}
-	out.Decode = ans.Decode
+	out.Decode = n
 	if pv != "" && ans.Prefill > 0 && arrival > 0 && plannerApply(result, pv, ans.Prefill, scaleUp, arrival) {
 		out.Prefill, out.TTFT = ans.Prefill, true
 	}
+	for i := range result.VariantCapacities {
+		if vc := &result.VariantCapacities[i]; vc.Reason == ReasonPlannerSized {
+			vc.Reason = ReasonPlannerFitSized
+		}
+	}
 	return out
+}
+
+// ReasonPlannerFitSized is the Reason of a variant sized on the planner's
+// fit (SwitchSizesOnPlannerFit), its memory floor applied: the engine adds
+// the analyzer to the composite, and leaves saturation out of the roles it
+// sized (steadystate.memoryFloorSaturation), so the count is this one.
+const ReasonPlannerFitSized = "slo-planner-fit"
+
+// memoryFloorCount is the decode replicas variant v's KV cache needs at the
+// sized rate: the KV its ready replicas hold now (their minute-mean fill,
+// domain.ReplicaMetrics.KvUsageForITL), scaled from this cycle's rate to the
+// sized one where that is higher, over k1, the KV a replica holds at the
+// policy's kvCacheThreshold (the median replica's). Only a bound the memory
+// sets: no compute or step-budget estimate. 0 where nothing was read.
+func memoryFloorCount(input domain.AnalyzerInput, v string, cfg *config.ScalingPolicy, sized, rate float64) int {
+	kv := config.DefaultKvCacheThreshold
+	if cfg != nil && cfg.KvCacheThreshold > 0 {
+		kv = cfg.KvCacheThreshold
+	}
+	var held float64
+	var caps []float64
+	for _, rm := range input.ReplicaMetrics {
+		if rm.VariantName != v || !rm.Ready || rm.TotalKvCapacityTokens <= 0 {
+			continue
+		}
+		c := float64(rm.TotalKvCapacityTokens)
+		held += rm.KvUsageForITL() * c
+		caps = append(caps, c)
+	}
+	if len(caps) == 0 || !(held > 0) {
+		return 0
+	}
+	if f := sized / rate; f > 1 && whatif.Finite(f) {
+		held *= f
+	}
+	slices.Sort(caps)
+	k1 := kv * caps[(len(caps)-1)/2]
+	if !(k1 > 0) {
+		return 0
+	}
+	return int(math.Ceil(held / k1))
 }
 
 // The reasons a planner-fit sizing sized nothing (PlannerSizing.Unmet).
@@ -202,7 +278,9 @@ func logPlannerFit(logger logr.Logger, input domain.AnalyzerInput, p *PlannerSiz
 	}
 	log.Info("slo-planner-fit",
 		"modelID", input.ModelID, "namespace", input.Namespace, "rate", p.Rate, "sizedRate", p.Sized,
-		"decode", p.Decode, "prefill", p.Prefill, "source", p.Source, "trusted", p.Fit.Trusted,
+		"decode", p.Decode, "lookup", p.Lookup, "memoryFloor", p.MemoryFloor, "prefill", p.Prefill, "source", p.Source,
+		"trusted", p.Fit.Trusted, "miss", p.Fit.Miss, "curveStart", p.Fit.CurveStart, "curveCycles", p.Fit.CurveCycles,
+		"lookupMicroseconds", p.Fit.Lookup.Microseconds(),
 		"band", p.Fit.Band, "fitAt", p.Fit.FitAt, "fitFrom", p.Fit.From, "fitCycles", p.Fit.Cycles,
 		"unmet", p.Unmet, "costMicroseconds", p.Cost.Microseconds())
 }

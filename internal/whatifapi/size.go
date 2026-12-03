@@ -301,6 +301,9 @@ type sizer struct {
 	// seen is every fleet priced, by its counts; plain, with low, every
 	// fleet priced for decode's own limit alone, without the span.
 	seen, plain map[FleetCounts]sizeEval
+	// cachedOnly prices no fleet: one not in the caches is errCurveMiss
+	// (LimitCurve.Count).
+	cachedOnly bool
 }
 
 // sizeEval is one fleet's limits at the scenario's targets and headroom:
@@ -343,6 +346,9 @@ func (z *sizer) searched() int { return len(z.seen) + len(z.plain) }
 func (z *sizer) priced(ctx context.Context, cache map[FleetCounts]sizeEval, n FleetCounts, span bool) (sizeEval, error) {
 	if v, ok := cache[n]; ok {
 		return v, nil
+	}
+	if z.cachedOnly {
+		return sizeEval{}, errCurveMiss
 	}
 	if err := ctx.Err(); err != nil {
 		return sizeEval{}, err

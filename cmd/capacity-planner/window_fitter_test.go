@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/engines/analyzers/slo"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/learnrec"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/whatifapi"
 )
@@ -54,9 +55,9 @@ func TestWindowFitter_SizesABucketAsTheDayPlan(t *testing.T) {
 	require.NoError(t, s.Err())
 	last := series[len(series)-1].At
 	fit.window = 24 * time.Hour
-	fit.refit(context.Background(), last)
-	require.NotNil(t, fit.fit, "fitted: %+v", fit.Fits)
-	assert.Equal(t, len(series), fit.Fits[0].Cycles)
+	fitted, rec := fit.fitOf(context.Background(), &fit.w, last)
+	require.NotNil(t, fitted, "fitted: %+v", rec)
+	assert.Equal(t, len(series), rec.Cycles)
 
 	sized := 0
 	for _, b := range plan.Buckets {
@@ -69,32 +70,88 @@ func TestWindowFitter_SizesABucketAsTheDayPlan(t *testing.T) {
 		if len(in) == 0 {
 			continue
 		}
-		got, err := fit.fit.plan.Bucket(context.Background(), in)
+		got, err := fitted.plan.Bucket(context.Background(), in)
 		require.NoError(t, err, b.Start)
 		assert.Equal(t, b.Status, got.Status, b.Start)
 		assert.Equal(t, b.SizedRate, got.SizedRate, b.Start)
 		assert.Equal(t, b.Needed, got.Needed, b.Start)
-		if b.Status == whatifapi.BucketSized {
-			sized++
+		if b.Status != whatifapi.BucketSized {
+			continue
+		}
+		sized++
+		// The limit curve at the bucket's own shape, priced at its rate,
+		// gives the day plan's count at that rate: the lookup is the plan.
+		rate := *b.SizedRate
+		assert.InDelta(t, rate, whatifapi.P95ModulationRate(in), 1e-12, "the lookup's statistic is the bucket's, %s", b.Start)
+		lc, err := fitted.plan.Curve(context.Background(), in)
+		require.NoError(t, err, b.Start)
+		lc, err = lc.Warm(context.Background(), []float64{rate})
+		require.NoError(t, err, b.Start)
+		cc, err := lc.Count(context.Background(), rate)
+		require.NoError(t, err, b.Start)
+		assert.Equal(t, whatifapi.BucketSized, cc.Status, b.Start)
+		assert.Equal(t, b.Needed.Decode, cc.Decode, b.Start)
+		if b.Needed.Prefill != nil {
+			assert.Equal(t, *b.Needed.Prefill, cc.Prefill, b.Start)
 		}
 	}
 	assert.Positive(t, sized, "the golden's plan sizes some bucket")
 }
 
-// The schedule: a fit at once, then again every warm interval while the
-// last count was not trusted, and only every fit interval once it was; a
-// failed fit is not tried again within the warm interval.
-func TestWindowFitter_FitsOftenUntilTrusted(t *testing.T) {
+// A replayed job is published at the first cycle at or after its start
+// plus what it took, and no other starts before then.
+func TestReplayJobs_PublishesAfterItsCost(t *testing.T) {
 	t0 := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
-	c := &windowFitter{}
-	assert.True(t, c.due(t0), "no fit yet")
-	c.tried = t0
-	assert.False(t, c.due(t0.Add(30*time.Second)), "a failed fit waits the warm interval")
-	assert.True(t, c.due(t0.Add(defaultWarmFitEvery)))
-	c.fit = &fitted{rec: FitRecord{At: t0}}
-	assert.True(t, c.due(t0.Add(defaultWarmFitEvery)), "untrusted: again after the warm interval")
-	c.fit.trusted = true
-	assert.False(t, c.due(t0.Add(defaultWarmFitEvery)), "trusted: not before the fit interval")
-	assert.False(t, c.due(t0.Add(defaultFitEvery-time.Second)))
-	assert.True(t, c.due(t0.Add(defaultFitEvery)))
+	r := &replayJobs{ctx: context.Background()}
+	published := false
+	require.True(t, r.Start(t0, func(context.Context) func() {
+		time.Sleep(20 * time.Millisecond)
+		return func() { published = true }
+	}))
+	assert.False(t, r.Start(t0, func(context.Context) func() { return func() {} }), "one job at a time")
+	r.Done(t0.Add(time.Millisecond))
+	assert.False(t, published, "not before its cost")
+	r.Done(t0.Add(time.Second))
+	assert.True(t, published)
+	assert.True(t, r.Start(t0.Add(time.Second), func(context.Context) func() { return func() {} }), "free again")
+}
+
+// countJobs counts the jobs started and runs none.
+type countJobs struct{ n int }
+
+func (j *countJobs) Start(time.Time, func(context.Context) func()) bool { j.n++; return true }
+func (*countJobs) Done(time.Time)                                       {}
+
+// The schedule: a fit on every cycle until there is one, then one at the
+// first cycle of each fit slot, whether its counts are trusted or not; on
+// the cycles between, a curve where the bucket has cycles the last curve
+// did not read, or a rate it could not place.
+func TestWindowFitter_Schedule(t *testing.T) {
+	t0 := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	j := &countJobs{}
+	c := &windowFitter{jobs: j}
+	q := func(at time.Time) slo.PlannerFitQuery { return slo.PlannerFitQuery{Now: at} }
+	step := func(at time.Time, fit *fitted, made *curveMade) {
+		c.bucket = at.UTC().Truncate(whatifapi.DefaultDayPlanStep)
+		c.rates = append(c.rates, whatifapi.SeriesSample{At: at})
+		c.schedule(j, q(at), fit, made, 1)
+	}
+	step(t0, nil, nil)
+	step(t0.Add(15*time.Second), nil, nil)
+	assert.Equal(t, 2, j.n, "a fit each cycle until the first")
+	f := &fitted{rec: FitRecord{At: t0}}
+	made := &curveMade{fit: f, rec: CurveRecord{Start: t0, Own: 99}}
+	step(t0.Add(30*time.Second), f, made)
+	assert.Equal(t, 2, j.n, "nothing due: the fit's slot, a curve that read every cycle")
+	made.rec.Own = 1
+	step(t0.Add(45*time.Second), f, made)
+	assert.Equal(t, 3, j.n, "a curve for the bucket's new cycles")
+	c.missed, made.rec.Own = 2, 99
+	step(t0.Add(50*time.Second), f, made)
+	assert.Equal(t, 4, j.n, "a curve for a rate it could not place")
+	assert.Zero(t, c.missed)
+	before := c.fitSlot
+	step(t0.Add(defaultFitEvery), f, made)
+	assert.Equal(t, 5, j.n)
+	assert.True(t, c.fitSlot.After(before), "a fit at the next slot, though the fit is trusted")
 }

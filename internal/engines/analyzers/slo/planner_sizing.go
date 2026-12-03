@@ -107,6 +107,10 @@ type PlannerSizing struct {
 	// Fit is the fitter's answer under SwitchSizesOnPlannerFit, zero
 	// otherwise.
 	Fit PlannerFitAnswer
+	// Lookup is the fitter's decode count before the memory floor, and
+	// MemoryFloor the decode replicas the KV cache needs at the sized rate
+	// (memoryFloorCount), under SwitchSizesOnPlannerFit; Decode is the larger.
+	Lookup, MemoryFloor int
 }
 
 // Trusted says the decode count rests on a line identified now, not a prior.
