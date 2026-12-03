@@ -11,7 +11,7 @@ import (
 func TestTrailingRate_ReadsTheBucketStatistic(t *testing.T) {
 	t0 := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
 	var w TrailingRate
-	var all []SeriesSample
+	all := make([]SeriesSample, 0, 40)
 	var got float64
 	for i := range 40 {
 		at := t0.Add(time.Duration(i) * 15 * time.Second)

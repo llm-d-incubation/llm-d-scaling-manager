@@ -189,12 +189,13 @@ func (a *Analyzer) sizeThroughPlanner(input domain.AnalyzerInput, cfg *config.Sc
 	}
 	tpot := whatif.RateQuery{Target: whatif.TPOTTarget{Seconds: cfg.SLO.TPOT.Target.Seconds()}, Headroom: scaleUp}
 	rate := out.Sized
-	decodeHolds := func(n whatifapi.FleetCounts) (bool, error) {
+	decodeMeets := func(n whatifapi.FleetCounts) bool {
 		d := dec
 		d.Replicas = n.Decode
 		r, ok := whatif.RateForTPOT(d, tpot).(whatif.Answer)
-		return ok && r.Value >= rate, nil
+		return ok && r.Value >= rate
 	}
+	decodeHolds := func(n whatifapi.FleetCounts) (bool, error) { return decodeMeets(n), nil }
 	// Prefill on its TTFT where one prefill variant's TTFT priced.
 	var pv string
 	var pin ttftInputs
@@ -209,7 +210,7 @@ func (a *Analyzer) sizeThroughPlanner(input domain.AnalyzerInput, cfg *config.Sc
 		bound.Prefill = max(plannerSizeBound, 2*fleet.ready[pv])
 		target := whatif.TTFTTarget{Seconds: cfg.SLO.TTFT.Target.Seconds(), Percentile: float64(cfg.SLO.TTFTPercentile()) / 100}
 		holds := func(c whatifapi.FleetCounts) (bool, error) {
-			if ok, _ := decodeHolds(c); !ok {
+			if !decodeMeets(c) {
 				return false, nil
 			}
 			fl, _ := ttftFleet(pin, c.Prefill)
@@ -230,7 +231,7 @@ func (a *Analyzer) sizeThroughPlanner(input domain.AnalyzerInput, cfg *config.Sc
 	}
 	if n.Decode == 0 {
 		d, ok, _ := whatifapi.SmallestCount(1, bound.Decode, func(d int) (bool, error) {
-			return decodeHolds(whatifapi.FleetCounts{Prefill: 1, Decode: d})
+			return decodeMeets(whatifapi.FleetCounts{Prefill: 1, Decode: d}), nil
 		})
 		if !ok {
 			out.Unmet = plannerUnmetNoFleet
