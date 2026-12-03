@@ -115,7 +115,7 @@ func lineCycle(a *SaturationAnalyzer, tpot time.Duration) *cycle {
 // narrowReadings are readings on 8 ms + 40 ms x k over a fill too narrow
 // for the full fit (0.16 to 0.22), as a production decode reads.
 func narrowReadings() []itl.Observation {
-	var out []itl.Observation
+	out := make([]itl.Observation, 0, 12)
 	for i := range 12 {
 		k := 0.16 + 0.005*float64(i)
 		out = append(out, itl.Observation{K: k, ITLSec: 0.008 + 0.04*k})
