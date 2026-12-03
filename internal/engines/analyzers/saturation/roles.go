@@ -139,6 +139,10 @@ type replicaRouting struct {
 	// ranks is the engine ranks the replica is priced at (cycle.engineRanks):
 	// the collector's count, else its flags'. 0 reads rm.Ranks().
 	ranks int
+	// residentKV is the KV a resident request is priced at in the fleet's
+	// shape (pricingShapes' KVreq), the figure the derived k2 takes under
+	// SwitchK2ResidentKV; 0 where the switch is off.
+	residentKV float64
 }
 
 // instantKv is rm's instantaneous KV utilization (KvUsageInstant) and whether

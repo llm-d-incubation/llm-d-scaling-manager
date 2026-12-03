@@ -482,6 +482,13 @@ func (a *SaturationAnalyzer) switchFields() map[string]*bool {
 		// planner's reader answers, at the TPOT objective or the knee
 		// (decode_planner_fill.go). Off from the constructor, on in the planner.
 		SwitchDecodeAtPlannerFill: &a.decodeAtPlannerFill,
+		// The derived k2 priced at the KV a running request is measured to
+		// hold (k2_resident_kv.go). Off from the constructor.
+		SwitchK2ResidentKV: &a.k2ResidentKV,
+		// A decode replica held at the fill the planner's decode line
+		// reaches the TPOT target at (k2_planner_line.go). Off from the
+		// constructor.
+		SwitchK2BatchAtPlannerLine: &a.k2AtPlannerLine,
 	}
 }
 

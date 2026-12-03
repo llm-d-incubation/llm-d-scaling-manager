@@ -256,6 +256,10 @@ func (a *SaturationAnalyzer) computeReplicaCapacity(
 		batchCap.budget = decodeStepBudget(rm, role, engineParams)
 	}
 	batchCap.itl = itlBound
+	if a.k2ResidentKV {
+		// The KV a running request is measured to hold (k2_resident_kv.go).
+		batchCap.residentKV = routing.residentKV
+	}
 	d := a.computeK2(
 		historyKey,
 		modelID, namespace, rm.VariantName,
@@ -529,8 +533,12 @@ func (a *SaturationAnalyzer) computeReplicaCapacity(
 	// below, and the row's ComputeBoundCapacity, are unchanged.
 	// A guard that held the replica at k1/k2 (k2-recent-saturation) changes
 	// only the boundBy, so the line says why the fill did not price it.
-	pricedAtFill := planner.capacity > 0
+	pricedAtFill := planner.capacity > 0 && !planner.hold
 	switch {
+	case planner.hold:
+		// Held at the planner's decode line, never raised by it
+		// (SwitchK2BatchAtPlannerLine, k2_planner_line.go).
+		effectiveCapacity, bound = heldAtPlannerLine(effectiveCapacity, bound, planner)
 	case pricedAtFill:
 		effectiveCapacity = min(k1, planner.capacity)
 		bound = boundPlannerFill
@@ -1304,7 +1312,11 @@ func (a *SaturationAnalyzer) k2Chain(
 		// it computes (decodeStepBudget, issue
 		// llm-d-incubation/llm-d-scaling-manager#201); the zero value charges
 		// the whole prompt, as before.
-		if k2Derived := estimateCapacityAtCapBudget(engineParams, batchCap.perRank, avgInput, avgOutput, outputDispersion, batchCap.budget) * int64(max(ranks, 1)); k2Derived > 0 {
+		//
+		// Under SwitchK2ResidentKV each request in the batch is priced at the
+		// KV the fleet's running requests are measured to hold, where that
+		// is above I + D*O/2 (k2_resident_kv.go).
+		if k2Derived := estimateCapacityAtCapResident(engineParams, batchCap.perRank, avgInput, avgOutput, outputDispersion, batchCap.budget, batchCap.residentKV) * int64(max(ranks, 1)); k2Derived > 0 {
 			if b, ok := borrow(min(k1, k2Derived)); ok {
 				logBorrowedK2(logger, b, modelID, namespace, variantName, historyKey, min(k1, k2Derived), capacity.K2SrcDerived)
 				return b.k2, b.source(), b
@@ -1314,7 +1326,7 @@ func (a *SaturationAnalyzer) k2Chain(
 				"priority", capacity.K2SrcDerived.String(), "historyKey", historyKey,
 				"avgInputTokens", avgInput, "avgOutputTokens", avgOutput, "outputDispersion", outputDispersion,
 				"engineParams", engineParams, "engineRanks", max(ranks, 1),
-				"batchCap", batchCap.perRank, "batchCapSource", batchCap.source, "k2", k2Derived)
+				"batchCap", batchCap.perRank, "batchCapSource", batchCap.source, "residentKV", batchCap.residentKV, "k2", k2Derived)
 			return k2Derived, capacity.K2SrcDerived, k2Borrow{}
 		}
 	}

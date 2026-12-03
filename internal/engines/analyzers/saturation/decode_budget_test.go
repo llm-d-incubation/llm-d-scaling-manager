@@ -170,6 +170,12 @@ func TestK2DecodeBudget_ThroughAnalyze(t *testing.T) {
 // every switch at its constructor default.
 func decodeBudgetCapacity(t *testing.T, sw map[string]bool) float64 {
 	t.Helper()
+	return decodeBudgetCapacityOf(t, sw, budgetRow())
+}
+
+// decodeBudgetCapacityOf is decodeBudgetCapacity with row in budgetRow's place.
+func decodeBudgetCapacityOf(t *testing.T, sw map[string]bool, row domain.ReplicaMetrics) float64 {
+	t.Helper()
 	states := []domain.VariantReplicaState{
 		{VariantName: decodeVariant, Role: domain.RoleDecode, AcceleratorName: "H100", CurrentReplicas: 1, GPUsPerReplica: 32},
 		{VariantName: pdPrefillVariant, Role: domain.RolePrefill, AcceleratorName: "H100", CurrentReplicas: 1, GPUsPerReplica: 32},
@@ -184,7 +190,7 @@ func decodeBudgetCapacity(t *testing.T, sw map[string]bool) float64 {
 	}
 	clock := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
 	a.now = func() time.Time { return clock }
-	in := makeAnalyzerInput([]domain.ReplicaMetrics{budgetRow(), pdPrefillRow()}, states)
+	in := makeAnalyzerInput([]domain.ReplicaMetrics{row, pdPrefillRow()}, states)
 	var res *domain.AnalyzerResult
 	for range 3 {
 		var err error

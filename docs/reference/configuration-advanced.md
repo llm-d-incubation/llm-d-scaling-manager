@@ -124,6 +124,13 @@ controller by default.
 | `slo-v2-window-evidence` | slo | off | not listed (off) | Keeps each model's v2 window in a ConfigMap across a restart, with `LEARNED_STATE_SNAPSHOT` on. No planner side. |
 | `spec-accepted-at-most-k` | slo | off | on | Withholds speculative-decoding rows whose accepted drafts per step read above `num_speculative_tokens`. |
 
+#### Switches added in v0.14.1
+
+| Switch | Analyzer | Controller | Capacity planner | What it does on |
+| --- | --- | --- | --- | --- |
+| `k2-resident-kv` | saturation | off | not listed (off) | The derived k2 prices each request in its batch at the KV the fleet's running requests are measured to hold, where that is above the prompt plus half the output (a sparse-attention indexer, a draft model's KV). Raises k2, so alone it orders fewer decode replicas; pair it with `k2-batch-at-planner-line`. |
+| `k2-batch-at-planner-line` | saturation | off | not listed (off) | Holds a decode replica's capacity at the fill where the planner's decode line reaches the TPOT target, at the scale-up threshold's headroom. Without a full line of its own, the planner's fallback line is used. It only lowers capacity, and does nothing without a TPOT objective. |
+
 Experimental, for shadow runs: run the controller with `passive: "true"` until
 the switches have been validated. A switch can change the replica counts the
 controller suggests, and an active controller writes them; the controller

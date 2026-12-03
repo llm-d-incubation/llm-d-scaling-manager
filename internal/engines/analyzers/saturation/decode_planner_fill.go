@@ -119,6 +119,9 @@ const boundTargetNearFloor = "target-near-floor"
 type plannerFillPrice struct {
 	capacity int64
 	heldBy   string
+	// hold says capacity only lowers the k1/k2 price
+	// (SwitchK2BatchAtPlannerLine alone, heldAtPlannerLine), not replaces it.
+	hold bool
 }
 
 // decodePlannerPrice is decodePlannerCapacity, held at k1/k2 for a variant
@@ -135,7 +138,7 @@ func (c *cycle) decodePlannerPrice(rm domain.ReplicaMetrics, kvReq, outputTokens
 	case tokens == 0 && c.fillApplies(rm, params) && c.fillCapUnresolved(rm.VariantName, params):
 		return plannerFillPrice{heldBy: boundBatchCapUnresolved}
 	}
-	return plannerFillPrice{capacity: tokens}
+	return plannerFillPrice{capacity: tokens, hold: c.a.k2AtPlannerLine && !c.a.decodeAtPlannerFill}
 }
 
 // recentDecodeSaturation records this cycle's saturated decode readings and
@@ -217,7 +220,7 @@ func (a *SaturationAnalyzer) decodeFillMemoLocked(key string, now time.Time) *de
 // forgets one. Nil, and nothing kept, with the switch off.
 func (a *SaturationAnalyzer) noteDecodeBelowBand(namespace, modelID string, rows []domain.ReplicaMetrics,
 	rolesByVariant map[string]string, cfg *config.ScalingPolicy) map[string]whatif.BelowBand {
-	if !a.decodeAtPlannerFill {
+	if !a.fillReads() {
 		return nil
 	}
 	bottom, _ := cfg.ITLBand()
@@ -320,7 +323,11 @@ func (c *cycle) decodePlannerCapacity(rm domain.ReplicaMetrics, kvReq, outputTok
 	if r, ok := c.busiestRatio(variant, params); ok {
 		capacityTokens /= r
 	}
-	line := c.itlModels[variant]
+	pl, ok := c.fillLine(variant)
+	if !ok {
+		return 0
+	}
+	line := pl.model
 	headroom := 1.0
 	if c.cfg != nil {
 		headroom, _ = c.cfg.AnalyzerThresholds(domain.SaturationAnalyzerName)
@@ -330,11 +337,11 @@ func (c *cycle) decodePlannerCapacity(rm domain.ReplicaMetrics, kvReq, outputTok
 	// it (answer.go's decodeVariants): the controller states no B, so the
 	// line is read below the band wherever its intercept was measured
 	// (whatif.MeasuredIntercept) and a floor was read.
-	d.Tier, d.BelowBand = c.itlTier[variant], c.fillBelowBand[variant]
+	d.Tier, d.BelowBand = pl.tier, c.fillBelowBand[variant]
 	// A target the line's floor clears by no more than the line's own error
 	// is refused (whatif.TargetNearFloor), as the planner refuses it on the
 	// same reading: the k1/k2 path stands.
-	d.FloorError = c.itlLineError[variant]
+	d.FloorError = pl.floorErr
 	fill, scale, refused := plannerFill(d, sloTPOTTarget(c.cfg), headroom)
 	if refused != "" {
 		c.fillRefusal = refused
@@ -353,13 +360,19 @@ func (c *cycle) decodePlannerCapacity(rm domain.ReplicaMetrics, kvReq, outputTok
 // warm-pool bridge, whose KV is the pool engine's and its line and cap the
 // variant's.
 func (c *cycle) fillApplies(rm domain.ReplicaMetrics, params *capacity.EngineParams) bool {
-	if !c.a.decodeAtPlannerFill || rm.TotalKvCapacityTokens <= 0 || rm.FromWarmPool {
+	if !c.a.fillReads() || rm.TotalKvCapacityTokens <= 0 || rm.FromWarmPool {
 		return false
 	}
 	if domain.CanonicalRole(c.rolesByVariant[rm.VariantName]) != domain.RoleDecode {
 		return false
 	}
-	if why, ok := c.itlDistrust[rm.VariantName]; !ok || why != "" {
+	if !c.a.decodeAtPlannerFill {
+		// SwitchK2BatchAtPlannerLine alone: on the planner's line, where
+		// there is one (notePlannerLine).
+		if _, ok := c.plannerLines[rm.VariantName]; !ok {
+			return false
+		}
+	} else if why, ok := c.itlDistrust[rm.VariantName]; !ok || why != "" {
 		return false
 	}
 	return !params.SpeculatesPerStep() || c.a.itlPerToken

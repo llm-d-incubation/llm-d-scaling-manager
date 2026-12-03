@@ -1504,6 +1504,12 @@ var earlierSeams = withMoves(kvAboveContextSeamMoves, withMoves(queueDrainSeamMo
 	// constructor; read by the planner's answer, not the replay, so no
 	// learner golden moves. Its unit tests hold it.
 	saturation.SwitchDecodeFallbackLine: nil,
+	// The derived k2 at the KV a running request is measured to hold, and
+	// a decode replica held at the planner's decode line at the TPOT
+	// target: off from the constructor and not in the planner's set, so
+	// every golden replay runs them off. Their unit tests hold them.
+	saturation.SwitchK2ResidentKV:         nil,
+	saturation.SwitchK2BatchAtPlannerLine: nil,
 	// llm-d-incubation/llm-d-scaling-manager#302 holds the derived mu, and
 	// the planner's batch cap, to the batch the step budget runs: both off
 	// from the constructor, so every golden replay runs them off, and off
@@ -1920,6 +1926,20 @@ var heldBy = map[string][]heldTest{
 		{"../../../whatifapi", "TestFigureOf_ADecodeFallbackFigureCarriesItsBand"},
 		{"../../../../cmd/capacity-planner", "TestDecodeFallback_PricesADecodeWithNoFullFit"},
 		{"../../../../cmd/capacity-planner", "TestDecodeFallback_LeavesAFittedOrStatedLineAlone"},
+	},
+	// Off from the constructor; the k2 at the reading, through Analyze on
+	// and off.
+	saturation.SwitchK2ResidentKV: {
+		{"../saturation", "TestK2ResidentKV_OffFromTheConstructor"},
+		{"../saturation", "TestK2ResidentKV_TheBatchIsPricedAtTheReading"},
+		{"../saturation", "TestK2ResidentKV_ThroughAnalyze"},
+	},
+	// Off from the constructor; the hold, its line and its bound, on and off.
+	saturation.SwitchK2BatchAtPlannerLine: {
+		{"../saturation", "TestK2BatchAtPlannerLine_OffFromTheConstructor"},
+		{"../saturation", "TestK2BatchAtPlannerLine_HoldsAtThePlannersFill"},
+		{"../saturation", "TestK2BatchAtPlannerLine_TheLineIsThePlanners"},
+		{"../saturation", "TestK2BatchAtPlannerLine_OnlyLowers"},
 	},
 	// Audit row 4: off from the constructor, and the fill and the price run
 	// on and off.

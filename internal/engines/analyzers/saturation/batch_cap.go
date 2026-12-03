@@ -138,6 +138,9 @@ type pricedBatchCap struct {
 	source  string
 	budget  stepBudget
 	itl     itlBatchBound
+	// residentKV is the KV a resident request is priced at by the derived
+	// k2 where above I + D*O/2 (SwitchK2ResidentKV); 0 is I + D*O/2.
+	residentKV float64
 }
 
 // learnedBatchCap is a variant's learned batch cap: the most sequences per

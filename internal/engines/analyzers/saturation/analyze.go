@@ -300,6 +300,9 @@ type cycle struct {
 	// fillRefusal is the reason the planner's reader refused the last
 	// replica decodePlannerCapacity priced, "" where it did not refuse.
 	fillRefusal whatif.Reason
+	// plannerLines is, per decode variant, the line its fill is read on
+	// under SwitchK2BatchAtPlannerLine alone (notePlannerLine).
+	plannerLines map[string]plannerLine
 	// reportedMu is, per variant, the derived mu of each of its own
 	// replicas that was reported and not priced (itlLineReportOnly), for the
 	// service-rate signal. Written by priceReplicas.
@@ -686,6 +689,10 @@ func (c *cycle) fitLines() {
 		// The line as a learner: its report and learner-write (itl_learner.go).
 		c.a.noteITLLearner(c.input.Namespace, c.input.ModelID, variant, role, variantKey, reading, c.a.now(), c.logger)
 		own := reading.Model
+		if c.a.k2AtPlannerLine {
+			// The line the planner prices decode on (k2_planner_line.go).
+			c.notePlannerLine(variant, own, reading, c.a.ITLReadings(variantKey).All)
+		}
 		// The variant's own window, by the same key noteITL just wrote, and
 		// before any borrow below: a borrowed line says nothing about how
 		// close this variant is to fitting one of its own.
@@ -925,6 +932,7 @@ func (c *cycle) priceReplicas(ctx context.Context) ([]capacity.ReplicaCapacity, 
 			replicaRouting{
 				kvFromInstant: c.tune.kvFromInstant(raw, c.busyNowRoles[domain.CanonicalRole(role)]),
 				ranks:         c.engineRanks(rm, role, engineParams),
+				residentKV:    c.k2ResidentKV(fleetShape),
 			}, c.shapeChanging, c.k2ITLBound(rm.VariantName), c.decodePlannerPrice(rm, fleetShape.KVreq, fleetShape.AvgOutputTokens, engineParams), c.logger)
 		if rc != nil {
 			// A derived figure inherits the borrowed-ness of the line it came
