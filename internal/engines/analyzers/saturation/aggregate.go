@@ -56,6 +56,8 @@ func (a *SaturationAnalyzer) aggregateByVariant(
 		replicas := byVariant[vs.VariantName]
 
 		var perReplicaCapacity float64
+		// The median k1 over the own replicas (MemoryPerReplicaCapacity).
+		var memoryPerReplica float64
 		var totalDemand float64
 		// Bridges serving this variant, counted apart from its own replicas.
 		var warmPoolReplicas int
@@ -130,6 +132,7 @@ func (a *SaturationAnalyzer) aggregateByVariant(
 			// memory-bound capacity is genuinely smaller. See
 			// domain.VariantCapacity.PerReplicaCapacity.
 			ownCapacities := make([]int64, 0, len(replicas))
+			ownMemory := make([]int64, 0, len(replicas))
 			bridgeCapacities := make([]int64, 0, len(replicas))
 			ownRows := make([]capacity.ReplicaCapacity, 0, len(replicas))
 			ownReplicas := 0
@@ -162,11 +165,13 @@ func (a *SaturationAnalyzer) aggregateByVariant(
 				}
 				ownReplicas++
 				ownCapacities = append(ownCapacities, rc.EffectiveCapacity)
+				ownMemory = append(ownMemory, rc.MemoryBoundCapacity)
 				ownRows = append(ownRows, rc)
 			}
 			bridgePerReplica = float64(median(bridgeCapacities))
 			if len(ownCapacities) > 0 {
 				perReplicaCapacity = float64(median(ownCapacities))
+				memoryPerReplica = max(float64(median(ownMemory)), perReplicaCapacity)
 				capacityLabel = k2SourceLabel(ownRows)
 				pricedRows = ownRows
 			} else {
@@ -299,6 +304,7 @@ func (a *SaturationAnalyzer) aggregateByVariant(
 			// capacity-build step owns it and nothing is set for it here.
 			WarmPoolPerReplicaCapacity: bridgePerReplica,
 			PerReplicaCapacity:         perReplicaCapacity,
+			MemoryPerReplicaCapacity:   memoryPerReplica,
 			TotalDemand:                totalDemand,
 			Utilization:                utilization,
 			Reason:                     capacityLabel,

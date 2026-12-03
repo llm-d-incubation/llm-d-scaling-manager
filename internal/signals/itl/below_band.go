@@ -213,6 +213,34 @@ const floorRiseZ = 2.0
 // the floor's, a floorSE that is negative or not finite, a rise under the
 // bar, or an intercept not in (0, floor.ITLSec].
 func floorInterceptIdentified(pinned []Observation, floor Observation, floorSE float64) (float64, bool) {
+	b, _, ok := floorRise(pinned, floor, floorSE)
+	return b, ok
+}
+
+// floorInterceptBounded is floorInterceptIdentified's B held at or above
+// floor.ITLSec less floorRiseZ standard errors of the rise
+// (Admission.FloorInterceptBounded). On a true line B is the floor's ITL
+// less A times the floor's fill, so a B further under the floor than the
+// rise's own noise is a slope read too steep from too narrow a fill spread,
+// not an intercept: on a client day the identified rule alone pinned B at
+// 1.3 ms against a 12.7 ms low-load TPOT.
+func floorInterceptBounded(pinned []Observation, floor Observation, floorSE float64) (float64, bool) {
+	b, se, ok := floorRise(pinned, floor, floorSE)
+	if !ok {
+		return 0, false
+	}
+	if lo := floor.ITLSec - floorRiseZ*se; b < lo {
+		b = lo
+	}
+	if !(b > 0) {
+		return 0, false
+	}
+	return b, true
+}
+
+// floorRise is floorInterceptIdentified's B and the standard error of the
+// rise it rests on, ok as floorInterceptIdentified's.
+func floorRise(pinned []Observation, floor Observation, floorSE float64) (b, se float64, ok bool) {
 	use := make([]Observation, 0, len(pinned))
 	var k, y float64
 	for _, o := range pinned {
@@ -225,11 +253,11 @@ func floorInterceptIdentified(pinned []Observation, floor Observation, floorSE f
 	}
 	n := len(use)
 	if n < 3 || !(floorSE >= 0) || math.IsInf(floorSE, 0) {
-		return 0, false
+		return 0, 0, false
 	}
 	kbar, ybar := k/float64(n), y/float64(n)
 	if !(kbar > floor.K) {
-		return 0, false
+		return 0, 0, false
 	}
 	rise := ybar - floor.ITLSec
 	slope := rise / (kbar - floor.K)
@@ -239,14 +267,15 @@ func floorInterceptIdentified(pinned []Observation, floor Observation, floorSE f
 		ss += r * r
 	}
 	meanSE := math.Sqrt(ss/float64(n-2)) / math.Sqrt(float64(independentReadings(use)))
-	if !(rise > 0) || !(rise >= floorRiseZ*math.Hypot(floorSE, meanSE)) {
-		return 0, false
+	se = math.Hypot(floorSE, meanSE)
+	if !(rise > 0) || !(rise >= floorRiseZ*se) {
+		return 0, 0, false
 	}
-	b := floor.ITLSec - slope*floor.K
+	b = floor.ITLSec - slope*floor.K
 	if !(b > 0) || b > floor.ITLSec || math.IsInf(b, 0) {
-		return 0, false
+		return 0, 0, false
 	}
-	return b, true
+	return b, se, true
 }
 
 // independentReadings is how many of readings carry errors of their own: one

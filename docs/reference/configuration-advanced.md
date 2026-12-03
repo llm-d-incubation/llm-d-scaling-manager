@@ -107,6 +107,7 @@ controller by default.
 | `slo-class-table` | slo | off | on | The v2 latency models are chosen by the planner's per-class table. |
 | `slo-latency-estimates` | slo | off | on | Publishes the calibrated band `llmsm_slo_predicted_band_seconds` beside the v2 figures. |
 | `slo-online-latency` | slo | off | on | The online learner publishes a TTFT and a TPOT every cycle (`learner="online"`). |
+| `slo-sizes-through-planner` | slo | off | not listed (off) | The controller sizes decode, and prefill where its TTFT prices, with the capacity planner's own search at the policy's SLO and the planner's bucket rate over the last five minutes, on the latency line it learned online. The slo analyzer then joins the composite, and saturation asks only for the replicas the KV cache needs. A role with no line keeps saturation's count. Not validated. |
 | `slo-tpot-below-band` | slo | off | on | The TPOT mean below the ITL band is read the way the planner reads it. |
 | `slo-v2-empty-gate-abstains` | slo | off | on | A v2 fit whose held-out folds scored no step does not pass its gate. |
 | `slo-v2-fit-p90-closure` | slo | off | off | Closes the v2 fit window's own p90 gap and floors its constant. Not validated. |

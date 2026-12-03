@@ -94,6 +94,13 @@ type AnalyzerInput struct {
 	// when no pool is joined to the model: flow control off, no series yet,
 	// or a pool shared with another model. Read by nothing yet.
 	FlowControlPools []FlowControlPool
+
+	// MemoryFloor asks the saturation analyzer for each variant's memory
+	// floor (VariantCapacity.MemoryPerReplicaCapacity): the engine sets it
+	// while the slo analyzer sizes through the planner's search
+	// (slo.SwitchSizesThroughPlanner), the one reader. False, the field is
+	// left zero, as before.
+	MemoryFloor bool
 }
 
 // FlowControlSeries reports whether the router's flow-control queue series
@@ -359,6 +366,16 @@ type VariantCapacity struct {
 	// gets shorter — with one own replica and one bridge the median is their
 	// average. See WarmPoolPerReplicaCapacity for the bridge's own reading.
 	PerReplicaCapacity float64
+
+	// MemoryPerReplicaCapacity is the per-replica capacity the KV cache alone
+	// allows, in PerReplicaCapacity's units: for saturation V2 the median k1
+	// (memory-bound capacity) over the same own replicas, at or above
+	// PerReplicaCapacity, which a compute bound (k2) or the planner's fill can
+	// lower; 0 where no own replica reported one. With the slo analyzer sizing
+	// a variant through the planner's search (slo.SwitchSizesThroughPlanner),
+	// the composite prices saturation's need at it: saturation then asks only
+	// for the replicas the KV cache would run out without.
+	MemoryPerReplicaCapacity float64 `learnrec:"omitzero"`
 
 	// Reason is a free-text string set by the analyzer to describe how the
 	// variant's per-replica capacity was computed. Empty for analyzers that

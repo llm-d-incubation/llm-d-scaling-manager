@@ -214,9 +214,10 @@ func (r *LearnerReplay) composite(ctx context.Context, d enginerec.CompositeEven
 		}
 		named = append(named, nr)
 	}
-	eligible := append(eligibleEntries(named, *policy), d.Grace...)
+	sized := memoryFloorSaturation(named)
+	eligible := append(eligibleEntries(sized, *policy), d.Grace...)
 	scaleUp, scaleDown := compositeThresholds(*policy)
-	composite, reasons := composeSignal(ctx, named, eligible, scaleUp, scaleDown)
+	composite, reasons := composeSignal(ctx, sized, eligible, scaleUp, scaleDown)
 	in := compositeInputs{namespace: d.Namespace, modelID: d.ModelID, named: named, grace: d.Grace, metadata: metadata}
 	out := compositeEvent(in, composite, reasons, scaleUp, fromReplay)
 	r.count(out)

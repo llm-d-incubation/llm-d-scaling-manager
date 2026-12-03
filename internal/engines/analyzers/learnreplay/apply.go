@@ -289,6 +289,8 @@ type policyInput struct {
 	// read then as nil.
 	RouterLatency    *domain.RouterLatency
 	FlowControlPools []domain.FlowControlPool
+	// Absent where the engine did not ask for saturation's memory floor.
+	MemoryFloor bool
 }
 
 // decodeData decodes ev's data into the value v points to. Every event a
@@ -335,6 +337,7 @@ func decodeInput(raw learnrec.Raw) (domain.AnalyzerInput, error) {
 		// event recorded (recordedRouter), as the run served it.
 		RouterLatency:    in.RouterLatency,
 		FlowControlPools: in.FlowControlPools,
+		MemoryFloor:      in.MemoryFloor,
 	}
 	if in.Config != nil {
 		out.Config = in.Config

@@ -17,6 +17,7 @@ import (
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/prefill"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/utils"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/whatifapi"
 )
 
 // SwitchOnlineLatency is the replay switch for the online latency learner
@@ -160,6 +161,9 @@ type onlineModel struct {
 	// holds the fleet before it.
 	fleets map[string]onlineFleet
 	seen   time.Time
+	// rates is the model's arrival rates over the trailing bucket the
+	// planner sizing reads (SwitchSizesThroughPlanner).
+	rates whatifapi.TrailingRate
 }
 
 // onlineFleet is a running count and since when it has stood.
@@ -344,7 +348,7 @@ func servingRows(input domain.AnalyzerInput, variant string) []domain.ReplicaMet
 // transient excludes: their anchors are not read this cycle.
 func (a *Analyzer) observeOnline(input domain.AnalyzerInput, fleet fleetReading, rl *domain.RouterLatency,
 	slo *config.SLOPolicy, excluded map[string]bool, now time.Time) *onlineCycle {
-	if !a.onlineLatency {
+	if !a.onlineLatency && !a.sizesThroughPlanner {
 		return nil
 	}
 	out := &onlineCycle{source: onlineSourceRouter}

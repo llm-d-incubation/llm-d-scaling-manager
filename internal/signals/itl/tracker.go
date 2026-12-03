@@ -531,6 +531,9 @@ func (t *Tracker) Observe(key, variant string, rows []domain.ReplicaMetrics, adm
 			intercept := floorIntercept
 			if adm.FloorInterceptIdentified {
 				intercept = func(p []Observation, f Observation) (float64, bool) {
+					if adm.FloorInterceptBounded {
+						return floorInterceptBounded(p, f, floorSE)
+					}
 					return floorInterceptIdentified(p, f, floorSE)
 				}
 			}

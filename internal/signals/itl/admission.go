@@ -173,6 +173,13 @@ type Admission struct {
 	// it, as before, the ratio. The saturation analyzer sets it under its
 	// own switch.
 	FloorInterceptIdentified bool
+	// FloorInterceptBounded, with FloorInterceptIdentified, holds the floor
+	// intercept at or above the floor's ITL less floorRiseZ standard errors
+	// of the rise it rests on (floorInterceptBounded): a steep rise read off
+	// a narrow fill spread otherwise drives B far under anything the engine
+	// runs at no load. Without it, as before, the identified B as read. The
+	// slo analyzer sets it under slo.SwitchSizesThroughPlanner.
+	FloorInterceptBounded bool
 	// FloorCapsLearnedB, with BaselineFromFloor, reads the floor below the
 	// band as the bound on B it is (each reading there is B plus A times its
 	// small fill): a learned B above the floor read this cycle is

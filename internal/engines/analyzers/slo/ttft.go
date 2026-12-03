@@ -583,14 +583,17 @@ func rowsOf(rows []domain.ReplicaMetrics, variants []string) []domain.ReplicaMet
 // priceTTFTVariants prices every prefill variant of the model against the TTFT
 // target and logs each; nil with no target or the switch off. With
 // SwitchTTFTSizesPrefill on, asks is each priced variant's least pod count
-// the model prices under the target (prefillAsk); nil otherwise.
+// the model prices under the target (prefillAsk); nil otherwise. With
+// SwitchSizesThroughPlanner on, priced is each priced variant's inputs, for
+// the planner sizing (planner_sizing.go); nil otherwise.
 //
 // The estimate is read before any lock of this analyzer is taken, and the
 // windows lock a.mu for themselves (prefill_estimates.go, the lock order).
 func (a *Analyzer) priceTTFTVariants(logger logr.Logger, input domain.AnalyzerInput, cfg *config.ScalingPolicy,
-	fleet fleetReading, lines []ttftDecodeLine, router *domain.RouterLatency, now time.Time) ([]metrics.SLOTTFTReading, map[string]int) {
+	fleet fleetReading, lines []ttftDecodeLine, router *domain.RouterLatency, now time.Time) (
+	readings []metrics.SLOTTFTReading, asks map[string]int, priced map[string]ttftInputs) {
 	if !a.ttftPrice || cfg.SLO == nil || cfg.SLO.TTFT == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	var prefills, decodes []string
 	readyPrefill := 0
@@ -604,7 +607,7 @@ func (a *Analyzer) priceTTFTVariants(logger logr.Logger, input domain.AnalyzerIn
 		}
 	}
 	if len(prefills) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	target := whatif.TTFTTarget{Seconds: cfg.SLO.TTFT.Target.Seconds(), Percentile: float64(cfg.SLO.TTFTPercentile()) / 100}
 	statistic := "p" + strconv.Itoa(cfg.SLO.TTFTPercentile())
@@ -682,7 +685,6 @@ func (a *Analyzer) priceTTFTVariants(logger logr.Logger, input domain.AnalyzerIn
 	// the objective's percentile (model_published.go).
 	statistics := a.modelObserved(input.Namespace, input.ModelID)
 	var out []metrics.SLOTTFTReading
-	var asks map[string]int
 	for _, v := range prefills {
 		pods := fleet.ready[v]
 		rows := rowsOf(fleet.rows, []string{v})
@@ -715,6 +717,12 @@ func (a *Analyzer) priceTTFTVariants(logger logr.Logger, input domain.AnalyzerIn
 		if onTTFTPriced != nil {
 			onTTFTPriced(in, arrival, target)
 		}
+		if a.sizesThroughPlanner && p.reason == constants.SLOTTFTReasonPriced {
+			if priced == nil {
+				priced = map[string]ttftInputs{}
+			}
+			priced[v] = in
+		}
 		if a.ttftSizesPrefill && p.reason == constants.SLOTTFTReasonPriced {
 			if n, ok := prefillAsk(in, arrival, target); ok {
 				if asks == nil {
@@ -735,7 +743,7 @@ func (a *Analyzer) priceTTFTVariants(logger logr.Logger, input domain.AnalyzerIn
 		logTTFT(logger, input, v, in, p, arrival, target)
 		logJoint(logger, input, v, joint)
 	}
-	return out, asks
+	return out, asks, priced
 }
 
 // onTTFTPriced, when set, is called with each variant's inputs, rate and

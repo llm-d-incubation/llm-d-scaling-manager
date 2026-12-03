@@ -125,6 +125,9 @@ func (e *Engine) buildAnalyzerInput(
 		Config:          &config,
 		SchedulerQueue:  schedulerQueue,
 		ArrivalRate:     arrivalRate,
+		// Saturation's memory floor, for the composite, while the slo analyzer
+		// sizes through the planner's search (memoryFloorSaturation).
+		MemoryFloor: e.sloSizesThroughPlanner(),
 	}
 	// The router's latency and flow-control pools, every cycle whatever the
 	// policy lists, while a learner recording is on, so the recording
@@ -1447,15 +1450,20 @@ func (e *Engine) collectV2ModelRequest(
 	// The optimizer's input is the composite of every analyzer that ran,
 	// never saturation's own entry, even when it runs alone (buildComposite).
 	// Saturation contributes only when the policy lists it; it is the
-	// composite's identity and unit either way. The slo analyzer never
-	// contributes: it only observes, so its series are published and its
-	// result sizes nothing. The thresholds are saturation's own, a
+	// composite's identity and unit either way. The slo analyzer contributes
+	// only where it sized a variant through the planner's search
+	// (slo.SwitchSizesThroughPlanner, off from the constructor); otherwise it
+	// only observes, so its series are published and its result sizes
+	// nothing. The thresholds are saturation's own, a
 	// per-analyzer override included: the composite's demand is saturation's,
 	// and the warm pool's pressure reads the same pair.
 	grace := e.listedInGrace(namespace, modelID, config, namedResults)
-	eligibleAnalyzers := append(eligibleEntries(namedResults, config), grace...)
+	// With the slo analyzer sizing through the planner's search, saturation
+	// is held to its memory floor where it did (memoryFloorSaturation).
+	sized := memoryFloorSaturation(namedResults)
+	eligibleAnalyzers := append(eligibleEntries(sized, config), grace...)
 	satUp, satDown := compositeThresholds(config)
-	composite, holdReasons := composeSignal(ctx, namedResults, eligibleAnalyzers, satUp, satDown)
+	composite, holdReasons := composeSignal(ctx, sized, eligibleAnalyzers, satUp, satDown)
 	if e.learnRec.Active() {
 		e.recordComposite(compositeInputs{namespace: namespace, modelID: modelID, named: namedResults,
 			grace: grace, metadata: variantMetadata}, composite, holdReasons, satUp)
@@ -1503,11 +1511,15 @@ func (e *Engine) collectV2ModelRequest(
 }
 
 // eligibleEntries is the entries of namedResults the composite may size
-// from: every one less the slo analyzer, which only observes, and less
+// from: every one less the slo analyzer, which only observes unless it sized
+// a variant through the planner's search this cycle (sloSizes), and less
 // saturation when the policy does not list it. The grace entries are the
 // caller's to add.
 func eligibleEntries(namedResults []allocation.NamedAnalyzerResult, config config.ScalingPolicy) []allocation.NamedAnalyzerResult {
-	eligible := excludeByName(namedResults, domain.SLOAnalyzerName)
+	eligible := namedResults
+	if !sloSizes(namedResults) {
+		eligible = excludeByName(namedResults, domain.SLOAnalyzerName)
+	}
 	if !config.SaturationListed() {
 		eligible = excludeByName(eligible, domain.SaturationAnalyzerName)
 	}

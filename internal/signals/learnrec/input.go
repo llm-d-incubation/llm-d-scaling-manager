@@ -37,6 +37,8 @@ type Input struct {
 	// (OmitZeroTag).
 	RouterLatency    *domain.RouterLatency    `learnrec:"omitzero"`
 	FlowControlPools []domain.FlowControlPool `learnrec:"omitzero"`
+	// MemoryFloor is left out while false, as the two above.
+	MemoryFloor bool `learnrec:"omitzero"`
 }
 
 // InputOf is the recorded form of in.
@@ -50,6 +52,7 @@ func InputOf(in domain.AnalyzerInput) Input {
 		ArrivalRate:      in.ArrivalRate,
 		RouterLatency:    in.RouterLatency,
 		FlowControlPools: in.FlowControlPools,
+		MemoryFloor:      in.MemoryFloor,
 	}
 	if in.Config != nil {
 		out.Config, out.ConfigType = in.Config, fmt.Sprintf("%T", in.Config)

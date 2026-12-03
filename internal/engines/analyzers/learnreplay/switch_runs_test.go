@@ -1627,6 +1627,13 @@ var earlierSeams = withMoves(kvAboveContextSeamMoves, withMoves(queueDrainSeamMo
 	// read; TestGoldens_OnlineLatencyOnTheStaircases holds what it publishes
 	// on the staircases, and its unit tests hold it (heldBy).
 	slo.SwitchOnlineLatency: nil,
+	// llm-d-incubation/llm-d-scaling-manager#169, the convergence step: the
+	// controller sizes through the planner's search (planner_sizing.go) and
+	// the engine adds the slo analyzer to the composite, saturation held to
+	// its memory floor. Off from the constructor and in the planner, so every
+	// golden replay runs it off and off alone from all on moves nothing; its
+	// unit tests hold it (heldBy).
+	slo.SwitchSizesThroughPlanner: nil,
 	// ev-shindin/llm-scaling-manager#277 prices a resident request at the KV it is measured to hold,
 	// between the prefix-cache hit rate's discount and none. It moves the
 	// derived mu, and the decode demand the floor prices from it, in the two
@@ -2468,6 +2475,19 @@ var heldBy = map[string][]heldTest{
 	// Analyze at light load; the next two hold the sizing to the upper bound
 	// and to no scale-down on a prior or an anchor, each with its negative
 	// control; the golden row replays the staircases off and on.
+	// The first runs the switch off and on and asserts both; the rest hold
+	// the rate, the line and its anchor, and the role left to saturation
+	// with no line; the engine's two hold the composite and the memory floor.
+	slo.SwitchSizesThroughPlanner: {
+		{"../slo", "TestPlannerSizing_DecodeIsThePlannerSearchOnTheOwnLine"},
+		{"../slo", "TestPlannerSizing_SizesTheTrailingBucketRate"},
+		{"../slo", "TestPlannerSizing_OnlineLineAtTheOperatingPointAndAnchored"},
+		{"../slo", "TestPlannerSizing_DefaultInterceptUnanchoredSizesNothing"},
+		{"../../steadystate", "TestSLOSizing_JoinsTheCompositeAndHoldsSaturationToMemory"},
+		{"../../../signals/itl", "TestFloorInterceptBounded_HoldsBUnderTheFloorByItsNoise"},
+		{"../../../signals/itl", "TestTracker_FloorInterceptBoundedNeedsIdentified"},
+		{"../../../whatifapi", "TestTrailingRate_ReadsTheBucketStatistic"},
+	},
 	slo.SwitchOnlineLatency: {
 		{"../slo", "TestOnlineLatency_PublishesAtLightLoadOnlyWithTheSwitch"},
 		{"../slo", "TestOnlineLatency_SizesUpOnlyOnTheUpperBound"},

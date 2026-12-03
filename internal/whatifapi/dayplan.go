@@ -1235,6 +1235,40 @@ func P95ModulationRate(samples []SeriesSample) float64 {
 	return p95ModulationOf(samples, r)
 }
 
+// TrailingRate is a model's arrival rates over the trailing
+// DefaultDayPlanStep, oldest first: the window the controller reads the day
+// plan's bucket statistic over (P95ModulationRate), so that a cycle is sized
+// at the rate a bucket of the same cycles would be. The zero value is empty.
+// Not safe for concurrent use.
+type TrailingRate struct {
+	samples []SeriesSample
+}
+
+// Note keeps rate at at, drops what is DefaultDayPlanStep or more older, and
+// returns the window's P95ModulationRate. known says the rate is the
+// scheduler's arrival rate, not a stand-in for it (SeriesSample.RateKnown).
+func (w *TrailingRate) Note(at time.Time, rate float64, known bool) float64 {
+	w.samples = append(w.samples, SeriesSample{At: at, Rate: rate, RateKnown: known})
+	from := at.Add(-DefaultDayPlanStep)
+	i := 0
+	for i < len(w.samples) && !w.samples[i].At.After(from) {
+		i++
+	}
+	w.samples = w.samples[i:]
+	return P95ModulationRate(w.samples)
+}
+
+// Len is how many rates the window holds.
+func (w *TrailingRate) Len() int { return len(w.samples) }
+
+// Oldest is the oldest rate the window holds, false when it holds none.
+func (w *TrailingRate) Oldest() (SeriesSample, bool) {
+	if len(w.samples) == 0 {
+		return SeriesSample{}, false
+	}
+	return w.samples[0], true
+}
+
 // p95ModulationOf is the p95 less counting noise of samples' rates, r their
 // rateOf.
 func p95ModulationOf(samples []SeriesSample, r DayRate) float64 {

@@ -201,6 +201,16 @@ func (r *ControllerReplay) setSwitches(sw map[string]map[string]bool) error {
 	return nil
 }
 
+// PlannerSizings is the slo analyzer's last planner sizing per model
+// (slo.SwitchSizesThroughPlanner), keyed namespace|model; empty with the
+// switch off or no slo analyzer.
+func (r *ControllerReplay) PlannerSizings() map[string]slo.PlannerSizing {
+	if a := r.sloAnalyzer(); a != nil {
+		return a.PlannerSizings()
+	}
+	return nil
+}
+
 // sloAnalyzer is the engine's built-in slo analyzer.
 func (r *ControllerReplay) sloAnalyzer() *slo.Analyzer {
 	for _, en := range r.e.analyzers.builtins() {

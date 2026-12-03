@@ -57,7 +57,8 @@ import (
 // bound; the share optimizer and rescale read the other frames as demand).
 //
 // eligibleAnalyzers is the analyzers the policy lists: namedResults less the
-// observe-only slo analyzer, less saturation when the policy does not list
+// slo analyzer, which only observes unless it sized a variant through the
+// planner's search (sloSizes), less saturation when the policy does not list
 // it, plus an entry with no Result for each listed analyzer that returned
 // nothing this cycle but is still inside its grace (the caller decides that
 // once). Saturation remains the identity source either way.

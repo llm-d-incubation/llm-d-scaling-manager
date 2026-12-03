@@ -305,6 +305,8 @@ func (a *Analyzer) switchFields() map[string]*bool {
 		// cycle, and an ask where the analyzer's own model left a variant
 		// no-data (latency_online.go). Off from the constructor.
 		SwitchOnlineLatency: &a.onlineLatency,
+		// The controller sizing through the planner's search (planner_sizing.go).
+		SwitchSizesThroughPlanner: &a.sizesThroughPlanner,
 
 		// Issue ev-shindin/llm-scaling-manager#276: the spread of output lengths in the KV per request
 		// (output_dispersion.go).

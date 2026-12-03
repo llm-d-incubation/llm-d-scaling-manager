@@ -1150,6 +1150,12 @@ func (c *cycle) priceDemand(caps []capacity.ReplicaCapacity) demandParts {
 	variantCapacities := c.a.aggregateByVariant(caps, c.input.ReplicaMetrics,
 		c.input.VariantStates, c.input.ModelID, c.input.Namespace, c.cfg.KvCacheThreshold,
 		!c.cfg.EnableLearnedStateReuse, modelFactor, c.logger)
+	// The memory floor only where the engine asks for it (domain.AnalyzerInput.MemoryFloor).
+	if !c.input.MemoryFloor {
+		for i := range variantCapacities {
+			variantCapacities[i].MemoryPerReplicaCapacity = 0
+		}
+	}
 	// At the rate the planner sizes for (SwitchDemandAtSizedRate); the
 	// router's queue, added below, is work waiting, and is not scaled.
 	scaleToSizedRate(variantCapacities, c.rateFactor)

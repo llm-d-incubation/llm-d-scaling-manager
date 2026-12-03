@@ -1092,6 +1092,7 @@ copy
 corrupt
 cost
 cost-aware
+costMicroseconds
 costs
 could
 count
@@ -2108,6 +2109,7 @@ lineRolloutHeld
 lineShapeG
 lineSlopeAge
 lineSlopeHeld
+lineSource
 lineTier
 linear
 linear_attn_config
@@ -2502,6 +2504,8 @@ no-compatible-donor
 no-data
 no-decode-candidate
 no-decode-own-line
+no-demand
+no-fleet-within-bound
 no-healthy-rows
 no-hit
 no-itl
@@ -2524,6 +2528,7 @@ no-replicas
 no-seqs
 no-series
 no-shape
+no-single-decode-variant
 no-spread
 no-tpot-target
 no-waiting
@@ -3484,6 +3489,9 @@ slo-latency-estimates
 slo-model
 slo-online
 slo-online-latency
+slo-planner
+slo-planner-sizing
+slo-sizes-through-planner
 slo-tpot
 slo-tpot-below-band
 slo-transient
@@ -3873,6 +3881,7 @@ ttftAsk
 ttftAskReason
 ttftExcluded
 ttftModel
+ttftPriced
 ttftRefused
 ttftVariant
 turn

@@ -6,7 +6,9 @@
 // analyzer for every model whose policy lists it, publishes its (D, P) as
 // llmsm_analyzer_demand / llmsm_analyzer_target{analyzer_name="slo"} and its own
 // llmsm_slo_* series, and sizes from the saturation analyzer alone: nothing this
-// package returns changes a replica count.
+// package returns changes a replica count, unless SwitchSizesThroughPlanner
+// (off from the constructor) has it size through the capacity planner's
+// search (planner_sizing.go).
 package slo
 
 import (
@@ -306,6 +308,11 @@ type Analyzer struct {
 	// state, keyed namespace|model. Under mu.
 	onlineLatency bool
 	online        map[string]*onlineModel
+	// sizesThroughPlanner is SwitchSizesThroughPlanner (planner_sizing.go):
+	// off from the constructor and in the planner. plannerSizings is each
+	// model's last planner sizing, keyed namespace|model. Under mu.
+	sizesThroughPlanner bool
+	plannerSizings      map[string]PlannerSizing
 	// kvOutputDispersion is SwitchKVPerRequestOutputDispersion (issue ev-shindin/llm-scaling-manager#276,
 	// output_dispersion.go): on from the constructor; a replay turns it off
 	// (SetSwitchesForReplay).
@@ -439,6 +446,7 @@ func New(router RouterLatencySource, store *capacity.Store) *Analyzer {
 		joint:                make(map[string]*jointWindow),
 		models:               make(map[string]*modelWindow),
 		online:               make(map[string]*onlineModel),
+		plannerSizings:       make(map[string]PlannerSizing),
 		modelRefitEvery:      ModelRefitEvery,
 		modelRefitBackground: true,
 		fitMixtureWindow:     whatif.FitMixtureWindow,
@@ -545,6 +553,7 @@ func (a *Analyzer) analyze(ctx context.Context, input domain.AnalyzerInput) (*do
 		lines = map[string]whatif.Decode{}
 	}
 	var decodeLines []ttftDecodeLine
+	var gen []generatingLine
 	for _, vs := range fleet.variants {
 		key := a.variantKey(input.Namespace, input.ModelID, vs)
 		vc, reading, d := a.priceVariant(input, vs, key, fleet, tpotTarget, scaleUp, now)
@@ -554,6 +563,9 @@ func (a *Analyzer) analyze(ctx context.Context, input domain.AnalyzerInput) (*do
 		a.noteLineLearner(logger, input.Namespace, input.ModelID, vs, key, d, now)
 		if domain.CanonicalRole(vs.Role) == domain.RoleDecode {
 			decodeLines = append(decodeLines, ttftDecodeLine{state: vs, detail: d})
+		}
+		if isGenerating(vs.Role) {
+			gen = append(gen, generatingLine{state: vs, detail: d})
 		}
 		if !shapeKnown && reading != nil {
 			vc.PerReplicaCapacity, vc.Reason = 0, domain.ReasonNoData
@@ -617,8 +629,9 @@ func (a *Analyzer) analyze(ctx context.Context, input domain.AnalyzerInput) (*do
 	// reads its decode variant's line. After the judge: the decode term reads
 	// the router's mean it collected.
 	var asks map[string]int
-	snap.TTFT, asks = a.priceTTFTVariants(logger, input, cfg, fleet, decodeLines, j.Latency, now)
-	if a.ttftSizesPrefill {
+	var ttftPriced map[string]ttftInputs
+	snap.TTFT, asks, ttftPriced = a.priceTTFTVariants(logger, input, cfg, fleet, decodeLines, j.Latency, now)
+	if a.ttftSizesPrefill && !a.sizesThroughPlanner {
 		sizePrefill(result, asks, fleet, modelArrival(input, fleet))
 	}
 	if lines != nil {
@@ -655,10 +668,15 @@ func (a *Analyzer) analyze(ctx context.Context, input domain.AnalyzerInput) (*do
 		now)
 	if online != nil {
 		snap.Predicted = append(snap.Predicted, online.predicted...)
-		if shapeKnown {
+		if shapeKnown && !a.sizesThroughPlanner {
 			sizeOnline(result, online, modelArrival(input, fleet))
 		}
 		logOnline(logger, input, online)
+	}
+	// The planner sizing (planner_sizing.go), after the online learner has
+	// read this cycle's anchors.
+	if shapeKnown {
+		logPlannerSizing(logger, input, a.sizeThroughPlanner(input, cfg, fleet, gen, ttftPriced, result, now))
 	}
 	for i := range snap.Objectives {
 		o := &snap.Objectives[i]
@@ -781,6 +799,12 @@ func (a *Analyzer) priceVariant(input domain.AnalyzerInput, vs domain.VariantRep
 	// When each replica's settle began: the engine's settle tracker
 	// (settle.go).
 	a.settleAdmission(&adm, input.Namespace, input.ModelID)
+	// Sizing through the planner, the line is pinned through the floor below
+	// the band, read in its noise and bounded (SwitchSizesThroughPlanner).
+	if a.sizesThroughPlanner {
+		adm.BaselineFromFloor, adm.HoldsFloorBaseline = true, true
+		adm.FloorInterceptIdentified, adm.FloorInterceptBounded = true, true
+	}
 	// Readings at the cap sit above kSat, where a pinned fit through the
 	// default B prices under the truth: priced one-sided until B is learned
 	// (one_sided.go).
@@ -1108,6 +1132,7 @@ func (a *Analyzer) evictStale(now time.Time) Evicted {
 	for key, m := range a.online {
 		if now.Sub(m.seen) > a.stateTimeout {
 			delete(a.online, key)
+			delete(a.plannerSizings, key)
 			// A model whose v2 learners go too is counted once, below.
 			if w, ok := a.models[key]; !ok || now.Sub(w.seen) <= a.stateTimeout {
 				ev.Models++

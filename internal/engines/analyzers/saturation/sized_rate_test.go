@@ -96,13 +96,14 @@ func TestDemandAtSizedRate_TheWindow(t *testing.T) {
 	}
 	m := a.sizedRates["n|m"]
 	require.NotNil(t, m)
-	assert.Len(t, m.samples, 20, "five minutes of 15 s cycles")
-	assert.Equal(t, 21.0, m.samples[0].Rate, "the oldest kept is five minutes back, exclusive")
+	assert.Equal(t, 20, m.rates.Len(), "five minutes of 15 s cycles")
+	oldest, _ := m.rates.Oldest()
+	assert.Equal(t, 21.0, oldest.Rate, "the oldest kept is five minutes back, exclusive")
 
 	in.ArrivalRate = 0
 	_, _, ok = a.noteSizedRate(in, t0.Add(40*15*time.Second))
 	assert.False(t, ok, "no rate this cycle: no figure")
-	assert.Len(t, m.samples, 20, "and nothing kept")
+	assert.Equal(t, 20, m.rates.Len(), "and nothing kept")
 
 	assert.Equal(t, 1.0, sizedRateFactor(0, 10), "no sized rate: unscaled")
 	assert.Equal(t, 1.0, sizedRateFactor(10, 0), "no rate: unscaled")

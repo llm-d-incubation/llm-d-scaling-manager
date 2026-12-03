@@ -41,8 +41,8 @@ const SwitchDemandAtSizedRate = "demand-at-sized-rate"
 // sizedRateMemo is one model's trailing arrival rates
 // (SwitchDemandAtSizedRate), oldest first, and when the model was last read.
 type sizedRateMemo struct {
-	samples []whatifapi.SeriesSample
-	seen    time.Time
+	rates whatifapi.TrailingRate
+	seen  time.Time
 }
 
 // noteSizedRate keeps input's arrival rate (offeredArrivalRate) at now in the
@@ -67,14 +67,7 @@ func (a *SaturationAnalyzer) noteSizedRate(input domain.AnalyzerInput, now time.
 		a.sizedRates[key] = m
 	}
 	m.seen = now
-	m.samples = append(m.samples, whatifapi.SeriesSample{At: now, Rate: rate, RateKnown: input.ArrivalRate > 0})
-	from := now.Add(-whatifapi.DefaultDayPlanStep)
-	i := 0
-	for i < len(m.samples) && !m.samples[i].At.After(from) {
-		i++
-	}
-	m.samples = m.samples[i:]
-	return whatifapi.P95ModulationRate(m.samples), rate, true
+	return m.rates.Note(now, rate, input.ArrivalRate > 0), rate, true
 }
 
 // sizedRateFactor is what SwitchDemandAtSizedRate scales this cycle's
