@@ -239,9 +239,11 @@ func (s *servedSources) ResolveCycles(ctx context.Context, req whatifapi.InputsR
 // the experimental TTFT or TPOT model (whatifapi.InputsRequest.TTFTModel,
 // TPOTModel), which read the same series. The cycles are the ones the
 // replay's own pass collected (set), and are read in a pass of their own
-// over data only where set does not hold them.
+// over data only where set does not hold them. A fleet with no prefill role
+// reads the rank mixture's cycles whatever was asked: its day plan and its
+// size are priced on the aggregated models fitted on them.
 func (s *servedSources) experimentalSeries(data *recordingSource, set *learnreplay.SeriesSet, res *whatifapi.Resolved, ttftModel, tpotModel bool) error {
-	if s.rankMixture || ttftModel {
+	if s.rankMixture || ttftModel || res.Inputs.Fleet.Prefill == nil {
 		if err := rankMixtureOf(set, data.open, res); err != nil {
 			return err
 		}

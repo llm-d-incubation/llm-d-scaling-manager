@@ -852,6 +852,11 @@ type PlanResponse struct {
 	Flags []FlagUse `json:"flags"`
 	// Assumed is every assumed input of the scenario's fleet, in words.
 	Assumed []string `json:"assumed"`
+	// Aggregated is the scenario's pods priced on the aggregated models, on
+	// a fleet with no prefill role and a rate asked (size_agg.go): the
+	// figures a day plan and a size of such a fleet read, beside the
+	// planner's own above. Provisional; absent otherwise.
+	Aggregated *PlanAggregated `json:"aggregated,omitempty"`
 }
 
 // Scenario is the request with its defaults applied: what was priced.
@@ -1161,6 +1166,10 @@ type SizeResponse struct {
 	Searched int         `json:"searched"`
 	Answer   *SizeAnswer `json:"answer,omitempty"`
 	Unmet    *SizeUnmet  `json:"unmet,omitempty"`
+	// Aggregated is how a fleet with no prefill role was sized: one count,
+	// the pods' (Fleet.Decode, Prefill 0), on the aggregated models, with
+	// no plan (size_agg.go). Provisional; absent on a P/D fleet.
+	Aggregated *SizeAggregated `json:"aggregated,omitempty"`
 }
 
 // SizeAnswer is the cheapest fleet that serves the rate: the fewest GPUs, or
@@ -1186,9 +1195,11 @@ type SizeAnswer struct {
 	// FewerPrefill and FewerDecode are the fleet with one replica fewer of
 	// the role, and its limit short of the rate: why one fewer is not
 	// enough. Absent at one replica.
-	FewerPrefill *SizeStep    `json:"fewerPrefill,omitempty"`
-	FewerDecode  *SizeStep    `json:"fewerDecode,omitempty"`
-	Plan         PlanResponse `json:"plan"`
+	FewerPrefill *SizeStep `json:"fewerPrefill,omitempty"`
+	FewerDecode  *SizeStep `json:"fewerDecode,omitempty"`
+	// Plan is absent on a fleet with no prefill role (SizeResponse
+	// Aggregated): POST /v1/plan prices a P/D fleet.
+	Plan PlanResponse `json:"plan,omitzero"`
 }
 
 // SpareFleet is a fleet needed plus Spare replicas of each role: Fleet, and

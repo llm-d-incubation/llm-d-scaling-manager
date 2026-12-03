@@ -24,6 +24,23 @@ const DAY_PANELS = [
   {key: "prefill", title: "Prefill replicas", h: 110},
   {key: "decode", title: "Decode replicas", h: 110},
 ];
+// dayPanels is the plan's panels: on a fleet with no prefill role
+// (plan.aggregated) one count, the pods', in the decode panel, and no
+// prefill panel.
+function dayPanels(plan) {
+  if (!plan.aggregated) return DAY_PANELS;
+  return DAY_PANELS.filter(p => p.key !== "prefill").map(p => p.key === "decode" ? Object.assign({}, p, {title: dayPodsTitle(plan)}) : p);
+}
+
+// dayPodsTitle is the pods panel's title on a fleet with no prefill role.
+function dayPodsTitle(plan) {
+  return plan.aggregated.role === "decode-only" ? "Decode pods (no prefill variant), provisional" : "Aggregated pods (prefill and decode on one engine), provisional";
+}
+
+// dayIsAgg says the plan sized a fleet with no prefill role: one count, the
+// pods' (needed.decode).
+function dayIsAgg(plan) { return !!(plan && plan.aggregated); }
+
 // DAY_GAP is the space between panels, for the next panel's title.
 const DAY_GAP = 30;
 // DAY_TICK_STEPS are the time axis' tick spacings, seconds, smallest first.
@@ -90,7 +107,7 @@ function dayFmt(v) {
 function dayLayout(plan) {
   const x0 = dayTime(plan.from), x1 = dayTime(plan.to), pw = DAY_W - DAY_L - DAY_R;
   let y = DAY_T;
-  const panels = DAY_PANELS.map(p => {
+  const panels = dayPanels(plan).map(p => {
     const out = {key: p.key, title: p.title, top: y + 16, h: p.h};
     y = out.top + p.h + DAY_GAP;
     return out;
@@ -237,7 +254,7 @@ function dayPlanSVG(plan) {
           `${esc(p.title)} not sized: ${esc(r.reason === "NoPrefillCapacity" ? "prefill capacity unknown" : (DAY_TERMS[r.term] || r.term) + " not learned")}</text>`;
       } else if (p.key === "decode" && b.some(k => k.needed && k.needed.atLeast)) {
         g += `<text class="pnote" data-lower-bound="decode" x="${DAY_L + lay.pw / 2}" y="${p.top + p.h - 6}" text-anchor="middle">` +
-          `needed is at least: decode alone, prefill not sized</text>`;
+          (dayIsAgg(plan) ? "needed is at least: TTFT not priced, pods sized on TPOT and the knee" : "needed is at least: decode alone, prefill not sized") + `</text>`;
       }
     }
     g += dayLabels(labels, xr + 6, p.top, p.top + p.h);
@@ -318,7 +335,8 @@ function dayBucketAt(plan, t) {
 
 // dayNeededText is a bucket's needed fleet in words: decode sized alone is
 // a lower bound.
-function dayNeededText(n) {
+function dayNeededText(n, agg) {
+  if (agg) return n.atLeast ? `at least ${n.decode} pods (TTFT not priced)` : `${n.decode} pods`;
   if (n.prefill == null) return `at least ${n.decode} decode (prefill not sized)`;
   return n.atLeast ? `at least ${n.prefill} prefill, ${n.decode} decode (prefill not sized in some buckets)` : `${n.prefill} prefill, ${n.decode} decode`;
 }
@@ -336,8 +354,8 @@ function dayTip(plan, b) {
   }
   if (b.sizedRate != null) row("sized for", dayFmt(b.sizedRate) + " r/s (" + b.sizedFor + ")");
   row("requests", b.requests ? b.requests.toFixed(0) : "0");
-  if (b.needed) row("needed", dayNeededText(b.needed));
-  if (b.actual) row("had", `${b.actual.prefill} prefill, ${b.actual.decode} decode`);
+  if (b.needed) row("needed", dayNeededText(b.needed, dayIsAgg(plan)));
+  if (b.actual) row("had", dayIsAgg(plan) ? `${b.actual.decode} pods` : `${b.actual.prefill} prefill, ${b.actual.decode} decode`);
   if (b.notServing) row("asked, not serving", `${b.notServing.prefill} prefill, ${b.notServing.decode} decode`);
   // Decode judged alone has no fleet limit: the figure would be decode's.
   if (b.hadLimit && b.hadLimit.value != null && b.scope !== "decode only") row("had fleet serves", dayFmt(b.hadLimit.value) + " r/s");
@@ -450,12 +468,21 @@ function daySummaryText(plan) {
   const hours = hs => dayHourRange(plan, hs, days);
   // The SLO as the router measured it comes first, as risk: a plan sized on
   // decode alone never reads as holding it.
+  const agg = dayIsAgg(plan);
   if (c.measuredTTFT && plan.ttft && c.measuredTTFTOver) {
     out.push(`SLO risk: measured TTFT ${plan.ttft.statistic} was over ${dayFmt(plan.ttft.target)} s in ` +
-      (c.measuredTTFTOver === c.measuredTTFT ? "every interval measured" : `${c.measuredTTFTOver} of ${c.measuredTTFT} intervals`) +
-      (c.prefillNotPriced ? " (prefill not sized)." : "."));
+      (c.measuredTTFTOver === c.measuredTTFT ? "every interval measured" : `${c.measuredTTFTOver} of ${c.measuredTTFT} intervals`) + dayUnpricedWords(plan) + ".");
   }
-  if (s.peakNeeded) {
+  if (s.peakNeeded && agg) {
+    // One count, the pods': none of the P/D fleet's prefill lines apply.
+    const a = plan.aggregated;
+    const busiest = s.busiestNeeded ? `; the busiest bucket alone ${dayNeededText(s.busiestNeeded, true)}` : "";
+    out.push(`Needed to hold every bucket ${dayNeededText(s.peakNeeded, true)}${s.peakNotConfirmed ? " (not confirmed: it falls short at a bucket)" : ""}` +
+      `${busiest}; at the quietest ${dayNeededText(s.minNeeded, true)}.`);
+    out.push(`Provisional: a fleet with no prefill role (${a.role}), its pods sized on the aggregated models. TTFT: ${a.ttft}. TPOT: ${a.tpot}. Knee: ${a.knee}.`);
+    if (s.heldReplicaHours) out.push(`Held with the scale-up lead (each scale-up's pods from one lead before their bucket): ${s.heldReplicaHours.decode.toFixed(2)} pod-hours.`);
+    out.push(`Hours under (SLO risk): ${hours(s.underHours)}. Hours over (waste): ${hours((s.overHours || []).concat(s.decodeOverHours || []))}.`);
+  } else if (s.peakNeeded) {
     const busiest = s.busiestNeeded ? `; the busiest bucket alone ${dayNeededText(s.busiestNeeded)}` : "";
     out.push(`Needed to hold every bucket ${dayNeededText(s.peakNeeded)}${s.peakNotConfirmed ? " (not confirmed: it falls short at a bucket)" : ""}` +
       `${busiest}; at the quietest ${dayNeededText(s.minNeeded)}.`);
@@ -507,9 +534,10 @@ function dayHeadline(plan) {
   }
   if (!peak) return "";
   const days = daySpansDays(plan);
-  const n = peak.needed;
-  const need = n.prefill == null ? `at least ${n.decode} decode (prefill not sized)` : `${n.atLeast ? "at least " : ""}${n.prefill} prefill + ${n.decode} decode`;
-  const had = peak.actual ? `; it ran ${peak.actual.prefill} + ${peak.actual.decode}` : "";
+  const n = peak.needed, agg = dayIsAgg(plan);
+  const need = agg ? dayNeededText(n, true) :
+    n.prefill == null ? `at least ${n.decode} decode (prefill not sized)` : `${n.atLeast ? "at least " : ""}${n.prefill} prefill + ${n.decode} decode`;
+  const had = !peak.actual ? "" : agg ? `; it ran ${peak.actual.decode} pods` : `; it ran ${peak.actual.prefill} + ${peak.actual.decode}`;
   const under = (plan.summary.underHours || []).length;
   // The measured miss leads, as risk; the need follows.
   const measured = dayMeasuredLine(plan);
@@ -522,11 +550,22 @@ function dayHeadline(plan) {
 // unpriced prefill as holding. "" where nothing was measured.
 function dayMeasuredLine(plan) {
   const c = plan.summary.counts;
-  if (!plan.ttft || !c.measuredTTFT) return c.sized && c.prefillNotPriced === c.sized ? "Prefill was not sized." : "";
+  if (!plan.ttft || !c.measuredTTFT) {
+    if (dayIsAgg(plan)) return "";
+    return c.sized && c.prefillNotPriced === c.sized ? "Prefill was not sized." : "";
+  }
   if (!c.measuredTTFTOver) return `Measured TTFT ${plan.ttft.statistic} was within ${dayFmt(plan.ttft.target)} s in every interval measured.`;
   return `SLO risk: measured TTFT ${plan.ttft.statistic} was over ${dayFmt(plan.ttft.target)} s in ` +
-    (c.measuredTTFTOver === c.measuredTTFT ? "every interval" : `${c.measuredTTFTOver} of ${c.measuredTTFT} intervals`) +
-    (c.prefillNotPriced ? " (prefill not sized)." : ".");
+    (c.measuredTTFTOver === c.measuredTTFT ? "every interval" : `${c.measuredTTFTOver} of ${c.measuredTTFT} intervals`) + dayUnpricedWords(plan) + ".";
+}
+
+// dayUnpricedWords is what a plan's measured TTFT miss adds of the half it
+// did not price: prefill not sized on a P/D fleet, TTFT not priced on one
+// with no prefill role; "" where it priced every bucket's.
+function dayUnpricedWords(plan) {
+  const c = plan.summary.counts;
+  if (dayIsAgg(plan)) return plan.buckets.some(b => b.needed && b.needed.atLeast) ? " (TTFT not priced)" : "";
+  return c.prefillNotPriced ? " (prefill not sized)" : "";
 }
 
 // dayHoursCSV is the hours as CSV: each hour's rate, the fleet it needed and

@@ -474,7 +474,8 @@ and so does `limits.fleet.withoutHeadroom`.
 | `sizeOn` | `point` | What the fleet must reach the rate with: `point`, its limit, or `low`, the low end of the limit's span over V_P and f (about five times the cost). |
 | `spare` | `0` | Replicas of each role to add to the answer, 0 to 64: `answer.withSpare` is the fleet that still serves the rate with that many replicas of each role lost. |
 
-The inputs must have a prefill variant; a source with none is a 400. The search
+On a source with no prefill variant the size counts pods instead: see
+[a fleet with no prefill role](#a-fleet-with-no-prefill-role). The search
 finds the fleet of the fewest GPUs whose fleet limit reaches the rate: each
 role's replicas times its GPUs per replica, as the inputs state them
 (`fleet.prefill.gpusPerReplica`, `fleet.decode.gpusPerReplica`). Of two with
@@ -499,6 +500,7 @@ judged must also hold that role at the peak.
 | `answer.fewerPrefill`, `answer.fewerDecode` | The fleet with one replica fewer of that role: its limit, its shortfall (`headroom`, negative), and the role that binds. Absent when the role has one replica. |
 | `answer.plan` | The plan at that fleet, exactly as `POST /v1/plan` returns it. |
 | `unmet` | Instead of `answer` when no fleet within the bound serves the rate: `refused` (the reason, such as `NoPrefillCapacity` or `TargetBelowFloor`, or `ReplicaBoundReached` with the figure the bound reached), `role` (`decode`, `prefill`, or `fleet` when each role alone reaches the rate and the fleet does not), and `atBound`, the fleet at the bound. |
+| `aggregated` | On a source with no prefill variant only: how the pods were priced, as a day plan's `aggregated`, with `ttftAt` and `tpotAt` (the latency at the answer's pods, or the bound's, and the rate), `refused`, `flags` and `notes`. `answer.fleet.prefill` is 0, `answer.plan` is absent, and `fewerDecode` is one pod fewer. |
 
 A size with no fleet within the bound is a 200 with `unmet`, not an error.
 A decode knee the source refuses (such as `NoLine`, `PinnedDefaultB` or
@@ -580,7 +582,9 @@ a 24-hour window. It takes the size's `slo`, `assume`, `headroom` and
 `maxReplicas`, and `traffic` with `mix` and `arrivalCV2` only (a rate is a
 400: each bucket's rate is its own), and three more. Unlike a size, it needs no
 TTFT target: with none in `slo.ttft` or the policy, prefill is not sized,
-decode is sized alone, and the missing target adds nothing to `refused`.
+decode is sized alone, and the missing target adds nothing to `refused`. A
+source with no prefill variant is sized too, its pods counted in
+`needed.decode`: see [a fleet with no prefill role](#a-fleet-with-no-prefill-role).
 
 | Key | Default | Notes |
 | --- | --- | --- |
@@ -631,6 +635,7 @@ bucket when the stated length lies outside what the buckets observed.
 | `lead`, `buckets[].held`, `hours[].held`, `summary.heldReplicaHours`, `summary.heldGpuHours` | With a scale-up lead for either role: `lead.prefill` and `lead.decode` (`seconds`, `source`: `request`, `learned`, `seeded` or `none`, and for a lead from the source's start, `terms`: `detectionSeconds`, `startSeconds` with `startStatistic` `p90` or `estimate`, and `warmUpSeconds`); a bucket's `held`, each role's most need over the bucket and every bucket that starts within the role's lead after it ends (a bucket not sized can hold the replicas of one after it); an hour's, each role's most held over its buckets; and the held replica-hours and GPU-hours, each scale-up's replicas counted from one lead before their bucket. All absent with no lead, but `lead` is present when one is asked, even at 0. |
 | `notes` | What it does not price: the steady state each bucket is sized at, the scale-up lead it holds ahead, and the prefix hit rate. A note names the source's gaps when its cycles do not cover its span. |
 | `gaps` | The source's gaps, as the report's `source.gaps`. |
+| `aggregated` | On a source with no prefill variant only: `role` (`aggregated`, pods that serve prefill and decode on one engine; `decode-only`, a decode variant alone), `provisional` (always true), `ttft`, `tpot` and `knee` (what priced each term, in words, with how many buckets), `podLoad` (how a pod's load moves with the count), `ttftModel` (the aggregated TTFT model as fitted, `abstained` saying why it priced nothing) and `tpotLine` (the aggregated TPOT line as fitted, `unidentified` saying why it priced nothing). See [a fleet with no prefill role](#a-fleet-with-no-prefill-role). |
 
 ```bash
 curl -s http://127.0.0.1:8080/v1/dayplan -H 'Content-Type: application/json' -d '{
@@ -638,6 +643,55 @@ curl -s http://127.0.0.1:8080/v1/dayplan -H 'Content-Type: application/json' -d 
   "slo": {"ttft": {"statistic": "p95", "target": 0.5}, "tpot": {"statistic": "mean", "target": 0.004}},
   "assume": {"vp": 30000}}' | jq '.summary'
 ```
+
+### A fleet with no prefill role
+
+A source with no prefill variant is an aggregated fleet (`R=agg`: pods that
+serve prefill and decode on one engine) or a decode variant alone
+(`R=decode-only`). The day plan and the size count its pods, one count, in
+`needed.decode` (`answer.fleet.decode`), with `needed.prefill` absent (`0` in
+a size). This is new pricing for a fleet type the planner did not size
+before: every such answer carries `aggregated.provisional` and a note that
+says so, and every bucket the flag `AggregatedFleet`.
+
+Each bucket is priced at its own cycles (the window's, flagged `WindowShape`,
+where they read no pods), on models fitted once on the inputs' window, as
+the backtest fits them on an aggregated fleet:
+
+- TTFT: the aggregated TTFT model (`rank-mixture-agg`, its classes read
+  from the recording and the engines' flags), at the bucket's prompts,
+  outputs and accepted drafts, with the bucket's rate split evenly over the
+  count. A decode variant alone prices no TTFT.
+- TPOT: the planner's decode line at the count, where it prices both the
+  TPOT and decode's limit; else the aggregated TPOT line (the axis, KV fill
+  or running sequences, read from the data), at the bucket's measured
+  shares, the rate split over the count; else the planner's line on a B
+  read from the floor below its band (`AssumedITLBFromFloor`, an assumed
+  term). The aggregated TPOT line prices the mean only.
+- The knee: the planner's decode knee at the count, else the aggregated
+  TPOT line's (the rate past which a pod's step has no root), times
+  `headroom`.
+
+A pod's KV fill and running batch are not held at what the bucket measured:
+both models solve them from the pod's own rate by Little's law, so they fall
+as the count grows. A count's limit (`limit`, `boundBy` naming the term that
+sets it: `TTFT`, `TPOT` or the operating-point cap) is the highest rate at
+which every priced term holds; the bucket's need is the fewest pods whose
+limit reaches its sized rate, and one pod fewer misses it.
+
+A term that does not price is dropped and named in `refused` (role
+`aggregated`, or `decode` on a decode variant alone), never the count: with
+TTFT not priced (`AggregatedTTFTNotPriced`, `DecodeOnlyFleet`; flag
+`TTFTNotPriced`) the pods are sized on TPOT and the knee alone, the need is a
+lower bound (`needed.atLeast`) and the verdict judges that half alone
+(`scope` `decode only`); with TPOT not priced (`AggregatedTPOTNotPriced`)
+they are sized on TTFT and the knee; with nothing priced
+(`AggregatedNothingPriced`, term `decodeKnee`) nothing is sized. A plan of
+such a fleet's pods (`POST /v1/plan`) carries the same figures in
+`aggregated`: `pods`, `rate`, `ttftAt`, `tpotAt` and `limit` (with
+`withoutHeadroom`, `capApplied` and `binding`), beside the planner's own,
+which price no aggregated TTFT. The experimental models a P/D plan is asked
+for (`experimentalModels`) do not apply to it.
 
 ## The backtest
 

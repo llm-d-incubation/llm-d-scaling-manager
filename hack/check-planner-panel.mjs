@@ -628,6 +628,43 @@ try {
   const mods = pvModels({models: {ttft: {model: "rank-mixture", provisional: true}, tpot: {model: "renewal-lognormal", provisional: true}}});
   check("models: no family named twice", mods === "TTFT v2 · provisional · TPOT v2 · provisional", mods);
   check("models: classic on both", pvModels({}) === "TTFT classic · TPOT classic", pvModels({}));
+
+  // A fleet with no prefill role: the day plan's planner count is the pods'
+  // (needed.decode, no prefill), so the Needed line and the planner-vs-
+  // controller card read it on the decode role alone, a lower bound kept;
+  // the fleets table prices each pod count on the aggregated figures its
+  // plan carries (plan.aggregated), provisional, and says a lower bound
+  // where TTFT is not priced.
+  const agg = JSON.parse(JSON.stringify(dayPlan));
+  agg.aggregated = {role: "aggregated", provisional: true, ttft: "not priced", tpot: "the aggregated TPOT line", knee: "the line's", podLoad: ""};
+  for (const b of agg.buckets) {
+    if (b.needed) b.needed = {decode: b.needed.decode + (b.needed.prefill || 0), atLeast: true};
+    if (b.actual) b.actual = {prefill: 0, decode: b.actual.decode + b.actual.prefill};
+  }
+  const aggLive = panelLive(agg, bt, {I: 900, O: 300, h: 0.2});
+  const sizedAgg = aggLive.traffic.filter(r => r.planner && r.planner.decode != null);
+  check("aggregated: the planner's count reaches the panel on every sized bucket", sizedAgg.length === agg.buckets.filter(b => b.needed).length && sizedAgg.length > 0,
+    `${sizedAgg.length} of ${agg.buckets.filter(b => b.needed).length}`);
+  check("aggregated: no prefill count is read", aggLive.traffic.every(r => !r.planner || r.planner.prefill == null));
+  const pvAgg = pvPlannerVsController({traffic: [{t: 1, controller: {prefill: 0, decode: 9}, planner: {decode: 7, atLeast: true}}]}, ["decode"]);
+  check("aggregated: planner vs controller on the pods, the bound kept", pvAgg === "decode: controller 9, planner ≥ 7", pvAgg);
+  const aggFleets = panelGridFleets({prefill: 0, decode: 9}, {prefill: 0, decode: 9}, false, {decode: 7});
+  check("aggregated: the fleets table holds the planner's pod count, no prefill", aggFleets.some(f => f.key === "0/7" && f.labels.includes(vm.runInContext("PANEL_GRID_PLANNER", ctx))) &&
+    aggFleets.every(f => f.fleet.prefill === 0), JSON.stringify(aggFleets.map(f => f.key)));
+  const aggPlan = {ttft: {statistic: "p90", line: {atRate: {figure: {refused: {reason: "NoPrefillReplicas"}}}}}, tpot: {statistic: "mean", atRate: {figure: {refused: {reason: "NoLine"}}}},
+    limits: {fleet: {refused: {reason: "NoLine"}}},
+    aggregated: {pods: 7, rate: 15, ttftAt: null, tpotAt: {value: 0.018, unit: "s", flags: ["AggregatedTPOTLine"]}, limit: {value: 16.4, unit: "r/s", binding: ["operating-point cap"]},
+      flags: ["AggregatedFleet", "TTFTNotPriced"]}};
+  const aggRow = panelGridRow(aggFleets.find(f => f.key === "0/7"), aggPlan, 15, {});
+  check("aggregated: a pod count's row reads the aggregated limit, not the planner's refusal", aggRow.max === 16.4 && aggRow.meets, JSON.stringify({max: aggRow.max, v: aggRow.verdict}));
+  check("aggregated: the row says provisional, and a lower bound with TTFT not priced", /provisional, aggregated: TTFT not priced, a lower bound/.test(aggRow.verdict), aggRow.verdict);
+  check("aggregated: the row's TPOT is the aggregated line's", aggRow.tpot && aggRow.tpot.value === 0.018, JSON.stringify(aggRow.tpot));
+  const short = panelGridRow(aggFleets[0], Object.assign({}, aggPlan, {aggregated: Object.assign({}, aggPlan.aggregated, {limit: {value: 12, unit: "r/s"}})}), 15, {});
+  check("aggregated: a pod count short of the rate misses", !short.meets && /^misses/.test(short.verdict), short.verdict);
+  // Negative control: the same plan without its aggregated block reads the
+  // planner's refusal, as a P/D plan's row does.
+  const noAgg = panelGridRow(aggFleets[0], Object.assign({}, aggPlan, {aggregated: undefined}), 15, {});
+  check("aggregated: without the block, the planner's refusal stands", noAgg.max == null && !noAgg.meets, JSON.stringify({max: noAgg.max, v: noAgg.verdict}));
 } catch (e) {
   failures.push("threw: " + (e.stack || e));
 }

@@ -137,6 +137,10 @@ type mainMixture struct {
 	// between requests.
 	prices   map[mixturePriceKey]mixturePrice
 	atTarget map[mixturePriceKey]mixturePrice
+	// steps is the steps the aggregated model fitted on, kept for the
+	// aggregated TPOT line a day plan fits beside it (dayplan_agg.go); nil
+	// on every other model.
+	steps []whatif.MixtureStep
 }
 
 // mixturePriceKey is one TTFT the model priced: at the computed-token
@@ -321,6 +325,9 @@ func fitMainMixture(e *inputsEntry, sw rankMixtureSwitches) *mainMixture {
 	w := whatif.FitMixtureWindow(fitCycles(e, idx), DefaultBacktestStep, e.engine.PrefillSlots, BacktestTolerance, sw.shared())
 	if w.FitErr != nil {
 		return abstain(w.FitErr.Error())
+	}
+	if sw.agg {
+		mm.steps = w.Steps
 	}
 	mm.rq = &rankMixtureQ{m: w.Fitted.M, report: w.Fitted.Report}
 	r := mm.rq.report

@@ -1268,9 +1268,12 @@ async function plan() {
       state.priceFailed = false;
       state.size = out;
       if (out.answer) {
-        state.plan = out.answer.plan;
         state.k.prefill = out.answer.fleet.prefill;
         state.k.decode = out.answer.fleet.decode;
+        // A fleet with no prefill role is sized with no plan (the size's
+        // aggregated): the plan is asked at the answer's pods.
+        state.plan = out.answer.plan || await api("POST", "v1/plan", planRequest(), signal);
+        if (stale()) return;
         render();
       } else {
         syncControls();

@@ -262,6 +262,36 @@ try {
   }
   const hours = dayHoursTable(evil);
   check("the hour table writes no markup of a plan", !hours.includes("<img"));
+
+  // A fleet with no prefill role (plan.aggregated): one count, the pods',
+  // in one replicas panel titled so, no prefill panel and no prefill words;
+  // a need priced without its TTFT says at least, and why.
+  const agg = copy(half);
+  agg.aggregated = {role: "aggregated", provisional: true, ttft: "not priced: the aggregated TTFT model abstained", tpot: "the aggregated TPOT line (seq axis) on 3",
+    knee: "the aggregated TPOT line's", podLoad: ""};
+  for (const b of agg.buckets) {
+    if (b.needed) b.needed = {decode: b.needed.decode, atLeast: true};
+    if (b.actual) b.actual = {prefill: 0, decode: b.actual.decode};
+  }
+  agg.refused = [];
+  const aggSVG = dayPlanSVG(agg).markup;
+  const aggPanels = attrs(aggSVG, "g").filter(a => a["data-panel"]).map(a => a["data-panel"]);
+  check("aggregated: no prefill panel, one pods panel", !aggPanels.includes("prefill") && aggPanels.includes("decode") && aggPanels.includes("rate"), aggPanels.join(","));
+  check("aggregated: the pods panel says aggregated and provisional", aggSVG.includes("Aggregated pods (prefill and decode on one engine), provisional"));
+  check("aggregated: a lower bound says TTFT not priced, not prefill", aggSVG.includes("TTFT not priced") && !aggSVG.includes("prefill not sized"));
+  const aggB = agg.buckets.find(x => x.needed);
+  const aggTip = dayTip(agg, aggB).rows;
+  check("aggregated: the tip counts pods", aggTip.some(r => r[0] === "needed" && /^at least \d+ pods \(TTFT not priced\)$/.test(r[1])) &&
+    aggTip.some(r => r[0] === "had" && /^\d+ pods$/.test(r[1])), JSON.stringify(aggTip));
+  const aggSum = daySummaryText(agg);
+  check("aggregated: the summary names the pods and the pricing, provisional", aggSum.some(l => l.startsWith("Needed to hold every bucket at least")) &&
+    aggSum.some(l => l.startsWith("Provisional: a fleet with no prefill role (aggregated)")), aggSum.join(" | "));
+  check("aggregated: the summary says nothing of prefill", !aggSum.some(l => /prefill (is )?not sized|Prefill was not sized/.test(l)), aggSum.join(" | "));
+  const decodePanels = attrs(dayPlanSVG(half).markup, "g").filter(a => a["data-panel"]).map(a => a["data-panel"]);
+  check("negative control: a P/D plan keeps its prefill panel", decodePanels.includes("prefill"), decodePanels.join(","));
+  const dOnly = copy(agg);
+  dOnly.aggregated.role = "decode-only";
+  check("decode-only: its own title", dayPlanSVG(dOnly).markup.includes("Decode pods (no prefill variant), provisional"));
 } catch (e) {
   failures.push("threw: " + (e && e.stack || e));
 }

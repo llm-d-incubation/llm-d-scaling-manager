@@ -39,8 +39,9 @@ import (
 //   - the planner's self-consistency, exactly: its count meets the plan's
 //     own limit test at the bucket, and one fewer of either role misses it;
 //   - the planner's latency round trip: its count meets the latency targets
-//     below the decode knee, and one fewer misses them, but for one replica
-//     more where the operating-point cap on a knee binds;
+//     below the decode knee, and one fewer misses them, but for the replicas
+//     more the operating-point cap on a knee buys where it binds (one at a
+//     P/D role's few replicas);
 //   - a ratchet on the controller's class shares, both switch sets, in
 //     testdata/sizing-roundtrip.golden: consistent, over, under and unpriced
 //     buckets per role, against the smallest count the forward models say
@@ -51,7 +52,8 @@ import (
 //     measured, within 20% on at least the share of buckets the golden
 //     records. Where under 60% of buckets are within 20%, the forward model
 //     is not the truth there, and the latency round trip and the controller
-//     shares are reported, not asserted;
+//     shares are reported, not asserted; so are they on an aggregated plan
+//     priced on an assumed term (assumedB);
 //   - a measured crossing, forward-free: a producer's decode count against
 //     the highest rate each decode count that ran met the TPOT target at.
 //
@@ -86,9 +88,10 @@ func (f roundTripFleet) name() string {
 }
 
 // roundTripFleets is every fleet of every learner golden. The aggregated
-// and decode-only fleets are opened too: the day plan refuses them (it
-// sizes a P/D fleet), and the controller's counts there are recorded as
-// unpriced with that refusal named.
+// and decode-only fleets are opened too: the day plan sizes their pods on
+// the aggregated models (whatifapi.DayPlanResponse.Aggregated), one count
+// priced back on TTFT and TPOT both where each prices, and the TTFT half
+// skipped where it is not priced (a decode variant alone).
 var roundTripFleets = []roundTripFleet{
 	{golden: "acceptance", model: "model-01", decode: "variant-01"},
 	{golden: "acceptance", model: "model-02"},
@@ -297,27 +300,18 @@ func roundTrip(t *testing.T, f roundTripFleet) *roundTripResult {
 	phase("controller replayed")
 	plan, err := whatifapi.DayPlan(ctx, res, req, "schema-v"+strconv.Itoa(schemaVersion))
 	phase("planned")
-	if res.Inputs.Fleet.Prefill == nil {
-		// The day plan sizes a P/D fleet: the controller's counts on an
-		// aggregated or decode-only fleet are unpriced, by that refusal.
-		require.Error(t, err, "the day plan priced a fleet with no prefill variant: price its counts here")
-		why := "DayPlanRefused:" + cmp.Or(whatifapi.ClassOfInputs(&res.Inputs)["R"], "unknown")
-		for _, set := range whatifapi.ControllerSwitchSets {
-			s := &roundTripShares{Unpriced: map[string]int{}, AtRefused: map[int]int{}}
-			for _, x := range controllerByBucket(ctl[set], nil, whatifapi.DefaultDayPlanStep) {
-				s.Unpriced[why]++
-				s.AtRefused[x.Decode]++
-			}
-			out.shares["ctl-"+set] = map[string]*roundTripShares{roleDecodeRT: s}
-		}
-		return out
-	}
 	require.NoError(t, err)
+	require.Equal(t, res.Inputs.Fleet.Prefill == nil, plan.Aggregated != nil,
+		"a fleet with no prefill role is planned on the aggregated models, and only such a fleet")
 	step := time.Duration(plan.Step * float64(time.Second))
 	p := &roundTripPricer{ctx: ctx, t: t, plan: plan, cache: map[roundTripKey]whatifapi.BucketPoint{}}
 	measured := measuredByBucket(plan, res.Latency, step)
 	out.anchor = p.anchor(measured)
-	out.asserted = out.anchor.valid()
+	// An aggregated plan priced on an assumed term (the planner's line on a
+	// B read from its floor) is new pricing on an assumption: its latency
+	// round trip and the controller's shares are reported, not asserted,
+	// whatever its anchor reads. Its self-consistency is asserted.
+	out.asserted = out.anchor.valid() && !assumedB(plan)
 	p.planner(out)
 	byBucket := map[string]map[time.Time]whatifapi.FleetCounts{}
 	for _, set := range whatifapi.ControllerSwitchSets {
@@ -339,6 +333,10 @@ func roundTrip(t *testing.T, f roundTripFleet) *roundTripResult {
 			prod := "ctl-" + set
 			for _, role := range []string{rolePrefillRT, roleDecodeRT} {
 				s := out.shares[prod][role]
+				if s == nil {
+					// An aggregated fleet has no prefill role.
+					continue
+				}
 				for _, at := range slices.SortedFunc(maps.Keys(s.under2At), time.Time.Compare) {
 					x := byBucket[set][at]
 					c := ""
@@ -533,6 +531,14 @@ func (p *roundTripPricer) at(start time.Time, n whatifapi.FleetCounts, rate stri
 // the role's latency target (at its band's low end) at the bucket's sized
 // rate, within the plan's bound; why names the refusal where none does.
 func (p *roundTripPricer) minimum(start time.Time, n whatifapi.FleetCounts, role string) (m int, why string) {
+	return p.minimumOn(start, n, role, false)
+}
+
+// minimumOn is minimum, at each latency's point where point is set rather
+// than its band's low end: the basis an aggregated plan sizes on, whose
+// fallback line (a B read from its floor) carries a band a P/D figure does
+// not.
+func (p *roundTripPricer) minimumOn(start time.Time, n whatifapi.FleetCounts, role string, point bool) (m int, why string) {
 	bound := p.plan.MaxReplicas.Decode
 	if role == rolePrefillRT {
 		bound = p.plan.MaxReplicas.Prefill
@@ -555,6 +561,8 @@ func (p *roundTripPricer) minimum(start time.Time, n whatifapi.FleetCounts, role
 			return "TPOT:" + pt.TPOTRefused
 		case role == roleDecodeRT && pt.KneeRefused != "":
 			return "DecodeKnee:" + pt.KneeRefused
+		case role == roleDecodeRT && pt.Aggregated && !pt.MeetsTTFTBand && pt.TTFTRefused != "":
+			return "TTFT:" + pt.TTFTRefused
 		}
 		return ""
 	}
@@ -566,9 +574,18 @@ func (p *roundTripPricer) minimum(start time.Time, n whatifapi.FleetCounts, role
 		if role == rolePrefillRT && pt.DecodeOnly {
 			return 0, "PrefillNotPriced:" + p.refusal("prefill", "ttft")
 		}
-		met := pt.MeetsTPOTBand
-		if role == rolePrefillRT {
-			met = pt.MeetsTTFTBand
+		tpotMet, ttftMet := pt.MeetsTPOTBand, pt.MeetsTTFTBand
+		if point {
+			tpotMet, ttftMet = pt.MeetsTPOT, pt.MeetsTTFT
+		}
+		met := tpotMet
+		switch {
+		case role == rolePrefillRT:
+			met = ttftMet
+		case pt.Aggregated:
+			// One count serves both latencies (a TTFT not priced gates
+			// nothing: whatifapi.BucketPoint.MeetsTTFTBand).
+			met = met && ttftMet
 		}
 		if met {
 			return c, ""
@@ -631,7 +648,12 @@ func (p *roundTripPricer) classify(s *roundTripShares, start time.Time, n whatif
 // shares is a producer's classes over by, its count per bucket, by role.
 func (p *roundTripPricer) shares(by map[time.Time]whatifapi.FleetCounts) map[string]*roundTripShares {
 	out := map[string]*roundTripShares{}
-	for _, role := range []string{rolePrefillRT, roleDecodeRT} {
+	roles := []string{rolePrefillRT, roleDecodeRT}
+	if p.plan.Aggregated != nil {
+		// One count, the pods'.
+		roles = []string{roleDecodeRT}
+	}
+	for _, role := range roles {
 		out[role] = &roundTripShares{Unpriced: map[string]int{}, AtRefused: map[int]int{}}
 	}
 	for _, start := range slices.SortedFunc(maps.Keys(by), time.Time.Compare) {
@@ -645,7 +667,7 @@ func (p *roundTripPricer) shares(by map[time.Time]whatifapi.FleetCounts) map[str
 			// little): no forward model priced it, and none is asked.
 			continue
 		}
-		for _, role := range []string{rolePrefillRT, roleDecodeRT} {
+		for _, role := range roles {
 			p.classify(out[role], start, n, role)
 		}
 	}
@@ -690,7 +712,7 @@ func (p *roundTripPricer) planner(out *roundTripResult) {
 			if role == rolePrefillRT && at.DecodeOnly {
 				continue
 			}
-			m, why := p.minimum(b.Start, n, role)
+			m, why := p.minimumOn(b.Start, n, role, at.Aggregated)
 			got := n.Decode
 			if role == rolePrefillRT {
 				got = n.Prefill
@@ -698,28 +720,32 @@ func (p *roundTripPricer) planner(out *roundTripResult) {
 			if why != "" || !out.asserted {
 				continue
 			}
-			// One replica more than the latency asks is the operating
-			// point's headroom on a knee: allowed where one fewer misses the
-			// limit at the headroom and reaches it at headroom 1.
+			// Replicas over what the latency asks are the operating point's
+			// headroom on a knee: allowed where one fewer misses the limit
+			// at the headroom and reaches it at headroom 1, and no more of
+			// them than the cap buys on a knee linear in the count, the
+			// latency minimum over the headroom (one, at the few replicas a
+			// P/D role runs; more on an aggregated fleet of tens of pods).
 			less := n
 			if role == rolePrefillRT {
 				less.Prefill--
 			} else {
 				less.Decode--
 			}
+			capOver := max(1, int(math.Ceil(float64(m)/p.plan.Headroom-1e-9))-m)
 			switch {
 			case got < m:
 				t.Errorf("%s %s: the planner's %s %d misses the latency targets the forward models price at %.4g r/s; %d meets them",
 					out.fleet, b.Start.Format(time.TimeOnly), role, got, at.Rate, m)
-			case got == m+1:
+			case got > m && got-m <= capOver:
 				pt, _ := p.at(b.Start, less, whatifapi.PriceAtSized)
 				if !figureReachesRate(pt.LimitNoHeadroom, at.Rate) {
-					t.Errorf("%s %s: the planner's %s %d is one over the latency minimum %d, and the knee cap does not bind there "+
-						"(limit at headroom 1 %s, rate %.4g r/s)", out.fleet, b.Start.Format(time.TimeOnly), role, got, m, figureWords(pt.LimitNoHeadroom), at.Rate)
+					t.Errorf("%s %s: the planner's %s %d is %d over the latency minimum %d, and the knee cap does not bind there "+
+						"(limit at headroom 1 %s, rate %.4g r/s)", out.fleet, b.Start.Format(time.TimeOnly), role, got, got-m, m, figureWords(pt.LimitNoHeadroom), at.Rate)
 				}
-			case got > m+1:
-				t.Errorf("%s %s: the planner's %s %d is %d over the latency minimum %d at %.4g r/s", out.fleet, b.Start.Format(time.TimeOnly),
-					role, got, got-m, m, at.Rate)
+			case got > m:
+				t.Errorf("%s %s: the planner's %s %d is %d over the latency minimum %d at %.4g r/s, more than the %d the knee cap at headroom %.2f buys",
+					out.fleet, b.Start.Format(time.TimeOnly), role, got, got-m, m, at.Rate, capOver, p.plan.Headroom)
 			}
 		}
 	}
@@ -1067,4 +1093,12 @@ func lineWords(l roundTripLine) string {
 		out = append(out, k+"="+l.fields[k])
 	}
 	return strings.Join(out, " ")
+}
+
+// assumedB says a bucket of plan is priced on the planner's decode line with
+// its B read from the floor below its band (whatifapi.FlagAssumedITLBFromFloor).
+func assumedB(plan *whatifapi.DayPlanResponse) bool {
+	return slices.ContainsFunc(plan.Buckets, func(b whatifapi.DayBucket) bool {
+		return slices.Contains(b.Flags, whatifapi.FlagAssumedITLBFromFloor)
+	})
 }

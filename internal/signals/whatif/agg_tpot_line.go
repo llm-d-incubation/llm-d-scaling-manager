@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"time"
 )
 
 // The aggregated TPOT line (issue #512): an aggregated pod's decode line read
@@ -217,4 +218,69 @@ func (l AggTPOTLine) MeanTPOT(st MixtureStep, rate float64) (tpot float64, why s
 		return 0, "the aggregated TPOT line priced no positive TPOT at this step", false
 	}
 	return tpot, "", false
+}
+
+// KneeRate is the aggregated knee of st on the line: the highest rate at
+// which every serving pod of st, priced at its share of the rate as
+// MeanTPOT splits it, still has a step time. ok is false where the line is
+// not identified, the step has no rate to split, MeanTPOT refuses it for
+// another reason, or no rate up to 2^30 times the step's own saturates.
+func (l AggTPOTLine) KneeRate(st MixtureStep) (float64, bool) {
+	if l.Unidentified != "" || !(st.Rate > 0) {
+		return 0, false
+	}
+	saturated := func(rate float64) (sat, ok bool) {
+		_, why, s := l.MeanTPOT(st, rate)
+		return s, why == "" || s
+	}
+	lo, hi := 0.0, st.Rate
+	for i := 0; ; i++ {
+		s, ok := saturated(hi)
+		if !ok {
+			return 0, false
+		}
+		if s {
+			break
+		}
+		if i == 30 {
+			return 0, false
+		}
+		lo, hi = hi, 2*hi
+	}
+	for range 60 {
+		mid := (lo + hi) / 2
+		if s, _ := saturated(mid); s {
+			hi = mid
+		} else {
+			lo = mid
+		}
+	}
+	return lo, lo > 0
+}
+
+// AggLineSteps is cycles cut into steps of step, each its cycles pooled
+// (MixtureStepOf) with the router's arrivals over them: the steps the
+// aggregated TPOT line is fitted on where the aggregated TTFT model fitted
+// none, as on a recording that read no router TTFT. The line reads the
+// pods' own ITL, KV fill, running sequences and prefill tokens a step, not
+// the router, so a step is left out only where it is not stationary
+// (MixtureBacklogged) or its pods read no rate.
+func AggLineSteps(cycles []FitCycle, step time.Duration) []MixtureStep {
+	cycles = sortedByTime(cycles)
+	order, anchors := stepAnchors(cycles, step)
+	var out []MixtureStep
+	for _, k := range order {
+		at := cycles[anchors[k]].At
+		from := k.Add(-time.Nanosecond)
+		if MixtureBacklogged(cycles, from, at) != "" {
+			continue
+		}
+		st := MixtureStepOf(MixtureCyclesIn(cycles, from, at), at)
+		if !(st.Rate > 0) {
+			continue
+		}
+		st.Arrival, st.ArrivalKnown = ArrivalIn(cycles, from, at)
+		out = append(out, st)
+	}
+	return out
 }

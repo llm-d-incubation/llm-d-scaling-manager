@@ -305,7 +305,6 @@ func TestDayQuestionRefusals(t *testing.T) {
 		want string
 	}{
 		"no series":   {&inputsEntry{doc: doc}, DayPlanRequest{}, "no cycles"},
-		"no prefill":  {&inputsEntry{series: series}, DayPlanRequest{}, "no prefill variant"},
 		"a rate":      {e, DayPlanRequest{Traffic: &Traffic{Classes: &Classes{}}}, "traffic.classes"},
 		"a bad step":  {e, DayPlanRequest{Step: "1s"}, "step"},
 		"a bad stat":  {e, DayPlanRequest{SizeFor: "p50"}, "sizeFor"},

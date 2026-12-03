@@ -127,7 +127,8 @@ func (s *Server) size(ctx context.Context, req SizeRequest) ([]byte, error) {
 		return nil, errUnknownInputs
 	}
 	if e.doc.Fleet.Prefill == nil {
-		return nil, InputErrorf("the inputs have no prefill variant: POST /v1/size sizes a P/D fleet")
+		// A fleet with no prefill role: its pods, on the aggregated models.
+		return s.sizeAggregated(ctx, e, req)
 	}
 	bound, err := sizeBound(req.MaxReplicas)
 	if err != nil {

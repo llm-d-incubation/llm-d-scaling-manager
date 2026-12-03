@@ -270,6 +270,11 @@ type inputsEntry struct {
 	// tpotModel is the experimental TPOT model the main view prices with,
 	// fitted on the source; nil unless asked (InputsRequest.TPOTModel).
 	tpotModel *mainTPOT
+	// agg is the aggregated models a fleet with no prefill role is sized
+	// on (dayplan_agg.go), fitted once on the first day plan, size or plan
+	// that asks for them (aggModels); nil on an entry made for one answer,
+	// which fits them then.
+	agg *aggOnce
 	// bytes is the entry's weight in the inputs cache (Resolved.Bytes).
 	bytes int
 	// trends keeps the source's measured trends the plans' latency
@@ -700,8 +705,12 @@ func (s *Server) admitInputs(ctx context.Context, p preparedInputs, res *Resolve
 	// The entry kept is the first caller's, but each caller is answered with
 	// its own source: two recordings of the same bytes share an id, not a
 	// name.
-	s.inputs.add(doc.InputsID, withTrendsCache(&inputsEntry{id: doc.InputsID, doc: doc, pricer: res.Pricer, series: res.Series, latency: res.Latency,
-		config: res.Config, bytes: res.Bytes, mixture: res.Mixture, decode: res.Decode, engine: res.Engine, ttftModel: mm, tpotModel: mt}))
+	e := &inputsEntry{id: doc.InputsID, doc: doc, pricer: res.Pricer, series: res.Series, latency: res.Latency,
+		config: res.Config, bytes: res.Bytes, mixture: res.Mixture, decode: res.Decode, engine: res.Engine, ttftModel: mm, tpotModel: mt}
+	// A fleet with no prefill role: the aggregated models its day plans,
+	// sizes and plans price on, fitted once, when first asked.
+	e.agg = &aggOnce{}
+	s.inputs.add(doc.InputsID, withTrendsCache(e))
 	body, err := marshal(doc)
 	if err != nil {
 		return nil, "", false, err
@@ -778,6 +787,9 @@ func (s *Server) planOnce(ctx context.Context, req PlanRequest, held bool) ([]by
 		out, err := s.planWithin(ctx, &planner{s: s, e: e, sc: sc})
 		endPlan()
 		if err != nil {
+			return nil, err
+		}
+		if out.Aggregated, err = planAggregatedOf(e, sc); err != nil {
 			return nil, err
 		}
 		out.ScenarioID = id

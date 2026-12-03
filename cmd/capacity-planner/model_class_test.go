@@ -149,7 +149,7 @@ func TestModelByClass_BacktestNamesTheModelThatPriced(t *testing.T) {
 
 // Every command reads the class the same way (classSignalsOf, then
 // whatif.ClassOf): on an aggregated fleet and on a P/D one, at-replicas,
-// day-plan (P/D only), the backtest and serve's inputs name one class. The
+// day-plan, the backtest and serve's inputs name one class. The
 // table holds TPOT v2 for both roles, so that every answer carries the
 // class in its models block.
 func TestModelByClass_OneClassOnEveryCommand(t *testing.T) {
@@ -164,17 +164,15 @@ func TestModelByClass_OneClassOnEveryCommand(t *testing.T) {
 				assert.Equal(t, !slices.Contains(whatif.OutcomeClassAxes, a), strings.Contains(class, a+"="), "%s in %s", a, class)
 			}
 
+			// A day plan sizes the aggregated fleet's pods too
+			// (DayPlanResponse.Aggregated), and names the same class.
 			dayPlan := []string{"day-plan", "--recording", rec, "--ttft", "2s@p90", "-o", "json"}
-			if name == "agg" {
-				// A day plan sizes a P/D fleet only: it refuses this one.
-				assert.Contains(t, lastError(t, dayPlan...), "no prefill variant")
-			} else {
-				out, _ := runCmd(t, dayPlan...)
-				var plan whatifapi.DayPlanResponse
-				require.NoError(t, json.Unmarshal([]byte(out), &plan), out)
-				require.NotNil(t, plan.Models)
-				assert.Equal(t, class, plan.Models.TTFT.Class, "day-plan")
-			}
+			out, _ := runCmd(t, dayPlan...)
+			var plan whatifapi.DayPlanResponse
+			require.NoError(t, json.Unmarshal([]byte(out), &plan), out)
+			require.NotNil(t, plan.Models)
+			assert.Equal(t, class, plan.Models.TTFT.Class, "day-plan")
+			assert.Equal(t, name == "agg", plan.Aggregated != nil, "day-plan")
 
 			code, body := apiPost(t, servedOne(t, rec), "/v1/inputs", whatifapi.InputsRequest{Source: &whatifapi.SourceRequest{
 				Kind: whatifapi.SourceRecording, Name: "run.jsonl.gz"}})

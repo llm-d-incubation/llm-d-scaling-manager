@@ -44,6 +44,11 @@ type BucketPoint struct {
 	// priced): the fleet is priced at one prefill replica, and its limit is
 	// decode's own. GroupRefused says the group sizes nothing.
 	DecodeOnly, GroupRefused bool
+	// Aggregated says the plan sizes a fleet with no prefill role: one
+	// count, the pods' (Fleet.Decode), priced on TTFT and TPOT both where
+	// each prices (dayplan_agg.go). DecodeOnly is then true too: there is
+	// no prefill role to size.
+	Aggregated bool
 	// MeetsLimit is the plan's own criterion, as an hour's need is held
 	// (dayQuestion.holds): decode's own limit, and the fleet's, at the plan's
 	// headroom reach Rate; with decode alone, decode's limit.
@@ -107,6 +112,9 @@ func (p *DayPlanResponse) PriceAt(ctx context.Context, start time.Time, n FleetC
 func (s *daySizing) price(ctx context.Context, i int, kb sizedBucket, n FleetCounts, x float64) (BucketPoint, error) {
 	q, g := s.q, kb.g
 	pt := BucketPoint{Fleet: n, Rate: x, DecodeOnly: g.decodeOnly, GroupRefused: g.refused}
+	if g.agg != nil {
+		return s.priceAgg(ctx, g.agg, pt, x)
+	}
 	if g.decodeOnly {
 		n.Prefill = 1
 	}

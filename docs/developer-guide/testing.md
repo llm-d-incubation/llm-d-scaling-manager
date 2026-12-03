@@ -1634,9 +1634,11 @@ that sized the bucket: its sizer, knobs and experimental models
 - **Latency round trip.** The planner's count meets the latency targets, TPOT
   below the decode knee and TTFT where prefill is priced. A count that meets
   them only at its band's low end counts as meeting. One fewer misses them,
-  except that the count may be one over where the operating-point cap on a
+  except that the count may be over where the operating-point cap on a
   knee binds: one fewer misses the limit at the headroom and reaches it at
-  headroom 1.
+  headroom 1, and the count is over by no more than the cap buys on a knee
+  linear in the count (one at the few replicas a P/D role runs; more on an
+  aggregated fleet of tens of pods).
 - **The controller's shares, a ratchet.** For each switch set and role, each
   bucket after warm-up is classed by the controller's count against the
   smallest count that meets the latency targets, the other role held:
@@ -1646,9 +1648,18 @@ that sized the bucket: its sizer, knobs and experimental models
   under gap grows.
 - **No silent unpriced.** Every unpriced bucket names its refusal, for example
   `TPOT:PinnedDefaultB`, `PrefillNotPriced:NoFixedLatency`, or
-  `DayPlanRefused:agg` for an aggregated or decode-only fleet, which the day
-  plan does not size. The controller's count at each such bucket is
-  recorded (`atRefused`).
+  `TPOT:AggregatedTPOTNotPriced` on an aggregated fleet whose pods neither
+  TPOT model prices. The controller's count at each such bucket is recorded
+  (`atRefused`).
+- **Aggregated and decode-only fleets.** A fleet with no prefill role is
+  planned on the aggregated models
+  (`whatifapi.DayPlanResponse.Aggregated`): one count, the pods', priced back
+  on TTFT and TPOT both where each prices, the TTFT half skipped where it does
+  not (a decode variant alone). Its shares are the decode role's only, and its
+  latency round trip is on each latency's point, the basis it sizes on. One
+  priced on an assumed term (the planner's line on a B read from its floor,
+  `AssumedITLBFromFloor`) is reported, not asserted, whatever its anchor
+  reads; its self-consistency is asserted.
 - **The anchor.** The fleet that ran is priced at each bucket's mean rate. Its
   TPOT is divided by the TPOT measured there: the router's mean, else the
   engines' mean ITL. A fleet whose ratio is within 20% on at least 60% of

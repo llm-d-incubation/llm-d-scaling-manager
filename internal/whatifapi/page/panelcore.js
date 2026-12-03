@@ -1008,10 +1008,15 @@ const PANEL_GRID_PLANNER = "planner at this SLO";
 // the TTFT and TPOT there with their provenance, the most it serves under
 // the SLO, and whether that reaches the rate.
 function panelGridRow(cand, plan, rate, ctx) {
-  const ttft = panelProvenance(plan.ttft && plan.ttft.line ? plan.ttft.line.atRate.figure : null, "ttft", ctx, plan.ttft && plan.ttft.statistic);
-  const tpot = plan.tpot ? panelProvenance(plan.tpot.atRate.figure, "tpot", ctx, plan.tpot.statistic) : null;
-  const L = panelLimit(plan.limits && plan.limits.fleet ? plan.limits.fleet : {});
-  const on = L.fallback ? " (on the fallback figure, " + L.text + " r/s)" : "";
+  // A fleet with no prefill role is priced on the aggregated models
+  // (plan.aggregated): its pods' TTFT, TPOT and limit, provisional.
+  const agg = plan.aggregated || null;
+  const ttftFig = agg ? agg.ttftAt || null : plan.ttft && plan.ttft.line ? plan.ttft.line.atRate.figure : null;
+  const ttft = panelProvenance(ttftFig, "ttft", ctx, plan.ttft && plan.ttft.statistic);
+  const tpot = plan.tpot ? panelProvenance(agg ? agg.tpotAt || null : plan.tpot.atRate.figure, "tpot", ctx, plan.tpot.statistic) : null;
+  const L = panelLimit(agg ? agg.limit : plan.limits && plan.limits.fleet ? plan.limits.fleet : {});
+  const on = (L.fallback ? " (on the fallback figure, " + L.text + " r/s)" : "") +
+    (agg ? " · provisional, aggregated" + ((agg.flags || []).includes("TTFTNotPriced") ? ": TTFT not priced, a lower bound" : "") : "");
   let verdict, meets = false;
   if (L.value == null) verdict = "no figure: " + L.note;
   else if (L.bound === "atMost" && L.value >= rate) verdict = "not known: at most " + panelNum(L.value, "r/s") + " r/s" + on;

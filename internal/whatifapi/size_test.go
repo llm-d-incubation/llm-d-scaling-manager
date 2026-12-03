@@ -398,7 +398,9 @@ func TestSizeConcurrentSearchOnce(t *testing.T) {
 }
 
 // With every plan slot taken when a size starts, it is a 503 with
-// Retry-After, before any search; a source with no prefill variant is a 400.
+// Retry-After, before any search; a source with no prefill variant and no
+// cycles to fit the aggregated models on is a 400 (one with cycles is sized:
+// TestSize_AggregatedSizesThePods).
 func TestSizeBusyAndDecodeOnly(t *testing.T) {
 	s := New(Config{Resolver: &stubResolver{}, WhatifSchema: "schema-v3", MaxPlans: 1})
 	searches := 0
@@ -425,7 +427,7 @@ func TestSizeBusyAndDecodeOnly(t *testing.T) {
 	require.NoError(t, json.Unmarshal(body, &in))
 	code, body = post(t, h, "/v1/size", sizeAt(in.InputsID, 15, 0.05))
 	assert.Equal(t, http.StatusBadRequest, code, "%s", body)
-	assert.Contains(t, string(body), "no prefill variant")
+	assert.Contains(t, string(body), "no prefill role and carry no cycles")
 }
 
 // A decode line pinned on the default intercept prices no decode knee: with
