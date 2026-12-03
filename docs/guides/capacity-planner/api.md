@@ -80,6 +80,14 @@ where the prefill pods never queued; a V_P read under a queue stands
 validated: every figure's `validation` reads OUTSIDE VALIDATED REGION, and
 the answer carries `prefillVPServiceLine: true` and its own `inputsId`.
 
+`prefillVPRankLaw: true` reads V_P from the per-rank request-time law
+where no queue gave one, or gave a lower bound under it (the CLI's
+`--prefill-vp-rank-law`). It is off by default and not validated: every
+figure's `validation` reads OUTSIDE VALIDATED REGION, figures priced from it
+carry `VPFromRankLaw` (and `VPRankLawUnconfirmed` where the busy ranks did
+not confirm it), and the answer carries `prefillVPRankLaw: true` and its own
+`inputsId`.
+
 `prefillFLoadCurve: true` prices f, the prefill imbalance, against the load
 per pod at each prefill count whose fit is identified (the CLI's
 `--prefill-f-load-curve`). It is off by default and validated on lab

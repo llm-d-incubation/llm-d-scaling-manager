@@ -636,9 +636,16 @@ type shapeSample struct {
 // reads V_P from each prefill engine rank's own prefill time against its
 // computed tokens a request at low load, S(x) = s0 + s1*x, confirmed on the
 // busiest rank-minutes, where no queue gave V_P or gave a lower bound under
-// it. It is scored under a pre-registration on recorded client folds before
-// it goes on; off from the controller's constructor until then and after
-// (issue llm-d-incubation/llm-d-scaling-manager#169 tracks the backport).
+// it. Scored once under a pre-registration on a production P/D fleet's
+// recorded days (20 folds) and five lab staircases, it failed: the law is
+// stable across days (s0 0.33 to 0.48 s, s1 58 to 97 us a token) and prices
+// TTFT where V_P was refused with no figure under 0.8 of measured, but the
+// busy ranks confirm it on 9 folds of 20 only, those TTFT figures read a
+// median 1.3 to 3.0 times what was measured (the band around the law
+// covers 7% of the steps), and on two lab staircases of dense engines it
+// put the prefill knee 13% and 44% above the measured one. It stays off;
+// off from the controller's constructor too (issue
+// llm-d-incubation/llm-d-scaling-manager#169 tracks the backport).
 //
 // saturation.SwitchPrefillHitAtCount is planner-only and not listed (issue
 // llm-d-incubation/llm-d-scaling-manager#384): it prices the prefix hit at a

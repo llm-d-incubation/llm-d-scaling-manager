@@ -664,6 +664,22 @@ it read some TTFT figures under what was measured. Set, every figure reads
 OUTSIDE VALIDATED REGION. The same commands take it, and `POST /v1/inputs`
 takes `prefillVPServiceLine` ([API](api.md)).
 
+**V_P from a per-rank request-time law (`--prefill-vp-rank-law`, not
+validated).** Where each prefill engine rank runs in its own pod, the
+ranks serve independently. This flag times each rank's requests at low
+load, a fixed time a request plus a time a computed token, and checks it
+against the busiest ranks: where they serve about what the law allows, it
+is their speed. It is priced at the asked prompt, so a mix of shorter
+prompts reads a lower token rate. It replaces a missing speed, or a lower
+bound under it; a speed measured under a queue stands. Figures from it are
+flagged `VPFromRankLaw`, and `VPRankLawUnconfirmed` where too few ranks were
+busy to check it. It is off by default: on recorded production days it
+read TTFT well over what was measured, and on two lab runs it put the
+prefill knee above the measured one. Set, every figure reads OUTSIDE
+VALIDATED REGION. The same
+commands take it, and `POST /v1/inputs` takes `prefillVPRankLaw`
+([API](api.md)).
+
 **f against the load (`--prefill-f-load-curve`, lab-validated only).** The
 busiest prefill pod's extra share is largest at a light load. This flag fits
 f, the imbalance, against the tokens a pod computes a second at each prefill
