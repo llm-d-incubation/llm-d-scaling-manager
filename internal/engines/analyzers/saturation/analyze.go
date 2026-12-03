@@ -292,6 +292,14 @@ type cycle struct {
 	// may not be held at it (k2ITLDistrust): "" for the variant's own line
 	// fitted this cycle with a measured intercept.
 	itlDistrust map[string]string
+	// itlLineError is, per variant with a line of its own, that line's
+	// error against the readings of its window (itl.LineError): the error a
+	// TPOT target near its floor is refused within (whatif.TargetNearFloor,
+	// SwitchDecodeAtPlannerFill), as the planner reads it of the same line.
+	itlLineError map[string]float64
+	// fillRefusal is the reason the planner's reader refused the last
+	// replica decodePlannerCapacity priced, "" where it did not refuse.
+	fillRefusal whatif.Reason
 	// reportedMu is, per variant, the derived mu of each of its own
 	// replicas that was reported and not priced (itlLineReportOnly), for the
 	// service-rate signal. Written by priceReplicas.
@@ -521,6 +529,7 @@ func (c *cycle) fitLines() {
 	c.itlHeld = make(map[string]bool, len(c.gpusByVariant))
 	c.itlTier = make(map[string]string, len(c.gpusByVariant))
 	c.itlDistrust = make(map[string]string, len(c.gpusByVariant))
+	c.itlLineError = make(map[string]float64, len(c.gpusByVariant))
 	c.itlSamples = make(map[string]int, len(c.gpusByVariant))
 	c.agg = make(map[string]*aggCycle)
 	variants := make([]string, 0, len(c.gpusByVariant))
@@ -728,6 +737,9 @@ func (c *cycle) fitLines() {
 			c.itlHeld[variant] = reading.SlopeHeld
 			c.itlTier[variant] = ITLTier(itlSource(reading), false)
 			c.itlDistrust[variant] = k2ITLDistrust(reading)
+			if c.a.decodeAtPlannerFill {
+				c.itlLineError[variant] = itl.LineError(c.a.ITLReadings(variantKey).All, own)
+			}
 			if aggOn {
 				c.agg[variant] = c.a.resolveAggregated(aggLine{model: own, g: aggG, sigma: aggSigma, sigmaOK: aggSigmaOK,
 					perStep: perStepLine, shapeChanging: c.shapeChanging, gNow: gNow, key: variantKey, physicsKey: physicsKey})

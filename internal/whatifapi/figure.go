@@ -52,6 +52,7 @@ func figureOf(r whatif.Result, unit string, worseIsHigh bool) Figure {
 		if g := v.Basis.LoopGain; g != nil {
 			f.LoopGain = LoopGainOf(*g)
 		}
+		f.Estimate = decodeFallbackEstimate(v, unit)
 		return f
 	case whatif.TTFT:
 		f := Figure{Value: ptr(v.Seconds), Unit: unitSeconds, Sensitivity: spanOf(v.Sensitivity, true), Flags: FlagNames(v.Flags)}
@@ -63,6 +64,22 @@ func figureOf(r whatif.Result, unit string, worseIsHigh bool) Figure {
 		return Figure{Refused: refusalOf(v)}
 	}
 	return Figure{}
+}
+
+// decodeFallbackEstimate is the estimate of a figure priced on the decode
+// fallback line (whatif.DecodeFallbackLine): its own value, from
+// EstimateDecodeFallback, with whatif.DecodeFallbackBand's band either
+// side. nil for any other answer.
+func decodeFallbackEstimate(a whatif.Answer, unit string) *Estimate {
+	if !slices.Contains(a.Flags, whatif.DecodeFallbackLine) || !whatif.Finite(a.Value) {
+		return nil
+	}
+	b := whatif.DecodeFallbackBand
+	return &Estimate{Value: ptr(a.Value), Unit: unit, Source: string(whatif.EstimateDecodeFallback),
+		Reason: "priced on the decode fallback line: no full ITL line fits the window, so the line runs through the floor " +
+			"read below the band with the readings' slope about it; provisional, " + b.Words(),
+		Band: &EstimateBand{Lo: a.Value / b.Factor, Hi: ptr(a.Value * b.Factor), Factor: b.Factor, Spread: ptr(b.Spread()),
+			Wide: b.Wide(), Coverage: b.Coverage, Calibration: b.Calibration, Clusters: b.Recordings}}
 }
 
 // LoopGainOf is g on the wire.

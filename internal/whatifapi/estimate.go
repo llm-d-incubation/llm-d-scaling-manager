@@ -178,6 +178,9 @@ func (ts *trendSet) attachReport(r *ReportResponse) {
 // planner's own model priced at whatif.NearKneeShare of it or more is
 // nearKnee's.
 func (ts *trendSet) estimate(f Figure, family string, q, x float64, xOK bool, prefill int, share float64) *Estimate {
+	if e := fallbackKept(f); e != nil {
+		return e
+	}
 	env := whatif.DefaultEnvelope()
 	stat := whatif.StatisticName(q)
 	class := ts.classOf(f, family, prefill)
@@ -247,6 +250,9 @@ func (ts *trendSet) estimate(f Figure, family string, q, x float64, xOK bool, pr
 // (whatif.Trend.LoadQuantile), or why each source refused. It moves
 // nothing: f stays refused.
 func (ts *trendSet) limitEstimate(f Figure, family string, q, target float64, prefill, decode int) *Estimate {
+	if e := fallbackKept(f); e != nil {
+		return e
+	}
 	if f.Value != nil {
 		return nil
 	}
@@ -321,6 +327,9 @@ func (ts *trendSet) limitEstimate(f Figure, family string, q, target float64, pr
 // value is never said to bind. The band is the lower role's, on the fleet's
 // side, reaching down to the other role's band where that reads lower.
 func fleetLimitEstimate(fleet Figure, roles []roleLimit) *Estimate {
+	if e := fallbackKept(fleet); e != nil {
+		return e
+	}
 	if fleet.Value != nil {
 		return nil
 	}
@@ -415,6 +424,17 @@ func fleetLimitEstimate(fleet Figure, roles []roleLimit) *Estimate {
 	reasons = append(reasons, "no operating-point cap: a refused knee leaves none")
 	e.Reason = strings.Join(reasons, "; ")
 	return e
+}
+
+// fallbackKept is f's own estimate where it was priced on the decode
+// fallback line (decodeFallbackEstimate), which the estimates read off the
+// source's trends do not replace: the figure is the model's own, on a line
+// with a calibrated band. nil otherwise.
+func fallbackKept(f Figure) *Estimate {
+	if e := f.Estimate; e != nil && e.Source == string(whatif.EstimateDecodeFallback) {
+		return e
+	}
+	return nil
 }
 
 // headroomEstimate is the estimate of the headroom at rate where the model

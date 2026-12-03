@@ -96,6 +96,12 @@ type State struct {
 	// clustered arrivals (saturation.SwitchDecodeBurstFill,
 	// whatif.Decode.ArrivalCV2).
 	DecodeBurstFill bool
+	// DecodeFallbackLine says a decode variant whose tracker fitted no line
+	// of its own, or one on the default intercept, is priced on the line
+	// through the floor below the band and its readings' slope about it
+	// (saturation.SwitchDecodeFallbackLine, itl.FallbackLine), flagged
+	// whatif.DecodeFallbackLine.
+	DecodeFallbackLine bool
 	// StepOutputDispersion says a decode figure priced at a stated output
 	// spread (a backtest step's own, whatifapi.Knobs.OutputDispersion) reads
 	// its KV per request at that spread, not the fit's
@@ -755,6 +761,14 @@ type shapeSample struct {
 //     analyzerTuning.plannerRules.recentSaturation (30 minutes by default);
 //     until then at the k2. On here, so the replay holds the fill on the
 //     same reading.
+//
+// saturation.SwitchDecodeFallbackLine is planner-only and on here,
+// provisional: a decode variant with no line of its own, or one on the
+// default intercept, is priced on the line through the floor below the band
+// and its readings' slope about it, every figure flagged
+// whatif.DecodeFallbackLine with the band whatif.DecodeFallbackBand
+// calibrates on recordings where the full line is known. The planner always
+// answers; the band says how far off. The analyzer does not read it.
 func PlannerSwitches() map[string]map[string]bool {
 	return map[string]map[string]bool{PackageSaturation: {
 		saturation.SwitchPrefillALowLoadPerRank:       true,
@@ -782,6 +796,7 @@ func PlannerSwitches() map[string]map[string]bool {
 		saturation.SwitchITLFloorBaselineHeld:         false,
 		saturation.SwitchRoleWiseScaleDown:            true,
 		saturation.SwitchDecodeAtPlannerFill:          true,
+		saturation.SwitchDecodeFallbackLine:           true,
 	}, PackageSLO: {
 		slo.SwitchTTFTHopUnqueued:           true,
 		slo.SwitchTTFTDecodeSpeculatingHeld: true,
@@ -970,6 +985,7 @@ func StatesRead(ctx context.Context, src Source, opts Options, q StateQuery, als
 	censored := opts.Switches[PackageSaturation][saturation.SwitchTPOTRatioCensored]
 	residence := opts.Switches[PackageSaturation][saturation.SwitchDecodeResidencePull]
 	burst := opts.Switches[PackageSaturation][saturation.SwitchDecodeBurstFill]
+	fallback := opts.Switches[PackageSaturation][saturation.SwitchDecodeFallbackLine]
 	acceptedAtMostK := opts.Switches[PackageSLO][slo.SwitchSpecAcceptedAtMostK]
 	stepSpread := opts.Switches[PackageSaturation][saturation.SwitchBacktestStepOutputDispersion]
 	stepBudgetPrompts := opts.Switches[PackageSaturation][saturation.SwitchStepBudgetPromptReading]
@@ -1127,7 +1143,7 @@ func StatesRead(ctx context.Context, src Source, opts Options, q StateQuery, als
 	st.FirstAt, st.TPOTWindows, st.EngineTPOTWindows, st.Cycles = firstAt, windows, engine, total
 	st.ArrivalRates, st.ServingReplicas = arrivals, servingUpTo(serving, len(arrivals))
 	st.CycleTimes, st.TPOTRatioCensored, st.DecodeResidencePull, st.DecodeBurstFill = times, censored, residence, burst
-	st.StepOutputDispersion = stepSpread
+	st.StepOutputDispersion, st.DecodeFallbackLine = stepSpread, fallback
 	st.SequenceAxis, st.AggregatedPrefillShare = seqAxis, prefillShare
 	for i := range st.Variants {
 		st.Variants[i].ReadingsFrom, st.Variants[i].ReadingsTo = cyclesSpanned(st.Variants[i].LineReadings, cycleAt)
@@ -1153,7 +1169,7 @@ func StatesRead(ctx context.Context, src Source, opts Options, q StateQuery, als
 		s.ArrivalRates = slices.Clone(arrivals[:sn.arrived])
 		s.ServingReplicas = servingUpTo(serving, sn.arrived)
 		s.TPOTRatioCensored, s.DecodeResidencePull, s.DecodeBurstFill = censored, residence, burst
-		s.StepOutputDispersion = stepSpread
+		s.StepOutputDispersion, s.DecodeFallbackLine = stepSpread, fallback
 		s.SequenceAxis, s.AggregatedPrefillShare = seqAxis, prefillShare
 		s.CycleTimes = slices.Clone(times[:sn.arrived])
 		for i := range s.Variants {
@@ -1482,6 +1498,12 @@ func (r *replayer) stateOf(in domain.AnalyzerInput, cycle int, now time.Time, sh
 			vs.PricingKey = rep.PricingKey
 			vs.Readings = r.sat.ITLReadings(rep.PricingKey)
 			vs.analyzerOneSided, vs.analyzerRaised = r.sat.ITLOneSided(rep.PricingKey)
+		} else if domain.CanonicalRole(vs.Role) == domain.RoleDecode {
+			// No line was fitted: the variant's own window is still read, for
+			// the decode fallback line (saturation.SwitchDecodeFallbackLine),
+			// which is for exactly a window too narrow to fit. PricingKey
+			// stays empty: nothing was priced under it.
+			vs.Readings = r.sat.ITLReadings(r.sat.ITLWindowKey(in.Namespace, in.ModelID, vc.VariantName, vs.Accelerator, vs.GPUsPerReplica))
 		}
 		vs.refit()
 		var params *capacity.EngineParams

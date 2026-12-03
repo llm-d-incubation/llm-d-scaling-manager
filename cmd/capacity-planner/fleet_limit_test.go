@@ -27,6 +27,7 @@ import (
 // and priced the cap there; round 1 of the fix made that plan a 400, which
 // the page, asking a TPOT on every load, showed as a failure.
 func TestFleetLimitRefusesAnUnpricedDecodeKnee(t *testing.T) {
+	fallbackOff(t)
 	for name, c := range map[string]struct{ recording, reason string }{
 		"pinned line": {"ttft-three-pods", "PinnedDefaultB"},
 		"no line":     {"ttft-saturated", "NoLine"},

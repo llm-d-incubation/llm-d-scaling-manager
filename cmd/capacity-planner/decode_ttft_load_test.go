@@ -55,6 +55,7 @@ func stairPrefill(t *testing.T, phase, cycle string) wireRole {
 // cycle it names, the decode side is calm and the floor is that side plus
 // the prefill's own few tens of ms.
 func TestDecodeTTFTUnderLoad_StaircaseCollapse(t *testing.T) {
+	fallbackOff(t)
 	for _, c := range []struct {
 		phase   string
 		waiting string
@@ -99,6 +100,7 @@ func TestDecodeTTFTUnderLoad_ALinePricedFleetIsNotRead(t *testing.T) {
 // collapse's queue as the floor, 9 s and more, and a 2 s target is refused as
 // below it. The backlog is what tells the two apart.
 func TestDecodeTTFTUnderLoad_WithoutTheBacklog(t *testing.T) {
+	fallbackOff(t)
 	for _, phase := range []string{"b-off", "c-on"} {
 		f := answerFlags{recording: stairGolden(phase), cycle: "last", window: captureFlags{},
 			assumeVP: 200000, assumeA: 20 * time.Millisecond, set: map[string]bool{"assume-vp": true, "assume-a": true}}
@@ -168,6 +170,7 @@ func TestDecodeTTFTUnderLoad_TheHintFollowsTheSource(t *testing.T) {
 // Through the API a recording source names the cycle by its own field: the
 // server passes the source's kind down to the fleet it prices.
 func TestDecodeTTFTUnderLoad_TheAPINamesSourceCycle(t *testing.T) {
+	fallbackOff(t)
 	dir := t.TempDir()
 	b, err := os.ReadFile(stairGolden("b-off"))
 	require.NoError(t, err)

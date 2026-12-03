@@ -611,6 +611,10 @@ type SaturationAnalyzer struct {
 	// decodeBurstFill is SwitchDecodeBurstFill: off from the constructor,
 	// and never read here (the planner prices the fill a request sees).
 	decodeBurstFill bool
+	// decodeFallbackLine is SwitchDecodeFallbackLine: off from the
+	// constructor, on in the planner (learnreplay.PlannerSwitches), and
+	// never read here (the planner prices decode on the fallback line).
+	decodeFallbackLine bool
 	// backtestStepOutputDispersion is SwitchBacktestStepOutputDispersion:
 	// off from the constructor, on in the planner
 	// (learnreplay.PlannerSwitches), and never read here (the planner's

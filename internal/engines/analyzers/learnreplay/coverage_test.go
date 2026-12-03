@@ -76,7 +76,8 @@ var reviewed = map[reflect.Type]buckets{
 		// reads and nothing restores.
 		// LearnerReports copies each model's last cycle of learner reports,
 		// which the analyzer overwrites every cycle and nothing restores.
-		// ITLReadings copies a key's readings, and PricingBatchCap reads the
+		// ITLReadings copies a key's readings, ITLWindowKey names the key a
+		// variant's own readings are filed under, and PricingBatchCap reads the
 		// cap without stamping a learned one as used: the what-if planner's
 		// views (whatif_view.go), as is ITLOneSided, which copies the
 		// one-sided admission a key was last priced with (issue ev-shindin/llm-scaling-manager#467),
@@ -103,7 +104,7 @@ var reviewed = map[reflect.Type]buckets{
 		// SwitchValues reads the replay switches as they are set, for the
 		// engine's tests of LLMSM_ANALYZER_SWITCHES; it changes nothing.
 		readers: []string{"Name", "Horizons", "BorrowTickGap", "PathCounts", "LearnerReports", "TakeLearnerReports",
-			"ITLReadings", "PricingBatchCap", "ITLOneSided", "ITLBandFloor", "PrefillEstimate", "TakeDecodePacking",
+			"ITLReadings", "ITLWindowKey", "PricingBatchCap", "ITLOneSided", "ITLBandFloor", "PrefillEstimate", "TakeDecodePacking",
 			"BusiestRankFillFor", "StartQuantileSecondsByRole", "RoleWiseScaleDown", "SwitchValues"},
 		// WithSettleView hands k2 the engine's settle tracker; the replay hands
 		// it its own, observed from the settle events (settle.go).

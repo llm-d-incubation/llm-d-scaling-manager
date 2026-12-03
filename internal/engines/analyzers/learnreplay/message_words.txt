@@ -188,6 +188,7 @@ Datastore
 Decode
 DecodeChecked
 DecodeEngineMeasured
+DecodeFallbackLine
 DecodeLoopGain
 DecodeOnsetUnchecked
 DecodeSideOmitted
@@ -359,6 +360,7 @@ NoCapacity
 NoComputedTokens
 NoDecodeOwnLine
 NoDecodeReplicas
+NoFill
 NoFixedLatency
 NoITLLine
 NoImbalance
@@ -550,6 +552,7 @@ TTFT
 TYPE
 Target
 TargetBelowFloor
+TargetNearFloor
 Thanos
 The
 This
@@ -992,6 +995,7 @@ classes
 classic
 clearAfter
 clearing
+clears
 client
 clock|
 closed
@@ -1154,6 +1158,7 @@ decode
 decode-at-mu
 decode-at-planner-fill
 decode-burst-fill
+decode-fallback-line
 decode-knee
 decode-landed-queue-needs-a-bound
 decode-only
@@ -3706,6 +3711,7 @@ taken
 taken-by-another-borrower
 takes
 target
+target-near-floor
 target-unreachable
 targetFill
 targetReduce

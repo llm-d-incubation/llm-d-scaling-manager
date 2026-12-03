@@ -675,6 +675,9 @@ type pricedVariant struct {
 	// loopGain is --decode-loop-gain: each TPOT priced at a rate carries its
 	// loop gain (withLoopGain).
 	loopGain bool
+	// fallback is the decode fallback line the variant is priced on
+	// (applyFallbackLine), nil where it is priced on its own.
+	fallback *itl.FallbackFit
 }
 
 // Where the decode KV per request came from (pricedVariant.residentKV), as
@@ -800,6 +803,9 @@ func (f *answerFlags) decodeVariants(st *learnreplay.State) ([]pricedVariant, er
 		pv := pricedVariant{state: vs, cycle: st.Cycle, cycles: st.Cycles, model: st.ModelID, stated: f.statedOutside(),
 			api: f.hintSource() == hintAPIRecording || f.hintSource() == hintAPIPrometheus}
 		f.assumeIntercept(&pv)
+		if st.DecodeFallbackLine {
+			pv.applyFallbackLine()
+		}
 		vs = pv.state
 		il, ol := vs.Shape.InputTokens, vs.Shape.OutputTokens
 		if f.set["assume-input-tokens"] {
@@ -840,6 +846,10 @@ func (f *answerFlags) decodeVariants(st *learnreplay.State) ([]pricedVariant, er
 			BelowBand: whatif.BelowBand{Read: !pv.itlB.Applied || pv.itlB.Source == itlBFromFloor, LeastITL: vs.BelowBandITL,
 				LeastSequences: vs.BelowBandLeastSequences, ByCount: vs.BelowBandByCount},
 			AssumedB: pv.itlB.Applied,
+			// The line's own error on its window's readings: a TPOT target
+			// within it of the floor is refused (TargetNearFloor), as the
+			// controller refuses it on the same reading.
+			FloorError: itl.LineError(vs.Readings.All, vs.Line),
 		}
 		if st.DecodeResidencePull && domain.CanonicalRole(vs.Role) == domain.RoleDecode && slices.ContainsFunc(st.Variants, func(v learnreplay.VariantState) bool {
 			return domain.CanonicalRole(v.Role) == domain.RolePrefill
@@ -886,6 +896,9 @@ func (f *answerFlags) decodeVariants(st *learnreplay.State) ([]pricedVariant, er
 		}
 		if vs.BusiestRankFill {
 			pv.flags = append(pv.flags, busiestRankFill)
+		}
+		if pv.fallback != nil {
+			pv.flags = append(pv.flags, whatif.DecodeFallbackLine)
 		}
 		if st.ITLBandFloor > 0 {
 			pv.bandFloor, pv.bandPolicyFloor = st.ITLBandFloor, st.ITLBandPolicyFloor

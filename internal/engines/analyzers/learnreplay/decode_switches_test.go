@@ -10,10 +10,11 @@ import (
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/engines/analyzers/saturation"
 )
 
-// Each of the four decode-term switches, on alone, sets only its own
+// Each of the five decode-term switches, on alone, sets only its own
 // State field, at the cycle answered at and at every earlier cycle a
 // self-check reads in the same replay; off, none is set. With none named,
-// the planner's own (PlannerSwitches) set the step spread alone.
+// the planner's own (PlannerSwitches) set the step spread and the decode
+// fallback line alone.
 func TestDecodeSwitches_EachSetsOnlyItsOwnField(t *testing.T) {
 	src := BytesSource(readGoldenRecording(t, "ttft-staircase-b-on"))
 	for _, c := range []struct {
@@ -21,20 +22,23 @@ func TestDecodeSwitches_EachSetsOnlyItsOwnField(t *testing.T) {
 		sw              map[string]bool
 		censored, resid bool
 		burst, step     bool
+		fallback        bool
 	}{
-		{name: "planner's", step: true},
+		{name: "planner's", step: true, fallback: true},
 		{name: "off", sw: map[string]bool{}},
 		{name: "censored", sw: map[string]bool{saturation.SwitchTPOTRatioCensored: true}, censored: true},
 		{name: "residence", sw: map[string]bool{saturation.SwitchDecodeResidencePull: true}, resid: true},
 		{name: "burst", sw: map[string]bool{saturation.SwitchDecodeBurstFill: true}, burst: true},
 		{name: "step spread", sw: map[string]bool{saturation.SwitchBacktestStepOutputDispersion: true}, step: true},
+		{name: "fallback line", sw: map[string]bool{saturation.SwitchDecodeFallbackLine: true}, fallback: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var opts Options
 			if c.sw != nil {
-				// The step spread is on in PlannerSwitches: a case that
-				// names switches names it too, off unless it is the case's.
-				sw := map[string]bool{saturation.SwitchBacktestStepOutputDispersion: false}
+				// The step spread and the fallback line are on in
+				// PlannerSwitches: a case that names switches names them
+				// too, off unless one is the case's.
+				sw := map[string]bool{saturation.SwitchBacktestStepOutputDispersion: false, saturation.SwitchDecodeFallbackLine: false}
 				for name, on := range c.sw {
 					sw[name] = on
 				}
@@ -49,6 +53,7 @@ func TestDecodeSwitches_EachSetsOnlyItsOwnField(t *testing.T) {
 				assert.Equal(t, c.resid, st.DecodeResidencePull, "cycle %d", st.Cycle)
 				assert.Equal(t, c.burst, st.DecodeBurstFill, "cycle %d", st.Cycle)
 				assert.Equal(t, c.step, st.StepOutputDispersion, "cycle %d", st.Cycle)
+				assert.Equal(t, c.fallback, st.DecodeFallbackLine, "cycle %d", st.Cycle)
 			}
 		})
 	}

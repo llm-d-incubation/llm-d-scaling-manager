@@ -92,6 +92,7 @@ controller by default.
 | Switch | Analyzer | Controller | Capacity planner | What it does on |
 | --- | --- | --- | --- | --- |
 | `decode-at-planner-fill` | saturation | off | on | A live decode replica is priced at the fill the planner prices decode at, not at k2, once it has gone `plannerRules.recentSaturation` without a saturation reading. k2 is still computed and stored. |
+| `decode-fallback-line` | saturation | off | on | Where the decode line has no full fit (`NoLine`, `PinnedDefaultB`), the planner prices decode on a line through the floor read below the band with the slope of its readings, and gives every decode figure on it a calibrated band (flag `DecodeFallbackLine`). Provisional. The controller does not read it. |
 | `floor-trust-on-shrinking-queue` | saturation | off | on | While a role's queue shrinks, its arrival rate is trusted in full, so the floor does not lag a drop. |
 | `itl-aggregated-prefill-share` | saturation | off | off | Takes an aggregated pod's prefill share out of the running-sequence ITL line. Does nothing without `itl-sequence-axis`. |
 | `itl-band-conformal` | saturation | off | on | The planner widens a TPOT's ITL band by the conformal quantile calibrated for the fleet's class. The controller prices no ITL band from it. |
