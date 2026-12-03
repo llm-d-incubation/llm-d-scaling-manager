@@ -1607,6 +1607,80 @@ read the committed acceptance recording (`rawRecording` in
 it or run the golden check on it, and neither compares it byte for byte
 with a replay.
 
+### The sizing round trip
+
+The forward models are scored against what was measured: a TTFT or TPOT
+priced at the fleet that ran. Nothing in those scores checks the inverse. A
+replica count can move, through headroom applied twice or a fill read in the
+wrong units, while every forward score stays the same.
+`TestSizingRoundTrip` (`cmd/capacity-planner/sizing_roundtrip_test.go`, part
+of `make test`) prices each count back.
+
+For every fleet of every learner golden, it runs the day plan and replays
+the controller twice, as shipped and with the planner's switches. A golden
+of several models or decode variants has one fleet each, chosen by
+`learnreplay.StateQuery` and `InputsRequest.DecodeVariant`.
+`TestSizingRoundTrip_EveryGoldenHasAFleet` fails on a golden that has no
+fleet in the table. A recording whose policy sets no SLO is planned and
+replayed at 8 s TTFT p90 and 20 ms TPOT mean, the replay server's targets.
+
+Each count is priced at its bucket's sized rate. The pricing uses the group
+that sized the bucket: its sizer, knobs and experimental models
+(`whatifapi.DayPlanResponse.PriceAt`, on a plan asked with
+`DayPlanRequest.KeepSizing`). The test checks:
+
+- **Self-consistency, exact.** The planner's count meets the plan's own limit
+  test. One fewer of either role does not.
+- **Latency round trip.** The planner's count meets the latency targets, TPOT
+  below the decode knee and TTFT where prefill is priced. A count that meets
+  them only at its band's low end counts as meeting. One fewer misses them,
+  except that the count may be one over where the operating-point cap on a
+  knee binds: one fewer misses the limit at the headroom and reaches it at
+  headroom 1.
+- **The controller's shares, a ratchet.** For each switch set and role, each
+  bucket after warm-up is classed by the controller's count against the
+  smallest count that meets the latency targets, the other role held:
+  consistent, over, under, or unpriced with its refusal. The shares are in
+  `cmd/capacity-planner/testdata/sizing-roundtrip.golden`. The test fails
+  when a share worsens by more than one bucket, or when the largest over or
+  under gap grows.
+- **No silent unpriced.** Every unpriced bucket names its refusal, for example
+  `TPOT:PinnedDefaultB`, `PrefillNotPriced:NoFixedLatency`, or
+  `DayPlanRefused:agg` for an aggregated or decode-only fleet, which the day
+  plan does not size. The controller's count at each such bucket is
+  recorded (`atRefused`).
+- **The anchor.** The fleet that ran is priced at each bucket's mean rate. Its
+  TPOT is divided by the TPOT measured there: the router's mean, else the
+  engines' mean ITL. A fleet whose ratio is within 20% on at least 60% of
+  buckets validates the forward model. On a fleet that does not, the latency
+  round trip and the controller shares are logged, not asserted. The share
+  within 20% is itself ratcheted.
+- **The measured crossing, forward-free.** For each decode count that ran,
+  the highest rate it met the TPOT target at is its measured capacity. A
+  producer's count is under where it missed at the bucket's rate or lower,
+  and over where one fewer met at that rate or higher. A count of measured
+  under-asks that grows fails.
+- **An absolute guard.** On a fleet the anchor validates, the controller
+  never asks two or more replicas under the forward minimum. A bucket where
+  the measured crossing shows that count meeting the target at that rate is
+  logged instead: there the forward decode knee reads low, and the
+  measurement decides.
+
+When a change moves the shares, the test logs each line that moved. A line
+that improved, or moved by no more than one bucket, passes. Record it with:
+
+```bash
+go test ./cmd/capacity-planner -run 'TestSizingRoundTrip$' -update
+```
+
+Name `sizing-roundtrip.golden` in the PR's `## goldens:` section, and say why
+the shares moved.
+
+The test takes about 2.5 minutes on a 22-CPU machine, with the fleets in
+parallel. Most of that time is the controller replay of
+`throughput-sweep-restart`, whose slo analyzer prices TTFT at a percentile on
+every cycle.
+
 ## Learner Property Tests
 
 The [learner goldens](#learner-goldens) pin what the analyzers output on a

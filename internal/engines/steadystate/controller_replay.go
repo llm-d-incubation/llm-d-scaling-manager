@@ -214,11 +214,22 @@ func (r *ControllerReplay) sloAnalyzer() *slo.Analyzer {
 // Restore restores learned state into the saturation analyzer, as the
 // controller restores its snapshot. Restored before the first cycle, it is
 // the replay's seed, and no cycle is a warm-up.
-func (r *ControllerReplay) Restore(s saturation.LearnedState) {
-	r.sat.RestoreLearnedState(s)
+//
+// at is when the controller restored it: the replay's clock moves there
+// first, never back. The analyzer drops a figure learned after its clock as
+// one from the future, and before its first cycle a replay's clock is
+// ControllerReplayOptions.Start, the zero time where none is given: a seed
+// restored there was dropped whole, every ITL line, k2 and mu of it, and the
+// replay ran a seeded recording cold.
+func (r *ControllerReplay) Restore(at time.Time, s saturation.LearnedState) saturation.RestoreReport {
+	if at.After(r.base.Now()) {
+		r.base.SetTime(at)
+	}
+	rep := r.sat.RestoreLearnedState(s)
 	if r.cycles == 0 {
 		r.seeded = true
 	}
+	return rep
 }
 
 // FileScaleTarget files a scale target the recorded controller filed in its

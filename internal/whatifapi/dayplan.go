@@ -224,6 +224,10 @@ type DayPlanRequest struct {
 	// reached (DayBucket.ControllerReplayed), and how far it has
 	// (DayPlanResponse.ControllerReplay). Empty asks for none.
 	ControllerReplay string `json:"controllerReplay,omitempty"`
+	// KeepSizing keeps each bucket's sizing on the response, so that any
+	// replica count can be priced again at the bucket with the group that
+	// sized it (DayPlanResponse.PriceAt). Never on the wire.
+	KeepSizing bool `json:"-"`
 }
 
 // DayLead is each role's scale-up lead time, seconds; a role left out takes
@@ -332,6 +336,9 @@ type DayPlanResponse struct {
 	// ControllerReplay is the replayed controller's state, given where the
 	// request asked for a switch set (DayPlanRequest.ControllerReplay).
 	ControllerReplay *DayControllerReplay `json:"controllerReplay,omitempty"`
+	// sizing is each bucket's group, kept where the request asked
+	// (DayPlanRequest.KeepSizing); nil otherwise.
+	sizing *daySizing
 }
 
 // DayRefusal is a term the source cannot price at any rate: the role it
@@ -815,6 +822,8 @@ type dayQuestion struct {
 	noTTFT bool
 	// lead is each role's scale-up lead time.
 	lead DayLeads
+	// keep is DayPlanRequest.KeepSizing.
+	keep bool
 }
 
 // key is what names the day plan's answer.
@@ -872,7 +881,7 @@ func dayQuestionOfRequest(req DayPlanRequest) (*dayQuestion, error) {
 	if t := req.Traffic; t != nil && t.Mix != nil && t.Mix.PrefixHitRate != nil {
 		return nil, InputErrorf("traffic.mix.prefixHitRate: a day plan prices each bucket at its own prefix hit; state one on a plan or a size")
 	}
-	q := &dayQuestion{step: DefaultDayPlanStep, minRequests: DefaultMinRequests, sizeFor: SizeForP95Modulation}
+	q := &dayQuestion{step: DefaultDayPlanStep, minRequests: DefaultMinRequests, sizeFor: SizeForP95Modulation, keep: req.KeepSizing}
 	if req.Step != "" {
 		d, err := time.ParseDuration(req.Step)
 		if err != nil || d < minDayPlanStep || d > maxDayPlanStep {
@@ -1698,6 +1707,12 @@ func (q *dayQuestion) plan(ctx context.Context) (*DayPlanResponse, error) {
 	// sized is each sized bucket's group and rate, by its index: what the
 	// fleet that holds an hour is priced again at.
 	sized := map[int]sizedBucket{}
+	// kept is, where the request asked to keep the sizing, every bucket
+	// that reached a group, sized or refused (DayPlanResponse.PriceAt).
+	var kept map[int]sizedBucket
+	if q.keep {
+		kept = map[int]sizedBucket{}
+	}
 	gpus := FleetCounts{}
 	for _, x := range series {
 		gpus.Prefill, gpus.Decode = max(gpus.Prefill, x.PrefillGPUs), max(gpus.Decode, x.DecodeGPUs)
@@ -1803,7 +1818,13 @@ func (q *dayQuestion) plan(ctx context.Context) (*DayPlanResponse, error) {
 		if db.Needed != nil {
 			sized[len(out.Buckets)] = sizedBucket{g: g, rate: rate}
 		}
+		if kept != nil {
+			kept[len(out.Buckets)] = sizedBucket{g: g, rate: rate}
+		}
 		out.Buckets = append(out.Buckets, db)
+	}
+	if kept != nil {
+		out.sizing = &daySizing{q: q, kept: kept}
 	}
 	switch {
 	case withModels && byTTFT:

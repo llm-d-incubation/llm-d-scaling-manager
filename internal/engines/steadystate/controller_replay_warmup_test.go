@@ -35,7 +35,7 @@ func warmUpOf(t *testing.T, name string) (cycles int, warm []int, firstOffered, 
 			return cycles, warm, firstOffered, usable
 		}
 		for _, s := range c.Restored {
-			r.Restore(s)
+			r.Restore(s.At, s.State)
 		}
 		for _, d := range c.Filed {
 			r.FileScaleTarget(c.At, d)

@@ -22,13 +22,21 @@ type ControllerInput struct {
 	Cycle    int
 	At       time.Time
 	Input    domain.AnalyzerInput
-	Restored []saturation.LearnedState
+	Restored []RestoredState
 	// Filed is the model's scale targets the controller filed in its
 	// capacity store since the model's previous cycle, oldest first: the
 	// engine parameters (batch cap, step budget, ranks) its analyzers price
 	// with. A replay that does not file them prices every variant as one
 	// whose scale target it could not read.
 	Filed []capacity.FileScaleTargetEvent
+}
+
+// RestoredState is learned state the controller restored, and when: the
+// analyzer reads a figure learned after its clock as one from the future and
+// drops it, so a replay restores it at the time the controller did.
+type RestoredState struct {
+	At    time.Time
+	State saturation.LearnedState
 }
 
 // ControllerInputs reads a recording's cycles of one model in order, one at
@@ -82,7 +90,7 @@ func (c *ControllerInputs) Model() (namespace, modelID string) { return c.ns, c.
 
 // Next is the model's next cycle; false past its last.
 func (c *ControllerInputs) Next() (ControllerInput, bool, error) {
-	var restored []saturation.LearnedState
+	var restored []RestoredState
 	var filed []capacity.FileScaleTargetEvent
 	for !c.done && c.s.Scan() {
 		ev := c.s.Event()
@@ -104,7 +112,7 @@ func (c *ControllerInputs) Next() (ControllerInput, bool, error) {
 			if err := decodeRaw(d.State, &st); err != nil {
 				return ControllerInput{}, false, fmt.Errorf("learnreplay: seq %d %s: %w", ev.Seq, ev.Kind, err)
 			}
-			restored = append(restored, st)
+			restored = append(restored, RestoredState{At: ev.Now, State: st})
 		case saturation.KindAnalyze:
 			id, err := analyzedModel(ev.Data)
 			if err != nil {

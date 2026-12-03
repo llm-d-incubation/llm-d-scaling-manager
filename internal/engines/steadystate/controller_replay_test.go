@@ -168,7 +168,7 @@ func TestControllerReplay_WarmUpWithoutASeedOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.Restore(saturation.LearnedState{})
+	r.Restore(start, saturation.LearnedState{})
 	got, err := r.Step(context.Background(), time.Date(2026, 11, 2, 9, 0, 0, 0, time.UTC), noITL(0))
 	if err != nil {
 		t.Fatal(err)

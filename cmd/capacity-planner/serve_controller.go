@@ -75,7 +75,7 @@ func (c *controllerStepper) Next(ctx context.Context) (whatifapi.ReplayedCycle, 
 		return whatifapi.ReplayedCycle{}, false, err
 	}
 	for _, st := range in.Restored {
-		c.r.Restore(st)
+		c.r.Restore(st.At, st.State)
 	}
 	for _, d := range in.Filed {
 		c.r.FileScaleTarget(in.At, d)
