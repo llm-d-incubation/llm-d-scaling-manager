@@ -632,6 +632,14 @@ type shapeSample struct {
 // served). It goes on once the public cross-validation shows no figure
 // newly under what was measured and no worse self-check.
 //
+// saturation.SwitchPrefillVPRankLaw is planner-only and not listed: it
+// reads V_P from each prefill engine rank's own prefill time against its
+// computed tokens a request at low load, S(x) = s0 + s1*x, confirmed on the
+// busiest rank-minutes, where no queue gave V_P or gave a lower bound under
+// it. It is scored under a pre-registration on recorded client folds before
+// it goes on; off from the controller's constructor until then and after
+// (issue llm-d-incubation/llm-d-scaling-manager#169 tracks the backport).
+//
 // saturation.SwitchPrefillHitAtCount is planner-only and not listed (issue
 // llm-d-incubation/llm-d-scaling-manager#384): it prices the prefix hit at a
 // prefill count other than the fit's, the floor hit x N'/N at fewer pods and

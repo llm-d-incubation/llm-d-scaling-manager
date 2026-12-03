@@ -1436,6 +1436,10 @@ var earlierSeams = withMoves(kvAboveContextSeamMoves, withMoves(queueDrainSeamMo
 	// golden replay runs it off and off alone from all on moves nothing. Its
 	// unit tests hold it (heldBy).
 	saturation.SwitchPrefillVPServiceLine: nil,
+	// V_P from the per-rank request-time law. Planner-only, off from the
+	// constructor, so every golden replay runs it off and off alone from all
+	// on moves nothing. Its unit tests hold it (heldBy).
+	saturation.SwitchPrefillVPRankLaw: nil,
 	// llm-d-incubation/llm-d-scaling-manager#384: the prefix hit at another
 	// prefill count. Planner-only, off from the constructor, so every golden
 	// replay runs it off and off alone from all on moves nothing. Its unit
@@ -2073,6 +2077,19 @@ var heldBy = map[string][]heldTest{
 		{"../../../signals/whatif", "TestPromptNotCovered_PricesNoTTFTOutsideTheRange"},
 		{"../../../signals/whatif", "TestPromptNotCovered_InsideTheRangeIsPriced"},
 		{"../saturation", "TestPrefillVPPromptCoverage_ThroughAnalyze"},
+	},
+	saturation.SwitchPrefillVPRankLaw: {
+		{"../saturation", "TestPlannerSwitches_OffFromTheConstructor"},
+		{"../../../signals/prefill", "TestRankLaw_FillsAFleetThatNeverQueued"},
+		{"../../../signals/prefill", "TestRankLaw_ReadsEachEngineOfAGroup"},
+		{"../../../signals/prefill", "TestRankLaw_BusyMinutesDoNotEnterTheFit"},
+		{"../../../signals/prefill", "TestRankLaw_PlateauConfirmsOrBounds"},
+		{"../../../signals/prefill", "TestRankLaw_RefusesALawBusyRanksDoNotReach"},
+		{"../../../signals/prefill", "TestRankLaw_AbstainsWithTooFewMinutes"},
+		{"../../../signals/prefill", "TestRankLaw_AVPNotABoundStands"},
+		{"../../../signals/prefill", "TestRankLaw_ALowerBoundAboveItStands"},
+		{"../../../signals/whatif", "TestRankLaw_FiguresCarryTheirFlags"},
+		{"../saturation", "TestPrefillVPRankLaw_ThroughAnalyze"},
 	},
 	saturation.SwitchPrefillVPServiceLine: {
 		{"../saturation", "TestPlannerSwitches_OffFromTheConstructor"},

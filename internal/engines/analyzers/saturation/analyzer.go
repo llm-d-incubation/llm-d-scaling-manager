@@ -650,6 +650,11 @@ type SaturationAnalyzer struct {
 	// constructor, so the controller and its slo analyzer never read it;
 	// planner-only (learnreplay.PlannerSwitches).
 	prefillVPServiceLine bool
+	// prefillVPRankLaw is SwitchPrefillVPRankLaw: off from the constructor,
+	// so the controller and its slo analyzer never read it; planner-only
+	// (learnreplay.PlannerSwitches), backported under issue
+	// llm-d-incubation/llm-d-scaling-manager#169.
+	prefillVPRankLaw bool
 	// prefillFLoadCurve is SwitchPrefillFLoadCurve: off from the
 	// constructor, planner-only (the capacity planner's
 	// --prefill-f-load-curve).

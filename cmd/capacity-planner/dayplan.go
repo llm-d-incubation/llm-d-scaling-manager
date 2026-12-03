@@ -49,6 +49,9 @@ type dayPlanFlags struct {
 	// vpServiceLine is --prefill-vp-service-line, as answerFlags'
 	// (vp_service_line.go).
 	vpServiceLine bool
+	// vpRankLaw is --prefill-vp-rank-law, as answerFlags'
+	// (vp_rank_law.go).
+	vpRankLaw bool
 	// fLoadCurve is --prefill-f-load-curve, as answerFlags'
 	// (f_load_curve.go).
 	fLoadCurve bool
@@ -124,6 +127,7 @@ func runDayPlan(ctx context.Context, args []string, out, warn io.Writer) error {
 	fs.BoolVar(&f.vpPlateau, vpPlateauFlag, false, vpPlateauUsage)
 	fs.BoolVar(&f.hitAtCount, hitAtCountFlag, false, hitAtCountUsage)
 	fs.BoolVar(&f.vpServiceLine, vpServiceLineFlag, false, vpServiceLineUsage)
+	fs.BoolVar(&f.vpRankLaw, vpRankLawFlag, false, vpRankLawUsage)
 	fs.BoolVar(&f.fLoadCurve, fLoadCurveFlag, false, fLoadCurveUsage)
 	fs.BoolVar(&f.decodeLoopGain, decodeLoopGainFlag, false, decodeLoopGainUsage)
 	fs.Var(experimentalTTFTValue{switches: &f.experimentalTTFT, v2: &f.rankMixtureTTFT, nlLine: &f.rankMixtureNLLine, agg: &f.rankMixtureAgg}, experimentalTTFTFlag, experimentalTTFTUsage+
@@ -275,7 +279,7 @@ var resolveDay = func(ctx context.Context, f *dayPlanFlags, warn io.Writer) (*wh
 func (f *dayPlanFlags) inputs() whatifapi.InputsRequest {
 	check := defaultSelfCheck && !f.noSelfCheck
 	in := whatifapi.InputsRequest{Model: f.model, PrefillVariant: f.prefillVariant, DecodeVariant: f.decodeVariant, SelfCheck: &check,
-		PrefillVPPlateau: f.vpPlateau, PrefillHitAtCount: f.hitAtCount, PrefillVPServiceLine: f.vpServiceLine, PrefillFLoadCurve: f.fLoadCurve, ExperimentalTTFT: f.experimentalTTFT,
+		PrefillVPPlateau: f.vpPlateau, PrefillHitAtCount: f.hitAtCount, PrefillVPServiceLine: f.vpServiceLine, PrefillVPRankLaw: f.vpRankLaw, PrefillFLoadCurve: f.fLoadCurve, ExperimentalTTFT: f.experimentalTTFT,
 		DecodeLoopGain: f.decodeLoopGain}
 	if f.rankMixtureTTFT {
 		in.TTFTModel = rankMixtureModel(f.rankMixtureNLLine, f.rankMixtureAgg)

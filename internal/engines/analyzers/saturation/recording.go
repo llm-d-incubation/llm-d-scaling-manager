@@ -133,7 +133,7 @@ func (a *SaturationAnalyzer) WithRecorder(rec *learnrec.Recorder) *SaturationAna
 // SwitchPrefillVPServedUnqueued, SwitchPrefillVPWindowBest,
 // SwitchPrefillVPAtServedWork, SwitchPrefillVPOccupancyPlateau,
 // SwitchPrefillVPPromptCoverage,
-// SwitchPrefillVPLoneRate, SwitchPrefillVPServiceLine, SwitchPrefillHitAtCount,
+// SwitchPrefillVPLoneRate, SwitchPrefillVPServiceLine, SwitchPrefillVPRankLaw, SwitchPrefillHitAtCount,
 // SwitchPrefillFLoadCurve,
 // SwitchPrefillALowLoadByRate, SwitchPrefillAMedianOverhead,
 // SwitchITLAdaptiveBandFloor,
@@ -331,6 +331,9 @@ func (a *SaturationAnalyzer) switchFields() map[string]*bool {
 		// planner's V_P from the prefill service line
 		// (prefill.Cycle.VPServiceLine). Off from the constructor.
 		SwitchPrefillVPServiceLine: &a.prefillVPServiceLine,
+		// The planner's V_P from the per-rank request-time law
+		// (prefill.Cycle.VPRankLaw). Off from the constructor.
+		SwitchPrefillVPRankLaw: &a.prefillVPRankLaw,
 		// Issue llm-d-incubation/llm-d-scaling-manager#482: the planner's
 		// f against the load per pod (prefill.Cycle.FLoadCurve). Off from
 		// the constructor.

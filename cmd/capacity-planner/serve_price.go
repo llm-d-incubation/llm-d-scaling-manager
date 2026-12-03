@@ -100,7 +100,7 @@ func (s *servedSources) resolveAt(ctx context.Context, req whatifapi.InputsReque
 	f := answerFlags{question: "serve", cycle: "last", model: req.Model, variant: req.DecodeVariant, prefillVariant: req.PrefillVariant,
 		serveSelfCheck: req.SelfCheck != nil && *req.SelfCheck,
 		seed:           whatif.DefaultResampling().Seed, vpPlateau: req.PrefillVPPlateau, hitAtCount: req.PrefillHitAtCount,
-		vpServiceLine: req.PrefillVPServiceLine, fLoadCurve: req.PrefillFLoadCurve, decodeLoopGain: req.DecodeLoopGain,
+		vpServiceLine: req.PrefillVPServiceLine, vpRankLaw: req.PrefillVPRankLaw, fLoadCurve: req.PrefillFLoadCurve, decodeLoopGain: req.DecodeLoopGain,
 		experimentalTTFT: req.ExperimentalTTFT || s.experimentalTTFT, set: map[string]bool{}, warn: s.warn, priceRouterWait: whatif.DefaultPriceRouterWait,
 		routerWaitInPrefill: plannerRouterWaitInPrefill, psOnsets: whatif.DefaultPSOnsets, chargeDecodeGate: whatif.DefaultChargeDecodeGate, imbalanceAcrossCounts: plannerImbalanceAcrossCounts, loadAwareRouter: whatif.DefaultPlannerLoadAwareRouter}
 
@@ -480,7 +480,7 @@ func (s *servedSources) resolved(ctx context.Context, f *answerFlags, st *learnr
 	}
 	pricer := &servedState{st: st, decodeVariant: f.variant, prefillVariant: f.prefillVariant, hint: f.hintSource(),
 		imbalanceAcrossCounts: plannerImbalanceAcrossCounts, loadAwareRouter: whatif.DefaultPlannerLoadAwareRouter,
-		experimentalTTFT: f.experimentalTTFT, vpServiceLine: f.vpServiceLine, fLoadCurve: f.fLoadCurve,
+		experimentalTTFT: f.experimentalTTFT, vpServiceLine: f.vpServiceLine, vpRankLaw: f.vpRankLaw, fLoadCurve: f.fLoadCurve,
 		decodeLoopGain: f.decodeLoopGain}
 	res := &whatifapi.Resolved{
 		Inputs:  inputsDoc(f, st, &variants[0], ps, fleets[0], info),
@@ -511,6 +511,11 @@ func (s *servedSources) resolved(ctx context.Context, f *answerFlags, st *learnr
 		// Another replay, so other inputs: never the id of the default's.
 		res.Inputs.PrefillVPServiceLine = true
 		res.Content += "\x00" + vpServiceLineFlag
+	}
+	if f.vpRankLaw {
+		// Another replay, so other inputs: never the id of the default's.
+		res.Inputs.PrefillVPRankLaw = true
+		res.Content += "\x00" + vpRankLawFlag
 	}
 	if f.fLoadCurve {
 		// Another replay, so other inputs: never the id of the default's.
@@ -559,6 +564,10 @@ type servedState struct {
 	// prefillVPServiceLine): the state was replayed with it, and every
 	// fleet read states it (statedOutside).
 	vpServiceLine bool
+	// vpRankLaw is --prefill-vp-rank-law (the request's prefillVPRankLaw):
+	// the state was replayed with it, and every fleet read states it
+	// (statedOutside).
+	vpRankLaw bool
 	// fLoadCurve is --prefill-f-load-curve (the request's
 	// prefillFLoadCurve): the state was replayed with it, f is priced
 	// against the load, and every fleet read states it (statedOutside).
@@ -594,7 +603,7 @@ func (s *servedState) fleetAtImbalance(k whatifapi.Knobs, fixedF float64) (*serv
 		seed: whatif.DefaultResampling().Seed, set: map[string]bool{"ttft": true, "headroom": true}, warn: io.Discard,
 		decode: k.Decode, prefill: k.Prefill, headroom: k.Headroom, priceRouterWait: whatif.DefaultPriceRouterWait,
 		routerWaitInPrefill: plannerRouterWaitInPrefill, psOnsets: whatif.DefaultPSOnsets, chargeDecodeGate: whatif.DefaultChargeDecodeGate, imbalanceAcrossCounts: s.imbalanceAcrossCounts, loadAwareRouter: s.loadAwareRouter,
-		experimentalTTFT: s.experimentalTTFT, vpServiceLine: s.vpServiceLine, fLoadCurve: s.fLoadCurve,
+		experimentalTTFT: s.experimentalTTFT, vpServiceLine: s.vpServiceLine, vpRankLaw: s.vpRankLaw, fLoadCurve: s.fLoadCurve,
 		decodeLoopGain: s.decodeLoopGain}
 	set := func(name string) { f.set[name] = true }
 	if k.PromptTokens > 0 {

@@ -77,6 +77,14 @@ const (
 	// of the line, or the curve's 1/(b + c*I) at V_P's prompt length,
 	// prefill.Estimate.SlopeBound): one of the two readings is wrong.
 	VPAboveSlopeBound Flag = "VPAboveSlopeBound"
+	// VPFromRankLaw is a V_P read from the per-rank request-time law
+	// (prefill.SourceRankLaw): each engine rank's prefill time against its
+	// computed tokens a request at low load, priced at the asked prompt.
+	// VPRankLawUnconfirmed marks one whose busy rank-minutes were too few to
+	// confirm it is the ranks' capacity (prefill.Estimate.VPRankLawConfirmed
+	// false): the law is the ranks' unloaded time, not yet their plateau.
+	VPFromRankLaw        Flag = "VPFromRankLaw"
+	VPRankLawUnconfirmed Flag = "VPRankLawUnconfirmed"
 	// VPFromPlateau is a V_P read from the occupancy plateau
 	// (prefill.SourceOccupancyPlateau), with no queue: experimental, the
 	// planner's opt-in --prefill-vp-plateau, never validated against a

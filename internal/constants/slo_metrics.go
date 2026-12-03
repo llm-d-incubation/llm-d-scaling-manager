@@ -202,12 +202,18 @@ const (
 	// with the saturation analyzer's switch prefill-vp-service-line, off in
 	// the controller.
 	SLOTTFTVPServiceLine = "service-line"
-	SLOTTFTVPNone        = "none"
+	// SLOTTFTVPRankLaw is V_P from the per-rank request-time law, each
+	// engine rank's prefill time against its computed tokens a request at
+	// low load (prefill.SourceRankLaw): it needs no queue. Only with the
+	// saturation analyzer's switch prefill-vp-rank-law, off in the
+	// controller.
+	SLOTTFTVPRankLaw = "rank-law"
+	SLOTTFTVPNone    = "none"
 )
 
 // SLOTTFTVPSources is every V_P source value, in the order they are published.
 var SLOTTFTVPSources = []string{SLOTTFTVPBusyMinutes, SLOTTFTVPPeakUnderQueue, SLOTTFTVPBackPressureBound,
-	SLOTTFTVPInverted, SLOTTFTVPServiceLine, SLOTTFTVPNone}
+	SLOTTFTVPInverted, SLOTTFTVPServiceLine, SLOTTFTVPRankLaw, SLOTTFTVPNone}
 
 // The joint TTFT model's inputs, the input label's values, in the order
 // they are published.

@@ -268,6 +268,13 @@ type Cycle struct {
 	// (serviceline.go;
 	// saturation.SwitchPrefillVPServiceLine).
 	VPServiceLine bool
+	// VPRankLaw reads V_P from the per-rank request-time law: each engine
+	// rank's prefill time against its computed tokens a request at low load,
+	// S(x) = s0 + s1*x, confirmed on the busiest rank-minutes, priced at the
+	// rank-minutes' mean computed prompt, where V_P is refused for want of a
+	// queue or is a lower bound at or under it (ranklaw.go;
+	// saturation.SwitchPrefillVPRankLaw).
+	VPRankLaw bool
 	// ALowLoadByRate reads a minute as low load, for the fit of a, by its
 	// request rate against its prompt cluster's service time
 	// (lowLoadByRate), not against its own: a minute whose prefill ran slow
@@ -349,6 +356,24 @@ type Estimate struct {
 	VPLineSlope   float64
 	VPLineMinutes int
 	VPLineRefused Refusal
+	// VPRankLaw is V_P from the per-rank request-time law (ranklaw.go), read
+	// with Cycle.VPRankLaw, whether or not V_P is taken from it; zero where
+	// the law is refused (VPRankLawRefused). VPRankLawS0 and VPRankLawSlope
+	// are its intercept, seconds, and slope, seconds a computed token on one
+	// rank. VPRankLawMinutes is the low-load rank-minutes it was fitted on,
+	// VPRankLawBusyMinutes the busy ones its plateau was read on,
+	// VPRankLawUtilization their median request rate times S(x) (zero with
+	// under MinRankLawPlateauMinutes of them), and VPRankLawConfirmed says
+	// that median is in [RankLawMinUtilization, RankLawMaxUtilization]: the
+	// law is the ranks' capacity, not only their unloaded time.
+	VPRankLaw            float64
+	VPRankLawS0          float64
+	VPRankLawSlope       float64
+	VPRankLawMinutes     int
+	VPRankLawBusyMinutes int
+	VPRankLawUtilization float64
+	VPRankLawConfirmed   bool
+	VPRankLawRefused     Refusal
 	// VPQueuedMinutes, VPLongestQueuedRun and VPBusyMinutes say why V_P was
 	// refused or where it stands: the samples kept that held a queue on
 	// some sample, the longest run of them (a peak needs PeakRun), and the
@@ -585,6 +610,9 @@ type keyState struct {
 	// V_P only where no pod was ever seen to serve more than
 	// LoneServedTolerance over it (loneFill).
 	bestServed float64
+	// ranks is the key's engine ranks' readings (Cycle.VPRankLaw), by the
+	// engine's Pod name; nil with the switch off.
+	ranks map[string]*rankState
 }
 
 // Observer is the learned state of every key. Safe for concurrent use.
@@ -717,6 +745,9 @@ func (o *Observer) Observe(c Cycle) Estimate {
 			s.lone, s.loneOK = loneSpeed(rm, ieff)
 		}
 		ps.add(s)
+		if c.VPRankLaw && c.Disaggregated {
+			ks.noteRanks(rm, sglang, c.Now)
+		}
 		shares = append(shares, share{pod: rm.PodName, rate: s.rate, rateOK: s.rateOK, requests: rr, requestsOK: rrOK, multiRank: s.multiRank})
 	}
 	ks.prune(c.Now)
@@ -730,6 +761,9 @@ func (o *Observer) Observe(c Cycle) Estimate {
 	}
 	if c.VPServiceLine {
 		est.lineFill(ks)
+	}
+	if c.VPRankLaw {
+		est.rankLawFill(ks)
 	}
 	est.fixed(ks, c)
 	if c.AFromTiming {
@@ -1008,6 +1042,7 @@ func (ks *keyState) prune(now time.Time) {
 		ps.samples = slices.DeleteFunc(ps.samples, func(s sample) bool { return s.at.Before(cutoff) })
 	}
 	ks.f = slices.DeleteFunc(ks.f, func(s fSample) bool { return s.at.Before(cutoff) })
+	ks.pruneRanks(now)
 }
 
 // podNames is the key's replicas, sorted, so every estimator reads them in

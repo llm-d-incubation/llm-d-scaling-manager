@@ -813,7 +813,7 @@ func (f *answerFlags) prefillInputs(pf *pricedFleet, ps *learnreplay.PrefillStat
 		// The caller's figure, for the prompt asked: neither rescaled nor
 		// margined (Prefill.shapedVP).
 		p.VPAssumed, p.VPMargin, p.CurveSlope, p.CurveCurvature = true, 0, 0, 0
-		p.VPFromPlateau = false
+		p.VPFromPlateau, p.VPFromRankLaw, p.VPRankLawUnconfirmed = false, false, false
 	}
 	pf.in.VP, pf.in.VPPromptTokens = p.VP, p.VPPromptTokens
 	if p.VPServedOnly && !pf.assumedVP {

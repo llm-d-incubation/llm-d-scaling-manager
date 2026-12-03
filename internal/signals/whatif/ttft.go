@@ -50,6 +50,10 @@ type Prefill struct {
 	// VPFromPlateau marks a V_P read from the occupancy plateau
 	// (VPFromPlateau).
 	VPFromPlateau bool
+	// VPFromRankLaw marks a V_P read from the per-rank request-time law
+	// (VPFromRankLaw), and VPRankLawUnconfirmed one whose plateau was not
+	// seen (VPRankLawUnconfirmed).
+	VPFromRankLaw, VPRankLawUnconfirmed bool
 	// ExperimentalTTFT marks a fleet priced with the planner's
 	// --experimental-ttft: every figure priced from it carries the flag
 	// ExperimentalTTFT.
@@ -945,7 +949,8 @@ func (p Prefill) check() (prefillPlan, *Unanswerable) {
 			f  Flag
 		}{
 			{p.VPAssumed, AssumedVP}, {p.VPLowerBound, VPLowerBound}, {p.VPAboveSlopeBound, VPAboveSlopeBound},
-			{p.VPFromPlateau, VPFromPlateau}, {p.ExperimentalTTFT, ExperimentalTTFT}, {shape != "", shape}, {shape != VPShapeMoved && p.prefixMoved(), VPShapeMoved},
+			{p.VPFromPlateau, VPFromPlateau}, {p.VPFromRankLaw, VPFromRankLaw}, {p.VPFromRankLaw && p.VPRankLawUnconfirmed, VPRankLawUnconfirmed},
+			{p.ExperimentalTTFT, ExperimentalTTFT}, {shape != "", shape}, {shape != VPShapeMoved && p.prefixMoved(), VPShapeMoved},
 			{p.promptNotCovered(), VPPromptNotCovered},
 			{p.ImbalanceAssumed, AssumedImbalance}, {p.PromptCVAssumed, AssumedPromptSpread},
 			{p.TransferSecondsPerToken == 0, TransferOmitted},

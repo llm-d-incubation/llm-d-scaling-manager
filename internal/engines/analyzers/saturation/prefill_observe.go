@@ -213,6 +213,18 @@ const SwitchPrefillVPLoneRate = "prefill-vp-lone-rate"
 // Planner-only, as SwitchPrefillALowLoadPerRank is.
 const SwitchPrefillVPServiceLine = "prefill-vp-service-line"
 
+// SwitchPrefillVPRankLaw is the replay switch for V_P read from the per-rank
+// request-time law (prefill.Cycle.VPRankLaw, prefill/ranklaw.go). On, each
+// engine rank's prefill time against its computed tokens a request at low
+// load is the law S(x) = s0 + s1*x, confirmed on the busiest rank-minutes,
+// and V_P refused for want of a queue, or a lower bound at or under the
+// law's, is ranks * E[x] / S(E[x]) at the rank-minutes' mean computed
+// prompt E[x], s0 kept per request. A V_P that is not a bound stands, and
+// so does a lower bound above the law's. Off, as before this switch.
+// Planner-only: off from the controller's constructor (issue
+// llm-d-incubation/llm-d-scaling-manager#169 tracks the backport).
+const SwitchPrefillVPRankLaw = "prefill-vp-rank-law"
+
 // SwitchPrefillFLoadCurve is the replay switch for f against the load per
 // pod (prefill.Cycle.FLoadCurve, prefill.FLoadCurve). On, each pod count's
 // minutes give f(u) = f_inf + delta/u, u the computed tokens a second a pod,
@@ -469,7 +481,7 @@ func (c *cycle) observePrefill() {
 			QueueByCapacity: a.prefillQueueByCapacity, FBusyMinutes: a.prefillFBusyMinutes, FLoadCurve: a.prefillFLoadCurve,
 			FPooledMinutes: a.prefillFPooledMinutes, VPFloorServed: a.prefillVPFloorServed, VPServedUnqueued: a.prefillVPServedUnqueued, VPWindowBest: a.prefillVPWindowBest,
 			VPOccupancyPlateau: a.prefillVPOccupancyPlateau, VPPromptCoverage: a.prefillVPPromptCoverage, VPLoneRate: a.prefillVPLoneRate,
-			VPServiceLine: a.prefillVPServiceLine, ALowLoadByRate: a.prefillALowLoadByRate, AMedianOverhead: a.prefillAMedianOverhead, Now: now,
+			VPServiceLine: a.prefillVPServiceLine, VPRankLaw: a.prefillVPRankLaw, ALowLoadByRate: a.prefillALowLoadByRate, AMedianOverhead: a.prefillAMedianOverhead, Now: now,
 		})
 		a.stashPrefillEstimate(c.input.Namespace, c.input.ModelID, variant, est, now)
 		logger := c.logger
@@ -481,6 +493,13 @@ func (c *cycle) observePrefill() {
 			// Only with the switch on, so the line is unchanged off.
 			logger = logger.WithValues("vpLine", est.VPLine, "vpLineS0", est.VPLineS0, "vpLineSlope", est.VPLineSlope,
 				"vpLineMinutes", est.VPLineMinutes, "vpLineRefused", string(est.VPLineRefused))
+		}
+		if a.prefillVPRankLaw {
+			// Only with the switch on, so the line is unchanged off.
+			logger = logger.WithValues("vpRankLaw", est.VPRankLaw, "vpRankLawS0", est.VPRankLawS0, "vpRankLawSlope", est.VPRankLawSlope,
+				"vpRankLawMinutes", est.VPRankLawMinutes, "vpRankLawBusyMinutes", est.VPRankLawBusyMinutes,
+				"vpRankLawUtilization", est.VPRankLawUtilization, "vpRankLawConfirmed", est.VPRankLawConfirmed,
+				"vpRankLawRefused", string(est.VPRankLawRefused))
 		}
 		logger.V(perReplicaLogLevel).Info("prefill-capacity-observed",
 			"modelID", c.input.ModelID, "namespace", c.input.Namespace, "variant", variant, "key", key,

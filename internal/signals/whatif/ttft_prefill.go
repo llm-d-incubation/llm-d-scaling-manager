@@ -43,6 +43,7 @@ func PrefillFromEstimate(est prefill.Estimate) (Prefill, *Unanswerable) {
 		VPWholePromptTokens: est.VPWholePromptTokens, VPPromptHitRate: est.VPPromptHitRate,
 		VPPromptLow: est.VPPromptLow, VPPromptHigh: est.VPPromptHigh,
 		VPRequestSeconds: est.VPRequestSeconds,
+		VPFromRankLaw:    est.VPSource == prefill.SourceRankLaw, VPRankLawUnconfirmed: est.VPSource == prefill.SourceRankLaw && !est.VPRankLawConfirmed,
 	}
 	if est.AModel == prefill.AModelQuadratic {
 		p.CurveSlope, p.CurveCurvature = est.ASlope, est.ACurve

@@ -48,6 +48,11 @@ type InputsRequest struct {
 	// --prefill-vp-service-line): opt-in, off by default, and not validated,
 	// so every figure reads outside the validated region.
 	PrefillVPServiceLine bool `json:"prefillVPServiceLine,omitempty"`
+	// PrefillVPRankLaw reads V_P from the per-rank request-time law where
+	// no queue gave one, or a lower bound under it (the CLI's
+	// --prefill-vp-rank-law): opt-in, off by default, and not validated, so
+	// every figure reads outside the validated region.
+	PrefillVPRankLaw bool `json:"prefillVPRankLaw,omitempty"`
 	// PrefillFLoadCurve prices f, the prefill imbalance, against the load
 	// per pod at each prefill count whose fit is identified (the CLI's
 	// --prefill-f-load-curve): opt-in, off by default, validated on lab
@@ -166,6 +171,9 @@ type InputsResponse struct {
 	// prefill service line (InputsRequest.PrefillVPServiceLine); absent
 	// otherwise.
 	PrefillVPServiceLine bool `json:"prefillVPServiceLine,omitempty"`
+	// PrefillVPRankLaw says the source was read with V_P from the per-rank
+	// request-time law (InputsRequest.PrefillVPRankLaw); absent otherwise.
+	PrefillVPRankLaw bool `json:"prefillVPRankLaw,omitempty"`
 	// PrefillFLoadCurve says the source was read with f against the load
 	// (InputsRequest.PrefillFLoadCurve); absent otherwise.
 	PrefillFLoadCurve bool `json:"prefillFLoadCurve,omitempty"`
