@@ -837,6 +837,9 @@ type dayQuestion struct {
 	// agg is the aggregated models a fleet with no prefill role is sized
 	// on (dayplan_agg.go); nil on a P/D fleet.
 	agg *aggModels
+	// oneBucket sizes the series as one bucket, at its last cycle's aligned
+	// start, whatever buckets its cycles fall in (DayPlanFit.Bucket).
+	oneBucket bool
 }
 
 // key is what names the day plan's answer.
@@ -1728,6 +1731,9 @@ func (q *dayQuestion) measuredTTFT(last time.Time, lat map[time.Time]LatencySamp
 func (q *dayQuestion) plan(ctx context.Context) (*DayPlanResponse, error) {
 	series := q.e.series
 	buckets := bucketize(series, q.step)
+	if q.oneBucket {
+		buckets = []dayBucket{{start: series[len(series)-1].At.UTC().Truncate(q.step), samples: series}}
+	}
 	cycle := sampleStep(series, q.step).Seconds()
 	out := &DayPlanResponse{Step: q.step.Seconds(), SizeFor: q.sizeFor, SizeForSource: "default", MinRequests: q.minRequests,
 		TPOT: q.sc.TPOT, Headroom: q.sc.Headroom, MaxReplicas: q.bound, Refused: []DayRefusal{},

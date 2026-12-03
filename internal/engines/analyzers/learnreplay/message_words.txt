@@ -1490,6 +1490,10 @@ firstDroppedSeq
 firstWrite
 fit
 fit-declined
+fit-fallback
+fitAt
+fitCycles
+fitFrom
 fitRows
 fits
 fitted
@@ -2510,6 +2514,8 @@ no-data
 no-decode-candidate
 no-decode-own-line
 no-demand
+no-fit-count
+no-fitter
 no-fleet-within-bound
 no-healthy-rows
 no-hit
@@ -2905,6 +2911,7 @@ pricedA
 prices
 prior
 prior-live
+prior-saturation
 priorBeyondReadings
 priorSource
 priority
@@ -3495,7 +3502,9 @@ slo-model
 slo-online
 slo-online-latency
 slo-planner
+slo-planner-fit
 slo-planner-sizing
+slo-sizes-on-planner-fit
 slo-sizes-through-planner
 slo-tpot
 slo-tpot-below-band
@@ -3878,6 +3887,7 @@ trigger
 true
 truncated
 trustFraction
+trusted
 trying
 ttft
 ttft-mixture

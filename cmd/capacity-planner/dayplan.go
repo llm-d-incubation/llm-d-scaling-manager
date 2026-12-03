@@ -82,12 +82,14 @@ type dayPlanFlags struct {
 	// given is whether each flag was given (nil none): a latency model
 	// flag not given takes the model the class earns (byClass).
 	given func(string) bool
+	// memory, where set, is the recording to plan from, in memory, in place
+	// of --recording: the controller's own trailing cycles (windowFitter).
+	memory []byte
 }
 
-// runDayPlan is `capacity-planner day-plan`: the prefill and decode replicas
-// each bucket of a window needed, against the replicas the fleet had, priced
-// as POST /v1/dayplan prices them.
-func runDayPlan(ctx context.Context, args []string, out, warn io.Writer) error {
+// parseDayPlan parses day-plan's flags and checks what they ask before the
+// replay: the flags and the request, false where parsing stopped (help).
+func parseDayPlan(args []string, out, warn io.Writer) (_ *dayPlanFlags, req whatifapi.DayPlanRequest, ok bool, err error) {
 	fs := newFlags("day-plan", out)
 	var f dayPlanFlags
 	f.window.registerWindow(fs)
@@ -135,25 +137,25 @@ func runDayPlan(ctx context.Context, args []string, out, warn io.Writer) error {
 	fs.StringVar(&f.experimentalTPOT, experimentalTPOTFlag, "", experimentalTPOTUsage+"; on day-plan it sizes decode with it at a p90 or p95 TPOT target, its ratio at the window's output lengths around the planner's mean at each bucket's own")
 	fs.StringVar(&f.output, "o", outputText, "output: text or json")
 	if ok, err := parse(fs, args); !ok {
-		return err
+		return nil, req, false, err
 	}
 	model, err := experimentalTPOTOf(f.experimentalTPOT)
 	if err != nil {
-		return err
+		return nil, req, true, err
 	}
 	f.tpotDistribution, f.tpotModel = model != "", model
 	if err := f.rankMixtureFit.check(f.rankMixtureTTFT, f.rankMixtureNLLine); err != nil {
-		return err
+		return nil, req, true, err
 	}
 	if err := f.tpotFit.check(f.tpotDistribution); err != nil {
-		return err
+		return nil, req, true, err
 	}
 	warnKVHoldAlone(warn, f.rankMixtureFit.kvHold, f.rankMixtureFit.remainderSpread)
 	if (f.rankMixtureTTFT || f.tpotDistribution) && f.recording == "" {
-		return usagef("--%s=v2 and --%s=v2 fit their model on a --recording", experimentalTTFTFlag, experimentalTPOTFlag)
+		return nil, req, true, usagef("--%s=v2 and --%s=v2 fit their model on a --recording", experimentalTTFTFlag, experimentalTPOTFlag)
 	}
 	if f.output != outputText && f.output != outputJSON {
-		return usagef("-o %q, want text or json", f.output)
+		return nil, req, true, usagef("-o %q, want text or json", f.output)
 	}
 	fs.Visit(func(fl *flag.Flag) { f.assumeITLBSet = f.assumeITLBSet || fl.Name == "assume-itl-b" })
 	f.given = givenOn(fs)
@@ -162,14 +164,25 @@ func runDayPlan(ctx context.Context, args []string, out, warn io.Writer) error {
 	ctrllog.SetLogger(logr.Discard())
 	// The flags are checked before the replay, which can take minutes: what
 	// the question asks wrongly is refused at once.
-	req, err := f.request()
+	req, err = f.request()
 	if err != nil {
-		return err
+		return nil, req, true, err
 	}
 	if err := whatifapi.CheckDayPlan(req); err != nil {
-		return usageError{err}
+		return nil, req, true, usageError{err}
 	}
-	res, err := resolveDay(ctx, &f, warn)
+	return &f, req, true, nil
+}
+
+// runDayPlan is `capacity-planner day-plan`: the prefill and decode replicas
+// each bucket of a window needed, against the replicas the fleet had, priced
+// as POST /v1/dayplan prices them.
+func runDayPlan(ctx context.Context, args []string, out, warn io.Writer) error {
+	f, req, ok, err := parseDayPlan(args, out, warn)
+	if !ok || err != nil {
+		return err
+	}
+	res, err := resolveDay(ctx, f, warn)
 	if err != nil {
 		return err
 	}
@@ -306,6 +319,9 @@ func (f *dayPlanFlags) readSource(ctx context.Context, warn io.Writer) (*whatifa
 	in := f.inputs()
 	src := &servedSources{warn: warn}
 	switch {
+	case f.memory != nil:
+		src.memory = f.memory
+		in.Source = &whatifapi.SourceRequest{Kind: whatifapi.SourceRecording, Name: "window"}
 	case f.recording != "" && f.window.prometheus != "":
 		return nil, usagef("--recording and --prometheus both name the source; give one")
 	case f.recording != "":

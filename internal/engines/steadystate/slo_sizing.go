@@ -13,7 +13,7 @@ import (
 // its memory floor (domain.AnalyzerInput.MemoryFloor).
 func (e *Engine) sloSizesThroughPlanner() bool {
 	for _, en := range e.analyzers.builtins() {
-		if a, ok := en.analyzer.(*slo.Analyzer); ok && a.SizesThroughPlanner() {
+		if a, ok := en.analyzer.(*slo.Analyzer); ok && (a.SizesThroughPlanner() || a.SizesOnPlannerFit()) {
 			return true
 		}
 	}

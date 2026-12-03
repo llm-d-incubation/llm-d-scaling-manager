@@ -407,3 +407,22 @@ func (emptySource) Refresh(context.Context, source.RefreshSpec) (map[string]*sou
 }
 
 func (emptySource) Get(string, map[string]string) *source.CachedValue { return nil }
+
+// SetPlannerFitter sets the fitter the slo analyzer asks under
+// slo.SwitchSizesOnPlannerFit; false with no slo analyzer.
+func (r *ControllerReplay) SetPlannerFitter(f slo.PlannerFitter) bool {
+	a := r.sloAnalyzer()
+	if a == nil {
+		return false
+	}
+	a.SetPlannerFitter(f)
+	return true
+}
+
+// SizesOnPlannerFit reports whether the slo analyzer runs
+// slo.SwitchSizesOnPlannerFit: the replay then needs a fitter
+// (SetPlannerFitter) to size anything on it.
+func (r *ControllerReplay) SizesOnPlannerFit() bool {
+	a := r.sloAnalyzer()
+	return a != nil && a.SizesOnPlannerFit()
+}

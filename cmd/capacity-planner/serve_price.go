@@ -37,7 +37,11 @@ const defaultWindow = time.Hour
 type servedSources struct {
 	window     captureFlags
 	recordings string
-	warn       io.Writer
+	// memory, where set, is the recording every recording source reads, in
+	// memory: the controller's own trailing cycles a fit reads
+	// (windowFitter). Nil reads the source's file.
+	memory []byte
+	warn   io.Writer
 	// now is the clock a default window ends at; time.Now when nil.
 	now func() time.Time
 	// allowed is the namespaces a prometheus source may read, and
@@ -120,8 +124,13 @@ func (s *servedSources) resolveAt(ctx context.Context, req whatifapi.InputsReque
 	}
 	var hide string
 	uploaded := false
-	switch src.Kind {
-	case whatifapi.SourceRecording:
+	switch {
+	case src.Kind == whatifapi.SourceRecording && s.memory != nil:
+		f.memory, info.Name = s.memory, src.Name
+		if src.Cycle > 0 {
+			f.cycle = strconv.Itoa(src.Cycle)
+		}
+	case src.Kind == whatifapi.SourceRecording:
 		path, release, err := s.recordingPath(src)
 		if err != nil {
 			return nil, nil, err
@@ -139,7 +148,7 @@ func (s *servedSources) resolveAt(ctx context.Context, req whatifapi.InputsReque
 		if s.onOpen != nil {
 			s.onOpen(path)
 		}
-	case whatifapi.SourcePrometheus:
+	case src.Kind == whatifapi.SourcePrometheus:
 		if err := s.windowOf(ctx, &f, src); err != nil {
 			return nil, nil, err
 		}

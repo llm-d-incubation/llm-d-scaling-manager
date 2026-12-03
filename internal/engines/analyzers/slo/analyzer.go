@@ -313,6 +313,11 @@ type Analyzer struct {
 	// model's last planner sizing, keyed namespace|model. Under mu.
 	sizesThroughPlanner bool
 	plannerSizings      map[string]PlannerSizing
+	// sizesOnPlannerFit is SwitchSizesOnPlannerFit (planner_fit.go): off
+	// from the constructor and in the planner. plannerFitter is the fitter
+	// it asks, nil for none. Under mu.
+	sizesOnPlannerFit bool
+	plannerFitter     PlannerFitter
 	// kvOutputDispersion is SwitchKVPerRequestOutputDispersion (issue ev-shindin/llm-scaling-manager#276,
 	// output_dispersion.go): on from the constructor; a replay turns it off
 	// (SetSwitchesForReplay).
@@ -678,6 +683,9 @@ func (a *Analyzer) analyze(ctx context.Context, input domain.AnalyzerInput) (*do
 	if shapeKnown {
 		logPlannerSizing(logger, input, a.sizeThroughPlanner(input, cfg, fleet, gen, ttftPriced, result, now))
 	}
+	// The sizing on the planner's fit (planner_fit.go), from the first
+	// cycle: the fitter answers with no shape read yet.
+	logPlannerFit(logger, input, a.sizeOnPlannerFit(ctx, input, cfg, fleet, gen, result, now))
 	for i := range snap.Objectives {
 		o := &snap.Objectives[i]
 		o.Excluded = tpotExcluded

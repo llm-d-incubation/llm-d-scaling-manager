@@ -104,6 +104,9 @@ type PlannerSizing struct {
 	Unmet string
 	// Cost is the time the sizing took.
 	Cost time.Duration
+	// Fit is the fitter's answer under SwitchSizesOnPlannerFit, zero
+	// otherwise.
+	Fit PlannerFitAnswer
 }
 
 // Trusted says the decode count rests on a line identified now, not a prior.

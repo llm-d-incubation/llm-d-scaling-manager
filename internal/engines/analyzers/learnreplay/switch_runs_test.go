@@ -1638,6 +1638,12 @@ var earlierSeams = withMoves(kvAboveContextSeamMoves, withMoves(queueDrainSeamMo
 	// golden replay runs it off and off alone from all on moves nothing; its
 	// unit tests hold it (heldBy).
 	slo.SwitchSizesThroughPlanner: nil,
+	// #169, v0.14.1: the controller sizes on the planner's own fit of its
+	// trailing cycles (planner_fit.go), through a fitter the capacity
+	// planner sets; with none set it sizes nothing, so every golden replay
+	// runs it off and off alone from all on moves nothing. Its unit tests
+	// hold it (heldBy).
+	slo.SwitchSizesOnPlannerFit: nil,
 	// ev-shindin/llm-scaling-manager#277 prices a resident request at the KV it is measured to hold,
 	// between the prefix-cache hit rate's discount and none. It moves the
 	// derived mu, and the decode demand the floor prices from it, in the two
@@ -2500,6 +2506,16 @@ var heldBy = map[string][]heldTest{
 		{"../../../signals/itl", "TestFloorInterceptBounded_HoldsBUnderTheFloorByItsNoise"},
 		{"../../../signals/itl", "TestTracker_FloorInterceptBoundedNeedsIdentified"},
 		{"../../../whatifapi", "TestTrailingRate_ReadsTheBucketStatistic"},
+	},
+	// The first runs the switch off and on with a stub fitter and asserts
+	// both; the second sizes before any shape; the window and the fitter's
+	// own hold the window it fits and the day plan's count by construction.
+	slo.SwitchSizesOnPlannerFit: {
+		{"../slo", "TestPlannerFit_EntersTheFittersCounts"},
+		{"../slo", "TestPlannerFit_SizesBeforeAnyShape"},
+		{".", "TestCycleWindow_IsCyclesOfTheTrailingCycles"},
+		{"../../../../cmd/capacity-planner", "TestWindowFitter_SizesABucketAsTheDayPlan"},
+		{"../../../../cmd/capacity-planner", "TestWindowFitter_FitsOftenUntilTrusted"},
 	},
 	slo.SwitchOnlineLatency: {
 		{"../slo", "TestOnlineLatency_PublishesAtLightLoadOnlyWithTheSwitch"},

@@ -307,6 +307,8 @@ func (a *Analyzer) switchFields() map[string]*bool {
 		SwitchOnlineLatency: &a.onlineLatency,
 		// The controller sizing through the planner's search (planner_sizing.go).
 		SwitchSizesThroughPlanner: &a.sizesThroughPlanner,
+		// The controller sizing on the planner's own fit (planner_fit.go).
+		SwitchSizesOnPlannerFit: &a.sizesOnPlannerFit,
 
 		// Issue ev-shindin/llm-scaling-manager#276: the spread of output lengths in the KV per request
 		// (output_dispersion.go).

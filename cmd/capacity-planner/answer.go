@@ -95,6 +95,9 @@ type answerFlags struct {
 	// regularOnly refuses a --recording that is no regular file rather than
 	// read it whole: the server's (openRecording).
 	regularOnly bool
+	// memory, where set, is the recording to answer from, in memory, in
+	// place of --recording (servedSources.memory).
+	memory []byte
 	// hint, when hintSet, is the words a refusal names a calm cycle in, set
 	// by a caller that prices for another source (the server, the report);
 	// else they follow the CLI's own source (hintSource).
@@ -534,6 +537,9 @@ func (f *answerFlags) recordingSource(ctx context.Context) (string, *recordingSo
 			return "", nil, err
 		}
 		return redactedURL(f.window.prometheus), memoryRecording(data), nil
+	}
+	if f.memory != nil {
+		return "the controller's window", memoryRecording(f.memory), nil
 	}
 	src, err := openRecording(f.recording, f.regularOnly)
 	if err != nil {
