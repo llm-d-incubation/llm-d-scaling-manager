@@ -290,3 +290,29 @@ func TestRankLaw_ALowerBoundAboveItStands(t *testing.T) {
 	assert.InDelta(t, law, above.VPRankLaw, 1e-6, "recorded beside it")
 	assert.Zero(t, above.VPRequestSeconds)
 }
+
+// A lower bound is compared with the law at its own prompt: a peak read on
+// 8000-token prompts, above the law's V_P at the fleet's mean prompt but
+// under the law at 8000 tokens, is consistent with the law, which fills;
+// one over the law at 8000 tokens stands.
+func TestRankLaw_ABoundIsComparedAtItsOwnPrompt(t *testing.T) {
+	i := weightedPrompt(40)
+	law := i / lawS(i)
+	long := 8000 / lawS(8000)
+	require.Greater(t, long, 1.5*law)
+	at := func(peak float64) Estimate {
+		tail := make([]Cycle, PeakRun)
+		for k := range tail {
+			rm := queued("p-0", peak, 2)
+			rm.RequestRate = peak / 8000
+			tail[k] = cycle(time.Time{}, rm)
+		}
+		return run(NewObserver(), lawWithTail(tail...)...)
+	}
+	fills := at(1.4 * law)
+	assert.Equal(t, SourceRankLaw, fills.VPSource, "%+v", fills)
+	assert.InDelta(t, law, fills.VP, 1e-6, "V_P at the law's own prompt")
+	stands := at(1.1 * long)
+	assert.Equal(t, SourcePeakUnderQueue, stands.VPSource, "%+v", stands)
+	assert.True(t, stands.VPLowerBound)
+}

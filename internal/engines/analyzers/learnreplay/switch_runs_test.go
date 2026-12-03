@@ -2088,6 +2088,7 @@ var heldBy = map[string][]heldTest{
 		{"../../../signals/prefill", "TestRankLaw_AbstainsWithTooFewMinutes"},
 		{"../../../signals/prefill", "TestRankLaw_AVPNotABoundStands"},
 		{"../../../signals/prefill", "TestRankLaw_ALowerBoundAboveItStands"},
+		{"../../../signals/prefill", "TestRankLaw_ABoundIsComparedAtItsOwnPrompt"},
 		{"../../../signals/whatif", "TestRankLaw_FiguresCarryTheirFlags"},
 		{"../saturation", "TestPrefillVPRankLaw_ThroughAnalyze"},
 	},

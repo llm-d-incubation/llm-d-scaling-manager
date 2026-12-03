@@ -60,11 +60,12 @@ import (
 // prompt (whatif.Prefill.VPRequestSeconds).
 //
 // Precedence: the law fills where V_P is refused for want of a queue
-// (NoPrefillCapacity) or is a lower bound at or under the law's: the true
-// V_P is at or above that bound, and the law reads at or above it. A V_P
-// that is not a bound stands (busy minutes of single-rank pods), and so
-// does a lower bound above the law's, which then reads under the rank's
-// capacity. The law is read beside V_P either way (Estimate.VPRankLaw).
+// (NoPrefillCapacity) or is a lower bound at or under the law's at the
+// bound's own prompt (rankLaw.at): the true V_P is at or above that bound,
+// and the law reads at or above it. A V_P that is not a bound stands (busy
+// minutes of single-rank pods), and so does a lower bound above the law's,
+// which then reads under the rank's capacity. The law is read beside V_P
+// either way (Estimate.VPRankLaw).
 //
 // Nothing here names a model, an engine flag or a fleet: s0, s1 and the
 // plateau are read from the engines' own prefill timing.
@@ -221,7 +222,12 @@ type rankLaw struct {
 // fitRankLaw fits the key's law by the rule above; the refusal is "" when
 // it is read. It returns the law as far as it was read, refused or not.
 func fitRankLaw(ks *keyState) (rankLaw, Refusal) {
-	var xs, ts, all []float64
+	n := 0
+	for _, rs := range ks.ranks {
+		n += len(rs.samples)
+	}
+	var xs, ts []float64
+	all := make([]float64, 0, n)
 	var weighted, weight float64
 	var busy []rankSample
 	ranks := 0
@@ -298,7 +304,7 @@ func (est *Estimate) rankLawFill(ks *keyState) {
 	est.VPRankLawUtilization, est.VPRankLawConfirmed = law.util, law.confirmed
 	switch {
 	case est.VPRefused == NoPrefillCapacity:
-	case est.VPRefused == "" && est.VPLowerBound && est.VP <= law.vp:
+	case est.VPRefused == "" && est.VPLowerBound && est.VP <= law.at(est.VPPromptTokens):
 	default:
 		return
 	}
@@ -314,6 +320,18 @@ func (est *Estimate) rankLawFill(ks *keyState) {
 	// s0 a request on a rank is s0/ranks pod-seconds on the row; the knee
 	// prices the law at the asked prompt (whatif.Prefill.VPRequestSeconds).
 	est.VPRequestSeconds = law.s0 / float64(law.ranks)
+}
+
+// at is the law's V_P of a row at prompt computed tokens a request, ranks *
+// prompt / S(prompt); at the law's own prompt where prompt is not read (a
+// bound that records none). A lower bound read at one prompt is compared
+// with the law at that prompt: in tokens a second the law rises with the
+// prompt, so a bound read on long prompts is not above the law for it.
+func (law rankLaw) at(prompt float64) float64 {
+	if !finitePositive(prompt) {
+		return law.vp
+	}
+	return float64(law.ranks) * prompt / (law.s0 + law.slope*prompt)
 }
 
 // meanWholeAll is meanWhole over every row minute kept that read a prompt.
