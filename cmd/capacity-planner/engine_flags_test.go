@@ -53,6 +53,7 @@ func TestEngineNotes_ADenseEngineIsNotFlagged(t *testing.T) {
 // Each configuration the model does not cover raises its own flag, with what
 // it rests on.
 func TestEngineNotes_EachUnmodeledConfiguration(t *testing.T) {
+	mla, hybrid := fixtureConfig(t, "mla-moe.json"), fixtureConfig(t, "hybrid-linear.json")
 	for _, c := range []struct {
 		name   string
 		change func(*pricedVariant)
@@ -62,7 +63,7 @@ func TestEngineNotes_EachUnmodeledConfiguration(t *testing.T) {
 		{"MoE DP with EP", func(pv *pricedVariant) {
 			pv.state.Params.ExpertParallel, pv.state.Params.DataParallelSize = true, 8
 			pv.state.Params.MemoryLayout = "all2all_backend=deepep_low_latency"
-		}, moeDataParallel, "DP 8 with expert parallelism, batched all-to-all: ranks step with the busiest, fill is the mean"},
+		}, moeDataParallel, "DP 8, moe-expert-parallel, batched all-to-all: ranks step with the busiest, fill is the mean"},
 		{"MTP past a wide-EP budget", func(pv *pricedVariant) {
 			pv.state.Params.EffectiveMaxBatchedTokens = 256
 			pv.state.Params.CUDAGraphCaptureMax = 1024 // the graphs hold the batch: the budget alone binds
@@ -72,14 +73,14 @@ func TestEngineNotes_EachUnmodeledConfiguration(t *testing.T) {
 			pastCUDAGraphCeiling, "no CUDA graphs: every step runs eager"},
 		{"capture below the batch", func(pv *pricedVariant) { pv.state.Params.CUDAGraphCaptureMax = 64 },
 			pastCUDAGraphCeiling, "graphs to 64 sequences a rank, priced at up to 200"},
-		{"hybrid attention", func(pv *pricedVariant) { pv.state.Params.ModelPath = "openai/gpt-oss-120b" },
-			hybridAttention, "gpt-oss: KV per request and ITL are not those of full attention"},
+		{"hybrid attention", func(pv *pricedVariant) { pv.state.Params.ModelConfig = hybrid },
+			hybridAttention, "hybrid attention: KV per request and ITL are not those of full attention"},
 		{"MLA, the cap binds", func(pv *pricedVariant) {
-			pv.state.Params.ModelPath = "deepseek-ai/DeepSeek-V3"
+			pv.state.Params.ModelConfig = mla
 			pv.perRank = 64
-		}, mlaAttention, "deepseek-v3: the batch cap binds"},
-		{"MLA, the KV binds", func(pv *pricedVariant) { pv.state.Params.ModelPath = "moonshotai/Moonlight-16B-A3B" },
-			mlaAttention, "moonlight: the KV binds"},
+		}, mlaAttention, "mla attention (kv_lora_rank 512): the batch cap binds"},
+		{"MLA, the KV binds", func(pv *pricedVariant) { pv.state.Params.ModelConfig = mla },
+			mlaAttention, "mla attention (kv_lora_rank 512): the KV binds"},
 		{"a connector other than NIXL", func(pv *pricedVariant) { pv.state.Params.KVConnector = "LMCacheConnectorV1" },
 			kvConnectorUnmodeled, "LMCacheConnectorV1"},
 		{"KV offload", func(pv *pricedVariant) {
@@ -97,9 +98,9 @@ func TestEngineNotes_EachUnmodeledConfiguration(t *testing.T) {
 			pv.state.Params.EffectiveMaxBatchedTokens = 128
 		}, stepBudgetBindsBatch, "200 sequences a rank past a step budget of 128 tokens"},
 		{"MLA, the band unknown", func(pv *pricedVariant) {
-			pv.state.Params.ModelPath = "deepseek-ai/DeepSeek-V3"
+			pv.state.Params.ModelConfig = mla
 			pv.decode.Band.Hi, pv.perRank, pv.state.Params.EffectiveMaxBatchedTokens = 0, 0, 0
-		}, mlaAttention, "deepseek-v3: nothing known binds"},
+		}, mlaAttention, "mla attention (kv_lora_rank 512): nothing known binds"},
 		{"the parser's default cap on an H200", func(pv *pricedVariant) {
 			pv.state.Params.MaxNumSeqsSet, pv.state.BatchCapSource = false, batchCapSourceDefault
 		}, defaultBatchCapBelowRelease, "priced at 256 a rank; vLLM on H200 defaults to 1024: state --max-num-seqs or --batch-cap"},
