@@ -15,8 +15,9 @@ import (
 // The TPOT this analyzer prices against a target, and the router measures,
 // is per token, as the saturation analyzer's line and the planner's are
 // (saturation.SwitchITLPerToken). Read per step, the line priced every TPOT
-// on a speculating fleet high by that factor (1.84 on a client day's
-// fleets: a 33 ms intercept against a 13 ms router TPOT), its published
+// on a speculating fleet high by that factor (2.83 tokens a step, 1.83
+// of them accepted drafts, on a client day's fleets: a 33 ms intercept
+// against a 13 ms router TPOT), its published
 // predictions with it, and the online learner's batch line and engine mean
 // alike. A replica whose flags speculate with no counter read, or a counter
 // over what a step accepts, offers no reading.
