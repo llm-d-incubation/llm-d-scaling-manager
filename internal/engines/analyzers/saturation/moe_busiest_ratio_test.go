@@ -76,7 +76,7 @@ func TestDecodeAtPlannerFill_TheRatioIsTheVariants(t *testing.T) {
 	got := c.decodePlannerCapacity(idle, 1250, 500, moeDPParams())
 	line := c.itlModels["v"]
 	const priced = 376_480 / 1.25
-	fill, scale, ok := plannerFill(fillDecode(line, c.cfg, priced, 1250, 500, 512), 0.032, 1)
+	fill, scale, ok := fillOK(plannerFill(fillDecode(line, c.cfg, priced, 1250, 500, 512), 0.032, 1))
 	require.True(t, ok)
 	want := fill * priced * residenceScale(line, idle.BusiestRankKvUsageForITL(), fill) * scale
 	assert.InDelta(t, want, float64(got), 1, "priced as a replica of 376,480 / 1.25 tokens")

@@ -194,6 +194,7 @@ const goldenDir = "../../internal/engines/analyzers/learnreplay/testdata/goldens
 // tokens read. It is the line the planner refuses, PinnedDefaultB, so no
 // answer rests on it, and the check prints all the same.
 func TestLineCheck_OnTheGoldens(t *testing.T) {
+	fallbackOff(t)
 	cases := []struct {
 		name     string
 		status   string

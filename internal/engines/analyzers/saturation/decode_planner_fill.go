@@ -105,6 +105,13 @@ const boundBatchCapUnresolved = "batch-cap-unresolved"
 // variant's recent saturation held it at min(k1, k2) (decodePlannerPrice).
 const boundK2RecentSaturation = "k2-recent-saturation"
 
+// boundTargetNearFloor is the replica-capacity-decision line's boundBy
+// where SwitchDecodeAtPlannerFill would have priced the replica and the
+// planner's reader refused the TPOT target as within the line's own error
+// of its floor (whatif.TargetNearFloor): the k1/k2 path stands, as the
+// planner refuses the same target on the same reading.
+const boundTargetNearFloor = "target-near-floor"
+
 // plannerFillPrice is what SwitchDecodeAtPlannerFill made of one replica:
 // capacity, the KV it holds at the planner's fill, or 0 where the fill does
 // not price it; and heldBy, the boundBy naming why the k1/k2 path stands
@@ -123,6 +130,8 @@ func (c *cycle) decodePlannerPrice(rm domain.ReplicaMetrics, kvReq, outputTokens
 	switch {
 	case tokens > 0 && c.fillHeld[rm.VariantName]:
 		return plannerFillPrice{heldBy: boundK2RecentSaturation}
+	case c.fillRefusal == whatif.TargetNearFloor:
+		return plannerFillPrice{heldBy: boundTargetNearFloor}
 	case tokens == 0 && c.fillApplies(rm, params) && c.fillCapUnresolved(rm.VariantName, params):
 		return plannerFillPrice{heldBy: boundBatchCapUnresolved}
 	}
@@ -289,7 +298,12 @@ func fillSaturationHorizon(variantTimeout time.Duration) time.Duration {
 // over the ranks answers a mean fill, which the replica's whole KV holds: its
 // readings already carry the busiest rank's step at that mean, so dividing
 // again would price the busiest rank twice.
+//
+// c.fillRefusal is left the reason the planner's reader refused the fill
+// for rm, where it did, "" otherwise: decodePlannerPrice names a target
+// near the floor from it.
 func (c *cycle) decodePlannerCapacity(rm domain.ReplicaMetrics, kvReq, outputTokens float64, params *capacity.EngineParams) int64 {
+	c.fillRefusal = ""
 	if !c.fillApplies(rm, params) || c.fillCapUnresolved(rm.VariantName, params) {
 		return 0
 	}
@@ -317,8 +331,13 @@ func (c *cycle) decodePlannerCapacity(rm domain.ReplicaMetrics, kvReq, outputTok
 	// line is read below the band wherever its intercept was measured
 	// (whatif.MeasuredIntercept) and a floor was read.
 	d.Tier, d.BelowBand = c.itlTier[variant], c.fillBelowBand[variant]
-	fill, scale, ok := plannerFill(d, sloTPOTTarget(c.cfg), headroom)
-	if !ok {
+	// A target the line's floor clears by no more than the line's own error
+	// is refused (whatif.TargetNearFloor), as the planner refuses it on the
+	// same reading: the k1/k2 path stands.
+	d.FloorError = c.itlLineError[variant]
+	fill, scale, refused := plannerFill(d, sloTPOTTarget(c.cfg), headroom)
+	if refused != "" {
+		c.fillRefusal = refused
 		return 0
 	}
 	now := rm.KvUsageForITL()
@@ -405,7 +424,10 @@ func fillDecode(line itl.Model, cfg *config.ScalingPolicy, capacityTokens, kvReq
 // target's fill and divided again, decode was sized at 1/headroom of the
 // planner's figure, 18% more replicas at the default 0.85. A headroom
 // outside (0, 1] is read as 1: no operating point, scale 1, as before.
-func plannerFill(d whatif.Decode, tpot, headroom float64) (fill, scale float64, ok bool) {
+//
+// refused is the reader's reason where it refused, or noFill where it
+// answered no fill in (0, 1]; "" where it priced one.
+func plannerFill(d whatif.Decode, tpot, headroom float64) (fill, scale float64, refused whatif.Reason) {
 	if !(headroom > 0 && headroom <= 1) {
 		headroom = 1
 	}
@@ -425,9 +447,15 @@ func plannerFill(d whatif.Decode, tpot, headroom float64) (fill, scale float64, 
 	} else {
 		res = whatif.KneeRate(d)
 	}
+	if u, isRefusal := res.(whatif.Unanswerable); isRefusal {
+		return 0, 0, u.Reason
+	}
 	a, isAnswer := res.(whatif.Answer)
 	if !isAnswer || !(a.Basis.Fill > 0) || a.Basis.Fill > 1 {
-		return 0, 0, false
+		return 0, 0, noFill
 	}
-	return a.Basis.Fill, scale, true
+	return a.Basis.Fill, scale, ""
 }
+
+// noFill is plannerFill's refusal of an answer with no fill in (0, 1].
+const noFill whatif.Reason = "NoFill"

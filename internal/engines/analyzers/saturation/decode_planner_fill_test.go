@@ -43,7 +43,7 @@ func tpotFillPolicy(target time.Duration) *config.ScalingPolicy {
 func TestDecodeAtPlannerFill_TheFillIsThePlanners(t *testing.T) {
 	line := itl.Model{A: 0.04, B: 0.008}
 	cfg := tpotFillPolicy(32 * time.Millisecond)
-	fill, scale, ok := plannerFill(fillDecode(line, cfg, 376_480, 1250, 500, 256), 0.032, 1)
+	fill, scale, ok := fillOK(plannerFill(fillDecode(line, cfg, 376_480, 1250, 500, 256), 0.032, 1))
 	require.True(t, ok)
 	assert.InDelta(t, 0.6, fill, 1e-9)
 	assert.Equal(t, 1.0, scale, "a headroom of 1: no operating point")
@@ -55,23 +55,23 @@ func TestDecodeAtPlannerFill_TheFillIsThePlanners(t *testing.T) {
 	require.True(t, ok)
 	assert.InDelta(t, want.Basis.Fill, fill, 1e-12, "the fill does not depend on the replicas")
 
-	fill, _, ok = plannerFill(fillDecode(line, cfg, 376_480, 1250, 500, 64), 0.032, 1)
+	fill, _, ok = fillOK(plannerFill(fillDecode(line, cfg, 376_480, 1250, 500, 64), 0.032, 1))
 	require.True(t, ok)
 	assert.InDelta(t, 64*1250/376_480.0, fill, 1e-9, "the batch cap holds the fill")
 
 	knee, ok := whatif.KneeRate(whatif.Decode{Line: line, Band: whatif.FillBand{Lo: lo, Hi: hi}, CapacityTokens: 376_480,
 		KVPerRequest: 1250, OutputTokens: 500, ReplicaCap: 256, Replicas: 1}).(whatif.Answer)
 	require.True(t, ok)
-	fill, _, ok = plannerFill(fillDecode(line, cfg, 376_480, 1250, 500, 256), 0, 1)
+	fill, _, ok = fillOK(plannerFill(fillDecode(line, cfg, 376_480, 1250, 500, 256), 0, 1))
 	require.True(t, ok)
 	assert.InDelta(t, knee.Basis.Fill, fill, 1e-12, "no target: the knee's fill")
 	assert.InDelta(t, 240*1250/376_480.0, fill, 1e-9)
-	_, _, ok = plannerFill(fillDecode(line, cfg, 376_480, 1250, 500, 0), 0, 1)
+	_, _, ok = fillOK(plannerFill(fillDecode(line, cfg, 376_480, 1250, 500, 0), 0, 1))
 	assert.False(t, ok, "a zero cap is the reader's NoBatchCap")
 
-	_, _, ok = plannerFill(fillDecode(line, cfg, 376_480, 1250, 500, 256), 0.008, 1)
+	_, _, ok = fillOK(plannerFill(fillDecode(line, cfg, 376_480, 1250, 500, 256), 0.008, 1))
 	assert.False(t, ok, "a target at the intercept is met at no fill")
-	_, _, ok = plannerFill(fillDecode(itl.Model{}, cfg, 376_480, 1250, 500, 256), 0.032, 1)
+	_, _, ok = fillOK(plannerFill(fillDecode(itl.Model{}, cfg, 376_480, 1250, 500, 256), 0.032, 1))
 	assert.False(t, ok, "no line, no fill")
 }
 
@@ -193,7 +193,7 @@ func TestDecodeAtPlannerFill_PricedAtTodaysResidence(t *testing.T) {
 	// 36 ms, a fill of 0.7.
 	const capTokens, kvReq, out = 376_480.0, 1250.0, 500.0
 	cfg := tpotFillPolicy(36 * time.Millisecond)
-	fill, _, ok := plannerFill(fillDecode(line, cfg, capTokens, kvReq, out, 256), 0.036, 1)
+	fill, _, ok := fillOK(plannerFill(fillDecode(line, cfg, capTokens, kvReq, out, 256), 0.036, 1))
 	require.True(t, ok)
 	require.InDelta(t, 0.7, fill, 1e-9, "premise")
 	rate := fill * capTokens / kvReq / (out * line.ITLAt(fill))

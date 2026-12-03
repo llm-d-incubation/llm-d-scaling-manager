@@ -37,6 +37,14 @@ func (a *SaturationAnalyzer) ITLReadings(key string) itl.KeyReadings {
 	return a.itlTracker.Readings(key)
 }
 
+// ITLWindowKey is the key a variant's own ITL readings are filed under, the
+// one the analyzer reads its window by, whether or not a line was fitted
+// from it: the capacity planner's decode fallback reads the readings of a
+// variant whose report names no pricing key (SwitchDecodeFallbackLine).
+func (a *SaturationAnalyzer) ITLWindowKey(namespace, modelID, variant, accelerator string, gpus int) string {
+	return a.itlWindowKey(namespace, modelID, variant, accelerator, gpus)
+}
+
 // ITLOneSided is how the analyzer last priced the line filed under key
 // one-sided at the sequence cap (SwitchITLOneSidedAtCap): the admission's
 // one-sided fields, at its pricing k and its prior on B, for itl.Refit, and

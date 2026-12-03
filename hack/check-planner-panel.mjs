@@ -275,6 +275,10 @@ try {
   check("a bound reads as a bound, its band one side", atLeast.text === "≥ 40.0" && atLeast.band === "may read down to 30.0 r/s", JSON.stringify(atLeast));
   check("a wide band says so", panelLimit({refused: {reason: "X"}, estimate: {value: 40, source: "trend", band: {lo: 0.04, hi: 40000, factor: 1000, spread: 999, wide: true}}}).band === "band too wide to plan on");
   check("a priced limit reads as before", panelLimit({value: 24.4}).text === "24.4" && !panelLimit({value: 24.4}).fallback);
+  const onFallback = panelLimit({value: 16.5, flags: ["DecodeFallbackLine"], estimate: {value: 16.5, unit: "r/s", source: "decode-fallback-line",
+    reason: "priced on the decode fallback line", band: {lo: 6.42, hi: 42.4, factor: 2.57, spread: 1.57, coverage: 0.9, calibration: "pooled"}}});
+  check("a limit priced on the decode fallback line reads with its band and source", onFallback.value === 16.5 && onFallback.fallback &&
+    onFallback.text === "≈ 16.5" && onFallback.band === "±157 %" && /decode-fallback-line \(provisional\)/.test(onFallback.source), JSON.stringify(onFallback));
   const pinRow = panelGridRow(same[0], {ttft: {line: {atRate: {figure: {value: 0.5}}}}, limits: {fleet: pinned}}, 16.6, {});
   check("a fleet on the fallback figure meets the rate it serves, and says so", pinRow.meets && pinRow.max === 18.8 &&
     pinRow.maxText === "≈ 18.8 ±44 %" && /on the fallback figure/.test(pinRow.verdict), JSON.stringify(pinRow));

@@ -87,6 +87,7 @@ func TestSelfCheckReplaysTheStatedPromptCV(t *testing.T) {
 // an hour, so the check is not run; the steps it scored, and the line's
 // lead, still show the stated B replayed.
 func TestSelfCheckReplaysTheStatedITLB(t *testing.T) {
+	fallbackOff(t)
 	withSelfCheck(t)
 	recording := stair("ttft-staircase-b-on")
 	plain := selfCheckOf(t, "at-replicas", "--recording", recording)

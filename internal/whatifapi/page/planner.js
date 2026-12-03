@@ -74,6 +74,7 @@ const FLAG_WORDS = {
   BelowFittedBand: ["The fill is below the band the ITL line was fitted over: TPOT is read at the band's bottom, a safe floor.", "readings at lower fill"],
   KVBoundSlots: ["Decode slots are set by KV capacity, an approximation.", "nothing: a property of the fleet"],
   BorrowedLine: ["The ITL line was borrowed from another variant with the same engine configuration.", "this variant's own readings"],
+  DecodeFallbackLine: ["No full ITL line fits: decode is priced on a line through the floor read below the band with its readings' slope, provisional, with a calibrated band (a factor of 2.57 either way).", "a window where decode ran at more than one load"],
   HeldLine: ["The ITL line was held from an earlier fit: the window had too few readings.", "a window with more steady readings"],
   TierUnstable: ["Resamples fit the ITL line at another tier and move the answer by more than 5%.", "more steady readings"],
   LineNearGate: ["The ITL line sits near the tracker's gate; the answer does not care which side (informational).", "nothing"],

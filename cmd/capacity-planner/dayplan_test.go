@@ -39,8 +39,8 @@ var (
 // resolveKey names what resolve reads from a recording: the recording, the
 // inputs request the flags ask (the model, the variants, the self-check,
 // every switch and the experimental TTFT and TPOT models) and how those
-// models are fitted, and the class table, which chooses the models a source
-// is read with. Two command lines that resolve differently never share a
+// models are fitted, the class table, which chooses the models a source is
+// read with, and the switches a test turned (testReplaySwitches). Two command lines that resolve differently never share a
 // Resolved: one that left out the TPOT model handed a request another
 // model's decode series, or none.
 func resolveKey(f *dayPlanFlags) string {
@@ -52,7 +52,8 @@ func resolveKey(f *dayPlanFlags) string {
 		TTFT      whatifapi.TTFTModelOptions
 		TPOTSteps int
 		Classes   string
-	}{f.recording, in, ttft, tpotSteps, fmt.Sprintf("%+v", whatif.ModelByClass)})
+		Test      map[string]map[string]bool
+	}{f.recording, in, ttft, tpotSteps, fmt.Sprintf("%+v", whatif.ModelByClass), testReplaySwitches})
 	if err != nil {
 		panic(err)
 	}
@@ -167,6 +168,7 @@ func dayJSON(t *testing.T, args ...string) (*whatifapi.DayPlanResponse, int) {
 // bound, with no prefill figure, and a refused decode knee sizes nothing,
 // names why and exits 3.
 func TestDayPlanStaircaseRefusals(t *testing.T) {
+	fallbackOff(t)
 	onlyDecode, code := dayJSON(t, "--recording", stair("ttft-staircase-b-on"))
 	assert.Equal(t, 3, code)
 	require.Len(t, onlyDecode.Refused, 1)
@@ -222,6 +224,7 @@ func TestDayPlanStaircaseRefusals(t *testing.T) {
 // every bucket (three-pods: 17 prefill + 1 decode at the busiest). Asked
 // with no TPOT, the same.
 func TestDayPlanUnpricedDecodeSizesNothing(t *testing.T) {
+	fallbackOff(t)
 	for name, c := range map[string]struct {
 		recording, tpot string
 		want            []string

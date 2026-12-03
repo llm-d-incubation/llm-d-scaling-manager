@@ -382,6 +382,7 @@ func TestProperty_EveryReasonHasACase(t *testing.T) {
 			Buckets: []HistogramBucket{{UpperEdge: 0.05, Count: 100}}, Sum: 1, Count: 100,
 		}}, 0.9),
 		TargetBelowFloor: rateFor(d, TPOTTarget{Seconds: 0.002}, 0.85),
+		TargetNearFloor:  rateFor(with(func(c *Decode) { c.FloorError = 0.01 }), TPOTTarget{Seconds: 0.004}, 0.85),
 		Saturated:        FillAtRate(d, knee),
 		NoDecodeReplicas: KneeRate(with(func(c *Decode) { c.Replicas = 0 })),
 		MalformedHistogram: ratioFrom([]TPOTWindow{{

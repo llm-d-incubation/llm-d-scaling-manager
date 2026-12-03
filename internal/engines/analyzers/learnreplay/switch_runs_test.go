@@ -1505,6 +1505,10 @@ var earlierSeams = withMoves(kvAboveContextSeamMoves, withMoves(queueDrainSeamMo
 	// golden replay runs them off. Their unit tests hold them (heldBy).
 	saturation.SwitchDemandAtSizedRate:           nil,
 	saturation.SwitchITLFloorInterceptIdentified: nil,
+	// The planner's decode fallback line: planner-only, off from the
+	// constructor; read by the planner's answer, not the replay, so no
+	// learner golden moves. Its unit tests hold it.
+	saturation.SwitchDecodeFallbackLine: nil,
 	// llm-d-incubation/llm-d-scaling-manager#302 holds the derived mu, and
 	// the planner's batch cap, to the batch the step budget runs: both off
 	// from the constructor, so every golden replay runs them off, and off
@@ -1919,6 +1923,15 @@ var heldBy = map[string][]heldTest{
 		{"../../allocation", "TestRoleWiseScaleDown_OffTheCouplingHoldsDecode"},
 		{"../../allocation", "TestRoleWiseScaleDown_AGrowingRoleIsNotShed"},
 		{"../../allocation", "TestRoleWiseScaleDown_TheGreedyOptimizerToo"},
+	},
+	// The planner's decode fallback line: off from the constructor, and the
+	// line, its band and the planner's price on it run on and off.
+	saturation.SwitchDecodeFallbackLine: {
+		{"../saturation", "TestPlannerSwitches_OffFromTheConstructor"},
+		{"../../../signals/itl", "TestFallbackLine_ThroughTheFloorRecoversTheLine"},
+		{"../../../whatifapi", "TestFigureOf_ADecodeFallbackFigureCarriesItsBand"},
+		{"../../../../cmd/capacity-planner", "TestDecodeFallback_PricesADecodeWithNoFullFit"},
+		{"../../../../cmd/capacity-planner", "TestDecodeFallback_LeavesAFittedOrStatedLineAlone"},
 	},
 	// Audit row 4: off from the constructor, and the fill and the price run
 	// on and off.
