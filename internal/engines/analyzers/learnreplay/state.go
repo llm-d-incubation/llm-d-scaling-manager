@@ -688,6 +688,10 @@ type shapeSample struct {
 // 120 per rank, 0.034 ms per sequence) to read it, so a recording of one
 // shape cannot. A replay turns it on by name.
 //
+// saturation.SwitchITLLineMeanFillSEGate is listed off until its
+// pre-registered DEV score: the decode line read per group at its
+// minute-mean fill, its full fit gated on the slope's standard error.
+//
 // Three planner-only switches are listed off, so that one list names them
 // (issue llm-d-incubation/llm-d-scaling-manager#561):
 //
@@ -790,6 +794,7 @@ func PlannerSwitches() map[string]map[string]bool {
 		saturation.SwitchITLSequenceAxis:              false,
 		saturation.SwitchITLAggregatedPrefillShare:    false,
 		saturation.SwitchITLLineRowWeighted:           false,
+		saturation.SwitchITLLineMeanFillSEGate:        false,
 		saturation.SwitchFloorTrustOnShrinkingQueue:   true,
 		saturation.SwitchStartKeepsAdmittedStarts:     true,
 		saturation.SwitchITLBaselineFromFloor:         false,
@@ -1571,6 +1576,9 @@ func (vs *VariantState) refit() {
 		adm = vs.analyzerOneSided
 	}
 	adm.OLSLatched = vs.Tier == whatif.TierOLS && vs.Readings.OLSLatched
+	// The readings are judged by the gate their windows were made under
+	// (saturation.SwitchITLLineMeanFillSEGate).
+	adm.SlopeSEGate = vs.Readings.SlopeSEGate
 	if got := itl.Refit(vs.Readings.All, vs.Readings.Steady, vs.Baseline, vs.MinSettled, adm); got.Tier != "" && sameLine(got.Model, vs.Line) {
 		vs.Tier, vs.LineReadings, vs.Refitted, vs.OneSided = got.Tier, got.Read, true, adm
 		return

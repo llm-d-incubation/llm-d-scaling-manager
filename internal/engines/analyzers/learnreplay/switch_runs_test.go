@@ -1509,6 +1509,11 @@ var earlierSeams = withMoves(kvAboveContextSeamMoves, withMoves(queueDrainSeamMo
 	// constructor; read by the planner's answer, not the replay, so no
 	// learner golden moves. Its unit tests hold it.
 	saturation.SwitchDecodeFallbackLine: nil,
+	// The planner's decode line read per group at its minute-mean fill,
+	// its full fit gated on the slope's error: planner-only, off from the
+	// constructor, so the controller's goldens run it off and none moves;
+	// the planner's goldens move with it. Its unit tests hold it.
+	saturation.SwitchITLLineMeanFillSEGate: nil,
 	// llm-d-incubation/llm-d-scaling-manager#302 holds the derived mu, and
 	// the planner's batch cap, to the batch the step budget runs: both off
 	// from the constructor, so every golden replay runs them off, and off
@@ -1938,6 +1943,19 @@ var heldBy = map[string][]heldTest{
 		{"../../../whatifapi", "TestFigureOf_ADecodeFallbackFigureCarriesItsBand"},
 		{"../../../../cmd/capacity-planner", "TestDecodeFallback_PricesADecodeWithNoFullFit"},
 		{"../../../../cmd/capacity-planner", "TestDecodeFallback_LeavesAFittedOrStatedLineAlone"},
+	},
+	// The decode line per group at its minute-mean fill, gated on the
+	// slope's error: off from the constructor, and the gate, the window,
+	// the floor and the reading unit run on and off.
+	saturation.SwitchITLLineMeanFillSEGate: {
+		{"../saturation", "TestPlannerSwitches_OffFromTheConstructor"},
+		{"../saturation", "TestITLLineMeanFillSEGate_AGroupIsOneReading"},
+		{"../saturation", "TestITLLineMeanFillSEGate_TheFloorIsTheGatesUnlessStated"},
+		{"../../../signals/itl", "TestTracker_SlopeSEGateFitsANarrowFleet"},
+		{"../../../signals/itl", "TestTracker_SlopeSEGateWindowHoldsThirtyMinutes"},
+		{"../../../signals/itl", "TestTracker_SlopeSEGateRefusesAFlatNoisyFleet"},
+		{"../../../signals/itl", "TestSlopeRelSE_CountsAReplicaMinuteOnce"},
+		{"../../../signals/itl", "TestRefit_SlopeSEGateReadsTheKeptGate"},
 	},
 	// Audit row 4: off from the constructor, and the fill and the price run
 	// on and off.

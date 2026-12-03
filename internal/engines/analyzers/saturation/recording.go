@@ -138,7 +138,7 @@ func (a *SaturationAnalyzer) WithRecorder(rec *learnrec.Recorder) *SaturationAna
 // SwitchPrefillALowLoadByRate, SwitchPrefillAMedianOverhead,
 // SwitchITLAdaptiveBandFloor,
 // SwitchITLHoldSteadySlope, SwitchITLLineAtFloor, SwitchITLBandIntercept, SwitchITLBandConformal, SwitchMoEBusiestRank,
-// SwitchITLLineRowWeighted,
+// SwitchITLLineRowWeighted, SwitchITLLineMeanFillSEGate,
 // SwitchITLBatchTerm, SwitchTPOTRatioCensored,
 // SwitchDecodeResidencePull, SwitchDecodeBurstFill,
 // SwitchBacktestStepOutputDispersion, SwitchITLSequenceAxis, SwitchITLAggregatedPrefillShare,
@@ -355,6 +355,10 @@ func (a *SaturationAnalyzer) switchFields() map[string]*bool {
 		// The planner's ITL line weighted by what each point is a mean over
 		// (itl_line_row_weighted.go). Off from the constructor.
 		SwitchITLLineRowWeighted: &a.itlLineRowWeighted,
+		// The planner's decode line read per group at its minute-mean
+		// fill, its full fit gated on the slope's error
+		// (itl_line_mean_fill.go). Off from the constructor.
+		SwitchITLLineMeanFillSEGate: &a.itlMeanFillSEGate,
 		// Issue llm-d-incubation/llm-d-scaling-manager#312: a data-parallel
 		// MoE engine's line read at its busiest rank (moe_busiest_rank.go).
 		// Off from the constructor.

@@ -27,8 +27,10 @@ import (
 //     over BusyWindow and the queued minutes over Retention, so the two
 //     counts are not compared (Estimate).
 //  2. The peak under a queue: the highest rate sustained over PeakRun
-//     minutes, each with a queue on some sample. A lower bound. A peak with
-//     no queue is the offered load, not capacity, and is not used.
+//     minutes, each with a queue on some sample, the pod's own or the
+//     router's flow-control queue (Cycle.RouterHeld), where flow control
+//     holds the wait the engine would otherwise queue. A lower bound. A
+//     peak with no queue is the offered load, not capacity, and is not used.
 //  3. The back-pressure bound (Cycle.Bound). A lower bound.
 //
 // With Cycle.VPFloorServed a lower bound (2, 3, or busy minutes of a

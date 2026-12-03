@@ -438,6 +438,9 @@ func (c *cycle) observePrefill() {
 		}
 	}
 	view := &prefill.Settle{View: a.settleView(), Model: settleModel(c.input.Namespace, c.input.ModelID)}
+	// The router's flow-control queue holds the model's wait where flow
+	// control keeps it from the engines (prefill.Cycle.RouterHeld).
+	routerHeld := c.input.SchedulerQueue != nil && c.input.SchedulerQueue.QueueSize > 0
 	for _, variant := range slices.Sorted(maps.Keys(rows)) {
 		var engine inferenceengine.Engine
 		params := engineParamsFor(a, c.input.Namespace, c.input.ModelID, variant)
@@ -460,7 +463,7 @@ func (c *cycle) observePrefill() {
 		now := a.now()
 		est := a.prefillObserver.Observe(prefill.Cycle{
 			Key: key, Engine: engine, Disaggregated: true, Rows: rows[variant],
-			QueueMin: queueMin, KVFull: kvFullPods, DownstreamSaturated: c.decodeSaturated,
+			QueueMin: queueMin, KVFull: kvFullPods, DownstreamSaturated: c.decodeSaturated, RouterHeld: routerHeld,
 			Bound: bounds[variant], Settle: view, ALineOnly: !a.prefillAQuadratic,
 			ALowLoadPerRank: a.prefillALowLoadPerRank, AFromTiming: a.prefillAEngineTiming,
 			QueueByCapacity: a.prefillQueueByCapacity, FBusyMinutes: a.prefillFBusyMinutes, FLoadCurve: a.prefillFLoadCurve,

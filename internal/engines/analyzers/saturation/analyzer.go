@@ -576,6 +576,10 @@ type SaturationAnalyzer struct {
 	// itlLineRowWeighted is SwitchITLLineRowWeighted: off from the
 	// constructor, planner-only (learnreplay.PlannerSwitches).
 	itlLineRowWeighted bool
+	// itlMeanFillSEGate is SwitchITLLineMeanFillSEGate
+	// (itl_line_mean_fill.go): off from the constructor, so the controller
+	// fits as before.
+	itlMeanFillSEGate bool
 	// prefillFPooledMinutes is SwitchPrefillFPooledMinutes: off from the
 	// constructor, planner-only (learnreplay.PlannerSwitches).
 	prefillFPooledMinutes bool

@@ -62,3 +62,40 @@ func TestCapacity_AQueuedSourceWinsOverTheUnqueuedPeak(t *testing.T) {
 	assert.Equal(t, 5000.0, est.VP, "the floor is VPFloorServed's, off here")
 	assert.Empty(t, est.VPLowerBoundReason)
 }
+
+// routerHeldRun is unqueuedRun with the router's flow-control queue holding
+// requests on every minute (Cycle.RouterHeld), and the engine's least
+// waiting count read at zero, as a pod behind a held gate reads it.
+func routerHeldRun(rates ...float64) Estimate {
+	cs := queuedMinutes(rates...)
+	for i := range cs {
+		cs[i].Rows[0].QueueLength = 0
+		cs[i].QueueMin = map[string]float64{"p-0": 0}
+		cs[i].RouterHeld = true
+		cs[i].VPFloorServed = true
+		cs[i].VPServedUnqueued = true
+	}
+	return run(NewObserver(), cs...)
+}
+
+// Flow control moves the wait from the engine to the router: a prefill pod
+// serving flat out behind a held router queue reads no waiting request of
+// its own. Its minutes are queued, so V_P is the peak under a queue, which
+// prices a TTFT, not the served peak of a fleet that never queued, which
+// does not. It stays a lower bound, and no minute is busy: busy minutes
+// need the engine's own queue.
+func TestCapacity_ARouterHeldQueueIsAQueue(t *testing.T) {
+	est := routerHeldRun(30000, 30000, 30000, 30000)
+	assert.Empty(t, est.VPRefused)
+	assert.Equal(t, SourcePeakUnderQueue, est.VPSource)
+	assert.Equal(t, 30000.0, est.VP)
+	assert.True(t, est.VPLowerBound)
+	assert.Empty(t, est.VPLowerBoundReason, "not NeverQueued: the requests queued, at the router")
+	assert.Zero(t, est.VPBusyMinutes)
+	assert.Equal(t, 4, est.VPQueuedMinutes)
+
+	// The same minutes without the router's queue never queued.
+	free := unqueuedRun(true, 30000, 30000, 30000, 30000)
+	assert.Equal(t, SourceServedPeak, free.VPSource)
+	assert.Equal(t, NeverQueued, free.VPLowerBoundReason)
+}

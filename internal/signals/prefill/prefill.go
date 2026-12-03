@@ -183,6 +183,15 @@ type Cycle struct {
 	// DownstreamSaturated says decode is back-pressuring prefill this cycle:
 	// the test computeK2 applies (k2ReasonObsDownstream).
 	DownstreamSaturated bool
+	// RouterHeld says the router's flow-control queue held requests of the
+	// model this cycle (domain.AnalyzerInput.SchedulerQueue above zero).
+	// Flow control moves the wait from the engine to the router: the gate
+	// keeps a pod's in-flight count low, so a prefill pod serving flat out
+	// behind a held queue reads no waiting request of its own. A minute the
+	// router held is queued for V_P's peak under a queue (a lower bound, as
+	// any peak under a queue is), and not busy: a busy minute needs the
+	// engine's own least waiting count above zero (QueueMin).
+	RouterHeld bool
 	// Bound is the saturation analyzer's back-pressure bound.
 	Bound Bound
 	// Settle is the settle tracker; nil admits every Ready replica as
@@ -491,7 +500,8 @@ type sample struct {
 	rate   float64
 	rateOK bool
 	// queued: the queue was above zero on some sample of the minute; with
-	// Cycle.QueueByCapacity, its capacity part (queuedForCapacity).
+	// Cycle.QueueByCapacity, its capacity part (queuedForCapacity); or the
+	// router held requests of the model (Cycle.RouterHeld).
 	queued bool
 	// busy: above zero on every sample, with decode not back-pressuring and
 	// the pod's KV not full.
@@ -670,7 +680,7 @@ func (o *Observer) Observe(c Cycle) Estimate {
 			s.whole, s.hit = rowWholePrompt(rm)
 		}
 		s.rate, s.rateOK = computedRate(rm, sglang)
-		s.queued = queuedForCapacity(rm, c.QueueByCapacity)
+		s.queued = queuedForCapacity(rm, c.QueueByCapacity) || c.RouterHeld
 		// A pod QueueMin does not name reads zero, which is not busy.
 		qmin := c.QueueMin[rm.PodName]
 		s.busy = finitePositive(qmin) && s.queued && !c.DownstreamSaturated && !c.KVFull[rm.PodName]

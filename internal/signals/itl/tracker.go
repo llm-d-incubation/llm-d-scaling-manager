@@ -331,12 +331,16 @@ func (t *Tracker) Observe(key, variant string, rows []domain.ReplicaMetrics, adm
 	if !ok {
 		// The windows span the whole cache: the band is the Admission's,
 		// applied below, where a capped replica's reading may pass it.
-		w = newKeyWindow(DefaultWindowMaxSize)
+		// Their size, and the steady window's rule, are the admission's
+		// (Admission.SlopeSEGate).
+		size, _ := adm.windowSizes()
+		w = adm.newKeyWindow(size)
 		t.windows[key] = w
 	}
 	sw, ok := t.steady[key]
 	if !ok {
-		sw = newKeyWindow(DefaultSteadyWindowMaxSize)
+		_, size := adm.windowSizes()
+		sw = adm.newKeyWindow(size)
 		t.steady[key] = sw
 	}
 	traces, ok := t.traces[key]
@@ -975,7 +979,9 @@ type Refitted struct {
 // in time order, as Readings returns them. baseline is the intercept the
 // pinned fit pins, and minSettled the steady gate's MinSettledSamples (0 is
 // the default). The steady readings are ready as the steady window judges
-// them: DefaultMinSamples of them, spread DefaultMinKSpread. Nothing is
+// them: DefaultMinSamples of them, spread DefaultMinKSpread, or under
+// oneSided.SlopeSEGate (KeyReadings.SlopeSEGate) the slope's error gate
+// (Admission.setReady). Nothing is
 // remembered: the what-if planner bands a line by refitting resamples of
 // its readings (internal/signals/whatif, BootstrapLines).
 //
@@ -983,8 +989,8 @@ type Refitted struct {
 // one-sided as Observe does under that admission while the key has no
 // learned B: the caller passes it for such a key only, with baseline
 // DefaultBaselineSec. Only the one-sided fields are read (OneSidedAt, BPrior,
-// OneSidedTarget, and MinK and MaxK with a target), and OLSLatched, which
-// judges the steady readings by the clear values. The zero Admission is
+// OneSidedTarget, and MinK and MaxK with a target), OLSLatched, which
+// judges the steady readings by the clear values, and SlopeSEGate. The zero Admission is
 // the pinned fit alone. Without it a refit of a line Observe priced
 // one-sided pins the default B alone, and prices under the line the
 // controller priced (issue ev-shindin/llm-scaling-manager#467).
@@ -992,7 +998,7 @@ func Refit(obs, steady []Observation, baseline float64, minSettled int, oneSided
 	if minSettled <= 0 {
 		minSettled = DefaultMinSettledSamples
 	}
-	fullFit := ready(steady, DefaultMinSamples, DefaultMinKSpread) || (oneSided.OLSLatched && clearReady(steady))
+	fullFit := oneSided.setReady(steady) || (oneSided.OLSLatched && oneSided.clearReady(steady))
 	c := chooseFit(obs, steady, fullFit, baseline, minSettled)
 	out := Refitted{Model: c.model, Tier: c.tier, Hold: c.hold, Read: c.read}
 	if oneSided.OneSidedAboveKSat && c.tier == TierPinnedB {
@@ -1624,6 +1630,9 @@ type KeyReadings struct {
 	// OLSLatched is set while the key's tier latch stands at the full fit
 	// (Admission.TierHysteresis): a refit judges Steady by the clear values.
 	OLSLatched bool
+	// SlopeSEGate is set when the key's windows were made under the slope's
+	// error gate (Admission.SlopeSEGate): a refit judges Steady by it.
+	SlopeSEGate bool
 }
 
 // Readings is a copy of the readings filed under key; every window is nil
@@ -1635,7 +1644,8 @@ func (t *Tracker) Readings(key string) KeyReadings {
 	return KeyReadings{
 		All: observationsOf(t.windows[key]), Steady: observationsOf(t.steady[key]),
 		Above: observationsOf(t.above[key]), AboveSteady: observationsOf(t.aboveSteady[key]),
-		OLSLatched: t.latches[key].tier == TierOLS,
+		OLSLatched:  t.latches[key].tier == TierOLS,
+		SlopeSEGate: t.steady[key] != nil && t.steady[key].maxSlopeRelSE > 0,
 	}
 }
 

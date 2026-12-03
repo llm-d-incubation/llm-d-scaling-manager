@@ -109,6 +109,11 @@ type Window struct {
 	minKSpread   float64
 	minK         float64
 	maxK         float64
+	// maxSlopeRelSE, above zero, is the gate's rule for Ready in place of
+	// the spread (Admission.SlopeSEGate): set on a key's windows made under
+	// the gate, so a refit of their readings knows the rule they were judged
+	// by (KeyReadings.SlopeSEGate).
+	maxSlopeRelSE float64
 }
 
 // NewWindow creates a window with the given configuration.
@@ -182,8 +187,13 @@ func kSpread(obs []Observation) float64 {
 
 // Ready returns true when the window contains at least minSamples observations
 // AND the k-spread is at least minKSpread. Both conditions must hold before the
-// window is suitable for OLS fitting.
+// window is suitable for OLS fitting. On a window made under the slope's
+// error gate (Admission.SlopeSEGate) the slope's relative standard error
+// takes the spread's place (seReady).
 func (w *Window) Ready() bool {
+	if w.maxSlopeRelSE > 0 {
+		return seReady(w.observations, w.minSamples, w.maxSlopeRelSE)
+	}
 	return ready(w.observations, w.minSamples, w.minKSpread)
 }
 

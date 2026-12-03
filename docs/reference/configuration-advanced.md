@@ -97,6 +97,7 @@ controller by default.
 | `itl-aggregated-prefill-share` | saturation | off | off | Takes an aggregated pod's prefill share out of the running-sequence ITL line. Does nothing without `itl-sequence-axis`. |
 | `itl-band-conformal` | saturation | off | on | The planner widens a TPOT's ITL band by the conformal quantile calibrated for the fleet's class. The controller prices no ITL band from it. |
 | `itl-band-intercept` | saturation | off | on | The planner's bootstrap bands include the error of a pinned ITL line's intercept. The controller prices no band from it. |
+| `itl-line-mean-fill-se-gate` | saturation | off | off | Reads a decode group's ITL as one reading at its minute-mean fill, takes the full line when the slope's standard error is under a tenth of it (not when the fill spreads 0.30), from 30 minutes of readings, with the band's floor at 0.05 where the policy states none. Moves every decode line. Pre-registered; off until scored. |
 | `itl-line-row-weighted` | saturation | off | off | Weights each reading of the ITL line by its replica's token rate. Failed its check; leave it off. |
 | `itl-sequence-axis` | saturation | off | off | Fits the decode ITL line by running sequences where the KV fill cannot carry it. Missed its check; leave it off. |
 | `queue-drain-fluid-after-start` | saturation | off | on | Prices a queue's drain from when the ordered capacity lands, not from the order. |
