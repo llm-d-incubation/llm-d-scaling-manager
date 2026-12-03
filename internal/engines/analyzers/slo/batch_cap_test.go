@@ -120,6 +120,13 @@ func pricedDetail(t *testing.T, params capacity.EngineParams, edit func(*Analyze
 			ModelID: "m", Namespace: "ns", Config: policy(44*time.Millisecond, 0), ArrivalRate: 2,
 			VariantStates: []domain.VariantReplicaState{batchCapAgg}, ReplicaMetrics: cycleRows("agg", i),
 		}
+		// A speculating engine's rows read their accepted drafts, or they offer
+		// the line no reading (itl_per_token.go).
+		if params.SpeculatesPerStep() {
+			for j := range in.ReplicaMetrics {
+				in.ReplicaMetrics[j].SpecAcceptedPerStep, in.ReplicaMetrics[j].SpecAcceptedPerStepKnown = 1, true
+			}
+		}
 		_, err := a.Analyze(context.Background(), in)
 		require.NoError(t, err)
 		clock = clock.Add(15 * time.Second)
