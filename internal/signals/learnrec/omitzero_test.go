@@ -70,7 +70,7 @@ func TestCodec_R1FieldsAreLeftOutWhileZero(t *testing.T) {
 			"ProcessingBuckets", "ProcessingSumRate", "ProcessingCountRate", "RenderSumRate", "RenderCountRate",
 			"PrefixPredictedTokenRate", "PrefixBestAvailableTokenRate", "Endpoints", "PrefixProducers",
 			"InputTokenBuckets", "CachedTokenBuckets", "OutputTokenBuckets", "PrefixPredictedBuckets"},
-		reflect.TypeFor[Input](): {"RouterLatency", "FlowControlPools"},
+		reflect.TypeFor[Input](): {"RouterLatency", "FlowControlPools", "MemoryFloor"},
 	}
 	for typ, added := range r1 {
 		var tagged []string
