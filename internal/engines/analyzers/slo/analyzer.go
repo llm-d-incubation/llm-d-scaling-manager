@@ -789,6 +789,8 @@ func (a *Analyzer) priceVariant(input domain.AnalyzerInput, vs domain.VariantRep
 	// the old engine's readings are neither refitted nor held as the new one's.
 	args := params.ArgsTag()
 	rows, held := a.lineRows(input, fleet, key, vs.VariantName)
+	// The line in time per token, as the TPOT it prices (itl_per_token.go).
+	rows = perTokenRows(rows, vs.VariantName, params)
 	d.rolloutHeld = held
 	if held {
 		args = a.heldArgs(key, args)

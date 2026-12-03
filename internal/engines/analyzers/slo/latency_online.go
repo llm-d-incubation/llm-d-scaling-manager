@@ -358,7 +358,9 @@ func (a *Analyzer) observeOnline(input domain.AnalyzerInput, fleet fleetReading,
 		ttftRows = servingRows(input, out.ttftVariant)
 	}
 	if out.tpotVariant != "" {
-		tpotRows = servingRows(input, out.tpotVariant)
+		// Per token, as the router's TPOT the anchors read (itl_per_token.go).
+		tpotRows = perTokenRows(servingRows(input, out.tpotVariant), out.tpotVariant,
+			a.engineParams(input.Namespace, input.ModelID, out.tpotVariant))
 	}
 	st := &prefill.Settle{View: a.settleView(), Model: utils.GetNamespacedKey(input.Namespace, input.ModelID)}
 	sglang := out.ttftVariant != "" && a.sglang(input, []string{out.ttftVariant})
