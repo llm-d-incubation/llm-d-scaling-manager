@@ -42,7 +42,8 @@ import (
 // prefillEstimates: a handle to the saturation analyzer's stash, whose
 // forget deletes the variant's entry there; fitMixtureWindow and
 // fitTPOTWindow, the v2 learners' fits; classModels, the class table they
-// choose by). A test holds every field
+// choose by; plannerFitter, the planner fitter SwitchSizesOnPlannerFit
+// asks, which keeps its own window). A test holds every field
 // that is not a plain value to one of the three lists
 // (TestForget_EveryFieldIsClassified).
 
