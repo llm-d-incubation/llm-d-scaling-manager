@@ -641,7 +641,7 @@ type shapeSample struct {
 // stable across days (s0 0.33 to 0.48 s, s1 58 to 97 us a token) and prices
 // TTFT where V_P was refused with no figure under 0.8 of measured, but the
 // busy ranks confirm it on 9 folds of 20 only, those TTFT figures read a
-// median 1.3 to 3.0 times what was measured (the band around the law
+// median 1.3 to 3.2 times what was measured (the band around the law
 // covers 7% of the steps), and on two lab staircases of dense engines it
 // put the prefill knee 13% and 44% above the measured one. It stays off;
 // off from the controller's constructor too (issue
