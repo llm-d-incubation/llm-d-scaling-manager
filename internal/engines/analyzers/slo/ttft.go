@@ -625,6 +625,10 @@ func (a *Analyzer) priceTTFTVariants(logger logr.Logger, input domain.AnalyzerIn
 
 	prefillRows := rowsOf(fleet.rows, prefills)
 	decodeRows := rowsOf(fleet.rows, decodes)
+	// The decode term's ITL per token, as the line's (itl_per_token.go).
+	for _, v := range decodes {
+		decodeRows = perTokenRows(decodeRows, v, a.engineParams(input.Namespace, input.ModelID, v))
+	}
 	modelPrompt, _ := prefill.MeanEffectivePrompt(prefillRows, a.sglang(input, prefills))
 	// One decode variant's measured TTFT, with no decode line to price:
 	// several behind one prefill variant are not told apart.
