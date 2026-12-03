@@ -129,6 +129,7 @@ var notOnTheTTFTPath = map[string]string{
 	"MeanBoundedTPOTPercentile":     "TPOT",
 	"HeldLine":                      "decode line",
 	"LineNearGate":                  "decode line",
+	"DecodeFallbackLine":            "decode line: the planner's fallback line (saturation.SwitchDecodeFallbackLine, planner only)",
 	"TierUnstable":                  "decode line",
 	"TransferHeld":                  "joint model",
 	"VPFromPlateau":                 "planner only: the controller never reads V_P from the occupancy plateau",
