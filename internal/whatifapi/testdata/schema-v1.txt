@@ -3452,6 +3452,14 @@ report.shapes[].table[].fromConcurrency.lowerBound boolean
 report.shapes[].table[].fromConcurrency.rate number
 report.shapes[].table[].label string
 report.shapes[].table[].load string
+report.shapes[].table[].prefillTier object
+report.shapes[].table[].prefillTier.computedTokens number
+report.shapes[].table[].prefillTier.gapSource string
+report.shapes[].table[].prefillTier.gpuHit number
+report.shapes[].table[].prefillTier.holdSeconds number
+report.shapes[].table[].prefillTier.reusable number
+report.shapes[].table[].prefillTier.tierHit number
+report.shapes[].table[].prefillTier.totalHit number
 report.shapes[].table[].rate number
 report.shapes[].table[].shareOfKnee number
 report.shapes[].table[].tpotMean Figure
