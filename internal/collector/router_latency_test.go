@@ -276,7 +276,8 @@ func TestCollectRouterLatency_CountsAFailedQuery(t *testing.T) {
 	assert.Nil(t, NewReplicaMetricsCollector(failing, nil, nil, nil, nil).
 		CollectRouterLatency(context.Background(), "model-a", "ns"))
 
-	assert.Equal(t, 3.0, errorsOfType(t, registry, constants.QueryTypeRouterLatency), "one per failed query")
+	assert.Equal(t, 7.0, errorsOfType(t, registry, constants.QueryTypeRouterLatency),
+		"one per failed query: the slo analyzer's three and the four coordinator phases")
 	assert.Zero(t, errorsOfType(t, registry, constants.QueryTypeLearnerRecording), "recording off: nothing record-only ran")
 }
 

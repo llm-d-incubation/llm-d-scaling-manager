@@ -1,6 +1,8 @@
 package registration
 
 import (
+	"strings"
+
 	ctrl "sigs.k8s.io/controller-runtime"
 
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/collector/source"
@@ -99,6 +101,28 @@ const (
 	QuerySLORouterOutputTokenBuckets     = "slo_router_output_token_buckets"
 	QuerySLORouterPrefixPredictedBuckets = "slo_router_prefix_predicted_buckets"
 
+	// QuerySLORouterPrefillPhaseBuckets, QuerySLORouterPrefillPhaseSum and
+	// QuerySLORouterPrefillPhaseCount are the request-duration histogram of
+	// the EPPs that serve a coordinator's prefill-phase calls only
+	// (router_layout.go, prefillPhaseEPPs), as per-second bucket rates and
+	// the rates of its _sum and _count, per model: the prefill phase of a
+	// coordinated request, from the EPP receiving the call to its one-token
+	// answer. QuerySLORouterCoordinatorOverhead is the coordinator's mean
+	// time per request outside every EPP, seconds (coordinatorOverhead).
+	// The collector combines them with the decode phase's TTFT into the
+	// client's (collector combineTTFTPhases) where the coordinator exports
+	// no TTFT of its own. They return nothing outside a coordinated
+	// namespace, so a single-EPP layout reads as before.
+	QuerySLORouterPrefillPhaseBuckets = "slo_router_prefill_phase_buckets"
+	QuerySLORouterPrefillPhaseSum     = "slo_router_prefill_phase_sum"
+	QuerySLORouterPrefillPhaseCount   = "slo_router_prefill_phase_count"
+	QuerySLORouterCoordinatorOverhead = "slo_router_coordinator_overhead"
+
+	// TTFTSourceLabel is the label the TTFT queries' coordinator series
+	// carry, set to "coordinator": the collector reads the TTFT's source
+	// from it.
+	TTFTSourceLabel = "ttft_source"
+
 	// SLORouterWindow is the rate window of the queries above. Five
 	// minutes, not the one minute the engine queries use: a percentile and an
 	// attainment need enough requests to mean anything, and the analyzer
@@ -120,29 +144,76 @@ const (
 //
 // Rate inside the sum, never the other way round, so a counter reset on one
 // EPP replica cannot read as a burst on the model.
+//
+// Behind a coordinator (router_layout.go) the TTFT is the coordinator's
+// where it exports one, and otherwise the decode-phase EPPs': a prefill
+// phase's call is not streamed, so it never reached the streaming TTFT, and
+// a decode phase's starts when the prefill has ended. The processing,
+// render and per-request token series are read from the decode-phase EPPs,
+// one observation per request. The TPOT is unaffected: only a decode phase
+// streams tokens.
+var (
+	sloRouterTTFTBuckets = routerTTFT("bucket", "model_name", "target_model_name", "le")
+	sloRouterTTFTSum     = routerTTFT("sum", "model_name", "target_model_name")
+	sloRouterTTFTCount   = routerTTFT("count", "model_name", "target_model_name")
+
+	sloRouterProcessingBuckets = `sum by (le) (` +
+		eppDecodePhaseRate("llm_d_epp_request_processing_duration_seconds_bucket", "") + `)`
+	sloRouterProcessingSum = `sum(` +
+		eppDecodePhaseRate("llm_d_epp_request_processing_duration_seconds_sum", "") + `)`
+	sloRouterProcessingCount = `sum(` +
+		eppDecodePhaseRate("llm_d_epp_request_processing_duration_seconds_count", "") + `)`
+	sloRouterRenderSum = `sum(` +
+		eppDecodePhaseRate("llm_d_epp_token_producer_render_duration_seconds_sum", "") + `)`
+	sloRouterRenderCount = `sum(` +
+		eppDecodePhaseRate("llm_d_epp_token_producer_render_duration_seconds_count", "") + `)`
+
+	// The router's per-request token histograms (llm-d router v1.0.0, labels
+	// model_name, target_model_name, fairness_id and priority), summed over
+	// fairness_id and priority.
+	sloRouterInputTokenBuckets  = routerTokenBuckets("llm_d_epp_request_input_tokens_bucket")
+	sloRouterCachedTokenBuckets = routerTokenBuckets("llm_d_epp_request_cached_tokens_bucket")
+	sloRouterOutputTokenBuckets = routerTokenBuckets("llm_d_epp_request_output_tokens_bucket")
+
+	// The prefill phase's request duration, from the prefill-phase EPPs,
+	// and the coordinator's time outside the EPPs (router_layout.go).
+	sloRouterPrefillPhaseBuckets = `sum by (model_name, target_model_name, le) (` +
+		eppPrefillPhaseRate("llm_d_epp_request_duration_seconds_bucket", "") + `)`
+	sloRouterPrefillPhaseSum = `sum by (model_name, target_model_name) (` +
+		eppPrefillPhaseRate("llm_d_epp_request_duration_seconds_sum", "") + `)`
+	sloRouterPrefillPhaseCount = `sum by (model_name, target_model_name) (` +
+		eppPrefillPhaseRate("llm_d_epp_request_duration_seconds_count", "") + `)`
+	sloRouterCoordinatorOverhead = coordinatorOverhead()
+)
+
+// routerTTFT is the router's streaming TTFT histogram series suffix
+// (bucket, sum or count) per model, grouped by by: the coordinator's where
+// it exports the TTFT for the model, the decode-phase EPPs' elsewhere. The
+// coordinator's series carry TTFTSourceLabel, which the collector reads as
+// the TTFT's source (domain.TTFTSourceCoordinator); the EPPs' carry none.
+func routerTTFT(suffix string, by ...string) string {
+	coord := `label_replace(` + coordinatorRate("llm_d_coordinator_request_ttft_seconds_"+suffix, SLORouterWindow, by...) +
+		`, "` + TTFTSourceLabel + `", "coordinator", "", "")`
+	present := coordinatorRate("llm_d_coordinator_request_ttft_seconds_count", SLORouterWindow,
+		"model_name", "target_model_name") + ` > 0`
+	epp := `sum by (` + strings.Join(by, ", ") + `) (` +
+		eppDecodePhaseRate("llm_d_epp_request_ttft_seconds_"+suffix, `,streaming="true"`) + `)`
+	return preferCoordinator([]string{"model_name", "target_model_name"}, coord, present, epp)
+}
+
+// routerTokenBuckets is a per-request token histogram's bucket rates per
+// model, from the decode-phase EPPs.
+func routerTokenBuckets(metric string) string {
+	return `sum by (model_name, target_model_name, le) (` + eppDecodePhaseRate(metric, "") + `)`
+}
+
 const (
-	sloRouterTTFTBuckets = `sum by (model_name, target_model_name, le) (` +
-		`rate(llm_d_epp_request_ttft_seconds_bucket{namespace="{{.namespace}}",streaming="true"}[` + SLORouterWindow + `]))`
-	sloRouterTTFTSum = `sum by (model_name, target_model_name) (` +
-		`rate(llm_d_epp_request_ttft_seconds_sum{namespace="{{.namespace}}",streaming="true"}[` + SLORouterWindow + `]))`
-	sloRouterTTFTCount = `sum by (model_name, target_model_name) (` +
-		`rate(llm_d_epp_request_ttft_seconds_count{namespace="{{.namespace}}",streaming="true"}[` + SLORouterWindow + `]))`
 	sloRouterTPOTSum = `sum by (model_name, target_model_name) (` +
 		`rate(llm_d_epp_request_streaming_tpot_seconds_sum{namespace="{{.namespace}}"}[` + SLORouterWindow + `]))`
 	sloRouterTPOTCount = `sum by (model_name, target_model_name) (` +
 		`rate(llm_d_epp_request_streaming_tpot_seconds_count{namespace="{{.namespace}}"}[` + SLORouterWindow + `]))`
 	sloRouterTPOTBuckets = `sum by (model_name, target_model_name, le) (` +
 		`rate(llm_d_epp_request_streaming_tpot_seconds_bucket{namespace="{{.namespace}}"}[` + SLORouterWindow + `]))`
-	sloRouterProcessingBuckets = `sum by (le) (` +
-		`rate(llm_d_epp_request_processing_duration_seconds_bucket{namespace="{{.namespace}}"}[` + SLORouterWindow + `]))`
-	sloRouterProcessingSum = `sum(` +
-		`rate(llm_d_epp_request_processing_duration_seconds_sum{namespace="{{.namespace}}"}[` + SLORouterWindow + `]))`
-	sloRouterProcessingCount = `sum(` +
-		`rate(llm_d_epp_request_processing_duration_seconds_count{namespace="{{.namespace}}"}[` + SLORouterWindow + `]))`
-	sloRouterRenderSum = `sum(` +
-		`rate(llm_d_epp_token_producer_render_duration_seconds_sum{namespace="{{.namespace}}"}[` + SLORouterWindow + `]))`
-	sloRouterRenderCount = `sum(` +
-		`rate(llm_d_epp_token_producer_render_duration_seconds_count{namespace="{{.namespace}}"}[` + SLORouterWindow + `]))`
 	// A P/D router runs one prefix producer per scheduling profile, and each
 	// counts every prompt: the producers are kept apart, never summed. Kept
 	// apart per router Pod (the scrape's pod label) too, so the series of
@@ -176,16 +247,8 @@ const (
 	sloRouterEndpointInFlightTokens = `max by (pod, endpoint_name) (sum by (pod, endpoint_name, producer_name) (` +
 		`avg_over_time(llm_d_epp_inflight_tokens{namespace="{{.namespace}}"}[` + SLORouterWindow + `])))`
 
-	// The router's per-request token histograms (llm-d router v1.0.0, labels
-	// model_name, target_model_name, fairness_id and priority), summed over
-	// fairness_id and priority. The prefix producer's is kept apart per
-	// router Pod and producer, as its _sum is.
-	sloRouterInputTokenBuckets = `sum by (model_name, target_model_name, le) (` +
-		`rate(llm_d_epp_request_input_tokens_bucket{namespace="{{.namespace}}"}[` + SLORouterWindow + `]))`
-	sloRouterCachedTokenBuckets = `sum by (model_name, target_model_name, le) (` +
-		`rate(llm_d_epp_request_cached_tokens_bucket{namespace="{{.namespace}}"}[` + SLORouterWindow + `]))`
-	sloRouterOutputTokenBuckets = `sum by (model_name, target_model_name, le) (` +
-		`rate(llm_d_epp_request_output_tokens_bucket{namespace="{{.namespace}}"}[` + SLORouterWindow + `]))`
+	// The prefix producer's per-request histogram is kept apart per router
+	// Pod and producer, as its _sum is.
 	sloRouterPrefixPredictedBuckets = `sum by (pod, plugin_name, endpoint_role, le) (` +
 		`rate(llm_d_epp_prefix_predicted_cached_tokens_bucket{namespace="{{.namespace}}"}[` + SLORouterWindow + `]))`
 )
@@ -316,6 +379,14 @@ func RegisterSLOQueries(sourceRegistry *source.SourceRegistry) {
 			Description: "Router (EPP) output tokens per request, histogram bucket rates per model"},
 		{Name: QuerySLORouterPrefixPredictedBuckets, Template: sloRouterPrefixPredictedBuckets,
 			Description: "Router (EPP) prefix producer's predicted cached tokens per request, histogram bucket rates per router Pod and producer"},
+		{Name: QuerySLORouterPrefillPhaseBuckets, Template: sloRouterPrefillPhaseBuckets,
+			Description: "Prefill-phase EPPs' request duration behind a coordinator, histogram bucket rates per model"},
+		{Name: QuerySLORouterPrefillPhaseSum, Template: sloRouterPrefillPhaseSum,
+			Description: "Prefill-phase EPPs' request duration behind a coordinator, histogram _sum rate per model"},
+		{Name: QuerySLORouterPrefillPhaseCount, Template: sloRouterPrefillPhaseCount,
+			Description: "Prefill-phase EPPs' request duration behind a coordinator, histogram _count rate per model"},
+		{Name: QuerySLORouterCoordinatorOverhead, Template: sloRouterCoordinatorOverhead,
+			Description: "Coordinator's mean time per request outside every EPP call, seconds, per model"},
 	} {
 		q.Type = source.QueryTypePromQL
 		q.Params = []string{source.ParamNamespace}

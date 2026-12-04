@@ -32,9 +32,10 @@ import (
 // neither restored nor lent.
 //
 // The slo analyzer reads its line, and its online learner's, per token too
-// (slo's itl_per_token.go); the throughput analyzer still fits its own line
-// from the step time. The floor below the band is per token everywhere it is
-// kept (itl.BelowBandKeeper.Note, the slo analyzer's and the planner's).
+// (slo's itl_per_token.go), and so does the throughput analyzer (its
+// itl_per_token.go, issue llm-d-incubation/llm-d-scaling-manager#633). The
+// floor below the band is per token everywhere it is kept
+// (itl.BelowBandKeeper.Note, the slo analyzer's and the planner's).
 
 // SwitchITLPerToken is the replay switch for the correction (ev-shindin/llm-scaling-manager#274): on from
 // the constructor; a replay turns it off (SetSwitchesForReplay), and the ITL

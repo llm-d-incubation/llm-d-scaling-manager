@@ -38,7 +38,7 @@ func TestModelLearners_ThePlannerRecipeReachesTheFit(t *testing.T) {
 		assert.Contains(t, ReplaySwitchNames(), tc.name)
 		for _, on := range []bool{false, true} {
 			clk := clocktesting.NewFakePassiveClock(t0)
-			a := New(nil, nil).WithClock(clk).WithModelRefits(ModelRefitEvery, false)
+			a := tableOff(t, New(nil, nil).WithClock(clk).WithModelRefits(ModelRefitEvery, false))
 			asked := emptyGateFits(a)
 			require.NoError(t, a.SetSwitchesForReplay(map[string]bool{tc.name: on}))
 			refitWithAFitInUse(t, a, clk, t0)

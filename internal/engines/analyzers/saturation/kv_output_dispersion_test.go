@@ -345,9 +345,11 @@ func TestKVOutputDispersion_TheShortWindowTakesNoSpread(t *testing.T) {
 // Neither does the k2 path while the change is outstanding. Priced with the
 // mixed window's D 1.67 a resident request held 2000 + 1.67 x 275 = 2459
 // against the 2050 the arriving requests hold, k2 20% high; without the
-// spread it is 2275, as before ev-shindin/llm-scaling-manager#276.
+// spread it is 2275, as before ev-shindin/llm-scaling-manager#276. The
+// cycle's own P3 figure is read: the windowed median (on from the
+// constructor) would price the two cycles' readings together.
 func TestKVOutputDispersion_AShapeChangeHoldsTheK2Spread(t *testing.T) {
-	_, k2 := shapeSwap(t, nil)
+	_, k2 := shapeSwap(t, func(a *SaturationAnalyzer) { a.k2DerivedWindowMedian = false })
 	assert.InDelta(t, 1, k2["outputDispersion"], 1e-12)
 	assert.EqualValues(t, 256*2275, k2["k2"])
 }

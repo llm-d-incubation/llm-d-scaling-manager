@@ -383,31 +383,93 @@ func RegisterSaturationQueries(sourceRegistry *source.SourceRegistry) {
 	registerSGLangSaturationQueries(registry)
 }
 
+// SGLang's scheduler exports its gauges and its queue-time histogram once per
+// scheduler process (sglang/srt/observability/metrics_collector.py,
+// SchedulerMetricsCollector): token_usage, num_queue_reqs, num_running_reqs,
+// max_total_num_tokens and queue_time_seconds. Each carries tp_rank, pp_rank
+// and moe_ep_rank, and a dp_rank label whenever the server runs data
+// parallelism (--dp-size, with or without --enable-dp-attention). Each data-
+// parallel rank runs a scheduler of its own with a KV pool of its own: SGLang
+// applies --max-total-tokens to each worker's pool and divides only
+// --max-running-requests by the attention DP size
+// (mem_cache/kv_cache_configurator.py). The tokenizer's series
+// (prompt and generation tokens, TTFT, ITL, end-to-end latency) carry no rank
+// label: one per server, the pod's whole traffic already.
+//
+// So the data-parallel rule above applies to the scheduler's series with
+// dp_rank where vLLM has engine: a max per rank first, which folds the tensor
+// and pipeline ranks of one data-parallel rank (they report one pool, and only
+// one of them reports at all unless --enable-metrics-for-all-schedulers), and
+// a second scrape; then the sum of the queues, the running requests and the
+// capacities over the ranks, and the utilization weighted by each rank's
+// capacity. Taking a max over every series instead, as these queries did,
+// read one rank's KV, queue and batch beside the whole pod's token and
+// request rates. A server without data parallelism has no dp_rank, and every
+// query returns for it what the max returned.
+const sglangRankKey = "model_name, instance, pod, dp_rank"
+
+// sglangRank is expr folded to one series per SGLang data-parallel rank.
+func sglangRank(expr string) string {
+	return `max by (` + sglangRankKey + `) (` + expr + `)`
+}
+
+// sglangRankSum is expr summed over a pod's SGLang data-parallel ranks.
+func sglangRankSum(expr string) string {
+	return `sum by (model_name, instance, pod) (` + sglangRank(expr) + `)`
+}
+
+// sglangCapacity is the KV token pool of each SGLang scheduler.
+const sglangCapacity = `sglang:max_total_num_tokens{namespace="{{.namespace}}"}`
+
+// sglangRankUsage is the utilization expr of a pod's SGLang data-parallel
+// ranks as one fraction: each rank's weighted by its pool
+// (sglang:max_total_num_tokens), over the ranks that report both, so a pod
+// reads its used tokens over its capacity. Where no rank reports a pool it is
+// the plain mean over the ranks.
+func sglangRankUsage(expr string) string {
+	usage, capacity := sglangRank(expr), sglangRank(sglangCapacity)
+	return `sum by (model_name, instance, pod) (` + usage + ` * ` + capacity + `)` +
+		` / sum by (model_name, instance, pod) (` + capacity + ` and ` + usage + `)` +
+		` or avg by (model_name, instance, pod) (` + usage + `)`
+}
+
+// sglangRankMean is the per-pod mean of an SGLang scheduler histogram over
+// window: its sum over the data-parallel ranks over its count over them, as
+// perPodMean weights vLLM's ranks by their own traffic.
+func sglangRankMean(sumMetric, countMetric, window string) string {
+	side := func(metric string) string {
+		return sglangRankSum(`rate(` + metric + `{namespace="{{.namespace}}"}[` + window + `])`)
+	}
+	return side(sumMetric) + ` / ` + side(countMetric)
+}
+
 // registerSGLangSaturationQueries registers the SGLang variants of the
 // engine-specific saturation queries. The scheduler flow-control queries above
 // are engine-agnostic (sourced from EPP) and are not duplicated here.
 func registerSGLangSaturationQueries(registry *source.QueryList) {
-	// KV-cache token-pool utilization per instance (peak over last minute).
+	// KV-cache token-pool utilization per instance (peak over last minute),
+	// per data-parallel rank, then weighted by the ranks' pools.
 	// sglang:token_usage is the 0.0-1.0 fraction equivalent of vllm:kv_cache_usage_perc.
 	registerForEngine(registry, inferenceengine.EngineSGLang, source.QueryTemplate{
 		Name:        QueryKvCacheUsage,
 		Type:        source.QueryTypePromQL,
-		Template:    `max by (model_name, instance, pod) (max_over_time(sglang:token_usage{namespace="{{.namespace}}"}[1m]))`,
+		Template:    sglangRankUsage(`max_over_time(sglang:token_usage{namespace="{{.namespace}}"}[1m])`),
 		Params:      []string{source.ParamNamespace},
 		Description: "Peak KV cache utilization per instance (0.0-1.0) over last minute (SGLang)",
 	})
 
-	// Queue length per instance (peak over last minute).
+	// Queue length per instance (peak over last minute), per data-parallel
+	// rank, summed over the ranks.
 	registerForEngine(registry, inferenceengine.EngineSGLang, source.QueryTemplate{
 		Name:        QueryQueueLength,
 		Type:        source.QueryTypePromQL,
-		Template:    `max by (model_name, instance, pod) (max_over_time(sglang:num_queue_reqs{namespace="{{.namespace}}"}[1m]))`,
+		Template:    sglangRankSum(`max_over_time(sglang:num_queue_reqs{namespace="{{.namespace}}"}[1m])`),
 		Params:      []string{source.ParamNamespace},
 		Description: "Peak queue length per instance over last minute (SGLang)",
 	})
 
-	// The busiest-rank figures are the two queries above: they already take
-	// the max per instance.
+	// The busiest rank's figures: the max over every series of the pod, as
+	// vLLM's are.
 	registerForEngine(registry, inferenceengine.EngineSGLang, source.QueryTemplate{
 		Name:        QueryMaxRankKvCacheUsage,
 		Type:        source.QueryTypePromQL,
@@ -423,20 +485,22 @@ func registerSGLangSaturationQueries(registry *source.QueryList) {
 		Description: "Peak queue length of the busiest rank per instance over last minute (SGLang)",
 	})
 
-	// Total KV-cache token capacity per instance.
+	// KV-cache token capacity per data-parallel rank of each instance.
 	//
 	// Structural difference from vLLM: SGLang exposes capacity directly via
 	// sglang:max_total_num_tokens (a model-labeled gauge), so — unlike
 	// vllm:cache_config_info — this one IS partitionable by model_name and
 	// returns the capacity as the value, with no num_gpu_blocks/block_size
-	// labels. The collector converts this value into TotalKvCapacityTokens
-	// directly (see CollectReplicaMetrics).
+	// labels. It returns one row per data-parallel rank (dp_rank), not one
+	// per instance: the collector sums the rows into TotalKvCapacityTokens
+	// and counts those with a dp_rank as the instance's engine ranks (see
+	// CollectReplicaMetrics).
 	registerForEngine(registry, inferenceengine.EngineSGLang, source.QueryTemplate{
 		Name:        QueryCacheConfigInfo,
 		Type:        source.QueryTypePromQL,
-		Template:    `max by (model_name, instance, pod) (sglang:max_total_num_tokens{namespace="{{.namespace}}"})`,
+		Template:    sglangRank(sglangCapacity),
 		Params:      []string{source.ParamNamespace},
-		Description: "Total KV cache token capacity per instance (SGLang)",
+		Description: "KV cache token capacity per data-parallel rank of each instance (SGLang)",
 	})
 
 	// Average output (generation) tokens per completed request (5m rate).

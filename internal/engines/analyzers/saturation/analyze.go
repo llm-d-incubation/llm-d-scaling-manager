@@ -414,6 +414,8 @@ func (a *SaturationAnalyzer) newCycle(
 	c.fillBelowBand = a.noteDecodeBelowBand(input.Namespace, input.ModelID, input.ReplicaMetrics,
 		c.rolesByVariant, cfg)
 	c.busiestRatios = a.noteBusiestRatios(input.Namespace, input.ModelID, input.ReplicaMetrics, cfg)
+	// Flagged, not held (kv_context.go).
+	a.noteKVBelowContext(input.Namespace, input.ModelID, input.ReplicaMetrics, c.logger)
 	c.busyNowRoles = c.tune.rolesBusyNow(input.ReplicaMetrics, c.rolesByVariant)
 
 	return c
@@ -960,6 +962,10 @@ func (c *cycle) priceReplicas(ctx context.Context) ([]capacity.ReplicaCapacity, 
 			rc.SaturatedThroughputLineBorrowed =
 				rc.SaturatedThroughputDerived && c.itlBorrowedFrom[rm.VariantName] != ""
 			rc.KvUnread = raw.KvUnread()
+			// The resource a saturation event names, for the summary line
+			// only; the router's gate is the model's, so it is read here.
+			rc.SaturationNamed = string(saturationNamed(*rc, rm, engineParams, rm.Ranks(), c.cfg.KvCacheThreshold,
+				c.input.FlowControlPools))
 			replicaCapacities = append(replicaCapacities, *rc)
 			pricedRows = append(pricedRows, raw)
 		}

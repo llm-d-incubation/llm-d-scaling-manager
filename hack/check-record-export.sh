@@ -197,6 +197,29 @@ describe unlabelled dset/unlabelled ""
 [ -e "$TMP/unlabelled/planner-export/window.txt" ] && { echo "FAIL: describe wrote window.txt for an unlabelled role" >&2; fail=1; }
 grep -q "no role labelled llm-d.ai/role=decode" "$TMP/unlabelled.out" || { echo "FAIL: describe did not say the role has no label:" >&2; cat "$TMP/unlabelled.out" >&2; fail=1; }
 
+# 5c. The scaling policy travels with the export: describe packs POLICY_FILE
+# as planner-export/policy.yaml (and none without it), the load step reads it
+# back into POLICY, and its capture passes it as --policy.
+printf 'slo:\n  ttft: {target: 2s, percentile: 90}\n' > "$TMP/policy-entry.yaml"
+case "$DESCRIBE" in *"export POLICY_FILE="*) ;; *) echo "FAIL: the describe step has no POLICY_FILE line to set" >&2; fail=1 ;; esac
+DESCRIBE_NOPOL=$DESCRIBE
+DESCRIBE=$(printf '%s\n' "$DESCRIBE_NOPOL" | sed -e "s|^export POLICY_FILE=.*|export POLICY_FILE=$TMP/policy-entry.yaml|")
+describe pol deploy/qwen-decode ""
+cmp -s "$TMP/policy-entry.yaml" "$TMP/pol/planner-export/policy.yaml" || { echo "FAIL: describe did not pack POLICY_FILE:" >&2; cat "$TMP/pol.out" >&2; fail=1; }
+DESCRIBE=$DESCRIBE_NOPOL
+describe nopol deploy/qwen-decode ""
+[ -e "$TMP/nopol/planner-export/policy.yaml" ] && { echo "FAIL: describe packed a policy without POLICY_FILE" >&2; fail=1; }
+LOAD_CONVERT=$(yq -r ".load.convert.run" "$GUIDE")
+POLICY_READ=$(printf '%s\n' "$LOAD_CONVERT" | grep POLICY | grep -v -e PREFILL -e echo)
+[ "$(printf '%s\n' "$POLICY_READ" | grep -c .)" -eq 2 ] || { echo "FAIL: load.convert does not read the policy in two lines: $POLICY_READ" >&2; fail=1; }
+got=$(cd "$TMP/pol" && bash -c "$POLICY_READ
+echo \"\${POLICY-unset}\"")
+[ "$got" = "planner-export/policy.yaml" ] || { echo "FAIL: load.convert read POLICY as [$got] from an export with a policy" >&2; fail=1; }
+got=$(cd "$TMP/nopol" && bash -c "$POLICY_READ
+echo \"\${POLICY-unset}\"")
+[ "$got" = "unset" ] || { echo "FAIL: load.convert set POLICY to [$got] from an export without one" >&2; fail=1; }
+case "$(yq -r ".load.capture.run" "$GUIDE")" in *'${POLICY+--policy "${POLICY}"}'*) ;; *) echo "FAIL: load.capture does not pass the policy" >&2; fail=1 ;; esac
+
 # 6. Through Grafana's datasource proxy, with the session cookie, as a
 # recording read through Grafana is made: the controller's series are saved
 # by the model's namespace in exported_namespace (Prometheus keeps the

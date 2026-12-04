@@ -1087,6 +1087,9 @@ func InitMetrics(registry prometheus.Registerer) error {
 	if err := registerDecodePackingMetrics(registry); err != nil {
 		return err
 	}
+	if err := registerCompositeMetrics(registry); err != nil {
+		return err
+	}
 	if err := registerSLOModelInputMetrics(registry); err != nil {
 		return err
 	}

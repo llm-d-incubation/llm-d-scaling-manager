@@ -53,14 +53,19 @@ import (
 // passive model gets no sticky hold, as in the controller. A recording
 // without the controller's series replays every model active.
 //
+// The slo analyzer is served the router's latency the recording carries for
+// the cycle (ServeRouter, learnreplay.ControllerInput.Router), where the
+// controller's asked the router: without it every objective is unjudged and
+// the analyzer's TTFT and TPOT readings are absent at every SLO. Its v2
+// latency models are fed as the controller's cycle feeds them
+// (observeModelInputs), from the cycle's rows and that latency, where the
+// controller would: the switch on, or the recorded model passive.
+//
 // What the controller's cycle does that the replay does not, since the
-// recording does not carry what it needs:
-//   - The scale-to-zero enforcement, the borrow release and the decision's
-//     enrichment, which read scale targets and the cluster.
-//   - The SLO model-input learners' feed (observeModelInputs), which reads
-//     the live collector and the router.
-// The hold is keyed by variant, the controller's by scale target: the same
-// while one variant has one target.
+// recording does not carry what it needs: the scale-to-zero enforcement, the
+// borrow release and the decision's enrichment, which read scale targets and
+// the cluster. The hold is keyed by variant, the controller's by scale
+// target: the same while one variant has one target.
 
 // Controller replay switch packages: the keys of ControllerReplayOptions.Switches,
 // the same names learnreplay's replay switches are keyed by.
@@ -83,11 +88,12 @@ type ControllerReplayOptions struct {
 	Interval time.Duration
 	// Start is the replay's clock before its first cycle.
 	Start time.Time
-	// SLO is the targets a cycle whose policy sets none is replayed at, as a
-	// controller configured with them (config.ScalingPolicy.WithDefaultSLO):
-	// the policy's SLO set and the SLO analyzer listed, so saturation's TPOT
-	// bound and decode fill read the TPOT target. A policy with an SLO of its
-	// own is replayed as recorded, and so is every policy where SLO is nil.
+	// SLO is the targets every cycle is replayed at, as a controller whose
+	// policy's SLO someone set to them (config.ScalingPolicy.WithSLO): each
+	// target SLO sets replaces the policy's own, one it leaves unset keeps
+	// the policy's, and the SLO analyzer is listed where the policy lists
+	// none, so saturation's TPOT bound and decode fill read the TPOT target.
+	// A nil SLO replays every policy as recorded.
 	SLO *config.SLOPolicy
 }
 
@@ -102,6 +108,11 @@ type ControllerReplayRole struct {
 	// (constants.ReplicasShortReason*), summed over the variants; nil
 	// where none was held below X.
 	Short map[string]int
+	// SizedBy is the analyzers whose need the composite chose the
+	// replicas from (domain.VariantCapacity.Contributors), and Paths the
+	// decision paths that chose it (allocation.DecisionPath), each sorted
+	// and over the role's variants; nil where the composite named none.
+	SizedBy, Paths []string
 }
 
 // ControllerReplayCycle is what the replayed controller ordered at one
@@ -137,6 +148,19 @@ type ControllerReplay struct {
 	warm bool
 	// slo is ControllerReplayOptions.SLO.
 	slo *config.SLOPolicy
+	// router is the slo analyzer's router source; served the latency
+	// ServeRouter was given for the next Step, nil where it was given none.
+	router *replayRouter
+	served *domain.RouterLatency
+}
+
+// replayRouter is the replayed slo analyzer's router: it answers the
+// latency the replay serves the cycle.
+type replayRouter struct{ latency *domain.RouterLatency }
+
+// CollectRouterLatency implements slo.RouterLatencySource.
+func (r *replayRouter) CollectRouterLatency(context.Context, string, string) *domain.RouterLatency {
+	return r.latency
 }
 
 type replayPublished struct {
@@ -164,7 +188,11 @@ func NewControllerReplay(opts ControllerReplayOptions) (*ControllerReplay, error
 		return nil, fmt.Errorf("the engine's saturation analyzer is a %T", e.analyzers.saturationCaps().analyzer)
 	}
 	r := &ControllerReplay{e: e, base: base, sat: sat, optimizer: allocation.NewCostAwareOptimizer(),
-		published: map[string]replayPublished{}, slo: opts.SLO}
+		published: map[string]replayPublished{}, slo: opts.SLO, router: &replayRouter{}}
+	// The engine's collector would ask a router the replay does not have.
+	if a := r.sloAnalyzer(); a != nil {
+		a.WithRouter(r.router)
+	}
 	if err := r.setSwitches(opts.Switches); err != nil {
 		return nil, err
 	}
@@ -254,6 +282,12 @@ func (r *ControllerReplay) FileScaleTarget(at time.Time, d capacity.FileScaleTar
 	r.e.capacityStore.FileScaleTarget(d.Namespace, d.ModelID, d.Variant, d.Accelerator, d.GpuCount, d.Params, d.RollingOut, at)
 }
 
+// ServeRouter sets the router's latency the next Step's slo analyzer is
+// served: what the recorded one was (learnreplay.ControllerInput.Router). A
+// Step given none is served the latency its input carries
+// (domain.AnalyzerInput.RouterLatency), and nil where that carries none.
+func (r *ControllerReplay) ServeRouter(rl *domain.RouterLatency) { r.served = rl }
+
 // Step replays one cycle at its recorded time at: in is the saturation
 // analyzer's recorded input for the cycle (domain.AnalyzerInput, its Config
 // the cycle's *config.ScalingPolicy).
@@ -262,7 +296,7 @@ func (r *ControllerReplay) Step(ctx context.Context, at time.Time, in domain.Ana
 	if !ok || policy == nil {
 		return ControllerReplayCycle{}, fmt.Errorf("controller replay: the cycle at %s carries no scaling policy", at.Format(time.RFC3339))
 	}
-	run := policy.WithDefaultSLO(r.slo)
+	run := policy.WithSLO(r.slo)
 	policy = &run
 	ctx = ctrl.LoggerInto(ctx, logr.Discard())
 	r.base.SetTime(at)
@@ -275,6 +309,14 @@ func (r *ControllerReplay) Step(ctx context.Context, at time.Time, in domain.Ana
 	}
 	release := e.clock.Pin()
 	defer release()
+	router := r.served
+	if router == nil {
+		router = in.RouterLatency
+	}
+	r.served, r.router.latency = nil, router
+	r.feedModelInputs(in, policy, router)
+	e.recordedRouter = &in
+	defer func() { e.recordedRouter = nil }()
 	req, err := e.collectV2ModelRequest(ctx, in.ModelID, in.Namespace, in.ReplicaMetrics, *policy,
 		in.VariantStates, meta, nil, nil, in.SchedulerQueue, in.ArrivalRate)
 	if err != nil {
@@ -299,6 +341,7 @@ func (r *ControllerReplay) Step(ctx context.Context, at time.Time, in domain.Ana
 				role = domain.RolePrefill
 			}
 			v := ControllerReplayRole{Role: role, Suggested: g.Suggested, Provided: g.Provided}
+			v.SizedBy, v.Paths = compositeSizing(req.CompositeSignal, d.VariantName)
 			for _, s := range g.Short {
 				if v.Short == nil {
 					v.Short = map[string]int{}
@@ -312,6 +355,28 @@ func (r *ControllerReplay) Step(ctx context.Context, at time.Time, in domain.Ana
 	}
 	out.WarmUp = r.warmUp(in.Namespace, in.ModelID)
 	return out, nil
+}
+
+// feedModelInputs hands the slo analyzer's v2 latency models the cycle, as
+// the controller's cycle does before it analyzes (observeModelInputs): where
+// the policy lists the analyzer and the models run for the model (the switch
+// on, or the recorded model passive), with the cycle's rows, the collector's
+// prediction rows not being recorded, and the router's latency served.
+func (r *ControllerReplay) feedModelInputs(in domain.AnalyzerInput, policy *config.ScalingPolicy, router *domain.RouterLatency) {
+	e := r.e
+	if !sloEnabled(policy) {
+		return
+	}
+	obs := e.modelInputs(in.Namespace, in.ModelID)
+	if obs == nil && recordedPassive(in.VariantStates) {
+		obs, _ = e.sloAnalyzer.(modelInputsObserver)
+	}
+	if obs == nil {
+		return
+	}
+	e.feedModelInputs(obs, domain.AnalyzerInput{Namespace: in.Namespace, ModelID: in.ModelID,
+		ReplicaMetrics: in.ReplicaMetrics, VariantStates: in.VariantStates, ArrivalRate: in.ArrivalRate,
+		Config: policy}, router)
 }
 
 // recordedPassive says the recorded controller held the cycle's model
@@ -361,7 +426,37 @@ func addRole(a, b ControllerReplayRole) ControllerReplayRole {
 		}
 		a.Short[k] += n
 	}
+	a.SizedBy, a.Paths = union(a.SizedBy, b.SizedBy), union(a.Paths, b.Paths)
 	return a
+}
+
+// compositeSizing is the analyzers and the decision path the composite chose
+// variant's need from (domain.VariantCapacity.Contributors, Reason); nil
+// where the composite does not hold the variant.
+func compositeSizing(composite allocation.NamedAnalyzerResult, variant string) (sizedBy, paths []string) {
+	if composite.Result == nil {
+		return nil, nil
+	}
+	for _, vc := range composite.Result.VariantCapacities {
+		if vc.VariantName != variant {
+			continue
+		}
+		if vc.Reason != "" {
+			paths = []string{vc.Reason}
+		}
+		return slices.Clone(vc.Contributors), paths
+	}
+	return nil, nil
+}
+
+// union is a and b, sorted, each name once; nil when both are empty.
+func union(a, b []string) []string {
+	if len(a) == 0 && len(b) == 0 {
+		return nil
+	}
+	out := slices.Concat(a, b)
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // warmUp says the cycle just replayed is a cold start's: no seed, and the

@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/engines/analyzers/learnreplay"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/engines/analyzers/saturation"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/inferenceengine"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/itl"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/whatifsource/promtest"
@@ -22,7 +23,10 @@ import (
 // same on every cycle, and only the engines spread. The recording made from
 // the window learns the decode line from the engines' readings, where a
 // line fitted from the groups' means had no spread to fit and pinned its
-// intercept at the default.
+// intercept at the default. The line is the spread gate's
+// (saturation.SwitchITLLineMeanFillSEGate off): the planner's slope-error
+// gate reads each group as one reading at its minute-mean fill, so on this
+// window it has no spread either and pins the intercept.
 func TestCapture_AnEnginePerPodGroupTeachesTheDecodeLine(t *testing.T) {
 	srv := promtest.New()
 	t.Cleanup(srv.Close)
@@ -44,7 +48,8 @@ func TestCapture_AnEnginePerPodGroupTeachesTheDecodeLine(t *testing.T) {
 	require.NoError(t, err)
 	rep, err := learnreplay.Replay(context.Background(), raw, learnreplay.Options{Mode: learnreplay.Generate})
 	require.NoError(t, err)
-	st, err := learnreplay.StateAt(context.Background(), rep.Recording, learnreplay.Options{}, learnreplay.StateQuery{})
+	spread := map[string]map[string]bool{learnreplay.PackageSaturation: {saturation.SwitchITLLineMeanFillSEGate: false}}
+	st, err := learnreplay.StateAt(context.Background(), rep.Recording, learnreplay.Options{Switches: spread}, learnreplay.StateQuery{})
 	require.NoError(t, err)
 
 	var line *learnreplay.VariantState

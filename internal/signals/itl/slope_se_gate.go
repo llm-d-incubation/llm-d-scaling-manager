@@ -26,8 +26,10 @@ import (
 const (
 	// DefaultSEGateMaxSlopeRelSE is the relative standard error of the
 	// slope under which the gate takes the full fit. Chosen on the
-	// calibration day of its pre-registration only.
-	DefaultSEGateMaxSlopeRelSE = 0.10
+	// calibration day of its pre-registration only, the smallest of 0.05,
+	// 0.10, 0.15 and 0.20 that formed a line in 90% of its 30-minute
+	// windows (every one did, in all of them).
+	DefaultSEGateMaxSlopeRelSE = 0.05
 	// DefaultSEGateClearSlopeRelSE is the relative standard error under
 	// which a key already at the full fit keeps it (Admission.TierHysteresis):
 	// half again the set value, as DefaultClearKSpread is below

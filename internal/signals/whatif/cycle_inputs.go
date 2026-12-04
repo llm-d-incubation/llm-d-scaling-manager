@@ -34,7 +34,7 @@ func MixtureCycleOf(in domain.AnalyzerInput, at time.Time, prefillVariant, decod
 	c := MixtureCycle{At: at, Computed: map[float64]float64{}, Prompt: map[float64]float64{}, Queue: map[float64]float64{}}
 	roles := rolesOf(in)
 	c.Aggregated = aggregatedOnly(roles)
-	var pw, pt, dw, dt float64
+	var pw, pt, dw, dt, kw, kt float64
 	for _, rm := range in.ReplicaMetrics {
 		role := domain.CanonicalRole(roles[rm.VariantName])
 		switch role {
@@ -67,6 +67,10 @@ func MixtureCycleOf(in domain.AnalyzerInput, at time.Time, prefillVariant, decod
 			if rm.AvgTTFTKnown && rate > 0 {
 				dw += rate
 				dt += rate * rm.AvgTTFT
+			}
+			if rm.AvgKVTransferTimeKnown && Finite(rm.AvgKVTransferTime) && rm.AvgKVTransferTime >= 0 && rate > 0 {
+				kw += rate
+				kt += rate * rm.AvgKVTransferTime
 			}
 			continue
 		}
@@ -131,6 +135,11 @@ func MixtureCycleOf(in domain.AnalyzerInput, at time.Time, prefillVariant, decod
 		if rl.RenderCountRate > 0 && Finite(rl.RenderSumRate) && Finite(rl.RenderCountRate) {
 			c.RouterRenderMean = rl.RenderSumRate / rl.RenderCountRate
 		}
+		kv := 0.0
+		if kw > 0 {
+			kv = kt / kw
+		}
+		c.Coordinator = coordinatorPartsOf(rl, kv, kw > 0)
 	}
 	return c
 }

@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"strings"
 
@@ -231,12 +230,15 @@ func replayFrom(ctx context.Context, src Source, opts Options) (*Report, error) 
 	} else if err := decodeData(first, &start); err != nil {
 		return nil, fmt.Errorf("learnreplay: start: %w", err)
 	}
+	// A replay read for its state writes no recording of its own: with no
+	// recorder, the analyzers do not encode each input, records and result
+	// only to discard them (a fifth of a production day's replay). Nothing
+	// the replay reads depends on its recorder.
 	var buf bytes.Buffer
-	var sink io.Writer = &buf
-	if opts.discardRecording {
-		sink = io.Discard
+	var rec *learnrec.Recorder
+	if !opts.discardRecording {
+		rec = learnrec.New(&buf, 0)
 	}
-	rec := learnrec.New(sink, 0)
 	r, err := build(start, first.Now, opts, rec)
 	if err != nil {
 		return nil, err

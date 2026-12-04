@@ -268,19 +268,22 @@ func TestZeroReplicaDataParallel_TheClampsStillBound(t *testing.T) {
 	}
 }
 
-// A k1 from --num-gpu-blocks-override is one engine's KV, which the store
-// reads as the replica's (FileScaleTarget): 20,000 blocks of 16 at 0.8 is
-// 256,000, under one rank's 320,000. It holds an 8-rank pod to about one
-// rank whatever the switch says: the known under-price this change leaves
-// for its own, pinned so that changing it is deliberate.
-func TestZeroReplicaDataParallel_ABlocksOverrideStillHoldsItToOneRank(t *testing.T) {
+// A k1 from --num-gpu-blocks-override is one engine's KV, and the store files
+// it times the ranks the pod runs (FileScaleTarget): 20,000 blocks of 16 on
+// each of 8 ranks at 0.8 is 2,048,000. It bounds the 8 ranks' 2,560,000,
+// and leaves one rank's 320,000, with the switch off, as derived. Filed as
+// one engine's, it read 256,000 and held the 8-rank pod to under one rank
+// whatever the switch said.
+func TestZeroReplicaDataParallel_ABlocksOverrideBoundsEveryRank(t *testing.T) {
 	params := dpParams(8, 1, 0)
 	params.NumGpuBlocksOverride = 20_000
-	for _, edit := range []func(*SaturationAnalyzer){nil, zeroReplicaDPOff} {
-		f, perReplica := dpRun{params: params, gpus: 8, filed: true, edit: edit}.derived(t)
-		assert.EqualValues(t, 256_000, perReplica)
-		assert.Equal(t, "own-k1", f["boundedBy"])
-	}
+	f, perReplica := dpRun{params: params, gpus: 8, filed: true}.derived(t)
+	assert.EqualValues(t, 2_048_000, perReplica)
+	assert.Equal(t, "own-k1", f["boundedBy"])
+
+	f, perReplica = dpRun{params: params, gpus: 8, filed: true, edit: zeroReplicaDPOff}.derived(t)
+	assert.EqualValues(t, 320_000, perReplica)
+	assert.Equal(t, "derived", f["boundedBy"])
 }
 
 // Controls, the same with the switch on or off: one rank (stated, or not

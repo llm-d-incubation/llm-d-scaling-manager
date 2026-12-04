@@ -45,6 +45,7 @@ and under **Inputs**; the API puts it in `refused`.
 | `NoLine` | No inter-token latency line to price TPOT from. | Record a window in which decode's KV-cache use spans 0.30 or more between 0.15 and 0.80 full. If the recording has later cycles, answer at one where the line is learned (`--cycle N`, the page's **Cycle** box); the refusal offers this only when one exists ([what the line needs](metrics.md#what-your-prometheus-must-keep)). |
 | `PinnedDefaultB` | The decode line rests on a 6 ms default for its intercept B, the per-token latency with the cache empty. No engine measured it: no window spread the decode Pods' KV fill enough for a full fit. Common on real P/D windows. The controller takes B from the Pods' low-load readings where it has them; the planner does not unless asked, so it can refuse a cycle whose controller line was priced. `--assume-itl-b floor` reads the latest low-load readings in the recording, of any age. | Add `--assume-itl-b floor` (API `assume.itlBFromFloor: true`) to take B from what the decode Pods read at low KV fill, or a value: `--assume-itl-b 12ms` (API `assume.itlB: 0.012`; page **Assume a term**, ITL B in ms, which shows the floor's value: the page has no floor switch). Figures are flagged `AssumedITLB`. On a `held` or `borrowed` line it does nothing: pick a cycle where the line is `pinned-B` (`--cycle N`, the page's **Cycle** box). |
 | `NoCapacity`, `NoBatchCap` | No KV capacity, or no batch cap, for the replica. | Make sure Prometheus keeps `vllm:cache_config_info`; pass the engine arguments (`--engine-args`, and `--prefill-engine-args` for a P/D fleet) or `--batch-cap` when you record or serve. |
+| `KVBelowContext` | One decode engine rank's KV cache holds fewer tokens than its `--max-model-len`. vLLM does not start such an engine, so the recording is not of one that serves: a simulator, or a context window or a KV capacity read wrong. The detail names both figures. Models with sliding-window or hybrid layers are not checked. | Record an engine that runs, or check the `--max-model-len` the engine arguments state against the KV cache the engine reports. |
 | `NoTPOTHistogram` | A TPOT percentile asked with no ratio R_q of percentile to mean. | Type an assumed ratio (**TPOT percentile**, API `assume.tpotRatio`), or ask for the mean. |
 | `TargetBelowFloor` | The target is under what any number of replicas reaches. | Raise the target. More replicas do not help. |
 | `TargetNearFloor` | The TPOT target is above the decode line's floor by less than the line's own error against its readings. The fill that meets it cannot be read: a little error in the line would move the answer several times over. The controller refuses the same target and keeps its k1/k2 capacity (`boundBy=target-near-floor`). | Raise the TPOT target, or record a window where decode ran at more than one load. |
@@ -82,17 +83,18 @@ that point.
 | Flag | What it means | What to do |
 | --- | --- | --- |
 | `DecodeFallbackLine` | Decode's KV fill never spread far enough for a full ITL line (`NoLine` or `PinnedDefaultB` before). The planner priced decode anyway, on a line through the floor read below the band with the slope of its readings. Each decode figure carries an estimate with source `decode-fallback-line` and a band of a factor of 2.57 either way, calibrated on recordings where the full line was known. The line reads high, so the counts lean toward more replicas. | Treat the counts as provisional. Record a window where decode ran at more than one load for a full fit. |
-| `MoEDataParallel` | MoE with expert parallelism and more than one data-parallel rank. The ranks step together at the busiest rank's pace, but the fill priced is the mean over ranks, so the busiest rank can run out of KV first. | Leave headroom below the band's top. |
+| `MoEDataParallel` | A MoE model on vLLM with more than one data-parallel rank, with or without expert parallelism. The class comes from the model config, or, with no config, from `--enable-expert-parallel`. The ranks step together at the busiest rank's pace, but the fill priced is the mean over ranks, so the busiest rank can run out of KV first. | Leave headroom below the band's top. |
 | `StepBudgetBindsBatch` | The batch priced, times 1 plus the speculative tokens, is more than the step budget (`--max-num-batched-tokens`). The engine runs fewer sequences than the knee assumes. Wide-EP engines with a batched all-to-all default to 256 tokens a step. | Raise the budget, or price at the budget's batch with `--batch-cap`. |
 | `PastCUDAGraphCeiling` | The batch priced is past the largest CUDA graph the engine captures, or the engine runs without graphs (`--enforce-eager`, `-O0`, `cudagraph_mode` NONE, SGLang `--disable-cuda-graph`). Those steps run slower than the line. | Drop `--enforce-eager`; raise `--max-cudagraph-capture-size` (SGLang: `--cuda-graph-max-bs`); or lower `--batch-cap`. |
-| `HybridAttention` | Sliding-window, chunked-local or linear layers (for example gpt-oss, Gemma 2 and 3, Llama 4, Qwen3-Next, Nemotron-H, Jamba, Granite 4.0-H, Kimi Linear, MiniMax-M1, Command A). KV per request and the ITL line are not those of full attention. | Treat the figure as a rough guess. |
-| `MLAAttention` | Multi-head latent attention (for example DeepSeek V2, V3 and R1, Kimi K2, Mistral Large 3). KV is small, so the batch cap or the step budget usually bounds the batch. The CLI's `flags:` line says which one. | Nothing. This flag is for information. |
+| `HybridAttention` | The model config reads sliding-window, chunked-local, linear or state-space layers (for example gpt-oss, Gemma 2 and 3, Llama 4, Qwen3-Next, Nemotron-H, Jamba). Never raised without a model config. KV per request and the ITL line are not those of full attention. | Treat the figure as a rough guess. |
+| `MLAAttention` | The model config reads multi-head latent attention (for example Kimi K2 and Moonlight). Never raised without a model config. KV is small, so the batch cap or the step budget usually bounds the batch. The CLI's `flags:` line says which one. | Nothing. This flag is for information. |
 | `HostBoundTPOTTail` | A TPOT percentile on an engine whose per-token latency with an empty cache is under 5 ms. The tail is host jitter and reads low. | Size on the mean TPOT. |
 | `KVConnectorUnmodeled`, `KVOffload` | A KV connector other than NIXL, or KV offloading past GPU memory. The KV transfer was modeled on NIXL only, and only the GPU's KV is priced. | Treat the figure as a rough guess. |
 | `SGLangNoMixedChunk` | An aggregated SGLang Pod without `--enable-mixed-chunk`. Each prefill step stalls every running sequence. | Add `--enable-mixed-chunk`. |
 | `ExtensibleKVCache` | vLLM v0.34's extensible KV cache. The KV capacity read at start-up can grow later. | Record after the cache has grown, or turn it off. |
 | `DefaultBatchCapBelowRelease` | The arguments set no `--max-num-seqs`, so the planner priced 256. This vLLM release runs 1024 on this accelerator, so the decode figures can ask for up to 4x too many replicas. | Set `--max-num-seqs` on the engine, or pass `--batch-cap`. |
 | `BatchCapUnresolved` | The arguments set `--max-num-seqs`, but the planner could not read its value, so it priced the default (256). The engine may run fewer sequences, so the decode figures can ask for too few replicas. The controller does not price such a replica at the planner's fill; its decision line says `boundBy=batch-cap-unresolved`. | Pass `--batch-cap` with the engine's value, or set `--max-num-seqs` to a plain number. |
+| `KVFewFullContexts` | One engine rank's KV cache holds at least one request at `--max-model-len` but fewer than two. vLLM starts it, and a second request of the full context preempts the first. | Give each rank more KV memory, or lower `--max-model-len` to the longest request you serve. |
 | `BatchBeyondFit` | Not an engine setting, and only on the figures it applies to. At the figure's load a decode Pod (each engine rank, on a Pod of several data-parallel ranks) runs more sequences than the most the rows the ITL line was fitted on held (for a held line, the rows of the fit it was held from), at any prompt or output length. ITL also rises with the batch, which the line does not carry, so TPOT may read low and the decode knee high. The flags line says both batches: "the decode line was fitted on up to N sequences a pod; this load runs about M". | Record a window that runs this many sequences a Pod. |
 
 ## The planner and the controller disagree on TPOT
@@ -153,6 +155,46 @@ only one rank's engine is scraped. Every per-replica figure would read low.
 Fix: scrape every rank's engine metrics (a PodMonitor or ServiceMonitor
 that selects every Pod of the group, not only the leader), then record
 again. Until then the planner cannot price this fleet.
+
+The router's rate can also read high. If a coordinator sits in front of
+the router (series named `llm_d_coordinator_*`), it sends each request to
+the router once per phase, prefill then decode. Every router counter then
+counts a request twice, whether one router runs both phases or each phase
+has its own, and the engine rows read about 50% of the router's rate. The
+planner reads the arrival rate from `llm_d_coordinator_request_total`
+instead, which counts each request once. A recording or capture made
+before the planner did this keeps the doubled rate: keep that series in
+Prometheus and record the window again.
+
+## The measured TTFT behind a coordinator
+
+Symptom: the measured TTFT reads far under what clients see, or a day
+plan's buckets carry `TTFTCombinedFromPhases` or `TTFTDecodePhaseOnly`.
+
+Cause: a coordinator (series named `llm_d_coordinator_*`) makes two calls
+for each request. The prefill phase is a non-streaming call for one token
+that returns when the prompt is prefilled and its KV is ready. The decode
+phase is the streamed call, and the router's TTFT for it starts only when
+the prefill phase has ended. Without the coordinator's own
+`llm_d_coordinator_request_ttft_seconds`, the router's TTFT misses the
+whole prefill phase.
+
+What the planner does:
+
+- `TTFTCombinedFromPhases`: the TTFT is combined from the phases, as
+  [Metrics](metrics.md) describes. The mean is exact up to the
+  coordinator's own time; the percentiles take the two phases as
+  independent.
+- `TTFTDecodePhaseOnly`: one router serves both phases, so the prefill
+  phase cannot be told apart, and the TTFT is the decode phase's alone. It
+  reads low by the prefill phase.
+
+Fix: run a coordinator that exports `llm_d_coordinator_request_ttft_seconds`,
+and the planner reads it exactly. Until then, for the combined figure keep
+`llm_d_epp_request_duration_seconds` and
+`llm_d_coordinator_request_duration_seconds` in Prometheus. A recording
+made before the planner combined the phases holds the decode phase alone:
+record the window again.
 
 ## Recording a window
 

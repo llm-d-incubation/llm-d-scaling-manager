@@ -141,7 +141,9 @@ func replicasToSLO(ctx context.Context, args []string, out, warn io.Writer) erro
 				in.TPOT = f.tpotInputs(st, 0, q, a.ratio)
 			}
 			w.Roles = append(w.Roles, wireRole{Role: "decode", Variant: a.pv.state.Variant, Inputs: in, Results: wireResults{
-				Knee: validated(toWire(a.slo.KneeRate, unitRate), decodeKneeValidation(a.class(), a.slo.KneeRate)), OperatingRate: toWire(a.slo.Rate, unitRate),
+				Knee: withSaturationEvents(validated(toWire(a.slo.KneeRate, unitRate), decodeKneeValidation(a.class(), a.slo.KneeRate)),
+					f.saturationEvents, a.pv.state.SaturationEvents),
+				OperatingRate:  toWire(a.slo.Rate, unitRate),
 				MeanTPOT:       validated(toWire(a.slo.MeanTPOT, unitSeconds), a.tpotValidation(0, a.slo.MeanTPOT)),
 				PercentileTPOT: validated(toWire(a.slo.PercentileTPOT, unitSeconds), a.tpotValidation(q, a.slo.PercentileTPOT)),
 			}})

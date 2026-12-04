@@ -97,7 +97,6 @@ controller by default.
 | `itl-aggregated-prefill-share` | saturation | off | off | Takes an aggregated pod's prefill share out of the running-sequence ITL line. Does nothing without `itl-sequence-axis`. |
 | `itl-band-conformal` | saturation | off | on | The planner widens a TPOT's ITL band by the conformal quantile calibrated for the fleet's class. The controller prices no ITL band from it. |
 | `itl-band-intercept` | saturation | off | on | The planner's bootstrap bands include the error of a pinned ITL line's intercept. The controller prices no band from it. |
-| `itl-line-mean-fill-se-gate` | saturation | off | off | Reads a decode group's ITL as one reading at its minute-mean fill, takes the full line when the slope's standard error is under a tenth of it (not when the fill spreads 0.30), from 30 minutes of readings, with the band's floor at 0.05 where the policy states none. Moves every decode line. Pre-registered; off until scored. |
 | `itl-line-row-weighted` | saturation | off | off | Weights each reading of the ITL line by its replica's token rate. Failed its check; leave it off. |
 | `itl-sequence-axis` | saturation | off | off | Fits the decode ITL line by running sequences where the KV fill cannot carry it. Missed its check; leave it off. |
 | `queue-drain-fluid-after-start` | saturation | off | on | Prices a queue's drain from when the ordered capacity lands, not from the order. |
@@ -111,6 +110,7 @@ controller by default.
 | `slo-online-latency` | slo | off | on | The online learner publishes a TTFT and a TPOT every cycle (`learner="online"`). |
 | `slo-sizes-through-planner` | slo | off | not listed (off) | The controller sizes decode, and prefill where its TTFT prices, with the capacity planner's own search at the policy's SLO and the planner's bucket rate over the last five minutes, on the latency line it learned online. The slo analyzer then joins the composite, and saturation asks only for the replicas the KV cache needs. A role with no line keeps saturation's count. Not validated. |
 | `slo-tpot-below-band` | slo | off | on | The TPOT mean below the ITL band is read the way the planner reads it. |
+| `slo-v2-coordinator-parts` | slo | off | off | Fits each step of the TTFT behind an llm-d coordinator as its own part of the v2nl-line recipe. Needs `slo-v2-nl-line`. Not validated. |
 | `slo-v2-empty-gate-abstains` | slo | off | on | A v2 fit whose held-out folds scored no step does not pass its gate. |
 | `slo-v2-fit-p90-closure` | slo | off | off | Closes the v2 fit window's own p90 gap and floors its constant. Not validated. |
 | `slo-v2-held-out-fold-spread` | slo | off | on | The v2 held-out folds are priced at a spread fitted inside each fold. |
@@ -125,6 +125,19 @@ controller by default.
 | `slo-v2-structural-level` | slo | off | off | Moves the v2 TTFT's mean onto the structural level. The planner's backtests turn it on by default; its fleet pricing and the replay do not. |
 | `slo-v2-window-evidence` | slo | off | not listed (off) | Keeps each model's v2 window in a ConfigMap across a restart, with `LEARNED_STATE_SNAPSHOT` on. No planner side. |
 | `spec-accepted-at-most-k` | slo | off | on | Withholds speculative-decoding rows whose accepted drafts per step read above `num_speculative_tokens`. |
+
+#### Switches added in v0.14.1
+
+Read as the v0.14.0 table above. *Provisional* means on by default on its
+pre-registered evidence, and turned back off if a held-out day shows it
+worse.
+
+| Switch | Analyzer | Controller | Capacity planner | What it does on |
+| --- | --- | --- | --- | --- |
+| `k2-derived-window-median` | saturation | **on (provisional)** | off | Prices each replica's derived k2 (P3) at the median of its readings over the last 10 minutes, outliers past 3 scaled MADs dropped, not at one cycle's figure. Replayed as shipped over five production P/D days: no fold moved the wrong way, and decode's ask reversed 33% less often. Listed off in the planner: with the planner's recipe it missed the reversal bar. The cost is lag: a real change in the fleet's shape reaches the price after about half the window. Turn it off with `k2-derived-window-median=false`. |
+| `decode-fill-mean-kv` | saturation | off | off | Charges decode its mean KV where the planner's fill prices it. Failed its check; leave it off. |
+| `itl-line-mean-fill-se-gate` | saturation | off | on | Reads a decode group's ITL as one reading at its minute-mean fill, takes the full line when the slope's standard error is under 5% of it (not when the fill spreads 0.30), from 30 minutes of readings, with the band's floor at 0.05 where the policy states none. Moves every decode line. Provisional. With it on, the self-check on the Qwen3-32B staircase's warm-up reads inconsistent on TTFT (3 of 7 steps within 20%). The controller does not read it yet (issue #169). |
+| `slo-v2-share-load-curve` | slo | off | on | v2 reads the busiest prefill rank's share over the mean against the load per rank on its fit window, and prices the share profile at the load asked, held inside the loads the window read. Provisional: it passed a pre-registered cross-validation on production recordings of one P/D fleet at one pod count. The planner's `backtest --rank-mixture-share-load-curve=false` turns it off there. The controller does not read it yet (issue #169). |
 
 Experimental, for shadow runs: run the controller with `passive: "true"` until
 the switches have been validated. A switch can change the replica counts the

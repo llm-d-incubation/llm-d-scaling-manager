@@ -23,6 +23,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"sigs.k8s.io/yaml"
 
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/whatifapi"
 )
 
@@ -348,6 +349,16 @@ func roundTrip(t *testing.T, f roundTripFleet) *roundTripResult {
 							out.fleet, at.Format(time.TimeOnly), set, role, x.Decode, s.under2At[at], x.Decode, c)
 						continue
 					}
+					if role == roleDecodeRT && fallbackPricedAt(plan, at) {
+						// The forward minimum is the planner's provisional
+						// decode fallback line (saturation.decode-fallback-
+						// line, off in the controller): it reads low, so it
+						// sizes more, inside a 2.57x band. A count under it is
+						// reported, not asserted, as an assumed B is.
+						t.Logf("%s %s: controller %s asks %s %d, %d under the forward minimum priced on the planner's decode fallback line (%s): reported, not asserted",
+							out.fleet, at.Format(time.TimeOnly), set, role, x.Decode, s.under2At[at], whatif.DecodeFallbackLine)
+						continue
+					}
 					t.Errorf("%s %s: controller %s asks %s %d/%d, %d under the forward minimum, where the anchor validates the forward model (measured crossing %q)",
 						out.fleet, at.Format(time.TimeOnly), set, role, x.Prefill, x.Decode, s.under2At[at], cmp.Or(c, measuredNone))
 				}
@@ -375,14 +386,16 @@ func roundTripSLO(p whatifapi.PolicyInfo) *whatifapi.SLORequest {
 
 // replayRoundTripController replays the controller over f's recording with
 // set's switches, as the replay server does (servedSources.ReplayController),
-// at the replay server's SLO where the recording's policy sets none.
+// at the SLO the page opens at where the recording's policy sets none: the
+// server's.
 func replayRoundTripController(f roundTripFleet, set string) (out []whatifapi.ReplayedCycle, err error) {
 	ctx := context.Background()
-	src := &servedSources{recordings: filepath.Join(stairDir, f.golden), warn: io.Discard,
-		sloTTFT: &whatifapi.PolicyObjective{Statistic: "p90", Seconds: roundTripTTFT, From: whatifapi.PolicyFromServer},
-		sloTPOT: &whatifapi.PolicyObjective{Statistic: "mean", Seconds: roundTripTPOT, From: whatifapi.PolicyFromServer}}
+	src := &servedSources{recordings: filepath.Join(stairDir, f.golden), warn: io.Discard}
+	slo := whatifapi.ControllerSLO{
+		TTFT: &whatifapi.PolicyObjective{Statistic: "p90", Seconds: roundTripTTFT, From: whatifapi.PolicyFromServer},
+		TPOT: &whatifapi.PolicyObjective{Statistic: "mean", Seconds: roundTripTPOT, From: whatifapi.PolicyFromServer}}
 	st, err := src.ReplayController(ctx, whatifapi.InputsRequest{Model: f.model, DecodeVariant: f.decode,
-		Source: &whatifapi.SourceRequest{Kind: whatifapi.SourceRecording, Name: "recording.jsonl.gz"}}, set)
+		Source: &whatifapi.SourceRequest{Kind: whatifapi.SourceRecording, Name: "recording.jsonl.gz"}}, set, slo)
 	if err != nil {
 		return nil, err
 	}
@@ -1093,6 +1106,14 @@ func lineWords(l roundTripLine) string {
 		out = append(out, k+"="+l.fields[k])
 	}
 	return strings.Join(out, " ")
+}
+
+// fallbackPricedAt reports whether the plan's bucket that starts at was
+// priced on the planner's decode fallback line (whatif.DecodeFallbackLine).
+func fallbackPricedAt(plan *whatifapi.DayPlanResponse, at time.Time) bool {
+	return slices.ContainsFunc(plan.Buckets, func(b whatifapi.DayBucket) bool {
+		return b.Start.Equal(at) && slices.Contains(b.Flags, string(whatif.DecodeFallbackLine))
+	})
 }
 
 // assumedB says a bucket of plan is priced on the planner's decode line with

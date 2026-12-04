@@ -144,8 +144,10 @@ func TestDayPlanCarriesTheControllersFigures(t *testing.T) {
 }
 
 // SeriesController mirrors learnreplay.ControllerSample field for field
-// (the command line copies one into the other, seriesControllerOf): this
-// package does not import the replay, so the field names are pinned here.
+// (the command line copies one into the other, seriesControllerOf), then
+// adds what only the replayed controller says (SizedBy, Paths: the
+// command line sets them from the replay's roles): this package does not
+// import the replay, so the field names are pinned here.
 func TestSeriesControllerFields(t *testing.T) {
 	typ := reflect.TypeFor[SeriesController]()
 	names := make([]string, 0, typ.NumField())
@@ -153,5 +155,5 @@ func TestSeriesControllerFields(t *testing.T) {
 		names = append(names, typ.Field(i).Name)
 	}
 	assert.Equal(t, []string{"PrefillSuggested", "DecodeSuggested", "SuggestedRead", "PrefillProvided", "DecodeProvided",
-		"ProvidedRead", "PrefillShort", "DecodeShort", "TTFTSeconds", "TPOTSeconds"}, names)
+		"ProvidedRead", "PrefillShort", "DecodeShort", "TTFTSeconds", "TPOTSeconds", "SizedBy", "Paths"}, names)
 }

@@ -104,7 +104,8 @@ var reviewed = map[reflect.Type]buckets{
 		// SwitchValues reads the replay switches as they are set, for the
 		// engine's tests of LLMSM_ANALYZER_SWITCHES; it changes nothing.
 		readers: []string{"Name", "Horizons", "BorrowTickGap", "PathCounts", "LearnerReports", "TakeLearnerReports",
-			"ITLReadings", "ITLWindowKey", "PricingBatchCap", "ITLOneSided", "ITLBandFloor", "PrefillEstimate", "TakeDecodePacking",
+			"ITLReadings", "ITLSlopeFittedAt", "ITLWindowKey", "PricingBatchCap", "ITLOneSided", "ITLBandFloor", "PrefillEstimate",
+			"TakeDecodePacking",
 			"BusiestRankFillFor", "StartQuantileSecondsByRole", "RoleWiseScaleDown", "SwitchValues"},
 		// WithSettleView hands k2 the engine's settle tracker; the replay hands
 		// it its own, observed from the settle events (settle.go).
@@ -143,10 +144,13 @@ var reviewed = map[reflect.Type]buckets{
 		// replay hands it its own, as it does k2's (settle.go).
 		// WithPrefillEstimates hands it the saturation analyzer's prefill
 		// estimates; the replay hands it its own saturation analyzer.
-		// WithModelRefits sets the v2 learners' refit cadence; ModelV2At sets
-		// its own.
+		// WithModelRefits sets the v2 learners' refit cadence: the replay
+		// refits in the foreground, on the recording's clock; ModelV2At sets
+		// its own. WithRouter swaps the router's latency source; the
+		// controller replay serves it the recorded latency
+		// (ControllerReplay.ServeRouter).
 		builders: []string{"WithClock", "WithStateTimeout", "WithSlopeHoldFor", "WithRecorder", "WithSettleView",
-			"WithOptimizationInterval", "WithPrefillEstimates", "WithModelRefits"},
+			"WithOptimizationInterval", "WithPrefillEstimates", "WithModelRefits", "WithRouter"},
 		seams: []string{"SetSwitchesForReplay"},
 	},
 	reflect.TypeFor[*throughput.ThroughputAnalyzer](): {

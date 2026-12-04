@@ -61,13 +61,29 @@ func classTableOn(t *testing.T) (*Analyzer, *[]whatif.RankMixtureSwitches, *[]st
 	return a, ttft, tpot
 }
 
-// The class table is off from the constructor, and a replay switch.
-func TestClassTable_OffFromTheConstructor(t *testing.T) {
+// The class table is on from the constructor, and a replay switch that turns
+// it off. On, the router's processing histogram is asked for exactly when a
+// model the planner's table can earn reads it; off, it is not.
+func TestClassTable_OnFromTheConstructor(t *testing.T) {
 	a := New(nil, nil)
-	assert.False(t, a.classTable)
+	assert.True(t, a.classTable)
 	assert.Contains(t, ReplaySwitchNames(), SwitchClassTable)
+	assert.Equal(t, tableReadsProcessing(whatif.ModelByClass), a.keepsProcessing())
+	assert.Equal(t, tableReadsProcessing(whatif.ModelByClass), a.ReadsRouterProcessing())
+
+	require.NoError(t, a.SetSwitchesForReplay(map[string]bool{SwitchClassTable: false}))
+	assert.False(t, a.classTable)
 	assert.False(t, a.keepsProcessing(), "off: the window keeps no processing histogram")
 	assert.False(t, a.ReadsRouterProcessing())
+}
+
+// tableOff is a with the class table off, as a replay sets it: the tests of
+// the learners' own fit and gates, which the table would otherwise choose a
+// model for by the window's class.
+func tableOff(t *testing.T, a *Analyzer) *Analyzer {
+	t.Helper()
+	require.NoError(t, a.SetSwitchesForReplay(map[string]bool{SwitchClassTable: false}))
+	return a
 }
 
 // On a P/D fleet over a long window (R=pd,L=long), the learners fit what
@@ -112,7 +128,7 @@ func TestClassTable_TheLearnersFitTheTablesChain(t *testing.T) {
 	assert.Equal(t, "classic: no TPOT model validated for this class", w.tpot.sel.Reason)
 	assert.True(t, w.tpot.fittedAt.IsZero(), "the classic TPOT holds no fit")
 
-	off := New(nil, nil)
+	off := tableOff(t, New(nil, nil))
 	asked, tpots = classFits(off)
 	w = classWindow("p", t0, 2*time.Hour)
 	off.refitModel("ns", "m", w, t0)

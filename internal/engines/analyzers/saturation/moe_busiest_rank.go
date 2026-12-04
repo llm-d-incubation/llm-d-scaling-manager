@@ -55,8 +55,8 @@ const SwitchMoEBusiestRank = "moe-dp-busiest-rank"
 // Not covered: a MoE model with data parallelism, no expert parallelism and
 // no config read (MoEUnknown: the arguments do not say the model is MoE),
 // and SGLang, whose lockstep comes from --enable-dp-attention, which the
-// parser does not read, and whose fill queries take the busiest rank
-// already.
+// parser does not read. Its fill is the mean over its data-parallel ranks,
+// as vLLM's is, so it is read at the mean.
 func (a *SaturationAnalyzer) BusiestRankFillFor(params *capacity.EngineParams) bool {
 	if !a.moeBusiestRank || params == nil || params.Engine == inferenceengine.EngineSGLang {
 		return false

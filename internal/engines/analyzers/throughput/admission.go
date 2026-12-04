@@ -109,6 +109,11 @@ type variantEngine struct {
 	// batchCapNone when nothing states one.
 	batchCap       int64
 	batchCapSource string
+	// step is how the engine reports its ITL (capacity.EngineParams.ITLStep),
+	// which the line reads its rows per token under (itl_per_token.go). The
+	// zero value, a variant the store does not know, divides a row by the
+	// accepted drafts it read and withholds none.
+	step domain.ITLStep
 	// rollout is capacity.Record.InRollout, or the variant's rows reporting
 	// more than one revision (domain.RevisionsMixed): a reading may be an old
 	// pod's.
@@ -141,6 +146,7 @@ func (a *ThroughputAnalyzer) engineOf(namespace, modelID string, rows []domain.R
 				e.rollout = e.rollout || rec.InRollout()
 				p := rec.EngineParams
 				e.args = p.ArgsTag()
+				e.step = p.ITLStep()
 				if c := p.StatedBatchCap(); c > 0 {
 					e.batchCap, e.batchCapSource = c, batchCapDeclared
 					if p.ExplicitMaxNumSeqs() > 0 {

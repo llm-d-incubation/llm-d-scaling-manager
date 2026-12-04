@@ -11,8 +11,11 @@
 // Needed and Planned are the controller's X and Y (llmsm_replicas_suggested
 // before the share and limits, llmsm_replicas_provided after), as the
 // source carries them (dayplan buckets[].controller), labelled "controller"
-// live and "controller (recorded)" from a recording; where the source has
-// none, both are the planner's and say so. The latency at Planned and at
+// live and "controller (recorded)" from a recording. In replay mode, on a
+// recording that has none, they are the controller replayed over it at the
+// page's SLO (dayplan buckets[].controllerReplayed): an SLO change replays
+// it again, and the charts say re-pricing until it reaches the cursor.
+// Elsewhere, where the source has none, both are the planner's and say so. The latency at Planned and at
 // Needed is the planner priced at those counts (POST /v1/plan), and the
 // controller's own prediction (llmsm_slo_predicted_*) is drawn where the
 // source carries it. Nothing is drawn that the API did not answer.
@@ -1064,13 +1067,7 @@ async function pvReadLive(sloOnly) {
       hasPrefill: !!inputs.fleet.prefill, win: panelWin(inputs), ctx: panelCtx(null, inputs),
       clip: replayed ? live => replayClip(live, replayWindow(replay.st)) : null,
       current: () => pv.inputs === inputs && seq === pv.liveSeq,
-      day: d => {
-        pv.day = d;
-        if (panelDayOwnController(d) && inputs.source) pv.ctlOwn[inputs.source.name] = true;
-        for (const id of ["pvrep-prefill", "pvrep-decode"]) { const b = document.getElementById(id); if (b) b.classList.remove("repricing"); }
-        pvRenderLive();
-        pvReadAtCounts();
-      },
+      day: d => pvTakeDay(d, inputs),
       bt: (b, err) => { pv.bt = b; pv.btErr = err; pvRenderLive(); },
       grid: g => { g.sloKey = sloKey; pv.grid = g; pvRenderLive(); if (pv.tab !== "live") pvRender(); },
     });
@@ -1091,6 +1088,44 @@ async function pvReadLive(sloOnly) {
   }
 }
 
+// pvTakeDay takes a day plan of inputs: draws it, prices the latency at
+// its counts, and while the controller is replayed toward the cursor at the
+// plan's SLO keeps the replica charts marked re-pricing and asks again
+// (pvPollReplay).
+function pvTakeDay(d, inputs) {
+  pv.day = d;
+  if (panelDayOwnController(d) && inputs.source) pv.ctlOwn[inputs.source.name] = true;
+  const pending = panelLive(d, null, {}).pending;
+  for (const id of ["pvrep-prefill", "pvrep-decode"]) { const b = document.getElementById(id); if (b) b.classList.toggle("repricing", pending); }
+  pvRenderLive();
+  pvReadAtCounts();
+  if (pending) pvPollReplay(inputs);
+}
+
+// PV_REPLAY_POLL_MS is how often the day plan is asked again while the
+// controller is replayed at its SLO: the plan is cached on the server, so
+// each ask reads only how far the replay has got.
+const PV_REPLAY_POLL_MS = 1000;
+
+// pvPollReplay asks the day plan of inputs again after PV_REPLAY_POLL_MS,
+// unless a newer reading (an SLO change, a new snapshot) overtook it.
+let pvReplayTimer = 0;
+function pvPollReplay(inputs) {
+  clearTimeout(pvReplayTimer);
+  const seq = pv.liveSeq;
+  pvReplayTimer = setTimeout(async () => {
+    if (pv.inputs !== inputs || seq !== pv.liveSeq) return;
+    let d;
+    try {
+      d = await api("POST", "v1/dayplan", pvDayRequest(inputs, pv.slo, pvCtlSet(inputs)));
+    } catch (e) {
+      pvStatus("Could not read the controller's replay: " + e.message, true);
+      return;
+    }
+    if (pv.inputs === inputs && seq === pv.liveSeq) pvTakeDay(d, inputs);
+  }, PV_REPLAY_POLL_MS);
+}
+
 // pvLiveNow is the Live window from the answers held, cut at the replay
 // cursor in replay mode.
 function pvLiveNow() {
@@ -1099,6 +1134,9 @@ function pvLiveNow() {
   // The viewer's SLO, not the controller's configured one: the planner's
   // figure on auto is drawn beside the controller's (PANEL_PRESETS).
   if (live) live.sloSet = panelSLONotConfigured(pv.inputs && pv.inputs.policy, pv.sloSet);
+  // The policy's own SLO, which the replayed controller's note says the
+  // page's replaced (panelReplaySLONote).
+  if (live) live.policy = (pv.inputs && pv.inputs.policy) || null;
   return live;
 }
 

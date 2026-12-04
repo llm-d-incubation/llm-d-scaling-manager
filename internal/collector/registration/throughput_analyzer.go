@@ -197,10 +197,21 @@ const (
 	// below the true one. No such fleet has been seen, and `max` of the two
 	// arms would cover that case as well — at the cost of reporting a drain
 	// rate as demand after traffic stops, which this form already does.
-	modelArrivalRateQuery = `sum by (namespace, target_model_name) (` +
+	eppArrivalRateQuery = `sum by (namespace, target_model_name) (` +
 		arrivalEnqueueRate + ` * on (namespace, job) group_left(target_model_name) ` +
 		arrivalModelLabel + `) > 0 or ` + arrivalPlacementRate
 )
+
+// modelArrivalRateQuery puts the coordinator's arm before the EPPs'
+// (router_layout.go). Where a coordinator serves the model, every EPP
+// behind it counts a request once per disaggregation phase, so both EPP
+// arms read a multiple of the true rate: measured at 22.9 r/s from a
+// prefill and a decode EPP of 11.4 each, against the coordinator's 11.45
+// and the engines' 11.5. The coordinator counts each client request once,
+// as it arrives, so it is not capacity-bound either. `> 0` as on the
+// enqueue arm, so a coordinator that serves nothing does not mask the EPPs.
+var modelArrivalRateQuery = coordinatorServes("1m", "namespace", "target_model_name") +
+	` or ` + eppArrivalRateQuery
 
 // RegisterAlwaysOnQueries registers the queries the demand floor needs on every
 // cycle, whether or not the throughput analyzer is enabled: how fast work is
@@ -384,18 +395,19 @@ func registerSGLangThroughputAnalyzerQueries(registry *source.QueryList) {
 	// The SGLang generation-token rate moved to registerSGLangArrivalRateQueries,
 	// for the reason given at the top of this file.
 
-	// Per-pod instantaneous KV cache utilization (0.0-1.0), no max_over_time.
+	// Per-pod instantaneous KV cache utilization (0.0-1.0), no max_over_time,
+	// weighted over the data-parallel ranks as QueryKvCacheUsage is.
 	registerForEngine(registry, inferenceengine.EngineSGLang, source.QueryTemplate{
 		Name:        QueryKvUsageInstant,
 		Type:        source.QueryTypePromQL,
-		Template:    `max by (model_name, instance, pod) (sglang:token_usage{namespace="{{.namespace}}"})`,
+		Template:    sglangRankUsage(`sglang:token_usage{namespace="{{.namespace}}"}`),
 		Params:      []string{source.ParamNamespace},
 		Description: "Instantaneous KV cache utilization per pod (0.0-1.0), used as k* in the ITL model (SGLang)",
 	})
 	registerForEngine(registry, inferenceengine.EngineSGLang, source.QueryTemplate{
 		Name:        QueryKvUsageMean,
 		Type:        source.QueryTypePromQL,
-		Template:    `max by (model_name, instance, pod) (avg_over_time(sglang:token_usage{namespace="{{.namespace}}"}[` + ITLWindow + `]))`,
+		Template:    sglangRankUsage(`avg_over_time(sglang:token_usage{namespace="{{.namespace}}"}[` + ITLWindow + `])`),
 		Params:      []string{source.ParamNamespace},
 		Description: "KV cache utilization per pod (0.0-1.0) averaged over the ITL window, the k of the ITL(k) fit (SGLang)",
 	})

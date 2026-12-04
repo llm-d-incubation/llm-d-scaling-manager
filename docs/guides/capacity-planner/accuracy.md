@@ -75,10 +75,10 @@ as a floor on the error at another fleet, not a bound. No run kept out of
 tuning has been measured yet; when one is, its rows will print `validated on
 a holdout`.
 
-**The decode knee.** Inside its region (the row below) the decode knee held
-to within the run's 3% hold rule. Outside it, on the Qwen3-0.6B goldens, three
-knees read 43% to 99% high past the table's bound and one 42% low; the
-planner says the same 43% to 99%. `at-replicas` prints the label under the decode knee
+**The decode knee.** Inside its region (the row below) the decode knee read
+at most 10% high. Outside it, on the Qwen3-0.6B goldens, four
+knees read 15% to 96% high past the table's bound and two 42% and 22% low; the
+planner says the same 15% to 96%, and sizes at 99.1%, the highest they read before v0.14.1. `at-replicas` prints the label under the decode knee
 in its capacity table, says the 0.6B range under `not validated` only when
 the knee is outside, and sizes decode at the label's upper error inside the
 region, or at 99.1% outside it, beside the point answer
@@ -97,28 +97,28 @@ This table is generated from the rows the planner ships:
 <!-- envelope-table: begin (go test ./cmd/capacity-planner -run TestStaircaseQ32 -update) -->
 | Figure | Shape | Error | Range | Readings | Knee share | Flow control |
 | --- | --- | --- | --- | --- | --- | --- |
-| decode-knee | 1000-token prompts, 1000 out, Ca^2 1 | at most +3% | one-sided | 1 |  | off |
+| decode-knee | 1000-token prompts, 1000 out, Ca^2 1 | at most +10% | one-sided | 1 |  | off |
 | flow-control-onset | 8000-token prompts, 200 out, Ca^2 1 | -4..+2% | bracket | 1 |  | on |
 | flow-control-onset | 8000-token prompts, 200 out, Ca^2 4 | -7..-4% | bracket | 1 |  | on |
-| mean TPOT | 1000-token prompts, 1000 out, Ca^2 1 | +1..+18% | min-max | 6 load levels (12 readings) | 0.400 to 0.900 | any |
-| mean TPOT | 8000-token prompts, 200 out, Ca^2 1 | -3..+1% | min-max | 6 load levels (12 readings) | 0.096 to 0.215 | any |
-| mean TPOT | 8000-token prompts, 200 out, Ca^2 4 | -5..-1% | min-max | 6 load levels (10 readings) | 0.096 to 0.203 | any |
+| mean TPOT | 1000-token prompts, 1000 out, Ca^2 1 | -7..+11% | min-max | 6 load levels (12 readings) | 0.377 to 0.847 | any |
+| mean TPOT | 8000-token prompts, 200 out, Ca^2 1 | +3..+5% | min-max | 6 load levels (12 readings) | 0.088 to 0.199 | any |
+| mean TPOT | 8000-token prompts, 200 out, Ca^2 4 | +1..+3% | min-max | 6 load levels (10 readings) | 0.088 to 0.188 | any |
 | prefill-knee | 8000-token prompts, 200 out, Ca^2 1 | at most +3% | one-sided | 1 |  | off |
 | prefill-knee | 8000-token prompts, 200 out, Ca^2 4 | at most +3% | one-sided | 1 |  | off |
-| rate-at-ttft p90 | 1000-token prompts, 1000 out, Ca^2 1 | -6..+0% | bracket | 1 | 0.825 to 0.875 | off, on |
-| rate-at-ttft p95 | 1000-token prompts, 1000 out, Ca^2 1 | -6..+0% | bracket | 1 | 0.825 to 0.875 | off, on |
+| rate-at-ttft p90 | 1000-token prompts, 1000 out, Ca^2 1 | +0..+6% | bracket | 1 | 0.825 to 0.875 | off, on |
+| rate-at-ttft p95 | 1000-token prompts, 1000 out, Ca^2 1 | +0..+6% | bracket | 1 | 0.825 to 0.875 | off, on |
 | rate-at-ttft p90 | 8000-token prompts, 200 out, Ca^2 1 | at most -6% | one-sided | 1 | 0.825 to 0.875 | off, on |
 | rate-at-ttft p95 | 8000-token prompts, 200 out, Ca^2 1 | at most -6% | one-sided | 1 | 0.825 to 0.875 | off, on |
 | rate-at-ttft p90 | 8000-token prompts, 200 out, Ca^2 4 | at most +0% | one-sided | 2 | 0.740 to 0.875 | off, on |
 | rate-at-ttft p95 | 8000-token prompts, 200 out, Ca^2 4 | at most +2% | one-sided | 2 | 0.740 to 0.875 | off, on |
-| ttft mean | 1000-token prompts, 1000 out, Ca^2 1 | -15..+11% | min-max | 6 load levels (12 readings) | 0.400 to 0.900 | off, on |
-| ttft p90 | 1000-token prompts, 1000 out, Ca^2 1 | -11..+11% | min-max | 6 load levels (12 readings) | 0.400 to 0.900 | off, on |
-| ttft p95 | 1000-token prompts, 1000 out, Ca^2 1 | -11..+10% | min-max | 6 load levels (12 readings) | 0.400 to 0.900 | off, on |
-| ttft mean | 8000-token prompts, 200 out, Ca^2 1 | +7..+141% | min-max | 6 load levels (12 readings) | 0.400 to 0.900 | off, on |
+| ttft mean | 1000-token prompts, 1000 out, Ca^2 1 | -13..+4% | min-max | 6 load levels (12 readings) | 0.377 to 0.847 | off, on |
+| ttft p90 | 1000-token prompts, 1000 out, Ca^2 1 | -9..+5% | min-max | 6 load levels (12 readings) | 0.377 to 0.847 | off, on |
+| ttft p95 | 1000-token prompts, 1000 out, Ca^2 1 | -10..+4% | min-max | 6 load levels (12 readings) | 0.377 to 0.847 | off, on |
+| ttft mean | 8000-token prompts, 200 out, Ca^2 1 | +8..+141% | min-max | 6 load levels (12 readings) | 0.400 to 0.900 | off, on |
 | ttft p90 | 8000-token prompts, 200 out, Ca^2 1 | +4..+152% | min-max | 6 load levels (12 readings) | 0.400 to 0.900 | off, on |
-| ttft p95 | 8000-token prompts, 200 out, Ca^2 1 | -4..+171% | min-max | 6 load levels (12 readings) | 0.400 to 0.900 | off, on |
+| ttft p95 | 8000-token prompts, 200 out, Ca^2 1 | -3..+171% | min-max | 6 load levels (12 readings) | 0.400 to 0.900 | off, on |
 | ttft mean | 8000-token prompts, 200 out, Ca^2 4 | +9..+122% | min-max | 6 load levels (9 readings) | 0.400 to 0.850 | off, on |
-| ttft p90 | 8000-token prompts, 200 out, Ca^2 4 | +25..+164% | min-max | 6 load levels (9 readings) | 0.400 to 0.850 | off, on |
+| ttft p90 | 8000-token prompts, 200 out, Ca^2 4 | +26..+164% | min-max | 6 load levels (9 readings) | 0.400 to 0.850 | off, on |
 | ttft p95 | 8000-token prompts, 200 out, Ca^2 4 | +31..+184% | min-max | 6 load levels (9 readings) | 0.400 to 0.850 | off, on |
 <!-- envelope-table: end -->
 
@@ -424,6 +424,17 @@ the P/D model (provisional: client CV, below).
   `a0` above 0. `rankMixture` reports
   `fitP90Before`, `a0Floor` and `a0Floored`, and every TTFT is flagged
   `RankMixtureFitP90Closed`.
+- `--rank-mixture-coordinator-parts` (`rankMixtureCoordinatorParts`), with
+  `--experimental-ttft=v2nl-line` only. Behind an llm-d coordinator the
+  router's remainder holds three steps and the decode engine's TTFT two.
+  With the switch each is its own line, fitted on its own series: the
+  coordinator's own time, the prefill phase's return, the decode phase's
+  routing, the KV transfer (`vllm:nixl_xfer_time_seconds`, where the decode
+  pods export it) and the decode engine's first step.
+  `rankMixture.zParts.coordinator` shows each step's prediction beside its
+  measured median. A window with any step outside a coordinator layout is
+  fitted as without it. Not validated: the recordings made before the
+  coordinator's TTFT was combined hold the decode phase alone.
 - `--rank-mixture-kv-wait-mean` (`rankMixtureKVWaitMean`). The KV-deferral
   wait is read off the queue-time histogram at 0.3 s and 1 s, and nothing
   holds its mean to the queue time the engines measured; on production days

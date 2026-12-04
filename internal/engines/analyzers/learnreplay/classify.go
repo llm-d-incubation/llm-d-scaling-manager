@@ -208,7 +208,9 @@ var valueRules = map[string]rule{
 	"WeightClass":   rename("weightclass"),
 	"Limiters.Name": rename("limiter"),
 
-	"Role": {class: classVocab}, "Reason": {class: classVocab}, "K2Source": {class: classVocab},
+	// Contributors: the analyzers a composite variant was sized by
+	// (domain.VariantCapacity.Contributors).
+	"Role": {class: classVocab}, "Reason": {class: classVocab}, "K2Source": {class: classVocab}, "Contributors": {class: classAnalyzer},
 	"RateSource": {class: classVocab}, "Source": {class: classVocab}, "Excluded": {class: classVocab},
 	"Objective": {class: classVocab}, "Statistic": {class: classVocab}, "LearnedFrom": {class: classVocab},
 	"VPSource": {class: classVocab}, "Refused": {class: classVocab}, "Flags": {class: classVocab},
@@ -226,6 +228,9 @@ var valueRules = map[string]rule{
 	// The mode the controller published Y under (domain.ControllerReading.Mode,
 	// constants.ReplicasMode*).
 	"Controller.Mode": {class: classVocab},
+	// Where a router latency's TTFT was read (domain.RouterLatency.TTFTSource,
+	// domain.TTFTSource*): "" the router's own, else a constant.
+	"TTFTSource":      {class: classVocab},
 	"FlowControl":     {class: classVocab},
 	"FreshnessStatus": {class: classVocab}, "Quantity": {class: classVocab}, "Engine": {class: classVocab},
 	"Scope": {class: classVocab}, "Type": {class: classVocab}, "AnalyzerName": {class: classAnalyzer},
@@ -327,6 +332,7 @@ var keyRules = map[string]rule{
 	"Holds": {class: classVocab}, "HoldReasons": {class: classVocab}, "ReleaseBound": {class: classVocab},
 	"OtherFrames": {class: classVocab}, "RoleCapacities": {class: classVocab}, "RoleSpare": {class: classVocab},
 	"RoleReleasable":                   {class: classVocab},
+	"ReplicaSizedRoles":                {class: classVocab},
 	saturation.KindTakeRestoreOutcomes: {class: classVocab},
 }
 

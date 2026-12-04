@@ -25,18 +25,18 @@
       "variant": "variant-01",
       "inputs": {
         "line": {
-          "a": 0.004437632383842851,
-          "b": 0.0015568837184686396,
+          "a": 0.0037848359185664554,
+          "b": 0.001690805666111442,
           "tier": "ols",
-          "readings": 15,
+          "readings": 63,
           "observedFill": {
-            "lo": 0.17953730856956665,
-            "hi": 0.501466275659824
+            "lo": 0.1259367872271098,
+            "hi": 0.5817855979146301
           },
-          "fromCycle": 197,
-          "toCycle": 220,
+          "fromCycle": 107,
+          "toCycle": 221,
           "resamples": 200,
-          "tierChanges": 10,
+          "tierChanges": 200,
           "check": {
             "status": "ok-at-another-shape",
             "compared": 10,
@@ -44,9 +44,9 @@
             "aboveBand": 0,
             "tooOld": 10,
             "past": 0,
-            "medianErrorPct": 4.632585386172405,
-            "worstErrorPct": 8.10552975998107,
-            "signedErrorPct": -4.632585386172405,
+            "medianErrorPct": 2.216575453162829,
+            "worstErrorPct": 2.9681708927346877,
+            "signedErrorPct": 1.0214062926686136,
             "fromCycle": 122,
             "toCycle": 131,
             "rowKVPerRequest": 6615.187416688883,
@@ -91,17 +91,17 @@
       "results": {
         "knee": {
           "answer": {
-            "value": 13.313632625239457,
+            "value": 14.340443930072167,
             "unit": "r/s",
             "band": {
-              "lo": 13.150991171319403,
-              "hi": 13.408479226914741,
-              "blocks": 6
+              "lo": 14.039487127930363,
+              "hi": 14.629249341181099,
+              "blocks": 30
             },
-            "kappa": 2.0876440498278415,
+            "kappa": 1.6395122606958907,
             "basis": {
               "fill": 0.732421875,
-              "kneeRate": 13.313632625239457,
+              "kneeRate": 14.340443930072167,
               "floor": 0,
               "uncapped": 0,
               "boundBy": [
@@ -110,10 +110,11 @@
               "tier": "ols",
               "batchBeyondFit": {
                 "priced": 64,
-                "fitted": 55
+                "fitted": 11
               }
             },
             "flags": [
+              "LineNearGate",
               "AssumedShape",
               "OutputSpreadUnread",
               "ExtrapolatedFill",
@@ -128,38 +129,44 @@
         },
         "operatingRate": {
           "answer": {
-            "value": 11.316587731453538,
+            "value": 12.189377340561341,
             "unit": "r/s",
             "band": {
-              "lo": 11.178342495621493,
-              "hi": 11.397207342877529,
-              "blocks": 6
+              "lo": 11.933564058740808,
+              "hi": 12.434861940003934,
+              "blocks": 30
             },
-            "kappa": 1.351332312975238,
+            "kappa": 1.1185130441473312,
             "basis": {
-              "fill": 0.4740967917873882,
-              "kneeRate": 13.313632625239457,
+              "fill": 0.499675080599048,
+              "kneeRate": 14.340443930072167,
               "floor": 0,
               "uncapped": 0,
               "boundBy": [
                 "operating-point cap"
               ],
-              "tier": "ols"
+              "tier": "ols",
+              "batchBeyondFit": {
+                "priced": 43,
+                "fitted": 11
+              }
             },
             "flags": [
+              "LineNearGate",
               "AssumedShape",
-              "OutputSpreadUnread"
+              "OutputSpreadUnread",
+              "BatchBeyondFit"
             ]
           }
         },
         "meanTPOT": {
           "answer": {
-            "value": 0.0036607509947803553,
+            "value": 0.0035819938587753073,
             "unit": "s",
             "band": {
-              "lo": 0.002408654151243242,
-              "hi": 0.005604009690328637,
-              "blocks": 6,
+              "lo": 0.002344222626959891,
+              "hi": 0.005471312725967441,
+              "blocks": 30,
               "calibration": {
                 "cell": "R=pd,L=short",
                 "statistic": "mean",
@@ -171,18 +178,24 @@
                 "calibration": "class"
               }
             },
-            "kappa": 1.351332312975238,
+            "kappa": 1.1185130441473312,
             "basis": {
-              "fill": 0.4740967917873882,
-              "kneeRate": 13.313632625239457,
-              "floor": 0.002222528576045067,
+              "fill": 0.499675080599048,
+              "kneeRate": 14.340443930072167,
+              "floor": 0.00225853105389641,
               "uncapped": 0,
               "boundBy": [],
-              "tier": "ols"
+              "tier": "ols",
+              "batchBeyondFit": {
+                "priced": 43,
+                "fitted": 11
+              }
             },
             "flags": [
+              "LineNearGate",
               "AssumedShape",
-              "OutputSpreadUnread"
+              "OutputSpreadUnread",
+              "BatchBeyondFit"
             ],
             "validation": {
               "validated": false,
@@ -210,7 +223,7 @@
           "moe": "unknown"
         },
         "percentile": 0.9,
-        "rate": 11.316587731453538,
+        "rate": 12.189377340561341,
         "rateSource": "headroom x decode knee",
         "replicas": 1,
         "replicasFrom": "--prefill",
@@ -283,12 +296,12 @@
         },
         "ttft": {
           "answer": {
-            "value": 0.22091370972509436,
+            "value": 0.24769205822765253,
             "unit": "s",
             "basis": {
               "fill": 0,
               "kneeRate": 30,
-              "floor": 0.11221979452718153,
+              "floor": 0.11225579700503288,
               "uncapped": 0,
               "boundBy": [],
               "tier": "ols"
@@ -308,28 +321,28 @@
               "OutputSpreadUnread"
             ],
             "parts": {
-              "independent": 0.2095911139700388,
-              "pooled": 0.22091370972509436,
-              "decodeShare": 0.031774930977097736,
-              "engineWait": 0.025237600178869675,
+              "independent": 0.22820454609694923,
+              "pooled": 0.24769205822765253,
+              "decodeShare": 0.041053174594127696,
+              "engineWait": 0.028516168818737773,
               "kvPullWait": 0,
               "kvPullUtilization": 0,
               "ownPrefill": 0.046577762851334914,
-              "decodeWait": 0.01591097479879894,
-              "firstStep": 0.0036607509947803553,
+              "decodeWait": 0.019085031953131503,
+              "firstStep": 0.0035819938587753073,
               "decodeEngine": 0,
               "routerHop": 0.02,
-              "prefillUtilization": 0.37721959104845126,
+              "prefillUtilization": 0.40631257801871135,
               "vpMarginApplied": 0,
               "waitScale": 0,
               "waitOffset": 0,
-              "decodeWaitProbability": 0.03177493097709786,
+              "decodeWaitProbability": 0.041053174594127724,
               "prefillKnee": 30,
-              "decodeKnee": 13.313632625239457
+              "decodeKnee": 14.340443930072167
             },
             "sensitivity": {
-              "lo": 0.18019392775904866,
-              "hi": 0.28970799433721633
+              "lo": 0.1993041821460119,
+              "hi": 0.33146579324586667
             },
             "validation": {
               "validated": false,
@@ -342,5 +355,5 @@
     }
   ],
   "exitCode": 0,
-  "note": "estimate from 15 readings (cycles 197-220) of a 226-cycle recording, not a guarantee; see basis (-o json); TTFT is not a bound, and is validated only where its figure says so: the P2 recordings never checked it at a stated Ca^2; the measured envelope did only where a figure reads validated. Above Ca^2 1 it reads high at light load: on one pod at Ca^2 4 its p95 read +118% at utilization 0.3 and +10% at 0.85 against a simulation. V_P ASSUMED."
+  "note": "estimate from 63 readings (cycles 107-221) of a 226-cycle recording, not a guarantee; see basis (-o json); TTFT is not a bound, and is validated only where its figure says so: the P2 recordings never checked it at a stated Ca^2; the measured envelope did only where a figure reads validated. Above Ca^2 1 it reads high at light load: on one pod at Ca^2 4 its p95 read +118% at utilization 0.3 and +10% at 0.85 against a simulation. V_P ASSUMED."
 }

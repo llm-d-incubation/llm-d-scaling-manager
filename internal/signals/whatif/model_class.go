@@ -24,7 +24,7 @@ import (
 //
 // It is shared so that the controller reads the same table: the slo
 // analyzer's v2 learners choose their models here, behind the slo switch
-// slo-class-table, which the controller's constructor turns off (issue
+// slo-class-table, which the controller's constructor turns on (issue
 // #169). Both read the axes the table keys on with one reader
 // (ClassSignals.ReadRoles).
 

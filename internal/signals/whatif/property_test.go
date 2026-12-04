@@ -390,6 +390,9 @@ func TestProperty_EveryReasonHasACase(t *testing.T) {
 			Sum:     1, Count: 100,
 		}}, 0.9),
 		TooManySlots: DecodeAdmission(with(func(c *Decode) { c.ReplicaCap, c.CapacityTokens = 1e10, 1e16 }), 1),
+		KVBelowContext: KneeRate(with(func(c *Decode) {
+			c.Context = ContextFitOf(c.CapacityTokens, 1, int64(c.CapacityTokens)+1)
+		})),
 		InvalidInput: rateFor(d, TPOTTarget{Seconds: 0.004}, 1.5),
 	}
 	maps.Copy(cases, ttftReasonCases(t))

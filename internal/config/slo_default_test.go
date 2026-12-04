@@ -47,3 +47,31 @@ func TestWithDefaultSLO(t *testing.T) {
 		t.Fatalf("empty targets given: %+v, want the policy as it is", none.SLO)
 	}
 }
+
+// WithSLO puts the targets given in place of a policy's own, as someone
+// editing the policy's SLO would: a target given replaces the policy's, one
+// not given keeps it, the flow control stays, and the policy's own SLO is
+// never written. A policy with none is configured as WithDefaultSLO does.
+func TestWithSLO(t *testing.T) {
+	ttft := &SLOPolicy{TTFT: &SLOObjective{Target: SLODuration{Duration: 2 * time.Second}, Percentile: 90}}
+	mine := &SLOPolicy{FlowControl: SLOFlowControlEnabled,
+		TPOT: &SLOObjective{Target: SLODuration{Duration: 50 * time.Millisecond}},
+		TTFT: &SLOObjective{Target: SLODuration{Duration: time.Second}, Percentile: 90}}
+	got := ScalingPolicy{SLO: mine, Analyzers: []AnalyzerScoreConfig{{Name: "saturation"}, {Name: "slo"}}}.WithSLO(ttft)
+	if got.SLO == mine || got.SLO.TTFT == nil || got.SLO.TTFT.Target.Duration != 2*time.Second {
+		t.Fatalf("the policy's TTFT: got %+v, want the given 2s on a copy", got.SLO)
+	}
+	if got.SLO.TPOT == nil || got.SLO.TPOT.Target.Duration != 50*time.Millisecond || got.SLO.FlowControl != SLOFlowControlEnabled {
+		t.Fatalf("a target not given and the flow control: got %+v, want the policy's 50ms TPOT and its flow control", got.SLO)
+	}
+	if mine.TTFT.Target.Duration != time.Second || len(got.Analyzers) != 2 {
+		t.Fatalf("the policy's own SLO was written (%v) or its list grew (%+v)", mine.TTFT.Target.Duration, got.Analyzers)
+	}
+	none := ScalingPolicy{}.WithSLO(ttft)
+	if none.SLO == nil || none.SLO.TTFT == nil || !none.SLOAnalyzerListed() {
+		t.Fatalf("a policy with no SLO: %+v %+v, want the target set and slo listed", none.SLO, none.Analyzers)
+	}
+	if kept := (ScalingPolicy{SLO: mine}).WithSLO(nil); kept.SLO != mine {
+		t.Fatalf("no targets given: %+v, want the policy as it is", kept.SLO)
+	}
+}

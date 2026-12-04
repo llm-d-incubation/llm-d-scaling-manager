@@ -14,7 +14,7 @@ hour (UTC)        rate mean  rate p95 need P need D busiest    held  had P  had 
 2026-11-01 07:00       4.75      5.94      1      1     1+1     1+1      2      3  over (waste)
 2026-11-01 08:00       6.32      7.70      1      1     1+1     1+1      2      3  over (waste)
 2026-11-01 09:00       8.08      9.80      1      1     1+1     1+1      2      3  over (waste)
-2026-11-01 10:00       9.91     11.88      1      2     1+2     2+2      2      3  over (waste)
+2026-11-01 10:00       9.91     11.88      1      2     1+2     1+2      2      3  over (waste)
 2026-11-01 11:00      11.67     13.79      2      2     2+2     2+2      2      3  over (waste)
 2026-11-01 12:00      13.24     15.52      2      2     2+2     2+2      2      3  over (waste)
 2026-11-01 13:00      14.54     16.86      2      2     2+2     2+2      2      3  over (waste)
@@ -25,23 +25,23 @@ hour (UTC)        rate mean  rate p95 need P need D busiest    held  had P  had 
 2026-11-01 18:00      14.54     16.86      2      2     2+2     2+2      2      3  over (waste)
 2026-11-01 19:00      13.25     15.51      2      2     2+2     2+2      2      3  over (waste)
 2026-11-01 20:00      11.67     13.81      2      2     2+2     2+2      2      3  over (waste)
-2026-11-01 21:00       9.91     11.82      1      2     1+2     1+2      2      3  over (waste)
+2026-11-01 21:00       9.91     11.82      1      2     1+2     2+2      2      3  over (waste)
 2026-11-01 22:00       8.09      9.86      1      1     1+1     1+1      2      3  over (waste)
 2026-11-01 23:00       6.33      7.77      1      1     1+1     1+1      2      3  over (waste)
 
-buckets: 282 sized (26 under, 253 over, 3 match; 282 for the p95, 0 for the mean, 0 for the max), 0 beyond the bound, 0 refused, 0 too little data, 6 no data
+buckets: 282 sized (26 under, 254 over, 2 match; 282 for the p95, 0 for the mean, 0 for the max), 0 beyond the bound, 0 refused, 0 too little data, 6 no data
 needed: to hold every bucket 3 prefill + 2 decode; the busiest bucket alone 3 prefill + 2 decode, the quietest 1 prefill + 1 decode (each the fewest replicas in all; another mix may serve too)
-replica-hours over the 282 sized buckets: needed 34.83 prefill + 35.00 decode, had 47.00 prefill + 70.50 decode
-GPU-hours over the sized buckets: needed 69.83, had 117.50
-replica-hours held with the scale-up lead, each scale-up's replicas from one lead before their bucket: 34.99 prefill + 35.08 decode, 70.07 GPU-hours
+replica-hours over the 282 sized buckets: needed 34.75 prefill + 34.33 decode, had 47.00 prefill + 70.50 decode
+GPU-hours over the sized buckets: needed 69.08, had 117.50
+replica-hours held with the scale-up lead, each scale-up's replicas from one lead before their bucket: 34.95 prefill + 34.41 decode, 69.36 GPU-hours
 had over every bucket with data: 47.00 prefill + 70.50 decode replica-hours, 117.50 GPU-hours (GPUs per replica: 1 prefill, 1 decode)
 hours under (SLO risk): 14:00, 15:00, 16:00, 17:00
 hours over (waste): 00:00, 01:00, 02:00, 03:00, 04:00, 05:00, 06:00, 07:00, 08:00, 09:00, 10:00, 11:00, 12:00, 13:00, 18:00, 19:00, 20:00, 21:00, 22:00, 23:00
-flags: UnvalidatedTTFT, AssumedVP, AssumedPromptSpread, TransferOmitted, DecodeTermOmitted, RouterHopAssumed, SpreadBeyondProcessorSharing, FlowControlInferredOff, HeldByDecodeAdmission, AssumedShape, OutputSpreadUnread, AssumedPoissonArrivals, AssumedImbalance
+flags: UnvalidatedTTFT, AssumedVP, AssumedPromptSpread, TransferOmitted, DecodeTermOmitted, RouterHopAssumed, SpreadBeyondProcessorSharing, FlowControlInferredOff, HeldByDecodeAdmission, AssumedShape, OutputSpreadUnread, BatchBeyondFit, AssumedPoissonArrivals, LineNearGate, AssumedImbalance
 note: Window gaps: 5760 cycles expected, 5640 present (2% missing), largest gap 30m0s from 02:59 to 03:30Z. A bucket inside a gap has no data, and one a gap cuts into is sized from the cycles present: a gap over the busiest hours sizes them low.
 note: Steady state: each bucket is sized as if its rate held. A replica must be Ready when its bucket starts, so it starts one lead time before (prefill 142 s: 15 s to detect, 67 s to start (learned), 60 s before its readings count, decode 143 s: 15 s to detect, 68 s to start (learned), 60 s before its readings count): held is each role's most need over the bucket and every bucket that starts within its lead after it ends, and the held replica-hours count each scale-up's replicas from one lead before their bucket. The verdicts judge the need, not the held fleet.
 note: Each bucket is sized for the p95 of its cycles' rates. A p95 needs 20 cycles in the bucket; with fewer the bucket is sized for its mean, which is less conservative (FewCyclesForP95).
 note: Needed is the fewest replicas whose fleet limit, at the SLO and headroom 0.85, reaches the rate: the fewest in all, ties to fewer decode (POST /v1/size's search, whatifapi.SmallestFleet). Another mix may serve the rate too. The fleet the bucket had is judged as one fleet at the same rate: under when its limit falls short, over when one replica fewer of either role would still serve it.
 note: An hour's need, and the peak, is a fleet that holds every sized bucket in it, priced again at each bucket's rate and shape: the cheapest of the buckets' own fleets that holds them all, in the order a bucket's need is chosen, else each role's most over them. It is not searched for the cheapest: a smaller mix may hold them too. The busiest bucket's own fleet is given beside it (busiest); it need not hold a bucket of a lower rate but longer requests.
 note: A bucket with fewer than 30 requests is not sized (too little data); a bucket no cycle fell in has no data.
-note: Had is the median serving pods of the priced prefill and decode variants over the bucket's cycles; the rate is the model's. A bucket in which another variant also served is flagged OtherVariantsServed. The prefix hit rate is reported, not priced.
+note: Had is the median serving pods of the priced prefill and decode variants over the bucket's cycles; the rate is the model's. A bucket in which another variant also served is flagged OtherVariantsServed. The prefix hit rate is the decode rows', reported, not priced: a bucket's whole prompt is netted by the prefill pods' computed-token hit, and with the replay's slo-ttft-prefix-attention switch on its prefill work is the prompt those pods computed over the bucket's own cycles.

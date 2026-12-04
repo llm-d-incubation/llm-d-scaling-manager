@@ -247,7 +247,7 @@ The `kvPerRequest` term says where its figure came from:
 | `measured, scaled to the shape asked` | That reading, scaled to the prompt and output you typed. |
 | `..., above the context` | Added to either one above when the reading is more than twice the whole context. The engine keeps extra KV per request, such as a draft model's. It is priced as read. |
 | `measured below the prefix-hit discount, priced at it` | The reading was below the hit-discounted figure, so the discounted figure is used. |
-| `measured above the context on SGLang, priced at the context` | SGLang reports its busiest rank against the whole pod, so the reading is held at the whole context. |
+| `measured above the context on SGLang, priced at the context` | An SGLang reading above the context is not verified, so it is held at the whole context. |
 | `context, no resident reading` | No usable reading. The whole context is priced: the prompt plus half the output, more where output lengths vary. |
 
 ## The Live tab
@@ -366,8 +366,10 @@ figure at that SLO shows by itself beside the controller's Planned and
 Needed, in **Check the model** and **Act on it**. That is an SLO you set,
 and one the page starts from where the policy sets none (serve's
 `--ttft-target` and `--tpot-target`, or the page's own). The controller's
-counts are at the SLO it is configured for, and the page never recomputes
-them.
+own counts, live or recorded, are at the SLO it was configured for, and the
+page never recomputes them. The replayed controller is different: it runs
+at the SLO on the page, so changing the SLO recomputes its Needed and
+Planned ([the controller, replayed](#replay-a-recording-as-if-it-were-live)).
 
 Each legend chip turns its line on or off. Your own toggles win over the
 automatic lines. The page remembers your choice in the browser, and works
@@ -478,6 +480,27 @@ the switch set. Pick the set above the charts:
 
 The page asks the day plan again when you switch, and remembers your pick
 in the browser. It works the same where the browser cannot store it.
+
+The replay runs at the SLO on the page, as if someone set the controller's
+SLO analyzer to it. Change the SLO and the controller is replayed again at
+the new one, from the recording's first cycle to the cursor. Until it gets
+there the replica charts say "re-pricing at the new SLO", the note says how
+far the replay has got, and Needed and Planned fill in bucket by bucket.
+Where the recording's policy sets its own SLO, the page's takes its place,
+and the note names the target it replaced. A target a controller's policy
+cannot state (a TTFT mean, a TPOT percentile) is left out of the replay,
+and the note says so. The server keeps the last 8 replays, so going back
+to an SLO you tried is a lookup.
+
+Needed moves with the SLO only where the SLO binds, and Planned only where
+the variant's ceiling leaves it room. On a lab recording held at two
+replicas a variant, a tight TPOT target raised Needed and left Planned at two.
+A TPOT target at or under the decode line's intercept binds nothing, so it
+reads as no target. A TTFT target does not move prefill Needed, in the
+replay or in your cluster: the SLO analyzer only observes, and nothing it
+asks for sizes a fleet. The replay serves it the router latencies the
+recording holds, so it judges the SLO on the cycles the recorded
+controller judged it.
 
 The replay is not the controller in your cluster. It has no quota, no node
 inventory and no router source, and it uses the default variant cost. It
@@ -686,6 +709,17 @@ TPOT shows its g, and one that a 5% steeper slope moves 1.25x or more (g of
 and reads OUTSIDE VALIDATED REGION. No figure changes. The same commands take
 it, and `POST /v1/inputs` takes `decodeLoopGain` ([API](api.md)).
 
+**What the recording saturated on (`--saturation-events`).** A saturation
+event is a replica whose queue reached `queueLengthThreshold`. With this flag,
+`replicas-to-slo`'s decode knee and `slo-to-rate`'s decode rate carry
+`saturation.events` in the JSON: how many events the variant had up to the
+cycle priced, by the resource each one points at. The resource is the batch
+and step budget when the replica ran at its stated `max-num-seqs`; the GPU KV
+when requests waited for capacity with the KV at `kvCacheThreshold` or
+preempting; the router's flow-control onset when the gate was closed; and
+compute and latency otherwise. No figure changes. The controller writes the
+same name per replica in `replica-capacity-summary` (`/sat:<resource>`).
+
 **How far to trust a forward decode figure (`kappa`).** With no flag, every
 decode knee, KV fill, operating rate and TPOT at a rate carries `kappa` in
 the JSON and the API: g/(1 - g) at the figure's rate. A 1% error in the ITL
@@ -823,6 +857,17 @@ In a cluster, add both to the StatefulSet's `args`
   ([accuracy](accuracy.md)), and is refused with
   `--rank-mixture-min-fit-window`; `serve` does not take it, and it is off
   by default because it failed its check on P/D.
+- **The busiest rank at the load asked.** v2 reads the busiest rank's
+  share over the mean against the requests a second a rank on the fit
+  window's steps, fitted as `1 + c u^-k`, and prices the share profile at
+  the load asked, held inside the loads the window read. Where the share
+  does not fall with the load, or the window holds too few steps or too
+  narrow a load range, v2 keeps one profile, the window's mean, and the
+  assumed line says why. On by default, provisional: it passed a
+  cross-validation on production recordings of one P/D fleet at one pod
+  count. `backtest --rank-mixture-share-load-curve=false` prices the mean
+  profile at every load; `serve`, `at-replicas` and `day-plan` follow the
+  default.
 - **All of them at once.** On a production recording of 12 hours or more:
 
   ```bash
@@ -1230,7 +1275,7 @@ verdicts
 Read the label under the decode knee in each shape's capacity table: inside
 the region a run measured it reads `validated in-sample: one-sided, error at
 most +3%`; outside it, the `not validated` lines at the end of the report add
-that the knee read 43% to 99% high on the 0.6B goldens. The needed fleet gives
+that the knee read 15% to 96% high on the 0.6B goldens. The needed fleet gives
 the decode count at the label's upper error beside the point answer: +3%
 inside the region, 99% outside it
 ([accuracy](accuracy.md#what-was-measured)). TTFT is not validated.

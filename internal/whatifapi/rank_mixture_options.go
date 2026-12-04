@@ -72,8 +72,11 @@ func (s *Server) rankMixtureDefaults(req *BacktestRequest) {
 // as a backtest checks them. Stratified is the caller's to set.
 func (s *Server) mainTTFTOptions(req InputsRequest) (TTFTModelOptions, error) {
 	o := TTFTModelOptions{Model: req.TTFTModel, KVHold: req.RankMixtureKVHold, RemainderSpread: req.RankMixtureRemainderSpread,
-		RemainderServer: req.RankMixtureRemainderServer}
+		RemainderServer: req.RankMixtureRemainderServer, CoordinatorParts: req.RankMixtureCoordinatorParts}
 	if err := checkMinFitWindow(req.RankMixtureMinFitWindow, req.TTFTModel); err != nil {
+		return o, err
+	}
+	if err := checkCoordinatorParts(o.CoordinatorParts, req.TTFTModel); err != nil {
 		return o, err
 	}
 	// The modes are defaulted before they are checked, as a backtest's are
@@ -95,6 +98,16 @@ func (s *Server) mainTTFTOptions(req InputsRequest) (TTFTModelOptions, error) {
 		o.MinFitWindow = s.minFitWindow
 	}
 	return o, nil
+}
+
+// checkCoordinatorParts refuses rankMixtureCoordinatorParts without the
+// variant, whose Z it splits.
+func checkCoordinatorParts(on bool, model string) error {
+	if on && model != string(whatif.QueueRankMixtureNLLine) {
+		return InputErrorf("rankMixtureCoordinatorParts splits the non-queue part of ttftModel %q: give it with that model",
+			whatif.QueueRankMixtureNLLine)
+	}
+	return nil
 }
 
 // checkRemainderServer refuses rankMixtureRemainderServer without the

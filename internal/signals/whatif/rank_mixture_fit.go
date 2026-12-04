@@ -110,6 +110,10 @@ type MixtureStep struct {
 	// aggregated model's structural level reads it, to count a pod's
 	// readings as switch F does, one a cycle.
 	Cycles int
+	// Coordinator is the step's coordinator phases (poolCoordinatorParts),
+	// nil outside a TTFT combined from them; only the coordinator parts read
+	// it (RankMixtureOptions.CoordinatorParts).
+	Coordinator *CoordinatorParts
 }
 
 // minRankRate is the least rate a rank's means are read at: below it a
@@ -398,6 +402,11 @@ type RankMixtureOptions struct {
 	// of the fit steps nearest the priced rate (rank_mixture_fitsteps.go).
 	// Both default off.
 	CleanFitSteps, SharesAtLoad bool
+	// ShareLoadCurve prices the share profile at the load asked, off the
+	// fit window's busiest share against the load per rank
+	// (rank_mixture_share_curve.go), where SharesAtLoad is off. Off by
+	// default.
+	ShareLoadCurve bool
 	// StratifiedMoments prices with stratified service moments
 	// (RankMixture.Stratified). The zero value is off; the planner sets it
 	// from DefaultRankMixtureStratified unless the caller says otherwise.
@@ -413,6 +422,11 @@ type RankMixtureOptions struct {
 	// (rank_mixture_server.go); a mode of FitRankMixtureNL on top of
 	// RemainderSpread, off by default, and nothing without it.
 	RemainderServer bool
+	// CoordinatorParts fits each step of the TTFT behind a coordinator as
+	// its own part of Z (rank_mixture_coordinator.go): a mode of
+	// FitRankMixtureNL, off by default, that changes nothing on a window
+	// with any step outside a coordinator layout.
+	CoordinatorParts bool
 	// MeasuredShape draws v2's Z from its measured parts at v2's fitted
 	// level (RankMixture.Shape), and FitP90Closure closes the fit window's
 	// own p90 gap after the spread's bisection, A0 floored at the measured
@@ -503,6 +517,9 @@ func FitCore(steps []MixtureStep, o RankMixtureOptions) (RankMixture, float64, e
 		Stratified: o.StratifiedMoments}
 	if o.SharesAtLoad && !o.NoMixture {
 		m.ShareRows = shareRowsOf(steps, len(shares))
+	}
+	if o.ShareLoadCurve && !o.SharesAtLoad && !o.NoMixture {
+		m.ShareCurve = fitShareLoadCurve(steps, len(shares))
 	}
 	fitOn := steps
 	if o.CleanFitSteps {

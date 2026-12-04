@@ -161,10 +161,16 @@ func flagsLine(b *strings.Builder, pv pricedVariant, results ...whatif.Result) {
 }
 
 // busiestRankWords says what a BusiestRankFill figure's fill is, and the
-// ratio its capacity was priced at.
+// ratio its capacity was priced at: 0 is no ratio read
+// (learnreplay.VariantState.BusiestRankRatio), and 1 a ratio read on ranks
+// that filled alike (domain.ReplicaMetrics.BusiestRankFillRatio holds it at
+// 1 or more), not one unread.
 func busiestRankWords(ratio float64) string {
-	if !(ratio > 1) {
+	if !(ratio >= 1) {
 		return "busiest rank not read: fill is the mean over the ranks, priced at the whole capacity, optimistic by the spread unseen"
+	}
+	if !(ratio > 1) {
+		return "fill is the busiest rank's; the ranks read alike (ratio 1.00), priced at the whole capacity"
 	}
 	return fmt.Sprintf("fill is the busiest rank's; mean fill = fill / %.2f, a lower bound on the ratio", ratio)
 }

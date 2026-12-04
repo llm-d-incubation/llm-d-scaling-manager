@@ -25,18 +25,18 @@
       "variant": "variant-01",
       "inputs": {
         "line": {
-          "a": 0.004437632383842851,
-          "b": 0.0015568837184686396,
+          "a": 0.0037848359185664554,
+          "b": 0.001690805666111442,
           "tier": "ols",
-          "readings": 15,
+          "readings": 63,
           "observedFill": {
-            "lo": 0.17953730856956665,
-            "hi": 0.501466275659824
+            "lo": 0.1259367872271098,
+            "hi": 0.5817855979146301
           },
-          "fromCycle": 197,
-          "toCycle": 220,
+          "fromCycle": 107,
+          "toCycle": 221,
           "resamples": 200,
-          "tierChanges": 10,
+          "tierChanges": 200,
           "check": {
             "status": "ok-at-another-shape",
             "compared": 10,
@@ -44,9 +44,9 @@
             "aboveBand": 0,
             "tooOld": 10,
             "past": 0,
-            "medianErrorPct": 4.632585386172405,
-            "worstErrorPct": 8.10552975998107,
-            "signedErrorPct": -4.632585386172405,
+            "medianErrorPct": 2.216575453162829,
+            "worstErrorPct": 2.9681708927346877,
+            "signedErrorPct": 1.0214062926686136,
             "fromCycle": 122,
             "toCycle": 131,
             "rowKVPerRequest": 6615.187416688883,
@@ -95,26 +95,32 @@
       "results": {
         "rate": {
           "answer": {
-            "value": 11.316587731453538,
+            "value": 12.189377340561341,
             "unit": "r/s",
             "band": {
-              "lo": 11.178342495621493,
-              "hi": 11.397207342877529,
-              "blocks": 6
+              "lo": 11.933564058740808,
+              "hi": 12.434861940003934,
+              "blocks": 30
             },
             "basis": {
-              "fill": 0.4740967917873882,
-              "kneeRate": 13.313632625239457,
-              "floor": 0.002222528576045067,
-              "uncapped": 12.026838846873805,
+              "fill": 0.499675080599048,
+              "kneeRate": 14.340443930072167,
+              "floor": 0.00225853105389641,
+              "uncapped": 13.328218459295,
               "boundBy": [
                 "operating-point cap"
               ],
-              "tier": "ols"
+              "tier": "ols",
+              "batchBeyondFit": {
+                "priced": 43,
+                "fitted": 11
+              }
             },
             "flags": [
+              "LineNearGate",
               "AssumedShape",
-              "OutputSpreadUnread"
+              "OutputSpreadUnread",
+              "BatchBeyondFit"
             ],
             "validation": {
               "validated": false,
@@ -176,24 +182,24 @@
           "no output-length histogram: KVreq is ILeff + OL/2, which over-promises by 7-44% on a real spread",
           "flow control off (no queue series)",
           "Poisson arrivals",
-          "an assumed decode term moves this answer from 1.083 to 0.148"
+          "an assumed decode term moves this answer from 1.081 to 0.1463"
         ]
       },
       "results": {
         "rate": {
           "answer": {
-            "value": 0.14797785633779015,
+            "value": 0.14630487635649003,
             "unit": "r/s",
             "basis": {
-              "fill": 0.002656502889689807,
-              "kneeRate": 13.313632625239457,
-              "floor": 0.1968157764200139,
+              "fill": 0.002849014976544218,
+              "kneeRate": 14.340443930072167,
+              "floor": 0.19685177889786526,
               "uncapped": 0,
               "boundBy": [
                 "TTFT"
               ],
               "tier": "ols",
-              "prefillOnlyRate": 0.14797785633779015
+              "prefillOnlyRate": 0.14630487635649003
             },
             "flags": [
               "UnvalidatedTTFT",
@@ -210,8 +216,8 @@
               "AssumedPoissonArrivals"
             ],
             "sensitivity": {
-              "lo": 0.14797785633779015,
-              "hi": 1.5003844539974223,
+              "lo": 0.14630487635649003,
+              "hi": 1.4981188724928867,
               "refused": "TargetBelowFloor"
             },
             "validation": {
@@ -229,7 +235,7 @@
       "results": {
         "rate": {
           "answer": {
-            "value": 0.14797785633779015,
+            "value": 0.14630487635649003,
             "unit": "r/s",
             "basis": {
               "fill": 0,
@@ -253,11 +259,13 @@
               "BelowFittedBand",
               "AssumedShape",
               "OutputSpreadUnread",
-              "AssumedPoissonArrivals"
+              "AssumedPoissonArrivals",
+              "LineNearGate",
+              "BatchBeyondFit"
             ],
             "sensitivity": {
-              "lo": 0.14797785633779015,
-              "hi": 1.5003844539974223,
+              "lo": 0.14630487635649003,
+              "hi": 1.4981188724928867,
               "refused": "TargetBelowFloor"
             },
             "validation": {
@@ -271,5 +279,5 @@
     }
   ],
   "exitCode": 0,
-  "note": "estimate from 15 readings (cycles 197-220) of a 226-cycle recording, not a guarantee; see basis (-o json); TTFT is not a bound, and is validated only where its figure says so: at the assumed prompt cv 2 it read 1.1x to 4.1x the router's percentile on the P2 recordings; at the sent spread (cv 0.06) up to 33% under it. V_P ASSUMED."
+  "note": "estimate from 63 readings (cycles 107-221) of a 226-cycle recording, not a guarantee; see basis (-o json); TTFT is not a bound, and is validated only where its figure says so: at the assumed prompt cv 2 it read 1.1x to 4.1x the router's percentile on the P2 recordings; at the sent spread (cv 0.06) up to 33% under it. V_P ASSUMED."
 }

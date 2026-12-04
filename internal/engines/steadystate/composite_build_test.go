@@ -96,8 +96,9 @@ func TestBuildCompositeKeepsEverySaturationField(t *testing.T) {
 	require.Len(t, got.VariantCapacities, 1)
 	vc, wvc := got.VariantCapacities[0], want.VariantCapacities[0]
 	assert.Equal(t, string(allocation.DecisionSingle), vc.Reason)
-	wvc.Reason = vc.Reason
-	assert.Equal(t, wvc, vc, "every field but Reason is saturation's")
+	assert.Equal(t, []string{domain.SaturationAnalyzerName}, vc.Contributors, "the composite names what sized it")
+	wvc.Reason, wvc.Contributors = vc.Reason, vc.Contributors
+	assert.Equal(t, wvc, vc, "every field but Reason and Contributors is saturation's")
 
 	// Nothing aliases saturation's own result.
 	got.HeldRoleDemand[domain.RolePrefill] = 0

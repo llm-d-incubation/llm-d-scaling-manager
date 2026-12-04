@@ -263,6 +263,9 @@ type Analyzer struct {
 	// v2KVWaitMean is SwitchV2KVWaitMean (model_learners.go): off from the
 	// constructor and in the planner's switches.
 	v2KVWaitMean bool
+	// v2CoordinatorParts is SwitchV2CoordinatorParts (model_learners.go):
+	// off from the constructor and in the planner's switches.
+	v2CoordinatorParts bool
 	// v2PerRequestSlope and v2SlowestPod are SwitchV2PerRequestSlope and
 	// SwitchV2SlowestPod (model_learners.go): off from the constructor and
 	// in the planner's switches.
@@ -274,6 +277,10 @@ type Analyzer struct {
 	// v2StructuralLevel is SwitchV2StructuralLevel (model_learners.go): off
 	// from the constructor and in the planner's switches.
 	v2StructuralLevel bool
+	// v2ShareLoadCurve is SwitchV2ShareLoadCurve (model_learners.go): off
+	// from the constructor; the planner's replay sets it to the planner's
+	// default (learnreplay.PlannerSwitches).
+	v2ShareLoadCurve bool
 	// latencyEstimates is SwitchLatencyEstimates (latency_estimates.go):
 	// off from the constructor; the planner's replay turns it on
 	// (learnreplay.PlannerSwitches). Analyze reads it only to band the
@@ -287,10 +294,11 @@ type Analyzer struct {
 	v2KVHold          bool
 	v2RemainderSpread bool
 	// classTable is SwitchClassTable (model_class_table.go): the v2
-	// learners choose their models by the planner's class table. Off from
-	// the constructor; the planner's replay turns it on
-	// (learnreplay.PlannerSwitches). classModels is the table they choose
-	// by, nil for whatif.ModelByClass: a test's seam.
+	// learners choose their models by the planner's class table. On from
+	// the constructor, as in the planner's replay
+	// (learnreplay.PlannerSwitches); a replay turns it off
+	// (SetSwitchesForReplay). classModels is the table they choose by, nil
+	// for whatif.ModelByClass: a test's seam.
 	classTable  bool
 	classModels []whatif.ClassModels
 
@@ -457,6 +465,7 @@ func New(router RouterLatencySource, store *capacity.Store) *Analyzer {
 		fitMixtureWindow:     whatif.FitMixtureWindow,
 		fitTPOTWindow:        whatif.FitTPOTWindow,
 		modelMaxWindows:      ModelMaxWindows,
+		classTable:           true,
 
 		ttftImbalanceAcrossCounts: whatif.DefaultImbalanceAcrossCounts,
 	}
@@ -467,6 +476,16 @@ func New(router RouterLatencySource, store *capacity.Store) *Analyzer {
 // before the analyzer is used.
 func (a *Analyzer) WithClock(c clock.PassiveClock) *Analyzer {
 	a.now = c.Now
+	return a
+}
+
+// WithRouter sets the source the analyzer reads the router's latency from,
+// in place of the one New was given: the controller replay serves the
+// latency its recording carries, where the engine's collector would query a
+// router the replay does not have. Nil judges nothing (Judging). Call it
+// before the analyzer is used.
+func (a *Analyzer) WithRouter(src RouterLatencySource) *Analyzer {
+	a.router = src
 	return a
 }
 

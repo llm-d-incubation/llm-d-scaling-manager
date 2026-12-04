@@ -56,7 +56,8 @@ type podMetricData struct {
 	kvCacheSizeTokens  int64
 	cacheSizeRows      int
 	// engineRanks is the value of the cache_config_info row: how many engine
-	// ranks the instance serves (see QueryCacheConfigInfo). Zero when no row.
+	// ranks the instance serves (see QueryCacheConfigInfo). On SGLang it is
+	// the count of the capacity rows that name a dp_rank. Zero when no row.
 	engineRanks                 int
 	avgOutputTokens             float64
 	avgOutputTokensRecent       float64
@@ -343,6 +344,14 @@ func (c *ReplicaMetricsCollector) extractPodMetrics(
 					// different model (or lacks KV/queue metrics) — not one of ours.
 					continue
 				}
+				// SGLang's capacity rows reach this result too, under the
+				// logical name (mergeEngineResults): their value is a token
+				// count, not a rank count, and they carry no num_gpu_blocks
+				// label. They are read in the SGLang pass below. Read here,
+				// every SGLang row took its pool's size as its engine ranks.
+				if _, vllm := value.Labels["num_gpu_blocks"]; !vllm {
+					continue
+				}
 
 				// Parse num_gpu_blocks and block_size from string labels
 				if blocksStr, ok := value.Labels["num_gpu_blocks"]; ok && blocksStr != "" {
@@ -420,6 +429,11 @@ func (c *ReplicaMetricsCollector) extractPodMetrics(
 	// (cache_config_info is unpartitioned because the vLLM variant has no model
 	// identity). The SGLang variant does carry model_name, so it is filtered
 	// here.
+	//
+	// The query returns one row per data-parallel rank (dp_rank), each with
+	// the rank's own pool, so the instance's capacity is their sum and its
+	// engine ranks their count. A server without data parallelism returns one
+	// row with no dp_rank, and its rank count stays unknown, as before.
 	if containsEngine(engines, inferenceengine.EngineSGLang) {
 		sglangCacheKey := registration.EngineQuery(inferenceengine.EngineSGLang, registration.QueryCacheConfigInfo)
 		if result := results[sglangCacheKey]; result != nil && !result.HasError() {
@@ -438,16 +452,20 @@ func (c *ReplicaMetricsCollector) extractPodMetrics(
 				}
 				capacity := int64(value.Value)
 				if capacity > 0 {
-					data.numGpuBlocks = capacity
+					data.numGpuBlocks += capacity
 					data.blockSize = 1
 					data.hasCacheConfig = true
 					data.cacheConfigTimestamp = value.Timestamp
+					if value.Labels["dp_rank"] != "" {
+						data.engineRanks++
+					}
 				}
 
 				logger.V(logging.DEBUG).Info("SGLang cache config metric",
 					"instanceKey", instanceKey,
 					"pod", podName,
-					"totalKvCapacityTokens", capacity)
+					"dpRank", value.Labels["dp_rank"],
+					"rankKvCapacityTokens", capacity)
 			}
 		}
 	}

@@ -453,7 +453,11 @@ func (f *answerFlags) prefillState(st *learnreplay.State) (*learnreplay.PrefillS
 	for i := range st.Prefill {
 		names[i] = st.Prefill[i].Variant
 	}
-	return nil, usagef("the model has %d prefill variants (%s); name one with --prefill-variant", len(names), strings.Join(names, ", "))
+	flag := "--prefill-variant"
+	if f.replayFleet {
+		flag = "--" + replayPrefillVariantFlag
+	}
+	return nil, usagef("the model has %d prefill variants (%s); name one with %s", len(names), strings.Join(names, ", "), flag)
 }
 
 // ttftFleets is the fleet of each decode variant, in order; with no decode

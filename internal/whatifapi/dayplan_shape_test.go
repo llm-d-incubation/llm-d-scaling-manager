@@ -88,16 +88,16 @@ func shapePlan(t *testing.T, s *Server, e *inputsEntry, target float64, windowSh
 	return out
 }
 
-// shapeTarget is the p90 TTFT target e's shape plans are asked at: x times
+// shapeTarget is the p90 TTFT target e's shape plans are asked at: 2.5 times
 // the model's floor at the window's shape (its p90 at no load, one
 // recorded prefill replica's worth of ranks), so the model meets it at both
 // shapes.
-func shapeTarget(t *testing.T, e *inputsEntry, x float64) float64 {
+func shapeTarget(t *testing.T, e *inputsEntry) float64 {
 	t.Helper()
 	mm := e.ttftModel
 	v, _, u := mm.rq.m.Price(1e-6, mm.pooled.Computed, mm.pooled.Prompt, 0.9)
 	require.Nil(t, u)
-	return x * v
+	return 2.5 * v
 }
 
 // A bucket whose requests are longer than the window's, in a window whose
@@ -192,7 +192,7 @@ func TestDayPlan_ExperimentalModelsPriceABucketAtItsOwnShape(t *testing.T) {
 func TestDayPlan_ExperimentalModelsFallBackOutsideTheFit(t *testing.T) {
 	const from, to = 1200, 1440 // an hour of requests longer than the rest's
 	s, e := shapeEntry(t, func(i int) bool { return i >= from && i < to }, 3, false)
-	target := shapeTarget(t, e, 2.5)
+	target := shapeTarget(t, e)
 	own := shapePlan(t, s, e, target, false)
 	window := shapePlan(t, s, e, target, true)
 	require.Len(t, window.Buckets, len(own.Buckets))
@@ -271,7 +271,7 @@ func TestDayPlan_CommandReadsEachBucketsOwnShape(t *testing.T) {
 	res := &Resolved{Inputs: e.doc, Pricer: e.pricer, Series: e.series, Latency: e.latency, Mixture: e.mixture, Engine: e.engine}
 	res.Inputs.TTFTModel = nil
 	out, err := DayPlan(context.Background(), res, DayPlanRequest{ExperimentalModels: true,
-		SLO: &SLORequest{TTFT: &Objective{Statistic: "p90", Target: f64(shapeTarget(t, e, 2.5))}}}, "schema-v3")
+		SLO: &SLORequest{TTFT: &Objective{Statistic: "p90", Target: f64(shapeTarget(t, e))}}}, "schema-v3")
 	require.NoError(t, err)
 	require.Positive(t, out.Summary.Counts.Sized)
 	own := 0

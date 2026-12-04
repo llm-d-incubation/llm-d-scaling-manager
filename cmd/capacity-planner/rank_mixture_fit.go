@@ -159,6 +159,15 @@ const rankMixtureIdentSpreadUsage = "with --experimental-ttft=v2, fit the spread
 	"--rank-mixture-min-fit-window, whose minimum it replaces, and with --rank-mixture-structural, which has no spread, or " +
 	"--rank-mixture-fit-p90-closure, which solves for the spread again; off by default"
 
+// rankMixtureShareLoadCurveFlag is backtest's flag for v2's share profile
+// at the load asked (whatifapi.BacktestRequest.RankMixtureShareLoadCurve).
+const rankMixtureShareLoadCurveFlag = "rank-mixture-share-load-curve"
+
+// rankMixtureShareLoadCurveUsage is its help.
+const rankMixtureShareLoadCurveUsage = "where v2 prices, asked or chosen by class, read the ranks' share profile at the load asked: " +
+	"the busiest rank's share over the mean fitted as 1 + c u^-k against the requests a second a rank on the fit window's steps, " +
+	"held inside the loads they read; the mean profile where it is not identified, and the assumed line says why"
+
 // rankMixtureMinFitWindowFlag is the shortest fit window's flag.
 const rankMixtureMinFitWindowFlag = "rank-mixture-min-fit-window"
 
@@ -182,6 +191,16 @@ const (
 
 // rankMixtureRemainderServerFlag is the remainder server's flag.
 const rankMixtureRemainderServerFlag = "rank-mixture-remainder-server"
+
+// rankMixtureCoordinatorPartsFlag is the coordinator parts' flag, on the
+// backtest (whatifapi.BacktestRequest.RankMixtureCoordinatorParts).
+const (
+	rankMixtureCoordinatorPartsFlag  = "rank-mixture-coordinator-parts"
+	rankMixtureCoordinatorPartsUsage = "with --experimental-ttft=v2nl-line, fit each step of the TTFT behind an llm-d " +
+		"coordinator as its own part: the coordinator's own time, the prefill phase's return, the decode phase's routing, " +
+		"the KV transfer and the decode engine's first step; nothing changes on a window not wholly behind a coordinator; " +
+		"off by default"
+)
 
 // rankMixtureFit is the fit flags one command was given.
 type rankMixtureFit struct {

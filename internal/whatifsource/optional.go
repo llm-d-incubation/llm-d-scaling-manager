@@ -288,6 +288,12 @@ var OptionalSeriesList = []OptionalSeries{
 	{Name: "llm_d_epp_inflight_tokens", Source: SourceRouter, Tier: TierDiagnostic},
 	{Name: "llm_d_epp_request_total", Source: SourceRouter, Tier: TierDiagnostic},
 	{Name: "llm_d_epp_request_error_total", Source: SourceRouter, Tier: TierDiagnostic},
+	// The coordinator in front of the router, where one runs: its failed
+	// requests, its calls per phase, and the phases each request took.
+	// The request counter and TTFT it is read for are the capture's own.
+	{Name: "llm_d_coordinator_request_error_total", Source: SourceRouter, Tier: TierDiagnostic},
+	{Name: "llm_d_coordinator_upstream_request_total", Source: SourceRouter, Tier: TierDiagnostic, By: "upstream"},
+	{Name: "llm_d_coordinator_execution_path_total", Source: SourceRouter, Tier: TierDiagnostic, By: "path"},
 	{Name: "llm_d_epp_request_input_tokens_bucket", Source: SourceRouter, Tier: TierDiagnostic},
 	{Name: "llm_d_epp_request_input_tokens_sum", Source: SourceRouter, Tier: TierDiagnostic},
 	{Name: "llm_d_epp_request_input_tokens_count", Source: SourceRouter, Tier: TierDiagnostic},

@@ -1,6 +1,7 @@
 package learnreplay
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -132,6 +133,11 @@ import (
 // state an output reads there; S1b's TTFT pricing reads the estimate it
 // stashes. Its unit tests hold it (heldBy).
 var replaySwitches = withMoves(staircaseSwitchMoves, map[string][]string{
+	// The derived k2 (P3) at its windowed median, on from the constructor
+	// (provisional): every golden replay runs it on, so it is this PR's
+	// switch, and all off is the base, where it was off. Alone it moves the
+	// outputs below: a P3 reading priced at its window's median.
+	saturation.SwitchK2DerivedWindowMedian: k2DerivedWindowMoves,
 	// The decode term of a TTFT on a decode line. It moves no golden, the
 	// four staircase goldens included: those list slo and price each cycle, but
 	// none of their cycles holds an a, so S1 stops at no-fixed-latency before a
@@ -213,6 +219,10 @@ var replaySwitches = withMoves(staircaseSwitchMoves, map[string][]string{
 	slo.SwitchV2MeasuredShape: nil,
 	slo.SwitchV2FitP90Closure: nil,
 	slo.SwitchV2KVWaitMean:    nil,
+	// v2nl-line's TTFT behind a coordinator, step by step: only a refit of
+	// the v2 TTFT learner reads it, on a window wholly behind a coordinator,
+	// and no golden is one. No golden moves; its unit tests hold it.
+	slo.SwitchV2CoordinatorParts: nil,
 	// v2's per-request slope and slowest pod: as the tail switches above,
 	// only a refit of the v2 TTFT learner reads them. No golden moves.
 	slo.SwitchV2PerRequestSlope: nil,
@@ -222,6 +232,11 @@ var replaySwitches = withMoves(staircaseSwitchMoves, map[string][]string{
 	slo.SwitchV2Structural: nil,
 	// v2 at the structural TTFT's level: as above. No golden moves.
 	slo.SwitchV2StructuralLevel: nil,
+	// Issue llm-d-incubation/llm-d-scaling-manager#482: v2's share profile
+	// at the load asked. Only a refit of the v2 TTFT learner reads it, and
+	// no golden replay refits one. No golden moves; its unit tests hold it
+	// (heldBy).
+	slo.SwitchV2ShareLoadCurve: nil,
 	// The capacity planner's latency estimates beside its figures, and the
 	// band on the controller's report-only v2 figures. Analyze reads it only
 	// to band an SLOPrediction, which only a model observed on the
@@ -1331,7 +1346,7 @@ func switchPackage(name string) string {
 // in the PR, or cleanup PR, that deletes it with zero golden diff. Learner
 // PR 4a's rows are learner4aSeams, 4b-1's learner4b1Seams and 4b-2's
 // learner4b2Seams, merged in.
-var earlierSeams = withMoves(kvAboveContextSeamMoves, withMoves(queueDrainSeamMoves, withMoves(floorVariantsSeamMoves, withMoves(staircaseSeamMoves, withMoves(startSeedSeamMoves, withSeams(learner4b2Seams, withSeams(learner4b1Seams, withSeams(learner4aSeams, map[string][]string{
+var earlierSeams = withMoves(k2DerivedWindowSeamMoves, withMoves(kvAboveContextSeamMoves, withMoves(queueDrainSeamMoves, withMoves(floorVariantsSeamMoves, withMoves(staircaseSeamMoves, withMoves(startSeedSeamMoves, withSeams(learner4b2Seams, withSeams(learner4b1Seams, withSeams(learner4aSeams, map[string][]string{
 	// The capacity planner's switches (learnreplay.PlannerSwitches): off from
 	// the constructor, so every golden replay, the controller's, runs them
 	// off, and off alone from all on moves nothing. Only StateAt turns them
@@ -1367,6 +1382,11 @@ var earlierSeams = withMoves(kvAboveContextSeamMoves, withMoves(queueDrainSeamMo
 	// planner's bands, not the replay's learners, so no learner golden
 	// moves. Its unit tests hold it.
 	saturation.SwitchITLBandConformal: nil,
+	// llm-d-incubation/llm-d-scaling-manager#565: a held ITL line banded at
+	// the tier it holds. Planner-only, off; read by the planner's bands, not
+	// the replay's learners, so no learner golden moves. Its unit tests hold
+	// it.
+	saturation.SwitchITLBandHeldTier: nil,
 	// llm-d-incubation/llm-d-scaling-manager#279: R_q by interval-censored
 	// maximum likelihood. Planner-only, off; read by the planner's answer,
 	// not the replay, so no learner golden moves. Its unit tests hold it.
@@ -1514,6 +1534,13 @@ var earlierSeams = withMoves(kvAboveContextSeamMoves, withMoves(queueDrainSeamMo
 	// constructor, so the controller's goldens run it off and none moves;
 	// the planner's goldens move with it. Its unit tests hold it.
 	saturation.SwitchITLLineMeanFillSEGate: nil,
+	// Decode charged its mean KV where the planner's fill prices it: off
+	// from the constructor and in the planner, so every golden replay runs
+	// it off, and off alone from all on moves nothing the goldens pin. Its
+	// unit tests hold it. Its sibling, the derived k2 at its windowed
+	// median, is on from the constructor and so a switch of this PR
+	// (replaySwitches).
+	saturation.SwitchDecodeFillMeanKV: nil,
 	// llm-d-incubation/llm-d-scaling-manager#302 holds the derived mu, and
 	// the planner's batch cap, to the batch the step budget runs: both off
 	// from the constructor, so every golden replay runs them off, and off
@@ -1598,7 +1625,8 @@ var earlierSeams = withMoves(kvAboveContextSeamMoves, withMoves(queueDrainSeamMo
 		"throughput-sweep-restart/composite-roles.csv",
 		"throughput-sweep-restart/composite-variants.csv",
 		"throughput-sweep-restart/results.csv",
-		"throughput-sweep-restart/store-records.csv",
+		// Not its store-records: with the windowed k2 on, the window's median
+		// absorbs the few-parts-in-100-million move.
 		"throughput-sweep-restart/variant-capacities.csv",
 		"throughput-sweep-restart/warm-pool-pressure.csv",
 		"throughput-sweep/composite-release.csv",
@@ -1685,7 +1713,7 @@ var earlierSeams = withMoves(kvAboveContextSeamMoves, withMoves(queueDrainSeamMo
 		"acceptance/learned-state.csv", "acceptance/lines.csv", "acceptance/variant-capacities.csv",
 		"engine/learned-state.csv", "engine/lines.csv", "engine/variant-capacities.csv",
 	},
-}))))))))
+})))))))))
 
 // kvAboveContextSeamMoves is what each earlier seam, off alone from all on,
 // moves since llm-d-incubation/llm-d-scaling-manager#188: its
@@ -1718,6 +1746,33 @@ func kvAboveContextPastHitsResident() []string {
 	}
 	return slices.DeleteFunc(slices.Concat(kvAboveContextMoves, kvAboveContextFloorMoves),
 		func(o string) bool { return slices.Contains(own, o) })
+}
+
+// k2DerivedWindowSeamMoves is what each earlier seam, off alone from all on, moves
+// beyond its own row since the windowed derived k2 is on in every run but all off
+// (SwitchK2DerivedWindowMedian): the k2 key's bucket held changes which P3 readings
+// a window pools, so off it moves every fixture whose decode k2 is derived.
+var k2DerivedWindowSeamMoves = map[string][]string{
+	saturation.SwitchK2KeyBucketHeld: {
+		"ols-sweep-slo-restart/composite-results.csv", "ols-sweep-slo-restart/composite-roles.csv",
+		"ols-sweep-slo-restart/composite-variants.csv", "ols-sweep-slo-restart/results.csv",
+		"ols-sweep-slo-restart/store-records.csv", "ols-sweep-slo-restart/variant-capacities.csv",
+		"ols-sweep-slo-restart/warm-pool-pressure.csv", "ols-sweep-slo/composite-results.csv",
+		"ols-sweep-slo/composite-roles.csv", "ols-sweep-slo/composite-variants.csv", "ols-sweep-slo/results.csv",
+		"ols-sweep-slo/store-records.csv", "ols-sweep-slo/variant-capacities.csv", "ols-sweep-slo/warm-pool-pressure.csv",
+		"ols-sweep/composite-results.csv", "ols-sweep/composite-roles.csv", "ols-sweep/composite-variants.csv",
+		"ols-sweep/results.csv", "ols-sweep/store-records.csv", "ols-sweep/variant-capacities.csv",
+		"ols-sweep/warm-pool-pressure.csv", "throughput-sweep-restart/composite-results.csv",
+		"throughput-sweep-restart/composite-roles.csv", "throughput-sweep-restart/composite-variants.csv",
+		"throughput-sweep-restart/results.csv", "throughput-sweep-restart/store-records.csv",
+		"throughput-sweep-restart/warm-pool-pressure.csv", "throughput-sweep/composite-results.csv",
+		"throughput-sweep/composite-roles.csv", "throughput-sweep/composite-variants.csv", "throughput-sweep/results.csv",
+		"throughput-sweep/store-records.csv", "throughput-sweep/variant-capacities.csv",
+		"throughput-sweep/warm-pool-pressure.csv", "ttft-staircase-b-off/composite-results.csv",
+		"ttft-staircase-b-off/composite-roles.csv", "ttft-staircase-b-off/composite-variants.csv",
+		"ttft-staircase-b-off/results.csv", "ttft-staircase-b-off/store-records.csv",
+		"ttft-staircase-b-off/variant-capacities.csv",
+	},
 }
 
 // queueDrainSeamMoves is what each earlier seam, off alone from all on,
@@ -1978,6 +2033,18 @@ var heldBy = map[string][]heldTest{
 		{"../saturation", "TestRecipeRateAndFloorSwitches_OffFromTheConstructor"},
 		{"../../../signals/itl", "TestTracker_FloorInterceptIdentifiedOnANarrowSpread"},
 		{"../../../signals/itl", "TestFloorInterceptIdentified_TheBar"},
+	},
+	// The window on and the charge off from the constructor, and each run
+	// on and off.
+	saturation.SwitchK2DerivedWindowMedian: {
+		{"../saturation", "TestDecodeFillMeanKVAndWindow_ConstructorDefaults"},
+		{"../saturation", "TestK2DerivedWindowMedian_ASwingingReadingIsPricedAtTheWindowsMedian"},
+		{"../saturation", "TestK2DerivedWindowMedian_AReadingPastTheWindowIsDropped"},
+	},
+	saturation.SwitchDecodeFillMeanKV: {
+		{"../saturation", "TestDecodeFillMeanKVAndWindow_ConstructorDefaults"},
+		{"../saturation", "TestDecodeFillMeanKV_ChargedTheMeanWhereTheFillPrices"},
+		{"../saturation", "TestDecodeFillMeanKV_OnlyWhereTheFillPrices"},
 	},
 	// llm-d-incubation/llm-d-scaling-manager#312: off from the constructor,
 	// and the reading, the planner's rows and its price run on and off.
@@ -2282,6 +2349,11 @@ var heldBy = map[string][]heldTest{
 		{"../../../signals/whatif", "TestCalibrateITLBand_FallsBackToPooled"},
 		{"../../../signals/whatif", "TestDefaultEnvelope_ITLBandRows"},
 		{"../../../../cmd/capacity-planner", "TestBandConformalSwitch"},
+	},
+	saturation.SwitchITLBandHeldTier: {
+		{"../saturation", "TestPlannerSwitches_OffFromTheConstructor"},
+		{".", "TestHeldBandFor_CarriesOnlyTheHeldLine"},
+		{"../../../../cmd/capacity-planner", "TestBandHeldTierSwitch"},
 	},
 	saturation.SwitchTPOTRatioCensored: {
 		{"../saturation", "TestPlannerSwitches_OffFromTheConstructor"},
@@ -2593,6 +2665,11 @@ var heldBy = map[string][]heldTest{
 		{"../slo", "TestModelLearners_TheTailSwitchesReachTheFit"},
 		{"../../../signals/whatif", "TestKVWaitMean_HoldsTheMeasuredQueueMean"},
 	},
+	slo.SwitchV2CoordinatorParts: {
+		{"../slo", "TestModelLearners_TheCoordinatorPartsSwitchReachesTheFit"},
+		{"../../../signals/whatif", "TestFitRankMixtureNL_CoordinatorParts"},
+		{"../../../signals/whatif", "TestFitRankMixtureNL_CoordinatorPartsLeaveOtherWindowsAlone"},
+	},
 	slo.SwitchV2PerRequestSlope: {
 		{"../slo", "TestModelLearners_TheTailSwitchesReachTheFit"},
 		{"../../../signals/whatif", "TestPerRequestSlope_ReadsTheWithinStepRelation"},
@@ -2619,6 +2696,14 @@ var heldBy = map[string][]heldTest{
 		{"../slo", "TestModelWindowEvidence_ARestartAtEveryCycleRefitsTheSame"},
 		{".", "TestModelWindowEvidence_ARestartAtEveryCycleOfARecording"},
 		{"../../steadystate", "TestModelWindowStore_SurvivesARestart"},
+	},
+	// The first runs the switch off from the constructor and on and asserts
+	// the fit is asked for it; the others fit it on a window whose
+	// imbalance falls with the load, off and on, and hold it to v2.
+	slo.SwitchV2ShareLoadCurve: {
+		{"../slo", "TestModelLearners_TheShareLoadCurveSwitchReachesTheFit"},
+		{"../../../signals/whatif", "TestShareLoadCurve_ALightLoadPricesTheLightRatio"},
+		{"../../../signals/whatif", "TestShareLoadCurve_V2Only"},
 	},
 	slo.SwitchV2HeldOutFoldSpread: {
 		{"../slo", "TestModelLearners_TheFoldSpreadSwitchReachesTheFit"},
@@ -3135,12 +3220,65 @@ func TestGoldens_ASwitchWithTwoRowsPanics(t *testing.T) {
 	require.NotPanics(t, func() { mergedRows() })
 }
 
+// k2DerivedWindowMoves is the outputs SwitchK2DerivedWindowMedian alone
+// moves from all off.
+var k2DerivedWindowMoves = []string{
+	"ols-sweep-slo-restart/composite-results.csv", "ols-sweep-slo-restart/composite-roles.csv",
+	"ols-sweep-slo-restart/composite-variants.csv", "ols-sweep-slo-restart/results.csv",
+	"ols-sweep-slo-restart/store-records.csv", "ols-sweep-slo-restart/variant-capacities.csv",
+	"ols-sweep-slo-restart/warm-pool-pressure.csv", "ols-sweep-slo/composite-results.csv",
+	"ols-sweep-slo/composite-roles.csv", "ols-sweep-slo/composite-variants.csv", "ols-sweep-slo/results.csv",
+	"ols-sweep-slo/store-records.csv", "ols-sweep-slo/variant-capacities.csv", "ols-sweep-slo/warm-pool-pressure.csv",
+	"ols-sweep/composite-results.csv", "ols-sweep/composite-roles.csv", "ols-sweep/composite-variants.csv",
+	"ols-sweep/results.csv", "ols-sweep/store-records.csv", "ols-sweep/variant-capacities.csv",
+	"ols-sweep/warm-pool-pressure.csv", "pd-restart/composite-results.csv", "pd-restart/composite-roles.csv",
+	"pd-restart/composite-variants.csv", "pd-restart/store-records.csv", "pd-restart/variant-capacities.csv",
+	"pd-restart/warm-pool-pressure.csv", "throughput-sweep-restart/composite-results.csv",
+	"throughput-sweep-restart/composite-roles.csv", "throughput-sweep-restart/composite-variants.csv",
+	"throughput-sweep-restart/results.csv", "throughput-sweep-restart/store-records.csv",
+	"throughput-sweep-restart/variant-capacities.csv", "throughput-sweep-restart/warm-pool-pressure.csv",
+	"throughput-sweep/composite-results.csv", "throughput-sweep/composite-roles.csv",
+	"throughput-sweep/composite-variants.csv", "throughput-sweep/results.csv", "throughput-sweep/store-records.csv",
+	"throughput-sweep/variant-capacities.csv", "throughput-sweep/warm-pool-pressure.csv",
+	"ttft-open-loop-long/composite-results.csv", "ttft-open-loop-long/composite-roles.csv",
+	"ttft-open-loop-long/composite-variants.csv", "ttft-open-loop-long/results.csv",
+	"ttft-open-loop-long/store-records.csv", "ttft-open-loop-long/variant-capacities.csv",
+	"ttft-open-loop-short/composite-results.csv", "ttft-open-loop-short/composite-roles.csv",
+	"ttft-open-loop-short/composite-variants.csv", "ttft-open-loop-short/results.csv",
+	"ttft-open-loop-short/store-records.csv", "ttft-open-loop-short/variant-capacities.csv",
+	"ttft-open-loop-short/warm-pool-pressure.csv", "ttft-saturated/composite-results.csv",
+	"ttft-saturated/composite-roles.csv", "ttft-saturated/composite-variants.csv", "ttft-saturated/results.csv",
+	"ttft-saturated/store-records.csv", "ttft-saturated/variant-capacities.csv", "ttft-saturated/warm-pool-pressure.csv",
+	"ttft-staircase-a-off/composite-results.csv", "ttft-staircase-a-off/composite-roles.csv",
+	"ttft-staircase-a-off/composite-variants.csv", "ttft-staircase-a-off/store-records.csv",
+	"ttft-staircase-a-off/variant-capacities.csv", "ttft-staircase-a-off/warm-pool-pressure.csv",
+	"ttft-staircase-b-off/composite-results.csv", "ttft-staircase-b-off/composite-roles.csv",
+	"ttft-staircase-b-off/composite-variants.csv", "ttft-staircase-b-off/results.csv",
+	"ttft-staircase-b-off/store-records.csv", "ttft-staircase-b-off/variant-capacities.csv",
+}
+
 // switchBase is the sha256 of each output a switch of this PR names, as the
 // base commit's goldens hold it (main at 891c071c4, learner PR 4b-2 merged;
 // the same bytes as at 1c9a34fe8, since 4b-2 moved none). It also holds the
 // base digests of the outputs a throughput switch could move that the
 // expectation does not name, so the measured rows need no new lookup.
+//
+// Every composite-variants.csv digest is the all-off replay's after
+// fix/sizing-audit-planner-labels gave each composite variant its
+// Contributors, the analyzers that sized it, with no switch: each is the
+// earlier digest's file with that field added to every row, and nothing
+// else.
 var switchBase = withDigests(staircaseBase, map[string]string{
+	// The windowed derived k2's outputs that no other switch names, at the
+	// base: feat/k2-smooth-and-recipe-mean-kv 17ca91a3, where it was off
+	// from the constructor.
+	"ols-sweep-slo-restart/store-records.csv":    "7bdaf751f9de5ecfa1ce3387ddde48e0c1a24b454bd09e3ded468ab11e0d1587",
+	"ols-sweep-slo/store-records.csv":            "4ce217f3ba5cee32e69dfa77de0b9857f430be022cb51614d007d01413591ac6",
+	"ols-sweep/store-records.csv":                "a51a2495c09631dff657fa8bbf5b544c7738d04b4eee96331fbb1a6e29025821",
+	"throughput-sweep-restart/store-records.csv": "45c221f7b5cd1d269740fad5de7b81e3cfd9839ce0e5eafc7b11f368bf510926",
+	"throughput-sweep/store-records.csv":         "9c9eb3a63ef11159a29fb68f0a80343bb4a290ba0b7ae7410079a2c6ffe28eac",
+	"ttft-staircase-a-off/store-records.csv":     "c4f1f8d2f0b9321156b9341d7028a3aa78aec170fb9811f5ee5134144e3495a2",
+	"ttft-staircase-b-off/store-records.csv":     "22acfbb98514297b0c767d036dfddd55bec9ef02c9ecef7480c9315b8ffcfd94",
 	// llm-d-incubation/llm-d-scaling-manager#201's budget switch, at main
 	// 22745c3, where it was off from the constructor.
 	"ttft-open-loop-long/store-records.csv":  "898a6947e053f7f89eeb8a944ea43ecd7ff1d38250763f576efe42c847a076df",
@@ -3157,7 +3295,7 @@ var switchBase = withDigests(staircaseBase, map[string]string{
 	"acceptance/variant-capacities.csv": "47ad82ad3c017924b6cc5398d9578ddd28ab95fdc547adcec6decb69abcc91b3",
 	"engine/composite-holds.csv":        "ce02c822639f90959858c2ddc1e4681dc5b65d281a13d033520cfaa9945d3e0c",
 	"engine/composite-release.csv":      "f796638c7d8c1f0544cd3ab0d9850a206a470b166cad3b2318ea323f4ed03eaf",
-	"engine/composite-variants.csv":     "9cb3149dc328096552a9b5aa640ffb2195e92f562e73266d5d89e92fd9e09828",
+	"engine/composite-variants.csv":     "24dc56fd092f8765e0e722fa611dfcdb2b16453708bf43167f44fb385866ae01",
 	"engine/results.csv":                "fdef165cd21f47deb81d73870af4953c05d9c303180975e713e39e4a138845e9",
 	"engine/variant-capacities.csv":     "bded174c24f569874299866fb541e7f4ac4cc72294adbaf8e626f1e9ea06712f",
 	"mu-paths/results.csv":              "91a410e98c0de050c229df70a3339988b1ac208353a7f710ec1dd4bb4d13c586",
@@ -3231,7 +3369,7 @@ var switchBase = withDigests(staircaseBase, map[string]string{
 	"throughput-sweep-restart/composite-release.csv":  "8c280fc7b72adf8312c8ab9d1db615eba738ff93d692d61149da54c4d46fe158",
 	"throughput-sweep-restart/composite-results.csv":  "16c8a61ca02f5a3778ad229b050c859e2890b3defeb148b3b7fa183025dfbd80",
 	"throughput-sweep-restart/composite-roles.csv":    "59600bea0bc8d602c87e06e7578bcf9c5d24b6ee25eb160dd37c4662518e7e45",
-	"throughput-sweep-restart/composite-variants.csv": "5c0e35f0a39c03ea40d80f241de739985e6f0b578cd98f9a045a0d56c234f7ae",
+	"throughput-sweep-restart/composite-variants.csv": "5bd805cc4f62504e2a1816d0ce507540109b36b7ced12d7566d6c97268ebbd01",
 	"throughput-sweep-restart/results.csv":            "c76fd421028227104c9f50de695dc8fdda959958c2547b1919827157269153cf",
 	"throughput-sweep-restart/variant-capacities.csv": "e03fd0ad2f1aefd7a9a19d7506fba8aff7ba563d76d089c503d60f11b5fda244",
 	"throughput-sweep/composite-results.csv":          "dde3434231c8217840247e6b379be47cd730063d362a8d2d6eb93a926b48c68a",
@@ -3240,7 +3378,7 @@ var switchBase = withDigests(staircaseBase, map[string]string{
 	// Issue ev-shindin/llm-scaling-manager#495's outputs, replayed with every switch of replaySwitches off,
 	// at main f7130a9cb.
 	"ols-sweep-slo-restart/composite-roles.csv":       "19ca7b5ed5edb46e8d77b26cc5fc2b25d3f332f4e4e1ee9a99b8da5540760bb7",
-	"ols-sweep-slo-restart/composite-variants.csv":    "e5abe68787358baa1fd68c648c90ecb8e6200c0d2817b873c1c0f133cb25bbab",
+	"ols-sweep-slo-restart/composite-variants.csv":    "6777258c254712d7b88d864e6945d53643ebf5675622f3d068bd52bd0f319459",
 	"ols-sweep-slo-restart/lines.csv":                 "d57bac14f3570627b940a4aebb2bad673ae1a7f2dcd6a68f5ff6832cb394b9f1",
 	"ols-sweep-slo-restart/variant-capacities.csv":    "7859ce9a4526b5e6558d4b4e7094b205027d6e9c72ef81f57aaddedb632b1872",
 	"ols-sweep-slo-restart/warm-pool-pressure.csv":    "b50942466953102df51e05ca2f94367ba7c952a49bfe9a766157019b7c63b67c",
@@ -3254,7 +3392,7 @@ var switchBase = withDigests(staircaseBase, map[string]string{
 	"throughput-sweep-restart/warm-pool-pressure.csv": "dc95671008d49554221c2e34bad5819ee76b02511c1f4df914be429f51a547f2",
 	"throughput-sweep/composite-release.csv":          "22aeac7a7c690134aae83be69045ddcd6a4c77bcd7cc8abef5b21c91fa2bfe7c",
 	"throughput-sweep/composite-roles.csv":            "93a2acd663fd77b8635a5a8a13c363761fd27aa06ddebe3d7c101b3e9e03c635",
-	"throughput-sweep/composite-variants.csv":         "28c551a8abc79a8634a027527f2b81ecdd286107bb933ee6917be719094ee565",
+	"throughput-sweep/composite-variants.csv":         "f0fb819f16b47c6a483c50ab3a25da5d86bc81bc46d693440f8cff3387d27e5a",
 	"throughput-sweep/lines.csv":                      "f55781cb4b727f97f56ab8e1611213f0e92f4c11f76a816323877d1ff101e834",
 	"throughput-sweep/variant-capacities.csv":         "4dddae1473f723feaeabe6ce16b5cc8e3cce8e188df255a08ab1ba2a5808db3e",
 	"throughput-sweep/warm-pool-pressure.csv":         "87ea51257f009bbc7fc85aefda7bd014568a94ccdc29093596a4083b455e979b",
@@ -3268,24 +3406,24 @@ var switchBase = withDigests(staircaseBase, map[string]string{
 	// ev-shindin/llm-scaling-manager#495's floor-raises-variants outputs not named above, at main
 	// 01049df61: no other switch of replaySwitches moves them, so all off is
 	// the committed golden.
-	"ols-sweep-slo/composite-variants.csv":        "e4d0005a54633b56c8064c28ade5fb7d9b952be307b2ff747f04c29827f5b831",
+	"ols-sweep-slo/composite-variants.csv":        "d50fa40d36e7131dbbabae6c7e1a3554f13515db920e7698821767b01374fae0",
 	"ols-sweep-slo/warm-pool-pressure.csv":        "78a110a8111a300386c666c3b0a870638cd2bb2953f6682d0e28375da8f654b6",
-	"ols-sweep/composite-variants.csv":            "898e278939cf6750f52e87640e70b5129caf563766f7fec0fa75f9c434510d67",
+	"ols-sweep/composite-variants.csv":            "ca335d94a94117f82b0f9b808c7fc1b25c6bb7f2947b064195569b0753c9cc4d",
 	"ols-sweep/warm-pool-pressure.csv":            "c8ccafc83dac49c19f6dd30c22369fda2f12fc8a48dc2435729e0e9304cbc52a",
-	"pd-restart/composite-variants.csv":           "bc0cc61c7979745d5b92ce167c4f2e4c3db6021b5ca51ceb39ea7c16c542e69a",
+	"pd-restart/composite-variants.csv":           "fec32b268bbae7b21c644afd07750101d0ab89ae5e9ee63c3c963c32a1f1b369",
 	"pd-restart/variant-capacities.csv":           "f09dacf3f464643a688dea5b6fb57b7834e59477319d7d6de7e107908f06faf1",
 	"pd-restart/warm-pool-pressure.csv":           "1a7b144dcae1121ea79eefc28932afcd101191c54bc6c05ace5af390ddd2b764",
-	"ttft-saturated/composite-variants.csv":       "30ecdac39ae64326dee977a6c6a59f28165416afabdc8d1646b903bd52cfacde",
+	"ttft-saturated/composite-variants.csv":       "b56cba891b9ffefa5aa90e2b024f38daedce3478920029bd87658374632a4b5a",
 	"ttft-saturated/variant-capacities.csv":       "7dec1b8fd2a4f2e3d01a76bb772b34220349ab1697fc0bfe8f02ca1bd679b073",
 	"ttft-saturated/warm-pool-pressure.csv":       "898b79cde97f32f60d385ae95f8232b5b92a714f4bb9d2ddb259ccbd53982044",
-	"ttft-staircase-b-off/composite-variants.csv": "fb172da3352f27f0c15756e41b50b10d8e853b6d0bff85059ccb5229b692634c",
+	"ttft-staircase-b-off/composite-variants.csv": "1c8a4ff23d1334962a377576197566a2a468ef6451857b50856e078092aadfa5",
 	"ttft-staircase-b-off/warm-pool-pressure.csv": "d1e703b66b486a31265fb632b749b091ec1301fd170e1b1bc79b2c12d3218875",
-	"ttft-staircase-b-on/composite-variants.csv":  "9fd199551ef54c5f6a5ca85a79eb6aaca86936ff542f29bb360fd3f08c2b45b3",
+	"ttft-staircase-b-on/composite-variants.csv":  "d0b194a01dfdfa713108f702fac6a4764f7ee8ffb164accb7562f3af0ac7c8e7",
 	"ttft-staircase-b-on/warm-pool-pressure.csv":  "21f247e097916027c392ef2924c6d74fe7bf4b585b068a976e5a4533a3d7f7f0",
-	"ttft-staircase-c-on/composite-variants.csv":  "f59f1d700c197f22351d81102272675a2508d75d6be1d93bef5d9a185c5154aa",
+	"ttft-staircase-c-on/composite-variants.csv":  "4130ce0909fbd0e7abdf82031a637b8ce35dd4ad0ac18d175783c5b1781e3d9d",
 	"ttft-staircase-c-on/variant-capacities.csv":  "6f0a3ac167ec7977653d41ddf2dc19d6f3cf7cc7caa2f2835f7c755cc088a37c",
 	"ttft-staircase-c-on/warm-pool-pressure.csv":  "f35be0c77ac63d282561676bc6e0fa61afafee83515fb8345277a450ef47fb10",
-	"ttft-three-pods/composite-variants.csv":      "0c7aca65a555d5a39de684ee7db853956f386fb214f9c026113d437ec197db83",
+	"ttft-three-pods/composite-variants.csv":      "5c82ce35bdc61fce11da94f2ef28a4f3de759c850e6f51623b8420719aebc171",
 	"ttft-three-pods/variant-capacities.csv":      "7d68c9e1678b68410d5bf6a0915a37203e12ef265a14a0d742c5bb4dff78cf0a",
 	"ttft-three-pods/warm-pool-pressure.csv":      "56504bb5742a691393ebb6b33642a5d29fb3518f2bc70588376baee370a90fb4",
 	// Issue ev-shindin/llm-scaling-manager#520's outputs no earlier switch names, as main holds them at
@@ -3316,18 +3454,18 @@ var switchBase = withDigests(staircaseBase, map[string]string{
 	"engine/warm-pool-pressure.csv":               "b21d22185b8cf0edf619b520e4c99492cf290f1d53d9dc33958e2d54ac321db1",
 	"ttft-open-loop-long/composite-results.csv":   "15d527988a105f14abb88b9d85b3015eb56e5202cc266fb68c72a51f1981f361",
 	"ttft-open-loop-long/composite-roles.csv":     "725f74488dc0adbda2dda2df3af0a60fa94639c4c4f76b5c5816362550f77b91",
-	"ttft-open-loop-long/composite-variants.csv":  "19c9a76420fd3622d29833bf9b6a160922b8a9588b44da1d47f30d6d61c0835a",
+	"ttft-open-loop-long/composite-variants.csv":  "0b6d45922b505516608b98f51bca654c46c29a63cea3c6f03c3944da1bdbf91c",
 	"ttft-open-loop-long/results.csv":             "3fa5e42dcf9f74c6a241337493b602165c5ccdb5af49f044119b424f02a2c98e",
 	"ttft-open-loop-long/variant-capacities.csv":  "bbe3fc9e402b4c12338f843d212bcc5a1669c2cf3f4913e14768b80dc279012c",
 	"ttft-open-loop-long/warm-pool-pressure.csv":  "8ce588002d05ccface7a81db0b9e9ddc739ea972ad3652160ad65a50c23a5de4",
 	"ttft-open-loop-short/composite-results.csv":  "f415a0d5935a6982d933952c4c50e45b9da993f8255f81a831b2e8f67afb06fa",
 	"ttft-open-loop-short/composite-roles.csv":    "229f9d1d6069edf42156a7d46808eb5cefa0e3441b20b940e57934dd3111ce8f",
-	"ttft-open-loop-short/composite-variants.csv": "cc60023170cb5080ed412b4d670da339618fde31706ec8b6fa82d6c6cefd15ec",
+	"ttft-open-loop-short/composite-variants.csv": "aa67473ed2a989e87065bead786d01e577d73b1173fa7a157dc096602a7597fe",
 	"ttft-open-loop-short/results.csv":            "c71728bc2433df3ecae11288cd34970ddd1328c7154e2e8e4329fee7b75e5085",
 	"ttft-open-loop-short/variant-capacities.csv": "d3b868a24dc02e5b598b2791562a0f09d160d50df72f54a8a531c636ddc4f992",
 	"ttft-open-loop-short/warm-pool-pressure.csv": "c0c9ef5c5f218c2792574dd4da57ad145c0d3dc4a3fdd937af0dad40ad9eac39",
 	"ttft-staircase-a-off/composite-roles.csv":    "022fa35ed0cfef615a129deb0fa28f994c323ea10a93f984d048e9686572dfc0",
-	"ttft-staircase-a-off/composite-variants.csv": "be84dd0695a07f9b0ce28eda7800972febf9fab772ce0ab318c891f0447f4d4b",
+	"ttft-staircase-a-off/composite-variants.csv": "3b6c16a70d5f6d871513ccb198b5b80d7bd36e1460d73626ec3cac4f77071b2c",
 	"ttft-staircase-a-off/variant-capacities.csv": "4667e45f5071acd7e44e3fef6ed9aa97d889f036d50cf8c5d206ca9b3f972f53",
 	"ttft-staircase-a-off/warm-pool-pressure.csv": "e1e4184614e27d89b98d04cc724fa61d0aa26b34bc5027426a7d7d8565ca4854",
 	"ttft-three-pods/composite-results.csv":       "64bac89a52b8f0e074071f0e0589af0ce2eb90fe695710b799fe3d70aa313d22",
@@ -3400,31 +3538,22 @@ func TestGoldens_TheSwitchRuns(t *testing.T) {
 	// logged with the replay's one-line summary of how.
 	moved := func(name string, from, to map[string][]byte) []string {
 		var out []string
-		for f, b := range to {
-			d, err := compareOutput(f, from[f], b)
+		for _, f := range slices.Sorted(maps.Keys(to)) {
+			d, err := compareOutput(f, from[f], to[f])
 			require.NoError(t, err)
 			if d != nil {
 				out = append(out, f)
 				t.Logf("%s: %s", name, d)
 			}
 		}
-		slices.Sort(out)
 		return out
 	}
 
-	for f, b := range off {
-		if named[f] {
-			sum := sha256.Sum256(b)
-			require.Equal(t, switchBase[f], hex.EncodeToString(sum[:]),
-				"all off: %s is not the base commit's golden", f)
-			continue
-		}
-		committed, err := os.ReadFile(filepath.Join(goldenDir, filepath.FromSlash(f)))
-		require.NoError(t, err)
-		d, err := compareOutput(f, committed, b)
-		require.NoError(t, err)
-		require.Nil(t, d, "all off: %s moved, and no switch names it", f)
-	}
+	// The all-off and all-on checks read the outputs in order and name
+	// every output that fails before they fail, so a tree fails the same
+	// way on every run: read in map order and stopping at the first, a run
+	// named whichever failing output it met first.
+	require.Empty(t, allOffMisses(t, off, named), "all off: each of these is not the base commit's golden, or moved and no switch names it")
 	for i, name := range mine {
 		got := moved(name, off, alone[i])
 		// Exactly what it names: a named output that does not move is an off
@@ -3432,13 +3561,7 @@ func TestGoldens_TheSwitchRuns(t *testing.T) {
 		require.ElementsMatch(t, replaySwitches[name], got, "%s alone must move exactly the outputs it names", name)
 		t.Logf("%s alone moves %d outputs: %v", name, len(got), got)
 	}
-	for f, b := range on {
-		committed, err := os.ReadFile(filepath.Join(goldenDir, filepath.FromSlash(f)))
-		require.NoError(t, err)
-		d, err := compareOutput(f, committed, b)
-		require.NoError(t, err)
-		require.Nil(t, d, "all on: %s is not the committed golden", f)
-	}
+	require.Empty(t, committedMisses(t, on), "all on: each of these is not the committed golden")
 	for i, name := range earlier {
 		got := moved(name, on, earlierOff[i])
 		require.ElementsMatch(t, earlierSeams[name], got, "%s off alone must move exactly the outputs its PR named", name)
@@ -3499,6 +3622,89 @@ var switchInteractions = []switchInteraction{{
 // per set, its outputs by fixture/file. Each fixture's recording is read
 // once; the replays run on GOMAXPROCS workers, since each builds its own
 // analyzers and touches no state another shares.
+// allOffMisses is each output of off, the all-off run, that fails its check,
+// sorted: a named output whose digest is not its switchBase digest, or an
+// output no switch names that is not the committed golden. Each is logged
+// with what moved.
+func allOffMisses(t *testing.T, off map[string][]byte, named map[string]bool) []string {
+	t.Helper()
+	var miss []string
+	for _, f := range slices.Sorted(maps.Keys(off)) {
+		if named[f] {
+			sum := sha256.Sum256(off[f])
+			if got := hex.EncodeToString(sum[:]); got != switchBase[f] {
+				miss = append(miss, f)
+				t.Logf("all off: %s digest %s, base %s", f, got, switchBase[f])
+			}
+			continue
+		}
+		if d := committedDiff(t, f, off[f]); d != nil {
+			miss = append(miss, f)
+			t.Logf("all off: %s: %s", f, d)
+		}
+	}
+	return miss
+}
+
+// committedMisses is each output of run that is not the committed golden,
+// sorted, each logged with what moved.
+func committedMisses(t *testing.T, run map[string][]byte) []string {
+	t.Helper()
+	var miss []string
+	for _, f := range slices.Sorted(maps.Keys(run)) {
+		if d := committedDiff(t, f, run[f]); d != nil {
+			miss = append(miss, f)
+			t.Logf("%s: %s", f, d)
+		}
+	}
+	return miss
+}
+
+// committedDiff is how output f, as a run replayed it, differs from the
+// committed golden, nil when it does not.
+func committedDiff(t *testing.T, f string, b []byte) *OutputDiff {
+	t.Helper()
+	committed, err := os.ReadFile(filepath.Join(goldenDir, filepath.FromSlash(f)))
+	require.NoError(t, err)
+	d, err := compareOutput(f, committed, b)
+	require.NoError(t, err)
+	return d
+}
+
+// A replay is a function of its recording and switches: every golden
+// replayed twice at once, all off and all on, gives the same bytes. The
+// switch runs replay many recordings in parallel and compare each output to
+// a digest, so a replay that read the host's clock or a map's order, or
+// shared state across replays, would fail them on a different output each
+// run.
+func TestGoldens_AReplayRepeatsItself(t *testing.T) {
+	t.Parallel() // reads the goldens, writes nowhere
+	m, err := ReadManifest(goldenDir)
+	require.NoError(t, err)
+	set := func(on bool) map[string]bool {
+		sw := map[string]bool{}
+		for name := range replaySwitches {
+			sw[name] = on
+		}
+		return sw
+	}
+	sets := []map[string]bool{set(false), set(false), set(true), set(true)}
+	runs := replaySets(t, m, sets)
+	for i, label := range []string{"all off", "all on"} {
+		a, b := runs[2*i], runs[2*i+1]
+		require.NotEmpty(t, a, "%s: a replay with no outputs compares nothing", label)
+		require.ElementsMatch(t, slices.Collect(maps.Keys(a)), slices.Collect(maps.Keys(b)), label)
+		var differ []string
+		for _, f := range slices.Sorted(maps.Keys(a)) {
+			if !bytes.Equal(a[f], b[f]) {
+				differ = append(differ, f)
+			}
+		}
+		require.Empty(t, differ, "%s, replayed twice: these outputs differ", label)
+		t.Logf("%s: %d outputs replayed twice, byte for byte the same", label, len(a))
+	}
+}
+
 func replaySets(t *testing.T, m *Manifest, sets []map[string]bool) []map[string][]byte {
 	t.Helper()
 	recs := make([][]byte, len(m.Goldens))

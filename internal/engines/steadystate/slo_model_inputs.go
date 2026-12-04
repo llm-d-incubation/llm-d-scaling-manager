@@ -92,7 +92,7 @@ func (e *Engine) observeModelInputs(ctx context.Context, data *modelData, policy
 	if data == nil {
 		return
 	}
-	if p, ok := policy.(*config.ScalingPolicy); ok && p != nil && !p.AnalyzerEnabled(domain.SLOAnalyzerName) {
+	if !sloEnabled(policy) {
 		return
 	}
 	obs := e.modelInputs(data.namespace, data.modelID)
@@ -109,12 +109,25 @@ func (e *Engine) observeModelInputs(ctx context.Context, data *modelData, policy
 		ReplicaMetrics: sameReplicas(rows, data.replicaMetrics), VariantStates: data.variantStates,
 		ArrivalRate: data.arrivalRate, Config: policy}
 	router := e.ReplicaMetricsCollector.CollectPredictionLatency(ctx, data.modelID, data.namespace, obs.ReadsRouterProcessing())
+	e.feedModelInputs(obs, in, router)
+}
+
+// sloEnabled says policy lists the slo analyzer enabled, or is no
+// *config.ScalingPolicy, which observeModelInputs does not judge.
+func sloEnabled(policy domain.AnalyzerConfig) bool {
+	p, ok := policy.(*config.ScalingPolicy)
+	return !ok || p == nil || p.AnalyzerEnabled(domain.SLOAnalyzerName)
+}
+
+// feedModelInputs hands obs one model's cycle, in with the router's latency,
+// and keeps the model's v2 series for retainModelInputs.
+func (e *Engine) feedModelInputs(obs modelInputsObserver, in domain.AnalyzerInput, router *domain.RouterLatency) {
 	published := obs.ObserveModelInputs(in, router) != nil
 	if e.sloModelInputs == nil {
 		e.sloModelInputs = map[string][2]string{}
 	}
-	key := utils.GetNamespacedKey(data.namespace, data.modelID)
-	e.sloModelInputs[key] = [2]string{data.namespace, data.modelID}
+	key := utils.GetNamespacedKey(in.Namespace, in.ModelID)
+	e.sloModelInputs[key] = [2]string{in.Namespace, in.ModelID}
 	if published {
 		if e.sloModelInputsSeen == nil {
 			e.sloModelInputsSeen = map[string]bool{}

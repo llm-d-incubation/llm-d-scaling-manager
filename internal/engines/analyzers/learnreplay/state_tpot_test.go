@@ -24,7 +24,7 @@ func engineRow(pod string, under, count, itl float64) domain.ReplicaMetrics {
 // Rows pool by bucket, and the window's mean is the rows' ITLs by requests: a
 // busy pod counts for more than an idle one.
 func TestEngineTPOTWindow_PoolsTheRows(t *testing.T) {
-	w, ok := engineTPOTWindow([]domain.ReplicaMetrics{engineRow("a", 1, 2, 0.01), engineRow("b", 3, 6, 0.02)}, map[string]string{"d": "decode"})
+	w, ok := engineTPOTWindow([]domain.ReplicaMetrics{engineRow("a", 1, 2, 0.01), engineRow("b", 3, 6, 0.02)}, map[string]string{"d": "decode"}, nil, nil)
 	require.True(t, ok)
 	assert.Equal(t, []whatif.HistogramBucket{{UpperEdge: 0.01, Count: 4}, {UpperEdge: math.Inf(1), Count: 8}}, w.Buckets)
 	assert.InDelta(t, 8.0, w.Count, 1e-12)
@@ -36,23 +36,48 @@ func TestEngineTPOTWindow_LeavesOut(t *testing.T) {
 
 	prefillRow := engineRow("p", 1, 2, 0.01)
 	prefillRow.VariantName = "p"
-	_, ok := engineTPOTWindow([]domain.ReplicaMetrics{prefillRow}, roles)
+	_, ok := engineTPOTWindow([]domain.ReplicaMetrics{prefillRow}, roles, nil, nil)
 	assert.False(t, ok, "prefill makes one token a request")
 
 	noITL := engineRow("a", 1, 2, 0)
 	noITL.AvgITLKnown = false
-	_, ok = engineTPOTWindow([]domain.ReplicaMetrics{noITL}, roles)
+	_, ok = engineTPOTWindow([]domain.ReplicaMetrics{noITL}, roles, nil, nil)
 	assert.False(t, ok, "no mean to read a ratio over")
 
-	_, ok = engineTPOTWindow([]domain.ReplicaMetrics{{PodName: "a", VariantName: "d"}}, roles)
+	_, ok = engineTPOTWindow([]domain.ReplicaMetrics{{PodName: "a", VariantName: "d"}}, roles, nil, nil)
 	assert.False(t, ok, "no histogram")
 
 	// Another grid does not pool: its counts would be read at the wrong edges.
 	other := engineRow("b", 1, 2, 0.01)
 	other.TPOTBuckets[0].UpperBound = 0.02
-	w, ok := engineTPOTWindow([]domain.ReplicaMetrics{engineRow("a", 1, 2, 0.01), other}, roles)
+	w, ok := engineTPOTWindow([]domain.ReplicaMetrics{engineRow("a", 1, 2, 0.01), other}, roles, nil, nil)
 	require.True(t, ok)
 	assert.InDelta(t, 2.0, w.Count, 1e-12)
+}
+
+// Under speculative decoding the buckets count time per token and the ITL a
+// step's time: the window's mean is read per token, at 1 + the accepted
+// drafts, so the ratio over it is not that factor low. A speculating row with
+// no counter, or one over k, says nothing of its tokens and is left out.
+func TestEngineTPOTWindow_ReadsTheITLPerToken(t *testing.T) {
+	roles := map[string]string{"d": "decode"}
+	spec := func(pod string, accepted float64) domain.ReplicaMetrics {
+		rm := engineRow(pod, 1, 2, 0.03)
+		rm.SpecAcceptedPerStep, rm.SpecAcceptedPerStepKnown = accepted, true
+		return rm
+	}
+	steps := func(string) domain.ITLStep { return domain.ITLStep{Speculates: true} }
+	kOf := func(string) int { return 3 }
+
+	w, ok := engineTPOTWindow([]domain.ReplicaMetrics{spec("a", 2)}, roles, steps, kOf)
+	require.True(t, ok)
+	assert.InDelta(t, 2*0.03/3, w.Sum, 1e-12, "a step of 3 tokens: 10 ms a token, not 30")
+
+	noCounter := engineRow("b", 1, 2, 0.03)
+	w, ok = engineTPOTWindow([]domain.ReplicaMetrics{spec("a", 2), noCounter, spec("c", 5)}, roles, steps, kOf)
+	require.True(t, ok)
+	assert.InDelta(t, 2.0, w.Count, 1e-12, "the row with no counter and the one over k are left out")
+	assert.InDelta(t, 2*0.03/3, w.Sum, 1e-12)
 }
 
 // The replay carries the windows: the engine's on nearly every cycle of this

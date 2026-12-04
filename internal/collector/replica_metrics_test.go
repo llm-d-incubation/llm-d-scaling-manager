@@ -19,6 +19,7 @@ package collector
 import (
 	"context"
 	"errors"
+	"maps"
 	"math"
 	"testing"
 	"time"
@@ -836,6 +837,80 @@ func TestCollectReplicaMetrics_SGLangCacheConfig(t *testing.T) {
 	}
 	if got := results[0].TotalKvCapacityTokens; got != int64(capacity) {
 		t.Errorf("TotalKvCapacityTokens = %d, want %d (from sglang:max_total_num_tokens)", got, int64(capacity))
+	}
+	// A server without data parallelism names no dp_rank: its rank count is
+	// unknown. The vLLM pass, which reads the value as a rank count, read
+	// this row too and took the pool's 100000 tokens as 100000 ranks.
+	if got := results[0].EngineRanks; got != 0 {
+		t.Errorf("EngineRanks = %d, want 0 for a capacity row with no dp_rank", got)
+	}
+}
+
+// SGLang reports each data-parallel rank's KV pool on its own series (one
+// scheduler per rank, labelled dp_rank), and the cache query returns one row
+// per rank. The instance's capacity is the sum of its ranks' pools, and its
+// engine ranks their count: the pod's whole cache, as its token and request
+// rates are the whole pod's. Reading the max of the rows, as the query did,
+// priced a pod of two ranks at one rank's pool.
+func TestCollectReplicaMetrics_SGLangCacheConfigPerDataParallelRank(t *testing.T) {
+	registry := prometheus.NewRegistry()
+	if err := metrics.InitMetrics(registry); err != nil {
+		t.Fatalf("InitMetrics: %v", err)
+	}
+	k8sClient := fake.NewClientBuilder().WithScheme(runtime.NewScheme()).Build()
+
+	podLabels := map[string]string{
+		seriesModelLabel: "test-model",
+		"pod":            "sglang-pod-0",
+		"instance":       "10.0.0.3:8000",
+	}
+	rank := func(dp string) map[string]string {
+		l := maps.Clone(podLabels)
+		l["dp_rank"] = dp
+		return l
+	}
+	ts := time.Now()
+	mockSource := &mockMetricsSource{
+		refreshFunc: func(_ context.Context, _ source.RefreshSpec) (map[string]*source.MetricResult, error) {
+			return map[string]*source.MetricResult{
+				sglangKVUsageKey: {
+					Values: []source.MetricValue{{Labels: podLabels, Value: 0.5, Timestamp: ts}},
+				},
+				"sglang/cache_config_info": {Values: []source.MetricValue{
+					{Labels: rank("0"), Value: 196608, Timestamp: ts},
+					{Labels: rank("1"), Value: 65536, Timestamp: ts},
+				}},
+			}, nil
+		},
+	}
+	sglangTarget := scaletarget.NewDeploymentAccessor(&appsv1.Deployment{
+		Spec: appsv1.DeploymentSpec{
+			Template: corev1.PodTemplateSpec{
+				Spec: corev1.PodSpec{
+					Containers: []corev1.Container{{Name: testServerContainer, Image: "lmsysorg/sglang:latest"}},
+				},
+			},
+		},
+	})
+	collector := NewReplicaMetricsCollector(mockSource, k8sClient, nil, nil, scalerLocator(map[string]string{"sglang-pod-0": sglangVariantLabel}))
+	results, err := collector.CollectReplicaMetrics(context.Background(), "test-model", "test-ns",
+		map[string]scaletarget.ScaleTargetAccessor{sglangScaleTargetKey: sglangTarget},
+		make(map[string]*llmdvariant.Variant), nil)
+	if err != nil {
+		t.Fatalf("CollectReplicaMetrics: %v", err)
+	}
+	if len(results) != 1 {
+		t.Fatalf("expected exactly 1 ReplicaMetrics entry, got %d", len(results))
+	}
+	got := results[0]
+	if got.TotalKvCapacityTokens != 262144 {
+		t.Errorf("TotalKvCapacityTokens = %d, want 262144, the two ranks' pools summed", got.TotalKvCapacityTokens)
+	}
+	if got.EngineRanks != 2 {
+		t.Errorf("EngineRanks = %d, want 2, one per dp_rank row", got.EngineRanks)
+	}
+	if got.TokensInUse != 131072 {
+		t.Errorf("TokensInUse = %d, want 131072, the utilization over the whole pod's cache", got.TokensInUse)
 	}
 }
 

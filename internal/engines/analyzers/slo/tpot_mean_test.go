@@ -112,3 +112,45 @@ func TestTPOTBelowBand_APodBackAfterTheHorizonStartsOnARamp(t *testing.T) {
 		})
 	}
 }
+
+// The TPOT figures read the line at the fill it was fitted on, the minute's
+// mean (domain.ReplicaMetrics.KvUsageForITL), not the instant; and a line on
+// the default intercept, which the planner refuses (whatif.PinnedDefaultB),
+// publishes no TPOT figure.
+func TestModelPredictions_TheLinesFillAndNoneOnTheDefaultB(t *testing.T) {
+	t0 := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	clk := clocktesting.NewFakePassiveClock(t0)
+	a := New(nil, nil).WithClock(clk).WithModelRefits(365*24*time.Hour, false)
+	in, router := modelInputsCycle()
+	in.Config = &config.ScalingPolicy{}
+	rm := &in.ReplicaMetrics[1]
+	rm.KvUsageInstant, rm.KvUsageInstantKnown = 0.04, true
+	rm.KvUsageMean, rm.KvUsageMeanKnown = 0.10, true
+	for i := range 30 {
+		clk.SetTime(t0.Add(time.Duration(i) * 15 * time.Second))
+		a.beginCycle()
+		a.ObserveModelInputs(in, router)
+	}
+	tpot := func(dec whatif.Decode) (mean float64, n int) {
+		for _, p := range a.modelPredictions(in, map[string]whatif.Decode{"d1": dec}) {
+			if p.Objective != constants.SLOObjectiveTPOT || p.Variant != "d1" {
+				continue
+			}
+			n++
+			if p.Statistic == constants.SLOStatisticMean && p.Learner == learn.SLO {
+				mean = p.Seconds
+			}
+		}
+		return mean, n
+	}
+	ols := whatif.Decode{Line: itl.Model{A: 0.02, B: 0.01}, Band: whatif.DefaultBand(), Tier: whatif.TierOLS}
+	mean, _ := tpot(ols)
+	assert.InDelta(t, ols.Line.ITLAt(0.10), mean, 1e-12, "the line at the minute's mean fill, not the instant's 0.04")
+
+	pinned := whatif.Decode{Line: itl.Model{A: 0.02, B: itl.DefaultBaselineSec}, Band: whatif.DefaultBand(), Tier: whatif.TierPinnedB}
+	_, n := tpot(pinned)
+	assert.Zero(t, n, "a line on the default intercept prices no TPOT")
+	pinned.AssumedB = true
+	_, n = tpot(pinned)
+	assert.Positive(t, n, "a stated B is not the default's")
+}

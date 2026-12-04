@@ -169,8 +169,8 @@ func TestRecordOnlyQueries_FailureCountedOnceUnderItsOwnType(t *testing.T) {
 		c := NewReplicaMetricsCollector(src, nil, nil, nil, nil)
 		collectAll(c, recording)
 
-		assert.Equal(t, 3.0, errorsOfType(t, registry, constants.QueryTypeRouterLatency),
-			"recording %v: the three slo router queries, once each", recording)
+		assert.Equal(t, 7.0, errorsOfType(t, registry, constants.QueryTypeRouterLatency),
+			"recording %v: the three slo router queries and the four coordinator phases, once each", recording)
 		want, wantRead := 0.0, 0.0
 		if recording {
 			// 4 per pod, 1 per pod for the tokens per iteration, 3 per pod for the
@@ -201,7 +201,9 @@ func TestCollectRouterLatency_RefreshErrorCountedPerIssuedQuery(t *testing.T) {
 	c.BeginRecordingCycle(true)
 	assert.Nil(t, c.CollectRouterLatency(context.Background(), "model-a", "ns"))
 	c.EndCycle()
-	assert.Equal(t, 3.0, errorsOfType(t, registry, constants.QueryTypeRouterLatency))
+	// The slo analyzer's three, and the four coordinator phases the TTFT is
+	// combined from (ttftPhaseQueries).
+	assert.Equal(t, 7.0, errorsOfType(t, registry, constants.QueryTypeRouterLatency))
 	assert.Equal(t, 2.0, errorsOfType(t, registry, constants.QueryTypeTTFTInputs))
 	// The TPOT and flow-control wait histograms, the router's request
 	// processing with its _sum and _count, its render _sum and _count, and

@@ -1673,8 +1673,8 @@ longer reconciled, and every series when a cycle reconciles no model.
 | `llmsm_slo_predicted_tpot_seconds` | gauge | `variant_name`, `statistic` (`mean`, `p90`, `p95`), `learner`, `model`, `source`, `provisional` | the per-request TPOT of a decode variant (the serving variant on a fleet with no decode role) at its current load. `learner="online"` (switch `slo-online-latency`, off in the controller): the router's measured TPOT at that statistic, anchored (an exponentially weighted mean over about a minute of cycles), published every cycle a router window of enough requests stands, whether or not a model priced one; the same for the TTFT series. `learner="slo"`: the mean is the analyzer's ITL line at the variant's current KV fill, and p90 and p95 are that mean times R_q, the planner's ratio read from the router's TPOT histograms over the window. `learner="tpot-distribution"`: p90 and p95 of the v2 distribution, placed around the same mean, which it does not publish again. `model`, `source` and `provisional` as on the TTFT series |
 | `llmsm_slo_predicted_band_seconds` | gauge | `variant_name`, `objective`, `statistic`, `learner`, `bound` (`lower`, `upper`), `calibration` (`class`, `pooled`, `untested`, `own-fit`), `reason` (`model`, `anchored`) | the band around a predicted figure, at 80 % coverage. `learner="online"` (`reason="anchored"`, `calibration="own-fit"`): the online learner's figure at the running fleet, banded by the recent spread of the router's readings about it, behind the `slo-online-latency` replay switch, off in the controller. Otherwise (`reason="model"`) the band around a v2 figure the capacity planner would give one: the TTFT of `learner="ttft-mixture"` while it is fitted as the planner's v2nl-line (`slo-v2-nl-line` on; with the class table, while `model="rank-mixture-nl-line"` priced it), and the TPOT of `learner="slo"` (same `variant_name`, `statistic` and `learner`; `objective` says which). The `learner="slo"` TTFT and the `tpot-distribution` percentiles carry none. The shipped bands are calibrated on P/D recordings only, so an aggregated model's band is that pool. The objective's own percentile (for example `p99`) reads the cell pooled over mean, p90 and p95. `calibration="untested"`: the cell meets the five-cluster rule but no held-out fold tested it. Behind the `slo-latency-estimates` replay switch, which is off in the controller unless `LLMSM_ANALYZER_SWITCHES` turns it on ([analyzer switches](configuration-advanced.md#analyzer-switches)), so a released controller does not publish it by default. Nothing sizes on it |
 
-With the replay switch `slo-class-table` (off from the constructor; the
-capacity planner's replay runs it on), the v2 models pick their TTFT and TPOT
+With the replay switch `slo-class-table` (on by default, as in the capacity
+planner's replay; a replay can turn it off), the v2 models pick their TTFT and TPOT
 models by the fleet's class, from the planner's own table and in the
 planner's own words, so that for the same fleet and window the controller and
 the planner price with the same model and give the same figure. The class is
@@ -2283,6 +2283,16 @@ variant served only by warm-pool bridges reports the bridge's k2.
   ```promql
   llmsm_decode_packing_k2_tokens{k2="bounded"}
     / ignoring (k2) llmsm_decode_packing_k2_tokens{k2="unbounded"}
+  ```
+
+### `llmsm_composite_contributor`
+- **Type**: Gauge, 1 or 0
+- **Description**: Whether a listed analyzer's need was among those the composite chose the variant's replicas from this cycle: 1 when it was, 0 when the policy lists the analyzer and it sized nothing for the variant (no reading this cycle, no figure for the variant, or its last informative result is past its staleness grace). The decision path (`C0-agree`, `C1-single`, `C4-no-signal`) is in the `composite-contributors` cycle log line at `--v=3`.
+- **Labels**: `namespace`, `model_name`, `variant_name`, `analyzer_name` (an analyzer the policy lists to size the model: saturation where listed, and every other enabled entry; never the observe-only `slo` analyzer), plus `controller_instance` when `CONTROLLER_INSTANCE` is set. Deleted with the model.
+- **Use Case**: A model sized on saturation alone while its policy lists throughput: the throughput analyzer dropped out, and the composite proceeded without it. The controller also logs, at Info, each listed analyzer that stops sizing the model (`a listed analyzer sizes no variant of the model`, with the reason) and each that sizes it again. `llmsm_analyzer_target` publishes every analyzer's own target whether or not it counted, so it cannot say this.
+- **Example**: listed analyzers that sized nothing this cycle:
+  ```promql
+  llmsm_composite_contributor == 0
   ```
 
 ### Load distribution

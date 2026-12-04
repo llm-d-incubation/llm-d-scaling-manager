@@ -52,7 +52,7 @@ import (
 const SwitchTPOTBelowBand = "slo-tpot-below-band"
 
 // noteBelowBandLocked keeps the cycle's readings below the band in w
-// (SwitchTPOTBelowBand): each serving row of a variant that is not prefill,
+// (SwitchTPOTBelowBand): each serving engine row of a variant that is not prefill,
 // read at its fill as the ITL line reads it
 // (domain.ReplicaMetrics.KvUsageForITL), against the policy's band bottom
 // and steady gate, with its variant's k where SwitchSpecAcceptedAtMostK
@@ -78,7 +78,11 @@ func (a *Analyzer) noteBelowBandLocked(w *modelWindow, in domain.AnalyzerInput, 
 	// the two part only on such a pod.
 	w.below.ForgetPodsBefore(now.Add(-itl.DefaultObservationMaxAge))
 	kOf := a.maxAcceptedFor(in.Namespace, in.ModelID)
-	for _, rm := range in.ReplicaMetrics {
+	// The engines' rows (domain.EngineRows), as the saturation analyzer's
+	// line and band floor and the planner's replay read them: a
+	// LeaderWorkerSet group whose Pods each run an engine is read engine by
+	// engine.
+	for _, rm := range domain.EngineRows(in.ReplicaMetrics) {
 		if !prefill.Serving(rm) || domain.CanonicalRole(roles[rm.VariantName]) == domain.RolePrefill {
 			continue
 		}

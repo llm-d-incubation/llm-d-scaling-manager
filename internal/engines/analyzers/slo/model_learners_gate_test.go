@@ -68,7 +68,7 @@ func TestModelLearners_AnEmptyGateAbstainsWithTheSwitch(t *testing.T) {
 
 	for _, on := range []bool{false, true} {
 		clk := clocktesting.NewFakePassiveClock(t0)
-		a := New(nil, nil).WithClock(clk).WithModelRefits(ModelRefitEvery, false)
+		a := tableOff(t, New(nil, nil).WithClock(clk).WithModelRefits(ModelRefitEvery, false))
 		emptyGateFits(a)
 		if on {
 			require.NoError(t, a.SetSwitchesForReplay(map[string]bool{SwitchV2EmptyGateAbstains: true}))
@@ -107,7 +107,7 @@ func TestModelLearners_TheFoldSpreadSwitchReachesTheFit(t *testing.T) {
 	t0 := time.Date(2026, 11, 25, 0, 0, 0, 0, time.UTC)
 	for _, on := range []bool{false, true} {
 		clk := clocktesting.NewFakePassiveClock(t0)
-		a := New(nil, nil).WithClock(clk).WithModelRefits(ModelRefitEvery, false)
+		a := tableOff(t, New(nil, nil).WithClock(clk).WithModelRefits(ModelRefitEvery, false))
 		asked := emptyGateFits(a)
 		require.NoError(t, a.SetSwitchesForReplay(map[string]bool{SwitchV2HeldOutFoldSpread: on}))
 		refitWithAFitInUse(t, a, clk, t0)
@@ -148,7 +148,7 @@ func TestModelLearners_TheTailSwitchesReachTheFit(t *testing.T) {
 		{false, false, false, false, true, false}, {false, false, false, false, false, true},
 		{true, true, true, true, true, true}} {
 		clk := clocktesting.NewFakePassiveClock(t0)
-		a := New(nil, nil).WithClock(clk).WithModelRefits(ModelRefitEvery, false)
+		a := tableOff(t, New(nil, nil).WithClock(clk).WithModelRefits(ModelRefitEvery, false))
 		asked := emptyGateFits(a)
 		require.NoError(t, a.SetSwitchesForReplay(map[string]bool{SwitchV2MeasuredShape: c.shape, SwitchV2FitP90Closure: c.closure,
 			SwitchV2KVWaitMean: c.kv, SwitchV2PerRequestSlope: c.slope, SwitchV2SlowestPod: c.slow, SwitchV2Structural: c.structural}))
@@ -180,7 +180,7 @@ func TestModelLearners_TheStructuralLevelSwitchReachesTheFit(t *testing.T) {
 	t0 := time.Date(2026, 11, 25, 0, 0, 0, 0, time.UTC)
 	for _, on := range []bool{false, true} {
 		clk := clocktesting.NewFakePassiveClock(t0)
-		a := New(nil, nil).WithClock(clk).WithModelRefits(ModelRefitEvery, false)
+		a := tableOff(t, New(nil, nil).WithClock(clk).WithModelRefits(ModelRefitEvery, false))
 		asked := emptyGateFits(a)
 		require.NoError(t, a.SetSwitchesForReplay(map[string]bool{SwitchV2StructuralLevel: on}))
 		refitWithAFitInUse(t, a, clk, t0)
@@ -254,7 +254,7 @@ func TestModelLearners_TheIdentSpreadRuleIsOff(t *testing.T) {
 	}
 	for _, r := range runs {
 		clk := clocktesting.NewFakePassiveClock(t0)
-		a := New(nil, nil).WithClock(clk).WithModelRefits(ModelRefitEvery, false)
+		a := tableOff(t, New(nil, nil).WithClock(clk).WithModelRefits(ModelRefitEvery, false))
 		asked := emptyGateFits(a)
 		require.NoError(t, a.SetSwitchesForReplay(r.sws))
 		if r.model != "" {
@@ -282,7 +282,7 @@ func TestModelLearners_AnEmptyGateWithNoFitInUse(t *testing.T) {
 	t0 := time.Date(2026, 11, 25, 0, 0, 0, 0, time.UTC)
 	for _, on := range []bool{false, true} {
 		clk := clocktesting.NewFakePassiveClock(t0)
-		a := New(nil, nil).WithClock(clk).WithModelRefits(ModelRefitEvery, false)
+		a := tableOff(t, New(nil, nil).WithClock(clk).WithModelRefits(ModelRefitEvery, false))
 		emptyGateFits(a)
 		require.NoError(t, a.SetSwitchesForReplay(map[string]bool{SwitchV2EmptyGateAbstains: on}))
 		in, router := modelInputsCycle()
@@ -342,7 +342,7 @@ func TestModelLearners_AnEmptyGateWithNoFitInUse(t *testing.T) {
 func TestModelLearners_BothSwitchesInstallAFitWhoseFoldsScored(t *testing.T) {
 	t0 := time.Date(2026, 11, 25, 0, 0, 0, 0, time.UTC)
 	clk := clocktesting.NewFakePassiveClock(t0)
-	a := New(nil, nil).WithClock(clk).WithModelRefits(ModelRefitEvery, false)
+	a := tableOff(t, New(nil, nil).WithClock(clk).WithModelRefits(ModelRefitEvery, false))
 	asked := emptyGateFits(a)
 	a.fitMixtureWindow = func(_ []whatif.FitCycle, _ time.Duration, _ int, _ float64, sw whatif.RankMixtureSwitches) whatif.MixtureWindowFit {
 		*asked = append(*asked, sw)

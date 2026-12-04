@@ -117,7 +117,12 @@ bound was chunked but is not counted. A budget above 16384, the last
 iteration bound, is read from the prompts alone: `binds` where they reach
 5%, `unknown` otherwise. Both readings only see prompts longer than the
 budget. A decode step never counts more than its budget, so on a decode pool,
-speculating or not, the class says nothing of the decode batch. The budget also binds when several prompts, each shorter than it,
+speculating or not, the class says nothing of the decode batch: a decode pool
+that chunked no prompt reads `unknown` (a decode pool's steps never count past
+the budget), not `does not bind`. The planner's cap on the batch per rank at
+the budget does not wait for this class: where the budget is under the batch
+times 1 plus the speculative tokens, it applies whatever the class reads.
+The budget also binds when several prompts, each shorter than it,
 arrive together with the running decodes and fill every step. vLLM does not
 count the iterations that only ran a chunk of a prompt, and records no tokens
 scheduled per step, so that case reads `does not bind`. Read `does not bind`
@@ -172,6 +177,17 @@ flow control and the router's own latency go unread.
 | `llm_d_epp_request_ttft_seconds_bucket` | histogram buckets | `le`, `streaming="true"` | the router's TTFT: the hop between router and engines | optional |
 | `llm_d_epp_request_ttft_seconds_sum` | histogram sum | `streaming="true"` | the router's mean TTFT | optional |
 | `llm_d_epp_request_ttft_seconds_count` | histogram count | `streaming="true"` | the router's mean TTFT | optional |
+| `llm_d_coordinator_request_total` | counter | `model_name` (no `target_model_name`) | arrival rate behind a coordinator, each request once; which EPPs serve the prefill phase | optional |
+| `llm_d_coordinator_request_ttft_seconds_bucket` | histogram buckets | `le`, `model_name` | the client's TTFT behind a coordinator that exports it | optional |
+| `llm_d_coordinator_request_ttft_seconds_sum` | histogram sum | `model_name` | as above | optional |
+| `llm_d_coordinator_request_ttft_seconds_count` | histogram count | `model_name` | as above | optional |
+| `llm_d_epp_request_output_tokens_sum` | histogram sum | `job` | behind a coordinator: which routers serve the prefill phase only | optional |
+| `llm_d_epp_request_output_tokens_count` | histogram count | `job` | as above | optional |
+| `llm_d_epp_request_duration_seconds_bucket` | histogram buckets | `le`, `job` | behind a coordinator with no TTFT of its own: the prefill phase's share of the client's TTFT | optional |
+| `llm_d_epp_request_duration_seconds_sum` | histogram sum | `job` | as above, and the coordinator's time outside the routers | optional |
+| `llm_d_epp_request_duration_seconds_count` | histogram count | `job` | as above | optional |
+| `llm_d_coordinator_request_duration_seconds_sum` | histogram sum | `model_name` | behind a coordinator: its time outside the routers | optional |
+| `llm_d_coordinator_request_duration_seconds_count` | histogram count | `model_name` | as above | optional |
 | `llm_d_epp_flow_control_queue_size` | gauge | `inference_pool`, `job` | flow control on or off; scheduler queue; which pool serves a model | TTFT |
 | `inference_extension_flow_control_queue_size` | gauge | `job` | as above, older routers | TTFT |
 | `llm_d_epp_flow_control_queue_bytes` | gauge | | scheduler queue in bytes | optional |
@@ -216,6 +232,39 @@ duplication. Behind a P/D router the best available endpoint is chosen
 before the role filter, so it spans the decode pods too: a producer that
 indexes the decode pods' caches reads a larger loss, and a larger
 duplication, than the prefill routing gave up.
+
+Behind a coordinator (`llm_d_coordinator_*`), the coordinator sends each
+request to the router once per phase, prefill then decode, so every router
+counter counts a disaggregated request twice. The planner then reads the
+arrival rate from `llm_d_coordinator_request_total`, which counts each
+request once. It reads the TTFT from `llm_d_coordinator_request_ttft_seconds`
+where the coordinator exports it. Every other per-request router series it
+reads only from the routers that serve the decode phase. A router that
+serves only the prefill phase reports one output token per request, which
+is how the planner tells it apart, so keep
+`llm_d_epp_request_output_tokens_sum` and `_count`. See
+[Troubleshooting](troubleshooting.md#a-recording-is-refused-engine-rows-do-not-stand-for-the-fleet).
+
+Without the coordinator's TTFT, the router's TTFT is the decode phase's
+alone: it starts when the prefill phase has ended, so it reads low by the
+whole prefill phase (about 5 times low on a live fleet). The planner and
+the controller then combine the client's TTFT from the phases:
+
+- the prefill phase: `llm_d_epp_request_duration_seconds` of the routers
+  that serve the prefill phase only;
+- the coordinator's time outside the routers (its own work, its render
+  call and the gateway hops): `llm_d_coordinator_request_duration_seconds`
+  less every router call's `llm_d_epp_request_duration_seconds`, per
+  request;
+- the decode phase's streamed TTFT, as before.
+
+The mean is the sum of the three means. The percentiles are read from the
+distribution of the sum, with the two phases taken as independent and the
+coordinator's time as a constant at its mean. The answer says where its
+measured TTFT came from: the coordinator's, combined from the phases, the
+decode phase alone (one router serving both phases, which cannot be
+split), or the router's. Where the coordinator exports
+`llm_d_coordinator_request_ttft_seconds`, nothing is combined.
 
 A recording also keeps the router's view of each model-server Pod and each
 prefix producer's counts per role, each cycle. They are read only from the
@@ -538,6 +587,9 @@ the counter files the exporter ships: add them to a custom one.
 | `llm_d_epp_inflight_tokens` | llm-d router | on by default | diagnostic | as above |
 | `llm_d_epp_request_total` | llm-d router | on by default | diagnostic | requests and errors at the router, unseen |
 | `llm_d_epp_request_error_total` | llm-d router | on by default | diagnostic | as above |
+| `llm_d_coordinator_request_error_total` | llm-d router coordinator | on by default | diagnostic | requests the coordinator failed, unseen |
+| `llm_d_coordinator_upstream_request_total` | llm-d router coordinator; `upstream` | on by default | diagnostic | the calls per phase behind each request, unseen |
+| `llm_d_coordinator_execution_path_total` | llm-d router coordinator; `path` | on by default | diagnostic | which phases each request took, unseen |
 | `llm_d_epp_request_input_tokens_bucket` | llm-d router | on by default | diagnostic | request sizes at the router, unseen |
 | `llm_d_epp_request_input_tokens_sum` | llm-d router | on by default | diagnostic | as above |
 | `llm_d_epp_request_input_tokens_count` | llm-d router | on by default | diagnostic | as above |

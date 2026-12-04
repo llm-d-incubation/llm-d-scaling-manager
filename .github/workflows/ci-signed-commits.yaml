@@ -6,13 +6,17 @@ name: Check Signed Commits
 # request, so on merge_group a job of the same check name reports instead. The
 # PR's commits were checked on the pull request, and the ruleset's
 # required_signatures rule still refuses an unsigned commit on main.
+# pull_request, not pull_request_target: GitHub blocks pull_request_target on public
+# repositories by default since 2026-12-02, and the check reads commits only (no checkout,
+# no secrets). A pull request from a branch of this repository gets pull-requests: write for
+# the comment; a fork's gets a read-only token, so the check still fails it, uncommented.
 on:
-  pull_request_target:
+  pull_request:
   merge_group:
 
 jobs:
   signed-commits:
-    if: github.event_name == 'pull_request_target'
+    if: github.event_name == 'pull_request'
     uses: llm-d/llm-d-infra/.github/workflows/reusable-signed-commits.yaml@991b7368b05664fdaa9788521e7482655323e0a4 # main
     permissions:
       contents: read

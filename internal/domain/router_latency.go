@@ -34,6 +34,33 @@ type RouterLatency struct {
 	TTFTSumRate   float64 `learnrec:"omitzero"`
 	TTFTCountRate float64 `learnrec:"omitzero"`
 
+	// TTFTSource is where the TTFT above was read: "" the router's own (one
+	// EPP, or EPPs a coordinator does not front), TTFTSourceCoordinator the
+	// coordinator's client TTFT, TTFTSourceCombinedPhases combined from the
+	// coordinator's phases, TTFTSourceDecodePhase the decode phase alone
+	// (it reads low by the prefill phase). Left out of a recording while
+	// "", so a single-EPP recording is written byte for byte as before.
+	TTFTSource string `learnrec:"omitzero"`
+
+	// The phases a combined TTFT was taken from (TTFTSourceCombinedPhases),
+	// each as measured, and nil and zero otherwise:
+	// PrefillPhaseBuckets, PrefillPhaseSumRate and PrefillPhaseCountRate
+	// are the prefill-phase EPPs' request-duration histogram;
+	// DecodePhaseTTFTBuckets, DecodePhaseTTFTSumRate and
+	// DecodePhaseTTFTCountRate the decode-phase EPPs' streaming TTFT
+	// (what TTFTBuckets held before it was combined); CoordinatorOverhead
+	// the coordinator's mean time per request outside every EPP, seconds,
+	// read where CoordinatorOverheadKnown. The coordinator overhead is also
+	// read with TTFTSourceDecodePhase, which it marks.
+	PrefillPhaseBuckets      []LatencyBucket `learnrec:"omitzero"`
+	PrefillPhaseSumRate      float64         `learnrec:"omitzero"`
+	PrefillPhaseCountRate    float64         `learnrec:"omitzero"`
+	DecodePhaseTTFTBuckets   []LatencyBucket `learnrec:"omitzero"`
+	DecodePhaseTTFTSumRate   float64         `learnrec:"omitzero"`
+	DecodePhaseTTFTCountRate float64         `learnrec:"omitzero"`
+	CoordinatorOverhead      float64         `learnrec:"omitzero"`
+	CoordinatorOverheadKnown bool            `learnrec:"omitzero"`
+
 	// TPOTSumRate and TPOTCountRate are the rates of the streaming
 	// time-per-output-token histogram's _sum and _count. Their ratio is the
 	// mean TPOT over the window, request-weighted. Both zero when absent.
@@ -230,6 +257,37 @@ type RouterPrefixProducer struct {
 	PredictedTokenRate     float64 `learnrec:"omitzero"`
 	BestPredictedTokenRate float64 `learnrec:"omitzero"`
 	BestAvailableTokenRate float64 `learnrec:"omitzero"`
+}
+
+// The sources of a RouterLatency's TTFT (RouterLatency.TTFTSource). The
+// router's own, one EPP or EPPs no coordinator fronts, is "".
+const (
+	// TTFTSourceCoordinator is the coordinator's client TTFT
+	// (llm_d_coordinator_request_ttft_seconds): exact.
+	TTFTSourceCoordinator = "coordinator"
+	// TTFTSourceCombinedPhases is the client TTFT combined from a
+	// coordinator's phases: the prefill phase's request duration, the decode
+	// phase's TTFT and the coordinator's time outside the EPPs. The mean is
+	// the sum of the three means; the histogram the distribution of the sum,
+	// the two phases taken as independent.
+	TTFTSourceCombinedPhases = "combined-phases"
+	// TTFTSourceDecodePhase is the decode phase's TTFT alone, behind a
+	// coordinator whose prefill phase could not be told apart (one EPP
+	// serving both phases): it reads low by the prefill phase.
+	TTFTSourceDecodePhase = "decode-phase"
+)
+
+// TTFTSourceWords is source in the words the planner's pages use.
+func TTFTSourceWords(source string) string {
+	switch source {
+	case TTFTSourceCoordinator:
+		return "the coordinator's client TTFT"
+	case TTFTSourceCombinedPhases:
+		return "combined from the coordinator's prefill and decode phases, taken as independent"
+	case TTFTSourceDecodePhase:
+		return "the decode phase alone behind a coordinator: reads low by the prefill phase"
+	}
+	return "the router's"
 }
 
 // Judgeable reports whether r is a reading of the router's latency: a TTFT

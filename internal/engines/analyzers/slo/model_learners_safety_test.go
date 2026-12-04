@@ -88,7 +88,7 @@ func aPanickingRefitIsHeld(t *testing.T) {
 	t.Helper()
 	t0 := time.Date(2026, 11, 25, 0, 0, 0, 0, time.UTC)
 	clk := clocktesting.NewFakePassiveClock(t0)
-	a := New(nil, nil).WithClock(clk)
+	a := tableOff(t, New(nil, nil).WithClock(clk))
 	a.fitMixtureWindow = func([]whatif.FitCycle, time.Duration, int, float64, whatif.RankMixtureSwitches) whatif.MixtureWindowFit {
 		panic("a fit core's bug")
 	}

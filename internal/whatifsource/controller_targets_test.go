@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/constants"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/domain"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/engines/analyzers/learnreplay"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/whatifsource/promtest"
 )
@@ -322,13 +323,17 @@ func TestCapture_TheHPAsReplicaBoundsReachTheVariant(t *testing.T) {
 	for _, tc := range []struct {
 		name             string
 		min, max         float64
-		fail             bool
+		fail, noHPA      bool
 		wantMin, wantMax *int
 		wantFlag         string
 	}{
 		{name: "min = max = 2", min: 2, max: 2, wantMin: intPtr(2), wantMax: intPtr(2)},
 		{name: "a minimum of 1 says nothing", min: 1, max: 5, wantMax: intPtr(5)},
 		{name: "refused", min: 2, max: 2, fail: true, wantFlag: "the HPAs' replica bounds could not be read"},
+		// No HPA scales the variant, as in passive mode without KEDA: it
+		// replays unbounded, and the capture says so.
+		{name: "no HPA", min: 2, max: 2, noHPA: true,
+			wantFlag: "has no ScaledObject floor or ceiling at 3 of 3 steps: kube-state-metrics shows no HPA"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			raw := loadKindSeries(t)
@@ -342,6 +347,9 @@ func TestCapture_TheHPAsReplicaBoundsReachTheVariant(t *testing.T) {
 			if tc.fail {
 				srv.Fail(minQ, "forbidden")
 			}
+			if tc.noHPA {
+				srv.Set(KSMQueries(testNS).HPAInfo)
+			}
 			opts := Options{Prometheus: apiFor(t, srv), Namespace: testNS, From: t0, To: t0.Add(2 * 15 * time.Second),
 				Step: 15 * time.Second, KubeStateMetrics: true}
 			d, sum := capture(t, opts)
@@ -353,13 +361,58 @@ func TestCapture_TheHPAsReplicaBoundsReachTheVariant(t *testing.T) {
 				assert.Equal(t, tc.wantMin, s.MinReplicas, "cycle %d: the floor", i)
 				assert.Equal(t, tc.wantMax, s.MaxReplicas, "cycle %d: the ceiling", i)
 			}
-			flagged := false
+			var bounds []string
 			for _, f := range sum.Flags {
-				flagged = flagged || strings.Contains(f, "replica bounds could not be read")
+				if strings.HasSuffix(f, "the replayed controller applies no ScaledObject floor or ceiling") {
+					bounds = append(bounds, f)
+				}
 			}
-			assert.Equal(t, tc.wantFlag != "", flagged, "flags: %q", sum.Flags)
+			if tc.wantFlag == "" {
+				assert.Empty(t, bounds, "flags: %q", sum.Flags)
+				return
+			}
+			require.Len(t, bounds, 1, "flags: %q", sum.Flags)
+			assert.Contains(t, bounds[0], tc.wantFlag)
 		})
 	}
+}
+
+// A variant left with no bound is flagged with why, and the steps it had
+// none at: no kube-state-metrics read, or no HPA at some steps.
+func TestSetReplicaBounds_FlagsEveryUnboundedVariant(t *testing.T) {
+	cycles := func() []stepCycle {
+		out := make([]stepCycle, 4)
+		for i := range out {
+			out[i].at = t0.Add(time.Duration(i) * 15 * time.Second)
+			out[i].cycle.Input.VariantStates = []domain.VariantReplicaState{{VariantName: "p"}, {VariantName: "d"}}
+		}
+		return out
+	}
+	noKSM := scalerTargets{why: "the capture read no kube-state-metrics (--kube-state-metrics), so the scale target of its ScaledObject is unknown"}
+	assert.Equal(t, []string{
+		"variant d has no ScaledObject floor or ceiling at 4 of 4 steps: " + noKSM.why,
+		"variant p has no ScaledObject floor or ceiling at 4 of 4 steps: " + noKSM.why,
+	}, setReplicaBounds(cycles(), noKSM))
+
+	// d's HPA is seen at the first two steps only; p's at every step.
+	two := 2
+	at := func(i int) model.Time {
+		return model.TimeFromUnixNano(t0.Add(time.Duration(i) * 15 * time.Second).UnixNano())
+	}
+	some := scalerTargets{at: map[model.Time]map[string]scaleTarget{}}
+	for i := range 4 {
+		some.at[at(i)] = map[string]scaleTarget{"p-so": {kind: "Deployment", name: "p", max: &two}}
+		if i < 2 {
+			some.at[at(i)]["d-so"] = scaleTarget{kind: "Deployment", name: "d", max: &two}
+		}
+	}
+	got := setReplicaBounds(cycles(), some)
+	require.Len(t, got, 1, "%q", got)
+	assert.Contains(t, got[0], "variant d has no ScaledObject floor or ceiling at 2 of 4 steps: kube-state-metrics shows no HPA")
+
+	// The bounds query refused is said once, not per variant.
+	assert.Equal(t, []string{"the HPAs' replica bounds could not be read: x"},
+		setReplicaBounds(cycles(), scalerTargets{why: noKSM.why, boundsWhy: "the HPAs' replica bounds could not be read: x"}))
 }
 
 // intPtr is a pointer to n.

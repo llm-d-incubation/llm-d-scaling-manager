@@ -163,6 +163,9 @@ type bucketHists struct {
 	// planner's own terms at the bucket's shape over the same window.
 	lengths   [2]float64
 	lengthsOK bool
+	// samples is the window's cycles, which the planner's computed prompt
+	// is read over too (withComputed).
+	samples []SeriesSample
 }
 
 // bucketShapeWindow is the buckets [from, to] around bucket i whose
@@ -204,6 +207,7 @@ func (q *dayQuestion) bucketHistsOf(bs []dayBucket, req []float64, from, to int,
 	if p, o, _, ok := bucketShape(samples); ok {
 		h.lengths, h.lengthsOK = [2]float64{p, o}, true
 	}
+	h.samples = samples
 	// The cycles are in [lo, hi): mixtureWindow reads (from, to].
 	a, b := lo.Add(-time.Nanosecond), hi.Add(-time.Nanosecond)
 	idx := make([]int, len(e.series))

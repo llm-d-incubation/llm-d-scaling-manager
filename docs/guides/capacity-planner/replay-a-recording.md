@@ -28,12 +28,18 @@ Record a day of your fleet with [Record a window](../record-for-capacity-planner
 recording, `run.jsonl.gz`. Take 24 hours. Rename it to something you will
 recognise, such as `my-day.jsonl.gz`.
 
+A replay plays **one model with one fleet**: one decode variant, and at most
+one prefill variant. Record with each Pod's role. Where the recording holds
+more, step 2 names the fleet to play.
+[Record a day for the replay](../record-for-capacity-planner/#record-a-day-for-the-replay)
+lists what else the recording needs.
+
 If someone else recorded the day, ask them for the file `generate` wrote,
 not the capture beside it.
 
-A recording made while the controller ran carries the controller's own
-figures (what it asked for and what it planned). The panel then draws those
-figures. A recording without them gets a replayed controller instead
+A recording captured while the scaling manager ran carries the controller's
+own figures (what it asked for and what it planned). The panel then draws
+those figures. A recording without them gets a replayed controller instead
 ([step 4](#4-read-the-controller)).
 
 ## 2. Start the server on the recording
@@ -54,9 +60,9 @@ panel opens at, so nobody has to type one:
 
 <!-- guide:replay.serve start -->
 ```bash
-# Play it back. The targets are what the panel starts from, and what the replayed controller runs at, where the
-# recording's scaling policy sets no SLO: TTFT as 8s@p90 (p90 when no statistic is given), TPOT as 50ms (the mean)
-# or 60ms@p90. Six snapshots of a 24-hour day fit in 8Gi; more snapshots need more. It listens on 127.0.0.1:8080
+# Play it back. The targets are what the panel starts from where the recording's scaling policy sets no SLO, and
+# so what the replayed controller first runs at: TTFT as 8s@p90 (p90 when no statistic is given), TPOT as 50ms
+# (the mean) or 60ms@p90. Six snapshots of a 24-hour day fit in 8Gi; more snapshots need more. It listens on 127.0.0.1:8080
 # until Ctrl-C.
 bin/capacity-planner serve --recordings ./recordings --replay my-day.jsonl.gz \
   --ttft-target 8s@p90 --tpot-target 50ms \
@@ -78,13 +84,21 @@ docker run --rm --user "$(id -u):$(id -g)" -p 127.0.0.1:8080:8080 -v "$PWD/recor
 ```
 <!-- guide:replay.image end -->
 
+**A recording of more than one model or variant.** Name the fleet to play
+with `--replay-model my-model`, and, where the model has several,
+`--replay-decode-variant my-model-decode` and
+`--replay-prefill-variant my-model-prefill`. The model is named as the
+recording names it, without its namespace. Without them the server reports
+`failed`, and `detail` lists what the recording holds and the flag to add.
+
 Start it well before you need it. Wait until it is ready:
 
 <!-- guide:replay.ready start -->
 ```bash
 # The server reads the recording once, at every snapshot, when it starts: about 2 minutes for a 24-hour day on a
-# 22-CPU machine, longer on a laptop. Wait for status ready.
-curl -s http://127.0.0.1:8080/v1/replay | jq '{status, readSeconds, totalCycles, resolved}'
+# 22-CPU machine, longer on a laptop. Wait for status ready. Status failed means the recording cannot be played,
+# and detail says why.
+curl -s http://127.0.0.1:8080/v1/replay | jq '{status, detail, readSeconds, totalCycles, resolved}'
 ```
 <!-- guide:replay.ready end -->
 
@@ -141,22 +155,36 @@ The replayed controller runs in two sets. Pick one above the charts:
 The page remembers your pick in the browser. The two sets often draw the
 same line.
 
+The replayed controller runs at the SLO on the page. Change the SLO and it
+is replayed again at the new one, from the first cycle to the cursor: the
+replica charts say "re-pricing at the new SLO" until it gets there. The
+note under the charts names the SLO it was replayed at, and the target of
+the recording's policy it replaced, if any. Needed moves only where the
+target binds, and Planned only where the variant's `maxReplicaCount` leaves
+it room.
+
 ## What the replay leaves out
 
 The replayed controller is not the controller in your cluster:
 
 - **No quota and no node inventory.** No utilization share, no GPU or quota
-  shortfall: Needed is what the analyzers ask for with no ceiling.
-- **No router source**, and the default variant cost.
-- **No passive mode.** The recording does not say which variants were
-  passive, so every variant is replayed as active.
+  shortfall: Needed is what the analyzers ask for with no quota ceiling.
+- **No router source**, and the default variant cost. The SLO analyzer is
+  served the router latencies the recording holds instead.
+- **Passive mode only where the recording says so.** A model the recorded
+  controller published as passive is replayed passive. A recording without
+  the controller's figures replays every model as active.
+- **ScaledObject bounds only where the recording has them.** The floor and
+  ceiling come from the HPA that KEDA made, as kube-state-metrics showed it.
+  Without one (no KEDA, or no kube-state-metrics) the variant has none, and
+  the note under the replica charts says at how many cycles it ran so.
 - **It moves nothing.** Running is always what the fleet ran.
 - **It starts with nothing learned.** The first cycles, while it learns the
   ITL line, are a warm-up, shaded grey on the replica charts.
 
-A target you set on the page does not reach the replayed controller; the
-server's `--ttft-target` and `--tpot-target` do, where the recording's policy
-sets no SLO.
+- **A TTFT target does not move prefill.** The SLO analyzer only observes,
+  in the replay as in your cluster, so nothing it asks for sizes prefill. A
+  TPOT target moves decode.
 
 ## Stop
 

@@ -74,15 +74,21 @@ func defaultTTFTStatistics(in ttftInputs, rate float64) map[string]float64 {
 	return out
 }
 
-// currentFill is the variant's serving rows' mean instantaneous KV fill, the
-// k its ITL line is read at; false with none read.
+// currentFill is the variant's serving rows' mean KV fill, the k its ITL
+// line is read at: each row's at the statistic the line was fitted on
+// (domain.ReplicaMetrics.KvUsageForITL, the minute's mean where it was
+// read), not the instant, which against a line of minute means read a
+// moving batch's fill; false with none read.
 func currentFill(rows []domain.ReplicaMetrics, variant string) (float64, bool) {
 	var sum float64
 	n := 0
 	for i := range rows {
 		rm := &rows[i]
-		if rm.VariantName == variant && prefill.Serving(*rm) && rm.KvUsageInstantKnown && whatif.Finite(rm.KvUsageInstant) {
-			sum += rm.KvUsageInstant
+		if rm.VariantName != variant || !prefill.Serving(*rm) || !rm.KvUsageMeanKnown && !rm.KvUsageInstantKnown {
+			continue
+		}
+		if k := rm.KvUsageForITL(); whatif.Finite(k) {
+			sum += k
 			n++
 		}
 	}
@@ -148,6 +154,12 @@ func (a *Analyzer) modelPredictions(input domain.AnalyzerInput, lines map[string
 			continue
 		}
 		if !(mean > 0) || !whatif.Finite(mean) {
+			continue
+		}
+		// A line on the default intercept rests on no measured floor: the
+		// planner refuses its TPOT (whatif.PinnedDefaultB), and a figure
+		// published from it read as a prediction the default made.
+		if d := lines[vs.VariantName]; !d.AssumedB && whatif.OnDefaultB(d.Tier, d.Line) {
 			continue
 		}
 		tpot := func(statistic, learner string, v float64) {

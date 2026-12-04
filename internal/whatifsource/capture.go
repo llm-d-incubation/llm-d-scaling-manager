@@ -242,6 +242,11 @@ var (
 	// ErrQueryFailed is a range query Prometheus failed: not the caller's
 	// input, but the server's limit, load or reach.
 	ErrQueryFailed = errors.New("a range query failed")
+	// ErrPrometheusAccess is a range query refused for its credentials: a
+	// 401 (no token, or one expired or revoked) or a 403 (a token not
+	// allowed to read the data source), as a Grafana data-source proxy
+	// answers. It is an access error, never a series that is absent.
+	ErrPrometheusAccess = errors.New("access to Prometheus refused")
 )
 
 // IsInputError reports whether err is the caller's input at fault (the
@@ -607,7 +612,7 @@ func Capture(ctx context.Context, opts Options, w io.Writer) (*Summary, error) {
 		sum.EngineConfigs = len(configs)
 		flags = append(flags, engineConfigFlags(configs, variants)...)
 	}
-	if why := setReplicaBounds(captured, controller.targets); why != "" {
+	for _, why := range setReplicaBounds(captured, controller.targets) {
 		flags = append(flags, why+"; the replayed controller applies no ScaledObject floor or ceiling")
 	}
 	sum.Variants, sum.Flags = variants, flags
@@ -667,6 +672,9 @@ func captureErr(api *windowAPI, err error) error {
 		return err
 	case errors.Is(failed, ErrWindowTooLarge):
 		return failed
+	case errors.Is(failed, ErrPrometheusAccess):
+		return fmt.Errorf("%w: %w (the bearer token is missing, expired or not allowed to read this data source: "+
+			"a Grafana data source needs a service-account token with the Viewer role on it)", ErrQueryFailed, failed)
 	}
 	return fmt.Errorf("%w: %w (every query a capture asks is required: shorten the window, lengthen the step, "+
 		"or raise the server's limit)", ErrQueryFailed, failed)

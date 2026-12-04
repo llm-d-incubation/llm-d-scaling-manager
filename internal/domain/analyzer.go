@@ -377,6 +377,14 @@ type VariantCapacity struct {
 	// for the replicas the KV cache would run out without.
 	MemoryPerReplicaCapacity float64 `learnrec:"omitzero"`
 
+	// SizedReplicas is the replica count the analyzer sized the variant at,
+	// when it sized it in replicas rather than in capacity; 0 when it did
+	// not. Its demand over PerReplicaCapacity is then that count. The
+	// composite reads such a count as the decision itself: the scale-up
+	// threshold's headroom is not added to it again, and the scale-down
+	// band does not hold the role above it (allocation.Decision).
+	SizedReplicas int `learnrec:"omitzero"`
+
 	// Reason is a free-text string set by the analyzer to describe how the
 	// variant's per-replica capacity was computed. Empty for analyzers that
 	// do not set it. Saturation V2 uses "P0-store", "P1-obs", "P1-obs-unadmitted"
@@ -384,7 +392,16 @@ type VariantCapacity struct {
 	// recorded), "P2-hist", "P2-prior" (the variant's own figure from engine
 	// arguments it no longer runs), "P2-borrow", "P3-k2", "P4-k1", "no-data",
 	// "error". Throughput uses "T1-ols", "T2-pinned", "T2-default", "T2-failed".
+	// The composite sets it to the decision path that chose the variant's
+	// need (allocation.DecisionPath).
 	Reason string
+
+	// Contributors names, sorted, every analyzer whose need the composite
+	// chose the variant's replicas from this cycle
+	// (allocation.Decision.Contributors): set on the composite's variants
+	// only, nil on an analyzer's own. A listed analyzer missing from it did
+	// not size the variant (llmsm_composite_contributor).
+	Contributors []string `learnrec:"omitzero"`
 
 	// Borrowed lists what this variant was priced from that a sibling
 	// variant learned, this cycle: a k2 below its own capacity (P2-borrow) and

@@ -5,10 +5,31 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/whatifapi"
 )
+
+// The flags that pick the fleet a recording of several is played back with:
+// the request's model, prefillVariant and decodeVariant.
+const (
+	replayModelFlag          = "replay-model"
+	replayPrefillVariantFlag = "replay-prefill-variant"
+	replayDecodeVariantFlag  = "replay-decode-variant"
+)
+
+// replayModelRefusal is the refusal of a recording that holds more than
+// one of models (namespace/model), for serve --replay: model is the
+// --replay-model given, "" for none.
+func replayModelRefusal(models []string, model string) string {
+	list := strings.Join(models, ", ")
+	if model != "" {
+		return fmt.Sprintf("the recording holds model %s in more than one namespace (%s); replay mode cannot pick one: "+
+			"record one namespace", model, list)
+	}
+	return fmt.Sprintf("the recording holds %s; name one with --%s, the model as it follows the namespace", list, replayModelFlag)
+}
 
 // serve --replay plays one recording back as if it were live
 // (whatifapi.PlaybackConfig): the page then shows a cursor, its speed and a
@@ -25,6 +46,10 @@ type playbackFlags struct {
 	// and --replay-start.
 	snapshots     int
 	window, start time.Duration
+	// model, prefillVariant and decodeVariant are --replay-model,
+	// --replay-prefill-variant and --replay-decode-variant: the fleet, where
+	// the recording holds more than one.
+	model, prefillVariant, decodeVariant string
 	// run plays the recording back until its context ends, once the server
 	// is built; nil without --replay.
 	run func(context.Context)
@@ -38,6 +63,10 @@ func (p *playbackFlags) register(fs *flag.FlagSet) {
 		"evenly spaced, in one replay when the server starts; each is a state held in memory (--inputs-cache-size)")
 	fs.DurationVar(&p.window, "replay-window", whatifapi.DefaultPlaybackWindow, "with --replay, the window the Live graphs draw, ending at the cursor")
 	fs.DurationVar(&p.start, "replay-start", 0, "with --replay, where the cursor starts, past the recording's first cycle; default --replay-window")
+	fs.StringVar(&p.model, replayModelFlag, "", "with --replay, the model to play back, as the recording names it after its namespace; "+
+		"empty takes the recording's only model")
+	fs.StringVar(&p.decodeVariant, replayDecodeVariantFlag, "", "with --replay, the decode variant to play back; empty takes the model's only one")
+	fs.StringVar(&p.prefillVariant, replayPrefillVariantFlag, "", "with --replay, the prefill variant to play back; empty takes the model's only one")
 }
 
 // check refuses replay mode's flags without --replay, and --replay without
@@ -47,7 +76,7 @@ func (p *playbackFlags) check(fs *flag.FlagSet, src *servedSources) error {
 		var err error
 		fs.Visit(func(fl *flag.Flag) {
 			switch fl.Name {
-			case "replay-snapshots", "replay-window", "replay-start":
+			case "replay-snapshots", "replay-window", "replay-start", replayModelFlag, replayPrefillVariantFlag, replayDecodeVariantFlag:
 				err = usagef("--%s needs --replay", fl.Name)
 			}
 		})
@@ -73,6 +102,7 @@ func (p *playbackFlags) config(warn io.Writer) *whatifapi.PlaybackConfig {
 	if p.source == "" {
 		return nil
 	}
-	return &whatifapi.PlaybackConfig{Source: p.source, Snapshots: p.snapshots, Window: p.window, Start: p.start,
+	return &whatifapi.PlaybackConfig{Source: p.source, Model: p.model, PrefillVariant: p.prefillVariant, DecodeVariant: p.decodeVariant,
+		Snapshots: p.snapshots, Window: p.window, Start: p.start,
 		Log: func(line string) { _, _ = fmt.Fprintln(warn, "capacity-planner: "+line) }}
 }

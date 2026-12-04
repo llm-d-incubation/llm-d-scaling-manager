@@ -24,12 +24,14 @@ import (
 // for the same class and give the same figure on the same cycles
 // (TestClassTableParity_*, cmd/capacity-planner).
 //
-// Off, as before, the learners fit v2 or the slo switches' recipe whatever
-// the class, and the figures carry no model.
+// Off (a replay's choice), the learners fit v2 or the slo switches' recipe
+// whatever the class, and the figures carry no model.
 
 // SwitchClassTable is the replay switch for the v2 learners choosing their
-// models by the planner's class table. Off from the constructor; the
-// planner's replay turns it on (learnreplay.PlannerSwitches). Over the slo
+// models by the planner's class table. On from the constructor, since its
+// replay on the client day's P/D recording and three shadow-run models
+// published no figure worse against measured than without it (issue #169);
+// the planner's replay runs it on too (learnreplay.PlannerSwitches). Over the slo
 // switches' recipe (SwitchV2NLLine, SwitchV2KVHold,
 // SwitchV2RemainderSpread), as the table is over the planner's defaults: a
 // model the table earns is fitted with the table's modes, and a class it
@@ -155,7 +157,7 @@ func (a *Analyzer) modelTable() []whatif.ClassModels {
 // (whatifapi.byClass).
 func (a *Analyzer) tableSwitches(model string, noModes bool) whatif.RankMixtureSwitches {
 	sw := modelMixtureSwitches
-	sw.HeldOutFoldSpread = a.v2HeldOutFoldSpread
+	sw.HeldOutFoldSpread, sw.ShareLoadCurve = a.v2HeldOutFoldSpread, a.v2ShareLoadCurve
 	if model == string(whatif.QueueRankMixtureNLLine) {
 		sw.NLLine, sw.KVHold, sw.RemainderSpread = true, !noModes, !noModes
 	}

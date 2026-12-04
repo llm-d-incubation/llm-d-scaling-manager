@@ -193,7 +193,10 @@ func registerSGLangQueueingModelQueries(registry *source.QueryList) {
 	// non-streaming rather than a pooled average, which biases W upward. That is
 	// the safe direction for a floor -- it over-provisions rather than under --
 	// and it is why this uses max rather than avg, consistent with the ITL query
-	// above.
+	// above. The queue wait is the scheduler's, once per data-parallel rank
+	// (see sglangRankKey), so it is the pod's mean over its ranks, each by
+	// its own requests: the busiest rank's wait, subtracted from the whole
+	// pod's end-to-end time, read the service time low.
 	//
 	// Unverified against a live SGLang: whether queue_time is observed for every
 	// request or only for requests that actually queued. If the latter, its mean
@@ -201,10 +204,11 @@ func registerSGLangQueueingModelQueries(registry *source.QueryList) {
 	// understates the wait, which would inflate W further -- again the safe
 	// direction, but worth confirming before anyone relies on the magnitude.
 	registerForEngine(registry, inferenceengine.EngineSGLang, source.QueryTemplate{
-		Name:     QueryAvgServiceTime,
-		Type:     source.QueryTypePromQL,
-		Template: `clamp_min(max by (model_name, instance, pod) (rate(sglang:e2e_request_latency_seconds_sum{namespace="{{.namespace}}"}[1m]) / rate(sglang:e2e_request_latency_seconds_count{namespace="{{.namespace}}"}[1m])) - max by (model_name, instance, pod) (rate(sglang:queue_time_seconds_sum{namespace="{{.namespace}}"}[1m]) / rate(sglang:queue_time_seconds_count{namespace="{{.namespace}}"}[1m])), 0)`,
-		Params:   []string{source.ParamNamespace},
+		Name: QueryAvgServiceTime,
+		Type: source.QueryTypePromQL,
+		Template: `clamp_min(max by (model_name, instance, pod) (rate(sglang:e2e_request_latency_seconds_sum{namespace="{{.namespace}}"}[1m]) / rate(sglang:e2e_request_latency_seconds_count{namespace="{{.namespace}}"}[1m])) - (` +
+			sglangRankMean("sglang:queue_time_seconds_sum", "sglang:queue_time_seconds_count", "1m") + `), 0)`,
+		Params: []string{source.ParamNamespace},
 		Description: "Average per-request service time excluding queue wait (seconds) " +
 			"(SGLang, reconstructed as e2e minus queue)",
 	})

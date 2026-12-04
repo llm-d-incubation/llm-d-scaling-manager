@@ -18,12 +18,14 @@ import (
 // operator is told which part of it the model cannot vouch for. None changes
 // a figure.
 const (
-	// moeDataParallel is a MoE engine with expert parallelism and more than
-	// one data-parallel rank. The ranks step in lockstep: every step is padded
-	// to the busiest rank, idle ranks run dummy batches, and the expert
-	// all-to-all syncs every MoE layer. The line and the band read the mean
-	// fill over the ranks, so the busiest rank can preempt while the mean sits
-	// inside the band (issue #312).
+	// moeDataParallel is a vLLM MoE engine, with or without expert
+	// parallelism, and more than one data-parallel rank: the MoE class
+	// (capacity.EngineParams.MoEClass) the busiest-rank line keys on
+	// (saturation.SwitchMoEBusiestRank, issue #530). The ranks step in
+	// lockstep: every step is padded to the busiest rank, idle ranks run
+	// dummy batches, and the MoE layers sync every step. The line and the
+	// band read the mean fill over the ranks, so the busiest rank can preempt
+	// while the mean sits inside the band (issues #312, #542).
 	moeDataParallel whatif.Flag = "MoEDataParallel"
 	// stepBudgetBindsBatch is a per-rank batch, times 1 + k with k
 	// speculative tokens, past the engine's step token budget: vLLM's
@@ -81,6 +83,12 @@ const (
 	// Until #354 it was raised on every figure of a variant, and only for a
 	// shape under half the rows' KV a request, priced at the band's top.
 	batchBeyondFit whatif.Flag = "BatchBeyondFit"
+	// kvFewFullContexts is an engine rank whose KV holds at least one
+	// request at max_model_len and fewer than whatif.FewContextRequests
+	// (whatif.ContextFit.Few): vLLM starts it, and a second long request
+	// preempts the first. A rank that holds none is refused
+	// (whatif.KVBelowContext), not flagged.
+	kvFewFullContexts whatif.Flag = "KVFewFullContexts"
 )
 
 // batchCapSourceDefault is the analyzer's source for a batch cap that is the
@@ -93,20 +101,6 @@ const batchCapSourceDefault = "default"
 // 1.5 to 2.5 ms. It flags a percentile (hostBoundTPOTTail) and, where R_q
 // was read off coarse buckets, refuses it (hostBoundRefusal).
 const hostBoundITL = 0.005
-
-// hybridModels and mlaModels are fragments of a model's name, lowercased, that
-// name a hybrid-attention or an MLA family.
-var (
-	hybridModels = []string{"gpt-oss", "gemma-2-", "gemma-3-", "gemma2-", "gemma3-", "gemma-3n", "llama-4", "llama4",
-		"qwen3-next", "nemotron-h", "jamba", "granite-4.0-h", "mamba", "falcon-h1", "kimi-linear",
-		"minimax-m1", "minimax-text-01", "command-r7b", "command-a"}
-	mlaModels = []string{"deepseek-v2", "deepseek-v3", "deepseek-r1", "deepseek-coder-v2", "kimi-k2", "moonlight",
-		"mistral-large-3", "longcat"}
-	// notMLA are fragments that name a dense model inside an MLA family's
-	// name: DeepSeek-R1-Distill-Qwen and -Llama, and DeepSeek-R1-0528-Qwen3,
-	// are dense.
-	notMLA = []string{"distill", "qwen", "llama"}
-)
 
 // engineNote is one engine flag and what it rests on.
 type engineNote struct {
@@ -128,12 +122,18 @@ func (pv pricedVariant) engineNotes() []engineNote {
 		out = append(out, engineNote{flag: f, detail: fmt.Sprintf(format, args...)})
 	}
 	batch := pv.pricedBatchPerRank()
-	if dp := max(p.DataParallelSize, 1); p.ExpertParallel && dp > 1 {
+	if dp := max(p.DataParallelSize, 1); dp > 1 && lockstepMoE(p) {
 		a2a := ""
 		if p.BatchedDPMoE() {
 			a2a = ", batched all-to-all"
 		}
-		add(moeDataParallel, "DP %d with expert parallelism%s: ranks step with the busiest, fill is the mean", dp, a2a)
+		// The fill the answer names is the busiest rank's where the line is
+		// read there (busiestRankFill), and the mean over the ranks otherwise.
+		fill := "fill is the mean"
+		if pv.state.BusiestRankFill {
+			fill = "fill is the busiest rank's"
+		}
+		add(moeDataParallel, "DP %d, %s%s: ranks step with the busiest, %s", dp, p.MoEClass(), a2a, fill)
 	}
 	k := p.SpeculativeTokens()
 	if budget := p.StepBudget(); budget > 0 && batch > 0 && batch*int64(1+k) > budget {
@@ -167,6 +167,9 @@ func (pv pricedVariant) engineNotes() []engineNote {
 	if p.Engine == inferenceengine.EngineSGLang && domain.CanonicalRole(pv.state.Role) == domain.RoleBoth && !p.MixedChunk {
 		add(sglangNoMixedChunk, "prefill steps stall the decode batch")
 	}
+	if fit := pv.decode.Context; fit.Few() {
+		add(kvFewFullContexts, "%s", fit)
+	}
 	if p.ExtensibleKVCacheOn() {
 		add(extensibleKVCache, "vLLM %s: KV capacity can grow past what start-up read", p.VLLMVersion)
 	}
@@ -183,50 +186,57 @@ func (pv pricedVariant) engineNotes() []engineNote {
 	return out
 }
 
+// lockstepMoE reports whether p's data-parallel ranks step in lockstep: a
+// vLLM engine of the MoE class, with or without expert parallelism (issue
+// #542). It is the class saturation.SaturationAnalyzer.BusiestRankFillFor
+// reads the busiest rank on, so the note and the line agree. With no model
+// config the class falls back to the expert-parallel flag (MoEClass), as the
+// note read before the config was.
+func lockstepMoE(p *capacity.EngineParams) bool {
+	if p.Engine == inferenceengine.EngineSGLang {
+		return false
+	}
+	switch p.MoEClass() {
+	case capacity.MoETensorParallel, capacity.MoEExpertParallel:
+		return true
+	}
+	return false
+}
+
+// contextFit is one engine rank's KV against the engine's context window
+// (whatif.ContextFit, issue #634): the variant's KV capacity, the engine's
+// own reading where it ran, over its engine ranks, against the
+// max_model_len its recorded arguments state. Unknown (the zero value) with
+// no engine parameters, a window the arguments do not state or the parser
+// could not read, or a model whose layers are not all full attention
+// (attentionFamily): vLLM sizes such a model's check by each layer group's
+// own need, not by the context.
+func (pv pricedVariant) contextFit() whatif.ContextFit {
+	vs := pv.state
+	if vs.Params == nil || vs.MaxModelLenUnresolved {
+		return whatif.ContextFit{}
+	}
+	if hybrid, _ := pv.attentionFamily(); hybrid != "" {
+		return whatif.ContextFit{}
+	}
+	return whatif.ContextFitOf(vs.CapacityTokens, vs.Ranks, vs.MaxModelLen)
+}
+
 // attentionFamily is what makes pv's model hybrid-attention or MLA, each ""
 // where it is not: the attention kind its model config states (issue #501),
-// and, with no config read, the family its name falls in, as before the
-// config was read.
-//
-// A config never clears a hybrid the name says: a hybrid the reader does not
-// know reads as full attention, and clearing the flag on that would put a
-// hybrid's figures inside the envelope on the reader's miss. The name's family
-// is kept, and the detail says the config reads otherwise. A config does
-// clear an MLA family's name (an MLA family's dense distillation is common),
-// and names MLA or a window or hybrid layers wherever it reads one.
+// and nothing with no config read (issue #541). The attention class is then
+// unknown, and the answers' engine row says so (engineOf); a model's name is
+// not read for it. A hybrid layout the config reader misses is fixed in the
+// reader (capacity.ModelConfig), not here.
 func (pv pricedVariant) attentionFamily() (hybrid, mla string) {
 	p := pv.state.Params
-	model := strings.ToLower(p.ModelPath)
-	if model == "" {
-		model = strings.ToLower(pv.model)
-	}
-	byName := familyOf(model, hybridModels)
-	if !p.ModelConfig.Read() {
-		if fam := familyOf(model, mlaModels); fam != "" && familyOf(model, notMLA) == "" {
-			mla = fam
-		}
-		return byName, mla
-	}
 	switch p.AttentionKind() {
 	case capacity.AttentionSlidingWindow, capacity.AttentionHybrid:
 		return p.ModelConfig.AttentionText(), ""
 	case capacity.AttentionMLA:
-		mla = p.ModelConfig.AttentionText()
+		return "", p.ModelConfig.AttentionText()
 	}
-	if byName != "" {
-		hybrid = fmt.Sprintf("%s by its name, though the model config reads %s", byName, p.ModelConfig.AttentionText())
-	}
-	return hybrid, mla
-}
-
-// familyOf is the first of families model's name contains, "" with none.
-func familyOf(model string, families []string) string {
-	for _, f := range families {
-		if strings.Contains(model, f) {
-			return f
-		}
-	}
-	return ""
+	return "", ""
 }
 
 // offloadText names the offload tier of p.

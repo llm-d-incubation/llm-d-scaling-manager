@@ -1,6 +1,8 @@
 package saturation
 
 import (
+	"time"
+
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/capacity"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/itl"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/learn"
@@ -35,6 +37,14 @@ func ITLTier(source learn.Source, borrowed bool) string {
 // and steady windows, and the above-band fallback's.
 func (a *SaturationAnalyzer) ITLReadings(key string) itl.KeyReadings {
 	return a.itlTracker.Readings(key)
+}
+
+// ITLSlopeFittedAt is when the slope the tracker holds for key, a pricing
+// key, was fitted, zero with none: a cycle whose time it is fitted the slope
+// a later hold of the key holds (itl.Tracker.Slopes). A full fit resting
+// between the tier's clear and set values fits none.
+func (a *SaturationAnalyzer) ITLSlopeFittedAt(key string) time.Time {
+	return a.itlTracker.Slopes()[key].FittedAt
 }
 
 // ITLWindowKey is the key a variant's own ITL readings are filed under, the

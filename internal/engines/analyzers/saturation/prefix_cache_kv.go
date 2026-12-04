@@ -97,11 +97,12 @@ import (
 // shape is the new one, so a mixed population moves the price no further
 // than between the new shape's discount and none.
 //
-// SGLang publishes both readings as the busiest rank's (max by pod), against
-// the pod's whole KV capacity, so on a pod running data-parallel attention
-// ranks the reading would over-read by about the rank count and land on the
-// upper bound. That is not verified on a cluster; it errs towards more
-// replicas, at most to the price with no discount.
+// SGLang's readings are the pod's, summed and weighted over its data-parallel
+// ranks as vLLM's are (registration.sglangRankKey). Before they were, both
+// were the busiest rank's against the pod's whole KV capacity, so a pod
+// running data-parallel attention over-read by about the rank count and
+// landed on the upper bound. The rule still holds an SGLang reading at the
+// context (residentRule.heldAtContext), which errs towards more replicas.
 //
 // It moves the derived mu and the GPS check that predicts a token rate from
 // the same KV per request (noteLineMismatch). It does not move the prompt

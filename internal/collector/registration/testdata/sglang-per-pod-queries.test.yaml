@@ -1,0 +1,274 @@
+# promtool unit test for the SGLang queries over the scheduler's series
+# (internal/collector/registration, sglangRankKey). hack/check-collector-queries.sh
+# runs promtool test rules on it; TestSGLangPerPodQueriesMatchPromtoolFixture
+# keeps every expr below identical to the query the registry builds for
+# namespace "llm".
+#
+# SGLang's scheduler exports token_usage, max_total_num_tokens, num_queue_reqs,
+# num_running_reqs and queue_time_seconds once per scheduler process, labelled
+# tp_rank, pp_rank and moe_ep_rank, and dp_rank where the server runs data
+# parallelism (sglang/srt/observability/metrics_collector.py). Each
+# data-parallel rank has a KV pool and a batch of its own. The tokenizer's
+# series (here e2e_request_latency_seconds) carry no rank label.
+#
+# dpa-0 runs --dp-size 2 --enable-dp-attention --tp 4 with
+# --enable-metrics-for-all-schedulers: each data-parallel rank is reported by
+# two tensor ranks with the same figures. Rank 1 is hot: the fuller cache
+# (0.875) on the smaller pool, three times the queue and batch, and three
+# times the requests at three times the wait.
+#
+# solo-0 runs no data parallelism (no dp_rank), its target scraped twice (job
+# a and b). Every query returns for it what the max-based queries returned.
+#
+# nocap-0 runs two data-parallel ranks whose pool gauge is not scraped: the
+# utilization falls back to the plain mean of the ranks.
+#
+# Each expected value is the ranks' figures combined by hand: utilization
+# weighted by the ranks' pools, the sum for queues, batches and pools, the
+# max for the busiest rank, and for the queue wait its sum over the ranks
+# divided by its count over them. Under the max-based queries every dpa-0
+# sample of the utilization, queue, batch, queue-wait and service-time
+# queries fails, as does its capacity, which read one rank's pool as the
+# pod's.
+rule_files: []
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'sglang:token_usage{namespace="llm",pod="dpa-0",instance="10.0.2.1:30000",model_name="qwen",engine_type="unified",tp_rank="0",pp_rank="0",moe_ep_rank="0",dp_rank="0"}'
+        values: '0.5x15'
+      - series: 'sglang:max_total_num_tokens{namespace="llm",pod="dpa-0",instance="10.0.2.1:30000",model_name="qwen",engine_type="unified",tp_rank="0",pp_rank="0",moe_ep_rank="0",dp_rank="0"}'
+        values: '196608x15'
+      - series: 'sglang:num_queue_reqs{namespace="llm",pod="dpa-0",instance="10.0.2.1:30000",model_name="qwen",engine_type="unified",tp_rank="0",pp_rank="0",moe_ep_rank="0",dp_rank="0"}'
+        values: '2x15'
+      - series: 'sglang:num_running_reqs{namespace="llm",pod="dpa-0",instance="10.0.2.1:30000",model_name="qwen",engine_type="unified",tp_rank="0",pp_rank="0",moe_ep_rank="0",dp_rank="0"}'
+        values: '8x15'
+      - series: 'sglang:queue_time_seconds_count{namespace="llm",pod="dpa-0",instance="10.0.2.1:30000",model_name="qwen",engine_type="unified",tp_rank="0",pp_rank="0",moe_ep_rank="0",dp_rank="0"}'
+        values: '0+60x15'
+      - series: 'sglang:queue_time_seconds_sum{namespace="llm",pod="dpa-0",instance="10.0.2.1:30000",model_name="qwen",engine_type="unified",tp_rank="0",pp_rank="0",moe_ep_rank="0",dp_rank="0"}'
+        values: '0+30x15'
+      - series: 'sglang:queue_time_seconds_bucket{namespace="llm",pod="dpa-0",instance="10.0.2.1:30000",model_name="qwen",engine_type="unified",tp_rank="0",pp_rank="0",moe_ep_rank="0",dp_rank="0",le="1"}'
+        values: '0+30x15'
+      - series: 'sglang:queue_time_seconds_bucket{namespace="llm",pod="dpa-0",instance="10.0.2.1:30000",model_name="qwen",engine_type="unified",tp_rank="0",pp_rank="0",moe_ep_rank="0",dp_rank="0",le="+Inf"}'
+        values: '0+60x15'
+      - series: 'sglang:token_usage{namespace="llm",pod="dpa-0",instance="10.0.2.1:30000",model_name="qwen",engine_type="unified",tp_rank="1",pp_rank="0",moe_ep_rank="1",dp_rank="0"}'
+        values: '0.5x15'
+      - series: 'sglang:max_total_num_tokens{namespace="llm",pod="dpa-0",instance="10.0.2.1:30000",model_name="qwen",engine_type="unified",tp_rank="1",pp_rank="0",moe_ep_rank="1",dp_rank="0"}'
+        values: '196608x15'
+      - series: 'sglang:num_queue_reqs{namespace="llm",pod="dpa-0",instance="10.0.2.1:30000",model_name="qwen",engine_type="unified",tp_rank="1",pp_rank="0",moe_ep_rank="1",dp_rank="0"}'
+        values: '2x15'
+      - series: 'sglang:num_running_reqs{namespace="llm",pod="dpa-0",instance="10.0.2.1:30000",model_name="qwen",engine_type="unified",tp_rank="1",pp_rank="0",moe_ep_rank="1",dp_rank="0"}'
+        values: '8x15'
+      - series: 'sglang:queue_time_seconds_count{namespace="llm",pod="dpa-0",instance="10.0.2.1:30000",model_name="qwen",engine_type="unified",tp_rank="1",pp_rank="0",moe_ep_rank="1",dp_rank="0"}'
+        values: '0+60x15'
+      - series: 'sglang:queue_time_seconds_sum{namespace="llm",pod="dpa-0",instance="10.0.2.1:30000",model_name="qwen",engine_type="unified",tp_rank="1",pp_rank="0",moe_ep_rank="1",dp_rank="0"}'
+        values: '0+30x15'
+      - series: 'sglang:queue_time_seconds_bucket{namespace="llm",pod="dpa-0",instance="10.0.2.1:30000",model_name="qwen",engine_type="unified",tp_rank="1",pp_rank="0",moe_ep_rank="1",dp_rank="0",le="1"}'
+        values: '0+30x15'
+      - series: 'sglang:queue_time_seconds_bucket{namespace="llm",pod="dpa-0",instance="10.0.2.1:30000",model_name="qwen",engine_type="unified",tp_rank="1",pp_rank="0",moe_ep_rank="1",dp_rank="0",le="+Inf"}'
+        values: '0+60x15'
+      - series: 'sglang:token_usage{namespace="llm",pod="dpa-0",instance="10.0.2.1:30000",model_name="qwen",engine_type="unified",tp_rank="2",pp_rank="0",moe_ep_rank="2",dp_rank="1"}'
+        values: '0.875x15'
+      - series: 'sglang:max_total_num_tokens{namespace="llm",pod="dpa-0",instance="10.0.2.1:30000",model_name="qwen",engine_type="unified",tp_rank="2",pp_rank="0",moe_ep_rank="2",dp_rank="1"}'
+        values: '65536x15'
+      - series: 'sglang:num_queue_reqs{namespace="llm",pod="dpa-0",instance="10.0.2.1:30000",model_name="qwen",engine_type="unified",tp_rank="2",pp_rank="0",moe_ep_rank="2",dp_rank="1"}'
+        values: '6x15'
+      - series: 'sglang:num_running_reqs{namespace="llm",pod="dpa-0",instance="10.0.2.1:30000",model_name="qwen",engine_type="unified",tp_rank="2",pp_rank="0",moe_ep_rank="2",dp_rank="1"}'
+        values: '24x15'
+      - series: 'sglang:queue_time_seconds_count{namespace="llm",pod="dpa-0",instance="10.0.2.1:30000",model_name="qwen",engine_type="unified",tp_rank="2",pp_rank="0",moe_ep_rank="2",dp_rank="1"}'
+        values: '0+180x15'
+      - series: 'sglang:queue_time_seconds_sum{namespace="llm",pod="dpa-0",instance="10.0.2.1:30000",model_name="qwen",engine_type="unified",tp_rank="2",pp_rank="0",moe_ep_rank="2",dp_rank="1"}'
+        values: '0+270x15'
+      - series: 'sglang:queue_time_seconds_bucket{namespace="llm",pod="dpa-0",instance="10.0.2.1:30000",model_name="qwen",engine_type="unified",tp_rank="2",pp_rank="0",moe_ep_rank="2",dp_rank="1",le="1"}'
+        values: '0+120x15'
+      - series: 'sglang:queue_time_seconds_bucket{namespace="llm",pod="dpa-0",instance="10.0.2.1:30000",model_name="qwen",engine_type="unified",tp_rank="2",pp_rank="0",moe_ep_rank="2",dp_rank="1",le="+Inf"}'
+        values: '0+180x15'
+      - series: 'sglang:token_usage{namespace="llm",pod="dpa-0",instance="10.0.2.1:30000",model_name="qwen",engine_type="unified",tp_rank="3",pp_rank="0",moe_ep_rank="3",dp_rank="1"}'
+        values: '0.875x15'
+      - series: 'sglang:max_total_num_tokens{namespace="llm",pod="dpa-0",instance="10.0.2.1:30000",model_name="qwen",engine_type="unified",tp_rank="3",pp_rank="0",moe_ep_rank="3",dp_rank="1"}'
+        values: '65536x15'
+      - series: 'sglang:num_queue_reqs{namespace="llm",pod="dpa-0",instance="10.0.2.1:30000",model_name="qwen",engine_type="unified",tp_rank="3",pp_rank="0",moe_ep_rank="3",dp_rank="1"}'
+        values: '6x15'
+      - series: 'sglang:num_running_reqs{namespace="llm",pod="dpa-0",instance="10.0.2.1:30000",model_name="qwen",engine_type="unified",tp_rank="3",pp_rank="0",moe_ep_rank="3",dp_rank="1"}'
+        values: '24x15'
+      - series: 'sglang:queue_time_seconds_count{namespace="llm",pod="dpa-0",instance="10.0.2.1:30000",model_name="qwen",engine_type="unified",tp_rank="3",pp_rank="0",moe_ep_rank="3",dp_rank="1"}'
+        values: '0+180x15'
+      - series: 'sglang:queue_time_seconds_sum{namespace="llm",pod="dpa-0",instance="10.0.2.1:30000",model_name="qwen",engine_type="unified",tp_rank="3",pp_rank="0",moe_ep_rank="3",dp_rank="1"}'
+        values: '0+270x15'
+      - series: 'sglang:queue_time_seconds_bucket{namespace="llm",pod="dpa-0",instance="10.0.2.1:30000",model_name="qwen",engine_type="unified",tp_rank="3",pp_rank="0",moe_ep_rank="3",dp_rank="1",le="1"}'
+        values: '0+120x15'
+      - series: 'sglang:queue_time_seconds_bucket{namespace="llm",pod="dpa-0",instance="10.0.2.1:30000",model_name="qwen",engine_type="unified",tp_rank="3",pp_rank="0",moe_ep_rank="3",dp_rank="1",le="+Inf"}'
+        values: '0+180x15'
+      - series: 'sglang:e2e_request_latency_seconds_sum{namespace="llm",pod="dpa-0",instance="10.0.2.1:30000",model_name="qwen",engine_type="unified",is_streaming="true"}'
+        values: '0+480x15'
+      - series: 'sglang:e2e_request_latency_seconds_count{namespace="llm",pod="dpa-0",instance="10.0.2.1:30000",model_name="qwen",engine_type="unified",is_streaming="true"}'
+        values: '0+120x15'
+      - series: 'sglang:e2e_request_latency_seconds_sum{namespace="llm",pod="dpa-0",instance="10.0.2.1:30000",model_name="qwen",engine_type="unified",is_streaming="false"}'
+        values: '0+240x15'
+      - series: 'sglang:e2e_request_latency_seconds_count{namespace="llm",pod="dpa-0",instance="10.0.2.1:30000",model_name="qwen",engine_type="unified",is_streaming="false"}'
+        values: '0+60x15'
+      - series: 'sglang:token_usage{namespace="llm",pod="solo-0",instance="10.0.2.2:30000",model_name="qwen",engine_type="unified",tp_rank="0",pp_rank="0",moe_ep_rank="0",job="a"}'
+        values: '0.5x15'
+      - series: 'sglang:max_total_num_tokens{namespace="llm",pod="solo-0",instance="10.0.2.2:30000",model_name="qwen",engine_type="unified",tp_rank="0",pp_rank="0",moe_ep_rank="0",job="a"}'
+        values: '100000x15'
+      - series: 'sglang:num_queue_reqs{namespace="llm",pod="solo-0",instance="10.0.2.2:30000",model_name="qwen",engine_type="unified",tp_rank="0",pp_rank="0",moe_ep_rank="0",job="a"}'
+        values: '3x15'
+      - series: 'sglang:num_running_reqs{namespace="llm",pod="solo-0",instance="10.0.2.2:30000",model_name="qwen",engine_type="unified",tp_rank="0",pp_rank="0",moe_ep_rank="0",job="a"}'
+        values: '10x15'
+      - series: 'sglang:queue_time_seconds_count{namespace="llm",pod="solo-0",instance="10.0.2.2:30000",model_name="qwen",engine_type="unified",tp_rank="0",pp_rank="0",moe_ep_rank="0",job="a"}'
+        values: '0+60x15'
+      - series: 'sglang:queue_time_seconds_sum{namespace="llm",pod="solo-0",instance="10.0.2.2:30000",model_name="qwen",engine_type="unified",tp_rank="0",pp_rank="0",moe_ep_rank="0",job="a"}'
+        values: '0+30x15'
+      - series: 'sglang:queue_time_seconds_bucket{namespace="llm",pod="solo-0",instance="10.0.2.2:30000",model_name="qwen",engine_type="unified",tp_rank="0",pp_rank="0",moe_ep_rank="0",job="a",le="1"}'
+        values: '0+30x15'
+      - series: 'sglang:queue_time_seconds_bucket{namespace="llm",pod="solo-0",instance="10.0.2.2:30000",model_name="qwen",engine_type="unified",tp_rank="0",pp_rank="0",moe_ep_rank="0",job="a",le="+Inf"}'
+        values: '0+60x15'
+      - series: 'sglang:e2e_request_latency_seconds_sum{namespace="llm",pod="solo-0",instance="10.0.2.2:30000",model_name="qwen",engine_type="unified",is_streaming="true",job="a"}'
+        values: '0+120x15'
+      - series: 'sglang:e2e_request_latency_seconds_count{namespace="llm",pod="solo-0",instance="10.0.2.2:30000",model_name="qwen",engine_type="unified",is_streaming="true",job="a"}'
+        values: '0+60x15'
+      - series: 'sglang:token_usage{namespace="llm",pod="solo-0",instance="10.0.2.2:30000",model_name="qwen",engine_type="unified",tp_rank="0",pp_rank="0",moe_ep_rank="0",job="b"}'
+        values: '0.5x15'
+      - series: 'sglang:max_total_num_tokens{namespace="llm",pod="solo-0",instance="10.0.2.2:30000",model_name="qwen",engine_type="unified",tp_rank="0",pp_rank="0",moe_ep_rank="0",job="b"}'
+        values: '100000x15'
+      - series: 'sglang:num_queue_reqs{namespace="llm",pod="solo-0",instance="10.0.2.2:30000",model_name="qwen",engine_type="unified",tp_rank="0",pp_rank="0",moe_ep_rank="0",job="b"}'
+        values: '3x15'
+      - series: 'sglang:num_running_reqs{namespace="llm",pod="solo-0",instance="10.0.2.2:30000",model_name="qwen",engine_type="unified",tp_rank="0",pp_rank="0",moe_ep_rank="0",job="b"}'
+        values: '10x15'
+      - series: 'sglang:queue_time_seconds_count{namespace="llm",pod="solo-0",instance="10.0.2.2:30000",model_name="qwen",engine_type="unified",tp_rank="0",pp_rank="0",moe_ep_rank="0",job="b"}'
+        values: '0+60x15'
+      - series: 'sglang:queue_time_seconds_sum{namespace="llm",pod="solo-0",instance="10.0.2.2:30000",model_name="qwen",engine_type="unified",tp_rank="0",pp_rank="0",moe_ep_rank="0",job="b"}'
+        values: '0+30x15'
+      - series: 'sglang:queue_time_seconds_bucket{namespace="llm",pod="solo-0",instance="10.0.2.2:30000",model_name="qwen",engine_type="unified",tp_rank="0",pp_rank="0",moe_ep_rank="0",job="b",le="1"}'
+        values: '0+30x15'
+      - series: 'sglang:queue_time_seconds_bucket{namespace="llm",pod="solo-0",instance="10.0.2.2:30000",model_name="qwen",engine_type="unified",tp_rank="0",pp_rank="0",moe_ep_rank="0",job="b",le="+Inf"}'
+        values: '0+60x15'
+      - series: 'sglang:e2e_request_latency_seconds_sum{namespace="llm",pod="solo-0",instance="10.0.2.2:30000",model_name="qwen",engine_type="unified",is_streaming="true",job="b"}'
+        values: '0+120x15'
+      - series: 'sglang:e2e_request_latency_seconds_count{namespace="llm",pod="solo-0",instance="10.0.2.2:30000",model_name="qwen",engine_type="unified",is_streaming="true",job="b"}'
+        values: '0+60x15'
+      - series: 'sglang:token_usage{namespace="llm",pod="nocap-0",instance="10.0.2.3:30000",model_name="qwen",engine_type="unified",tp_rank="0",pp_rank="0",moe_ep_rank="0",dp_rank="0"}'
+        values: '0.25x15'
+      - series: 'sglang:num_queue_reqs{namespace="llm",pod="nocap-0",instance="10.0.2.3:30000",model_name="qwen",engine_type="unified",tp_rank="0",pp_rank="0",moe_ep_rank="0",dp_rank="0"}'
+        values: '1x15'
+      - series: 'sglang:token_usage{namespace="llm",pod="nocap-0",instance="10.0.2.3:30000",model_name="qwen",engine_type="unified",tp_rank="1",pp_rank="0",moe_ep_rank="1",dp_rank="1"}'
+        values: '0.75x15'
+      - series: 'sglang:num_queue_reqs{namespace="llm",pod="nocap-0",instance="10.0.2.3:30000",model_name="qwen",engine_type="unified",tp_rank="1",pp_rank="0",moe_ep_rank="1",dp_rank="1"}'
+        values: '1x15'
+    promql_expr_test:
+      # kv_cache_usage: the ranks' peaks weighted by their pools, used tokens over capacity: (0.5 x 196608 + 0.875 x 65536) / 262144, not the busiest rank's 0.875; without a pool the plain mean
+      - expr: 'sum by (model_name, instance, pod) (max by (model_name, instance, pod, dp_rank) (max_over_time(sglang:token_usage{namespace="llm"}[1m])) * max by (model_name, instance, pod, dp_rank) (sglang:max_total_num_tokens{namespace="llm"})) / sum by (model_name, instance, pod) (max by (model_name, instance, pod, dp_rank) (sglang:max_total_num_tokens{namespace="llm"}) and max by (model_name, instance, pod, dp_rank) (max_over_time(sglang:token_usage{namespace="llm"}[1m]))) or avg by (model_name, instance, pod) (max by (model_name, instance, pod, dp_rank) (max_over_time(sglang:token_usage{namespace="llm"}[1m])))'
+        eval_time: 10m
+        exp_samples:
+          - labels: '{model_name="qwen",instance="10.0.2.1:30000",pod="dpa-0"}'
+            value: 0.59375
+          - labels: '{model_name="qwen",instance="10.0.2.2:30000",pod="solo-0"}'
+            value: 0.5
+          - labels: '{model_name="qwen",instance="10.0.2.3:30000",pod="nocap-0"}'
+            value: 0.5
+      # kv_usage_instant: the same weighting, without the window
+      - expr: 'sum by (model_name, instance, pod) (max by (model_name, instance, pod, dp_rank) (sglang:token_usage{namespace="llm"}) * max by (model_name, instance, pod, dp_rank) (sglang:max_total_num_tokens{namespace="llm"})) / sum by (model_name, instance, pod) (max by (model_name, instance, pod, dp_rank) (sglang:max_total_num_tokens{namespace="llm"}) and max by (model_name, instance, pod, dp_rank) (sglang:token_usage{namespace="llm"})) or avg by (model_name, instance, pod) (max by (model_name, instance, pod, dp_rank) (sglang:token_usage{namespace="llm"}))'
+        eval_time: 10m
+        exp_samples:
+          - labels: '{model_name="qwen",instance="10.0.2.1:30000",pod="dpa-0"}'
+            value: 0.59375
+          - labels: '{model_name="qwen",instance="10.0.2.2:30000",pod="solo-0"}'
+            value: 0.5
+          - labels: '{model_name="qwen",instance="10.0.2.3:30000",pod="nocap-0"}'
+            value: 0.5
+      # kv_usage_mean: the same weighting, each rank averaged over the ITL window (the gauges are flat)
+      - expr: 'sum by (model_name, instance, pod) (max by (model_name, instance, pod, dp_rank) (avg_over_time(sglang:token_usage{namespace="llm"}[1m])) * max by (model_name, instance, pod, dp_rank) (sglang:max_total_num_tokens{namespace="llm"})) / sum by (model_name, instance, pod) (max by (model_name, instance, pod, dp_rank) (sglang:max_total_num_tokens{namespace="llm"}) and max by (model_name, instance, pod, dp_rank) (avg_over_time(sglang:token_usage{namespace="llm"}[1m]))) or avg by (model_name, instance, pod) (max by (model_name, instance, pod, dp_rank) (avg_over_time(sglang:token_usage{namespace="llm"}[1m])))'
+        eval_time: 10m
+        exp_samples:
+          - labels: '{model_name="qwen",instance="10.0.2.1:30000",pod="dpa-0"}'
+            value: 0.59375
+          - labels: '{model_name="qwen",instance="10.0.2.2:30000",pod="solo-0"}'
+            value: 0.5
+          - labels: '{model_name="qwen",instance="10.0.2.3:30000",pod="nocap-0"}'
+            value: 0.5
+      # queue_length: summed over the ranks, each once however many tensor ranks or scrapes report it: 2 + 6
+      - expr: 'sum by (model_name, instance, pod) (max by (model_name, instance, pod, dp_rank) (max_over_time(sglang:num_queue_reqs{namespace="llm"}[1m])))'
+        eval_time: 10m
+        exp_samples:
+          - labels: '{model_name="qwen",instance="10.0.2.1:30000",pod="dpa-0"}'
+            value: 8
+          - labels: '{model_name="qwen",instance="10.0.2.2:30000",pod="solo-0"}'
+            value: 3
+          - labels: '{model_name="qwen",instance="10.0.2.3:30000",pod="nocap-0"}'
+            value: 2
+      # max_rank_kv_cache_usage: the busiest rank
+      - expr: 'max by (model_name, instance, pod) (max_over_time(sglang:token_usage{namespace="llm"}[1m]))'
+        eval_time: 10m
+        exp_samples:
+          - labels: '{model_name="qwen",instance="10.0.2.1:30000",pod="dpa-0"}'
+            value: 0.875
+          - labels: '{model_name="qwen",instance="10.0.2.2:30000",pod="solo-0"}'
+            value: 0.5
+          - labels: '{model_name="qwen",instance="10.0.2.3:30000",pod="nocap-0"}'
+            value: 0.75
+      # max_rank_queue_length: the busiest rank
+      - expr: 'max by (model_name, instance, pod) (max_over_time(sglang:num_queue_reqs{namespace="llm"}[1m]))'
+        eval_time: 10m
+        exp_samples:
+          - labels: '{model_name="qwen",instance="10.0.2.1:30000",pod="dpa-0"}'
+            value: 6
+          - labels: '{model_name="qwen",instance="10.0.2.2:30000",pod="solo-0"}'
+            value: 3
+          - labels: '{model_name="qwen",instance="10.0.2.3:30000",pod="nocap-0"}'
+            value: 1
+      # cache_config_info: one row per data-parallel rank, each its own pool; the collector sums and counts them
+      - expr: 'max by (model_name, instance, pod, dp_rank) (sglang:max_total_num_tokens{namespace="llm"})'
+        eval_time: 10m
+        exp_samples:
+          - labels: '{model_name="qwen",instance="10.0.2.1:30000",pod="dpa-0",dp_rank="0"}'
+            value: 196608
+          - labels: '{model_name="qwen",instance="10.0.2.1:30000",pod="dpa-0",dp_rank="1"}'
+            value: 65536
+          - labels: '{model_name="qwen",instance="10.0.2.2:30000",pod="solo-0"}'
+            value: 100000
+      # running_requests: summed over the ranks: 8 + 24
+      - expr: 'sum by (model_name, instance, pod) (max by (model_name, instance, pod, dp_rank) (sglang:num_running_reqs{namespace="llm"}))'
+        eval_time: 10m
+        exp_samples:
+          - labels: '{model_name="qwen",instance="10.0.2.1:30000",pod="dpa-0"}'
+            value: 32
+          - labels: '{model_name="qwen",instance="10.0.2.2:30000",pod="solo-0"}'
+            value: 10
+      # queue_min: each rank's least, summed over the ranks
+      - expr: 'sum by (model_name, instance, pod) (max by (model_name, instance, pod, dp_rank) (min_over_time(sglang:num_queue_reqs{namespace="llm"}[1m])))'
+        eval_time: 10m
+        exp_samples:
+          - labels: '{model_name="qwen",instance="10.0.2.1:30000",pod="dpa-0"}'
+            value: 8
+          - labels: '{model_name="qwen",instance="10.0.2.2:30000",pod="solo-0"}'
+            value: 3
+          - labels: '{model_name="qwen",instance="10.0.2.3:30000",pod="nocap-0"}'
+            value: 2
+      # avg_queue_time: each rank weighted by its own requests: (0.5 + 4.5) / (1 + 3), not the slower rank's 1.5
+      - expr: 'sum by (model_name, instance, pod) (max by (model_name, instance, pod, dp_rank) (rate(sglang:queue_time_seconds_sum{namespace="llm"}[1m]))) / sum by (model_name, instance, pod) (max by (model_name, instance, pod, dp_rank) (rate(sglang:queue_time_seconds_count{namespace="llm"}[1m])))'
+        eval_time: 10m
+        exp_samples:
+          - labels: '{model_name="qwen",instance="10.0.2.1:30000",pod="dpa-0"}'
+            value: 1.25
+          - labels: '{model_name="qwen",instance="10.0.2.2:30000",pod="solo-0"}'
+            value: 0.5
+      # queue_time_buckets: each bound summed over the ranks
+      - expr: 'sum by (model_name, instance, pod, le) (max by (model_name, instance, pod, dp_rank, le) (rate(sglang:queue_time_seconds_bucket{namespace="llm"}[1m])))'
+        eval_time: 10m
+        exp_samples:
+          - labels: '{model_name="qwen",instance="10.0.2.1:30000",pod="dpa-0",le="1"}'
+            value: 2.5
+          - labels: '{model_name="qwen",instance="10.0.2.1:30000",pod="dpa-0",le="+Inf"}'
+            value: 4
+          - labels: '{model_name="qwen",instance="10.0.2.2:30000",pod="solo-0",le="1"}'
+            value: 0.5
+          - labels: '{model_name="qwen",instance="10.0.2.2:30000",pod="solo-0",le="+Inf"}'
+            value: 1
+      # avg_service_time: the server's end-to-end mean less the pod's queue wait: 4 - 1.25, not 4 - 1.5
+      - expr: 'clamp_min(max by (model_name, instance, pod) (rate(sglang:e2e_request_latency_seconds_sum{namespace="llm"}[1m]) / rate(sglang:e2e_request_latency_seconds_count{namespace="llm"}[1m])) - (sum by (model_name, instance, pod) (max by (model_name, instance, pod, dp_rank) (rate(sglang:queue_time_seconds_sum{namespace="llm"}[1m]))) / sum by (model_name, instance, pod) (max by (model_name, instance, pod, dp_rank) (rate(sglang:queue_time_seconds_count{namespace="llm"}[1m])))), 0)'
+        eval_time: 10m
+        exp_samples:
+          - labels: '{model_name="qwen",instance="10.0.2.1:30000",pod="dpa-0"}'
+            value: 2.75
+          - labels: '{model_name="qwen",instance="10.0.2.2:30000",pod="solo-0"}'
+            value: 1.5

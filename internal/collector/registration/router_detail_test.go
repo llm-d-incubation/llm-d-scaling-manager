@@ -1,6 +1,7 @@
 package registration
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/inferenceengine"
@@ -10,10 +11,13 @@ import (
 // histogram is, fairness_id and priority summed, over the router's own
 // window and in the one namespace; the prefix producer's is kept apart per
 // router Pod and producer, as its _sum is. The names are the families of the
-// llm-d router the repo pins (v1.0.0).
+// llm-d router the repo pins (v1.0.0). The per-model ones are read from
+// the decode-phase EPPs (router_layout.go; TestRouterLayoutFixture
+// evaluates them in every router layout).
 func TestRouterDetailQueries(t *testing.T) {
 	perModel := func(metric string) string {
-		return `sum by (model_name, target_model_name, le) (rate(` + metric + `{namespace="ns"}[5m]))`
+		return `sum by (model_name, target_model_name, le) ((rate(` + metric + `{namespace="ns"}[5m])` +
+			` unless on (namespace, job) ` + strings.ReplaceAll(prefillPhaseEPPs(), "{{.namespace}}", "ns") + `))`
 	}
 	want := map[string]string{
 		QuerySLORouterInputTokenBuckets:  perModel("llm_d_epp_request_input_tokens_bucket"),

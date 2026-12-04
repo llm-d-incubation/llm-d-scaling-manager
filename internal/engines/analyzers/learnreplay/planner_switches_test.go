@@ -27,7 +27,7 @@ func TestPlannerSwitches_StateAtTurnsThemOn(t *testing.T) {
 	require.Equal(t, PlannerSwitches(), got)
 	off := map[string]bool{saturation.SwitchITLBaselineFromFloor: true, saturation.SwitchITLFloorBaselineHeld: true,
 		saturation.SwitchITLSequenceAxis: true, saturation.SwitchITLLineRowWeighted: true,
-		saturation.SwitchITLAggregatedPrefillShare: true}
+		saturation.SwitchITLAggregatedPrefillShare: true, saturation.SwitchK2DerivedWindowMedian: true}
 	for name, on := range got[PackageSaturation] {
 		assert.Equal(t, !off[name], on, name)
 	}
@@ -37,7 +37,8 @@ func TestPlannerSwitches_StateAtTurnsThemOn(t *testing.T) {
 	a := saturation.NewSaturationAnalyzer(capacity.NewStore())
 	require.NoError(t, a.SetSwitchesForReplay(got[PackageSaturation]))
 	offSLO := map[string]bool{slo.SwitchV2MeasuredShape: true, slo.SwitchV2FitP90Closure: true, slo.SwitchV2KVWaitMean: true,
-		slo.SwitchV2PerRequestSlope: true, slo.SwitchV2SlowestPod: true, slo.SwitchV2Structural: true,
+		slo.SwitchV2CoordinatorParts: true,
+		slo.SwitchV2PerRequestSlope:  true, slo.SwitchV2SlowestPod: true, slo.SwitchV2Structural: true,
 		slo.SwitchV2StructuralLevel: true}
 	assert.True(t, whatif.DefaultPlannerStructuralLevel, "on in the planner's backtests")
 	assert.False(t, got[PackageSLO][slo.SwitchV2StructuralLevel], "and off in the replay that prices fleets")
@@ -125,8 +126,8 @@ func TestPlannerSwitches_TheLatencyEstimatesAreOn(t *testing.T) {
 }
 
 // The class table is on for the planner (slo.SwitchClassTable): its replay
-// picks the models the class earns, as its answers do; the controller's
-// constructor keeps it off (slo's TestClassTable_OffFromTheConstructor).
+// picks the models the class earns, as its answers do, and the controller's
+// constructor runs it on as well (slo's TestClassTable_OnFromTheConstructor).
 func TestPlannerSwitches_TheClassTableIsOn(t *testing.T) {
 	on, set := PlannerSwitches()[PackageSLO][slo.SwitchClassTable]
 	assert.True(t, set, "PlannerSwitches names the class table")

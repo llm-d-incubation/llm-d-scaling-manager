@@ -14,8 +14,9 @@ const (
 	// compared with max_num_seqs. Instantaneous, like QueryKvUsageInstant,
 	// whose k it is read beside. A max per rank comes first, so copies of a
 	// rank's gauge count once (see QueryKvUsageInstant).
-	// SGLang takes the max, as its queue query does: a duplicate series must
-	// not double the count, and a count read low only keeps a reading out.
+	// SGLang takes the max per data-parallel rank and sums the ranks, as its
+	// queue query does (see sglangRankKey): a duplicate series must not
+	// double the count, and each rank runs a batch of its own.
 	// Source: vllm:num_requests_running, sglang:num_running_reqs (gauges)
 	QueryRunningRequests = "running_requests"
 
@@ -44,7 +45,7 @@ func registerSequenceCapQueries(registry *source.QueryList) {
 	registerForEngine(registry, inferenceengine.EngineSGLang, source.QueryTemplate{
 		Name:        QueryRunningRequests,
 		Type:        source.QueryTypePromQL,
-		Template:    `max by (model_name, instance, pod) (sglang:num_running_reqs{namespace="{{.namespace}}"})`,
+		Template:    sglangRankSum(`sglang:num_running_reqs{namespace="{{.namespace}}"}`),
 		Params:      []string{source.ParamNamespace},
 		Description: "Sequences in the running batch per pod, compared with max_running_requests (SGLang)",
 	})

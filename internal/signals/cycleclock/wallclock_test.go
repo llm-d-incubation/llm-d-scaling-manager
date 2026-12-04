@@ -27,10 +27,11 @@ var learnedStatePackages = []string{
 // keyed "<package dir>/<file>:<func>", with the reason it is not learned state.
 // A new entry needs a reason a reviewer can check.
 var wallClockAllowed = map[string]string{
-	"slo/model_learners.go:refitModel": "times the refit's own computation against ModelFitBudget, " +
+	"slo/model_learners.go:refitModel": "times the controller's background refit against ModelFitBudget, " +
 		"a cost and not a time of the world: it stamps nothing and ages nothing (refitAt is the cycle's now " +
 		"plus the refit interval). An over-budget refit waits twice as long, so a host slow enough moves the " +
-		"next refit; the replay that reads fits (learnreplay.ModelV2At) refits once, on request, past any second one.",
+		"controller's next refit. A foreground refit, a replay's, is not timed: its schedule is the cycle " +
+		"clock's alone (TestModelLearners_AReplayRefitsOnTheRecordingsClock).",
 }
 
 // TestNoWallClockInLearnedState fails on any time.Now, time.Since or

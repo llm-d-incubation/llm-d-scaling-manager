@@ -21,6 +21,9 @@ type lru[V any] struct {
 	// weight is the entries' total.
 	weigh             func(V) int
 	weight, maxWeight int
+	// evicted, where set, is told each entry evict drops, under the lock:
+	// for an entry that holds something to let go of.
+	evicted func(V)
 }
 
 // lruItem is one entry: its key, for eviction, and its value.
@@ -76,7 +79,21 @@ func (c *lru[V]) evict() {
 		item := last.Value.(lruItem[V])
 		c.weight -= c.weighOf(item.value)
 		delete(c.items, item.key)
+		if c.evicted != nil {
+			c.evicted(item.value)
+		}
 	}
+}
+
+// values is every entry, the most recently used first, none marked as used.
+func (c *lru[V]) values() []V {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([]V, 0, c.order.Len())
+	for e := c.order.Front(); e != nil; e = e.Next() {
+		out = append(out, e.Value.(lruItem[V]).value)
+	}
+	return out
 }
 
 // grow raises the entries the cache holds to size, where it held fewer.
@@ -127,6 +144,29 @@ func (c *lru[V]) add(key string, value V) V {
 	c.evict()
 	return value
 }
+
+// Cache is the server's least-recently-used cache, for a Resolver's own
+// use: at most size entries weighing at most maxWeight in all, the newest
+// kept whatever it weighs. Its values are immutable once put.
+type Cache[V any] struct{ c *lru[V] }
+
+// NewCache is an empty Cache of at most size entries weighing at most
+// maxWeight in all, each weighed by weigh.
+func NewCache[V any](size, maxWeight int, weigh func(V) int) *Cache[V] {
+	return &Cache[V]{c: newWeighedLRU(size, maxWeight, weigh)}
+}
+
+// Get is the value at key, marked as used.
+func (c *Cache[V]) Get(key string) (V, bool) { return c.c.get(key) }
+
+// Put sets key to value, replacing what it held.
+func (c *Cache[V]) Put(key string, value V) { c.c.put(key, value) }
+
+// Bytes is how much the cache weighs.
+func (c *Cache[V]) Bytes() int { return c.c.bytes() }
+
+// Len is how many entries the cache holds.
+func (c *Cache[V]) Len() int { return c.c.len() }
 
 // contentID is "sha256:" and the hash of v's JSON, prefixed by kind, so that
 // an inputs id and a scenario id never collide.

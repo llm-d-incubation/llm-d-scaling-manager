@@ -26,8 +26,15 @@ import (
 
 // fitWindowMagic opens an encoded window; its last byte is the format.
 // v2w2 added the structural TTFT's token rows; a v2w1 window does not read,
-// and the window starts again, as with no ConfigMap.
-var fitWindowMagic = []byte("v2w2")
+// and the window starts again, as with no ConfigMap. v2w3
+// (fitWindowMagicCoordinator) is v2w2 with each mixture step's and cycle's
+// coordinator phases (CoordinatorParts) after its token rows. It is written
+// only where some step or cycle holds them: a window outside a coordinator
+// layout is written as v2w2, byte for byte as before, and either reads.
+var (
+	fitWindowMagic            = []byte("v2w2")
+	fitWindowMagicCoordinator = []byte("v2w3")
+)
 
 // EncodeFitWindow is steps and cycles packed, gzipped and in base64.
 func EncodeFitWindow(steps []FitStep, cycles []FitCycle) (string, error) {
@@ -99,10 +106,55 @@ type fitWindowWriter struct {
 	strOf   []string
 	last    int64
 	scratch [binary.MaxVarintLen64]byte
+	// coordinator writes v2w3: each mixture step and cycle with its
+	// coordinator phases.
+	coordinator bool
+}
+
+// holdsCoordinator says some mixture step or cycle of the window holds
+// coordinator phases, which only v2w3 keeps.
+func holdsCoordinator(steps []FitStep, cycles []FitCycle) bool {
+	for i := range steps {
+		if steps[i].Mixture.Coordinator != nil {
+			return true
+		}
+	}
+	for i := range cycles {
+		if cycles[i].Mixture.Coordinator != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// coordinatorParts writes p, v2w3 only.
+func (w *fitWindowWriter) coordinatorParts(p *CoordinatorParts) {
+	if !w.coordinator {
+		return
+	}
+	w.bool(p != nil)
+	if p == nil {
+		return
+	}
+	for _, v := range [...]float64{p.Overhead, p.PrefillPhase, p.DecodePhase, p.KVTransfer} {
+		w.float(v)
+	}
+	w.bool(p.KVKnown)
+}
+
+// coordinatorParts reads what the writer's coordinatorParts wrote: nil in a
+// v2w2 window.
+func (r *fitWindowReader) coordinatorParts() *CoordinatorParts {
+	if !r.coordinator || !r.bool() {
+		return nil
+	}
+	p := &CoordinatorParts{Overhead: r.float(), PrefillPhase: r.float(), DecodePhase: r.float(), KVTransfer: r.float()}
+	p.KVKnown = r.bool()
+	return p
 }
 
 func encodeFitWindow(steps []FitStep, cycles []FitCycle) []byte {
-	w := &fitWindowWriter{edges: map[float64]uint64{}, strs: map[string]uint64{}}
+	w := &fitWindowWriter{edges: map[float64]uint64{}, strs: map[string]uint64{}, coordinator: holdsCoordinator(steps, cycles)}
 	w.uint(uint64(len(steps)))
 	for i := range steps {
 		w.step(&steps[i])
@@ -113,6 +165,9 @@ func encodeFitWindow(steps []FitStep, cycles []FitCycle) []byte {
 	}
 	body := w.body
 	w.body = append([]byte(nil), fitWindowMagic...)
+	if w.coordinator {
+		w.body = append([]byte(nil), fitWindowMagicCoordinator...)
+	}
 	w.uint(uint64(len(w.edgeOf)))
 	for _, e := range w.edgeOf {
 		w.body = binary.LittleEndian.AppendUint64(w.body, math.Float64bits(e))
@@ -256,6 +311,7 @@ func (w *fitWindowWriter) mixtureStep(s *MixtureStep) {
 	w.float(s.Arrival)
 	w.bool(s.ArrivalKnown)
 	w.tokenRows(s.TokenRows)
+	w.coordinatorParts(s.Coordinator)
 }
 
 // step writes s. The step's output lengths by group (TPOTDistStep.Law) are
@@ -356,6 +412,7 @@ func (w *fitWindowWriter) cycle(c *FitCycle) {
 	w.uint(uint64(m.EvenWithinRows))
 	w.bool(m.Aggregated)
 	w.tokenRows(m.TokenRows)
+	w.coordinatorParts(m.Coordinator)
 	d := &c.Decode
 	w.time(d.At)
 	w.hist(d.Output)
@@ -382,13 +439,16 @@ type fitWindowReader struct {
 	strs  []string
 	last  int64
 	err   error
+	// coordinator reads v2w3 (fitWindowMagicCoordinator).
+	coordinator bool
 }
 
 func decodeFitWindow(raw []byte) ([]FitStep, []FitCycle, error) {
-	if !bytes.HasPrefix(raw, fitWindowMagic) {
+	coordinator := bytes.HasPrefix(raw, fitWindowMagicCoordinator)
+	if !bytes.HasPrefix(raw, fitWindowMagic) && !coordinator {
 		return nil, nil, errors.New("the fit window's evidence is not of this format")
 	}
-	r := &fitWindowReader{r: bytes.NewReader(raw[len(fitWindowMagic):])}
+	r := &fitWindowReader{r: bytes.NewReader(raw[len(fitWindowMagic):]), coordinator: coordinator}
 	n := r.length()
 	for range n {
 		var b [8]byte
@@ -603,6 +663,7 @@ func (r *fitWindowReader) mixtureStep() MixtureStep {
 	s.RouterProcessingMean, s.RouterRenderMean = r.float(), r.float()
 	s.Aggregated, s.Arrival, s.ArrivalKnown = r.bool(), r.float(), r.bool()
 	s.TokenRows = r.tokenRows()
+	s.Coordinator = r.coordinatorParts()
 	return s
 }
 
@@ -669,6 +730,7 @@ func (r *fitWindowReader) cycle() FitCycle {
 	m.EvenWithinRows = int(r.uint())
 	m.Aggregated = r.bool()
 	m.TokenRows = r.tokenRows()
+	m.Coordinator = r.coordinatorParts()
 	d := &c.Decode
 	d.At = r.time()
 	d.Output = r.hist()

@@ -60,7 +60,7 @@ func TestModelLearners_TheAggregatedModelIsOff(t *testing.T) {
 	}
 	for _, r := range runs {
 		clk := clocktesting.NewFakePassiveClock(t0)
-		a := New(nil, nil).WithClock(clk).WithModelRefits(ModelRefitEvery, false)
+		a := tableOff(t, New(nil, nil).WithClock(clk).WithModelRefits(ModelRefitEvery, false))
 		asked := emptyGateFits(a)
 		require.NoError(t, a.SetSwitchesForReplay(r.sws))
 		assert.False(t, a.mixtureSwitches().Agg, "switches %v", r.sws)

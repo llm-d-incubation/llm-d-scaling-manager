@@ -88,6 +88,12 @@ type Decode struct {
 	// every fill (itlAt). The zero value prices Line alone. The capacity
 	// planner sets it from a term it fitted; the controller never does.
 	Batch BatchTerm
+	// Context is one engine rank's KV cache against the engine's context
+	// window (ContextFit): a rank that cannot hold one request at
+	// max_model_len is refused (KVBelowContext), since vLLM does not start
+	// it. The zero value checks nothing, as the controller prices; the
+	// capacity planner sets it.
+	Context ContextFit
 	// Prefill is the prefill share of an aggregated replica's GPU time
 	// (PrefillShare): Line is then the decode step's own, and every price at
 	// a rate reads it stretched by 1/(1 - rho) at that rate. The zero value
@@ -166,6 +172,10 @@ func (d Decode) check() *Unanswerable {
 		u = refuse(PinnedDefaultB, fmt.Sprintf("a %s line on the default intercept %g s", d.Tier, itl.DefaultBaselineSec))
 	case !Finite(d.CapacityTokens) || !(d.CapacityTokens > 0):
 		u = refuse(NoCapacity, fmt.Sprintf("KV capacity %g tokens", d.CapacityTokens))
+	// A rank that cannot hold one request of the full context is an engine
+	// vLLM does not start: its figures describe no replica that serves.
+	case d.Context.Refused():
+		u = refuse(KVBelowContext, d.Context.String())
 	case d.ReplicaCap <= 0:
 		u = refuse(NoBatchCap, fmt.Sprintf("replica cap %d", d.ReplicaCap))
 	case !Finite(d.OutputTokens) || !(d.OutputTokens > 0) || !Finite(d.KVPerRequest) || !(d.KVPerRequest > 0):
@@ -333,14 +343,23 @@ type fullPoint struct {
 	extrapolated bool
 }
 
+// slotLimits is the lowest of the two limits on a replica's sequences
+// (LeastOf): the batch cap, which the engine's flags state, and the
+// sequences the band's top holds, floor(band.Hi*C/KVreq), which the line's
+// fit range sets. The batch cap is given first, so it names a tie.
+func (d Decode) slotLimits() Least {
+	return LeastOf(
+		Limit{By: BoundBatchCap, Value: float64(d.ReplicaCap), Source: LimitStated},
+		Limit{By: BoundBandTop, Value: math.Floor(d.Band.Hi * d.CapacityTokens / d.KVPerRequest), Source: LimitDerived},
+	)
+}
+
 // full is the replica's saturation point. The knee and the admission chain
 // both saturate at it, so the two never disagree about where a rate stops
 // being carried.
 func (d Decode) full() fullPoint {
-	p := fullPoint{slots: math.Floor(d.Band.Hi * d.CapacityTokens / d.KVPerRequest), by: BoundBandTop}
-	if cp := float64(d.ReplicaCap); cp <= p.slots {
-		p.slots, p.by = cp, BoundBatchCap
-	}
+	m := d.slotLimits()
+	p := fullPoint{slots: m.Value, by: m.By}
 	p.slotFill = p.slots * d.KVPerRequest / d.CapacityTokens
 	p.fill = min(p.slotFill, d.Band.Hi) // a rounding above Hi reads Hi, as chainMu does
 	if p.slotFill < d.Band.Lo {
@@ -809,19 +828,26 @@ func RateForTPOT(d Decode, q RateQuery) Result {
 	}
 	rate := uncapped
 	// A headroom of 1 is no cap: the knee bounds the rate, and the
-	// operating point is not named.
-	if op := q.Headroom * knee; q.Headroom < 1 && rate >= op {
-		if rate > op {
+	// operating point is not named (NotSeen). The cap is given first, so on
+	// a tie it is named first and the rate stays the one the target set.
+	op := NotSeen(BoundOperatingPoint)
+	if q.Headroom < 1 {
+		op.Value = q.Headroom * knee
+	}
+	if m := LeastOf(op, Limit{By: by[0], Value: rate}); m.By == BoundOperatingPoint {
+		// A cap under the rate sets it alone; one equal to it is a tie, and
+		// both are named.
+		if len(m.BoundBy) == 1 {
 			// The cap's own fill, from the closed form. Below the knee it
 			// exists; if it did not, the answer would have no fill to stand
 			// on, so it is refused rather than reported at the uncapped one.
-			kop, ok := d.fillAtReplicaRate(op / float64(d.Replicas))
+			kop, ok := d.fillAtReplicaRate(m.Value / float64(d.Replicas))
 			if !ok {
-				return refuse(Saturated, fmt.Sprintf("no fill carries the operating point %.4g r/s", op))
+				return refuse(Saturated, fmt.Sprintf("no fill carries the operating point %.4g r/s", m.Value))
 			}
-			rate, k, by, below = op, kop, nil, kop < d.Band.Lo
+			rate, k, below = m.Value, kop, kop < d.Band.Lo
 		}
-		by = append([]Bound{BoundOperatingPoint}, by...)
+		by = m.BoundBy
 	}
 	if below {
 		flags = append(flags, BelowFittedBand)

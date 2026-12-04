@@ -144,3 +144,78 @@ func TestServeReplayFiguresAreADirectInputsAtTheCycle(t *testing.T) {
 	assert.Contains(t, in.VerdictLines[0], "In-sample")
 	assert.NotEmpty(t, in.Steps)
 }
+
+// staircaseC is a lab P/D recording whose policy sets an SLO of its own (a
+// TTFT target, no TPOT), each variant held at two replicas.
+const staircaseC = "../../internal/engines/analyzers/learnreplay/testdata/goldens/ttft-staircase-c-on/recording.jsonl.gz"
+
+// In replay mode the controller is replayed at the day plan's SLO, as if
+// someone set its SLO analyzer to the page's: a TPOT target that binds
+// decode (10 ms on this recording) has it ask for more decode replicas
+// (Needed) than one that does not, and two targets that do not bind order
+// alike. Planned does not move here: every variant is held at two
+// replicas (TestServeController_PlannedMovesWithTheSLOWhereItBinds is
+// Planned moving on a recording whose ceiling leaves it room). Before, the
+// replay ran once at the server's SLO, and a page SLO moved nothing.
+func TestServeReplay_TheControllerIsReplayedAtThePagesSLO(t *testing.T) {
+	dir := t.TempDir()
+	b, err := os.ReadFile(staircaseC)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "c.jsonl.gz"), b, 0o644))
+	src := &servedSources{recordings: dir, warn: io.Discard}
+	api := whatifapi.New(whatifapi.Config{Resolver: src, WhatifSchema: "schema-v3",
+		Playback: &whatifapi.PlaybackConfig{Source: "c.jsonl.gz", Snapshots: 2, Window: 2 * time.Hour}})
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go api.RunPlayback(ctx)
+	h := api.Handler()
+	var st whatifapi.PlaybackState
+	require.Eventually(t, func() bool {
+		st = replayGet(t, h, nil)
+		return st.Status != whatifapi.PlaybackWarming
+	}, 5*time.Minute, 100*time.Millisecond)
+	require.Equal(t, whatifapi.PlaybackReady, st.Status, st.Detail)
+	// The cursor at the last cycle: the replay runs over the whole recording.
+	require.Eventually(t, func() bool {
+		st = replayGet(t, h, whatifapi.PlaybackRequest{SeekCycle: st.TotalCycles})
+		return st.Inputs != nil && st.FiguresCycle == st.TotalCycles
+	}, 5*time.Minute, 100*time.Millisecond)
+	code, body := apiPost(t, h, "/v1/inputs", st.Inputs)
+	require.Equal(t, http.StatusOK, code, "%s", body)
+	var in whatifapi.InputsResponse
+	require.NoError(t, json.Unmarshal(body, &in))
+
+	// decode is the replayed controller's decode Needed and Planned summed
+	// over the day plan's buckets at a TPOT target, once its replay is done.
+	decode := func(tpot float64) (needed, planned int) {
+		t.Helper()
+		req := whatifapi.DayPlanRequest{InputsID: in.InputsID, Step: "5m", ControllerReplay: whatifapi.ControllerAsShipped,
+			SLO: &whatifapi.SLORequest{TPOT: &whatifapi.Objective{Statistic: "mean", Target: &tpot}}}
+		var plan whatifapi.DayPlanResponse
+		require.Eventually(t, func() bool {
+			code, body := apiPost(t, h, "/v1/dayplan", req)
+			require.Equal(t, http.StatusOK, code, "%s", body)
+			plan = whatifapi.DayPlanResponse{}
+			require.NoError(t, json.Unmarshal(body, &plan))
+			require.NotNil(t, plan.ControllerReplay)
+			require.NotEqual(t, whatifapi.ControllerFailed, plan.ControllerReplay.Status, plan.ControllerReplay.Detail)
+			return plan.ControllerReplay.Status == whatifapi.ControllerDone
+		}, 5*time.Minute, 50*time.Millisecond)
+		for _, b := range plan.Buckets {
+			if c := b.ControllerReplayed; c != nil && c.Needed != nil && c.Planned != nil {
+				needed += c.Needed.Decode
+				planned += c.Planned.Decode
+			}
+		}
+		require.Positive(t, planned, "the replay reached the buckets")
+		return needed, planned
+	}
+	tightX, tightY := decode(0.01)
+	looseX, looseY := decode(2)
+	otherX, otherY := decode(1)
+	t.Logf("decode Needed/Planned over the buckets: 10ms %d/%d, 2s %d/%d, 1s %d/%d", tightX, tightY, looseX, looseY, otherX, otherY)
+	assert.Greater(t, tightX, looseX, "Needed rises at the TPOT target that binds")
+	assert.Equal(t, tightY, looseY, "Planned is held at the variants' two replicas")
+	assert.Equal(t, looseX, otherX, "two targets that do not bind: the same Needed")
+	assert.Equal(t, looseY, otherY, "and the same Planned")
+}

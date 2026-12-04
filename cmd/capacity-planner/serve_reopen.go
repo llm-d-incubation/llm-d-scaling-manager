@@ -54,6 +54,12 @@ func (s *servedSources) SourceVersion(ctx context.Context, req whatifapi.InputsR
 		return "", false
 	}
 	defer func() { _ = f.Close() }()
+	return s.fileVersion(ctx, f, path, previous)
+}
+
+// fileVersion is SourceVersion of f, the file opened under path: the
+// version of the bytes a resolve that opened it reads.
+func (s *servedSources) fileVersion(ctx context.Context, f *os.File, path, previous string) (string, bool) {
 	before, err := f.Stat()
 	if err != nil || !before.Mode().IsRegular() {
 		return "", false

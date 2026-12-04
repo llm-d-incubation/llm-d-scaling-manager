@@ -365,16 +365,28 @@ func (s *Store) fileScaleTarget(namespace, modelID, variantName, accelerator str
 
 	// k1: the measured KV total carried across a flag change, or, if
 	// num_gpu_blocks_override is set (vLLM), an estimate from it.
+	//
+	// The record's KV total is a replica's, as the collector measures it: the
+	// sum over the engine ranks a pod runs. Each flag sizes ONE engine: vLLM
+	// applies --num-gpu-blocks-override to every engine core, and the API
+	// server's num_gpu_blocks is their sum; SGLang applies --max-total-tokens
+	// to every data-parallel worker's pool. So the flag is multiplied by the
+	// ranks one pod runs (localDataParallelSize), as whatif.CapacityTokens
+	// multiplies the SGLang flag. Filed as one engine's, a data-parallel
+	// variant's own-k1 bound and the capacity planner's KV capacity both
+	// priced the replica at one rank. A replica of several pods each running
+	// ranks is still priced at one pod's: the store does not know the pods.
+	ranks := int64(params.localDataParallelSize())
 	switch {
 	case carriedKv > 0:
 		record.TotalKvCapacityTokens = carriedKv
 	case params.NumGpuBlocksOverride > 0:
-		record.NumGpuBlocks = params.NumGpuBlocksOverride
+		record.NumGpuBlocks = params.NumGpuBlocksOverride * ranks
 		record.BlockSize = params.BlockSize
-		record.TotalKvCapacityTokens = params.NumGpuBlocksOverride * params.BlockSize
+		record.TotalKvCapacityTokens = params.NumGpuBlocksOverride * params.BlockSize * ranks
 	case params.TotalKvTokensOverride > 0:
 		// SGLang exposes total KV token capacity directly via --max-total-tokens.
-		record.TotalKvCapacityTokens = params.TotalKvTokensOverride
+		record.TotalKvCapacityTokens = params.TotalKvTokensOverride * ranks
 	}
 
 	// Provide a conservative capacity estimate so that brand-new variants

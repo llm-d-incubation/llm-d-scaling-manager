@@ -90,6 +90,9 @@ type InputsRequest struct {
 	// --rank-mixture-remainder-server); only with the variant and its
 	// remainder spread. It changes the inputsId.
 	RankMixtureRemainderServer bool `json:"rankMixtureRemainderServer,omitempty"`
+	// RankMixtureCoordinatorParts is BacktestRequest's for the main view's
+	// model; only with the variant. It changes the inputsId.
+	RankMixtureCoordinatorParts bool `json:"rankMixtureCoordinatorParts,omitempty"`
 	// TPOTDistMinFitSteps is BacktestRequest's for the main view's TPOT
 	// distribution: absent, the server's default (serve
 	// --tpot-dist-min-fit-steps), else 24. Only with a TPOTModel; another

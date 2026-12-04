@@ -61,6 +61,14 @@ labelled with `model_name`, which the scaling manager filters on:
 > just as it scrapes vLLM. The scaling manager only uses metrics that are in
 > your monitoring backend.
 
+With data parallelism (`--dp-size`, with or without `--enable-dp-attention`),
+SGLang reports the KV cache, the queue, the running requests and the queue
+wait once per data-parallel rank, labelled `dp_rank`. The scaling manager
+reads a pod as the sum of its ranks: their capacities and queues added, the
+utilization weighted by each rank's capacity, and the ranks counted. Keep
+the `dp_rank` label when you relabel or aggregate these series, or a pod is
+read as one rank.
+
 ## Serving-flag mapping
 
 A variant with no live metrics yet (new, or scaled to zero) gets a capacity

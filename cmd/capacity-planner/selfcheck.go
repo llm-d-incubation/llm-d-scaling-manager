@@ -41,24 +41,43 @@ var testReplaySwitches map[string]map[string]bool
 // readStates reads the state at the answer's cycle and, when the answer
 // self-checks, the states at the folds' cuts, in one replay.
 func (f *answerFlags) readStates(ctx context.Context, src learnreplay.Source, q learnreplay.StateQuery, ro learnreplay.ReadOptions) (*learnreplay.State, error) {
-	var also func(int) []int
+	st, early, set, err := learnreplay.StatesRead(ctx, src, f.replayOptions(), q, f.alsoCycles(), ro)
+	f.setEarly(early)
+	f.seriesSet = set
+	return st, err
+}
+
+// alsoCycles picks the earlier cycles the replay reads the state at beside
+// the answer's: replay mode's snapshots, never self-checked, so the folds
+// are not read (servedSources.ResolveCycles); else the folds' cuts where the
+// answer self-checks; else none.
+func (f *answerFlags) alsoCycles() func(int) []int {
 	switch {
 	case f.snapshotPick != nil:
-		// Replay mode's snapshots, never self-checked: the folds are not
-		// read (servedSources.ResolveCycles).
-		also = f.snapshotPick
+		return f.snapshotPick
 	case f.selfCheckOn():
-		also = whatifapi.SelfCheckCycles
+		return whatifapi.SelfCheckCycles
 	}
-	st, early, set, err := learnreplay.StatesRead(ctx, src, f.replayOptions(), q, also, ro)
+	return nil
+}
+
+// setEarly keeps the earlier states alsoCycles picked: the snapshots, or
+// the folds.
+func (f *answerFlags) setEarly(early map[int]*learnreplay.State) {
 	switch {
 	case f.snapshotPick != nil:
 		f.snapshots = early
-	case also != nil:
+	case f.selfCheckOn():
 		f.folds = early
 	}
-	f.seriesSet = set
-	return st, err
+}
+
+// early is the earlier states setEarly kept.
+func (f *answerFlags) early() map[int]*learnreplay.State {
+	if f.snapshotPick != nil {
+		return f.snapshots
+	}
+	return f.folds
 }
 
 // foldFits is the folds' states, priced as the answer's state is.

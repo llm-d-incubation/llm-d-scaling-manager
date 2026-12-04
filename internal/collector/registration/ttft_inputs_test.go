@@ -143,7 +143,8 @@ func TestTTFTInputQueries(t *testing.T) {
 
 // QueueMin is each engine's waiting gauge at its least over the minute, per
 // pod: vLLM's per rank (engine) summed over the pod's ranks, as the queue
-// length sums their peaks; SGLang's a max over duplicate series.
+// length sums their peaks; SGLang's per data-parallel rank (dp_rank) summed
+// the same way.
 func TestQueueMinQuery(t *testing.T) {
 	v := builtQueries(t, inferenceengine.EngineVLLM, QueryQueueMin)[QueryQueueMin]
 	for _, want := range []string{
@@ -156,7 +157,7 @@ func TestQueueMinQuery(t *testing.T) {
 	}
 	s := builtQueries(t, inferenceengine.EngineSGLang, QueryQueueMin)[QueryQueueMin]
 	for _, want := range []string{
-		"max by (model_name, instance, pod) (min_over_time(",
+		"sum by (model_name, instance, pod) (max by (model_name, instance, pod, dp_rank) (min_over_time(",
 		`sglang:num_queue_reqs{namespace="ns"}[1m]`,
 	} {
 		if !strings.Contains(s, want) {
@@ -197,7 +198,7 @@ func TestFlowControlPoolQueries(t *testing.T) {
 	for name, wants := range map[string][]string{
 		QueryFlowControlPoolModels: {"by (inference_pool, model_name, target_model_name)",
 			`llm_d_epp_flow_control_queue_size{namespace="ns",inference_pool!=""}`},
-		QueryFlowControlWaitBuckets: {"sum by (model_name, target_model_name, le) (rate(",
+		QueryFlowControlWaitBuckets: {"sum by (model_name, target_model_name, le) ((rate(", "unless on (namespace, job) ",
 			`llm_d_epp_flow_control_request_queue_duration_seconds_bucket{namespace="ns",outcome="Dispatched"}[` + FlowControlWindow + `]`},
 		QueryFlowControlPoolSaturation: {"max by (inference_pool, stage) (avg_over_time(",
 			`llm_d_epp_flow_control_pool_saturation{namespace="ns"}[` + FlowControlWindow + `]`},

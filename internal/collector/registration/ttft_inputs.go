@@ -128,9 +128,18 @@ func perPodBucketsOnce(bucketMetric string) string {
 
 // sglangPerPodBuckets is perPodBuckets for SGLang: a max, as SGLang's
 // QueryOutputTokensBuckets takes it, so a duplicate series does not double a
-// bucket.
+// bucket. For the tokenizer's histograms, one per server; the scheduler's
+// take sglangRankBuckets.
 func sglangPerPodBuckets(bucketMetric, window string) string {
 	return `max by (model_name, instance, pod, le) (rate(` + bucketMetric + `{namespace="{{.namespace}}"}[` + window + `]))`
+}
+
+// sglangRankBuckets is perPodBuckets for a histogram of SGLang's scheduler,
+// one per data-parallel rank (see sglangRankKey): each bound read once per
+// rank, then summed over the ranks.
+func sglangRankBuckets(bucketMetric, window string) string {
+	return `sum by (model_name, instance, pod, le) (max by (` + sglangRankKey + `, le) (rate(` +
+		bucketMetric + `{namespace="{{.namespace}}"}[` + window + `])))`
 }
 
 // registerTTFTInputQueries registers the queries above, both engines'
@@ -181,12 +190,13 @@ func registerTTFTInputQueries(registry *source.QueryList) {
 		Params:      []string{source.ParamNamespace},
 		Description: "Average engine queue wait per pod (seconds, 1m)",
 	})
-	// A max of the ratio, as SGLang's other means take it (QueryAvgTTFT).
+	// The scheduler's, once per data-parallel rank (see sglangRankKey): the
+	// pod's mean over its ranks, each by its own requests, not the ratio's
+	// max over them.
 	registerForEngine(registry, inferenceengine.EngineSGLang, source.QueryTemplate{
-		Name: QueryAvgQueueTime,
-		Type: source.QueryTypePromQL,
-		Template: `max by (model_name, instance, pod) (rate(sglang:queue_time_seconds_sum{namespace="{{.namespace}}"}[` + TTFTInputWindow + `])` +
-			` / rate(sglang:queue_time_seconds_count{namespace="{{.namespace}}"}[` + TTFTInputWindow + `]))`,
+		Name:        QueryAvgQueueTime,
+		Type:        source.QueryTypePromQL,
+		Template:    sglangRankMean("sglang:queue_time_seconds_sum", "sglang:queue_time_seconds_count", TTFTInputWindow),
 		Params:      []string{source.ParamNamespace},
 		Description: "Average engine queue wait per pod (seconds, 1m) (SGLang)",
 	})
@@ -201,7 +211,7 @@ func registerTTFTInputQueries(registry *source.QueryList) {
 	registerForEngine(registry, inferenceengine.EngineSGLang, source.QueryTemplate{
 		Name:        QueryQueueTimeBuckets,
 		Type:        source.QueryTypePromQL,
-		Template:    sglangPerPodBuckets("sglang:queue_time_seconds_bucket", TTFTInputWindow),
+		Template:    sglangRankBuckets("sglang:queue_time_seconds_bucket", TTFTInputWindow),
 		Params:      []string{source.ParamNamespace},
 		Description: "Engine queue wait histogram per pod (1m rate, one series per bucket) (SGLang)",
 	})
@@ -215,10 +225,9 @@ func registerTTFTInputQueries(registry *source.QueryList) {
 		Description: "Least queue length per pod over the last minute",
 	})
 	registerForEngine(registry, inferenceengine.EngineSGLang, source.QueryTemplate{
-		Name: QueryQueueMin,
-		Type: source.QueryTypePromQL,
-		Template: `max by (model_name, instance, pod) (` +
-			`min_over_time(sglang:num_queue_reqs{namespace="{{.namespace}}"}[` + TTFTInputWindow + `]))`,
+		Name:        QueryQueueMin,
+		Type:        source.QueryTypePromQL,
+		Template:    sglangRankSum(`min_over_time(sglang:num_queue_reqs{namespace="{{.namespace}}"}[` + TTFTInputWindow + `])`),
 		Params:      []string{source.ParamNamespace},
 		Description: "Least queue length per pod over the last minute (SGLang)",
 	})

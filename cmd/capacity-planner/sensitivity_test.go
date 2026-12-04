@@ -10,12 +10,15 @@ import (
 )
 
 // The worked example's rows print the band the page's session shows, in text
-// and in JSON, and it holds the figure.
+// and in JSON, and it holds the figure. The TTFT is read at the operating
+// rate, 12.19 r/s on the decode line the planner reads since v0.14.1
+// (saturation.SwitchITLLineMeanFillSEGate), so it reads 420.0 ms, 375.6 ms
+// at the 11.32 r/s of the line before it.
 func TestSensitivity_TheWorkedExample(t *testing.T) {
 	q := workedTTFT("replicas-to-slo", "--ttft-percentile", "90")
 	text, _ := runCmd(t, q...)
 	assert.Regexp(t, `prefill knee +30\.00 r/s +\[25\.50 \.\. 34\.50\]`, text)
-	assert.Regexp(t, `TTFT p90 +375\.6 ms +\[\d+\.\d \.\. \d+\.\d\] +end to end`, text)
+	assert.Regexp(t, `TTFT p90 +420\.0 ms +\[\d+\.\d \.\. \d+\.\d\] +end to end`, text)
 	assert.Contains(t, text, "(bands: V_P +-15%, a sweep, not a confidence interval)", "one pod has one f")
 
 	out, _ := runCmd(t, append(q, "-o", "json")...)

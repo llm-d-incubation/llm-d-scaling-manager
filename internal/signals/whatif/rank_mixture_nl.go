@@ -85,6 +85,10 @@ type ZPart struct {
 // ZParts is Z measured part by part.
 type ZParts struct {
 	Overhead, Decode, Remainder ZPart
+	// Coordinator is the remainder's and the decode part's steps behind a
+	// coordinator, each fitted on its own series (fitCoordinatorParts);
+	// nil where the switch is off or the window is not wholly behind one.
+	Coordinator *CoordinatorZParts
 }
 
 // fitZPart is one part's line on (x prompt, y seconds): the least-squares
@@ -376,6 +380,9 @@ func FitRankMixtureNL(steps []MixtureStep, o RankMixtureOptions) (RankMixture, R
 	if !noPrompt {
 		if parts, m.BetaUnidentified, err = FitZParts(clean); err != nil {
 			return RankMixture{}, RankMixtureFit{}, err
+		}
+		if o.CoordinatorParts {
+			parts.Coordinator = fitCoordinatorParts(&parts, clean)
 		}
 	}
 	m.Parts = &parts

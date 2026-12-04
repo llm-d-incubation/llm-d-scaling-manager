@@ -9,23 +9,23 @@ REFUSED prefill's TTFT (NoFixedLatency), in 16 buckets: P1 refused a: TooFewLowL
 
 each hour: a fleet that holds every bucket in it (priced again at each), the busiest bucket's own fleet, the fewest pods it had, and the fleet it had judged whole at each bucket's rate
 hour (UTC)        rate mean  rate p95 need P need D busiest    held  had P  had D  
-2026-11-06 02:00      25.81     34.52      -    >=3    D>=3    D>=3      2      2  UNDER (SLO risk), decode only
+2026-11-06 02:00      25.81     34.52      -    >=2    D>=2    D>=2      2      2  decode only: ok
 2026-11-06 03:00      37.64     42.50      -    >=3    D>=3    D>=3      2      2  UNDER (SLO risk), decode only
 
-buckets: 16 sized (9 under, 2 over, 5 match; 13 for the p95 less counting noise, 3 for the mean, 0 for the max), 0 beyond the bound, 0 refused, 0 too little data, 0 no data
+buckets: 16 sized (5 under, 2 over, 9 match; 13 for the p95 less counting noise, 3 for the mean, 0 for the max), 0 beyond the bound, 0 refused, 0 too little data, 0 no data
 needed: to hold every bucket at least 3 decode (prefill not priced); the busiest bucket alone at least 3 decode (prefill not priced), the quietest at least 1 decode (prefill not priced) (each the fewest replicas in all; another mix may serve too)
-replica-hours over the 16 sized buckets: needed 3.25 decode (prefill not priced in 16 of the 16), had 2.67 decode (prefill not priced in 16 of the 16)
-replica-hours held with the scale-up lead, each scale-up's replicas from one lead before their bucket: 3.35 decode (prefill not priced in 16 of the 16)
+replica-hours over the 16 sized buckets: needed 2.92 decode (prefill not priced in 16 of the 16), had 2.67 decode (prefill not priced in 16 of the 16)
+replica-hours held with the scale-up lead, each scale-up's replicas from one lead before their bucket: 3.02 decode (prefill not priced in 16 of the 16)
 had over every bucket with data: 2.67 prefill + 2.67 decode replica-hours, 5.33 GPU-hours (GPUs per replica: 1 prefill, 1 decode)
-hours under (SLO risk): 02:00, 03:00
+hours under (SLO risk): 03:00
 hours over (waste): none
 measured TTFT over its target (p95 190.0 ms): 16 of the 16 buckets the router measured
-flags: RateFromDecodeRows, FewCyclesForP95, PrefillNotPriced, AssumedShape, ExtrapolatedFill, BatchBeyondFit
+flags: RateFromDecodeRows, FewCyclesForP95, PrefillNotPriced, LineNearGate, AssumedShape, ExtrapolatedFill, BatchBeyondFit
 note: Steady state: each bucket is sized as if its rate held. A replica must be Ready when its bucket starts, so it starts one lead time before (prefill 216 s: 15 s to detect, 141 s to start (the p90 of the starts learned), 60 s before its readings count, decode 186 s: 15 s to detect, 110 s to start (the p90 of the starts learned), 60 s before its readings count): held is each role's most need over the bucket and every bucket that starts within its lead after it ends, and the held replica-hours count each scale-up's replicas from one lead before their bucket. The verdicts judge the need, not the held fleet.
 note: Each bucket is sized for the p95 less counting noise (the p95 less a steady one-minute rate's Poisson spread, var - share x mean/60, the share of it readings closer than a minute hold) of its cycles' rates. A p95 needs 20 cycles in the bucket; with fewer the bucket is sized for its mean, which is less conservative (FewCyclesForP95).
 note: Needed is the fewest replicas whose fleet limit, at the SLO and headroom 0.85, reaches the rate: the fewest in all, ties to fewer decode (POST /v1/size's search, whatifapi.SmallestFleet). Another mix may serve the rate too. The fleet the bucket had is judged as one fleet at the same rate: under when its limit falls short, over when one replica fewer of either role would still serve it.
 note: An hour's need, and the peak, is a fleet that holds every sized bucket in it, priced again at each bucket's rate and shape: the cheapest of the buckets' own fleets that holds them all, in the order a bucket's need is chosen, else each role's most over them. It is not searched for the cheapest: a smaller mix may hold them too. The busiest bucket's own fleet is given beside it (busiest); it need not hold a bucket of a lower rate but longer requests.
 note: A bucket with fewer than 30 requests is not sized (too little data); a bucket no cycle fell in has no data.
-note: Had is the median serving pods of the priced prefill and decode variants over the bucket's cycles; the rate is the model's. A bucket in which another variant also served is flagged OtherVariantsServed. The prefix hit rate is reported, not priced.
+note: Had is the median serving pods of the priced prefill and decode variants over the bucket's cycles; the rate is the model's. A bucket in which another variant also served is flagged OtherVariantsServed. The prefix hit rate is the decode rows', reported, not priced: a bucket's whole prompt is netted by the prefill pods' computed-token hit, and with the replay's slo-ttft-prefix-attention switch on its prefill work is the prompt those pods computed over the bucket's own cycles.
 note: Experimental TTFT model v2nl-line (rank-mixture-nl-line) asked: it abstained on this source (the experimental TTFT model rank-mixture-nl-line fits against the router's measured TTFT mean and p90 and the prefill ranks' own rates on stationary steps: of the fit window's 16 steps, 16 read no router TTFT, 0 no prefill rank's rate and 0 were not stationary), so the planner's own prices every bucket.
 note: Where prefill is not priced, decode is sized on its own limit alone: a lower bound (at least). The fleet's limit, which decode admission can hold down, is not priced.

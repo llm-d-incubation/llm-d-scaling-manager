@@ -191,6 +191,19 @@ start:
       kubectl -n ${PROM_NS} port-forward svc/${PROM_SVC} 9090:9090 &
       bin/capacity-planner serve --prometheus http://localhost:9090 --namespace ${NAMESPACE} --kube-state-metrics \
         --engine vllm --engine-args "${ENGINE_ARGS}"
+  grafana:
+    note: |
+      Through a Grafana data source. GRAFANA is Grafana's address, https only; DS_UID is the Prometheus data source's UID.
+      The token file holds the service-account token alone and is created readable by you alone (umask 077); read -s
+      keeps the token off the screen and out of the shell history.
+    run: |
+      export GRAFANA=https://<grafana host>
+      export DS_UID=<data source UID>
+      export NAMESPACE=<model namespace>
+      export ENGINE_ARGS="<the decode Deployment's engine arguments, space-separated>"
+      read -rs -p "Grafana token: " TOKEN && (umask 077 && printf '%s' "${TOKEN}" > grafana-token); unset TOKEN
+      bin/capacity-planner serve --prometheus ${GRAFANA}/api/datasources/proxy/uid/${DS_UID} --bearer-token-file grafana-token \
+        --namespace ${NAMESPACE} --kube-state-metrics --engine vllm --engine-args "${ENGINE_ARGS}"
   recordings:
     note: |
       From recordings you saved with the record guide. Put each recording `generate` wrote (run.jsonl.gz) in one
@@ -242,9 +255,9 @@ replay:
       cp my-day.jsonl.gz recordings/
   serve:
     note: |
-      Play it back. The targets are what the panel starts from, and what the replayed controller runs at, where the
-      recording's scaling policy sets no SLO: TTFT as 8s@p90 (p90 when no statistic is given), TPOT as 50ms (the mean)
-      or 60ms@p90. Six snapshots of a 24-hour day fit in 8Gi; more snapshots need more. It listens on 127.0.0.1:8080
+      Play it back. The targets are what the panel starts from where the recording's scaling policy sets no SLO, and
+      so what the replayed controller first runs at: TTFT as 8s@p90 (p90 when no statistic is given), TPOT as 50ms
+      (the mean) or 60ms@p90. Six snapshots of a 24-hour day fit in 8Gi; more snapshots need more. It listens on 127.0.0.1:8080
       until Ctrl-C.
     run: |
       bin/capacity-planner serve --recordings ./recordings --replay my-day.jsonl.gz \
@@ -263,9 +276,10 @@ replay:
   ready:
     note: |
       The server reads the recording once, at every snapshot, when it starts: about 2 minutes for a 24-hour day on a
-      22-CPU machine, longer on a laptop. Wait for status ready.
+      22-CPU machine, longer on a laptop. Wait for status ready. Status failed means the recording cannot be played,
+      and detail says why.
     run: |
-      curl -s http://127.0.0.1:8080/v1/replay | jq '{status, readSeconds, totalCycles, resolved}'
+      curl -s http://127.0.0.1:8080/v1/replay | jq '{status, detail, readSeconds, totalCycles, resolved}'
   open:
     note: The capacity panel. If neither command opens a browser, paste the address into one.
     run: |

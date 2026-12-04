@@ -21,11 +21,31 @@ import (
 // a coarse bucket is read at its upper edge: the mean bound needs the sum of
 // the very requests the buckets count. A row with no finite ITL, or edges
 // another row does not share, is left out. ok is false with no row left.
-func engineTPOTWindow(rows []domain.ReplicaMetrics, roles map[string]string) (whatif.TPOTWindow, bool) {
+//
+// The buckets count time per output token, so each row's ITL is read per
+// token too (domain.ReplicaMetrics.ITLPerToken at steps' step and kOf's k,
+// the rule the ITL line reads): under speculative decoding a step emits
+// 1 + the accepted drafts, and a per-step mean over per-token buckets put the
+// window's mean that factor high and every R_q ratio that factor low. A row
+// whose reading the rule withholds is left out. A nil steps or kOf reads the
+// zero step or k.
+func engineTPOTWindow(rows []domain.ReplicaMetrics, roles map[string]string,
+	steps func(variant string) domain.ITLStep, kOf whatif.MaxAccepted) (whatif.TPOTWindow, bool) {
 	var w whatif.TPOTWindow
 	for _, rm := range rows {
 		if len(rm.TPOTBuckets) == 0 || rm.ITLState() != domain.ITLFinite ||
 			domain.CanonicalRole(roles[rm.VariantName]) == domain.RolePrefill {
+			continue
+		}
+		var step domain.ITLStep
+		if steps != nil {
+			step = steps(rm.VariantName)
+		}
+		if kOf != nil {
+			step.MaxAccepted = kOf(rm.VariantName)
+		}
+		perToken, why := rm.ITLPerToken(step)
+		if why != domain.ITLKept {
 			continue
 		}
 		if w.Buckets == nil {
@@ -44,7 +64,7 @@ func engineTPOTWindow(rows []domain.ReplicaMetrics, roles map[string]string) (wh
 		}
 		count := rm.TPOTBuckets[len(rm.TPOTBuckets)-1].Rate
 		w.Count += count
-		w.Sum += count * rm.AvgITL
+		w.Sum += count * perToken.AvgITL
 	}
 	return w, w.Buckets != nil
 }

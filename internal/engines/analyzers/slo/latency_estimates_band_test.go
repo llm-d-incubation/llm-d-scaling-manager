@@ -27,7 +27,7 @@ func TestLatencyEstimates_TheV2FiguresCarryThePlannersBand(t *testing.T) {
 	// ObserveModelInputs, raced the switches this test sets and the TPOT it
 	// writes below, and could land after them (the refit's zero default
 	// ratio then dropped the planner's TPOT p90 and p95).
-	a := New(nil, nil).WithModelRefits(ModelRefitEvery, false)
+	a := tableOff(t, New(nil, nil).WithModelRefits(ModelRefitEvery, false))
 	// The v2 TTFT fitted as the planner's default, v2nl-line, before the
 	// window opens.
 	require.NoError(t, a.SetSwitchesForReplay(map[string]bool{SwitchV2NLLine: true}))

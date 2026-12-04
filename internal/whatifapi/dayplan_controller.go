@@ -24,6 +24,12 @@ type SeriesController struct {
 	// TTFTSeconds and TPOTSeconds are the latency the controller predicted
 	// at the running replicas, by statistic.
 	TTFTSeconds, TPOTSeconds map[string]float64
+	// SizedBy and Paths are, by role, the analyzers whose need the
+	// composite chose the replicas from and the decision paths that chose
+	// it (llmsm_composite_contributor; the replayed controller's
+	// domain.VariantCapacity.Contributors and Reason), each sorted; nil
+	// where the source does not say.
+	SizedBy, Paths map[string][]string
 }
 
 // DayController is what the controller published over a bucket's cycles,
@@ -50,6 +56,13 @@ type DayController struct {
 	// (llmsm_slo_predicted_ttft_seconds, _tpot_seconds).
 	TTFT map[string]float64 `json:"ttft,omitempty"`
 	TPOT map[string]float64 `json:"tpot,omitempty"`
+	// SizedBy names, by role, every analyzer whose need the composite
+	// chose X from on any cycle of the bucket, and Paths every decision
+	// path that chose it (C0-agree, C1-single, C4-no-signal), each sorted:
+	// a model whose listed throughput analyzer sized nothing reads
+	// saturation alone here. Absent where no cycle said.
+	SizedBy map[string][]string `json:"sizedBy,omitempty"`
+	Paths   map[string][]string `json:"paths,omitempty"`
 }
 
 // controllerOf is what the controller published over samples, nil when no
@@ -59,6 +72,7 @@ type DayController struct {
 func controllerOf(samples []SeriesSample) *DayController {
 	var sp, sd, pp, pd []int
 	short := map[string]map[string]bool{}
+	sizedBy, paths := map[string]map[string]bool{}, map[string]map[string]bool{}
 	ttft, tpot := map[string][]float64{}, map[string][]float64{}
 	read := false
 	for _, x := range samples {
@@ -82,6 +96,8 @@ func controllerOf(samples []SeriesSample) *DayController {
 				}
 			}
 		}
+		addNames(sizedBy, c.SizedBy)
+		addNames(paths, c.Paths)
 		for k, v := range c.TTFTSeconds {
 			ttft[k] = append(ttft[k], v)
 		}
@@ -89,7 +105,7 @@ func controllerOf(samples []SeriesSample) *DayController {
 			tpot[k] = append(tpot[k], v)
 		}
 	}
-	read = len(sp) > 0 || len(pp) > 0 || len(short) > 0 || len(ttft) > 0 || len(tpot) > 0
+	read = len(sp) > 0 || len(pp) > 0 || len(short) > 0 || len(ttft) > 0 || len(tpot) > 0 || len(sizedBy) > 0
 	if !read {
 		return nil
 	}
@@ -107,6 +123,31 @@ func controllerOf(samples []SeriesSample) *DayController {
 		out.Short[role] = slices.Sorted(maps.Keys(set))
 	}
 	out.TTFT, out.TPOT = mediansOf(ttft), mediansOf(tpot)
+	out.SizedBy, out.Paths = sortedNames(sizedBy), sortedNames(paths)
+	return out
+}
+
+// addNames adds each role's names of by to set.
+func addNames(set map[string]map[string]bool, by map[string][]string) {
+	for role, names := range by {
+		for _, n := range names {
+			if set[role] == nil {
+				set[role] = map[string]bool{}
+			}
+			set[role][n] = true
+		}
+	}
+}
+
+// sortedNames is each role's names of set, sorted; nil for none.
+func sortedNames(set map[string]map[string]bool) map[string][]string {
+	if len(set) == 0 {
+		return nil
+	}
+	out := make(map[string][]string, len(set))
+	for role, names := range set {
+		out[role] = slices.Sorted(maps.Keys(names))
+	}
 	return out
 }
 

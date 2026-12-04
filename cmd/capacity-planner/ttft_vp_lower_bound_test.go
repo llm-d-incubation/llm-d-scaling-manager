@@ -44,7 +44,9 @@ func TestLowerBoundVPTTFT_UnderALowerBoundKneeIsNoKnownMiss(t *testing.T) {
 	s := lowerBoundReport(t, rec, "3")
 	v := s.Verdict
 	assert.Equal(t, whatifapi.VerdictNotJudged, v.Verdict, v.Summary)
-	assert.Contains(t, v.Summary, "TTFT p95 is 14.5 s against a 200 ms target")
+	// 14.6 s on the decode line the planner reads since v0.14.1
+	// (saturation.SwitchITLLineMeanFillSEGate), 14.5 s before it.
+	assert.Contains(t, v.Summary, "TTFT p95 is 14.6 s against a 200 ms target")
 	assert.Contains(t, v.Summary, "it is priced from a lower bound of V_P, which can read it high, so the miss is not known; "+
 		"--assume-vp states a V_P to price it")
 	assert.NotContains(t, v.Summary, "at most")
@@ -77,12 +79,12 @@ func TestLowerBoundVPTTFT_UnderALowerBoundKneeIsNoKnownMiss(t *testing.T) {
 		"the floor is priced from a lower bound of V_P, which can read it high"), "%+v", s.Capacity.MaxAtSLO)
 
 	txt, _ := runCmd(t, "at-replicas", "--recording", rec, "--load-seen", "3")
-	assert.Contains(t, txt, " 14545/18.4 @3.00 LV")
+	assert.Contains(t, txt, " 14551/19.2 @3.00 LV")
 	assert.Contains(t, txt, "LV a TTFT over its target priced from a lower bound of V_P")
 	assert.NotContains(t, txt, "UNDER-PROVISIONED")
 	assert.NotContains(t, txt, "<=")
 	assert.NotContains(t, txt, "upper bound")
-	assert.Contains(t, txt, "TTFT p95 is 14545.4 ms, over 200.0 ms, but not judged: it is priced from a lower bound of V_P")
+	assert.Contains(t, txt, "TTFT p95 is 14551.3 ms, over 200.0 ms, but not judged: it is priced from a lower bound of V_P")
 	assert.NotContains(t, txt, "is at most")
 }
 

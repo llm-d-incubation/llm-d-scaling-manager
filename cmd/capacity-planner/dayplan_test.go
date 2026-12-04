@@ -168,7 +168,7 @@ func dayJSON(t *testing.T, args ...string) (*whatifapi.DayPlanResponse, int) {
 // bound, with no prefill figure, and a refused decode knee sizes nothing,
 // names why and exits 3.
 func TestDayPlanStaircaseRefusals(t *testing.T) {
-	fallbackOff(t)
+	pinnedLineOff(t)
 	onlyDecode, code := dayJSON(t, "--recording", stair("ttft-staircase-b-on"))
 	assert.Equal(t, 3, code)
 	require.Len(t, onlyDecode.Refused, 1)
@@ -224,7 +224,7 @@ func TestDayPlanStaircaseRefusals(t *testing.T) {
 // every bucket (three-pods: 17 prefill + 1 decode at the busiest). Asked
 // with no TPOT, the same.
 func TestDayPlanUnpricedDecodeSizesNothing(t *testing.T) {
-	fallbackOff(t)
+	pinnedLineOff(t)
 	for name, c := range map[string]struct {
 		recording, tpot string
 		want            []string
@@ -578,7 +578,8 @@ func TestDayPlanStaircaseNeededTotalRises(t *testing.T) {
 // the day the fewest replicas in all are 3 prefill and 2 decode for 17.97
 // r/s; the fleet that ran, 2 prefill and 3 decode, as many in all, serves it
 // too, so the bucket is no SLO risk, though prefill alone (2 against 3) reads
-// short. At 10:15 the fewest in all are 1 prefill and 2 decode, where a
+// short. At 10:15 the fewest in all are 1 prefill and 1 decode (1 + 2 on
+// the decode line before saturation.SwitchITLLineMeanFillSEGate), where a
 // search fixing decode at its own floor first found 3 + 1. Every verdict is
 // the had fleet's limit against the rate.
 func TestDayPlanVerdictIsTheFleetItHad(t *testing.T) {
@@ -599,7 +600,7 @@ func TestDayPlanVerdictIsTheFleetItHad(t *testing.T) {
 	require.NotNil(t, b.HadLimit.Value)
 	assert.GreaterOrEqual(t, *b.HadLimit.Value, *b.SizedRate, "the fleet it had serves the rate")
 	assert.NotEqual(t, whatifapi.DayVerdictUnder, b.Verdict)
-	assert.Equal(t, whatifapi.DayNeeded{Prefill: ptrInt(1), Decode: 2}, *at("10:15").Needed, "the fewest in all, not 3 + 1")
+	assert.Equal(t, whatifapi.DayNeeded{Prefill: ptrInt(1), Decode: 1}, *at("10:15").Needed, "the fewest in all, not 3 + 1")
 	for _, x := range p.Buckets {
 		if x.Status != whatifapi.BucketSized {
 			continue

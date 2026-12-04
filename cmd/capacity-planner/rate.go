@@ -123,7 +123,8 @@ func sloToRate(ctx context.Context, args []string, out, warn io.Writer) error {
 			}
 			if a.result != nil {
 				w.Roles = append(w.Roles, wireRole{Role: "decode", Variant: a.pv.state.Variant, Inputs: in,
-					Results: wireResults{Rate: validated(toWire(a.result, unitRate), a.pv.rateValidation(a.result))}})
+					Results: wireResults{Rate: withSaturationEvents(validated(toWire(a.result, unitRate), a.pv.rateValidation(a.result)),
+						f.saturationEvents, a.pv.state.SaturationEvents)}})
 			}
 			w.Roles = append(w.Roles, a.wireTTFT()...)
 		}

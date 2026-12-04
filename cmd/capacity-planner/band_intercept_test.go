@@ -19,9 +19,11 @@ func TestBandInterceptSwitch(t *testing.T) {
 		"--model", "model-02", "--tpot-percentile", "90", "--assume-tpot-ratio", "1.3", "-o", "json"}, workedShape)
 	run := func(on bool) (wireOutput, string) {
 		// The calibration off (saturation.SwitchITLBandConformal), so
-		// the band is the bootstrap's alone.
+		// the band is the bootstrap's alone, and the line the one the
+		// band was pinned on, gated on the fill's spread
+		// (saturation.SwitchITLLineMeanFillSEGate off).
 		testReplaySwitches = map[string]map[string]bool{learnreplay.PackageSaturation: {saturation.SwitchITLBandIntercept: on,
-			saturation.SwitchITLBandConformal: false}}
+			saturation.SwitchITLBandConformal: false, saturation.SwitchITLLineMeanFillSEGate: false}}
 		defer func() { testReplaySwitches = nil }()
 		out, code := runCmd(t, args...)
 		if code != 0 {
@@ -52,14 +54,17 @@ func TestBandInterceptSwitch(t *testing.T) {
 }
 
 // With --assume-itl-b floor, the text says the bands draw B only where they
-// do: off, it keeps the words from before the switch.
+// do: off, it keeps the words from before the switch. The line is gated on
+// the fill's spread (saturation.SwitchITLLineMeanFillSEGate off), which pins
+// pinnedRecording on the default intercept, so B is the floor's.
 func TestBandInterceptSwitch_FloorWords(t *testing.T) {
 	const (
 		held  = "the slope refitted through it on the same readings; the bands hold B fixed"
 		drawn = "the bands draw B from the readings, held under the floor, so mostly below it"
 	)
 	run := func(on bool) string {
-		testReplaySwitches = map[string]map[string]bool{learnreplay.PackageSaturation: {saturation.SwitchITLBandIntercept: on}}
+		testReplaySwitches = map[string]map[string]bool{learnreplay.PackageSaturation: {saturation.SwitchITLBandIntercept: on,
+			saturation.SwitchITLLineMeanFillSEGate: false}}
 		defer func() { testReplaySwitches = nil }()
 		out, code := runCmd(t, "replicas-to-slo", "--recording", pinnedRecording, "--assume-itl-b", "floor")
 		if code != 0 {

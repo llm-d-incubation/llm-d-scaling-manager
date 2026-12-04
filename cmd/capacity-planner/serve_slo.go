@@ -74,9 +74,10 @@ func withServerSLO(p whatifapi.PolicyInfo, ttft, tpot *whatifapi.PolicyObjective
 	return p
 }
 
-// controllerSLO is the server's targets as the objectives the replayed
-// controller runs at where the recording's policy sets none
-// (steadystate.ControllerReplayOptions.SLO), nil where it gets neither.
+// controllerSLO is the page's targets (whatifapi.ControllerSLO) as the
+// objectives the replayed controller runs at in place of the recording
+// policy's (steadystate.ControllerReplayOptions.SLO), nil where it gets
+// neither.
 // Only what a controller's policy can state is carried: a TPOT target as a
 // mean, and a TTFT target at a whole percentile from p50 to p99
 // (config.SLOPolicy.Validate). A target outside that is left out of the

@@ -41,7 +41,9 @@ import (
 //   - Utilization fractions (KvCacheUsage, KvUsageInstant, KvUsageMean) are recomputed as
 //     Σtokens/Σcapacity rather than averaged, so an instance with a larger cache
 //     weighs proportionally more. Without capacity to weigh by they fall back to
-//     the plain mean.
+//     the plain mean. The KV capacity, the tokens in use and the fractions are
+//     taken over the instances that read their KV cache (kvRanks): an unread
+//     instance is no reading, not an empty cache.
 //   - The busiest rank's queue and utilization (MaxRankQueueLength,
 //     MaxRankKvCacheUsage) take the max over the instances: they describe one
 //     engine, the fullest, which the saturation guards judge. The capacity
@@ -91,6 +93,32 @@ func collapseToPods(instances []domain.ReplicaMetrics) []domain.ReplicaMetrics {
 		pods = append(pods, mergePodInstances(byPod[k]))
 	}
 	return pods
+}
+
+// kvRanks is the rows of one pod whose KV reading its KV figures are taken
+// over: the rows that read their KV cache (KvCacheUsageKnown), or every row
+// where none did.
+//
+// A rank with no KV reading reads a utilization of 0 and no tokens in use
+// (collector.attributeInstance), while its capacity is still known from the
+// cache config. Summed in, its whole cache read as empty: the pod's demand
+// counted only the ranks that reported, against the capacity of all of them,
+// and its utilization was diluted by the missing rank. An unread rank is no
+// reading, so it adds neither tokens nor capacity, and the pod's KV figures
+// are those of the ranks that read one. Its KvCacheUsageKnown stays false.
+// Where no rank read one there is nothing to take them over, and the pod
+// keeps them as one unread row keeps its own.
+func kvRanks(group []domain.ReplicaMetrics) []domain.ReplicaMetrics {
+	read := make([]domain.ReplicaMetrics, 0, len(group))
+	for _, m := range group {
+		if m.KvCacheUsageKnown {
+			read = append(read, m)
+		}
+	}
+	if len(read) == 0 {
+		return group
+	}
+	return read
 }
 
 // podModel is the merge key: one pod's ranks OF ONE MODEL.
@@ -175,6 +203,17 @@ func mergePodInstances(group []domain.ReplicaMetrics) domain.ReplicaMetrics {
 	// mean nor an idle window.
 	itlAllEmpty, itlNoneAbsent, itlEmptyGenerated := true, true, false
 	itlFinite := make([]domain.ReplicaMetrics, 0, len(group))
+	// The ranks whose KV reading the pod's KV figures are taken over: every
+	// rank that read one, or every rank where none did (see kvRanks).
+	kvRows := kvRanks(group)
+	for _, m := range kvRows {
+		pod.NumGpuBlocks += m.NumGpuBlocks
+		pod.TotalKvCapacityTokens += m.TotalKvCapacityTokens
+		pod.TokensInUse += m.TokensInUse
+		weightedKvUsage += m.KvCacheUsage * float64(m.TotalKvCapacityTokens)
+		weightedKvInstant += m.KvUsageInstant * float64(m.TotalKvCapacityTokens)
+		weightedKvMean += m.KvUsageMean * float64(m.TotalKvCapacityTokens)
+	}
 	for _, m := range group {
 		pod.KvUsageInstantKnown = pod.KvUsageInstantKnown && m.KvUsageInstantKnown
 		pod.KvUsageMeanKnown = pod.KvUsageMeanKnown && m.KvUsageMeanKnown
@@ -200,12 +239,9 @@ func mergePodInstances(group []domain.ReplicaMetrics) domain.ReplicaMetrics {
 		pod.MaxRankCapacityQueueLength = max(pod.MaxRankCapacityQueueLength, m.BusiestRankCapacityQueue())
 		pod.LandedQueueLength += m.LandedQueueLength
 		pod.MaxRankLandedQueueLength = max(pod.MaxRankLandedQueueLength, m.BusiestRankLandedQueue())
-		pod.NumGpuBlocks += m.NumGpuBlocks
-		pod.TotalKvCapacityTokens += m.TotalKvCapacityTokens
 		// Ranks(), not EngineRanks: a row without a cache_config_info series
 		// is still one engine, and the pod still has one rank per row.
 		pod.EngineRanks += m.Ranks()
-		pod.TokensInUse += m.TokensInUse
 		pod.QueueLength += m.QueueLength
 		// The busiest rank of the pod is the busiest rank of its busiest
 		// row: a max, as the per-pod query takes it over ranks behind one
@@ -217,10 +253,6 @@ func mergePodInstances(group []domain.ReplicaMetrics) domain.ReplicaMetrics {
 		pod.GenerationTokenRate += m.GenerationTokenRate
 		pod.RunningRequests += m.RunningRequests
 		pod.PreemptionRate += m.PreemptionRate
-
-		weightedKvUsage += m.KvCacheUsage * float64(m.TotalKvCapacityTokens)
-		weightedKvInstant += m.KvUsageInstant * float64(m.TotalKvCapacityTokens)
-		weightedKvMean += m.KvUsageMean * float64(m.TotalKvCapacityTokens)
 	}
 
 	if !pod.CapacityQueueKnown {
@@ -240,9 +272,9 @@ func mergePodInstances(group []domain.ReplicaMetrics) domain.ReplicaMetrics {
 		pod.KvUsageInstant = weightedKvInstant / capacity
 		pod.KvUsageMean = weightedKvMean / capacity
 	} else {
-		pod.KvCacheUsage = mean(group, func(m domain.ReplicaMetrics) float64 { return m.KvCacheUsage })
-		pod.KvUsageInstant = mean(group, func(m domain.ReplicaMetrics) float64 { return m.KvUsageInstant })
-		pod.KvUsageMean = mean(group, func(m domain.ReplicaMetrics) float64 { return m.KvUsageMean })
+		pod.KvCacheUsage = mean(kvRows, func(m domain.ReplicaMetrics) float64 { return m.KvCacheUsage })
+		pod.KvUsageInstant = mean(kvRows, func(m domain.ReplicaMetrics) float64 { return m.KvUsageInstant })
+		pod.KvUsageMean = mean(kvRows, func(m domain.ReplicaMetrics) float64 { return m.KvUsageMean })
 	}
 
 	pod.AvgInputTokens = weightedByRequestRate(group, func(m domain.ReplicaMetrics) float64 { return m.AvgInputTokens })

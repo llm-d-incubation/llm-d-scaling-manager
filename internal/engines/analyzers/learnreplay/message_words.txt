@@ -52,6 +52,7 @@
 /bridge
 /etc/scaling-manager-prometheus-ca/ca.crt
 /mu
+/sat
 /tmp
 /tmp/
 /u
@@ -242,6 +243,7 @@ Generate
 Give
 GlobalTPOTRatio
 Go
+Grafana
 Grant
 Greedy-by-score
 GreedyByScore
@@ -280,6 +282,7 @@ KUEUE_NAMESPACE
 KV
 KV-cache
 KV-deferral
+KVBelowContext
 KVBoundSlots
 KVDeferralOutside
 KVreq
@@ -601,6 +604,7 @@ VPShapeMoved
 V_P
 Variant
 Variants
+Viewer
 W
 WARNING
 WATCH_NAMESPACE
@@ -668,6 +672,7 @@ accel|
 accepted
 acceptedPerStep
 accepts
+access
 account
 across
 acting
@@ -842,6 +847,7 @@ batchCapPlateaus
 batchCapSource
 batchCaps
 be
+bearer
 because
 become
 becomes
@@ -1016,6 +1022,7 @@ collect
 collecting
 collinear
 combined
+combined-phases
 come
 comes
 comma-separated
@@ -1092,6 +1099,7 @@ controller-namespace-unverified
 controllers
 cooldown
 cooldowns
+coordinator
 copy
 corrupt
 cost
@@ -1126,6 +1134,8 @@ current-replicas
 currentNeedGPUs
 currentReplicas
 curve
+curveCycles
+curveStart
 cutTokens
 cv
 cvSource
@@ -1160,9 +1170,11 @@ decode-at-mu
 decode-at-planner-fill
 decode-burst-fill
 decode-fallback-line
+decode-fill-mean-kv
 decode-knee
 decode-landed-queue-needs-a-bound
 decode-only
+decode-phase
 decode-pods
 decode-queue-unknown
 decode-request-rate
@@ -1426,8 +1438,10 @@ expert_parallel
 expert_parallel_size
 experts
 experts_int8
+expired
 explain
 explains
+exponent
 export
 exported
 exported_namespace
@@ -1763,6 +1777,7 @@ inferred
 infers
 infinite
 info
+informative
 infrastructure
 inline
 input
@@ -1808,6 +1823,7 @@ itl-aggregated-sizes
 itl-aggregated-spec-unknown
 itl-band
 itl-band-conformal
+itl-band-held-tier
 itl-band-intercept
 itl-baseline-stamped
 itl-batch-term
@@ -1822,6 +1838,7 @@ itl-line
 itl-line-at-floor
 itl-line-borrowed
 itl-line-fits-aggregated
+itl-line-mean-fill-se-gate
 itl-line-none
 itl-line-row-weighted
 itl-mean
@@ -1901,6 +1918,7 @@ k2-batch-held-at-itl-target
 k2-compute
 k2-decision
 k2-decode-budget-at-computed-prompt
+k2-derived-window-median
 k2-first-reading-waits-for-a-second
 k2-held-dropped
 k2-itl-bound
@@ -1918,6 +1936,7 @@ k2BatchBound
 k2Borrows
 k2ComputeBound
 k2Cycles
+k2DerivedWindow
 k2Forgotten
 k2History
 k2Logged
@@ -1940,6 +1959,7 @@ kSpreadOverThreshold
 kSpreadThreshold
 keda
 keda-hpa-
+keda-hpa-NAME
 keda-namespace
 kedaNamespace
 keep
@@ -1995,6 +2015,9 @@ kueue.releaseToNonReclaimingLenders
 kueueBorrow
 kueueBorrowedGPUs
 kueueNamespace
+kv
+kv-below-context
+kv-below-context-ended
 kv-bound
 kv-cache-utilization-scorer
 kv-per-request-above-context
@@ -2003,12 +2026,14 @@ kv-per-request-output-dispersion
 kvCacheThreshold
 kvCacheUsagePct
 kvCeiling
+kvContextLogged
 kvFromInstant
 kvFullPods
 kvMaxToMean
 kvPullWait
 kvReqFleet
 kvReqPerSeq
+kvTokensPerRank
 kvTokensPerRequest
 kvUsageDemand
 kvUsageInstant
@@ -2133,6 +2158,9 @@ llm-d.ai/model-namespace
 llm-d.ai/role
 llm-d.ai/utilization-share-transfer
 llm_config
+llm_d_coordinator_execution_path_total
+llm_d_coordinator_request_error_total
+llm_d_coordinator_upstream_request_total
 llm_d_disagg_sidecar_prefill_duration_seconds_count
 llm_d_disagg_sidecar_prefill_duration_seconds_sum
 llm_d_epp_flow_control_capacity_utilization_bytes
@@ -2218,6 +2246,7 @@ loadImbalance
 loadImbalance.idleKvUsage
 loadLight
 loaded
+loads
 localQueueDemand
 locator.New
 lockstep
@@ -2232,6 +2261,8 @@ long
 longer
 longest
 longestQueuedRun
+lookup
+lookupMicroseconds
 loop
 lose
 lost
@@ -2281,6 +2312,7 @@ max-num-seqs
 maxAgeSeconds
 maxBytes
 maxHeadroomReplicas
+maxModelLen
 maxNumActiveSeqs
 maxNumSeqs
 maxRatio
@@ -2319,6 +2351,7 @@ meets
 mem_fraction_static
 memory
 memory-bound
+memoryFloor
 memory_layout
 metric
 metricName
@@ -2603,6 +2636,7 @@ objective
 observation
 observations
 observe
+observeOnly
 observed
 observed/historical/derived
 observedGPS
@@ -2727,6 +2761,7 @@ parse
 parsed
 parses
 part
+part-of
 partner
 parts
 pass
@@ -2771,6 +2806,7 @@ period
 persist
 persisted
 phase
+phases
 physical
 physicalGroups
 physicsKey
@@ -3387,6 +3423,7 @@ server
 servers
 serves
 service
+service-account
 service-line
 serviceable
 serving
@@ -3456,6 +3493,7 @@ sigmaOK
 signal
 signals
 silent
+simulator
 since
 single
 single-accelerator
@@ -3465,6 +3503,7 @@ sit
 size
 sized
 sized-rate
+sizedBy
 sizedRate
 sizedRates
 sizedSeconds
@@ -3537,6 +3576,7 @@ slo-ttft-sizes-prefill
 slo-ttft-tier-kv-wait
 slo-ttft-tier-load
 slo-ttft-variant
+slo-v2-coordinator-parts
 slo-v2-empty-gate-abstains
 slo-v2-fit-p90-closure
 slo-v2-held-out-fold-spread
@@ -3547,6 +3587,7 @@ slo-v2-measured-shape
 slo-v2-nl-line
 slo-v2-per-request-slope
 slo-v2-remainder-spread
+slo-v2-share-load-curve
 slo-v2-slowest-pod
 slo-v2-structural
 slo-v2-structural-level
@@ -3577,6 +3618,7 @@ smoothed
 snapshot
 snapshotAge
 so
+solve
 some
 something
 sorted
@@ -3906,6 +3948,7 @@ twice
 two
 type
 types
+u
 uid
 unaffected
 unassigned
@@ -3957,6 +4000,7 @@ update
 updated
 updating
 upper
+upstream
 urgent
 us
 usable
@@ -3994,6 +4038,7 @@ v2
 v2-mix
 v2nl-line
 v2w2
+v2w3
 vLLM
 v_head_dim
 va

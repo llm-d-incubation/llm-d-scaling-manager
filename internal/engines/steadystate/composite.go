@@ -122,12 +122,16 @@ func composeSignal(
 
 		d := allocation.ResolveSO(eligibleAnalyzers, sat, vc.VariantName)
 		vc.Reason = string(d.Path)
+		vc.Contributors = nil
+		if len(d.Contributors) > 0 {
+			vc.Contributors = slices.Sorted(slices.Values(d.Contributors))
+		}
 		for _, name := range d.Contributors {
 			contributors[name] = true
 		}
 		role := domain.RoleOfVC(vc)
 		if _, ok := satDemand[role]; ok {
-			byRole[role] = append(byRole[role], newVariantNeed(len(compositeVCs), vc, d))
+			byRole[role] = append(byRole[role], newVariantNeed(len(compositeVCs), vc, d, scaleUp))
 		}
 
 		logger.V(logging.VERBOSE).Info("composite-contributors",
@@ -177,6 +181,14 @@ func composeSignal(
 		Live:              len(contributors) > 0 || sat.Live,
 		Holds:             holds.roleHolds(),
 	}
+	for _, p := range pricings {
+		if p.inReplicas {
+			if composite.ReplicaSizedRoles == nil {
+				composite.ReplicaSizedRoles = make(map[string]bool)
+			}
+			composite.ReplicaSizedRoles[p.role] = true
+		}
+	}
 	buildCapacities(ctx, &composite, nil, scaleUp, scaleDown)
 	boundAllSpare(&composite, pricings, scaleDown)
 	applyHolds(&composite, roles)
@@ -213,28 +225,48 @@ func warnModelLevelOnly(ctx context.Context, sat allocation.NamedAnalyzerResult,
 // variantNeed is one variant's need as each analyzer reads it: saturation's,
 // and each other listed analyzer's.
 type variantNeed struct {
-	index    int
-	sat      float64
-	satOK    bool
-	others   map[string]float64
-	replicas float64
+	index  int
+	sat    float64
+	satOK  bool
+	others map[string]float64
+	// inReplicas names the analyzers in others that sized the variant in
+	// replicas (domain.VariantCapacity.SizedReplicas).
+	inReplicas map[string]bool
+	replicas   float64
 	// prc is saturation's per-replica capacity for the variant.
 	prc float64
 }
 
 // newVariantNeed reads one variant's decision. A need whose demand at
 // saturation's PRC overflows is no reading.
-func newVariantNeed(i int, vc domain.VariantCapacity, d allocation.Decision) variantNeed {
+//
+// Every need is read at full utilization, the unit saturation's need and the
+// engine's thresholds share: the engine asks demand / scaleUp of supply. A
+// count an analyzer sized in replicas is the fleet it decided, already at
+// its objective, so it is that count x scaleUp at full utilization; read as
+// the count itself, the engine added the threshold's headroom to it a second
+// time and asked count / scaleUp replicas.
+func newVariantNeed(i int, vc domain.VariantCapacity, d allocation.Decision, scaleUp float64) variantNeed {
 	v := variantNeed{
 		index: i, sat: d.SaturationN, satOK: d.Saturation,
 		replicas: float64(vc.ReplicaCount), prc: vc.PerReplicaCapacity,
 	}
 	for _, n := range d.Needs {
-		if !(v.prc > 0) || !math.IsInf(n.N*v.prc, 0) {
+		need := n.N
+		if n.Sized && scaleUp > 0 {
+			need *= scaleUp
+		}
+		if !(v.prc > 0) || !math.IsInf(need*v.prc, 0) {
 			if v.others == nil {
 				v.others = make(map[string]float64, len(d.Needs))
 			}
-			v.others[n.Analyzer] = n.N
+			v.others[n.Analyzer] = need
+			if n.Sized {
+				if v.inReplicas == nil {
+					v.inReplicas = make(map[string]bool, len(d.Needs))
+				}
+				v.inReplicas[n.Analyzer] = true
+			}
 		}
 	}
 	return v
@@ -326,6 +358,10 @@ type rolePricing struct {
 	vs     []variantNeed
 	frames []pricingFrame
 	chosen int
+	// inReplicas is whether the chosen frame sized every variant it sizes
+	// in replicas, so the role's need is a count and has no band
+	// (allocation.NamedAnalyzerResult.ReplicaSizedRoles).
+	inReplicas bool
 }
 
 // priceRole prices one role of result, whose saturation demand is dSat and
@@ -355,7 +391,8 @@ type rolePricing struct {
 //     the same ratio, so warm-pool supply stays in the unit of its pressure.
 //     The model's TotalDemand moves with the role, the role's variants share
 //     it in saturation's proportions, and HeldRoleDemand and RoleSplitDemand
-//     are dropped.
+//     are dropped. When that analyzer sized every variant it prices in
+//     replicas, the role is a count (rolePricing.inReplicas).
 //
 // Scale-up follows the chosen frame alone: when the analyzers rate a role's
 // accelerators differently, a variant the chosen frame grows may leave another
@@ -415,10 +452,15 @@ func priceRole(result *domain.AnalyzerResult, role string, dSat float64, vs []va
 		result.TotalDemand += target - dSat
 	}
 	redistributeVariantDemand(result.VariantCapacities, role, target)
+	priced, counted := 0, 0
 	for _, v := range vs {
 		n, ok := v.others[chosen.analyzer]
 		if !ok || !(n > 0) || !(target > 0) {
 			continue
+		}
+		priced++
+		if v.inReplicas[chosen.analyzer] {
+			counted++
 		}
 		vc := &result.VariantCapacities[v.index]
 		// A bridge is priced in the same frame as the replicas it stands in
@@ -437,6 +479,7 @@ func priceRole(result *domain.AnalyzerResult, role string, dSat float64, vs []va
 			vc.Utilization = vc.TotalDemand / (float64(vc.ReplicaCount) * vc.PerReplicaCapacity)
 		}
 	}
+	pricing.inReplicas = priced > 0 && counted == priced
 	return pricing, true, dropped
 }
 

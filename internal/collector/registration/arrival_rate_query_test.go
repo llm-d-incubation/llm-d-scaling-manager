@@ -92,8 +92,16 @@ func TestModelArrivalRateQueryStructure(t *testing.T) {
 		why:  "nothing may scale the joined product: ^ 0 * 2 and ^ 0 + 1 both double or shift the rate",
 		want: 0, found: regexpCount(`\^ 0\s*[*+\-/]`, ""),
 	}, {
-		why:  "the enqueue arm must be filtered, or a present-but-zero series masks a live placement rate",
-		want: 1, found: count(`) > 0 or `),
+		why:  "the coordinator and enqueue arms must be filtered, or a present-but-zero series masks a live arm after it",
+		want: 2, found: count(`) > 0 or `),
+	}, {
+		why:  "the coordinator's arm must come first: behind a coordinator every EPP counts a request once per phase (router_layout.go)",
+		want: 1, found: func(q string) int {
+			if strings.HasPrefix(q, `sum by (namespace, target_model_name) (label_replace(rate(llm_d_coordinator_request_total{`) {
+				return 1
+			}
+			return 0
+		},
 	}, {
 		why:  "the enqueue arm must be the primary one; swapping the top-level arms makes placements primary and reverts the fix",
 		want: 1, found: count(`(rate(llm_d_epp_flow_control_request_enqueue`),
@@ -105,13 +113,13 @@ func TestModelArrivalRateQueryStructure(t *testing.T) {
 		want: 0, found: count(`status!=`),
 	}, {
 		why:  "every selector must be namespace-scoped, or one model's rate leaks into another's",
-		want: 8, found: count(fmt.Sprintf("namespace=%q", ns)),
+		want: 9, found: count(fmt.Sprintf("namespace=%q", ns)),
 	}, {
 		why:  "namespace must be matched exactly, never by regex",
 		want: 0, found: count(`namespace=~`),
 	}, {
-		why:  "all four windows must be rate(...[1m]): a 5m window read 1.29 where the truth was 6.10 through a ramp",
-		want: 4, found: count(`[1m]`),
+		why:  "all five windows must be rate(...[1m]): a 5m window read 1.29 where the truth was 6.10 through a ramp",
+		want: 5, found: count(`[1m]`),
 	}, {
 		why:  "no window other than 1m, including the units [smhdwy] omits",
 		want: 0, found: regexpCount(`\[[0-9]+[a-z]\]`, `[1m]`),
@@ -120,7 +128,7 @@ func TestModelArrivalRateQueryStructure(t *testing.T) {
 		want: 0, found: regexpCount(`\[[^\]]*:[^\]]*\]`, ""),
 	}, {
 		why:  "every rate must be rate(): increase() is 60x and irate() samples only the last two points",
-		want: 4, found: count(`rate(`),
+		want: 5, found: count(`rate(`),
 	}, {
 		why:  "no increase() or irate()",
 		want: 0, found: regexpCount(`\b(?:increase|irate)\(`, ""),
@@ -134,8 +142,14 @@ func TestModelArrivalRateQueryStructure(t *testing.T) {
 		why:  "aggregation must be sum, never avg or max, on the rate arms",
 		want: 0, found: regexpCount(`(?:avg|max|min|topk|bottomk) by \(namespace, (?:job|target_model_name)\) \(rate`, ""),
 	}, {
-		why:  "nothing may clamp, cap or relabel the result",
-		want: 0, found: regexpCount(`\b(?:clamp_max|clamp_min|clamp|label_replace|label_join|topk|bottomk)\(`, ""),
+		why:  "nothing may clamp or cap the result",
+		want: 0, found: regexpCount(`\b(?:clamp_max|clamp_min|clamp|label_join|topk|bottomk)\(`, ""),
+	}, {
+		why:  "the one relabel copies the coordinator's model_name to target_model_name, inside its own arm",
+		want: 1, found: count(`(label_replace(rate(llm_d_coordinator_request_total{namespace="test-ns",model_name!="unknown"}[1m]), "target_model_name", "$1", "model_name", "(.+)"))`),
+	}, {
+		why:  "no other relabel",
+		want: 1, found: count(`label_replace(`),
 	}, {
 		why:  "the current metric name must be read before the deprecated alias, for every pair",
 		want: 3, found: orderedPairs,

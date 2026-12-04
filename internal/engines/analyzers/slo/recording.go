@@ -110,7 +110,8 @@ func (a *Analyzer) SlopeHoldFor() time.Duration { return a.slopeHoldFor }
 // SwitchTTFTDecodeSpeculatingHeld, SwitchTTFTJointInputs,
 // SwitchTTFTPromptSupport, SwitchSpecAcceptedAtMostK,
 // SwitchKVPerRequestOutputDispersion, SwitchV2Inputs,
-// SwitchV2EmptyGateAbstains, SwitchV2HeldOutFoldSpread, SwitchLatencyEstimates,
+// SwitchV2EmptyGateAbstains, SwitchV2HeldOutFoldSpread, SwitchV2ShareLoadCurve,
+// SwitchLatencyEstimates,
 // SwitchV2NLLine, SwitchV2KVHold, SwitchV2RemainderSpread,
 // SwitchClassTable, SwitchV2WindowEvidence, SwitchTPOTBelowBand,
 // SwitchOnlineLatency, SwitchV2MeasuredShape, SwitchV2FitP90Closure, SwitchV2KVWaitMean,
@@ -271,6 +272,9 @@ func (a *Analyzer) switchFields() map[string]*bool {
 		SwitchV2MeasuredShape: &a.v2MeasuredShape,
 		SwitchV2FitP90Closure: &a.v2FitP90Closure,
 		SwitchV2KVWaitMean:    &a.v2KVWaitMean,
+		// v2nl-line's TTFT behind a coordinator, step by step
+		// (model_learners.go). Off from the constructor.
+		SwitchV2CoordinatorParts: &a.v2CoordinatorParts,
 		// v2's per-request slope and slowest pod (model_learners.go). Off
 		// from the constructor.
 		SwitchV2PerRequestSlope: &a.v2PerRequestSlope,
@@ -281,6 +285,9 @@ func (a *Analyzer) switchFields() map[string]*bool {
 		// v2 at the structural TTFT's level (model_learners.go). Off from
 		// the constructor.
 		SwitchV2StructuralLevel: &a.v2StructuralLevel,
+		// v2's share profile at the load asked (model_learners.go). Off
+		// from the constructor.
+		SwitchV2ShareLoadCurve: &a.v2ShareLoadCurve,
 		// The capacity planner's latency estimates beside a refused figure
 		// (latency_estimates.go). Off from the constructor.
 		SwitchLatencyEstimates: &a.latencyEstimates,

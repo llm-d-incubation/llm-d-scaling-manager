@@ -49,10 +49,13 @@ func TestBusiestRankCapacity_PricesTheMeanAtTheTopOverTheRatio(t *testing.T) {
 	assert.InDelta(t, knee(1_000_000)/1.25, knee(busiestRankCapacity(vs)), 1e-9)
 }
 
-// The flag's words name the ratio, or say none was read.
+// The flag's words name the ratio, or say none was read; a ratio of 1 is
+// one read on ranks that filled alike, not one unread.
 func TestBusiestRankWords(t *testing.T) {
 	assert.Contains(t, busiestRankWords(1.25), "fill / 1.25")
 	assert.Contains(t, busiestRankWords(0), "busiest rank not read")
+	assert.NotContains(t, busiestRankWords(1), "not read")
+	assert.Contains(t, busiestRankWords(1), "the ranks read alike")
 }
 
 // dpRecording is w's fleet run as a data-parallel MoE engine of eight ranks

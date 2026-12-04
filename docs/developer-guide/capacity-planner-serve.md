@@ -311,6 +311,25 @@ holds it to that, `TestServeDecodesARecordingOnce` holds the two passes and
 the decodes, and `TestStatesReadCollectsEveryReadersSeries` holds the set's
 series to each reader's own pass. A plan whose client goes away stops between
 figures.
+
+A replay is read once per version of the recording's bytes (`serve_states.go`).
+`servedSources.states` keeps the states a replay read, by cycle, with the
+series it collected, under the file's version (`fileVersion`, the reopen
+lookup's version of the file the resolve opened), the namespace, the model
+and the replay's switches (`stateKeyOf`). Nothing else a request names moves
+a state: the variants and the pricing are read from the state on every
+resolve, and the models' fits after it (`keptReplayFields` names each field,
+and `TestKeptReplayKnowsEveryRequestField` fails on one it does not). A
+resolve whose cycle, and whose folds or snapshots, are all kept reads no pass
+over the file. A kept replay collects every series, so that the second
+resolve of a source whose class earns a model (`Server.classed`) finds them,
+and so does each of replay mode's snapshot fits, which before replayed the
+recording again to its cycle. The replays kept weigh at most
+`--inputs-cache-size` (the default's 256 MiB without it), and the least used
+is dropped first. `TestKeptReplayAnswersTheSameBytes` holds every answer to a
+source that keeps nothing; `TestKeptReplayKeyNamesEveryOption`,
+`TestKeptReplaysAreBounded`, `TestServeOpenOfAClassModelReadsOnce` and
+`TestServeReplayReadsTheRecordingOnce` hold the key, the bound and the passes.
 The HTTP server's timeouts are in `serve.go`: read 30 s, idle 2 minutes,
 write 10 minutes (`writeTimeout`). A handler that computes reads its body
 with `Server.readLongJSON`, which then moves the connection's write deadline

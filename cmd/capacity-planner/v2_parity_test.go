@@ -44,11 +44,17 @@ func plannerV2With(t *testing.T, recording string, cycle int, opts whatifapi.TTF
 
 // controllerV2At is the slo analyzer's v2 learners refitted at cycle on the
 // same recording, replayed through learnreplay as the engine feeds a passive
-// model's cycles; edit changes each input first.
+// model's cycles; edit changes each input first. The class table is off, as
+// the planner's experimental v2 fits whatever the class (the table's own
+// parity is class_table_parity_test.go).
 func controllerV2At(t *testing.T, recording string, cycle int, edit func(*domain.AnalyzerInput)) slo.ModelFit {
 	t.Helper()
-	return controllerV2With(t, recording, cycle, nil, edit)
+	return controllerV2With(t, recording, cycle, tableOffSwitches(), edit)
 }
+
+// tableOffSwitches is the controller's constructor switches with the class
+// table off.
+func tableOffSwitches() map[string]bool { return map[string]bool{slo.SwitchClassTable: false} }
 
 // controllerV2With is controllerV2At with the slo replay switches switches.
 func controllerV2With(t *testing.T, recording string, cycle int, switches map[string]bool, edit func(*domain.AnalyzerInput)) slo.ModelFit {
@@ -73,13 +79,21 @@ func controllerV2With(t *testing.T, recording string, cycle int, switches map[st
 // spread is calibrated on) for the same reason. Two cycles: the last, and
 // one inside the recording, where the TPOT window is shorter.
 //
+// The controller is fitted with v2's share profile at the load as the
+// planner's default reads it (slo.SwitchV2ShareLoadCurve at
+// whatif.DefaultRankMixtureShareLoadCurve): off from the controller's
+// constructor, it is adopted there by an explicit flip (#169), and the two
+// agree once it is. The class table is off, as controllerV2At sets it.
+//
 // Negative control: dropping the router's TPOT histogram on the controller
 // side alone moves the TPOT fit, so the comparison reads the inputs and not
 // only the code.
 func TestV2Parity_ControllerAndPlannerAgreeOnTheRecording(t *testing.T) {
+	asPlanner := tableOffSwitches()
+	asPlanner[slo.SwitchV2ShareLoadCurve] = whatif.DefaultRankMixtureShareLoadCurve
 	for _, cycle := range []int{0, 400} {
 		ttft, tpot := plannerV2At(t, q32Recording, cycle)
-		got := controllerV2At(t, q32Recording, cycle, nil)
+		got := controllerV2With(t, q32Recording, cycle, asPlanner, nil)
 
 		require.NotNil(t, tpot.Fit)
 		require.NotNil(t, got.TPOT.Fitted)
@@ -164,7 +178,7 @@ func TestV2Parity_TheNLLineRecipeAgreesOnTheRecording(t *testing.T) {
 	assert.True(t, got.TTFT.Fitted.M.KVHold, "the KV-deferral hold asked for")
 	assert.True(t, got.TTFT.Fitted.M.RemainderSpread, "the remainder spread asked for")
 
-	off := controllerV2With(t, q32Recording, 0, nil, nil)
+	off := controllerV2With(t, q32Recording, 0, tableOffSwitches(), nil)
 	require.NotNil(t, off.TTFT.Fitted)
 	assert.Equal(t, string(whatif.QueueRankMixture), off.TTFT.Fitted.Report.Model, "switches off: v2, as before")
 

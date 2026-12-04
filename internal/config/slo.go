@@ -192,6 +192,30 @@ func (c ScalingPolicy) WithDefaultSLO(s *SLOPolicy) ScalingPolicy {
 	return c
 }
 
+// WithSLO is c as a policy configured with the targets s sets in place of
+// its own: each target s sets replaces c's, a target s leaves unset keeps
+// c's, c's flow control is kept, and the SLO analyzer is listed as
+// WithDefaultSLO lists it (a policy that lists it disabled keeps it
+// disabled). An empty s is c as it is. Neither c's SLO nor its analyzer
+// list is written in place.
+func (c ScalingPolicy) WithSLO(s *SLOPolicy) ScalingPolicy {
+	if s.Empty() {
+		return c
+	}
+	var merged SLOPolicy
+	if c.SLO != nil {
+		merged = *c.SLO
+	}
+	if s.TPOT != nil {
+		merged.TPOT = s.TPOT
+	}
+	if s.TTFT != nil {
+		merged.TTFT = s.TTFT
+	}
+	c.SLO = nil
+	return c.WithDefaultSLO(&merged)
+}
+
 // SLOSummary renders the policy's SLO for a log line: the targets, and whether
 // the analyzer that reads them is listed. "off" when neither is set.
 func (c ScalingPolicy) SLOSummary() string {

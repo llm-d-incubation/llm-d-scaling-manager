@@ -219,6 +219,7 @@ func TestTTFT_SizePrefill(t *testing.T) {
 	a := res.VariantCapacities[0]
 	assert.Equal(t, reasonTTFTSized, a.Reason)
 	assert.InDelta(t, 8, a.PerReplicaCapacity, 1e-12, "40 r/s over the 5 it asks for")
+	assert.Equal(t, 5, a.SizedReplicas, "the ask is a count")
 	assert.InDelta(t, 40, a.TotalDemand, 1e-12)
 	assert.InDelta(t, 40/(3*8.0), a.Utilization, 1e-12)
 	assert.Equal(t, newResult().VariantCapacities[1:], res.VariantCapacities[1:], "no Ready pod, and decode, as they were")

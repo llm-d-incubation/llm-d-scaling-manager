@@ -54,15 +54,21 @@ const maxPromptTailQ = 0.95
 // cellTTFTQ is the TTFT percentile a summary cell prints with no TTFT target.
 const cellTTFTQ = 0.9
 
-// decodeKneeGoldensLow and decodeKneeGoldensHigh are the lowest and the
+// decodeKneeGoldensLow and decodeKneeGoldensMax are the lowest and the
 // highest of the decode knees that read high on the 0.6B goldens and past
 // the table's own bound (OUT in testdata/decode-validation.golden,
 // docs/proposals/slo-capacity-planner.md, "Measured on the goldens"; a test
-// pins them to the file): the error a decode knee outside its region is
-// sized at.
+// pins them to the file). decodeKneeGoldensHigh, the error a decode knee
+// outside its region is sized at, is the larger of decodeKneeGoldensMax and
+// decodeKneeBoundFloor, the highest the file read before the planner read
+// its decode line per group (saturation.SwitchITLLineMeanFillSEGate,
+// v0.14.1): a line that prices more goldens does not loosen the bound a
+// knee outside its region is sized at.
 const (
-	decodeKneeGoldensLow  = 0.43
-	decodeKneeGoldensHigh = 0.991
+	decodeKneeGoldensLow  = 0.153
+	decodeKneeGoldensMax  = 0.958
+	decodeKneeBoundFloor  = 0.991
+	decodeKneeGoldensHigh = max(decodeKneeGoldensMax, decodeKneeBoundFloor)
 )
 
 // decodeKneeOutside says what a decode knee outside its validated region
@@ -79,8 +85,8 @@ func decodeKneeOutside() string {
 		}
 	}
 	return fmt.Sprintf("decode knee: outside its validated region (see its label); %s, and outside it, on the 0.6B goldens, "+
-		"%.0f%% to %.0f%% high (docs/proposals/slo-capacity-planner.md, Measured on the goldens)", in,
-		decodeKneeGoldensLow*100, decodeKneeGoldensHigh*100)
+		"%.0f%% to %.0f%% high, sized as %.0f%% high (docs/proposals/slo-capacity-planner.md, Measured on the goldens)", in,
+		decodeKneeGoldensLow*100, decodeKneeGoldensMax*100, decodeKneeGoldensHigh*100)
 }
 
 // e2eNote says what the e2e column is.
@@ -974,6 +980,7 @@ var plainReasons = map[string]string{
 	string(whatif.NoDecodeReplicas):      "no decode replica",
 	string(whatif.MalformedHistogram):    "unreadable histogram",
 	string(whatif.TooManySlots):          "too many slots",
+	string(whatif.KVBelowContext):        "KV under one full context",
 	string(whatif.InvalidInput):          "invalid input",
 }
 
@@ -2446,6 +2453,9 @@ func refusalWords(res whatif.Result) string {
 			"--assume-itl-b (API assume.itlB or assume.itlBFromFloor) states one"
 	case whatif.NoCapacity, whatif.NoBatchCap:
 		return "the decode replicas' capacity is not known"
+	case whatif.KVBelowContext:
+		return "a decode engine's KV cache holds less than one request at its max_model_len, which vLLM does not start; " +
+			"lower --max-model-len or give the engine more KV memory (" + u.Detail + ")"
 	}
 	return "the figure is refused; the checks give the reason"
 }

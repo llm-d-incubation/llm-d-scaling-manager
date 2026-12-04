@@ -171,6 +171,21 @@ func releasableFor(supply, demand, target float64) float64 {
 	return v
 }
 
+// releasable is role's release budget at the release target, capped at its
+// ReleaseBound. A role the composite priced in replicas (ReplicaSizedRoles)
+// has no band to shed into: its budget is its spare, which the engine
+// measured at the count its analyzer decided.
+func (e NamedAnalyzerResult) releasable(role string, supply, demand, spare, target float64) float64 {
+	rel := releasableFor(supply, demand, target)
+	if e.ReplicaSizedRoles[role] {
+		rel = spare
+	}
+	if b, ok := e.ReleaseBound[role]; ok {
+		rel = min(rel, b)
+	}
+	return rel
+}
+
 // initRoleState initialises picker-local role state for one model's allocation pass.
 // It unifies disaggregated and non-disaggregated models into one (model, role) view:
 //
@@ -233,10 +248,7 @@ func initRoleState(e *NamedAnalyzerResult) (roles []string, pickerState RolePair
 			// reads as "use RoleSpare" -- the previous behaviour. A present zero
 			// means "computed, and it is nothing", which it must honour.
 			if rc.TotalSupply > 0 {
-				e.RoleReleasable[role] = releasableFor(rc.TotalSupply, rc.TotalDemand, target)
-				if b, ok := e.ReleaseBound[role]; ok {
-					e.RoleReleasable[role] = min(e.RoleReleasable[role], b)
-				}
+				e.RoleReleasable[role] = e.releasable(role, rc.TotalSupply, rc.TotalDemand, rc.SpareCapacity, target)
 			}
 			roleSet[role] = struct{}{}
 		}
@@ -251,11 +263,8 @@ func initRoleState(e *NamedAnalyzerResult) (roles []string, pickerState RolePair
 			e.RoleReleasable = make(map[string]float64, 1)
 		}
 		if e.Result != nil && e.TotalSupply > 0 {
-			e.RoleReleasable[domain.RoleBoth] = releasableFor(
-				e.TotalSupply, e.Result.TotalDemand, e.releaseTargetUtilization())
-			if b, ok := e.ReleaseBound[domain.RoleBoth]; ok {
-				e.RoleReleasable[domain.RoleBoth] = min(e.RoleReleasable[domain.RoleBoth], b)
-			}
+			e.RoleReleasable[domain.RoleBoth] = e.releasable(domain.RoleBoth,
+				e.TotalSupply, e.Result.TotalDemand, e.Spare, e.releaseTargetUtilization())
 		}
 		roleSet[domain.RoleBoth] = struct{}{}
 	}

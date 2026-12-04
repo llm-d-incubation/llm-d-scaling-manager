@@ -75,10 +75,12 @@ data:
       # Suitable for signals built on EPP/GIE metrics that do not vary by engine.
       # The router's mean model-server queue over the InferencePool. The series is
       # labelled by the pool's `name`, not by model, so this reads every pool in the
-      # namespace: right for one pool per namespace. (Before router v1.0.0 the same
-      # gauge was also exported as inference_pool_average_queue_size.)
+      # namespace: right for one pool per namespace. Every router replica exports
+      # the same pool average, so it is the highest replica's per pool, never the
+      # sum over replicas. (Before router v1.0.0 the same gauge was also exported
+      # as inference_pool_average_queue_size.)
       pool-queue:
-        query: sum(max_over_time(llm_d_epp_average_queue_size{namespace="{{.namespace}}"}[1m]))
+        query: sum(max by (name) (max_over_time(llm_d_epp_average_queue_size{namespace="{{.namespace}}"}[1m])))
         threshold: "5"
 
       # ── Per-role analyzer for a P/D model: one demand query per role, matched

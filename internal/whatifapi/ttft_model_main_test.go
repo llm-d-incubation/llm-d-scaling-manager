@@ -419,7 +419,7 @@ func TestMainView_ExperimentalModelMarksEveryExtrapolatedLimit(t *testing.T) {
 	assert.Less(t, extrapolated, checked, "and some is not")
 }
 
-// Unasked (no ExperimentalModels), a day plan is the default TTFT model's, also on inputs resolved with the
+// Asked for the planner's own models (classicModels), a day plan is the default TTFT model's, also on inputs resolved with the
 // experimental one: its buckets, whose cycles read no lengths, sit at the
 // window's own shape, where the model prices, yet every figure, refusal and
 // count is the default's, so that no plan mixes a model-priced prefill with
@@ -432,7 +432,7 @@ func TestDayPlan_ExperimentalModelLeavesTheDayPlanToTheDefault(t *testing.T) {
 		for i := range e.series {
 			e.series[i].HasShape = false
 		}
-		body, err := s.dayPlan(context.Background(), DayPlanRequest{InputsID: e.id,
+		body, err := s.dayPlan(context.Background(), DayPlanRequest{InputsID: e.id, ClassicModels: true,
 			SLO: &SLORequest{TTFT: &Objective{Statistic: "p90", Target: f64(3)}}})
 		require.NoError(t, err)
 		var out DayPlanResponse
@@ -467,7 +467,7 @@ func TestDayPlan_ExperimentalModelsSizePrefillWhereThePlannerRefuses(t *testing.
 		for i := range e.series {
 			e.series[i].HasShape = false
 		}
-		body, err := s.dayPlan(context.Background(), DayPlanRequest{InputsID: e.id, ExperimentalModels: asked,
+		body, err := s.dayPlan(context.Background(), DayPlanRequest{InputsID: e.id, ExperimentalModels: asked, ClassicModels: !asked,
 			SLO: &SLORequest{TTFT: &Objective{Statistic: "p90", Target: f64(3)}}})
 		var out DayPlanResponse
 		if err == nil {

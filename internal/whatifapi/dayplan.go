@@ -210,14 +210,19 @@ type DayPlanRequest struct {
 	// MinRequests is the fewest requests a bucket must hold to be sized;
 	// default 30.
 	MinRequests *float64 `json:"minRequests,omitempty"`
-	// ExperimentalModels prices the plan with the experimental TTFT and TPOT
-	// models its inputs were resolved with (InputsRequest.TTFTModel and
-	// TPOTModel, or a server started with --experimental-ttft=v2 or
-	// --experimental-tpot=v2), as a plan and a size on those inputs are
-	// priced: a bucket's limit, its need and the fleet it had. Off, the plan
-	// is the planner's own, whatever the inputs carry. Inputs resolved with
-	// no experimental model are refused.
+	// ExperimentalModels requires the experimental TTFT and TPOT models its
+	// inputs were resolved with (InputsRequest.TTFTModel and TPOTModel, the
+	// class table's choice, or a server started with --experimental-ttft=v2
+	// or --experimental-tpot=v2): inputs resolved with no experimental model
+	// are refused. Unset, the plan is priced with whatever models the inputs
+	// carry all the same, as a plan and a size on those inputs are priced (a
+	// bucket's limit, its need and the fleet it had), so the day plan, the
+	// fleets table and the What-if agree; the planner's own where they carry
+	// none.
 	ExperimentalModels bool `json:"experimentalModels,omitempty"`
+	// ClassicModels prices the plan with the planner's own models, whatever
+	// the inputs carry; it cannot be asked with ExperimentalModels.
+	ClassicModels bool `json:"classicModels,omitempty"`
 	// ControllerReplay asks, in replay mode, for what the controller
 	// replayed over the recording played back with this switch set ordered
 	// (ControllerAsShipped, ControllerPlannerRecipe): on each bucket it has
@@ -898,7 +903,7 @@ func dayQuestionOfRequest(req DayPlanRequest) (*dayQuestion, error) {
 		return nil, InputErrorf("traffic.classes: a day plan sizes each bucket for its own observed rate; give the mix and arrivalCV2 only")
 	}
 	if t := req.Traffic; t != nil && t.Mix != nil && t.Mix.PrefixHitRate != nil {
-		return nil, InputErrorf("traffic.mix.prefixHitRate: a day plan prices each bucket at its own prefix hit; state one on a plan or a size")
+		return nil, InputErrorf("traffic.mix.prefixHitRate: a day plan prices each bucket's prompt as its own cycles read it; state a hit on a plan or a size")
 	}
 	q := &dayQuestion{step: DefaultDayPlanStep, minRequests: DefaultMinRequests, sizeFor: SizeForP95Modulation, keep: req.KeepSizing}
 	if req.Step != "" {
@@ -1031,7 +1036,15 @@ func dayQuestionOf(e *inputsEntry, req DayPlanRequest) (*dayQuestion, error) {
 		// asked of a P/D plan do not apply to it.
 		q.agg = e.aggModels()
 	}
-	if req.ExperimentalModels && q.agg == nil {
+	switch {
+	case req.ExperimentalModels && req.ClassicModels:
+		return nil, InputErrorf("experimentalModels and classicModels: ask for one")
+	case req.ClassicModels, q.agg != nil:
+	case !req.ExperimentalModels:
+		// The models a plan and a size on these inputs price with
+		// (sizer.models: e.models()), so the three agree.
+		q.models = e.models()
+	default:
 		if q.models = e.models(); q.models == nil {
 			return nil, InputErrorf("experimentalModels: the inputs were resolved with no experimental model; resolve them with ttftModel %q or %q "+
 				"or tpotModel %q (or start the server with --experimental-ttft=v2 or =v2nl-line, or --experimental-tpot=v2)",
@@ -1195,6 +1208,36 @@ func shapeKnob(x float64) float64 {
 func readShape(k Knobs, prompt, output float64) Knobs {
 	k.PromptTokens, k.OutputTokens, k.PromptTokensRead = shapeKnob(prompt), shapeKnob(output), true
 	return k
+}
+
+// withComputed is k with the prompt the prefill pods computed a request
+// over samples (bucketComputed), held at k's prompt and on the shape grid, as
+// a backtest's step prices it (Knobs.PrefillComputedTokens): the bucket's
+// own, not the source's. It moves a figure only where the replay turned
+// slo.SwitchTTFTPrefixAttention on, as it does a step's. k is returned as it
+// is where no prompt was read or no sample read a computed prompt.
+func withComputed(k Knobs, samples []SeriesSample) Knobs {
+	if c, ok := bucketComputed(samples); ok && k.PromptTokens > 0 {
+		k.PrefillComputedTokens = min(shapeKnob(c), k.PromptTokens)
+	}
+	return k
+}
+
+// bucketComputed is the prompt the prefill pods computed a request over
+// samples, their computed prompt tokens over their requests, as a backtest's
+// step reads it; false where none read a request.
+func bucketComputed(samples []SeriesSample) (float64, bool) {
+	var computed, requests float64
+	for _, x := range samples {
+		if x.PromptRequestRate > 0 && whatif.Finite(x.PromptComputedRate) && x.PromptComputedRate >= 0 {
+			computed += x.PromptComputedRate
+			requests += x.PromptRequestRate
+		}
+	}
+	if !(requests > 0) {
+		return 0, false
+	}
+	return computed / requests, true
 }
 
 // bucketShape is the lengths samples read, weighted by rate (equally where
@@ -1776,14 +1819,15 @@ func (q *dayQuestion) plan(ctx context.Context) (*DayPlanResponse, error) {
 	// share the first one's, as buckets of nearly one observed shape share
 	// their planner's fleets; zero where the window's shape is priced.
 	type groupKey struct {
-		shape [2]float64
-		model [2]float64
+		shape    [2]float64
+		computed float64
+		model    [2]float64
 	}
 	groups := map[groupKey]*dayGroup{}
 	// aggGroups is each aggregated bucket's sizing, one a bucket.
 	var aggGroups []*aggGroup
 	groupFor := func(k Knobs, models *experimentalModels, model [2]float64) (*dayGroup, error) {
-		key := groupKey{[2]float64{k.PromptTokens, k.OutputTokens}, model}
+		key := groupKey{[2]float64{k.PromptTokens, k.OutputTokens}, k.PrefillComputedTokens, model}
 		if g := groups[key]; g != nil {
 			return g, nil
 		}
@@ -1862,19 +1906,20 @@ func (q *dayQuestion) plan(ctx context.Context) (*DayPlanResponse, error) {
 						break
 					}
 				}
+				over := b.samples
 				if hs != nil && hs.lengthsOK {
 					// The planner's terms at the shape the model reads: over
 					// the same window.
-					p, o = hs.lengths[0], hs.lengths[1]
+					p, o, over = hs.lengths[0], hs.lengths[1], hs.samples
 				}
-				k = readShape(k, p, o)
+				k = withComputed(readShape(k, p, o), over)
 				db.Shape.Source = "bucket"
 				db.Shape.PromptTokens, db.Shape.OutputTokens = ptr(p), ptr(o)
 				models, model = q.models.atBucket(hs), hs.key()
 			case withModels:
 				db.Flags = append(db.Flags, FlagWindowShape)
 			case !stated:
-				k = readShape(k, p, o)
+				k = withComputed(readShape(k, p, o), b.samples)
 				db.Shape.Source = "bucket"
 				db.Shape.PromptTokens, db.Shape.OutputTokens = ptr(p), ptr(o)
 			}
@@ -1901,6 +1946,9 @@ func (q *dayQuestion) plan(ctx context.Context) (*DayPlanResponse, error) {
 		}
 		db.SizedFor, db.SizedRate = stat, ptr(rate)
 		db.MeasuredTTFT = q.measuredTTFT(b.samples[len(b.samples)-1].At, lat)
+		if f := ttftSourceFlag(lat[b.samples[len(b.samples)-1].At]); db.MeasuredTTFT != nil && f != "" {
+			db.Flags = appendNew(db.Flags, f)
+		}
 		var g *dayGroup
 		var err error
 		if q.agg != nil {
@@ -2031,7 +2079,9 @@ func (q *dayQuestion) plan(ctx context.Context) (*DayPlanResponse, error) {
 			"lower rate but longer requests.",
 		fmt.Sprintf("A bucket with fewer than %.0f requests is not sized (too little data); a bucket no cycle fell in has no data.", q.minRequests),
 		"Had is the median serving pods of the priced prefill and decode variants over the bucket's cycles; the rate is the model's. "+
-			"A bucket in which another variant also served is flagged OtherVariantsServed. The prefix hit rate is reported, not priced.")
+			"A bucket in which another variant also served is flagged OtherVariantsServed. The prefix hit rate is the decode rows', reported, not priced: "+
+			"a bucket's whole prompt is netted by the prefill pods' computed-token hit, and with the replay's slo-ttft-prefix-attention switch on its "+
+			"prefill work is the prompt those pods computed over the bucket's own cycles.")
 	if n := countFunc(out.Buckets, func(b DayBucket) bool { return b.NotServing != nil }); n > 0 {
 		out.Notes = append(out.Notes, fmt.Sprintf("Had counts the replicas serving. In %d bucket(s) more were asked for and not serving "+
 			"(notServing: replicas that exist and are not ready, starting, unschedulable, held by an admission gate such as Kueue's, or a "+

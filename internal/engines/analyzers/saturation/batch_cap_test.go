@@ -180,9 +180,11 @@ func TestBatchCapSwitch_DeclaredOffPricesTheDefault(t *testing.T) {
 }
 
 // The learned cap is per engine rank: a DP=8 replica holding 8 x 100 learns
-// 100, and prices 8 x 100 sequences.
+// 100, and prices 8 x 100 sequences. The cycle's own P3 figure is read: the
+// windowed median (on from the constructor) still holds the readings priced
+// before the cap was learned.
 func TestBatchCap_PerRank(t *testing.T) {
-	rig := batchCapRig(defaultedParams(), batchCapPolicy, nil)
+	rig := batchCapRig(defaultedParams(), batchCapPolicy, func(a *SaturationAnalyzer) { a.k2DerivedWindowMedian = false })
 	rows, states := fleetOf(batchCapTopology{n: 1, ranks: 8}, func(_ int, rm *domain.ReplicaMetrics) {
 		*rm = capRow("r0", 100, 8, 2, false)
 	})

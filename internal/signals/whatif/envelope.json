@@ -35,7 +35,7 @@
           "hi": 0.05
         }
       },
-      "errorHi": 0.0308980019033116,
+      "errorHi": 0.09520094870158191,
       "spread": "one-sided",
       "readings": 1
     },
@@ -182,13 +182,13 @@
           "lo": 0,
           "hi": 0.05
         },
-        "minKneeShare": 0.4,
-        "maxKneeShare": 0.9
+        "minKneeShare": 0.377,
+        "maxKneeShare": 0.847
       },
-      "errorLo": 0.01117245818605217,
-      "errorHi": 0.18285613387036004,
-      "errorMin": 0.01117245818605217,
-      "errorMax": 0.18285613387036004,
+      "errorLo": -0.0727344111180046,
+      "errorHi": 0.10645569754110085,
+      "errorMin": -0.0727344111180046,
+      "errorMax": 0.10645569754110085,
       "spread": "min-max",
       "readings": 12,
       "levels": 6
@@ -228,13 +228,13 @@
           "lo": 0,
           "hi": 0.05
         },
-        "minKneeShare": 0.096,
-        "maxKneeShare": 0.215
+        "minKneeShare": 0.088,
+        "maxKneeShare": 0.199
       },
-      "errorLo": -0.0265944871629753,
-      "errorHi": 0.006849223516752545,
-      "errorMin": -0.0265944871629753,
-      "errorMax": 0.006849223516752545,
+      "errorLo": 0.02946427600789092,
+      "errorHi": 0.052679375327318034,
+      "errorMin": 0.02946427600789092,
+      "errorMax": 0.052679375327318034,
       "spread": "min-max",
       "readings": 12,
       "levels": 6
@@ -274,13 +274,13 @@
           "lo": 0,
           "hi": 0.05
         },
-        "minKneeShare": 0.096,
-        "maxKneeShare": 0.203
+        "minKneeShare": 0.088,
+        "maxKneeShare": 0.188
       },
-      "errorLo": -0.04603155096266953,
-      "errorHi": -0.01344015520763131,
-      "errorMin": -0.04603155096266953,
-      "errorMax": -0.01344015520763131,
+      "errorLo": 0.005915915996373089,
+      "errorHi": 0.03078870842512127,
+      "errorMin": 0.005915915996373089,
+      "errorMax": 0.03078870842512127,
       "spread": "min-max",
       "readings": 10,
       "levels": 6
@@ -438,8 +438,8 @@
         "minKneeShare": 0.825,
         "maxKneeShare": 0.875
       },
-      "errorLo": -0.055549305565098295,
-      "errorHi": -0.000010114814822159701,
+      "errorLo": 0.0033614330780102897,
+      "errorHi": 0.06236491769769503,
       "spread": "bracket",
       "readings": 1
     },
@@ -498,8 +498,8 @@
         "minKneeShare": 0.825,
         "maxKneeShare": 0.875
       },
-      "errorLo": -0.055549305565098295,
-      "errorHi": -0.000010114814822159701,
+      "errorLo": 0.0033614330780102897,
+      "errorHi": 0.06236491769769503,
       "spread": "bracket",
       "readings": 1
     },
@@ -791,13 +791,13 @@
           "lo": 0,
           "hi": 0.05
         },
-        "minKneeShare": 0.4,
-        "maxKneeShare": 0.9
+        "minKneeShare": 0.377,
+        "maxKneeShare": 0.847
       },
-      "errorLo": -0.14795918666211594,
-      "errorHi": 0.11173933183090301,
-      "errorMin": -0.14795918666211594,
-      "errorMax": 0.11173933183090301,
+      "errorLo": -0.1308518062839451,
+      "errorHi": 0.03962611234158819,
+      "errorMin": -0.1308518062839451,
+      "errorMax": 0.03962611234158819,
       "spread": "min-max",
       "readings": 12,
       "levels": 6
@@ -854,13 +854,13 @@
           "lo": 0,
           "hi": 0.05
         },
-        "minKneeShare": 0.4,
-        "maxKneeShare": 0.9
+        "minKneeShare": 0.377,
+        "maxKneeShare": 0.847
       },
-      "errorLo": -0.10804066350056518,
-      "errorHi": 0.10577018361946622,
-      "errorMin": -0.10804066350056518,
-      "errorMax": 0.10577018361946622,
+      "errorLo": -0.09432550999897249,
+      "errorHi": 0.047642552612422895,
+      "errorMin": -0.09432550999897249,
+      "errorMax": 0.047642552612422895,
       "spread": "min-max",
       "readings": 12,
       "levels": 6
@@ -917,13 +917,13 @@
           "lo": 0,
           "hi": 0.05
         },
-        "minKneeShare": 0.4,
-        "maxKneeShare": 0.9
+        "minKneeShare": 0.377,
+        "maxKneeShare": 0.847
       },
-      "errorLo": -0.11300017753295954,
-      "errorHi": 0.09620158685099423,
-      "errorMin": -0.11300017753295954,
-      "errorMax": 0.09620158685099423,
+      "errorLo": -0.10074667449334829,
+      "errorHi": 0.043623431239583565,
+      "errorMin": -0.10074667449334829,
+      "errorMax": 0.043623431239583565,
       "spread": "min-max",
       "readings": 12,
       "levels": 6
@@ -983,10 +983,10 @@
         "minKneeShare": 0.4,
         "maxKneeShare": 0.9
       },
-      "errorLo": 0.07261027671427356,
-      "errorHi": 1.4076309751868568,
-      "errorMin": 0.07261027671427356,
-      "errorMax": 1.4076309751868568,
+      "errorLo": 0.0791896666869325,
+      "errorHi": 1.4098263654741539,
+      "errorMin": 0.0791896666869325,
+      "errorMax": 1.4098263654741539,
       "spread": "min-max",
       "readings": 12,
       "levels": 6
@@ -1046,10 +1046,10 @@
         "minKneeShare": 0.4,
         "maxKneeShare": 0.9
       },
-      "errorLo": 0.0368068411690583,
-      "errorHi": 1.5193848616101198,
-      "errorMin": 0.0368068411690583,
-      "errorMax": 1.5193848616101198,
+      "errorLo": 0.04058570781535531,
+      "errorHi": 1.5204299442366174,
+      "errorMin": 0.04058570781535531,
+      "errorMax": 1.5204299442366174,
       "spread": "min-max",
       "readings": 12,
       "levels": 6
@@ -1109,10 +1109,10 @@
         "minKneeShare": 0.4,
         "maxKneeShare": 0.9
       },
-      "errorLo": -0.035498285857580525,
-      "errorHi": 1.7101500705708155,
-      "errorMin": -0.035498285857580525,
-      "errorMax": 1.7101500705708155,
+      "errorLo": -0.0324760509558123,
+      "errorHi": 1.7110341820241435,
+      "errorMin": -0.0324760509558123,
+      "errorMax": 1.7110341820241435,
       "spread": "min-max",
       "readings": 12,
       "levels": 6
@@ -1172,10 +1172,10 @@
         "minKneeShare": 0.4,
         "maxKneeShare": 0.85
       },
-      "errorLo": 0.08819452890709822,
-      "errorHi": 1.219083496014398,
-      "errorMin": 0.08819452890709822,
-      "errorMax": 1.219083496014398,
+      "errorLo": 0.09272663112608637,
+      "errorHi": 1.2204699893316664,
+      "errorMin": 0.09272663112608637,
+      "errorMax": 1.2204699893316664,
       "spread": "min-max",
       "readings": 9,
       "levels": 6
@@ -1235,10 +1235,10 @@
         "minKneeShare": 0.4,
         "maxKneeShare": 0.85
       },
-      "errorLo": 0.2541514471600077,
-      "errorHi": 1.6417267283632002,
-      "errorMin": 0.2541514471600077,
-      "errorMax": 1.6417267283632002,
+      "errorLo": 0.2565728234697011,
+      "errorHi": 1.6424474406586205,
+      "errorMin": 0.2565728234697011,
+      "errorMax": 1.6424474406586205,
       "spread": "min-max",
       "readings": 9,
       "levels": 6
@@ -1298,10 +1298,10 @@
         "minKneeShare": 0.4,
         "maxKneeShare": 0.85
       },
-      "errorLo": 0.3121781173306848,
-      "errorHi": 1.8410812671392165,
-      "errorMin": 0.3121781173306848,
-      "errorMax": 1.8410812671392165,
+      "errorLo": 0.3141968348559303,
+      "errorHi": 1.8416827402379954,
+      "errorMin": 0.3141968348559303,
+      "errorMax": 1.8416827402379954,
       "spread": "min-max",
       "readings": 9,
       "levels": 6
@@ -1340,359 +1340,356 @@
     "prefill-latency": "prefill's own latency: a client measures TTFT end to end only",
     "rate-at-tpot": "rate at a TPOT target: never measured"
   },
-  "estimateBandRoles": [
-    "pd"
-  ],
   "estimateBands": [
     {
       "source": "bound",
+      "bound": "atLeast",
       "family": "tpot",
-      "logQuantile": 0.0,
+      "logQuantile": 0,
       "coverage": 0.8,
       "clusters": 12,
-      "figures": 187,
-      "bound": "atLeast"
+      "figures": 187
     },
     {
       "source": "bound",
-      "family": "tpot",
-      "logQuantile": 0.0,
-      "coverage": 0.8,
-      "clusters": 11,
-      "figures": 169,
       "bound": "atLeast",
+      "family": "tpot",
       "axis": "N",
-      "value": "multi"
-    },
-    {
-      "source": "bound",
-      "family": "tpot",
-      "logQuantile": 0.0,
-      "coverage": 0.8,
-      "clusters": 12,
-      "figures": 187,
-      "bound": "atLeast",
-      "axis": "R",
-      "value": "pd"
-    },
-    {
-      "source": "bound",
-      "family": "tpot",
-      "logQuantile": 0.0,
+      "value": "multi",
+      "logQuantile": 0,
       "coverage": 0.8,
       "clusters": 11,
-      "figures": 61,
-      "bound": "atLeast",
-      "statistic": "mean"
+      "figures": 169
     },
     {
       "source": "bound",
+      "bound": "atLeast",
       "family": "tpot",
-      "logQuantile": 0.0,
+      "axis": "R",
+      "value": "pd",
+      "logQuantile": 0,
+      "coverage": 0.8,
+      "clusters": 12,
+      "figures": 187
+    },
+    {
+      "source": "bound",
+      "bound": "atLeast",
+      "family": "tpot",
+      "statistic": "mean",
+      "logQuantile": 0,
+      "coverage": 0.8,
+      "clusters": 11,
+      "figures": 61
+    },
+    {
+      "source": "bound",
+      "bound": "atLeast",
+      "family": "tpot",
+      "statistic": "mean",
+      "axis": "N",
+      "value": "multi",
+      "logQuantile": 0,
       "coverage": 0.8,
       "clusters": 10,
-      "figures": 55,
-      "bound": "atLeast",
-      "statistic": "mean",
-      "axis": "N",
-      "value": "multi"
+      "figures": 55
     },
     {
       "source": "bound",
-      "family": "tpot",
-      "logQuantile": 0.0,
-      "coverage": 0.8,
-      "clusters": 11,
-      "figures": 61,
       "bound": "atLeast",
+      "family": "tpot",
       "statistic": "mean",
       "axis": "R",
-      "value": "pd"
+      "value": "pd",
+      "logQuantile": 0,
+      "coverage": 0.8,
+      "clusters": 11,
+      "figures": 61
     },
     {
       "source": "bound",
+      "bound": "atLeast",
       "family": "tpot",
+      "statistic": "p90",
       "logQuantile": 0.0489,
       "coverage": 0.8,
       "clusters": 12,
-      "figures": 63,
-      "bound": "atLeast",
-      "statistic": "p90"
+      "figures": 63
     },
     {
       "source": "bound",
+      "bound": "atLeast",
       "family": "tpot",
+      "statistic": "p90",
+      "axis": "N",
+      "value": "multi",
       "logQuantile": 0.1136,
       "coverage": 0.8,
       "clusters": 11,
-      "figures": 57,
-      "bound": "atLeast",
-      "statistic": "p90",
-      "axis": "N",
-      "value": "multi"
+      "figures": 57
     },
     {
       "source": "bound",
+      "bound": "atLeast",
       "family": "tpot",
+      "statistic": "p90",
+      "axis": "R",
+      "value": "pd",
       "logQuantile": 0.0489,
       "coverage": 0.8,
       "clusters": 12,
-      "figures": 63,
-      "bound": "atLeast",
-      "statistic": "p90",
-      "axis": "R",
-      "value": "pd"
+      "figures": 63
     },
     {
       "source": "bound",
+      "bound": "atLeast",
       "family": "tpot",
+      "statistic": "p95",
       "logQuantile": 0.0035,
       "coverage": 0.8,
       "clusters": 12,
-      "figures": 63,
-      "bound": "atLeast",
-      "statistic": "p95"
+      "figures": 63
     },
     {
       "source": "bound",
+      "bound": "atLeast",
       "family": "tpot",
+      "statistic": "p95",
+      "axis": "N",
+      "value": "multi",
       "logQuantile": 0.0035,
       "coverage": 0.8,
       "clusters": 11,
-      "figures": 57,
-      "bound": "atLeast",
-      "statistic": "p95",
-      "axis": "N",
-      "value": "multi"
+      "figures": 57
     },
     {
       "source": "bound",
+      "bound": "atLeast",
       "family": "tpot",
+      "statistic": "p95",
+      "axis": "R",
+      "value": "pd",
       "logQuantile": 0.0035,
       "coverage": 0.8,
       "clusters": 12,
-      "figures": 63,
-      "bound": "atLeast",
-      "statistic": "p95",
-      "axis": "R",
-      "value": "pd"
+      "figures": 63
     },
     {
       "source": "bound",
+      "bound": "atLeast",
       "family": "ttft",
-      "logQuantile": 0.0,
+      "logQuantile": 0,
       "coverage": 0.8,
       "clusters": 12,
-      "figures": 165,
-      "bound": "atLeast"
+      "figures": 165
     },
     {
       "source": "bound",
+      "bound": "atLeast",
       "family": "ttft",
-      "logQuantile": 0.0,
+      "axis": "N",
+      "value": "multi",
+      "logQuantile": 0,
       "coverage": 0.8,
       "clusters": 11,
-      "figures": 150,
-      "bound": "atLeast",
-      "axis": "N",
-      "value": "multi"
+      "figures": 150
     },
     {
       "source": "bound",
+      "bound": "atLeast",
       "family": "ttft",
-      "logQuantile": 0.0,
+      "axis": "R",
+      "value": "pd",
+      "logQuantile": 0,
       "coverage": 0.8,
       "clusters": 12,
-      "figures": 165,
-      "bound": "atLeast",
-      "axis": "R",
-      "value": "pd"
+      "figures": 165
     },
     {
       "source": "bound",
+      "bound": "atLeast",
       "family": "ttft",
-      "logQuantile": 0.0,
+      "statistic": "mean",
+      "logQuantile": 0,
       "coverage": 0.8,
       "clusters": 8,
-      "figures": 45,
-      "bound": "atLeast",
-      "statistic": "mean"
+      "figures": 45
     },
     {
       "source": "bound",
+      "bound": "atLeast",
       "family": "ttft",
-      "logQuantile": 0.0,
+      "statistic": "mean",
+      "axis": "N",
+      "value": "multi",
+      "logQuantile": 0,
       "coverage": 0.8,
       "clusters": 7,
-      "figures": 40,
-      "bound": "atLeast",
-      "statistic": "mean",
-      "axis": "N",
-      "value": "multi"
+      "figures": 40
     },
     {
       "source": "bound",
+      "bound": "atLeast",
       "family": "ttft",
-      "logQuantile": 0.0,
+      "statistic": "mean",
+      "axis": "R",
+      "value": "pd",
+      "logQuantile": 0,
       "coverage": 0.8,
       "clusters": 8,
-      "figures": 45,
-      "bound": "atLeast",
-      "statistic": "mean",
-      "axis": "R",
-      "value": "pd"
+      "figures": 45
     },
     {
       "source": "bound",
+      "bound": "atLeast",
       "family": "ttft",
-      "logQuantile": 0.0,
+      "statistic": "p90",
+      "logQuantile": 0,
       "coverage": 0.8,
       "clusters": 12,
-      "figures": 60,
-      "bound": "atLeast",
-      "statistic": "p90"
+      "figures": 60
     },
     {
       "source": "bound",
-      "family": "ttft",
-      "logQuantile": 0.0,
-      "coverage": 0.8,
-      "clusters": 11,
-      "figures": 55,
       "bound": "atLeast",
+      "family": "ttft",
       "statistic": "p90",
       "axis": "N",
-      "value": "multi"
+      "value": "multi",
+      "logQuantile": 0,
+      "coverage": 0.8,
+      "clusters": 11,
+      "figures": 55
     },
     {
       "source": "bound",
-      "family": "ttft",
-      "logQuantile": 0.0,
-      "coverage": 0.8,
-      "clusters": 12,
-      "figures": 60,
       "bound": "atLeast",
+      "family": "ttft",
       "statistic": "p90",
       "axis": "R",
-      "value": "pd"
+      "value": "pd",
+      "logQuantile": 0,
+      "coverage": 0.8,
+      "clusters": 12,
+      "figures": 60
     },
     {
       "source": "bound",
+      "bound": "atLeast",
       "family": "ttft",
+      "statistic": "p95",
       "logQuantile": 0.0108,
       "coverage": 0.8,
       "clusters": 12,
-      "figures": 60,
-      "bound": "atLeast",
-      "statistic": "p95"
+      "figures": 60
     },
     {
       "source": "bound",
+      "bound": "atLeast",
       "family": "ttft",
+      "statistic": "p95",
+      "axis": "N",
+      "value": "multi",
       "logQuantile": 0.0115,
       "coverage": 0.8,
       "clusters": 11,
-      "figures": 55,
-      "bound": "atLeast",
-      "statistic": "p95",
-      "axis": "N",
-      "value": "multi"
+      "figures": 55
     },
     {
       "source": "bound",
+      "bound": "atLeast",
       "family": "ttft",
+      "statistic": "p95",
+      "axis": "R",
+      "value": "pd",
       "logQuantile": 0.0108,
       "coverage": 0.8,
       "clusters": 12,
-      "figures": 60,
-      "bound": "atLeast",
-      "statistic": "p95",
-      "axis": "R",
-      "value": "pd"
+      "figures": 60
     },
     {
       "source": "bound",
+      "bound": "atMost",
       "family": "tpot",
       "logQuantile": 0.7281,
       "coverage": 0.8,
       "clusters": 5,
-      "figures": 28,
-      "bound": "atMost"
+      "figures": 28
     },
     {
       "source": "bound",
+      "bound": "atMost",
       "family": "tpot",
+      "axis": "R",
+      "value": "pd",
       "logQuantile": 0.7281,
       "coverage": 0.8,
       "clusters": 5,
-      "figures": 28,
-      "bound": "atMost",
-      "axis": "R",
-      "value": "pd"
+      "figures": 28
     },
     {
       "source": "bound",
+      "bound": "atMost",
       "family": "ttft",
       "logQuantile": 2.8279,
       "coverage": 0.8,
       "clusters": 6,
-      "figures": 51,
-      "bound": "atMost"
+      "figures": 51
     },
     {
       "source": "bound",
+      "bound": "atMost",
       "family": "ttft",
+      "axis": "R",
+      "value": "pd",
       "logQuantile": 2.8279,
       "coverage": 0.8,
       "clusters": 6,
-      "figures": 51,
-      "bound": "atMost",
-      "axis": "R",
-      "value": "pd"
+      "figures": 51
     },
     {
       "source": "bound",
+      "bound": "atMost",
       "family": "ttft",
+      "statistic": "p90",
       "logQuantile": 2.7829,
       "coverage": 0.8,
       "clusters": 5,
-      "figures": 19,
-      "bound": "atMost",
-      "statistic": "p90"
+      "figures": 19
     },
     {
       "source": "bound",
-      "family": "ttft",
-      "logQuantile": 2.7829,
-      "coverage": 0.8,
-      "clusters": 5,
-      "figures": 19,
       "bound": "atMost",
+      "family": "ttft",
       "statistic": "p90",
       "axis": "R",
-      "value": "pd"
+      "value": "pd",
+      "logQuantile": 2.7829,
+      "coverage": 0.8,
+      "clusters": 5,
+      "figures": 19
     },
     {
       "source": "bound",
+      "bound": "atMost",
       "family": "ttft",
+      "statistic": "p95",
       "logQuantile": 3.1716,
       "coverage": 0.8,
       "clusters": 5,
-      "figures": 14,
-      "bound": "atMost",
-      "statistic": "p95"
+      "figures": 14
     },
     {
       "source": "bound",
-      "family": "ttft",
-      "logQuantile": 3.1716,
-      "coverage": 0.8,
-      "clusters": 5,
-      "figures": 14,
       "bound": "atMost",
+      "family": "ttft",
       "statistic": "p95",
       "axis": "R",
-      "value": "pd"
+      "value": "pd",
+      "logQuantile": 3.1716,
+      "coverage": 0.8,
+      "clusters": 5,
+      "figures": 14
     },
     {
       "source": "model",
@@ -1705,74 +1702,74 @@
     {
       "source": "model",
       "family": "tpot",
-      "logQuantile": 0.2984,
-      "coverage": 0.8,
-      "clusters": 7,
-      "figures": 627,
       "axis": "N",
-      "value": "multi"
+      "value": "multi",
+      "logQuantile": 0.2984,
+      "coverage": 0.8,
+      "clusters": 7,
+      "figures": 627
     },
     {
       "source": "model",
       "family": "tpot",
-      "logQuantile": 0.2984,
-      "coverage": 0.8,
-      "clusters": 7,
-      "figures": 627,
       "axis": "R",
-      "value": "pd"
-    },
-    {
-      "source": "model",
-      "family": "tpot",
+      "value": "pd",
       "logQuantile": 0.2984,
       "coverage": 0.8,
       "clusters": 7,
-      "figures": 627,
+      "figures": 627
+    },
+    {
+      "source": "model",
+      "family": "tpot",
       "axis": "V",
-      "value": "learned"
+      "value": "learned",
+      "logQuantile": 0.2984,
+      "coverage": 0.8,
+      "clusters": 7,
+      "figures": 627
     },
     {
       "source": "model",
       "family": "tpot",
+      "statistic": "mean",
       "logQuantile": 0.4783,
       "coverage": 0.8,
       "clusters": 7,
-      "figures": 351,
-      "statistic": "mean"
+      "figures": 351
     },
     {
       "source": "model",
       "family": "tpot",
-      "logQuantile": 0.4783,
-      "coverage": 0.8,
-      "clusters": 7,
-      "figures": 351,
       "statistic": "mean",
       "axis": "N",
-      "value": "multi"
+      "value": "multi",
+      "logQuantile": 0.4783,
+      "coverage": 0.8,
+      "clusters": 7,
+      "figures": 351
     },
     {
       "source": "model",
       "family": "tpot",
-      "logQuantile": 0.4783,
-      "coverage": 0.8,
-      "clusters": 7,
-      "figures": 351,
       "statistic": "mean",
       "axis": "R",
-      "value": "pd"
+      "value": "pd",
+      "logQuantile": 0.4783,
+      "coverage": 0.8,
+      "clusters": 7,
+      "figures": 351
     },
     {
       "source": "model",
       "family": "tpot",
+      "statistic": "mean",
+      "axis": "V",
+      "value": "learned",
       "logQuantile": 0.4783,
       "coverage": 0.8,
       "clusters": 7,
-      "figures": 351,
-      "statistic": "mean",
-      "axis": "V",
-      "value": "learned"
+      "figures": 351
     },
     {
       "source": "model",
@@ -1785,115 +1782,115 @@
     {
       "source": "model",
       "family": "ttft",
+      "axis": "N",
+      "value": "multi",
       "logQuantile": 0.3953,
       "coverage": 0.8,
       "clusters": 5,
-      "figures": 501,
-      "axis": "N",
-      "value": "multi"
+      "figures": 501
     },
     {
       "source": "model",
       "family": "ttft",
+      "axis": "R",
+      "value": "pd",
       "logQuantile": 0.3953,
       "coverage": 0.8,
       "clusters": 5,
-      "figures": 514,
-      "axis": "R",
-      "value": "pd"
+      "figures": 514
     },
     {
       "source": "model",
       "family": "ttft",
+      "statistic": "mean",
       "logQuantile": 0.306,
       "coverage": 0.8,
       "clusters": 5,
-      "figures": 182,
-      "statistic": "mean"
+      "figures": 182
     },
     {
       "source": "model",
       "family": "ttft",
-      "logQuantile": 0.306,
-      "coverage": 0.8,
-      "clusters": 5,
-      "figures": 177,
       "statistic": "mean",
       "axis": "N",
-      "value": "multi"
-    },
-    {
-      "source": "model",
-      "family": "ttft",
+      "value": "multi",
       "logQuantile": 0.306,
       "coverage": 0.8,
       "clusters": 5,
-      "figures": 182,
+      "figures": 177
+    },
+    {
+      "source": "model",
+      "family": "ttft",
       "statistic": "mean",
       "axis": "R",
-      "value": "pd"
+      "value": "pd",
+      "logQuantile": 0.306,
+      "coverage": 0.8,
+      "clusters": 5,
+      "figures": 182
     },
     {
       "source": "model",
       "family": "ttft",
+      "statistic": "p90",
       "logQuantile": 0.4006,
       "coverage": 0.8,
       "clusters": 5,
-      "figures": 172,
-      "statistic": "p90"
+      "figures": 172
     },
     {
       "source": "model",
       "family": "ttft",
-      "logQuantile": 0.4006,
-      "coverage": 0.8,
-      "clusters": 5,
-      "figures": 167,
       "statistic": "p90",
       "axis": "N",
-      "value": "multi"
-    },
-    {
-      "source": "model",
-      "family": "ttft",
+      "value": "multi",
       "logQuantile": 0.4006,
       "coverage": 0.8,
       "clusters": 5,
-      "figures": 172,
+      "figures": 167
+    },
+    {
+      "source": "model",
+      "family": "ttft",
       "statistic": "p90",
       "axis": "R",
-      "value": "pd"
+      "value": "pd",
+      "logQuantile": 0.4006,
+      "coverage": 0.8,
+      "clusters": 5,
+      "figures": 172
     },
     {
       "source": "model",
       "family": "ttft",
+      "statistic": "p95",
       "logQuantile": 0.4502,
       "coverage": 0.8,
       "clusters": 5,
-      "figures": 160,
-      "statistic": "p95"
+      "figures": 160
     },
     {
       "source": "model",
       "family": "ttft",
-      "logQuantile": 0.4502,
-      "coverage": 0.8,
-      "clusters": 5,
-      "figures": 157,
       "statistic": "p95",
       "axis": "N",
-      "value": "multi"
+      "value": "multi",
+      "logQuantile": 0.4502,
+      "coverage": 0.8,
+      "clusters": 5,
+      "figures": 157
     },
     {
       "source": "model",
       "family": "ttft",
+      "statistic": "p95",
+      "axis": "R",
+      "value": "pd",
       "logQuantile": 0.4502,
       "coverage": 0.8,
       "clusters": 5,
-      "figures": 160,
-      "statistic": "p95",
-      "axis": "R",
-      "value": "pd"
+      "figures": 160
     },
     {
       "source": "trend",
@@ -1906,115 +1903,115 @@
     {
       "source": "trend",
       "family": "tpot",
+      "axis": "N",
+      "value": "multi",
       "logQuantile": 0.5495,
       "coverage": 0.8,
       "clusters": 11,
-      "figures": 669,
-      "axis": "N",
-      "value": "multi"
+      "figures": 669
     },
     {
       "source": "trend",
       "family": "tpot",
+      "axis": "R",
+      "value": "pd",
       "logQuantile": 0.5439,
       "coverage": 0.8,
       "clusters": 13,
-      "figures": 703,
-      "axis": "R",
-      "value": "pd"
+      "figures": 703
     },
     {
       "source": "trend",
       "family": "tpot",
+      "statistic": "mean",
       "logQuantile": 0.3321,
       "coverage": 0.8,
       "clusters": 10,
-      "figures": 108,
-      "statistic": "mean"
+      "figures": 108
     },
     {
       "source": "trend",
       "family": "tpot",
+      "statistic": "mean",
+      "axis": "N",
+      "value": "multi",
       "logQuantile": 0.3509,
       "coverage": 0.8,
       "clusters": 9,
-      "figures": 98,
-      "statistic": "mean",
-      "axis": "N",
-      "value": "multi"
+      "figures": 98
     },
     {
       "source": "trend",
       "family": "tpot",
+      "statistic": "mean",
+      "axis": "R",
+      "value": "pd",
       "logQuantile": 0.3321,
       "coverage": 0.8,
       "clusters": 10,
-      "figures": 108,
-      "statistic": "mean",
-      "axis": "R",
-      "value": "pd"
+      "figures": 108
     },
     {
       "source": "trend",
       "family": "tpot",
+      "statistic": "p90",
       "logQuantile": 0.5382,
       "coverage": 0.8,
       "clusters": 13,
-      "figures": 302,
-      "statistic": "p90"
+      "figures": 302
     },
     {
       "source": "trend",
       "family": "tpot",
+      "statistic": "p90",
+      "axis": "N",
+      "value": "multi",
       "logQuantile": 0.5495,
       "coverage": 0.8,
       "clusters": 11,
-      "figures": 286,
-      "statistic": "p90",
-      "axis": "N",
-      "value": "multi"
+      "figures": 286
     },
     {
       "source": "trend",
       "family": "tpot",
+      "statistic": "p90",
+      "axis": "R",
+      "value": "pd",
       "logQuantile": 0.5382,
       "coverage": 0.8,
       "clusters": 13,
-      "figures": 302,
-      "statistic": "p90",
-      "axis": "R",
-      "value": "pd"
+      "figures": 302
     },
     {
       "source": "trend",
       "family": "tpot",
+      "statistic": "p95",
       "logQuantile": 0.5775,
       "coverage": 0.8,
       "clusters": 12,
-      "figures": 293,
-      "statistic": "p95"
+      "figures": 293
     },
     {
       "source": "trend",
       "family": "tpot",
+      "statistic": "p95",
+      "axis": "N",
+      "value": "multi",
       "logQuantile": 0.579,
       "coverage": 0.8,
       "clusters": 11,
-      "figures": 285,
-      "statistic": "p95",
-      "axis": "N",
-      "value": "multi"
+      "figures": 285
     },
     {
       "source": "trend",
       "family": "tpot",
+      "statistic": "p95",
+      "axis": "R",
+      "value": "pd",
       "logQuantile": 0.5775,
       "coverage": 0.8,
       "clusters": 12,
-      "figures": 293,
-      "statistic": "p95",
-      "axis": "R",
-      "value": "pd"
+      "figures": 293
     },
     {
       "source": "trend",
@@ -2027,124 +2024,124 @@
     {
       "source": "trend",
       "family": "ttft",
+      "axis": "N",
+      "value": "multi",
       "logQuantile": 1.7886,
       "coverage": 0.8,
       "clusters": 12,
-      "figures": 270,
-      "axis": "N",
-      "value": "multi"
+      "figures": 270
     },
     {
       "source": "trend",
       "family": "ttft",
+      "axis": "R",
+      "value": "pd",
       "logQuantile": 1.7952,
       "coverage": 0.8,
       "clusters": 13,
-      "figures": 272,
-      "axis": "R",
-      "value": "pd"
+      "figures": 272
     },
     {
       "source": "trend",
       "family": "ttft",
+      "statistic": "mean",
       "logQuantile": 1.8664,
       "coverage": 0.8,
       "clusters": 9,
-      "figures": 79,
-      "statistic": "mean"
+      "figures": 79
     },
     {
       "source": "trend",
       "family": "ttft",
-      "logQuantile": 1.8664,
-      "coverage": 0.8,
-      "clusters": 9,
-      "figures": 79,
       "statistic": "mean",
       "axis": "N",
-      "value": "multi"
-    },
-    {
-      "source": "trend",
-      "family": "ttft",
+      "value": "multi",
       "logQuantile": 1.8664,
       "coverage": 0.8,
       "clusters": 9,
-      "figures": 79,
-      "statistic": "mean",
-      "axis": "R",
-      "value": "pd"
+      "figures": 79
     },
     {
       "source": "trend",
       "family": "ttft",
+      "statistic": "mean",
+      "axis": "R",
+      "value": "pd",
+      "logQuantile": 1.8664,
+      "coverage": 0.8,
+      "clusters": 9,
+      "figures": 79
+    },
+    {
+      "source": "trend",
+      "family": "ttft",
+      "statistic": "p90",
       "logQuantile": 1.7619,
       "coverage": 0.8,
       "clusters": 13,
-      "figures": 97,
-      "statistic": "p90"
+      "figures": 97
     },
     {
       "source": "trend",
       "family": "ttft",
+      "statistic": "p90",
+      "axis": "N",
+      "value": "multi",
       "logQuantile": 1.7604,
       "coverage": 0.8,
       "clusters": 12,
-      "figures": 96,
-      "statistic": "p90",
-      "axis": "N",
-      "value": "multi"
+      "figures": 96
     },
     {
       "source": "trend",
       "family": "ttft",
+      "statistic": "p90",
+      "axis": "R",
+      "value": "pd",
       "logQuantile": 1.7619,
       "coverage": 0.8,
       "clusters": 13,
-      "figures": 97,
-      "statistic": "p90",
-      "axis": "R",
-      "value": "pd"
+      "figures": 97
     },
     {
       "source": "trend",
       "family": "ttft",
+      "statistic": "p95",
       "logQuantile": 1.7886,
       "coverage": 0.8,
       "clusters": 13,
-      "figures": 96,
-      "statistic": "p95"
+      "figures": 96
     },
     {
       "source": "trend",
       "family": "ttft",
+      "statistic": "p95",
+      "axis": "N",
+      "value": "multi",
       "logQuantile": 1.7831,
       "coverage": 0.8,
       "clusters": 12,
-      "figures": 95,
-      "statistic": "p95",
-      "axis": "N",
-      "value": "multi"
+      "figures": 95
     },
     {
       "source": "trend",
       "family": "ttft",
+      "statistic": "p95",
+      "axis": "R",
+      "value": "pd",
       "logQuantile": 1.7886,
       "coverage": 0.8,
       "clusters": 13,
-      "figures": 96,
-      "statistic": "p95",
-      "axis": "R",
-      "value": "pd"
+      "figures": 96
     },
     {
       "source": "itl-band",
       "family": "tpot",
       "logQuantile": 0.2843,
       "coverage": 0.8,
-      "heldOutCoverage": 0.955,
       "clusters": 9,
-      "figures": 1634
+      "figures": 1634,
+      "heldOutCoverage": 0.955
     },
     {
       "source": "itl-band",
@@ -2152,9 +2149,9 @@
       "statistic": "mean",
       "logQuantile": 0.2843,
       "coverage": 0.8,
-      "heldOutCoverage": 0.955,
       "clusters": 9,
-      "figures": 1634
+      "figures": 1634,
+      "heldOutCoverage": 0.955
     },
     {
       "source": "itl-band",
@@ -2162,9 +2159,9 @@
       "cell": "R=pd,L=short",
       "logQuantile": 0.4129,
       "coverage": 0.8,
-      "heldOutCoverage": 0.732,
       "clusters": 6,
-      "figures": 338
+      "figures": 338,
+      "heldOutCoverage": 0.732
     },
     {
       "source": "itl-band",
@@ -2173,9 +2170,12 @@
       "cell": "R=pd,L=short",
       "logQuantile": 0.4129,
       "coverage": 0.8,
-      "heldOutCoverage": 0.732,
       "clusters": 6,
-      "figures": 338
+      "figures": 338,
+      "heldOutCoverage": 0.732
     }
+  ],
+  "estimateBandRoles": [
+    "pd"
   ]
 }

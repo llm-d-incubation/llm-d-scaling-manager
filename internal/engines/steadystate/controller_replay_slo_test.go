@@ -45,7 +45,8 @@ func crSLORun(t *testing.T, policy config.ScalingPolicy, slo *config.SLOPolicy) 
 // analyzer listed, so the saturation analyzer reads the TPOT target. Before,
 // the replay ran the recorded policy as it was, and a server's
 // --tpot-target moved nothing the controller sized. A policy with an SLO of
-// its own is replayed at it.
+// its own is replayed at the SLO given in its place, as a controller whose
+// SLO someone changed: the panel's SLO is that change.
 func TestControllerReplay_ASourceWithNoSLOIsReplayedAtTheGivenOne(t *testing.T) {
 	slo := &config.SLOPolicy{TPOT: &config.SLOObjective{Target: config.SLODuration{Duration: 20 * time.Millisecond}}}
 
@@ -69,8 +70,12 @@ func TestControllerReplay_ASourceWithNoSLOIsReplayedAtTheGivenOne(t *testing.T) 
 	own := clPolicy()
 	own.SLO = &config.SLOPolicy{TPOT: &config.SLOObjective{Target: config.SLODuration{Duration: 50 * time.Millisecond}}}
 	own.Analyzers = append(own.Analyzers, config.AnalyzerScoreConfig{Name: domain.SLOAnalyzerName})
-	kept, _ := crSLORun(t, own, slo)
+	moved, _ := crSLORun(t, own, slo)
+	if moved.SLO == nil || moved.SLO.TPOT == nil || moved.SLO.TPOT.Target.Duration != 20*time.Millisecond {
+		t.Fatalf("a policy with its own SLO: replayed at %+v, want the given TPOT 20ms in place of its 50ms", moved.SLO)
+	}
+	kept, _ := crSLORun(t, own, nil)
 	if kept.SLO == nil || kept.SLO.TPOT == nil || kept.SLO.TPOT.Target.Duration != 50*time.Millisecond {
-		t.Fatalf("a policy with its own SLO: replayed at %+v, want its own TPOT 50ms", kept.SLO)
+		t.Fatalf("a policy with its own SLO, none given: replayed at %+v, want its own TPOT 50ms", kept.SLO)
 	}
 }

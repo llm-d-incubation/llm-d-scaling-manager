@@ -41,6 +41,7 @@ func (c *ReplicaMetricsCollector) CollectRouterLatency(
 		registration.QuerySLORouterTPOTSum,
 		registration.QuerySLORouterTPOTCount,
 	}
+	queries = append(queries, ttftPhaseQueries...)
 	if c.RecordsTTFTInputs() || c.readsTTFTInputs(namespace) {
 		queries = append(queries, registration.QuerySLORouterTTFTSum, registration.QuerySLORouterTTFTCount)
 	}
@@ -108,6 +109,7 @@ func (c *ReplicaMetricsCollector) CollectPredictionLatency(
 		registration.QuerySLORouterTTFTCount,
 		registration.QuerySLORouterTPOTBuckets,
 	}
+	queries = append(queries, ttftPhaseQueries...)
 	if processing {
 		queries = append(queries, routerProcessingQueries...)
 	}
@@ -118,6 +120,18 @@ func (c *ReplicaMetricsCollector) CollectPredictionLatency(
 		return routerQueryType(q)
 	}
 	return c.collectRouterLatency(ctx, modelID, namespace, queries, typeOf)
+}
+
+// ttftPhaseQueries are the coordinator's phases the client's TTFT is
+// combined from where the coordinator exports none of its own
+// (combineTTFTPhases): asked wherever the TTFT histogram is, so the slo
+// analyzer, the v2 models and a recording read the same TTFT. They return
+// nothing outside a coordinated namespace.
+var ttftPhaseQueries = []string{
+	registration.QuerySLORouterPrefillPhaseBuckets,
+	registration.QuerySLORouterPrefillPhaseSum,
+	registration.QuerySLORouterPrefillPhaseCount,
+	registration.QuerySLORouterCoordinatorOverhead,
 }
 
 // routerProcessingQueries is the router's request-processing histogram and
@@ -172,6 +186,9 @@ func (c *ReplicaMetricsCollector) collectRouterLatency(
 	out.TTFTBuckets = routerBuckets(results[registration.QuerySLORouterTTFTBuckets], modelID)
 	out.TTFTSumRate, out.TTFTCountRate = routerMeanRates(results[registration.QuerySLORouterTTFTSum],
 		results[registration.QuerySLORouterTTFTCount], modelID)
+	// Behind a coordinator with no TTFT of its own, the client's TTFT from
+	// its phases; nothing changes in a single-EPP layout.
+	combineTTFTPhases(out, results, modelID)
 	// The mean is sum over count, so the pair is one reading: with either
 	// query failed it is none. Summing the half that came back published a
 	// mean of 0 -- a met TPOT -- whenever the _sum query alone failed.

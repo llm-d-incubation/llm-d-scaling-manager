@@ -776,7 +776,9 @@ func (m *onlineModel) ask(objective string, s onlineStat, target float64, n0 int
 // sizeOnline sets the online asks on the variants the analyzer's own model
 // left no-data: decode (or the serving variant) at its demand over the TPOT
 // ask, prefill at the arrival rate over the TTFT ask, as sizePrefill does;
-// an aggregated variant both objectives ask for takes the larger.
+// an aggregated variant both objectives ask for takes the larger. Each ask is
+// a count (SizedReplicas): the composite scales the variant to it, adding no
+// headroom of its own.
 func sizeOnline(result *domain.AnalyzerResult, c *onlineCycle, arrival float64) {
 	if c == nil {
 		return
@@ -802,12 +804,14 @@ func sizeOnline(result *domain.AnalyzerResult, c *onlineCycle, arrival float64) 
 		case prefillRole && vc.VariantName == c.ttftVariant && c.ttftAsk > 0 && arrival > 0 && whatif.Finite(arrival):
 			vc.TotalDemand = arrival
 			vc.PerReplicaCapacity = arrival / float64(c.ttftAsk)
+			vc.SizedReplicas = c.ttftAsk
 			if result.RoleDemand == nil {
 				result.RoleDemand = map[string]float64{}
 			}
 			result.RoleDemand[domain.RolePrefill] = arrival
 		case !prefillRole && ask > 0 && vc.TotalDemand > 0 && whatif.Finite(vc.TotalDemand):
 			vc.PerReplicaCapacity = vc.TotalDemand / float64(ask)
+			vc.SizedReplicas = ask
 		default:
 			continue
 		}

@@ -127,9 +127,13 @@ func shareRowsOf(steps []MixtureStep, n int) []ShareRow {
 }
 
 // sharesAt is the share profile priced at rate: the mean of the
-// nearShareSteps rows nearest it where ShareRows holds that many, else
-// Shares.
+// nearShareSteps rows nearest it where ShareRows holds that many; with no
+// ShareRows, Shares scaled to the busiest share ShareCurve reads at the
+// rate where it is identified (sharesOnCurve); else Shares.
 func (m RankMixture) sharesAt(rate float64) []float64 {
+	if m.ShareRows == nil && m.ShareCurve.Identified() {
+		return m.sharesOnCurve(rate)
+	}
 	if len(m.ShareRows) < nearShareSteps {
 		return m.Shares
 	}

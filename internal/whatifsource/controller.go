@@ -510,13 +510,13 @@ func setControllerReadings(cycles []stepCycle, c controllerReadings, variants []
 // kube-state-metrics showed the HPA no bound leaves the variant unbounded:
 // the latest bound of the window is not carried to it, since an HPA gone is
 // a ScaledObject gone. Two ScaledObjects on one variant keep the first by
-// name. It returns the caveat to flag, "" for none.
-func setReplicaBounds(cycles []stepCycle, targets scalerTargets) string {
+// name. It returns the caveats to flag: why no bound could be read, or
+// else each variant left with no bound at some step and why, none where
+// every variant had one at every step.
+func setReplicaBounds(cycles []stepCycle, targets scalerTargets) []string {
+	unbounded := map[string]int{}
 	for i := range cycles {
 		at := targets.at[model.TimeFromUnixNano(cycles[i].at.UnixNano())]
-		if len(at) == 0 {
-			continue
-		}
 		byVariant := map[string]scaleTarget{}
 		for _, so := range slices.Sorted(maps.Keys(at)) {
 			if t := at[so]; t.min != nil || t.max != nil {
@@ -529,10 +529,29 @@ func setReplicaBounds(cycles []stepCycle, targets scalerTargets) string {
 		for j := range states {
 			if t, ok := byVariant[states[j].VariantName]; ok {
 				states[j].MinReplicas, states[j].MaxReplicas = t.min, t.max
+				continue
 			}
+			unbounded[states[j].VariantName]++
 		}
 	}
-	return targets.boundsWhy
+	if targets.boundsWhy != "" {
+		return []string{targets.boundsWhy}
+	}
+	why := targets.why
+	if why == "" {
+		// Words the learner export can place (learnreplay.MessageWords): the
+		// prefix written out, as a word joined at run time is in no literal,
+		// and the label named without its domain, which the export reads as
+		// a host.
+		why = "kube-state-metrics shows no HPA of a ScaledObject that scales it (keda-hpa-NAME, " +
+			"or one whose part-of label names it), as without KEDA"
+	}
+	var out []string
+	for _, v := range slices.Sorted(maps.Keys(unbounded)) {
+		out = append(out, fmt.Sprintf("variant %s has no ScaledObject floor or ceiling at %d of %d steps: %s",
+			v, unbounded[v], len(cycles), why))
+	}
+	return out
 }
 
 // ControllerVariantsText is the lines the capture prints of how each name

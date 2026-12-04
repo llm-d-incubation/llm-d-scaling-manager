@@ -60,6 +60,11 @@ type ReplicaCapacity struct {
 	// variant's demand is set against (the saturation analyzer's
 	// aggregateByVariant holds it as pending).
 	KvUnread bool
+	// SaturationNamed is the resource the replica's saturation event names
+	// this cycle (whatif.NameSaturation's words), "" with no event.
+	// Reported only: the replica-capacity-summary line carries it, and no
+	// figure reads it (docs/proposals/shared-knee.md).
+	SaturationNamed string
 	// ReplicaDemand is the replica's resident KV tokens — TokensInUse on the main
 	// path, kvCacheUsage * effectiveCapacity on the fallback path — plus the
 	// role-aware waiting-queue footprint: queueLength * avgInputTokens for

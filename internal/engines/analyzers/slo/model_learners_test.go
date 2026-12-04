@@ -102,7 +102,7 @@ func TestMixtureWindowFit_PriceIsTheModelsPrice(t *testing.T) {
 func TestModelLearners_WindowShortThenPricedThenHeldThenDropped(t *testing.T) {
 	t0 := time.Date(2026, 11, 25, 0, 0, 0, 0, time.UTC)
 	clk := clocktesting.NewFakePassiveClock(t0)
-	a := New(nil, nil).WithClock(clk).WithModelRefits(ModelRefitEvery, false)
+	a := tableOff(t, New(nil, nil).WithClock(clk).WithModelRefits(ModelRefitEvery, false))
 	in, router := modelInputsCycle()
 	in.ArrivalRate = 2
 	in.Config = ttftPolicy(500 * time.Millisecond)

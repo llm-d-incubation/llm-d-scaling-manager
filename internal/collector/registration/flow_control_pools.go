@@ -53,13 +53,19 @@ const (
 	FlowControlWindowSeconds = SLORouterWindowSeconds
 )
 
+// Rate inside the sum, as the router latency queries take it, so a counter
+// reset on one EPP replica cannot read as a burst. Behind a coordinator the
+// wait is the decode phase's, one per request, as the router TTFT is
+// (router_layout.go): a prefill-phase EPP's queue holds the same request
+// once more.
+var flowControlWaitBuckets = `sum by (model_name, target_model_name, le) (` +
+	eppDecodePhaseRate("llm_d_epp_flow_control_request_queue_duration_seconds_bucket", `,outcome="Dispatched"`) + `)`
+
+// The per-pool series: a role-scoped EPP's pool is its own, so they are
+// kept apart by pool in every layout (router_layout.go).
 const (
 	flowControlPoolModels = `max by (inference_pool, model_name, target_model_name) (` +
 		`llm_d_epp_flow_control_queue_size{namespace="{{.namespace}}",inference_pool!=""})`
-	// Rate inside the sum, as the router latency queries take it, so a
-	// counter reset on one EPP replica cannot read as a burst.
-	flowControlWaitBuckets = `sum by (model_name, target_model_name, le) (` +
-		`rate(llm_d_epp_flow_control_request_queue_duration_seconds_bucket{namespace="{{.namespace}}",outcome="Dispatched"}[` + FlowControlWindow + `]))`
 	// A max over the router's replicas: each scores the same endpoints, so
 	// they agree up to scrape timing, and a sum would add their scores.
 	flowControlPoolSaturation = `max by (inference_pool, stage) (` +

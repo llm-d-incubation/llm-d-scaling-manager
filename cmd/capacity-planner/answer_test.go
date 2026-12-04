@@ -116,7 +116,11 @@ func near(t *testing.T, what string, got, want, tol float64) {
 
 // The page's worked example, read from the committed recording through the
 // whole command: the replay, the accessors and the library. The figures are
-// the page's, at the precision it prints them.
+// the CLI's at the precision the page prints them, on the line the planner
+// reads since v0.14.1 (saturation.SwitchITLLineMeanFillSEGate): A 3.785 ms,
+// B 1.691 ms. The page computes the example by hand on the line before it
+// (A 4.438 ms, B 1.557 ms: knee 13.31 r/s, operating rate 11.32 r/s, mean
+// TPOT 3.66 ms) and says what the CLI reads now.
 func TestWorkedExampleFromTheRecording(t *testing.T) {
 	out, code := runCmd(t, slices.Concat([]string{"replicas-to-slo", "--recording", olsSweep,
 		"--tpot-percentile", "90", "--assume-tpot-ratio", "1.3", "-o", "json"}, workedShape)...)
@@ -128,19 +132,19 @@ func TestWorkedExampleFromTheRecording(t *testing.T) {
 		t.Fatalf("roles %+v, want the one decode variant", w.Roles)
 	}
 	in, r := w.Roles[0].Inputs, w.Roles[0].Results
-	near(t, "A", in.Line.A, 0.004438, 0.0000005)
-	near(t, "B", in.Line.B, 0.001557, 0.0000005)
+	near(t, "A", in.Line.A, 0.0037848, 0.0000005)
+	near(t, "B", in.Line.B, 0.0016908, 0.0000005)
 	if in.Line.Tier != "ols" || in.CapacityTokens != 131072 || in.BatchCap != 64 || in.Ranks != 1 || in.Replicas != 1 {
 		t.Errorf("inputs %+v, want the ols line, C 131072, cap 64 on one rank, one replica", in)
 	}
 	near(t, "KVreq", in.KVPerRequest, 1500, 0)
-	near(t, "knee", r.Knee.Answer.Value, 13.31, 0.005)
+	near(t, "knee", r.Knee.Answer.Value, 14.34, 0.005)
 	near(t, "batch-cap fill", r.Knee.Answer.Basis.Fill, 0.732, 0.0005)
-	near(t, "operating rate", r.OperatingRate.Answer.Value, 11.32, 0.005)
-	near(t, "fill at the operating rate", r.OperatingRate.Answer.Basis.Fill, 0.474, 0.0005)
-	near(t, "mean TPOT", r.MeanTPOT.Answer.Value, 0.00366, 0.000005)
-	near(t, "TPOT floor", r.MeanTPOT.Answer.Basis.Floor, 0.00222, 0.000005)
-	near(t, "TPOT p90", r.PercentileTPOT.Answer.Value, 0.00476, 0.000005)
+	near(t, "operating rate", r.OperatingRate.Answer.Value, 12.19, 0.005)
+	near(t, "fill at the operating rate", r.OperatingRate.Answer.Basis.Fill, 0.4997, 0.0005)
+	near(t, "mean TPOT", r.MeanTPOT.Answer.Value, 0.00358, 0.000005)
+	near(t, "TPOT floor", r.MeanTPOT.Answer.Basis.Floor, 0.00226, 0.000005)
+	near(t, "TPOT p90", r.PercentileTPOT.Answer.Value, 0.00466, 0.000005)
 	for name, res := range map[string]*wireResult{"knee": r.Knee, "operating rate": r.OperatingRate,
 		"mean TPOT": r.MeanTPOT, "TPOT p90": r.PercentileTPOT} {
 		b := res.Answer.Band
@@ -154,16 +158,17 @@ func TestWorkedExampleFromTheRecording(t *testing.T) {
 		t.Fatalf("exit %d:\n%s", code, out)
 	}
 	rate := decodeOutput(t, out).Roles[0].Results.Rate.Answer
-	near(t, "question 1 rate", rate.Value, 11.32, 0.005)
-	near(t, "TPOT alone", rate.Basis.Uncapped, 12.03, 0.005)
+	near(t, "question 1 rate", rate.Value, 12.19, 0.005)
+	near(t, "TPOT alone", rate.Basis.Uncapped, 13.33, 0.005)
 	if !slices.Equal(rate.Basis.BoundBy, []string{"operating-point cap"}) {
 		t.Errorf("bound by %v, want the operating-point cap", rate.Basis.BoundBy)
 	}
 
-	// The page's round trip below the cap: 3 ms inverts to 9.47 r/s.
+	// The page's round trip below the cap: 3 ms inverts to 10.08 r/s (9.47
+	// on the page's line).
 	out, _ = runCmd(t, slices.Concat([]string{"slo-to-rate", "--recording", olsSweep, "--tpot", "3ms",
 		"--headroom", "1", "-o", "json"}, workedShape)...)
-	near(t, "3 ms rate", decodeOutput(t, out).Roles[0].Results.Rate.Answer.Value, 9.47, 0.005)
+	near(t, "3 ms rate", decodeOutput(t, out).Roles[0].Results.Rate.Answer.Value, 10.075, 0.005)
 }
 
 // The JSON output's schema is pinned: every key path the wire types can
@@ -280,7 +285,7 @@ func TestExitCodes(t *testing.T) {
 		output string
 	}{
 		{"answered", q2(), 0, "knee"},
-		{"answered, question 1", q1("--tpot", "4ms"), 0, "11.32 r/s"},
+		{"answered, question 1", q1("--tpot", "4ms"), 0, "12.19 r/s"},
 		{"help is not an error", []string{"replicas-to-slo", "-h"}, 0, ""},
 		{"refused: no TPOT histogram", q2("--tpot-percentile", "90"), 3, "NoTPOTHistogram"},
 		{"refused: target below the floor", q1("--tpot", "2ms"), 3, "TargetBelowFloor"},

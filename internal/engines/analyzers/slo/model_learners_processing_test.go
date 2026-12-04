@@ -35,7 +35,7 @@ func TestModelLearners_TheProcessingHistogramIsKeptOnlyForTheSpread(t *testing.T
 		var fitted []map[float64]float64
 		recording := true
 		clk := clocktesting.NewFakePassiveClock(t0)
-		a := New(nil, nil).WithClock(clk).WithModelRefits(ModelRefitEvery, false)
+		a := tableOff(t, New(nil, nil).WithClock(clk).WithModelRefits(ModelRefitEvery, false))
 		// a's own fit, and its refits run in the foreground, so recording
 		// is read only on this goroutine.
 		a.fitMixtureWindow = func(cycles []whatif.FitCycle, step time.Duration, slots int, tol float64, sw whatif.RankMixtureSwitches) whatif.MixtureWindowFit {

@@ -15,11 +15,13 @@ import (
 )
 
 // ReplayController is the controller replayed over req's recording with the
-// switch set asked (whatifapi.ControllerReplayer): the controller's
-// constructor defaults, or the planner's switches on it. X and Y are summed
-// over the variants req prices, as the recorded ones are
+// switch set asked (whatifapi.ControllerReplayer), the controller's
+// constructor defaults or the planner's switches on it, at slo: the page's
+// SLO, put in place of each cycle's policy's own as someone setting the SLO
+// analyzer's targets would (steadystate.ControllerReplayOptions.SLO). X and
+// Y are summed over the variants req prices, as the recorded ones are
 // (learnreplay.SeriesVariants).
-func (s *servedSources) ReplayController(_ context.Context, req whatifapi.InputsRequest, set string) (whatifapi.ControllerStepper, error) {
+func (s *servedSources) ReplayController(_ context.Context, req whatifapi.InputsRequest, set string, slo whatifapi.ControllerSLO) (whatifapi.ControllerStepper, error) {
 	if req.Source == nil || req.Source.Kind != whatifapi.SourceRecording {
 		return nil, whatifapi.InputErrorf("the controller is replayed over a recording source")
 	}
@@ -47,12 +49,11 @@ func (s *servedSources) ReplayController(_ context.Context, req whatifapi.Inputs
 	if set == whatifapi.ControllerPlannerRecipe {
 		switches = learnreplay.PlannerSwitches()
 	}
-	// Where the recording's policy sets no SLO, the controller is replayed
-	// at the server's (--ttft-target, --tpot-target), as a controller
-	// configured with it: the targets the page opens at are then the ones
-	// its decode is sized to.
+	// The page opens at the policy's SLO, else the server's (--ttft-target,
+	// --tpot-target), so the replay it first asks for is at those; a page
+	// SLO set by hand is the controller's SLO analyzer set to it.
 	r, err := steadystate.NewControllerReplay(steadystate.ControllerReplayOptions{Switches: switches,
-		Interval: in.Start().Saturation.BorrowTickGap / 3, SLO: controllerSLO(s.sloTTFT, s.sloTPOT)})
+		Interval: in.Start().Saturation.BorrowTickGap / 3, SLO: controllerSLO(slo.TTFT, slo.TPOT)})
 	if err != nil {
 		_ = in.Close()
 		_ = src.Close()
@@ -159,6 +160,7 @@ func (c *controllerStepper) Next(ctx context.Context) (whatifapi.ReplayedCycle, 
 	for _, d := range in.Filed {
 		c.r.FileScaleTarget(in.At, d)
 	}
+	c.r.ServeRouter(in.Router)
 	got, err := c.r.Step(ctx, in.At, in.Input)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -166,9 +168,24 @@ func (c *controllerStepper) Next(ctx context.Context) (whatifapi.ReplayedCycle, 
 		}
 		// As the controller: a model whose analysis fails decides
 		// nothing this cycle, and the next cycle goes on.
-		return whatifapi.ReplayedCycle{Cycle: in.Cycle, At: in.At, Failed: err.Error()}, true, nil
+		return whatifapi.ReplayedCycle{Cycle: in.Cycle, At: in.At, Unbounded: unbounded(in.Input), Failed: err.Error()}, true, nil
 	}
-	return whatifapi.ReplayedCycle{Cycle: in.Cycle, At: in.At, WarmUp: got.WarmUp, Controller: replayedSample(got, in.Input, c.v)}, true, nil
+	return whatifapi.ReplayedCycle{Cycle: in.Cycle, At: in.At, WarmUp: got.WarmUp, Unbounded: unbounded(in.Input),
+		Controller: replayedSample(got, in.Input, c.v)}, true, nil
+}
+
+// unbounded says a variant of the cycle's model has no ScaledObject floor
+// or ceiling: the recording carried none (a capture that saw no HPA of
+// it), so the controller is replayed with none. A ceiling is always read
+// where an HPA was (KEDA writes 100 for a ScaledObject that sets none),
+// while a floor of 1 is not kept, so the ceiling alone says it.
+func unbounded(in domain.AnalyzerInput) bool {
+	for _, vs := range in.VariantStates {
+		if vs.MaxReplicas == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // replayedSample is a replayed cycle's X and Y over the variants v counts,
@@ -191,6 +208,22 @@ func replayedSample(got steadystate.ControllerReplayCycle, in domain.AnalyzerInp
 	s := seriesControllerOf(learnreplay.ControllerSampleOf(in, v))
 	if s == nil {
 		return whatifapi.SeriesController{}
+	}
+	// What sized X: the composite's contributors and decision path, by the
+	// role the variants are counted under.
+	for role, r := range got.Roles {
+		if len(r.SizedBy) > 0 {
+			if s.SizedBy == nil {
+				s.SizedBy = map[string][]string{}
+			}
+			s.SizedBy[role] = slices.Clone(r.SizedBy)
+		}
+		if len(r.Paths) > 0 {
+			if s.Paths == nil {
+				s.Paths = map[string][]string{}
+			}
+			s.Paths[role] = slices.Clone(r.Paths)
+		}
 	}
 	return *s
 }

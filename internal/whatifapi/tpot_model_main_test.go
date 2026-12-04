@@ -460,7 +460,7 @@ func TestMainViewTPOT_SelfCheckPricesWithTheModel(t *testing.T) {
 	assert.Positive(t, on.TPOT.p90Steps, "with it the p90 is the model's, scored")
 }
 
-// Unasked (no ExperimentalModels), a day plan is the default's also on inputs resolved with the
+// Asked for the planner's own models (classicModels), a day plan is the default's also on inputs resolved with the
 // experimental TPOT model, alone or beside the TTFT model: its buckets,
 // whose cycles read no lengths, sit at the window's own shape, where the
 // models price, yet every figure, refusal and count is the default's, so
@@ -473,7 +473,7 @@ func TestDayPlan_ExperimentalTPOTModelLeavesTheDayPlanToTheDefault(t *testing.T)
 		for i := range e.series {
 			e.series[i].HasShape = false
 		}
-		body, err := s.dayPlan(context.Background(), DayPlanRequest{InputsID: e.id, SLO: slo})
+		body, err := s.dayPlan(context.Background(), DayPlanRequest{InputsID: e.id, ClassicModels: true, SLO: slo})
 		require.NoError(t, err)
 		var out DayPlanResponse
 		require.NoError(t, json.Unmarshal(body, &out))
@@ -595,8 +595,8 @@ func TestDayPlan_ExperimentalModelsSayWhyABucketIsThePlanners(t *testing.T) {
 	}
 	assert.Equal(t, noShape.Summary, out.Summary)
 
-	// Unasked, each bucket is priced at its own shape, as before.
-	plain, plainText := dayPlan(s, e, DayPlanRequest{SLO: ttft})
+	// Asked for the planner's own models, each bucket is priced at its own shape, as before.
+	plain, plainText := dayPlan(s, e, DayPlanRequest{ClassicModels: true, SLO: ttft})
 	assert.NotContains(t, plainText, modelNote)
 	for _, b := range plain.Buckets {
 		if b.Status != BucketNoData {

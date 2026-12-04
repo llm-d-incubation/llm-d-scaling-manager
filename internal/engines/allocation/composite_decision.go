@@ -35,7 +35,9 @@ const (
 // for this SO's role, divided by analyzer i's own measured PRC for this SO.
 // Both values are analyzer i's own data; never sat's, never the composite's.
 // ok is false when vc.PerReplicaCapacity <= 0 or the analyzer has no demand
-// entry for the role at all.
+// entry for the role at all. A variant the analyzer sized in replicas
+// (vc.SizedReplicas) needs that count, not the quotient, which is not always
+// bit-identical to it.
 func TotalReplicas(result *domain.AnalyzerResult, vc domain.VariantCapacity) (n float64, ok bool) {
 	if result == nil {
 		return 0, false
@@ -46,6 +48,9 @@ func TotalReplicas(result *domain.AnalyzerResult, vc domain.VariantCapacity) (n 
 	demand, present := aggregation.DemandForRole(result, domain.RoleOfVC(vc))
 	if !present {
 		return 0, false
+	}
+	if vc.SizedReplicas > 0 {
+		return float64(vc.SizedReplicas), true
 	}
 	return demand / vc.PerReplicaCapacity, true
 }
@@ -75,10 +80,13 @@ type Decision struct {
 	Needs []AnalyzerNeed
 }
 
-// AnalyzerNeed is one analyzer's replica need for a variant.
+// AnalyzerNeed is one analyzer's replica need for a variant. Sized is
+// whether the analyzer sized the variant in replicas (SizedReplicas): N is
+// then the count it decided, not a need at full utilization.
 type AnalyzerNeed struct {
 	Analyzer string
 	N        float64
+	Sized    bool
 }
 
 // ResolveSO decides one variant's replica need from entries, the analyzers
@@ -108,7 +116,7 @@ func ResolveSO(entries []NamedAnalyzerResult, sat *NamedAnalyzerResult, variant 
 		if sat != nil && e.Name == sat.Name {
 			d.Saturation, d.SaturationN = true, n
 		} else {
-			d.Needs = append(d.Needs, AnalyzerNeed{Analyzer: e.Name, N: n})
+			d.Needs = append(d.Needs, AnalyzerNeed{Analyzer: e.Name, N: n, Sized: evc.SizedReplicas > 0})
 			if !d.OthersOK || n > d.Others {
 				d.Others, d.OthersOK = n, true
 			}

@@ -228,23 +228,29 @@ type TTFTModelOptions struct {
 	// (BacktestRequest.RankMixtureRemainderServer), on top of
 	// RemainderSpread.
 	RemainderServer bool
+	// CoordinatorParts is the variant's coordinator parts
+	// (BacktestRequest.RankMixtureCoordinatorParts).
+	CoordinatorParts bool
 	// Fallback is the model fitted, without the variant's modes, where
 	// Model abstains: the class table's chain (whatif.ClassModels
 	// TTFTFallback), "" none.
 	Fallback string
 }
 
-// switches is the backtest's switches the options turn on.
+// switches is the backtest's switches the options turn on, with the share
+// profile against the load at the planner's default
+// (whatif.DefaultRankMixtureShareLoadCurve).
 func (o TTFTModelOptions) switches() rankMixtureSwitches {
 	return rankMixtureSwitches{stratified: o.Stratified, nlLine: o.Model == string(whatif.QueueRankMixtureNLLine),
 		kvHold: o.KVHold, remainderSpread: o.RemainderSpread, remainderServer: o.RemainderServer, minFitWindow: o.MinFitWindow,
-		agg: o.Model == string(whatif.QueueRankMixtureAgg)}
+		coordinatorParts: o.CoordinatorParts, agg: o.Model == string(whatif.QueueRankMixtureAgg),
+		shareLoadCurve: whatif.DefaultRankMixtureShareLoadCurve}
 }
 
 // moved says the options fit the model other than its defaults do, apart
 // from Stratified: a mode on, or another shortest fit window.
 func (o TTFTModelOptions) moved() bool {
-	return o.KVHold || o.RemainderSpread || o.RemainderServer || o.MinFitWindow > 0
+	return o.KVHold || o.RemainderSpread || o.RemainderServer || o.CoordinatorParts || o.MinFitWindow > 0
 }
 
 // Check refuses options the model does not take: the modes are the

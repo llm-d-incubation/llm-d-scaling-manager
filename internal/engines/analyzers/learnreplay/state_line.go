@@ -175,13 +175,20 @@ func (l *lineSamples) rows(variant string) []whatif.LineRow {
 // whose line is read at the busiest rank (fillForITL): their rows are read
 // there too, and their busiest/mean ratios kept. kOf is each variant's k a
 // row's accepted drafts are read against (itl.RowSequences), nil for none.
+//
+// The rows are the engines' (domain.EngineRows): a LeaderWorkerSet group
+// whose Pods each run an engine is read engine by engine, as the analyzer's
+// ITL tracker and its band floor read it. Its merged row is the mean of its
+// engines' fills and ITLs, which hides the spread the line is fitted from,
+// so the planner's line state, fit rows and below-band floor were read off
+// different rows than the line they describe.
 func (l *lineSamples) note(in domain.AnalyzerInput, cycle int, at time.Time, busiest func(variant string) bool,
 	kOf whatif.MaxAccepted) {
 	policy, _ := in.Config.(*config.ScalingPolicy)
 	steady := policy.ITLSteadiness()
 	bottom, top := policy.ITLBand()
 	roles := rolesOf(in)
-	for _, rm := range in.ReplicaMetrics {
+	for _, rm := range domain.EngineRows(in.ReplicaMetrics) {
 		if !prefill.Serving(rm) || domain.CanonicalRole(roles[rm.VariantName]) == domain.RolePrefill {
 			continue
 		}

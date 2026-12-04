@@ -61,6 +61,7 @@ func (pv *pricedVariant) applySequenceAxis(st *learnreplay.State) bool {
 	// rank) is read with it.
 	pv.state.Line, pv.state.Tier = line, whatif.TierBySequences
 	pv.state.Refitted, pv.state.BatchFit, pv.state.LineLift, pv.state.BusiestRankFill = false, whatif.BatchFit{}, 0, false
+	pv.state.HeldBand = nil
 	pv.flags = append(pv.flags, itlSequenceAxis)
 	if !share.IsZero() {
 		pv.flags = append(pv.flags, itlPrefillShare)

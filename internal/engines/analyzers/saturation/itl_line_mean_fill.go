@@ -24,7 +24,7 @@ import (
 //   - a group is one reading: its row's mean fill over the minute its ITL
 //     rate covers (domain.ReplicaMetrics.KvUsageForITL) against its ITL;
 //   - the full fit is taken when the slope's relative standard error is at
-//     most itl.DefaultSEGateMaxSlopeRelSE, from a window that holds 30
+//     most itl.DefaultSEGateMaxSlopeRelSE (0.05), from a window that holds 30
 //     minutes of readings (itl.DefaultObservationMaxAge);
 //   - the band's floor is itl.DefaultSEGateMinObservableK where the policy
 //     states none (itl.GateFloor).

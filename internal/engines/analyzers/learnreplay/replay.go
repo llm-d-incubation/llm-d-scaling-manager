@@ -142,10 +142,16 @@ func build(start learnrec.Start, now time.Time, opts Options, rec *learnrec.Reco
 		// the engine's.
 		r.slo = slo.New(src, r.store).WithClock(r.clock).WithStateTimeout(s.StateTimeout).
 			WithSlopeHoldFor(s.SlopeHoldFor).WithRecorder(rec).WithSettleView(r.settle.tracker).
-			WithOptimizationInterval(start.Saturation.BorrowTickGap / 3).
+			WithOptimizationInterval(start.Saturation.BorrowTickGap/3).
 			// P1's prefill estimates from the replay's saturation analyzer,
 			// on the replay's clock, as the engine hands it its own.
-			WithPrefillEstimates(r.sat)
+			WithPrefillEstimates(r.sat).
+			// The v2 learners refit at the controller's cadence, in the
+			// foreground: a background refit would land on whichever cycle
+			// it finished by, and a foreground one is not timed against
+			// slo.ModelFitBudget, so a replay's refits fall on the
+			// recording's clock alone.
+			WithModelRefits(slo.ModelRefitEvery, false)
 	}
 	if start.Throughput {
 		r.tp = throughput.NewThroughputAnalyzer().WithClock(r.clock).WithRecorder(rec)

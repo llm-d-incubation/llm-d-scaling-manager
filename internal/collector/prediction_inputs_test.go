@@ -312,7 +312,7 @@ func TestCollectPredictionLatency_ItsOwnReading(t *testing.T) {
 		assert.Equal(t, want, errorsOfType(t, registry, constants.QueryTypeSLOModelInputs),
 			"the TPOT histogram, and with processing the processing histogram's three queries")
 		assert.Equal(t, 2.0, errorsOfType(t, registry, constants.QueryTypeTTFTInputs), "the TTFT mean")
-		assert.Equal(t, 3.0, errorsOfType(t, registry, constants.QueryTypeRouterLatency))
+		assert.Equal(t, 7.0, errorsOfType(t, registry, constants.QueryTypeRouterLatency), "the slo analyzer's three and the four coordinator phases")
 	}
 }
 

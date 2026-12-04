@@ -140,6 +140,11 @@ func (e *Engine) buildAnalyzerInput(
 		input.RouterLatency = c.CollectRouterLatency(ctx, modelID, namespace)
 		input.FlowControlPools = c.CollectFlowControlPools(ctx, modelID, namespace)
 	}
+	// A controller replay has no router to query: it carries what the
+	// recorded controller's collector read.
+	if r := e.recordedRouter; r != nil {
+		input.RouterLatency, input.FlowControlPools = r.RouterLatency, r.FlowControlPools
+	}
 	return input
 }
 
@@ -684,6 +689,7 @@ func (e *Engine) onNothingObserved(namespace, modelID string) {
 	// Nothing priced, so no k2 bound either; and a park is not an inert
 	// bound, so its episode starts again when the model returns.
 	e.forgetDecodePacking(namespace, modelID)
+	e.forgetCompositeContributors(namespace, modelID)
 	// No ready replica, so no distribution: a parked role must not keep
 	// reporting the imbalance it had.
 	e.forgetLoadBalance(namespace, modelID)
@@ -1119,7 +1125,8 @@ func runRegisteredAnalyzer(
 // threshold overrides. A non-positive scaleUp or scaleDown leaves the
 // corresponding signal unchanged. A role the analyzer holds has no spare,
 // and no required capacity within a rounding residue of zero
-// (settleHeldRoles).
+// (settleHeldRoles). A role the composite priced in replicas has no band: both
+// signals are measured at scaleUp (settleReplicaSizedRoles).
 func applyUniversalThreshold(nr *allocation.NamedAnalyzerResult, scaleUp, scaleDown float64) {
 	if nr == nil || nr.Result == nil {
 		return
@@ -1142,7 +1149,57 @@ func applyUniversalThreshold(nr *allocation.NamedAnalyzerResult, scaleUp, scaleD
 		}
 		nr.RoleCapacities[role] = rc
 	}
+	settleReplicaSizedRoles(nr, scaleUp, scaleDown)
 	settleHeldRoles(nr, scaleUp, scaleDown)
+}
+
+// replicaSizedResidue is the slack, as a fraction of a replica-sized role's
+// demand at the scale-up threshold, by which its required capacity is read
+// low and its spare high: far below a replica on any fleet, far above the
+// rounding of the multiply and divides that turn its count into capacity
+// and back. Without it a role sized at the replicas it runs could read a
+// required capacity of a few ulps, which the optimizer rounds up to a whole
+// replica and orders.
+const replicaSizedResidue = 1e-9
+
+// settleReplicaSizedRoles sets the signals of every role the composite
+// priced in replicas (ReplicaSizedRoles), and the model-level ones when every
+// role is: required and spare capacity both against demand at the scale-up
+// threshold, where the role's demand prices exactly the count its analyzer
+// decided. Measured against the scale-down boundary, the band held the role
+// above the count: an analyzer that sized six replicas left seven running,
+// the release target's ceil(6 x 0.85 / 0.7375).
+func settleReplicaSizedRoles(nr *allocation.NamedAnalyzerResult, scaleUp, scaleDown float64) {
+	sized := nr.ReplicaSizedRoles
+	if len(sized) == 0 || !(scaleUp > 0) {
+		return
+	}
+	settle := func(required, spare *float64, demand, supply, anticipated float64) {
+		need := demand / scaleUp
+		slack := replicaSizedResidue * need
+		*required = atLeastZero(need - slack - anticipated)
+		if scaleDown > 0 {
+			*spare = atLeastZero(supply + slack - need)
+		}
+	}
+	if nr.RoleCapacities == nil {
+		if sized[domain.RoleBoth] {
+			settle(&nr.RequiredCapacity, &nr.SpareCapacity, nr.Result.TotalDemand, nr.TotalSupply, nr.TotalAnticipatedSupply)
+		}
+		return
+	}
+	all := true
+	for role, rc := range nr.RoleCapacities {
+		if !sized[role] {
+			all = false
+			continue
+		}
+		settle(&rc.RequiredCapacity, &rc.SpareCapacity, rc.TotalDemand, rc.TotalSupply, rc.TotalAnticipatedSupply)
+		nr.RoleCapacities[role] = rc
+	}
+	if all {
+		settle(&nr.RequiredCapacity, &nr.SpareCapacity, nr.Result.TotalDemand, nr.TotalSupply, nr.TotalAnticipatedSupply)
+	}
 }
 
 // heldRequiredResidue is the largest RequiredCapacity, as a fraction of
@@ -1464,6 +1521,7 @@ func (e *Engine) collectV2ModelRequest(
 	eligibleAnalyzers := append(eligibleEntries(sized, config), grace...)
 	satUp, satDown := compositeThresholds(config)
 	composite, holdReasons := composeSignal(ctx, sized, eligibleAnalyzers, satUp, satDown)
+	e.reportCompositeContributors(ctx, namespace, modelID, config, eligibleAnalyzers, composite)
 	if e.learnRec.Active() {
 		e.recordComposite(compositeInputs{namespace: namespace, modelID: modelID, named: namedResults,
 			grace: grace, metadata: variantMetadata}, composite, holdReasons, satUp)
@@ -1858,17 +1916,22 @@ func logAnalyzerResult(ctx context.Context, modelID, namespace string, nr alloca
 		"modelID", modelID,
 		"namespace", namespace,
 		"analyzer", nr.Name,
-		// live surfaces whether THIS analyzer currently contributes to the
-		// composite aggregation and the scale-down veto
+		// live surfaces whether THIS analyzer's last informative result is
+		// inside its staleness window, the liveness half of whether it may
+		// contribute to the composite and the scale-down veto
 		// (allocation.Eligible) -- without it, "why didn't the
 		// composite pick up this analyzer's signal" or "why is this
 		// analyzer's non-live result still showing real numbers here" is
 		// undiagnosable from the log: a stale analyzer's Result/RC/SC are
 		// still real values (this line has no Live guard, deliberately, so
 		// a reader can see exactly what a non-live analyzer WOULD have
-		// contributed), and only this field says whether it currently
-		// counts. Emitted for every entry, live or not, informative or not.
+		// contributed). Emitted for every entry, live or not, informative or
+		// not. Live is not contribution: the slo analyzer is live and never
+		// sizes anything (eligibleEntries), which observeOnly says, and
+		// which analyzers the composite chose from is
+		// llmsm_composite_contributor.
 		"live", nr.Live,
+		"observeOnly", nr.Name == domain.SLOAnalyzerName,
 		"supply", nr.TotalSupply,
 		"demand", nr.Result.TotalDemand,
 		"util", nr.Utilization,

@@ -245,6 +245,12 @@ type Engine struct {
 	// since the last prune (retainModelInputs).
 	sloModelInputsSeen map[string]bool
 
+	// recordedRouter is, in a controller replay, the cycle's recorded input:
+	// buildAnalyzerInput puts its router latency and flow-control pools on
+	// the analyzers' input, as the recorded controller's collector did while
+	// it recorded them. Nil in a controller.
+	recordedRouter *domain.AnalyzerInput
+
 	// clock is the cycle clock: pinned once per optimize cycle (optimizeV2),
 	// it is what the analyzers and the capacity store stamp and age their
 	// learned state on, so one cycle reads one instant. Nil in an engine a
@@ -254,6 +260,10 @@ type Engine struct {
 	// decodePacking is what reportDecodePacking keeps per model, keyed
 	// utils.GetNamespacedKey(namespace, modelID).
 	decodePacking map[string]*decodePackingModel
+
+	// compositeContributors is what reportCompositeContributors keeps per
+	// model, keyed utils.GetNamespacedKey(namespace, modelID).
+	compositeContributors map[string]*compositeContributorState
 
 	// lastGoodAnalysis records, per model (keyed by utils.GetNamespacedKey(namespace,
 	// modelID)) and analyzer name, the AnalyzedAt of the most recent informative

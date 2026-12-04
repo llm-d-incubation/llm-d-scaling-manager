@@ -46,6 +46,7 @@ capacity the optimizer branches on.
 | `namespace` | Kubernetes namespace |
 | `analyzer` | Analyzer name, e.g. `"saturation"`, `"throughput"` |
 | `live` | Whether the analyzer produced a good reading within its staleness window. It counts toward the composite only when the policy lists it, and `slo` never counts. `false` does not mean the other fields on this line are missing or stale-looking — they are this analyzer's real numbers |
+| `observeOnly` | `true` on the `slo` analyzer's line: it only observes, and sizes nothing whatever `live` says. Which analyzers the composite sized a variant from is `llmsm_composite_contributor` |
 | `supply` | Total token supply across ready replicas (readyCount × perReplicaCapacity) |
 | `demand` | Total token demand. For saturation V2 it is the sum of three terms: resident KV tokens; a role-aware projection of requests waiting in each replica's engine queue; and a model-level, prefix-cache-discounted projection of requests still queued in llm-d flow control (`SchedulerQueue`, not attributed to any variant). See [scaling-policy-config.md](scaling-policy.md) |
 | `util` | `demand / supply`; > 1.0 means the model is over capacity |

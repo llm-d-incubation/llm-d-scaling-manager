@@ -153,6 +153,12 @@ manual:
       llm_d_epp_request_streaming_tpot_seconds_bucket llm_d_epp_request_streaming_tpot_seconds_sum
       llm_d_epp_request_streaming_tpot_seconds_count llm_d_epp_request_ttft_seconds_bucket
       llm_d_epp_request_ttft_seconds_sum llm_d_epp_request_ttft_seconds_count
+      llm_d_coordinator_request_total llm_d_coordinator_request_ttft_seconds_bucket
+      llm_d_coordinator_request_ttft_seconds_sum llm_d_coordinator_request_ttft_seconds_count
+      llm_d_epp_request_output_tokens_sum llm_d_epp_request_output_tokens_count
+      llm_d_epp_request_duration_seconds_bucket llm_d_epp_request_duration_seconds_sum
+      llm_d_epp_request_duration_seconds_count llm_d_coordinator_request_duration_seconds_sum
+      llm_d_coordinator_request_duration_seconds_count
       llm_d_epp_flow_control_queue_size inference_extension_flow_control_queue_size
       llm_d_epp_flow_control_queue_bytes inference_extension_flow_control_queue_bytes
       llm_d_epp_flow_control_request_enqueue_duration_seconds_count
@@ -241,6 +247,8 @@ manual:
       vllm:request_decode_time_seconds_count vllm:request_success_total
       llm_d_epp_info llm_d_epp_ready_endpoints llm_d_epp_inflight_requests llm_d_epp_inflight_tokens
       llm_d_epp_request_total llm_d_epp_request_error_total
+      llm_d_coordinator_request_error_total llm_d_coordinator_upstream_request_total
+      llm_d_coordinator_execution_path_total
       llm_d_epp_request_input_tokens_bucket llm_d_epp_request_input_tokens_sum llm_d_epp_request_input_tokens_count
       llm_d_epp_request_output_tokens_bucket llm_d_epp_request_output_tokens_sum llm_d_epp_request_output_tokens_count
       llm_d_epp_flow_control_dispatch_cycle_duration_seconds_bucket
@@ -296,12 +304,15 @@ manual:
       A workload is deploy/NAME, lws/NAME (a LeaderWorkerSet), dset/NAME (a DisaggregatedSet: the role whose
       llm-d.ai/role label is decode, or prefill, on the role or its leader or worker template), or pod/NAME (a leader Pod).
       ENGINE is vllm or sglang; ENGINE_CONTAINER is the engine's container name.
+      POLICY_FILE, optional, is the model's scaling-policy entry as a file (its SLO, for the capacity panel's replay);
+      it is packed as planner-export/policy.yaml. Leave it empty without one.
       It stops, and writes no window.txt, when a workload or its container is not found.
     run: |
       export ENGINE=vllm
       export ENGINE_CONTAINER=vllm
       export DECODE_WORKLOAD=deploy/<decode deployment>
       export PREFILL_WORKLOAD=
+      export POLICY_FILE=
       engine_args() {
         obj=$1
         case "${obj}" in dset/*) obj=disaggregatedsets.disaggregatedset.x-k8s.io/${obj#dset/} ;; esac
@@ -322,9 +333,10 @@ manual:
           "(or, for a DisaggregatedSet, no role labelled llm-d.ai/role=$2)" >&2; return 1; }
         echo "${out}"
       }
-      rm -f planner-export/window.txt
+      rm -f planner-export/window.txt planner-export/policy.yaml
       (
         [ -n "${DECODE_WORKLOAD}" ] || { echo "set DECODE_WORKLOAD" >&2; exit 1; }
+        if [ -n "${POLICY_FILE}" ]; then cp "${POLICY_FILE}" planner-export/policy.yaml || exit 1; fi
         decode_args=$(engine_args "${DECODE_WORKLOAD}" decode) || exit 1
         prefill_args=
         if [ -n "${PREFILL_WORKLOAD}" ]; then prefill_args=$(engine_args "${PREFILL_WORKLOAD}" prefill) || exit 1; fi
@@ -428,10 +440,13 @@ load:
         case "${k}" in NAMESPACE|FROM|TO|FROM_ISO|TO_ISO|CAPTURE_FROM|ENGINE|DECODE_ARGS|PREFILL_ARGS) export "${k}=${v}" ;; esac
       done < planner-export/window.txt
       [ -n "${PREFILL_ARGS:-}" ] || unset PREFILL_ARGS
+      unset POLICY
+      if [ -f planner-export/policy.yaml ]; then export POLICY=planner-export/policy.yaml; fi
       case "${FROM}:${TO}:${CAPTURE_FROM}" in *[!0-9:]*|:*|*::*|*:) echo "STOP: FROM, TO and CAPTURE_FROM in window.txt must be Unix seconds" ;; esac
       case "${ENGINE}" in vllm|sglang) ;; *) echo "STOP: ENGINE in window.txt must be vllm or sglang" ;; esac
       echo "namespace ${NAMESPACE}, engine ${ENGINE}, decode arguments: ${DECODE_ARGS}"
       echo "prefill arguments: ${PREFILL_ARGS-none, prefill takes the decode arguments}"
+      echo "scaling policy: ${POLICY-none in the export}"
   backfill:
     note: Writes TSDB blocks.
     run: |
@@ -453,8 +468,9 @@ load:
       Then capture as in the first path, against the local copy, from 5 minutes into the export.
       Each role is priced with its own engine arguments: DECODE_ARGS, and PREFILL_ARGS when window.txt has them.
       With no PREFILL_ARGS line or an empty one (an older export wrote one empty), prefill takes DECODE_ARGS.
+      The export's scaling policy, where it holds one, is the capture's --policy.
     run: |
       bin/capacity-planner capture --prometheus http://127.0.0.1:9091 --namespace "${NAMESPACE}" --kube-state-metrics \
         --from "${CAPTURE_FROM}" --to "${TO}" --engine "${ENGINE}" --engine-args "${DECODE_ARGS}" \
-        ${PREFILL_ARGS+--prefill-engine-args "${PREFILL_ARGS}"} \
+        ${PREFILL_ARGS+--prefill-engine-args "${PREFILL_ARGS}"} ${POLICY+--policy "${POLICY}"} \
         -o run.capture.jsonl.gz

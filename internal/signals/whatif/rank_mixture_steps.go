@@ -67,6 +67,10 @@ type MixtureCycle struct {
 	// reads them (RankMixtureOptions.Structural). A window that does not fit
 	// it may drop them.
 	TokenRows []TokenRow
+	// Coordinator is the cycle's coordinator phases, nil outside a TTFT
+	// combined from them (coordinatorPartsOf); only the coordinator parts
+	// read them (RankMixtureOptions.CoordinatorParts).
+	Coordinator *CoordinatorParts
 }
 
 // Compact is c as a long window keeps it: the computed-token, prompt and
@@ -281,5 +285,6 @@ func MixtureStepOf(cycles []MixtureCycle, at time.Time) MixtureStep {
 	out.PrefillTTFT, out.DecodeTTFT = div(pTTFT, np), div(dTTFT, nd)
 	out.RouterProcessingMean = div(rProc, nr)
 	out.RouterRenderMean = div(rRend, nrr)
+	out.Coordinator = poolCoordinatorParts(cycles)
 	return out
 }
