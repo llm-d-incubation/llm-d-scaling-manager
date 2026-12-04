@@ -2079,6 +2079,7 @@ inputs.source.name string
 inputs.source.prometheus string
 inputs.source.to string
 inputs.source.totalCycles number
+inputs.stepMinuteMixture boolean
 inputs.terms array
 inputs.terms[] object
 inputs.terms[].name string
@@ -2399,6 +2400,7 @@ inputsRequest.source.kind string
 inputsRequest.source.name string
 inputsRequest.source.namespace string
 inputsRequest.source.to string
+inputsRequest.stepMinuteMixture boolean
 inputsRequest.tpotDistMinFitSteps number
 inputsRequest.tpotModel string
 inputsRequest.ttftModel string
@@ -3033,6 +3035,7 @@ replay.inputs.source.kind string
 replay.inputs.source.name string
 replay.inputs.source.namespace string
 replay.inputs.source.to string
+replay.inputs.stepMinuteMixture boolean
 replay.inputs.tpotDistMinFitSteps number
 replay.inputs.tpotModel string
 replay.inputs.ttftModel string

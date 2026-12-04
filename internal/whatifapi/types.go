@@ -63,6 +63,10 @@ type InputsRequest struct {
 	// PrefillV3 prices the prefill side's v3 parts on top of PrefillQueueTail
 	// (the CLI's --prefill-v3): opt-in, off by default, and not validated.
 	PrefillV3 bool `json:"prefillV3,omitempty"`
+	// StepMinuteMixture prices each step as the mixture of its minutes (the
+	// CLI's --step-minute-mixture, slo.SwitchTTFTStepMinuteMixture); nil is
+	// the planner's default, whatif.DefaultStepMinuteMixture.
+	StepMinuteMixture *bool `json:"stepMinuteMixture,omitempty"`
 	// PrefillFLoadCurve prices f, the prefill imbalance, against the load
 	// per pod at each prefill count whose fit is identified (the CLI's
 	// --prefill-f-load-curve): opt-in, off by default, validated on lab
@@ -195,6 +199,9 @@ type InputsResponse struct {
 	// PrefillV3 says the source was read with the prefill side's v3 parts
 	// priced (InputsRequest.PrefillV3); absent otherwise.
 	PrefillV3 bool `json:"prefillV3,omitempty"`
+	// StepMinuteMixture is InputsRequest.StepMinuteMixture where the source
+	// was read at other than the planner's default; absent otherwise.
+	StepMinuteMixture *bool `json:"stepMinuteMixture,omitempty"`
 	// PrefillFLoadCurve says the source was read with f against the load
 	// (InputsRequest.PrefillFLoadCurve); absent otherwise.
 	PrefillFLoadCurve bool `json:"prefillFLoadCurve,omitempty"`

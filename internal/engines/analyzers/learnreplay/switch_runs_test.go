@@ -732,6 +732,11 @@ var replaySwitches = withMoves(staircaseSwitchMoves, map[string][]string{
 	slo.SwitchTTFTPrefillQueueTail: nil,
 	// The v3 parts on top of it, planner-only in the same way (heldBy).
 	slo.SwitchTTFTPrefillV3: nil,
+	// A step priced as the mixture of its minutes (issue
+	// llm-d-incubation/llm-d-scaling-manager#648), planner-only, its
+	// planner default off (whatif.DefaultStepMinuteMixture): no replay turns
+	// it on, and its unit tests hold it (heldBy).
+	slo.SwitchTTFTStepMinuteMixture: nil,
 	// A prefix hit's cost in the planner (issue
 	// llm-d-incubation/llm-d-scaling-manager#311), planner-only and off,
 	// not in PlannerSwitches: the analyzer prices nothing with it, and no
@@ -2720,6 +2725,16 @@ var heldBy = map[string][]heldTest{
 	// The prefill side's v3 parts: off from the constructor; the joint law
 	// never falls with the load and recovers its terms; each part keeps the
 	// mean and widens the tail; the occupancy at the fitted prefill time.
+	slo.SwitchTTFTStepMinuteMixture: {
+		{"../slo", "TestTTFTStepMinuteMixture_OffFromTheConstructor"},
+		{"../../../signals/whatif", "TestStepMinutes_OneMinuteAtTheMeanIsTheStepMean"},
+		{"../../../signals/whatif", "TestStepMinutes_AMovingRateNeverReadsUnderTheMean"},
+		{"../../../signals/whatif", "TestStepMinutes_TheMeanWaitIsTheMinutesMixed"},
+		{"../../../signals/whatif", "TestStepMinutes_HeldUnderTheCapNearTheKnee"},
+		{"../../../signals/whatif", "TestStepMinutes_TheMixtureIsADistribution"},
+		{"../../../signals/whatif", "TestStepMinuteWindow_ReadsTheModulation"},
+		{"../../../signals/whatif", "TestStepMinuteWindow_CountingNoiseIsNotAMovingRate"},
+	},
 	slo.SwitchTTFTPrefillV3: {
 		{"../slo", "TestTTFTPrefillV3_OffFromTheConstructor"},
 		{"../../../signals/whatif", "TestLawV3_TheQueueNeverFallsWithTheLoad"},

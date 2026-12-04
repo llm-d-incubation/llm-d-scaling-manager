@@ -57,6 +57,8 @@ type dayPlanFlags struct {
 	queueTail bool
 	// prefillV3 is --prefill-v3, as answerFlags'.
 	prefillV3 bool
+	// stepMinuteMixture is --step-minute-mixture, as answerFlags'.
+	stepMinuteMixture bool
 	// fLoadCurve is --prefill-f-load-curve, as answerFlags'
 	// (f_load_curve.go).
 	fLoadCurve bool
@@ -135,6 +137,7 @@ func runDayPlan(ctx context.Context, args []string, out, warn io.Writer) error {
 	fs.BoolVar(&f.chunkedTailPS, chunkedTailPSFlag, false, chunkedTailPSUsage)
 	fs.BoolVar(&f.queueTail, queueTailFlag, false, queueTailUsage)
 	fs.BoolVar(&f.prefillV3, prefillV3Flag, false, prefillV3Usage)
+	fs.BoolVar(&f.stepMinuteMixture, stepMinuteMixtureFlag, whatif.DefaultStepMinuteMixture, stepMinuteMixtureUsage)
 	fs.BoolVar(&f.fLoadCurve, fLoadCurveFlag, false, fLoadCurveUsage)
 	fs.BoolVar(&f.decodeLoopGain, decodeLoopGainFlag, false, decodeLoopGainUsage)
 	fs.Var(experimentalTTFTValue{switches: &f.experimentalTTFT, v2: &f.rankMixtureTTFT, nlLine: &f.rankMixtureNLLine, agg: &f.rankMixtureAgg}, experimentalTTFTFlag, experimentalTTFTUsage+
@@ -287,7 +290,7 @@ func (f *dayPlanFlags) inputs() whatifapi.InputsRequest {
 	check := defaultSelfCheck && !f.noSelfCheck
 	in := whatifapi.InputsRequest{Model: f.model, PrefillVariant: f.prefillVariant, DecodeVariant: f.decodeVariant, SelfCheck: &check,
 		PrefillVPPlateau: f.vpPlateau, PrefillHitAtCount: f.hitAtCount, PrefillVPServiceLine: f.vpServiceLine, PrefillChunkedTailPS: f.chunkedTailPS, PrefillQueueTail: f.queueTail || f.prefillV3, PrefillV3: f.prefillV3, PrefillFLoadCurve: f.fLoadCurve, ExperimentalTTFT: f.experimentalTTFT,
-		DecodeLoopGain: f.decodeLoopGain}
+		DecodeLoopGain: f.decodeLoopGain, StepMinuteMixture: stepMinuteRequest(f.stepMinuteMixture)}
 	if f.rankMixtureTTFT {
 		in.TTFTModel = rankMixtureModel(f.rankMixtureNLLine, f.rankMixtureAgg)
 	}

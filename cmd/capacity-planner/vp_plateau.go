@@ -73,6 +73,14 @@ func (f *answerFlags) replayOptions() learnreplay.Options {
 	if f.prefillV3 {
 		on(sw, learnreplay.PackageSLO, slo.SwitchTTFTPrefillV3)
 	}
+	if f.stepMinuteMixture != whatif.DefaultStepMinuteMixture {
+		// Set either way, so the caller's setting wins over the planner's
+		// default (learnreplay.PlannerSwitches); at the default, as before.
+		if sw[learnreplay.PackageSLO] == nil {
+			sw[learnreplay.PackageSLO] = map[string]bool{}
+		}
+		sw[learnreplay.PackageSLO][slo.SwitchTTFTStepMinuteMixture] = f.stepMinuteMixture
+	}
 	if f.chunkedTailPS {
 		on(sw, learnreplay.PackageSLO, slo.SwitchTTFTChunkedTailPS)
 	}

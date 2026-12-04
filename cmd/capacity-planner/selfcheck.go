@@ -199,6 +199,9 @@ func (f *answerFlags) stated() (*whatifapi.Stated, error) {
 	if f.prefillV3 {
 		st.Replayed, st.Outside = append(st.Replayed, "--"+prefillV3Flag), true
 	}
+	if r := stepMinuteRequest(f.stepMinuteMixture); r != nil {
+		st.Replayed = append(st.Replayed, fmt.Sprintf("--%s=%t", stepMinuteMixtureFlag, *r))
+	}
 	if f.chunkedTailPS {
 		st.Replayed, st.Outside = append(st.Replayed, "--"+chunkedTailPSFlag), true
 	}

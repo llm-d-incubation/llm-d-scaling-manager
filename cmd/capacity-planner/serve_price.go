@@ -103,7 +103,8 @@ func (s *servedSources) resolveAt(ctx context.Context, req whatifapi.InputsReque
 		serveSelfCheck: req.SelfCheck != nil && *req.SelfCheck,
 		seed:           whatif.DefaultResampling().Seed, vpPlateau: req.PrefillVPPlateau, hitAtCount: req.PrefillHitAtCount,
 		vpServiceLine: req.PrefillVPServiceLine, chunkedTailPS: req.PrefillChunkedTailPS, queueTail: req.PrefillQueueTail, prefillV3: req.PrefillV3, fLoadCurve: req.PrefillFLoadCurve, decodeLoopGain: req.DecodeLoopGain,
-		experimentalTTFT: req.ExperimentalTTFT || s.experimentalTTFT, set: map[string]bool{}, warn: s.warn, priceRouterWait: whatif.DefaultPriceRouterWait,
+		stepMinuteMixture: stepMinuteOf(req.StepMinuteMixture),
+		experimentalTTFT:  req.ExperimentalTTFT || s.experimentalTTFT, set: map[string]bool{}, warn: s.warn, priceRouterWait: whatif.DefaultPriceRouterWait,
 		routerWaitInPrefill: plannerRouterWaitInPrefill, psOnsets: whatif.DefaultPSOnsets, chargeDecodeGate: whatif.DefaultChargeDecodeGate, imbalanceAcrossCounts: plannerImbalanceAcrossCounts, loadAwareRouter: whatif.DefaultPlannerLoadAwareRouter}
 
 	f.replayFleet = whatifapi.InPlayback(ctx)
@@ -531,6 +532,11 @@ func (s *servedSources) resolved(ctx context.Context, f *answerFlags, st *learnr
 	if f.prefillV3 {
 		res.Inputs.PrefillV3 = true
 		res.Content += "\x00" + prefillV3Flag
+	}
+	if r := stepMinuteRequest(f.stepMinuteMixture); r != nil {
+		// Another replay, so other inputs: never the id of the default's.
+		res.Inputs.StepMinuteMixture = r
+		res.Content += fmt.Sprintf("\x00%s=%t", stepMinuteMixtureFlag, *r)
 	}
 	if f.chunkedTailPS {
 		// Another replay, so other inputs: never the id of the default's.

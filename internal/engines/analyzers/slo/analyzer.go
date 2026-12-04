@@ -189,6 +189,9 @@ type Analyzer struct {
 	// ttftPrefillV3 is SwitchTTFTPrefillV3 (ttft.go): off from the
 	// constructor, planner-only; the analyzer holds it for the name.
 	ttftPrefillV3 bool
+	// ttftStepMinuteMixture is SwitchTTFTStepMinuteMixture (ttft.go): off
+	// from the constructor, planner-only; the analyzer holds it for the name.
+	ttftStepMinuteMixture bool
 	// ttftPrefixAttention is SwitchTTFTPrefixAttention (ttft.go): off from
 	// the constructor, planner-only; the analyzer holds it for the name.
 	ttftPrefixAttention bool

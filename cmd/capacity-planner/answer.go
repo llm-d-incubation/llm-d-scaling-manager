@@ -197,6 +197,8 @@ type answerFlags struct {
 	queueTail bool
 	// prefillV3 is --prefill-v3 (prefill_v3.go).
 	prefillV3 bool
+	// stepMinuteMixture is --step-minute-mixture (step_minutes.go).
+	stepMinuteMixture bool
 	// statedPromptSizes is the prompt sizes a backtest step states
 	// (whatifapi.Knobs.PromptSizes); nil is none.
 	statedPromptSizes *whatif.PromptSizes
@@ -308,6 +310,7 @@ func (f *answerFlags) register(fs *flag.FlagSet) {
 	fs.BoolVar(&f.chunkedTailPS, chunkedTailPSFlag, false, chunkedTailPSUsage)
 	fs.BoolVar(&f.queueTail, queueTailFlag, false, queueTailUsage)
 	fs.BoolVar(&f.prefillV3, prefillV3Flag, false, prefillV3Usage)
+	fs.BoolVar(&f.stepMinuteMixture, stepMinuteMixtureFlag, whatif.DefaultStepMinuteMixture, stepMinuteMixtureUsage)
 	fs.BoolVar(&f.fLoadCurve, fLoadCurveFlag, false, fLoadCurveUsage)
 	fs.BoolVar(&f.decodeLoopGain, decodeLoopGainFlag, false, decodeLoopGainUsage)
 	fs.Var(experimentalTTFTValue{switches: &f.experimentalTTFT, v2: &f.rankMixtureTTFT, nlLine: &f.rankMixtureNLLine, agg: &f.rankMixtureAgg}, experimentalTTFTFlag,

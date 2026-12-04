@@ -62,6 +62,10 @@ type PrefillState struct {
 	// FrontQueue is the variant's latest cycles of row timing
 	// (whatif.FrontQueueWindow), kept with QueueTail only; nil otherwise.
 	FrontQueue *whatif.FrontQueueWindow
+	// StepMinutes is slo.SwitchTTFTStepMinuteMixture: the variant's latest
+	// cycles of fleet request rate (whatif.StepMinuteWindow), the step-minute
+	// mixture's source; nil with the switch off.
+	StepMinutes *whatif.StepMinuteWindow
 	// PrefixAttention is slo.SwitchTTFTPrefixAttention: the planner prices a
 	// prefix hit's cost (whatif.Prefill.PrefixAttention, the prefill
 	// variant's hit on the prefill work, the decode variant's on the KV
@@ -195,11 +199,14 @@ type ttftSamples struct {
 	// queueTail is slo.SwitchTTFTPrefillQueueTail (PrefillState.QueueTail).
 	queueTail bool
 	// v3 is slo.SwitchTTFTPrefillV3 (PrefillState.V3).
-	v3         bool
-	frontQueue map[string]*whatif.FrontQueueWindow
-	prompts    map[string]*whatif.PromptWindow
-	shares     map[string]*shareWindow
-	engineTTFT map[string][]whatif.DecodeTTFT
+	v3 bool
+	// stepMinutes is slo.SwitchTTFTStepMinuteMixture (PrefillState.StepMinutes).
+	stepMinutes bool
+	minutes     map[string]*whatif.StepMinuteWindow
+	frontQueue  map[string]*whatif.FrontQueueWindow
+	prompts     map[string]*whatif.PromptWindow
+	shares      map[string]*shareWindow
+	engineTTFT  map[string][]whatif.DecodeTTFT
 	// backlogs is each decode variant's latest backlog (backlogTrack.note).
 	backlogs  map[string]*backlogTrack
 	transfers map[string]*prefill.TransferWindow
@@ -483,6 +490,17 @@ func (t *ttftSamples) note(in domain.AnalyzerInput, cycle int, at time.Time) {
 				t.frontQueue[v].NoteDecode(decodeRowsOf(in.ReplicaMetrics, decode), at)
 			}
 		}
+		if t.stepMinutes {
+			if t.minutes == nil {
+				t.minutes = map[string]*whatif.StepMinuteWindow{}
+			}
+			if t.minutes[v] == nil {
+				t.minutes[v] = &whatif.StepMinuteWindow{}
+			}
+			if r, ok := fleetRequestRate(rowsOfVariant(in.ReplicaMetrics, v)); ok {
+				t.minutes[v].NoteAt(at, r)
+			}
+		}
 		t.prompts[v].NoteRouterPrefix(cycle, in.RouterLatency)
 	}
 	for v, d := range decode {
@@ -559,6 +577,23 @@ func (t *ttftSamples) noteTerm(in domain.AnalyzerInput, now time.Time, args func
 	}
 }
 
+// fleetRequestRate is the serving rows' summed request rate, false where
+// one of them reads none (a cycle a pod's rate is missing from would read
+// as a dip) or the sum is not positive.
+func fleetRequestRate(rows []domain.ReplicaMetrics) (float64, bool) {
+	var r float64
+	for _, rm := range rows {
+		if !prefill.Serving(rm) {
+			continue
+		}
+		if !rm.RequestRateKnown {
+			return 0, false
+		}
+		r += rm.RequestRate
+	}
+	return r, r > 0
+}
+
 // rowsOfVariant is rows of the variant.
 // decodeRowsOf is the rows of the decode variants (decode's keys).
 func decodeRowsOf(rows []domain.ReplicaMetrics, decode map[string]*decodeRows) []domain.ReplicaMetrics {
@@ -606,6 +641,7 @@ func (r *replayer) fillTTFT(st *State, in domain.AnalyzerInput, t *ttftSamples) 
 		ps.QueueTail = t.queueTail
 		ps.V3 = t.v3
 		ps.FrontQueue = t.frontQueue[v].Clone()
+		ps.StepMinutes = t.minutes[v].Clone()
 		ps.PrefixAttention = t.prefixAttention
 		ps.ComputedHit = t.computedHit
 		ps.TierLoad = t.tierLoad

@@ -254,6 +254,18 @@ const SwitchTTFTPrefillQueueTail = "slo-ttft-prefill-queue-tail"
 // SwitchTTFTPrefillQueueTail.
 const SwitchTTFTPrefillV3 = "slo-ttft-prefill-v3"
 
+// SwitchTTFTStepMinuteMixture is the replay switch for pricing a step as
+// the mixture of its minutes (whatif.Prefill.StepMinutes, issue
+// llm-d-incubation/llm-d-scaling-manager#648): the prefill side's
+// processor-sharing stages or first-come wait at each minute's rate, read
+// from the window's cycles (whatif.StepMinuteWindow), mixed by the minutes'
+// requests. Off, a step is priced at its mean rate as before. Planner-only:
+// off from the constructor, and the controller keeps no window (issue
+// llm-d-incubation/llm-d-scaling-manager#169 tracks the backport); the
+// capacity planner's default is whatif.DefaultStepMinuteMixture, and its
+// --step-minute-mixture sets it.
+const SwitchTTFTStepMinuteMixture = "slo-ttft-step-minute-mixture"
+
 // SwitchTTFTPrefixAttention is the replay switch for a prefix hit's cost in
 // the capacity planner (issue llm-d-incubation/llm-d-scaling-manager#311).
 // On: V_P's rescale along the curve reads the attention over the cached

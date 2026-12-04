@@ -239,6 +239,14 @@ type Prefill struct {
 	// TTFT in its measured shape, and the queue's joint law on the load
 	// and the tier share, ranked with the prompt. False prices as before.
 	V3 bool
+	// StepMinutes is the step-minute mixture (slo.SwitchTTFTStepMinuteMixture,
+	// step_minutes.go), its first NStepMinutes points: each a minute at Rate
+	// times the step's rate holding Share of its requests
+	// (StepMinuteWindow.Mixture). Set, the prefill side's processor-sharing
+	// stages or first-come wait are priced at each minute's rate and mixed
+	// by the minutes' requests; none prices the step at its mean.
+	StepMinutes  [MaxStepMinutePoints]LoadPoint
+	NStepMinutes int
 }
 
 // MaxReadBounds is the most bounds Prefill.ReadBounds holds.
@@ -1900,8 +1908,15 @@ func (pl ttftPlan) priceOne(rate, q float64, withDecodeWait, extras bool) priced
 	// qtMix is the pods' mixture from the measured sizes
 	// (Prefill.QueueTail), nil where they do not price the side.
 	var qtMix *mixBlock
+	// minutes is the step-minute mixture at the busiest prefill pod's or
+	// the KV pull's utilization, whichever is higher (step_minutes.go); nil
+	// prices the step at its mean, as do the measured sizes.
+	var minutes []stepMinute
+	if !pl.pf.p.QueueTail.Set() {
+		minutes = pl.pf.p.stepMinutesAt(max(rho, pf.pullUtilization(rate, pl.decodePods())))
+	}
 	if pl.ps {
-		m, parts, u := pf.psStages(rate, pl.decodePods(), false)
+		m, parts, u := pf.psStagesMixed(rate, pl.decodePods(), false, minutes)
 		if u != nil {
 			return priced{u: u}
 		}
@@ -1946,7 +1961,7 @@ func (pl ttftPlan) priceOne(rate, q float64, withDecodeWait, extras bool) priced
 			if old {
 				p = pf.withTransfer(pl.term.oldTransfer)
 			}
-			m, _, u := p.psStages(rate, pl.decodePods(), pooled)
+			m, _, u := p.psStagesMixed(rate, pl.decodePods(), pooled, minutes)
 			if u != nil {
 				return nil, u
 			}
@@ -1989,6 +2004,9 @@ func (pl ttftPlan) priceOne(rate, q float64, withDecodeWait, extras bool) priced
 		if ct, ok := pf.chunkedTail(rho); ok {
 			wq, wrho, scale = ct.queue, ct.rho, ct.scale
 			tailStretch = own.mean*(scale-1) + ct.tailExtra*own.mean
+			// The body's split moves with the utilization: the step's mean
+			// prices it.
+			minutes = nil
 		}
 		theta := wq.waitScale(wrho)
 		var tail float64
@@ -2002,6 +2020,13 @@ func (pl ttftPlan) priceOne(rate, q float64, withDecodeWait, extras bool) priced
 			out.WaitOffset = wait.s[0]
 		}
 		out.Parts.EngineWait = wrho*theta + tailStretch
+		if len(minutes) > 0 {
+			// The minutes' waits mixed (engineWaitMixed); the scale and offset
+			// reported stay the step's.
+			if mw, mean, ok := wq.engineWaitMixed(wrho, minutes); ok {
+				wait, out.Parts.EngineWait = mw, mean+tailStretch
+			}
+		}
 		own = own.scaled(scale)
 		side = func(old, pooled bool) (quantiler, *Unanswerable) {
 			p := pf

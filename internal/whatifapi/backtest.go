@@ -1164,7 +1164,7 @@ func refitRequest(e *inputsEntry, cycle int, cutoff time.Time, req BacktestReque
 	d := e.doc
 	in := InputsRequest{Model: d.Model, DecodeVariant: d.Fleet.Decode.Variant, PrefillVPPlateau: d.PrefillVPPlateau, PrefillHitAtCount: d.PrefillHitAtCount,
 		PrefillVPServiceLine: d.PrefillVPServiceLine, PrefillChunkedTailPS: d.PrefillChunkedTailPS, PrefillQueueTail: d.PrefillQueueTail, PrefillV3: d.PrefillV3, PrefillFLoadCurve: d.PrefillFLoadCurve, ExperimentalTTFT: d.ExperimentalTTFT,
-		DecodeLoopGain: d.DecodeLoopGain}
+		DecodeLoopGain: d.DecodeLoopGain, StepMinuteMixture: d.StepMinuteMixture}
 	if d.Fleet.Prefill != nil {
 		in.PrefillVariant = d.Fleet.Prefill.Variant
 	}

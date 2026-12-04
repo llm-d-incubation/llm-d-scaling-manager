@@ -864,6 +864,9 @@ func PlannerSwitches() map[string]map[string]bool {
 		slo.SwitchClassTable:         true,
 		slo.SwitchTPOTBelowBand:      true,
 		slo.SwitchOnlineLatency:      true,
+		// Off until its pre-registered DEV score passes (issue
+		// llm-d-incubation/llm-d-scaling-manager#648).
+		slo.SwitchTTFTStepMinuteMixture: whatif.DefaultStepMinuteMixture,
 	}}
 }
 
@@ -1015,6 +1018,7 @@ func StatesRead(ctx context.Context, src Source, opts Options, q StateQuery, als
 	ttft.chunkedTail = opts.Switches[PackageSLO][slo.SwitchTTFTChunkedTailPS]
 	ttft.queueTail = opts.Switches[PackageSLO][slo.SwitchTTFTPrefillQueueTail]
 	ttft.v3 = ttft.queueTail && opts.Switches[PackageSLO][slo.SwitchTTFTPrefillV3]
+	ttft.stepMinutes = opts.Switches[PackageSLO][slo.SwitchTTFTStepMinuteMixture]
 	ttft.hopWindowMeans = opts.Switches[PackageSLO][slo.SwitchTTFTHopWindowMeans]
 	// Read once: the switches are set before the replay starts.
 	lineAtFloor := opts.Switches[PackageSaturation][saturation.SwitchITLLineAtFloor]
