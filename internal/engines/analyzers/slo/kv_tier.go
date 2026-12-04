@@ -1,6 +1,7 @@
 package slo
 
 import (
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/domain"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
 )
 
@@ -25,11 +26,24 @@ import (
 // another count with the tier's size (whatif.PromptWindow.HitModelWithTiers).
 const SwitchPlannerKVTier = "planner-kv-tier"
 
+// SwitchPlannerKVTierHold is the replay switch for the tier's hit from its
+// own holding time (issue llm-d-incubation/llm-d-scaling-manager#654,
+// whatif.PromptWindow.TierHoldHit): with SwitchPlannerKVTier on, the tier's
+// hit at a rate is the reusable share times the share of the session reuse
+// gaps under T_tier, the tier's bytes over its store rate, in place of the
+// GPU residency law's tier mode, which does not close where the GPU holds no
+// block across a reuse gap. The gaps are the decode pods' (noted into the
+// prefill's prompt window each cycle), else the tier pod's own. Off from the
+// constructor and, until its pre-registered score passes, in the planner.
+const SwitchPlannerKVTierHold = "planner-kv-tier-hold"
+
 // tierHit is the variant's tier law over its prompt window at pods prefill
 // pods, read at the cycle the window last noted: the rate and the hit this
-// cycle's prompt was read at (whatif.TierHit.PromptRate, Hit). nil with the
-// switch off, no window, or no stated tier.
-func (a *Analyzer) tierHit(key string, pods int) *whatif.TierHit {
+// cycle's prompt was read at (whatif.TierHit.PromptRate, Hit). With
+// SwitchPlannerKVTierHold on, decodeRows' reuse gaps are noted into the
+// window first and the law is the hold law. nil with the switch off, no
+// window, or no stated tier.
+func (a *Analyzer) tierHit(key string, pods int, decodeRows []domain.ReplicaMetrics) *whatif.TierHit {
 	if !a.plannerKVTier {
 		return nil
 	}
@@ -39,7 +53,13 @@ func (a *Analyzer) tierHit(key string, pods int) *whatif.TierHit {
 	if w == nil {
 		return nil
 	}
-	t := w.window.TierHit(w.window.HitFitCount(pods))
+	var t *whatif.TierHit
+	if a.plannerKVTierHold {
+		w.window.NoteSessionGaps(int(a.cycle), decodeRows)
+		t = w.window.TierHoldHit(w.window.HitFitCount(pods))
+	} else {
+		t = w.window.TierHit(w.window.HitFitCount(pods))
+	}
 	if pts := w.window.TierPoints(); t != nil && len(pts) > 0 {
 		last := pts[len(pts)-1]
 		t.PromptRate, t.Hit = last.Rate, last.Hit

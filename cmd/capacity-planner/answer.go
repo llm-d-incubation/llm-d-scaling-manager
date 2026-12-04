@@ -183,6 +183,10 @@ type answerFlags struct {
 	// hitAtCount is --prefill-hit-at-count: the replay turns
 	// saturation.SwitchPrefillHitAtCount on (replayOptions); off by default.
 	hitAtCount bool
+	// kvTierHold is --prefill-kv-tier-hold: the replay turns
+	// slo.SwitchPlannerKVTierHold on (replayOptions); its default is the
+	// planner's switch (learnreplay.PlannerSwitches).
+	kvTierHold bool
 	// vpServiceLine is --prefill-vp-service-line: the replay turns
 	// saturation.SwitchPrefillVPServiceLine on (replayOptions); off by default.
 	vpServiceLine bool
@@ -294,6 +298,8 @@ func (f *answerFlags) register(fs *flag.FlagSet) {
 	fs.BoolVar(&f.loadAwareRouter, "load-aware-router", whatif.DefaultPlannerLoadAwareRouter, "state that the router scores each pod's queue (llm-d's EPP queue scorer): f is held to the load it was learned at, then falls to 1 at full load, so the prefill knee is the pooled one less the margin and f prices only the latency below it; off by default, because no recording says what the router scores")
 	fs.BoolVar(&f.vpPlateau, vpPlateauFlag, false, vpPlateauUsage)
 	fs.BoolVar(&f.hitAtCount, hitAtCountFlag, false, hitAtCountUsage)
+	fs.BoolVar(&f.kvTierHold, kvTierHoldFlag,
+		learnreplay.PlannerSwitches()[learnreplay.PackageSLO][slo.SwitchPlannerKVTierHold], kvTierHoldUsage)
 	fs.BoolVar(&f.vpServiceLine, vpServiceLineFlag, false, vpServiceLineUsage)
 	fs.BoolVar(&f.fLoadCurve, fLoadCurveFlag, false, fLoadCurveUsage)
 	fs.BoolVar(&f.decodeLoopGain, decodeLoopGainFlag, false, decodeLoopGainUsage)

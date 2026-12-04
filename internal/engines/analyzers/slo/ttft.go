@@ -714,7 +714,7 @@ func (a *Analyzer) priceTTFTVariants(logger logr.Logger, input domain.AnalyzerIn
 			psOnsets: a.ttftPSOnsets, decodeGateCharge: a.ttftDecodeGateCharge,
 			acrossCounts: a.ttftImbalanceAcrossCounts, aFromJoint: aFromJoint,
 		}
-		in.tier = a.tierHit(ttftWindowKey(input.Namespace, input.ModelID, v), pods)
+		in.tier = a.tierHit(ttftWindowKey(input.Namespace, input.ModelID, v), pods, decodeRows)
 		in.outputSpreadUnread = a.outputSpreadUnread(fleet)
 		p := gateOrPrice(&in, fresh, arrival, target)
 		if onTTFTPriced != nil {

@@ -57,10 +57,10 @@ func TestPlannerKVTier_TheSwitch(t *testing.T) {
 		last = tierRows(x, 0.6-0.15*(x-1))
 		a.promptSpread(key, last, at.Add(time.Duration(i)*time.Minute), 0)
 	}
-	assert.Nil(t, a.tierHit(key, 4), "off: no tier is read")
+	assert.Nil(t, a.tierHit(key, 4, nil), "off: no tier is read")
 
 	require.NoError(t, a.SetSwitchesForReplay(map[string]bool{SwitchPlannerKVTier: true}))
-	tier := a.tierHit(key, 4)
+	tier := a.tierHit(key, 4, nil)
 	require.NotNil(t, tier)
 	require.True(t, tier.Measured)
 	planner := a.prompts[key].window.Clone().TierHit(4)
@@ -81,4 +81,40 @@ func TestPlannerKVTier_TheSwitch(t *testing.T) {
 	assert.Less(t, got.Value, before.Value)
 	assert.Equal(t, []whatif.Bound{whatif.BoundKVTier}, got.Basis.BoundBy)
 	assert.Equal(t, whatif.TierKnee(before.Value, 4, tier).Value, got.Value, "whatif's function, the planner's")
+}
+
+// The hold switch: off from the constructor, and with it off the tier law is
+// the GPU residency law's tier mode, as before. On, the analyzer notes the
+// decode rows' reuse gaps into the prefill's prompt window and prices the
+// tier's hold law from that window: the planner's law on the same window.
+func TestPlannerKVTierHold_TheSwitch(t *testing.T) {
+	a := New(nil, nil)
+	assert.False(t, a.plannerKVTierHold, "off from the constructor")
+	require.NoError(t, a.SetSwitchesForReplay(map[string]bool{SwitchPlannerKVTier: true}))
+	key := ttftWindowKey("ns", "m", "p")
+	at := time.Unix(0, 0)
+	decode := []domain.ReplicaMetrics{{PodName: "d", VariantName: "d", Ready: true,
+		KVReuseGapBuckets: []domain.LatencyBucket{{UpperBound: 10, Rate: 1}, {UpperBound: math.Inf(1), Rate: 1}}}}
+	for i := range whatif.PromptWindowCycles {
+		x := 0.5 + 0.1*float64(i)
+		a.promptSpread(key, tierRows(x, 0.6-0.15*(x-1)), at.Add(time.Duration(i)*time.Minute), 0)
+		a.tierHit(key, 4, decode)
+	}
+	off := a.tierHit(key, 4, decode)
+	require.NotNil(t, off)
+	assert.Nil(t, off.Hold, "off: the residency law's tier mode")
+	assert.Equal(t, whatif.GapSourceTierPod, a.prompts[key].window.Clone().TierHoldHit(4).Hold.GapSource,
+		"off: no decode gap was noted")
+
+	require.NoError(t, a.SetSwitchesForReplay(map[string]bool{SwitchPlannerKVTier: true, SwitchPlannerKVTierHold: true}))
+	a.cycle++
+	a.promptSpread(key, tierRows(2.5, 0.6-0.15*1.5), at.Add(time.Hour), 0)
+	on := a.tierHit(key, 4, decode)
+	require.NotNil(t, on)
+	require.NotNil(t, on.Hold)
+	assert.Equal(t, whatif.GapSourceSession, on.Hold.GapSource, "on: the decode rows' gaps")
+	planner := a.prompts[key].window.Clone().TierHoldHit(4)
+	require.NotNil(t, planner)
+	assert.Equal(t, planner.Hold.Reusable, on.Hold.Reusable, "one law from one window")
+	assert.Equal(t, planner.FitRate, on.FitRate)
 }

@@ -523,6 +523,25 @@ type ReportRow struct {
 	FromConcurrency *ConcurrencyRate `json:"fromConcurrency,omitempty"`
 	// Cell is the row in the summary matrix.
 	Cell ReportCell `json:"cell"`
+	// PrefillTier is the CPU KV tier's hit at Rate by its holding time
+	// (--prefill-kv-tier-hold), nil where that law is not priced.
+	PrefillTier *ReportTierHit `json:"prefillTier,omitempty"`
+}
+
+// ReportTierHit is the CPU KV tier's hold law at a row's rate: T_tier, the
+// tier's bytes over the store bytes a second a pod at that rate (nil where
+// the store line stores nothing there: the tier holds every gap); the
+// tier's hit out of the tokens the GPU did not hold; the GPU's share of the
+// whole prompt; the total hit; and the computed prompt tokens a request.
+// GapSource and Reusable are the law's gap histogram and reusable share.
+type ReportTierHit struct {
+	HoldSeconds    *float64 `json:"holdSeconds,omitempty"`
+	TierHit        float64  `json:"tierHit"`
+	GPUHit         float64  `json:"gpuHit"`
+	TotalHit       float64  `json:"totalHit"`
+	ComputedTokens float64  `json:"computedTokens"`
+	Reusable       float64  `json:"reusable"`
+	GapSource      string   `json:"gapSource"`
 }
 
 // ReportCell is one cell of the shape-by-load summary: each latency at the

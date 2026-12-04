@@ -399,6 +399,11 @@ var replaySwitches = withMoves(staircaseSwitchMoves, map[string][]string{
 	// size (domain.ReplicaMetrics.KVTierTokens), so no learner golden
 	// moves. Its unit tests hold it (heldBy).
 	slo.SwitchPlannerKVTier: nil,
+	// Issue llm-d-incubation/llm-d-scaling-manager#654: the tier's hit from
+	// its own holding time. Off from the constructor and in the planner; with
+	// it on, no committed recording states a tier's size, so no golden
+	// moves. Its unit tests hold it (heldBy).
+	slo.SwitchPlannerKVTierHold: nil,
 
 	// ev-shindin/llm-scaling-manager#276 on the slo line: KVreq with the spread of output lengths. It moves
 	// no golden: of those that list slo, only the four staircases read the
@@ -2552,6 +2557,13 @@ var heldBy = map[string][]heldTest{
 		{"../../../signals/whatif", "TestPrefillKnee_TierWhoseHitHoldsMovesNothing"},
 		{"../../../signals/whatif", "TestTierKnee_SmallTierLowersTheKnee"},
 		{"../../../signals/whatif", "TestTierKnee_LargeTierHoldsTheKnee"},
+	},
+	// Issue llm-d-incubation/llm-d-scaling-manager#654: the hold law.
+	slo.SwitchPlannerKVTierHold: {
+		{"../slo", "TestPlannerKVTierHold_TheSwitch"},
+		{"../../../signals/whatif", "TestTierHoldHit_SmallTierCollapsesUnderTheGap"},
+		{"../../../signals/whatif", "TestTierHoldHit_LargeTierHoldsTheKnee"},
+		{"../../../signals/prefill", "TestTierHold_HitFallsWhenTheHoldDropsUnderTheGap"},
 	},
 	// ev-shindin/llm-scaling-manager#276 on the slo line: it runs the switch on and off through Analyze and
 	// asserts both (the replica's rate halved at D 2 on, as it was off).

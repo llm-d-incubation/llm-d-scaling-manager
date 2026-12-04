@@ -849,6 +849,10 @@ type shapeSample struct {
 // that moves no knee. The production days' tiers never saturated, so their
 // knees hold; a fleet priced at another prefill count with the hit at count
 // on prices the tier's stated size too.
+// slo.SwitchPlannerKVTierHold is off here and off from the constructor
+// (issue llm-d-incubation/llm-d-scaling-manager#654): the tier's hit from its
+// own holding time, in place of the GPU residency law's tier mode. It is
+// turned on here only once its pre-registered lab and DEV score passes.
 // saturation.SwitchPlannerKVTransfer is planner-only and on here
 // (docs/proposals/shared-knee.md, step 5): each decode pod of a variant whose
 // arguments name a KV connector or an offload is read for its transfer, and
@@ -903,6 +907,7 @@ func PlannerSwitches() map[string]map[string]bool {
 		slo.SwitchSpecAcceptedAtMostK:       true,
 		slo.SwitchCapAtStepBudget:           true,
 		slo.SwitchPlannerKVTier:             true,
+		slo.SwitchPlannerKVTierHold:         false,
 		slo.SwitchTTFTRouterWaitInPrefill:   whatif.DefaultRouterWaitInPrefill,
 		slo.SwitchTTFTImbalanceAcrossCounts: whatif.DefaultPlannerImbalanceAcrossCounts,
 		slo.SwitchV2EmptyGateAbstains:       true,
@@ -1113,6 +1118,7 @@ func StatesRead(ctx context.Context, src Source, opts Options, q StateQuery, als
 	ttft.vpAtServed = opts.Switches[PackageSaturation][saturation.SwitchPrefillVPAtServedWork]
 	ttft.hitAtCount = opts.Switches[PackageSaturation][saturation.SwitchPrefillHitAtCount]
 	ttft.kvTier = opts.Switches[PackageSLO][slo.SwitchPlannerKVTier]
+	ttft.kvTierHold = opts.Switches[PackageSLO][slo.SwitchPlannerKVTierHold]
 	ttft.cachedTokenCost = opts.Switches[PackageSLO][slo.SwitchTTFTCachedTokenCost]
 	ttft.specHeld = opts.Switches[PackageSLO][slo.SwitchTTFTDecodeSpeculatingHeld]
 	// SwitchITLPerToken is on from the saturation analyzer's constructor: a

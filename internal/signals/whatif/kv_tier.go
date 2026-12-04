@@ -128,8 +128,13 @@ func (w *PromptWindow) TierSizes() (tiers []prefill.HitTier, bytesPerPod float64
 // sized CPU KV tier (Prefill.Tier, TierKnee).
 type TierHit struct {
 	// Model is the law fitted with the tier's stated size, its A the
-	// elasticity read where Measured.
+	// elasticity read where Measured. Under the hold law it is the GPU
+	// residency law, nil where that does not close.
 	Model *prefill.HitModel
+	// Hold is the tier's hit from its own holding time (TierHoldHit,
+	// slo.SwitchPlannerKVTierHold); where set it prices the hit at another
+	// rate in place of Model's tier mode.
+	Hold *prefill.TierHold
 	// FitRate is the fleet's request rate the law was fitted at, the mean
 	// over the window's cycles; PromptRate the fleet rate the priced prompt
 	// was read at, 0 for FitRate (the window's mean prompt), and Hit the
@@ -215,18 +220,15 @@ func sizedTier(m *prefill.HitModel) bool {
 // seen with no sized tier, no law, or a knee or fit rate that is not a
 // positive number.
 func TierKnee(knee float64, count int, t *TierHit) Limit {
-	if t == nil || !sizedTier(t.Model) || !Finite(knee) || !(knee > 0) || !Finite(t.FitRate) || !(t.FitRate > 0) || count < 1 {
+	if t == nil || (t.Hold == nil && !sizedTier(t.Model)) || !Finite(knee) || !(knee > 0) || !Finite(t.FitRate) || !(t.FitRate > 0) || count < 1 {
 		return NotSeen(BoundKVTier)
 	}
 	if !t.Measured {
 		return Limit{By: BoundKVTier, Value: knee, Source: LimitLowerBound}
 	}
-	from := 1.0
-	if Finite(t.PromptRate) && t.PromptRate > 0 {
-		from = t.PromptRate / t.FitRate
-	}
+	from := t.promptFrom()
 	excess := func(r float64) (float64, bool) {
-		s, ok := t.Model.ComputedScaleAtRate(count, from, r/t.FitRate, t.Hit)
+		s, ok := t.computedScale(count, from, r/t.FitRate)
 		return r*s - knee, ok && Finite(s) && s > 0
 	}
 	if e, ok := excess(knee); ok && e == 0 {

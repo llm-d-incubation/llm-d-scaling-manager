@@ -112,6 +112,11 @@ type promptSample struct {
 // traffic. A nil window has read nothing.
 type PromptWindow struct {
 	samples []promptSample
+	// hold is the tier's own readings over the latest TierHoldWindowCycles
+	// cycles that stated a tier, for the tier's hold law (kv_tier_hold.go):
+	// the law needs the store rate and the hit across loads, which five
+	// minutes do not span.
+	hold []holdSample
 }
 
 // Note folds one cycle's rows, read at at, into the window. A cycle with no
@@ -150,6 +155,7 @@ func (w *PromptWindow) Note(rows []domain.ReplicaMetrics, cycle int, at time.Tim
 	if len(w.samples) > PromptWindowCycles {
 		w.samples = w.samples[len(w.samples)-PromptWindowCycles:]
 	}
+	w.noteHold(s)
 }
 
 // NoteRouterPrefix adds the router prefix producer's predicted and
@@ -208,7 +214,7 @@ func (w *PromptWindow) Clone() *PromptWindow {
 	if w == nil {
 		return nil
 	}
-	return &PromptWindow{samples: slices.Clone(w.samples)}
+	return &PromptWindow{samples: slices.Clone(w.samples), hold: slices.Clone(w.hold)}
 }
 
 // Prompt is the mean effective prompt over the window, computed tokens over

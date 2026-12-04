@@ -156,6 +156,10 @@ func (a *Analyzer) switchFields() map[string]*bool {
 		// Shared knee, step 4: the CPU KV tier's hit at the rate priced
 		// lowers the prefill knee (kv_tier.go). Off from the constructor.
 		SwitchPlannerKVTier: &a.plannerKVTier,
+		// Issue llm-d-incubation/llm-d-scaling-manager#654: the tier's hit
+		// from its own holding time in place of the GPU residency law's tier
+		// mode (kv_tier.go). Off from the constructor.
+		SwitchPlannerKVTierHold: &a.plannerKVTierHold,
 
 		// Learner PR 4a: the line on the settle tracker (settle.go).
 		SwitchITLReadsSettle:                  &a.itlReadsSettle,

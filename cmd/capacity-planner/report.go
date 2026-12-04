@@ -1337,6 +1337,7 @@ func (r *reporter) table(ctx context.Context, ev fleetEval) ([]whatifapi.ReportR
 			}
 			row.TTFT = append(row.TTFT, r.ttftStat(sf, q, row.Rate))
 		}
+		row.PrefillTier = mean.tierHitAt(row.Rate)
 		tm, tp := mean.TPOTAt(row.Rate)
 		r.results = append(r.results, tm)
 		row.TPOTMean = whatifapi.FigureOf(tm, unitSeconds, true)

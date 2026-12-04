@@ -104,6 +104,11 @@ type PrefillState struct {
 	// count with the tier's stated size (PromptWindow.HitModelWithTiers).
 	// Off unless the replay's options turn it on.
 	KVTier bool
+	// KVTierHold is slo.SwitchPlannerKVTierHold: with KVTier on, the tier's
+	// hit at the rate priced is the hold law's (PromptWindow.TierHoldHit),
+	// read with the decode pods' reuse gaps noted into the prompt window.
+	// Off unless the replay's options turn it on.
+	KVTierHold bool
 	// ServedComputedWindow is ServedComputed over the whole window replayed,
 	// read with VPAtServedWork alone (prefill.ServedWork.WindowPeaks); nil
 	// otherwise.
@@ -228,6 +233,8 @@ type ttftSamples struct {
 	hitAtCount bool
 	// kvTier is slo.SwitchPlannerKVTier (PrefillState.KVTier).
 	kvTier bool
+	// kvTierHold is slo.SwitchPlannerKVTierHold (PrefillState.KVTierHold).
+	kvTierHold bool
 	// router is the model's router policy cycles (State.RouterPolicy).
 	router balance.RouterPolicyWindow
 }
@@ -426,6 +433,14 @@ func (t *ttftSamples) note(in domain.AnalyzerInput, cycle int, at time.Time) {
 			}
 		}
 	}
+	// The decode pods' reuse gaps, the session's gap for the tier's hold law
+	// (whatif.PromptWindow.NoteSessionGaps), in variant order.
+	var sessionRows []domain.ReplicaMetrics
+	if t.kvTierHold {
+		for _, dv := range slices.Sorted(maps.Keys(decode)) {
+			sessionRows = append(sessionRows, rowsOfVariant(in.ReplicaMetrics, dv)...)
+		}
+	}
 	var allComputed, allRequests float64
 	for v, p := range pre {
 		w := t.shares[v]
@@ -452,6 +467,9 @@ func (t *ttftSamples) note(in domain.AnalyzerInput, cycle int, at time.Time) {
 		}
 		t.prompts[v].Note(rowsOfVariant(in.ReplicaMetrics, v), cycle, at)
 		t.prompts[v].NoteRouterPrefix(cycle, in.RouterLatency)
+		if t.kvTierHold {
+			t.prompts[v].NoteSessionGaps(cycle, sessionRows)
+		}
 	}
 	for v, d := range decode {
 		var slot whatif.DecodeTTFT
@@ -563,7 +581,7 @@ func (r *replayer) fillTTFT(st *State, in domain.AnalyzerInput, t *ttftSamples) 
 		ps.PSByEngine = t.psByEngine
 		ps.VPAtServedWork = t.vpAtServed
 		ps.HitAtCount = t.hitAtCount
-		ps.KVTier = t.kvTier
+		ps.KVTier, ps.KVTierHold = t.kvTier, t.kvTierHold
 		ps.ServedComputed, ps.ServedComputedWindow, ps.ServedUnsteady = t.servedWorkOf(v)
 		ps.CachedTokenCost = t.cachedTokenCost
 		ps.Estimate, ps.EstimateRead = estimateAt(r.sat.PrefillEstimate, in.Namespace, in.ModelID, v, st.At)

@@ -112,6 +112,9 @@ type Analyzer struct {
 	// plannerKVTier is SwitchPlannerKVTier (kv_tier.go): off from the
 	// constructor, on in the planner.
 	plannerKVTier bool
+	// plannerKVTierHold is SwitchPlannerKVTierHold (kv_tier.go): off from
+	// the constructor.
+	plannerKVTierHold bool
 
 	// settle is the engine's settle tracker, read-only (WithSettleView);
 	// nil when the engine gave none, and ownSettle, observed by the
