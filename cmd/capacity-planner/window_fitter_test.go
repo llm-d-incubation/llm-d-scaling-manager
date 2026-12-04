@@ -155,3 +155,34 @@ func TestWindowFitter_Schedule(t *testing.T) {
 	assert.Equal(t, 5, j.n)
 	assert.True(t, c.fitSlot.After(before), "a fit at the next slot, though the fit is trusted")
 }
+
+// Each cycle is sized at the trailing five minutes' rate, the day plan's
+// statistic over a bucket's span: a bucket's first cycle is not sized at its
+// own rate alone, and its last is sized at the bucket's, as the day plan
+// sizes it.
+func TestWindowFitter_SizesTheTrailingFiveMinutes(t *testing.T) {
+	t0 := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	c := &windowFitter{jobs: &countJobs{}}
+	var prev, cur []whatifapi.SeriesSample
+	var got slo.PlannerFitAnswer
+	for i := range 40 {
+		at := t0.Add(time.Duration(i) * 15 * time.Second)
+		rate := 10 + float64(i%3)
+		if i >= 20 {
+			rate = 30 + float64(i%4)
+		}
+		s := whatifapi.SeriesSample{At: at, Rate: rate, RateKnown: true}
+		if i < 20 {
+			prev = append(prev, s)
+		} else {
+			cur = append(cur, s)
+		}
+		got, _ = c.SizeOnFit(context.Background(), slo.PlannerFitQuery{Now: at, Rate: rate, RateKnown: true})
+		if i == 20 {
+			trailing := append(append([]whatifapi.SeriesSample{}, prev[1:]...), s)
+			assert.InDelta(t, whatifapi.P95ModulationRate(trailing), got.Sized, 1e-12, "the first cycle reads the trailing five minutes")
+			assert.Less(t, got.Sized, 30.0, "not the cycle's own rate")
+		}
+	}
+	assert.InDelta(t, whatifapi.P95ModulationRate(cur), got.Sized, 1e-12, "the bucket's last cycle reads the bucket")
+}

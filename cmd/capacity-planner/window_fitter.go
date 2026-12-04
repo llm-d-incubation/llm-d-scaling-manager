@@ -32,7 +32,7 @@ const (
 	defaultCarryHalfLife = 12 * time.Hour
 )
 
-// warmFactors are the rates, as factors of the bucket's sized rate so far,
+// warmFactors are the rates, as factors of the cycle's sized rate,
 // a limit curve is priced at when it is made: the rate moves a little from
 // cycle to cycle, and the count at it is read off the fleets priced.
 var warmFactors = []float64{1, 0.98, 1.02, 0.95, 1.05, 1.1, 1.2}
@@ -45,12 +45,15 @@ var warmFactors = []float64{1, 0.98, 1.02, 0.95, 1.05, 1.1, 1.2}
 // boundaries, the window is resolved as day-plan resolves a recording, on
 // day-plan's own flags; and on every other cycle the limit curve of the
 // current bucket is made on the last fit, at that bucket's shape so far
-// (whatifapi.LimitCurve). On the cycle path only a lookup: the bucket's
-// sized rate so far (whatifapi.P95ModulationRate of its cycles, the day
-// plan's statistic and alignment) read off the last curve made. At a
-// bucket's last cycle the rate is the day plan's bucket's, and the shape the
-// curve was read at is the bucket's less what came after the last job
-// started. SizeOnFit is called from one goroutine.
+// (whatifapi.LimitCurve). On the cycle path only a lookup: the sized rate
+// of the trailing five minutes (whatifapi.TrailingRate, the day plan's
+// statistic over a bucket's span) read off the last curve made. At a
+// bucket's last cycle the trailing five minutes are the bucket, so the rate
+// is the day plan's bucket's, and the shape the curve was read at is the
+// bucket's less what came after the last job started. A bucket's first
+// cycles are not sized at the mean of the few they hold: that mean, a
+// noisier and lower statistic than the bucket's, swung the count within
+// the bucket. SizeOnFit is called from one goroutine.
 type windowFitter struct {
 	base *dayPlanFlags
 	req  whatifapi.DayPlanRequest
@@ -70,14 +73,15 @@ type windowFitter struct {
 	// Fits and Curves are every fit and curve made, in order.
 	Fits   []FitRecord
 	Curves []CurveRecord
-	// The cycle path's own: the current bucket and its rates, the fit
-	// slot last started, the rate a lookup could not place, and the last
-	// count placed.
-	bucket  time.Time
-	rates   []whatifapi.SeriesSample
-	fitSlot time.Time
-	missed  float64
-	last    *slo.PlannerFitAnswer
+	// The cycle path's own: the trailing five minutes' rates, the current
+	// bucket and its rates, the fit slot last started, the rate a lookup
+	// could not place, and the last count placed.
+	trailing whatifapi.TrailingRate
+	bucket   time.Time
+	rates    []whatifapi.SeriesSample
+	fitSlot  time.Time
+	missed   float64
+	last     *slo.PlannerFitAnswer
 }
 
 // fitted is one fit.
@@ -304,7 +308,7 @@ func (c *windowFitter) curveAt(ctx context.Context, w *learnreplay.CycleWindow, 
 	return lc, nil
 }
 
-// SizeOnFit is slo.PlannerFitter: the bucket's sized rate so far looked up
+// SizeOnFit is slo.PlannerFitter: the trailing five minutes' sized rate looked up
 // on the last limit curve, the next job started where one is due.
 func (c *windowFitter) SizeOnFit(ctx context.Context, q slo.PlannerFitQuery) (slo.PlannerFitAnswer, bool) {
 	start := time.Now()
@@ -315,7 +319,7 @@ func (c *windowFitter) SizeOnFit(ctx context.Context, q slo.PlannerFitQuery) (sl
 		c.bucket, c.rates = b, nil
 	}
 	c.rates = append(c.rates, whatifapi.SeriesSample{At: q.Now, Rate: q.Rate, RateKnown: q.RateKnown})
-	rate := whatifapi.P95ModulationRate(c.rates)
+	rate := c.trailing.Note(q.Now, q.Rate, q.RateKnown)
 	c.mu.Lock()
 	fit, made := c.fit, c.curve
 	c.mu.Unlock()
