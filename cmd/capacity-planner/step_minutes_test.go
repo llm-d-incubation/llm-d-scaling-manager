@@ -21,7 +21,7 @@ func TestStepMinuteMixture_SetsItsSwitchOnlyOffTheDefault(t *testing.T) {
 	got := (&answerFlags{stepMinuteMixture: !whatif.DefaultStepMinuteMixture}).replayOptions()
 	assert.Equal(t, map[string]map[string]bool{learnreplay.PackageSLO: {slo.SwitchTTFTStepMinuteMixture: !whatif.DefaultStepMinuteMixture}}, got.Switches)
 	on, ok := learnreplay.PlannerSwitches()[learnreplay.PackageSLO][slo.SwitchTTFTStepMinuteMixture]
-	assert.True(t, ok, "the planner's switches hold it")
+	assert.Equal(t, whatif.DefaultStepMinuteMixture, ok, "the planner's switches list it once it is on")
 	assert.Equal(t, whatif.DefaultStepMinuteMixture, on)
 	require.NoError(t, slo.New(nil, nil).SetSwitchesForReplay(got.Switches[learnreplay.PackageSLO]))
 	assert.Equal(t, "slo-ttft-"+stepMinuteMixtureFlag, slo.SwitchTTFTStepMinuteMixture, "the switch is named for its flag")

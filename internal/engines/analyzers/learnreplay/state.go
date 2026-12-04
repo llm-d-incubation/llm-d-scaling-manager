@@ -803,7 +803,7 @@ type shapeSample struct {
 // calibrates on recordings where the full line is known. The planner always
 // answers; the band says how far off. The analyzer does not read it.
 func PlannerSwitches() map[string]map[string]bool {
-	return map[string]map[string]bool{PackageSaturation: {
+	sw := map[string]map[string]bool{PackageSaturation: {
 		saturation.SwitchPrefillALowLoadPerRank:       true,
 		saturation.SwitchPrefillAEngineTiming:         true,
 		saturation.SwitchPrefillQueueByCapacity:       true,
@@ -864,10 +864,15 @@ func PlannerSwitches() map[string]map[string]bool {
 		slo.SwitchClassTable:         true,
 		slo.SwitchTPOTBelowBand:      true,
 		slo.SwitchOnlineLatency:      true,
-		// Off until its pre-registered DEV score passes (issue
-		// llm-d-incubation/llm-d-scaling-manager#648).
-		slo.SwitchTTFTStepMinuteMixture: whatif.DefaultStepMinuteMixture,
 	}}
+	// A step priced as the mixture of its minutes (issue
+	// llm-d-incubation/llm-d-scaling-manager#648) joins at its default, once
+	// that is on: off, it is not listed, as every switch the planner leaves
+	// off unless asked.
+	if whatif.DefaultStepMinuteMixture {
+		sw[PackageSLO][slo.SwitchTTFTStepMinuteMixture] = true
+	}
+	return sw
 }
 
 // withPlannerSwitches is sw with every switch of PlannerSwitches it does not
