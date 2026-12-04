@@ -250,11 +250,11 @@ func (a *Analyzer) sizeThroughPlanner(input domain.AnalyzerInput, cfg *config.Sc
 	if out.TTFT {
 		out.Prefill = n.Prefill
 	}
-	if !plannerApply(result, dv, out.Decode, scaleUp, 0) {
+	if !plannerApply(result, dv, out.Decode, 0) {
 		out.Decode, out.Prefill, out.TTFT, out.Unmet = 0, 0, false, plannerUnmetNoDemand
 		return out
 	}
-	if out.Prefill > 0 && !plannerApply(result, pv, out.Prefill, scaleUp, arrival) {
+	if out.Prefill > 0 && !plannerApply(result, pv, out.Prefill, arrival) {
 		out.Prefill, out.TTFT = 0, false
 	}
 	return out
@@ -270,13 +270,14 @@ func gpusOf(fleet fleetReading, v string) int {
 	return 0
 }
 
-// plannerApply enters variant v of result at n replicas: its per-replica
-// capacity set so that its role's demand needs exactly n at the scale-up
-// threshold the composite applies (demand / (n x scaleUp)). A prefill
-// variant's demand is the arrival rate, as sizePrefill sets it (arrival
-// above 0); a generating variant's is its role's. false where the role has
-// no demand above 0.
-func plannerApply(result *domain.AnalyzerResult, v string, n int, scaleUp, arrival float64) bool {
+// plannerApply enters variant v of result at n replicas, a count
+// (SizedReplicas): the composite scales the variant to n, adding no headroom
+// of its own and holding it above n with no scale-down band, and its
+// per-replica capacity is its role's demand over n. A prefill variant's
+// demand is the arrival rate, as sizePrefill sets it (arrival above 0); a
+// generating variant's is its role's. false where the role has no demand
+// above 0.
+func plannerApply(result *domain.AnalyzerResult, v string, n int, arrival float64) bool {
 	for i := range result.VariantCapacities {
 		vc := &result.VariantCapacities[i]
 		if vc.VariantName != v {
@@ -293,7 +294,8 @@ func plannerApply(result *domain.AnalyzerResult, v string, n int, scaleUp, arriv
 		if !ok || !(demand > 0) || !whatif.Finite(demand) || n < 1 {
 			return false
 		}
-		vc.PerReplicaCapacity = demand / (float64(n) * scaleUp)
+		vc.PerReplicaCapacity = demand / float64(n)
+		vc.SizedReplicas = n
 		vc.Reason = ReasonPlannerSized
 		if vc.ObservedReplicas > 0 {
 			vc.Utilization = vc.TotalDemand / (float64(vc.ObservedReplicas) * vc.PerReplicaCapacity)

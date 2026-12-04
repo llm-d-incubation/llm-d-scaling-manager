@@ -120,7 +120,8 @@ func TestPlannerSizing_DecodeIsThePlannerSearchOnTheOwnLine(t *testing.T) {
 	d := res.VariantCapacities[1]
 	assert.Equal(t, ReasonPlannerSized, d.Reason)
 	demand, _ := aggregation.DemandForRole(res, domain.RoleDecode)
-	assert.InDelta(t, float64(want), demand/d.PerReplicaCapacity/0.85, 1e-9, "the composite's need at the threshold is the count")
+	assert.Equal(t, want, d.SizedReplicas, "a count: the composite adds no headroom or band to it")
+	assert.InDelta(t, float64(want), demand/d.PerReplicaCapacity, 1e-9, "its demand over the per-replica capacity is the count")
 	assert.Equal(t, domain.ReasonNoData, res.VariantCapacities[0].Reason, "prefill not sized: no-data")
 	assert.Contains(t, a.PlannerSizings(), reportModel("ns", "m"))
 

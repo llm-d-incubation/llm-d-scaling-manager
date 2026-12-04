@@ -26,20 +26,17 @@ func (s *stubFitter) SizeOnFit(_ context.Context, q PlannerFitQuery) (PlannerFit
 	return s.ans, s.ok
 }
 
-// replicasAt is the count the composite reads off an entry: its role's
-// demand over the per-replica capacity at the scale-up threshold, rounded
-// up.
-func replicasAt(t *testing.T, res *domain.AnalyzerResult, vc domain.VariantCapacity, scaleUp float64) int {
+// replicasAt is the count the composite reads off an entry: the count it
+// was sized at (SizedReplicas), which its role's demand over the per-replica
+// capacity also reads.
+func replicasAt(t *testing.T, res *domain.AnalyzerResult, vc domain.VariantCapacity) int {
 	t.Helper()
 	demand, ok := aggregation.DemandForRole(res, domain.RoleOfVC(vc))
 	require.True(t, ok)
 	require.Greater(t, vc.PerReplicaCapacity, 0.0)
-	n := demand / (vc.PerReplicaCapacity * scaleUp)
-	c := int(n)
-	if float64(c) < n-1e-9 {
-		c++
-	}
-	return c
+	require.Positive(t, vc.SizedReplicas, "a count, so the composite adds no band to it")
+	require.InDelta(t, float64(vc.SizedReplicas), demand/vc.PerReplicaCapacity, 1e-9)
+	return vc.SizedReplicas
 }
 
 // Off from the constructor, and off it sizes nothing. On, each role the
@@ -52,10 +49,6 @@ func TestPlannerFit_EntersTheFittersCounts(t *testing.T) {
 	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
 	in := plannerCycle(20)
 	cfg := policy(30*time.Millisecond, 0)
-	scaleUp, _ := cfg.AnalyzerThresholds(domain.SaturationAnalyzerName)
-	if !(scaleUp > 0 && scaleUp <= 1) {
-		scaleUp = 1
-	}
 	ctx := context.Background()
 
 	a := plannerAnalyzer(t, false)
@@ -82,7 +75,7 @@ func TestPlannerFit_EntersTheFittersCounts(t *testing.T) {
 	for _, vc := range res.VariantCapacities {
 		assert.Equal(t, ReasonPlannerFitSized, vc.Reason, vc.VariantName)
 		want := map[string]int{"d1": 7, "p1": 3}[vc.VariantName]
-		assert.Equal(t, want, replicasAt(t, res, vc, scaleUp), "%s: the composite reads the fitter's count", vc.VariantName)
+		assert.Equal(t, want, replicasAt(t, res, vc), "%s: the composite reads the fitter's count", vc.VariantName)
 	}
 	assert.Equal(t, got.Decode, a.PlannerSizings()["ns|m"].Decode, "kept as the model's last sizing")
 
@@ -125,11 +118,7 @@ func TestPlannerFit_SizesBeforeAnyShape(t *testing.T) {
 	d := res.VariantCapacities[1]
 	assert.Equal(t, ReasonPlannerFitSized, d.Reason)
 	assert.Equal(t, 20.0, d.TotalDemand)
-	scaleUp, _ := cfg.AnalyzerThresholds(domain.SaturationAnalyzerName)
-	if !(scaleUp > 0 && scaleUp <= 1) {
-		scaleUp = 1
-	}
-	assert.Equal(t, 5, replicasAt(t, res, d, scaleUp))
+	assert.Equal(t, 5, replicasAt(t, res, d))
 	assert.Equal(t, domain.ReasonNoData, res.VariantCapacities[0].Reason, "prefill not sized")
 }
 

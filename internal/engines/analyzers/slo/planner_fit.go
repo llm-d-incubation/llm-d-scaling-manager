@@ -178,10 +178,6 @@ func (a *Analyzer) sizeOnPlannerFit(ctx context.Context, input domain.AnalyzerIn
 		out.Unmet = plannerUnmetNoFit
 		return out
 	}
-	scaleUp, _ := cfg.AnalyzerThresholds(domain.SaturationAnalyzerName)
-	if !(scaleUp > 0 && scaleUp <= 1) {
-		scaleUp = 1
-	}
 	if !(arrival > 0) {
 		// The demand a count is entered at: the bucket's own rate where the
 		// cycle read none.
@@ -207,12 +203,12 @@ func (a *Analyzer) sizeOnPlannerFit(ctx context.Context, input domain.AnalyzerIn
 	out.Lookup = ans.Decode
 	out.MemoryFloor = memoryFloorCount(input, dv, cfg, ans.Sized, rate)
 	n := max(ans.Decode, out.MemoryFloor)
-	if !plannerApply(result, dv, n, scaleUp, 0) {
+	if !plannerApply(result, dv, n, 0) {
 		out.Unmet = plannerUnmetNoDemand
 		return out
 	}
 	out.Decode = n
-	if pv != "" && ans.Prefill > 0 && arrival > 0 && plannerApply(result, pv, ans.Prefill, scaleUp, arrival) {
+	if pv != "" && ans.Prefill > 0 && arrival > 0 && plannerApply(result, pv, ans.Prefill, arrival) {
 		out.Prefill, out.TTFT = ans.Prefill, true
 	}
 	for i := range result.VariantCapacities {
