@@ -103,6 +103,9 @@ var (
 		"ps-onsets", "prefill-running-cap", "charge-decode-gate", "input-bucket", "engine", "engine-args", "prefill-engine-args", "gpus-per-replica",
 		"accelerator", "policy", "engine-image", "vllm-version", "imbalance-across-counts", "assume-transfer-base",
 		"load-aware-router",
+		// A declined TTFT carries no figure; set, the answers are not the
+		// default model's (#489).
+		nearKneeGuardFlag,
 		// V_P from the prefill service line failed the public cross-validation
 		// (vp_service_line.go), and its figures carry no flag of their own.
 		vpServiceLineFlag,

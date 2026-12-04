@@ -632,6 +632,7 @@ const REFUSAL_WORDS = {
   Saturated: "saturated: no steady state at this load",
   PastLowerBoundKnee: "past a prefill knee priced from a lower bound of V_P: not priced (assume V_P to price it)",
   AboveDecodeOnset: "past the decode flow-control onset: not priced",
+  NearKneeGuarded: "too near the prefill knee for the planner's own TTFT: declined (--ttft-near-knee-guard)",
   NoPrefillCapacity: "prefill capacity unknown: no prefill speed learned (assume one to price it)",
   NoFixedLatency: "no prefill fixed latency learned (assume a to price it)",
   NoTPOTHistogram: "no TPOT histogram to read a percentile from",

@@ -218,7 +218,7 @@ func (st *Stated) outside() bool {
 	}
 	a := st.Assume
 	return st.Outside || a.VP != nil || a.A != nil || a.RouterHop != nil || a.ITLB != nil || a.ITLBFromFloor || routerWaitOutside(a.RouterWait) ||
-		a.LoadAwareRouter
+		a.LoadAwareRouter || a.NearKneeGuard != nil
 }
 
 // routerWaitOutside says an Assume.RouterWait puts a figure outside, as the

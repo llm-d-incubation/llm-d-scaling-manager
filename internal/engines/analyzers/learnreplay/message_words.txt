@@ -349,6 +349,7 @@ N_dec
 NaN
 Name
 NarrowPromptClusters
+NearKneeGuarded
 NegativePromptSlope
 NegativeSlopeFit
 NeverQueued
@@ -1633,6 +1634,7 @@ growth
 growthCapped
 guaranteed
 guaranteedGPUs
+guard
 h100
 h20
 h200
@@ -2479,6 +2481,7 @@ namespaceSelector
 namespaces
 nan
 narrow
+near
 near-k_sat
 near-knee
 nearest

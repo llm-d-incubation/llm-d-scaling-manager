@@ -673,6 +673,12 @@ func (s *servedState) fleetAtImbalance(k whatifapi.Knobs, fixedF float64) (*serv
 		f.loadAwareRouter = true
 		set("load-aware-router")
 	}
+	if a.NearKneeGuard != nil {
+		// --ttft-near-knee-guard, marked set as the CLI's parse marks it
+		// (#489); checkTTFT refuses a share out of range.
+		f.nearKneeGuard = *a.NearKneeGuard
+		set(nearKneeGuardFlag)
+	}
 	if err := f.checkTTFT(); err != nil {
 		return nil, apiError(err)
 	}

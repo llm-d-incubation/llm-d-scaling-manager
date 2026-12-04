@@ -797,6 +797,12 @@ type Assume struct {
 	// scores, so it is stated, never read; absent or false, f is held at
 	// every load (whatif.DefaultPlannerLoadAwareRouter).
 	LoadAwareRouter bool `json:"loadAwareRouter,omitempty"`
+	// NearKneeGuard is the share of the prefill knee at or past which the
+	// planner's own TTFT is declined, refused NearKneeGuarded
+	// (--ttft-near-knee-guard, whatif.TTFTFleet.NearKneeGuard, #489);
+	// absent, off. It is not stated of the fleet: it says which figures the
+	// planner stands behind.
+	NearKneeGuard *float64 `json:"nearKneeGuard,omitempty"`
 }
 
 // The values Assume.FlowControl takes.
