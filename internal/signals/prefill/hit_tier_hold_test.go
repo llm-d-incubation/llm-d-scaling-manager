@@ -136,3 +136,19 @@ func TestReuseHistCDF_InvertsTheQuantile(t *testing.T) {
 	assert.InDelta(t, 0.8, h.cdf(1e6), 1e-12, "the +Inf bucket's gaps are past every horizon")
 	assert.Equal(t, 1.0, h.cdf(math.Inf(1)))
 }
+
+// The reusable share is the median of the cycles that held the gaps, not
+// their least or their mean: one low cycle (a warm-up) does not set it.
+func TestFitTierHold_ReusableIsTheMedian(t *testing.T) {
+	in := holdInputs(0.05, 0.06, 0.07, 0.08, 0.1)
+	for i, h := range []float64{0.2, 0.6, 0.7, 0.75, 0.8} {
+		in.Points[i].TierHit = h
+	}
+	law, ok := FitTierHold(in)
+	require.True(t, ok)
+	assert.Equal(t, 0.7, law.Reusable)
+	in.Points = in.Points[1:]
+	law, ok = FitTierHold(in)
+	require.True(t, ok)
+	assert.InDelta(t, 0.725, law.Reusable, 1e-12, "an even count: the middle two's mean")
+}
