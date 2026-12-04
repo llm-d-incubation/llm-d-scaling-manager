@@ -27,6 +27,9 @@ const (
 	// is read from; with fewer, the curve is priced at the trailing
 	// bucket's cycles, the last bucket's mostly.
 	minShapeCycles = 3
+	// defaultCarryHalfLife is the half-life of the structure carried across
+	// the fits (carriedStructure).
+	defaultCarryHalfLife = 12 * time.Hour
 )
 
 // warmFactors are the rates, as factors of the bucket's sized rate so far,
@@ -56,6 +59,9 @@ type windowFitter struct {
 	window, every time.Duration
 	// jobs runs the fits and curves; a goroutine (goJobs) where nil.
 	jobs fitJobs
+	// carry is the structure carried across the fits, each fit priced on
+	// it; nil prices each fit on its own window. Only the jobs touch it.
+	carry *carriedStructure
 	w    learnreplay.CycleWindow
 	// mu guards what a job publishes: fit, curve and the records.
 	mu    sync.Mutex
@@ -179,7 +185,7 @@ func newWindowFitter(args []string) (*windowFitter, error) {
 	if !ok {
 		return nil, usagef("day-plan flags %q parsed to nothing", args)
 	}
-	return &windowFitter{base: f, req: req}, nil
+	return &windowFitter{base: f, req: req, carry: newCarriedStructure(defaultCarryHalfLife)}, nil
 }
 
 // Add keeps one recording event, written at or before the cycle the next
@@ -230,6 +236,9 @@ func (c *windowFitter) fitOf(ctx context.Context, w *learnreplay.CycleWindow, no
 	if err != nil {
 		rec.Err, rec.Cost = err.Error(), time.Since(start)
 		return nil, rec
+	}
+	if c.carry != nil {
+		c.carry.fit(now, res)
 	}
 	req := c.req
 	req.ExperimentalModels = req.ExperimentalModels || f.rankMixtureTTFT || f.tpotDistribution

@@ -19,6 +19,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/engines/analyzers/learnreplay"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/itl"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/whatifapi"
 )
@@ -591,6 +592,10 @@ type servedState struct {
 	// decodeLoopGain is --decode-loop-gain (the request's decodeLoopGain):
 	// every decode TPOT a fleet prices carries its loop gain.
 	decodeLoopGain bool
+	// carriedLines is each decode variant's line carried across a
+	// windowFitter's fits (carriedStructure), priced in place of the line
+	// the window reads where it reads one; nil prices the window's own.
+	carriedLines map[string]itl.Model
 }
 
 // seconds is x seconds as a duration, to the nanosecond.
@@ -620,7 +625,7 @@ func (s *servedState) fleetAtImbalance(k whatifapi.Knobs, fixedF float64) (*serv
 		decode: k.Decode, prefill: k.Prefill, headroom: k.Headroom, priceRouterWait: whatif.DefaultPriceRouterWait,
 		routerWaitInPrefill: plannerRouterWaitInPrefill, psOnsets: whatif.DefaultPSOnsets, chargeDecodeGate: whatif.DefaultChargeDecodeGate, imbalanceAcrossCounts: s.imbalanceAcrossCounts, loadAwareRouter: s.loadAwareRouter,
 		experimentalTTFT: s.experimentalTTFT, vpServiceLine: s.vpServiceLine, fLoadCurve: s.fLoadCurve,
-		decodeLoopGain: s.decodeLoopGain}
+		decodeLoopGain: s.decodeLoopGain, carriedLines: s.carriedLines}
 	set := func(name string) { f.set[name] = true }
 	if k.PromptTokens > 0 {
 		f.inputTokens, f.inputTokensRead = k.PromptTokens, k.PromptTokensRead

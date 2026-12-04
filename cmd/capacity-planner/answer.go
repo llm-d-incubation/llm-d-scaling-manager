@@ -197,6 +197,9 @@ type answerFlags struct {
 	// loop gain, and one that amplifies its line's slope is flagged
 	// (decode_loop_gain.go); off by default.
 	decodeLoopGain bool
+	// carriedLines is servedState's: each decode variant's carried line,
+	// priced in place of the one its window reads (carriedStructure).
+	carriedLines map[string]itl.Model
 	// saturationEvents is --saturation-events: the decode answer carries
 	// the recording's saturation events by resource (saturation_events.go);
 	// off by default.
@@ -822,6 +825,12 @@ func (f *answerFlags) decodeVariants(st *learnreplay.State) ([]pricedVariant, er
 		f.assumeIntercept(&pv)
 		if st.DecodeFallbackLine {
 			pv.applyFallbackLine()
+		}
+		if l, ok := f.carriedLines[vs.Variant]; ok && !pv.state.Line.IsZero() {
+			// The window's level, the carried structure: the line is the
+			// one carried across the fits, its tier and readings the
+			// window's.
+			pv.state.Line = l
 		}
 		vs = pv.state
 		il, ol := vs.Shape.InputTokens, vs.Shape.OutputTokens
