@@ -3498,6 +3498,8 @@ slo-batch-cap-admission
 slo-batch-cap-per-rank
 slo-cap-at-step-budget
 slo-class-table
+slo-decode-arrival-measured
+slo-decode-fill-spike
 slo-itl-files-learner-reports
 slo-itl-forget-reaches-the-line
 slo-itl-idle-needs-evidence
