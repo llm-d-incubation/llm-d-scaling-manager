@@ -214,7 +214,13 @@ func (w *PromptWindow) Clone() *PromptWindow {
 	if w == nil {
 		return nil
 	}
-	return &PromptWindow{samples: slices.Clone(w.samples), hold: slices.Clone(w.hold)}
+	// The hold history is shared, not copied: it is a day of cycles, and a
+	// replay clones the window every cycle. Capped at its length, a later
+	// Note appends past what the clone reads. Only NoteSessionGaps writes
+	// into a kept sample, the one of the cycle just noted, so a clone taken
+	// between that Note and its NoteSessionGaps reads that cycle's session
+	// gaps too.
+	return &PromptWindow{samples: slices.Clone(w.samples), hold: w.hold[:len(w.hold):len(w.hold)]}
 }
 
 // Prompt is the mean effective prompt over the window, computed tokens over

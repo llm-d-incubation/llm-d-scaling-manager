@@ -49,17 +49,19 @@ const (
 const TierHoldWindowCycles = 5760
 
 // holdSample is one cycle of the hold law's history: the fleet's request
-// rate and its pods, a pod's store bytes a second (NaN with no store read),
-// the tier's bytes a pod, the tier's hit out of the tokens the GPU did not
-// hold (NaN with no split by tier read), the total hit (1 - computed /
-// whole prompt; NaN with no whole prompt), and the reuse-gap histograms,
-// upper bound to rate: the session's (NoteSessionGaps) and the tier pod's
-// own.
+// rate and its pods, a pod's store bytes a second (storeOK with a store
+// read), the tier's bytes a pod, the tier's hit out of the tokens the GPU
+// did not hold (tierHitOK with a split by tier read), the total hit (1 -
+// computed / whole prompt; hitOK with a whole prompt), and the reuse-gap
+// histograms, upper bound to rate: the session's (NoteSessionGaps) and the
+// tier pod's own. No field holds a NaN, so two histories read from the same
+// cycles compare equal.
 type holdSample struct {
 	cycle                          int
 	rate                           float64
 	pods                           int
 	store, tierBytes, tierHit, hit float64
+	storeOK, tierHitOK, hitOK      bool
 	sessionGap, ownGap             map[float64]float64
 }
 
@@ -70,13 +72,12 @@ func (w *PromptWindow) noteHold(s promptSample) {
 	if k.sizedRows == 0 || !(k.tierBytes > 0) || s.pods < 1 {
 		return
 	}
-	h := holdSample{cycle: s.cycle, rate: s.request, pods: s.pods, store: math.NaN(), tierBytes: k.tierBytes / float64(k.sizedRows),
-		tierHit: math.NaN(), hit: math.NaN(), ownGap: s.reuseGap}
+	h := holdSample{cycle: s.cycle, rate: s.request, pods: s.pods, tierBytes: k.tierBytes / float64(k.sizedRows), ownGap: s.reuseGap}
 	if k.storeRows > 0 {
-		h.store = k.storeBytes / float64(k.storeRows)
+		h.store, h.storeOK = k.storeBytes/float64(k.storeRows), true
 	}
 	if s.whole > 0 && s.wholeComputed > 0 {
-		h.hit = min(max(1-s.wholeComputed/s.whole, 0), math.Nextafter(1, 0))
+		h.hit, h.hitOK = min(max(1-s.wholeComputed/s.whole, 0), math.Nextafter(1, 0)), true
 	}
 	if notGPU := t.whole - t.cached[SourceDevice]; t.whole > 0 && notGPU > 0 {
 		var outer float64
@@ -85,7 +86,7 @@ func (w *PromptWindow) noteHold(s promptSample) {
 				outer += v
 			}
 		}
-		h.tierHit = min(max(outer/notGPU, 0), 1)
+		h.tierHit, h.tierHitOK = min(max(outer/notGPU, 0), 1), true
 	}
 	w.hold = append(w.hold, h)
 	if len(w.hold) > TierHoldWindowCycles {
@@ -151,7 +152,7 @@ func (w *PromptWindow) HoldPoints() []prefill.HoldPoint {
 	}
 	var out []prefill.HoldPoint
 	for _, h := range w.hold {
-		if !(h.store > 0) || math.IsNaN(h.tierHit) {
+		if !h.storeOK || !(h.store > 0) || !h.tierHitOK {
 			continue
 		}
 		out = append(out, prefill.HoldPoint{HoldSeconds: h.tierBytes / h.store, TierHit: h.tierHit})
@@ -165,10 +166,14 @@ func (w *PromptWindow) HoldPoints() []prefill.HoldPoint {
 func (w *PromptWindow) holdUsePoints() []UsePoint {
 	out := make([]UsePoint, 0, len(w.hold))
 	for _, h := range w.hold {
-		if math.IsNaN(h.hit) {
+		if !h.hitOK {
 			continue
 		}
-		out = append(out, UsePoint{Use: h.store, Rate: h.rate / float64(h.pods), Cost: 1 - h.hit})
+		use := math.NaN()
+		if h.storeOK {
+			use = h.store
+		}
+		out = append(out, UsePoint{Use: use, Rate: h.rate / float64(h.pods), Cost: 1 - h.hit})
 	}
 	return out
 }

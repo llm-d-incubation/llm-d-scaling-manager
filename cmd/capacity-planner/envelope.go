@@ -74,6 +74,10 @@ var (
 		// PrefixHitHeld, which no envelope row allows, and a figure whose
 		// hit it moves at all carries the priced hit in its class.
 		hitAtCountFlag,
+		// Set, it moves nothing where no prefill window states a tier with a
+		// store rate and a gap histogram; where it does, the tier's bound
+		// names BoundKVTier and its rows state the law (prefillTier).
+		kvTierHoldFlag,
 		// The same: every prefill and TTFT figure it prices is flagged
 		// ExperimentalTTFT, which no envelope row allows.
 		experimentalTTFTFlag,
