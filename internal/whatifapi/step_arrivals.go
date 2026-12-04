@@ -39,7 +39,11 @@ func stepArrivalsOf(samples []SeriesSample, rate float64) whatif.ArrivalReading 
 	at := make([]time.Time, len(samples))
 	rates := make([]float64, len(samples))
 	known := make([]bool, len(samples))
-	var spreads []float64
+	rows := 0
+	for _, x := range samples {
+		rows += len(x.DecodeFillSpread)
+	}
+	spreads := make([]float64, 0, rows)
 	for i, x := range samples {
 		at[i], rates[i], known[i] = x.At, x.Rate, x.RateKnown
 		spreads = append(spreads, x.DecodeFillSpread...)

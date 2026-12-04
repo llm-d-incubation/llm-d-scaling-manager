@@ -217,7 +217,7 @@ func FillSpreadIndex(scrapes []FillScrape) (index float64, ok bool) {
 	return d, Finite(d)
 }
 
-// FillScrapeOf is rm's scrape at at as a fill spread reads it: its instant
+// FillScrapeOf is rm's scrape, read at the time at, as a fill spread reads it: its instant
 // KV fill and its running sequences. ok is false where either is unread or
 // is not a finite figure of at least 0.
 func FillScrapeOf(rm domain.ReplicaMetrics, at time.Time) (FillScrape, bool) {
@@ -237,12 +237,11 @@ type FillTraces map[[2]string][]FillScrape
 // (FillSpreadIndex). A scrape with no fill or running count read starts
 // the pod's trace again (Forget).
 func (f FillTraces) Observe(key [2]string, s FillScrape) (float64, bool) {
-	tr := append(f[key], s)
-	if n := len(tr); n > FillSpreadScrapes {
-		tr = slices.Clone(tr[n-FillSpreadScrapes:])
+	f[key] = append(f[key], s)
+	if n := len(f[key]); n > FillSpreadScrapes {
+		f[key] = slices.Clone(f[key][n-FillSpreadScrapes:])
 	}
-	f[key] = tr
-	return FillSpreadIndex(tr)
+	return FillSpreadIndex(f[key])
 }
 
 // Forget drops the pod key's scrapes.
@@ -421,7 +420,11 @@ func (w *ArrivalWindow) Reading() ArrivalReading {
 	at := make([]time.Time, len(w.cycles))
 	rates := make([]float64, len(w.cycles))
 	known := make([]bool, len(w.cycles))
-	var spreads []float64
+	rows := 0
+	for _, c := range w.cycles {
+		rows += len(c.spreads)
+	}
+	spreads := make([]float64, 0, rows)
 	for i, c := range w.cycles {
 		at[i], rates[i], known[i] = c.at, c.rate, c.known
 		spreads = append(spreads, c.spreads...)
