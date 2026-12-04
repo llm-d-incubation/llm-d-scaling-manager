@@ -65,6 +65,9 @@ type pairSeries struct {
 	samples []CycleSample
 	latency []CycleLatency
 	mixture []whatif.MixtureCycle
+	// fills is each decode pod's latest scrapes, for the cycles' fill
+	// spreads (observeFillSpreads), as seriesScan reads them.
+	fills whatif.FillTraces
 }
 
 // newSeriesSet is an empty set of the series of ns/model.
@@ -94,7 +97,12 @@ func (s *SeriesSet) observe(in domain.AnalyzerInput, at time.Time) {
 		}
 	}
 	for v, p := range s.pairs {
-		p.samples = append(p.samples, sampleOf(in, at, v))
+		c := sampleOf(in, at, v)
+		if p.fills == nil {
+			p.fills = whatif.FillTraces{}
+		}
+		c.DecodeFillSpread = observeFillSpreads(p.fills, in, at, v)
+		p.samples = append(p.samples, c)
 		if s.want.Latency {
 			p.latency = append(p.latency, latencyOf(in, at, v))
 		}
