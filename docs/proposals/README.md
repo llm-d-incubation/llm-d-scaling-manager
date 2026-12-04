@@ -281,6 +281,13 @@ last; it is the unit change that makes the other two land.
   for the models' freeze; the parity test and the turn-on rule. Built,
   switched off: the v2 inputs as collector signals, the shared builders, and
   the slo analyzer's coverage series.
+- **[A shared knee](shared-knee.md)** — proposed; nothing built. One knee per
+  role for the controller and the planner: the lowest of the limits set by
+  compute, GPU KV, the KV storage tier, KV transfer bandwidth and the step
+  budget. The saturation analyzer learns each one from its own series. The
+  controller uses it as a floor under the latency count, and the planner as
+  its knee, with the same "bound by". Production days saturate none of them,
+  so it names the lab runs that must.
 - **[Record for the capacity planner from the controller](controller-recording.md)**
   — proposed. Makes the learner recorder an operator option: a live
   `plannerRecording` settings key over an always-mounted `emptyDir` (a PVC at
