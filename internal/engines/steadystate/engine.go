@@ -575,6 +575,9 @@ func newEngine(client client.Client, apiReader client.Reader, scheme *runtime.Sc
 	// analyzer input (buildAnalyzerInput), recorded for the TTFT model.
 	registration.RegisterSLOQueries(metricsRegistry)
 	registration.RegisterFlowControlPoolQueries(metricsRegistry)
+	// The containers' CPU and memory, for the shared knee's resource rows
+	// (buildAnalyzerInput).
+	registration.RegisterContainerResourceQueries(metricsRegistry)
 
 	return &engine
 }

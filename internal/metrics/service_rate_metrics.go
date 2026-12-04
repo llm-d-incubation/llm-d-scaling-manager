@@ -39,7 +39,7 @@ var (
 func registerServiceRateMetrics(registry prometheus.Registerer) error {
 	variantLabels := []string{constants.LabelNamespace, constants.LabelModelName, constants.LabelVariantName}
 	rateLabels := []string{constants.LabelNamespace, constants.LabelModelName, constants.LabelVariantName,
-		constants.LabelRole, constants.LabelSource}
+		constants.LabelRole, constants.LabelSource, constants.LabelBoundBy}
 	modelLabels := []string{constants.LabelNamespace, constants.LabelModelName}
 	if controllerInstance != "" {
 		variantLabels = append(variantLabels, constants.LabelControllerInstance)
@@ -73,6 +73,7 @@ func registerServiceRateMetrics(registry prometheus.Registerer) error {
 			"line a sibling with the same engine configuration fitted), measured (the variant's own saturated "+
 			"window for the shape served) or neighbour (a neighbouring shape bucket's window); with an even "+
 			"replica count the rate averages the central pair and source is the lower one's. "+
+			"bound_by is the resource whose knee set the rate: compute, or the resource that capped it. "+
 			"Absent while no replica has a rate. A diagnostic, not a scaling input.",
 		rateLabels)
 	pricingK = gauge(constants.LLMSMPricingK,
@@ -160,11 +161,22 @@ func (m *MetricsEmitter) RecordServiceRateSignal(namespace, modelID, variantName
 	rate := serviceRateVariantLabels(namespace, modelID, variantName)
 	rate[constants.LabelRole] = sig.Role
 	rate[constants.LabelSource] = sig.RateSource
+	rate[constants.LabelBoundBy] = serviceRateBoundBy(sig)
 	serviceRatePerReplica.With(rate).Set(sig.Rate)
-	if hadPrev && (prev[constants.LabelRole] != sig.Role || prev[constants.LabelSource] != sig.RateSource) {
+	if hadPrev && (prev[constants.LabelRole] != sig.Role || prev[constants.LabelSource] != sig.RateSource ||
+		prev[constants.LabelBoundBy] != rate[constants.LabelBoundBy]) {
 		serviceRatePerReplica.Delete(prev)
 	}
 	serviceRatePublished[key] = rate
+}
+
+// serviceRateBoundBy is sig's bound_by label: the resource that capped its
+// rate, or compute where none did.
+func serviceRateBoundBy(sig domain.ServiceRateSignal) string {
+	if sig.BoundBy == "" {
+		return domain.ServiceRateBoundCompute
+	}
+	return sig.BoundBy
 }
 
 // DeleteServiceRateSignal removes every service-rate series of one variant.

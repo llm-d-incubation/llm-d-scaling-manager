@@ -1,7 +1,7 @@
 role     est. rate at SLO   bound by                                 basis
-decode   11.32 r/s          operating-point cap (TPOT alone: 12.03)  ols [11.2 .. 11.4]; OUTSIDE VALIDATED REGION (rate at a TPOT target: never measured)
+decode   11.02 r/s          operating-point cap (TPOT alone: 12.97)  ols [10.8 .. 11.2]; OUTSIDE VALIDATED REGION (rate at a TPOT target: never measured)
          shape IL 1000 OL 1000 (assumed)
          engine vLLM release not recorded
-         line check ok at another shape (rows at KV 6615 a request, priced at 1500): median 4.6% off the rate read, line low; 0 of 10 rows past 15%, worst 8.1%, fill 0.52-0.55, cycles 122-131; left out 20 on a ramp, 0 above the band, 10 older than 30m0s
-flags: AssumedShape (IL 1000, OL 1000); OutputSpreadUnread (no output-length histogram: KVreq is ILeff + OL/2, which over-promises by 7-44% on a real spread)
-estimate from 15 readings (cycles 197-220) of a 226-cycle recording, not a guarantee; see basis (-o json)
+         line check ok at another shape (rows at KV 6615 a request, priced at 1500): median 2.2% off the rate read, line high; 0 of 10 rows past 15%, worst 3.0%, fill 0.52-0.55, cycles 122-131; left out 20 on a ramp, 0 above the band, 10 older than 30m0s
+flags: LineNearGate (200/200); AssumedShape (IL 1000, OL 1000); OutputSpreadUnread (no output-length histogram: KVreq is ILeff + OL/2, which over-promises by 7-44% on a real spread); BatchBeyondFit (the decode line was fitted on up to 11 sequences a pod; this load runs about 35, so TPOT may read low and the decode knee high)
+estimate from 63 readings (cycles 107-221) of a 226-cycle recording, not a guarantee; see basis (-o json)

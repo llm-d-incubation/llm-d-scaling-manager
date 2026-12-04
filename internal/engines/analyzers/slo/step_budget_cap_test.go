@@ -16,12 +16,13 @@ import (
 // 256 tokens and MTP k = 3 runs ceil(256 / 4) = 64 sequences, under its stated
 // cap of 256; a dense rank at 8192 tokens runs its cap.
 func TestCapAtStepBudget_TheSwitch(t *testing.T) {
-	assert.False(t, New(nil, capacity.NewStore()).capAtStepBudget, "off from the constructor")
+	assert.True(t, New(nil, capacity.NewStore()).capAtStepBudget, "on from the constructor since v0.14.1")
 	on := func(a *Analyzer) { a.capAtStepBudget = true }
+	offSet := func(a *Analyzer) { a.capAtStepBudget = false }
 	wide := capacity.EngineParams{Engine: inferenceengine.EngineVLLM, MaxNumSeqs: 256, MaxNumSeqsSet: true,
 		EffectiveMaxBatchedTokens: 256, SpeculativeConfig: `{"method":"mtp","num_speculative_tokens":3}`}
 
-	off := pricedDetail(t, wide, nil)
+	off := pricedDetail(t, wide, offSet)
 	assert.EqualValues(t, 256, off.batchCap)
 	assert.Equal(t, batchCapFlags, off.batchCapSource)
 

@@ -83,19 +83,20 @@ func TestLatencyEstimates_TheV2FiguresCarryThePlannersBand(t *testing.T) {
 	a.models[reportModel("ns", "m")].ttft.sel = whatif.ModelSelection{}
 	a.mu.Unlock()
 	require.Len(t, on, len(off))
-	// The P/D cell of each family and statistic (envelope.json): a TTFT's
-	// of five clusters, untested; a TPOT mean's of seven at its statistic,
-	// its class; a TPOT percentile's pooled over every statistic.
+	// The pooled row of each family and statistic (envelope.json): the
+	// bands are calibrated per MoE class, which the slo analyzer does not
+	// read, so it reads the pool; a TPOT percentile's is pooled over every
+	// statistic. Each was tested held out.
 	want := map[string]struct {
 		q           float64
 		calibration string
 	}{
-		"ttft/mean": {0.306, whatif.EstimateCalibratedUntested},
-		"ttft/p90":  {0.4006, whatif.EstimateCalibratedUntested},
-		"ttft/p95":  {0.4502, whatif.EstimateCalibratedUntested},
-		"tpot/mean": {0.4783, whatif.EstimateCalibratedClass},
-		"tpot/p90":  {0.2984, whatif.EstimateCalibratedPooled},
-		"tpot/p95":  {0.2984, whatif.EstimateCalibratedPooled},
+		"ttft/mean": {0.4419, whatif.EstimateCalibratedPooled},
+		"ttft/p90":  {0.2581, whatif.EstimateCalibratedPooled},
+		"ttft/p95":  {0.145, whatif.EstimateCalibratedPooled},
+		"tpot/mean": {0.1843, whatif.EstimateCalibratedPooled},
+		"tpot/p90":  {0.1843, whatif.EstimateCalibratedPooled},
+		"tpot/p95":  {0.1843, whatif.EstimateCalibratedPooled},
 	}
 	for i, p := range on {
 		assert.Equal(t, off[i].Seconds, p.Seconds, "the figure does not move")
@@ -111,24 +112,25 @@ func TestLatencyEstimates_TheV2FiguresCarryThePlannersBand(t *testing.T) {
 	}
 }
 
-// An aggregated model's TPOT reads the aggregated class, which no cell
-// names: the pooled cell, the same band a P/D one with no class match
-// would read. A family or statistic no cell calibrates has no band.
+// An aggregated model's TPOT reads the pooled cell, as a P/D one does: the
+// cells are MoE classes, which the slo analyzer does not read. A family no
+// cell calibrates has no band.
 func TestPredictionBand_ReadsTheClassAndAbstainsWithNoCell(t *testing.T) {
 	assert.Nil(t, predictionBand(false, whatif.EstimateTPOT, constants.SLOStatisticMean, 0.02, true, 2), "off: no band")
 	agg := predictionBand(true, whatif.EstimateTPOT, constants.SLOStatisticMean, 0.02, false, 0)
 	require.NotNil(t, agg)
-	assert.InDelta(t, 0.02*math.Exp(-0.4783), agg.Lower, 1e-12)
-	assert.Equal(t, whatif.EstimateCalibratedPooled, agg.Calibration, "no aggregated cell: the pool")
+	assert.InDelta(t, 0.02*math.Exp(-0.1843), agg.Lower, 1e-12)
+	assert.Equal(t, whatif.EstimateCalibratedPooled, agg.Calibration, "no MoE class read: the pool")
 	p99 := predictionBand(true, whatif.EstimateTTFT, "p99", 1, true, 1)
 	require.NotNil(t, p99, "the objective's own percentile reads the pooled cell")
-	assert.InDelta(t, math.Exp(-0.3953), p99.Lower, 1e-12)
+	assert.InDelta(t, math.Exp(-0.4713), p99.Lower, 1e-12)
 	assert.Nil(t, predictionBand(true, "itl", constants.SLOStatisticMean, 0.02, true, 2), "no cell for the family")
 }
 
 // A model with a prefill role is P/D for its band however many variants
-// serve the role, so a TPOT of a model with two prefill variants (no v2
-// TTFT published) still reads the P/D class.
+// serve the role; with the bands calibrated per MoE class, which the slo
+// analyzer does not read, a P/D TPOT reads the pooled row at its statistic,
+// as an aggregated one does.
 func TestHasPrefillRole_ReadsTheRoleNotThePair(t *testing.T) {
 	two := []domain.VariantReplicaState{{VariantName: "p1", Role: domain.RolePrefill},
 		{VariantName: "p2", Role: domain.RolePrefill}, {VariantName: "d1", Role: domain.RoleDecode}}
@@ -136,5 +138,7 @@ func TestHasPrefillRole_ReadsTheRoleNotThePair(t *testing.T) {
 	assert.False(t, hasPrefillRole([]domain.VariantReplicaState{{VariantName: "a", Role: domain.RoleBoth}}))
 	pd := predictionBand(true, whatif.EstimateTPOT, constants.SLOStatisticMean, 0.02, hasPrefillRole(two), 0)
 	require.NotNil(t, pd)
-	assert.Equal(t, whatif.EstimateCalibratedClass, pd.Calibration, "the P/D cell at its statistic")
+	assert.Equal(t, whatif.EstimateCalibratedPooled, pd.Calibration, "the pooled row at its statistic")
+	agg := predictionBand(true, whatif.EstimateTPOT, constants.SLOStatisticMean, 0.02, false, 0)
+	assert.Equal(t, *agg, *pd, "the same row either way")
 }

@@ -31,13 +31,17 @@ func decodeOf(t *testing.T, st *State) VariantState {
 // the line passes through that floor, its slope and the fit it came from
 // (Baseline, LineReadings) unchanged; off, it is the line as before. With the
 // hold off the line is the steeper pinned fit, which reads over the floor and
-// is not lifted.
+// is not lifted. The line is gated on the fill's spread
+// (saturation.SwitchITLLineMeanFillSEGate off): gated on the slope's error,
+// as the planner reads it, the golden forms a line of its own, which reads
+// over its floor, so there is no held line under it to lift.
 func TestITLLineAtFloor_TheStaircaseLineThroughItsFloor(t *testing.T) {
 	rec := readGoldenRecording(t, "ttft-staircase-b-on")
 	at := func(hold, lift bool) VariantState {
 		t.Helper()
 		sw := map[string]map[string]bool{PackageSaturation: {
-			saturation.SwitchITLHoldSteadySlope: hold, saturation.SwitchITLLineAtFloor: lift}}
+			saturation.SwitchITLHoldSteadySlope: hold, saturation.SwitchITLLineAtFloor: lift,
+			saturation.SwitchITLLineMeanFillSEGate: false}}
 		st, err := StateAt(context.Background(), rec, Options{Switches: sw}, StateQuery{})
 		require.NoError(t, err)
 		return decodeOf(t, st)

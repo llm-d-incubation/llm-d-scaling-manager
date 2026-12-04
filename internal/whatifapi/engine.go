@@ -180,7 +180,10 @@ type Knobs struct {
 	CachedTokenCost *float64
 	// TTFTPercentile and TPOTPercentile are q in (0, 1); 0 is the mean.
 	TTFTPercentile, TPOTPercentile float64
-	Assume                         Assume
+	// E2E is the end-to-end target of the requests sent with no stream
+	// (Scenario.E2E); zero with none.
+	E2E    whatif.E2ETarget
+	Assume Assume
 	// PromptMaxRatio is the longest prompt over the mean that the histogram
 	// Assume.PromptCV was read from bounds (whatif.PromptSpread.MaxRatio),
 	// priced beside it: a backtest states each step's own spread, and the

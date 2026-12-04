@@ -1101,7 +1101,12 @@ function execReportRequest(inputsId, plan) {
   const body = {inputsId, loads: ["seen"]};
   if (plan) {
     if (plan.headroom != null && plan.headroom !== 1) body.headroom = plan.headroom;
-    if (plan.slo) body.slo = plan.slo;
+    // The report judges the streamed TTFT and the TPOT against what was
+    // measured, and refuses an end-to-end target: the plan alone prices it.
+    if (plan.slo) {
+      body.slo = Object.assign({}, plan.slo);
+      delete body.slo.e2e;
+    }
     if (plan.assume && Object.keys(plan.assume).length) body.assume = plan.assume;
   }
   return body;

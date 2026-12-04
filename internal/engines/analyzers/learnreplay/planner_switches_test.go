@@ -1,6 +1,9 @@
 package learnreplay
 
 import (
+	"context"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -27,7 +30,11 @@ func TestPlannerSwitches_StateAtTurnsThemOn(t *testing.T) {
 	require.Equal(t, PlannerSwitches(), got)
 	off := map[string]bool{saturation.SwitchITLBaselineFromFloor: true, saturation.SwitchITLFloorBaselineHeld: true,
 		saturation.SwitchITLSequenceAxis: true, saturation.SwitchITLLineRowWeighted: true,
-		saturation.SwitchITLAggregatedPrefillShare: true}
+		saturation.SwitchITLAggregatedPrefillShare: true, saturation.SwitchK2DerivedWindowMedian: true,
+		// The shared knee's unscored switches, off in the planner too in
+		// v0.14.1 (the switch audit): no scored check backs them yet.
+		saturation.SwitchPlannerKVAtSaturation: true, saturation.SwitchCapAtCPU: true,
+		saturation.SwitchCapAtKVTransfer: true, saturation.SwitchPlannerKVTransfer: true}
 	for name, on := range got[PackageSaturation] {
 		assert.Equal(t, !off[name], on, name)
 	}
@@ -39,7 +46,11 @@ func TestPlannerSwitches_StateAtTurnsThemOn(t *testing.T) {
 	offSLO := map[string]bool{slo.SwitchV2MeasuredShape: true, slo.SwitchV2FitP90Closure: true, slo.SwitchV2KVWaitMean: true,
 		slo.SwitchV2CoordinatorParts: true,
 		slo.SwitchV2PerRequestSlope:  true, slo.SwitchV2SlowestPod: true, slo.SwitchV2Structural: true,
-		slo.SwitchV2StructuralLevel: true}
+		slo.SwitchV2StructuralLevel: true,
+		// Failed its pre-registered score (#636): off in the planner too.
+		slo.SwitchV2AggChunked: true,
+		// The KV tier's knee: unscored, off in the planner too (v0.14.1).
+		slo.SwitchPlannerKVTier: true}
 	assert.True(t, whatif.DefaultPlannerStructuralLevel, "on in the planner's backtests")
 	assert.False(t, got[PackageSLO][slo.SwitchV2StructuralLevel], "and off in the replay that prices fleets")
 	for name, on := range got[PackageSLO] {
@@ -94,6 +105,36 @@ func TestPlannerSwitches_TheRouterWaitAndAcrossCountsDefaults(t *testing.T) {
 	on, set = sw[slo.SwitchTTFTImbalanceAcrossCounts]
 	assert.True(t, set)
 	assert.Equal(t, whatif.DefaultPlannerImbalanceAcrossCounts, on)
+}
+
+// The prefill side's v3 parts are on in the planner, provisional, with the
+// measured prompt sizes' queue beneath them as their prerequisite: StateAt's
+// replay turns both on unless the caller sets them, and a caller that sets
+// v3 off sets both off (the capacity planner's --prefill-v3=false). The slo
+// analyzer's constructor keeps both off (slo's
+// TestTTFTPrefillV3_OffFromTheConstructor, issue #169).
+func TestPlannerSwitches_ThePrefillV3IsOnWithTheQueueTailBeneath(t *testing.T) {
+	sw := PlannerSwitches()[PackageSLO]
+	assert.True(t, sw[slo.SwitchTTFTPrefillV3], "v3, provisional")
+	assert.True(t, sw[slo.SwitchTTFTPrefillQueueTail], "its prerequisite")
+
+	gz, err := os.ReadFile(filepath.Join("testdata", "goldens", "ttft-three-pods", RecordingName))
+	require.NoError(t, err)
+	rec, err := gunzip(gz)
+	require.NoError(t, err)
+	st, err := StateAt(context.Background(), rec, Options{}, StateQuery{})
+	require.NoError(t, err)
+	require.NotEmpty(t, st.Prefill, "precondition: a prefill variant")
+	for _, ps := range st.Prefill {
+		assert.True(t, ps.V3 && ps.QueueTail, "%s: on by default", ps.Variant)
+	}
+	off := Options{Switches: map[string]map[string]bool{PackageSLO: {slo.SwitchTTFTPrefillV3: false, slo.SwitchTTFTPrefillQueueTail: false}}}
+	st, err = StateAt(context.Background(), rec, off, StateQuery{})
+	require.NoError(t, err)
+	require.NotEmpty(t, st.Prefill)
+	for _, ps := range st.Prefill {
+		assert.False(t, ps.V3 || ps.QueueTail, "%s: off where the caller sets them off", ps.Variant)
+	}
 }
 
 // The planner prices each backtest step at its own output spread by default

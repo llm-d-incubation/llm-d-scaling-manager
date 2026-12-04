@@ -75,6 +75,7 @@ it.
 | `vllm:external_prefix_cache_hits_total` | counter | | prompt tokens a KV connector served (an offload tier, LMCache, a P/D pull), which the prefix-cache hits above do not count; recorded (vLLM 0.11.1 and later, with a KV connector) | optional |
 | `vllm:external_prefix_cache_queries_total` | counter | | prompt tokens a KV connector was asked for; recorded | optional |
 | `vllm:prompt_tokens_cached_by_source_total` | counter | `source` | cached prompt tokens by the tier that supplied them (`device`, `host`, `disk`, `p2p`, `external_unspecified`); recorded (vLLM 0.32 and later) | optional |
+| `vllm:prompt_tokens_by_source_total` | counter | `source` | the prompt tokens a decode pod pulled over its KV connector (`source="external_kv_transfer"`): the tokens the KV transfer row's bytes are over | optional |
 | `vllm:request_prefill_kv_computed_tokens_sum` | histogram sum | | computed prompt tokens per second: prefill capacity `V_P` | TTFT |
 | `vllm:request_prefill_kv_computed_tokens_bucket` | histogram buckets | `le` | prompt spread `cv`; the share of computed prompts above the first histogram bound at or over the step budget (10000 for a budget of 8192), which also makes the budget read `binds` | optional |
 | `vllm:request_inference_time_seconds_sum` | histogram sum | | service time: the fixed prefill latency `a` | TTFT |
@@ -99,6 +100,9 @@ it.
 | `vllm:nixl_xfer_time_seconds_bucket` | histogram buckets | `le` | KV transfer time distribution, one observation per NIXL transfer; recorded with `--record-engine-detail` only | optional |
 | `vllm:kv_offload_load_bytes_total` | counter | | bytes an offload tier loaded into the GPU; recorded (vLLM 0.24 and later, with an `OffloadingConnector`) | optional |
 | `vllm:kv_offload_load_time_total` | counter | | seconds those loads took: a host, disk or peer hit's load time per token; recorded | optional |
+| `vllm:kv_offload_store_bytes_total` | counter | | bytes the GPU stored into its offload tier: the CPU tier's store rate, its stated bytes over it the tier's horizon (`planner-kv-tier`); recorded, and read every cycle where a variant names a KV connector or an offload | optional |
+| `vllm:kv_offload_store_time_total` | counter | | seconds those stores took; read with the bytes above | optional |
+| `vllm:kv_offload_config_info` | gauge (info) | `tier`, `cpu_kv_cache_size_tokens`, `cpu_kv_cache_size_bytes` (no `model_name`) | the offload tiers' stated sizes: the CPU tier's size beside the GPU KV, the tier mode of the prefix hit's law (`planner-kv-tier`); recorded, and read every cycle where a variant names a KV connector or an offload | optional |
 | `vllm:kv_offload_tiering_read_bytes_total` | counter | | bytes a tiering offload read from a peer or disk tier into its CPU tier; recorded (vLLM 0.28 and later) | optional |
 | `vllm:kv_offload_tiering_read_time_total` | counter | | seconds those reads took: added to a disk or peer hit's load time; recorded | optional |
 | `vllm:e2e_request_latency_seconds_sum` | histogram sum | | the engine's mean end-to-end time: with the HTTP handler's below, a pod's API-server time outside the engine, `--rank-mixture-remainder-server` | optional |
@@ -117,7 +121,18 @@ bound was chunked but is not counted. A budget above 16384, the last
 iteration bound, is read from the prompts alone: `binds` where they reach
 5%, `unknown` otherwise. Both readings only see prompts longer than the
 budget. A decode step never counts more than its budget, so on a decode pool,
-speculating or not, the class says nothing of the decode batch. The budget also binds when several prompts, each shorter than it,
+speculating or not, the iterations say nothing of the decode batch. The planner
+reads a decode pool from rates instead: the requests a step ran (generated
+tokens over 1 plus the accepted drafts a step, from
+`vllm:spec_decode_num_accepted_tokens_total`), times 1 plus
+`num_speculative_tokens` (plus 1 for a draft model), plus the prompt tokens the
+pod computed, over the steps the iteration histogram counted. That is the
+tokens a step scheduled, on the mean, and the pool `binds` where it reaches
+90% of the budget and `does not bind` under it. A speculating pool whose
+acceptance counter is missing reads `unknown`. The planner's cap on the batch per rank at
+the budget does not wait for this class: where the budget is under the batch
+times 1 plus the speculative tokens, it applies whatever the class reads.
+The budget also binds when several prompts, each shorter than it,
 arrive together with the running decodes and fill every step. vLLM does not
 count the iterations that only ran a chunk of a prompt, and records no tokens
 scheduled per step, so that case reads `does not bind`. Read `does not bind`
@@ -169,9 +184,9 @@ flow control and the router's own latency go unread.
 | `llm_d_epp_request_streaming_tpot_seconds_bucket` | histogram buckets | `le` | per-request TPOT spread: a TPOT percentile from the mean | TPOT |
 | `llm_d_epp_request_streaming_tpot_seconds_sum` | histogram sum | | the router's mean TPOT | optional |
 | `llm_d_epp_request_streaming_tpot_seconds_count` | histogram count | | the router's mean TPOT | optional |
-| `llm_d_epp_request_ttft_seconds_bucket` | histogram buckets | `le`, `streaming="true"` | the router's TTFT: the hop between router and engines | optional |
-| `llm_d_epp_request_ttft_seconds_sum` | histogram sum | `streaming="true"` | the router's mean TTFT | optional |
-| `llm_d_epp_request_ttft_seconds_count` | histogram count | `streaming="true"` | the router's mean TTFT | optional |
+| `llm_d_epp_request_ttft_seconds_bucket` | histogram buckets | `le`, `streaming` | `streaming="true"`: the router's TTFT, the hop between router and engines. `streaming="false"`, kept apart: the requests sent with no stream, their whole duration | optional |
+| `llm_d_epp_request_ttft_seconds_sum` | histogram sum | `streaming` | `"true"`: the router's mean TTFT. `"false"`: the non-streamed requests' mean end-to-end time | optional |
+| `llm_d_epp_request_ttft_seconds_count` | histogram count | `streaming` | `"true"`: the router's mean TTFT. `"false"`: the non-streamed share of requests | optional |
 | `llm_d_coordinator_request_total` | counter | `model_name` (no `target_model_name`) | arrival rate behind a coordinator, each request once; which EPPs serve the prefill phase | optional |
 | `llm_d_coordinator_request_ttft_seconds_bucket` | histogram buckets | `le`, `model_name` | the client's TTFT behind a coordinator that exports it | optional |
 | `llm_d_coordinator_request_ttft_seconds_sum` | histogram sum | `model_name` | as above | optional |
@@ -284,6 +299,27 @@ range queries, all in `--namespace`. The cached-token histogram is filled
 only when the model server reports cached tokens in its response's `usage`.
 The planner reads none of them yet.
 
+## Pod CPU and memory
+
+The CPU and memory of every container in the model's namespace against its
+limits: the engine's, and the pods on the request path (the EPP, the gateway,
+the coordinator, a tokenizer or routing sidecar). The planner reads them as
+the shared knee's pod resource rows (`roles[].inputs.resources`): the use,
+the full capacity (the limit), the onset (CPU: where the throttled share
+starts rising; memory: the limit less 5%), the headroom, and the request rate
+at the onset. They come from cAdvisor (the kubelet's `/metrics/cadvisor`) and
+kube-state-metrics, joined by `namespace`, `pod` and `container`. Without
+them each row is "not seen", and nothing else changes.
+
+| Series | Type | Extra labels | Feeds | Need |
+| --- | --- | --- | --- | --- |
+| `container_cpu_usage_seconds_total` | counter | `pod`, `container` | CPU cores each container used | optional |
+| `container_cpu_cfs_throttled_periods_total` | counter | `pod`, `container` | throttled CFS periods: the CPU onset | optional |
+| `container_cpu_cfs_periods_total` | counter | `pod`, `container` | CFS periods, the throttled share's divisor | optional |
+| `container_memory_working_set_bytes` | gauge | `pod`, `container` | the memory the OOM killer counts, a CPU KV tier's shared memory included | optional |
+| `container_memory_rss` | gauge | `pod`, `container` | the anonymous part of it | optional |
+| `kube_pod_container_resource_limits` | gauge | `pod`, `container`, `resource="cpu"` or `"memory"` | each container's limits | optional |
+
 ## kube-state-metrics
 
 Read with `--kube-state-metrics`. They say which Pods were Ready, which
@@ -386,15 +422,15 @@ exports `lmcache:*` on the engine's own `/metrics`.
 | `vllm:prompt_tokens_cached_by_source_total` | vLLM 0.32.0+; `source` = `device`, `host`, `disk`, `p2p`, `external_unspecified` | always; tiers other than `device` need a connector | needed for TTFT on cached fleets | no hit rate per tier |
 | `vllm:kv_offload_load_bytes_total` | vLLM 0.24.0+ | `OffloadingConnector` or `--kv-offloading-size` | needed for TTFT on cached fleets | no offload load volume |
 | `vllm:kv_offload_load_time_total` | vLLM 0.24.0+ | `OffloadingConnector` or `--kv-offloading-size` | needed for TTFT on cached fleets | an offload hit's load time read as compute |
-| `vllm:kv_offload_store_bytes_total` | vLLM 0.24.0+ | `OffloadingConnector` or `--kv-offloading-size` | diagnostic | none |
-| `vllm:kv_offload_store_time_total` | vLLM 0.24.0+ | `OffloadingConnector` or `--kv-offloading-size` | diagnostic | none |
+| `vllm:kv_offload_store_bytes_total` | vLLM 0.24.0+ | `OffloadingConnector` or `--kv-offloading-size` | needed for TTFT on cached fleets | the CPU tier's store rate unseen: its limit on the prefill knee stays a lower bound |
+| `vllm:kv_offload_store_time_total` | vLLM 0.24.0+ | `OffloadingConnector` or `--kv-offloading-size` | needed for TTFT on cached fleets | as above: the store is read with its time |
 | `vllm:kv_offload_total_bytes_total` | vLLM 0.16.0+, deprecated from 0.24.0; `transfer_type` = `CPU_to_GPU`, `GPU_to_CPU` | `OffloadingConnector` | needed for TTFT on cached fleets | before 0.24.0: no offload load volume |
 | `vllm:kv_offload_total_time_total` | vLLM 0.16.0+, deprecated from 0.24.0; `transfer_type` | `OffloadingConnector` | needed for TTFT on cached fleets | before 0.24.0: no offload load time |
 | `vllm:kv_offload_tiering_chunk_queries_total` | vLLM 0.28.0+; `tier` | `OffloadingConnector` with a tiering spec | needed for TTFT on cached fleets | no hit rate per secondary tier |
 | `vllm:kv_offload_tiering_chunk_hits_total` | vLLM 0.28.0+; `tier` | `OffloadingConnector` with a tiering spec | needed for TTFT on cached fleets | no hit rate per secondary tier |
 | `vllm:kv_offload_tiering_read_bytes_total` | vLLM 0.28.0+ | `OffloadingConnector` with a tiering spec | needed for TTFT on cached fleets | no secondary-tier read volume |
 | `vllm:kv_offload_tiering_read_time_total` | vLLM 0.28.0+ | `OffloadingConnector` with a tiering spec | needed for TTFT on cached fleets | a disk or peer hit's read into the CPU tier left out of its load time |
-| `vllm:kv_offload_config_info` | vLLM 0.33.0+ | `OffloadingConnector` | diagnostic | offload sizes from the engine arguments only |
+| `vllm:kv_offload_config_info` | vLLM 0.33.0+ | `OffloadingConnector` | needed for TTFT on cached fleets | the CPU tier unsized: no limit on the prefill knee from it |
 | `vllm:kv_offload_tiering_promotion_latency_seconds_sum` | vLLM, recent builds | `OffloadingConnector` with a tiering spec | needed for TTFT on cached fleets | a peer-tier hit's load time unseen: the read time above stays empty for that tier |
 | `vllm:kv_offload_tiering_promotion_latency_seconds_count` | vLLM, recent builds | as above | needed for TTFT on cached fleets | as above |
 | `vllm:kv_offload_tiering_promotion_latency_seconds_bucket` | vLLM, recent builds | as above | diagnostic | no spread of the peer-tier load time |

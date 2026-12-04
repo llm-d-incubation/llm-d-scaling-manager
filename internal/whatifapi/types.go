@@ -56,13 +56,17 @@ type InputsRequest struct {
 	PrefillChunkedTailPS bool `json:"prefillChunkedTailPS,omitempty"`
 	// PrefillQueueTail prices the prefill side from the measured
 	// computed-prompt sizes: their own times, the long prompts' slots
-	// and the slot wait as a mixture (the CLI's --prefill-queue-tail):
-	// opt-in, off by default, and not validated, so every figure reads
-	// outside the validated region.
+	// and the slot wait as a mixture (the CLI's --prefill-queue-tail).
+	// Alone it is opt-in, off by default, and not validated, so every
+	// figure reads outside the validated region; PrefillV3 prices on it
+	// and turns it on whatever this says.
 	PrefillQueueTail bool `json:"prefillQueueTail,omitempty"`
-	// PrefillV3 prices the prefill side's v3 parts on top of PrefillQueueTail
-	// (the CLI's --prefill-v3): opt-in, off by default, and not validated.
-	PrefillV3 bool `json:"prefillV3,omitempty"`
+	// PrefillV3 prices the prefill side's v3 parts on top of
+	// PrefillQueueTail (the CLI's --prefill-v3): absent, the planner's
+	// default, on and provisional (whatif.PrefillV3Provisional); false
+	// turns them off, and the queue tail with them unless PrefillQueueTail
+	// asks for it.
+	PrefillV3 *bool `json:"prefillV3,omitempty"`
 	// StepMinuteMixture prices each step as the mixture of its minutes (the
 	// CLI's --step-minute-mixture, slo.SwitchTTFTStepMinuteMixture); nil is
 	// the planner's default, whatif.DefaultStepMinuteMixture.
@@ -197,7 +201,7 @@ type InputsResponse struct {
 	// otherwise.
 	PrefillQueueTail bool `json:"prefillQueueTail,omitempty"`
 	// PrefillV3 says the source was read with the prefill side's v3 parts
-	// priced (InputsRequest.PrefillV3); absent otherwise.
+	// priced (InputsRequest.PrefillV3), provisional; absent otherwise.
 	PrefillV3 bool `json:"prefillV3,omitempty"`
 	// StepMinuteMixture is InputsRequest.StepMinuteMixture where the source
 	// was read at other than the planner's default; absent otherwise.
@@ -355,6 +359,16 @@ type EngineInfo struct {
 // PromptBoundTokens marks the reading: all three are absent where it was not
 // read, and promptOverShare is also absent where it read 0.
 //
+// On a P/D decode pool, where the planner reads it
+// (saturation.SwitchStepBudgetDecodeReading, on by default), ScheduledTokens
+// is the tokens a step scheduled on the mean: the requests a step ran
+// (generated tokens over 1 + the accepted drafts a step) times 1 +
+// num_speculative_tokens (+1 for a draft model), plus the prompt it computed;
+// ScheduledShare is that over the budget. Such a pool binds at 90% of the
+// budget and does not bind under it; without the reading it is unknown,
+// since a decode step never counts past the budget. Both are absent where not
+// read.
+//
 // The class cannot see a budget filled by several prompts each under it:
 // no iteration then counts more than the budget (capacity's
 // step_budget_binding.go says why). Reported only: no figure reads it yet.
@@ -371,6 +385,9 @@ type StepBudgetBinding struct {
 	Prompts           float64 `json:"prompts,omitempty"`
 	PromptBoundTokens float64 `json:"promptBoundTokens,omitempty"`
 	PromptOverShare   float64 `json:"promptOverShare,omitempty"`
+
+	ScheduledTokens float64 `json:"scheduledTokens,omitempty"`
+	ScheduledShare  float64 `json:"scheduledShare,omitempty"`
 }
 
 // Observed is the traffic the source saw.
@@ -487,6 +504,10 @@ type Figure struct {
 	// driver, its mean and the role whose replicas move it; their means sum
 	// to the mean TTFT. Absent where the TTFT carries none.
 	Steps []TTFTStep `json:"steps,omitempty"`
+	// NonStreamed is, beside a TTFT, the requests sent with no stream,
+	// priced apart (whatif.TTFT.NonStreamed): absent where none is priced
+	// and no end-to-end target is set.
+	NonStreamed *NonStreamed `json:"nonStreamed,omitempty"`
 	// FixedSeconds is, on a rate for a TTFT target, the fixed steps' sum
 	// that came off the target first (whatif.TTFTBasis.FixedSeconds).
 	FixedSeconds    *float64 `json:"fixedSeconds,omitempty"`
@@ -639,8 +660,10 @@ type FigureBand struct {
 // ("" pooled over every class) and the statistic ("" over every one), its
 // log quantile, its nominal coverage and the coverage its class reached on
 // held-out recordings (0 where none was scored), the recording clusters and
-// figures it rests on, and Calibration, EstimateCalibratedClass,
-// EstimateCalibratedPooled or EstimateCalibratedUntested.
+// figures it rests on, Calibration, EstimateCalibratedClass,
+// EstimateCalibratedPooled or EstimateCalibratedUntested, and Wide where the
+// row rests on fewer than whatif.MinCalibrationClusters clusters
+// (whatif.EstimateBandRow.Wide).
 type BandCalibration struct {
 	Cell            string  `json:"cell,omitempty"`
 	Statistic       string  `json:"statistic,omitempty"`
@@ -650,6 +673,7 @@ type BandCalibration struct {
 	Clusters        int     `json:"clusters"`
 	Figures         int     `json:"figures"`
 	Calibration     string  `json:"calibration"`
+	Wide            bool    `json:"wide,omitempty"`
 }
 
 // BandCalibrationOf is r on the wire, nil for no row: a row of a class cell
@@ -668,7 +692,7 @@ func BandCalibrationOf(r *whatif.EstimateBandRow) *BandCalibration {
 		c = EstimateCalibratedClass
 	}
 	return &BandCalibration{Cell: r.Cell, Statistic: r.Statistic, LogQuantile: r.Q, Coverage: r.Coverage,
-		HeldOutCoverage: r.HeldOutCoverage, Clusters: r.Clusters, Figures: r.Figures, Calibration: c}
+		HeldOutCoverage: r.HeldOutCoverage, Clusters: r.Clusters, Figures: r.Figures, Calibration: c, Wide: r.Wide}
 }
 
 // Span is a figure's span over V_P and f. A corner the model refused leaves
@@ -710,6 +734,56 @@ type TTFTStep struct {
 	Replicas  string  `json:"replicas,omitempty"`
 	Shift     bool    `json:"shift,omitempty"`
 	Source    string  `json:"source"`
+}
+
+// NonStreamed is whatif.NonStreamed on the wire: the requests sent with no
+// stream, their share and mean output tokens as learned and where (source),
+// their mean end-to-end time as measured (absent off the streaming="false"
+// series), what they wait past a streamed first token (generation), their
+// end-to-end time at the mean and three percentiles, seconds, and the
+// end-to-end target's verdict where one is set. Refused says why nothing is
+// priced, where a target asked for it.
+type NonStreamed struct {
+	Share        float64     `json:"share"`
+	OutputTokens float64     `json:"outputTokens"`
+	Source       string      `json:"source,omitempty"`
+	Measured     *float64    `json:"measured,omitempty"`
+	Generation   float64     `json:"generation"`
+	Mean         float64     `json:"mean"`
+	P50          float64     `json:"p50"`
+	P90          float64     `json:"p90"`
+	P95          float64     `json:"p95"`
+	E2E          *E2EVerdict `json:"e2e,omitempty"`
+	Refused      string      `json:"refused,omitempty"`
+}
+
+// E2EVerdict is an end-to-end target judged: its statistic and target,
+// seconds, the figure there and whether it meets it (absent with no figure).
+type E2EVerdict struct {
+	Statistic string   `json:"statistic"`
+	Target    float64  `json:"target"`
+	Value     *float64 `json:"value,omitempty"`
+	Met       *bool    `json:"met,omitempty"`
+}
+
+// NonStreamedOf is ns on the wire, nil for none.
+func NonStreamedOf(ns *whatif.NonStreamed) *NonStreamed {
+	if ns == nil {
+		return nil
+	}
+	out := &NonStreamed{Share: ns.Share, OutputTokens: ns.OutputTokens, Source: ns.Source, Generation: ns.Generation,
+		Mean: ns.Mean, P50: ns.P50, P90: ns.P90, P95: ns.P95, Refused: ns.Refused}
+	if ns.MeasuredSeconds > 0 {
+		out.Measured = ptr(ns.MeasuredSeconds)
+	}
+	if ns.Target.Set() {
+		out.E2E = &E2EVerdict{Statistic: statisticName(ns.Target.Percentile), Target: ns.Target.Seconds}
+		if ns.Refused == "" {
+			met := ns.Met
+			out.E2E.Value, out.E2E.Met = ptr(ns.AtTarget), &met
+		}
+	}
+	return out
 }
 
 // TTFTStepsOf is steps on the wire, nil for none.
@@ -833,6 +907,10 @@ func (m Mix) MarshalJSON() ([]byte, error) {
 type SLORequest struct {
 	TTFT *Objective `json:"ttft,omitempty"`
 	TPOT *Objective `json:"tpot,omitempty"`
+	// E2E is an end-to-end target for the requests sent with no stream
+	// (whatif.TTFTFleet.E2E): "mean" or "pNN", default p90. They are not
+	// in the TTFT; with no E2E no replica is added for their latency.
+	E2E *Objective `json:"e2e,omitempty"`
 }
 
 // Objective is one SLO objective. Statistic is "mean" or "pNN" (p50 to
@@ -959,9 +1037,12 @@ type Scenario struct {
 	ArrivalCV2  *float64           `json:"arrivalCV2,omitempty"`
 	TTFT        ResolvedObjective  `json:"ttft"`
 	TPOT        *ResolvedObjective `json:"tpot,omitempty"`
-	Headroom    float64            `json:"headroom"`
-	Assume      Assume             `json:"assume"`
-	Views       ViewRequest        `json:"views"`
+	// E2E is the end-to-end target of the requests sent with no stream,
+	// absent with none (SLORequest.E2E).
+	E2E      *ResolvedObjective `json:"e2e,omitempty"`
+	Headroom float64            `json:"headroom"`
+	Assume   Assume             `json:"assume"`
+	Views    ViewRequest        `json:"views"`
 	// BucketEdges are the request's edges; absent with the default ones,
 	// asked or not, so that they hash to the same scenarioId.
 	BucketEdges []int `json:"bucketEdges,omitempty"`

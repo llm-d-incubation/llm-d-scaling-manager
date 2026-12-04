@@ -155,8 +155,10 @@ func TestExport_EveryRecordedStringIsClassified(t *testing.T) {
 	// (ControllerReading.Mode), vocabulary. 179 with the analyzers a
 	// composite variant was sized by (VariantCapacity.Contributors),
 	// vocabulary. 180 with where a router latency's TTFT was read
-	// (RouterLatency.TTFTSource), vocabulary.
-	assert.Len(t, values, 180, "string value sites")
+	// (RouterLatency.TTFTSource), vocabulary. 184 with the shared knee's
+	// resource rows: a row's Pod and container, renamed, and its component,
+	// and a service rate's BoundBy, vocabulary.
+	assert.Len(t, values, 184, "string value sites")
 	// 51 since learner PR 5c: LearnedState.StartSamples and StartAdmittedAt,
 	// keyed like StartSeconds, and AnalyzerResult.RoleStartSeeded, by role.
 	// 52 since 5d: LearnedState.StartCounted. 53 since ev-shindin/llm-scaling-manager#495's
@@ -165,8 +167,9 @@ func TestExport_EveryRecordedStringIsClassified(t *testing.T) {
 	// Statistics, keyed by statistic (issue #440). 56 with
 	// AnalyzerResult.RoleSplitDemand, keyed by role. 59 with the controller's
 	// figures on a variant state (issue #486): ControllerReading.Short, keyed
-	// by reason, and its TTFTSeconds and TPOTSeconds, keyed by statistic.
-	assert.Len(t, keys, 59, "string-keyed maps")
+	// by reason, and its TTFTSeconds and TPOTSeconds, keyed by statistic. 60
+	// with the composite's ReplicaSizedRoles, keyed by role.
+	assert.Len(t, keys, 60, "string-keyed maps")
 }
 
 // canaryRecording is a small recording with one more event, of an owner the

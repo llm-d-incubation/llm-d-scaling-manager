@@ -179,15 +179,15 @@ speed, because this sample has none to learn, and sets targets it can meet:
 # vp=30000 assumes a prefill rate V_P of 30000 tokens/s per prefill replica: the sample has no prefill
 # measurement to learn it from. The address also sets targets the sample can meet. If neither command opens
 # a browser, paste the address into one.
-xdg-open 'http://127.0.0.1:8080/#recording=ols-sweep.jsonl.gz&vp=30000&priceAs=1k&out=1000&ttft=0.5&tpot=0.004' \
-  || open 'http://127.0.0.1:8080/#recording=ols-sweep.jsonl.gz&vp=30000&priceAs=1k&out=1000&ttft=0.5&tpot=0.004'
+xdg-open 'http://127.0.0.1:8080/#recording=ols-sweep.jsonl.gz&vp=30000&priceAs=1k&out=1000&ttft=0.6&tpot=0.004' \
+  || open 'http://127.0.0.1:8080/#recording=ols-sweep.jsonl.gz&vp=30000&priceAs=1k&out=1000&ttft=0.6&tpot=0.004'
 ```
 <!-- guide:sample.open end -->
 
 <!-- guide:sample.openWindows start -->
 ```powershell
 # In a second PowerShell window. The address is the one above.
-Start-Process 'http://127.0.0.1:8080/#recording=ols-sweep.jsonl.gz&vp=30000&priceAs=1k&out=1000&ttft=0.5&tpot=0.004'
+Start-Process 'http://127.0.0.1:8080/#recording=ols-sweep.jsonl.gz&vp=30000&priceAs=1k&out=1000&ttft=0.6&tpot=0.004'
 ```
 <!-- guide:sample.openWindows end -->
 
@@ -225,6 +225,61 @@ bin/capacity-planner serve --prometheus http://localhost:9090 --namespace ${NAME
   --engine vllm --engine-args "${ENGINE_ARGS}"
 ```
 <!-- guide:start.prometheus end -->
+
+### Live mode through Grafana
+
+Use this when your metrics are reachable only through Grafana, not as a
+Prometheus endpoint. The planner reads the same queries through Grafana's
+data-source proxy, with a service-account token.
+
+**Before you start:**
+
+- **A token.** A Grafana admin creates a service account with the
+  **Viewer** role (Administration, Users and access, Service accounts) and
+  adds a token to it. Viewer is enough: the planner only reads. Where your
+  Grafana sets permissions per data source, the account needs query access
+  to the Prometheus data source.
+- **The data source's UID.** Open the Prometheus data source in Grafana
+  (Connections, Data sources). The UID is the last part of the page's
+  address: `.../connections/datasources/edit/<uid>`.
+- **https.** The planner sends a token only over https, and only to that
+  host. An `http://` Grafana address with a token is refused.
+
+<!-- guide:start.grafana start -->
+```bash
+# Through a Grafana data source. GRAFANA is Grafana's address, https only; DS_UID is the Prometheus data source's UID.
+# The token file holds the service-account token alone and is created readable by you alone (umask 077); read -s
+# keeps the token off the screen and out of the shell history.
+export GRAFANA=https://<grafana host>
+export DS_UID=<data source UID>
+export NAMESPACE=<model namespace>
+export ENGINE_ARGS="<the decode Deployment's engine arguments, space-separated>"
+read -rs -p "Grafana token: " TOKEN && (umask 077 && printf '%s' "${TOKEN}" > grafana-token); unset TOKEN
+bin/capacity-planner serve --prometheus ${GRAFANA}/api/datasources/proxy/uid/${DS_UID} --bearer-token-file grafana-token \
+  --namespace ${NAMESPACE} --kube-state-metrics --engine vllm --engine-args "${ENGINE_ARGS}"
+```
+<!-- guide:start.grafana end -->
+
+The token file holds the token alone, on one line. Keep it readable by you
+alone (`chmod 600`), and give the planner the file, never the token itself.
+
+**Long windows.** The Live tab reads the source's window: the last hour by
+default, or the From and To you set under **Source**. A longer window means
+longer range queries. Each request may take `--timeout` (150 s by default).
+Grafana's own data-proxy timeout (`[dataproxy] timeout`, 30 s by default)
+also limits each request, whatever `--timeout` says. If queries time out,
+read a shorter window, or ask your admin to raise that timeout.
+
+**If the token is refused**, the planner reports
+`access to Prometheus refused` and the status: `401` for a token that is
+expired, revoked or mistyped, `403` for an account not allowed to query the
+data source. A command such as `capture` stops there. `serve` keeps
+running, and answers the Live tab's request with HTTP 500 and that
+message. It never reads a refused query as missing data.
+
+**Browser session cookies are not supported.** The planner takes a bearer
+token from a file. It does not accept a Grafana session cookie copied from
+a browser, and it does not log in.
 
 **From a recording.** Save a window of your fleet with
 [Record a window](../record-for-capacity-planner/), put the `run.jsonl.gz`

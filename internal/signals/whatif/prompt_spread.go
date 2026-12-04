@@ -101,6 +101,9 @@ type promptSample struct {
 	// predicted and best-available cached tokens a second this cycle
 	// (NoteRouterPrefix), 0 with none read (HitModel's K).
 	routerPredicted, routerBest float64
+	// kvTier is the counted rows' stated tier sizes and store rates, for
+	// the tier mode of the hit's law (kv_tier.go).
+	kvTier kvTierSample
 }
 
 // PromptWindow is a prefill variant's latest PromptWindowCycles cycles with
@@ -131,6 +134,7 @@ func (w *PromptWindow) Note(rows []domain.ReplicaMetrics, cycle int, at time.Tim
 				s.whole += r * il
 			}
 			s.tiers.noteTiers(rm, r)
+			s.kvTier.note(rm)
 			s.reuseGap = addLatencyBuckets(s.reuseGap, rm.KVReuseGapBuckets)
 			s.idle = addLatencyBuckets(s.idle, rm.KVIdleBeforeEvictBuckets)
 		}

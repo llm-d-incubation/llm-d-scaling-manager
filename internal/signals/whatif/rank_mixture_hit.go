@@ -218,6 +218,20 @@ func reuseBuckets(m map[float64]float64) []prefill.ReuseBucket {
 // the rate: the planner prices the hit at the traffic read. nil where the
 // window holds no histograms or they do not close the fit.
 func (w *PromptWindow) HitModel(fitCount int) *prefill.HitModel {
+	return w.hitModel(fitCount, nil)
+}
+
+// HitModelWithTiers is HitModel with the tiers past the GPU whose sizes the
+// window's rows state (TierSizes), the law's tier mode
+// (slo.SwitchPlannerKVTier); HitModel where none is stated.
+func (w *PromptWindow) HitModelWithTiers(fitCount int) *prefill.HitModel {
+	tiers, _, _ := w.TierSizes()
+	return w.hitModel(fitCount, tiers)
+}
+
+// hitModel is HitModel with tiers, the sized tiers past the GPU, nil for
+// none.
+func (w *PromptWindow) hitModel(fitCount int, tiers []prefill.HitTier) *prefill.HitModel {
 	if w == nil {
 		return nil
 	}
@@ -244,7 +258,7 @@ func (w *PromptWindow) HitModel(fitCount int) *prefill.HitModel {
 		k = prefill.DuplicationOfAffinityLoss(loss, fitCount)
 	}
 	m, ok := prefill.FitHitModel(prefill.HitModelInputs{TotalHit: total, GPUHit: gpu, FitCount: fitCount, Reuse: reuse,
-		K: k, A: 1})
+		Tiers: tiers, K: k, A: 1})
 	if !ok {
 		return nil
 	}

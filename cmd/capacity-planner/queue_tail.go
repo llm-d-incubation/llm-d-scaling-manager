@@ -8,29 +8,34 @@ import (
 )
 
 // --prefill-queue-tail prices the prefill side from the measured prompt
-// sizes for one answer: the replay switch slo.SwitchTTFTPrefillQueueTail,
-// which is not in learnreplay.PlannerSwitches, so it is off unless asked.
+// sizes for one answer: the replay switch slo.SwitchTTFTPrefillQueueTail.
+// It is on in learnreplay.PlannerSwitches only as the prerequisite of the
+// v3 parts (prefill_v3.go), which price on top of it and are on by
+// default; alone, without v3, it is off unless asked.
 // The computed-prompt histogram is read as a size distribution
 // (whatif.ReadPromptSizes), and the prefill engines' step budget
 // (capacity.EngineParams.EffectiveMaxBatchedTokens, the release's default
 // where the flag is unset) splits it into the body and the chunked tail
 // (whatif.Prefill.QueueTail). A backtest reads each step's sizes from its
-// own histograms (whatifapi.QueueTailPricer). It is not validated, so the
-// flag is in flagsOutside: set, every figure reads OUTSIDE VALIDATED REGION,
-// and each priced from the sizes carries whatif.PrefillQueueTail.
+// own histograms (whatifapi.QueueTailPricer). Alone it is not validated, so
+// the flag is in flagsOutside: set with --prefill-v3=false, every figure
+// reads OUTSIDE VALIDATED REGION (answerFlags.queueTailAlone). Each figure
+// priced from the sizes carries whatif.PrefillQueueTail.
 
 // queueTailFlag is the flag's name.
 const queueTailFlag = "prefill-queue-tail"
 
 // queueTailUsage is the flag's help, on every command that takes it.
-const queueTailUsage = "opt-in, not validated: price the prefill side from the measured computed-prompt sizes " +
+const queueTailUsage = "price the prefill side from the measured computed-prompt sizes " +
 	"(each prompt's own time at its size stretched by its pod's contention, the prompts past the step budget as " +
 	"processor sharing, behind each pod's queue wait as a mixture, mixed over the pods). " +
-	"Every figure reads OUTSIDE VALIDATED REGION. Off by default"
+	"On by default only beneath --prefill-v3, which prices on it; alone (with --prefill-v3=false) it is opt-in, " +
+	"not validated, and every figure reads OUTSIDE VALIDATED REGION"
 
-// PricesQueueTail says the state was replayed with --prefill-queue-tail
+// PricesQueueTail says the state was replayed with the measured prompt
+// sizes' queue: --prefill-queue-tail, or --prefill-v3, which prices on it
 // (whatifapi.QueueTailPricer).
-func (s *servedState) PricesQueueTail() bool { return s.queueTail }
+func (s *servedState) PricesQueueTail() bool { return s.queueTail || s.prefillV3 }
 
 // queueTailSizes sets p's prompt sizes (whatif.Prefill.QueueTail) where the
 // replay turned the switch on: the sizes a backtest step states, or the
@@ -93,8 +98,8 @@ func (f *answerFlags) queueTailSizes(pf *pricedFleet, st *learnreplay.State, ps 
 		}
 		pf.assume("v3: the queue one law on the load and the tier share (q0 %.3g, L %.3g, L^2 %.3g, u/(1-u) %.3g), "+
 			"ranked with the whole prompt at co-monotone weight %.3g (fitted on %d rows%s); %s; each request's whole "+
-			"prompt through its front and the router's prompt-linear steps (--%s)",
-			fq.Q0, fq.Q1, fq.Q2, fq.Q3, fq.QueueRank, fq.QueueRankRows, prior, decode, prefillV3Flag)
+			"prompt through its front and the router's prompt-linear steps; %s (--%s)",
+			fq.Q0, fq.Q1, fq.Q2, fq.Q3, fq.QueueRank, fq.QueueRankRows, prior, decode, whatif.PrefillV3Provisional, prefillV3Flag)
 	}
 	if b := ps.FrontQueue.Bounds(); len(b) > 0 {
 		p.NReadBounds = copy(p.ReadBounds[:], b)

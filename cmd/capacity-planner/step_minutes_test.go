@@ -17,9 +17,19 @@ import (
 // were; off the default it sets its switch, either way, over the planner's
 // default; the request carries it only off the default.
 func TestStepMinuteMixture_SetsItsSwitchOnlyOffTheDefault(t *testing.T) {
-	assert.Equal(t, learnreplay.Options{}, (&answerFlags{stepMinuteMixture: whatif.DefaultStepMinuteMixture}).replayOptions())
+	def := (&answerFlags{stepMinuteMixture: whatif.DefaultStepMinuteMixture}).replayOptions()
+	assert.NotContains(t, def.Switches[learnreplay.PackageSLO], slo.SwitchTTFTStepMinuteMixture, "at the default it is not set")
 	got := (&answerFlags{stepMinuteMixture: !whatif.DefaultStepMinuteMixture}).replayOptions()
-	assert.Equal(t, map[string]map[string]bool{learnreplay.PackageSLO: {slo.SwitchTTFTStepMinuteMixture: !whatif.DefaultStepMinuteMixture}}, got.Switches)
+	v, set := got.Switches[learnreplay.PackageSLO][slo.SwitchTTFTStepMinuteMixture]
+	assert.True(t, set, "off the default it is set")
+	assert.Equal(t, !whatif.DefaultStepMinuteMixture, v)
+	for pkg, m := range got.Switches {
+		for name, on := range m {
+			if name != slo.SwitchTTFTStepMinuteMixture {
+				assert.Equal(t, def.Switches[pkg][name], on, "%s moved with it", name)
+			}
+		}
+	}
 	on, ok := learnreplay.PlannerSwitches()[learnreplay.PackageSLO][slo.SwitchTTFTStepMinuteMixture]
 	assert.Equal(t, whatif.DefaultStepMinuteMixture, ok, "the planner's switches list it once it is on")
 	assert.Equal(t, whatif.DefaultStepMinuteMixture, on)

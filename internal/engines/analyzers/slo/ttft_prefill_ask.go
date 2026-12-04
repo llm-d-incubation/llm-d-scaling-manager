@@ -120,7 +120,8 @@ func prefillAsk(in ttftInputs, rate float64, target whatif.TTFTTarget) (int, boo
 // sizePrefill sets the capacity of the model's one prefill variant with a
 // Ready pod from its ask (prefillAsk): per replica, the arrival rate over
 // the ask, so the need the engine reads (role demand over it,
-// TotalReplicas) is the ask; the role's demand and the variant's are the
+// TotalReplicas) is the ask, a count (SizedReplicas) the composite scales the
+// variant to without headroom of its own; the role's demand and the variant's are the
 // arrival rate. Requests per second, this role's own unit; decode keeps its
 // tokens. A model with several prefill variants serving is not sized
 // (SwitchTTFTSizesPrefill).
@@ -153,6 +154,7 @@ func sizePrefill(result *domain.AnalyzerResult, asks map[string]int, fleet fleet
 		}
 		rate := arrival / float64(ask)
 		vc.PerReplicaCapacity = rate
+		vc.SizedReplicas = ask
 		vc.Reason = reasonTTFTSized
 		vc.TotalDemand = arrival
 		if vc.ObservedReplicas > 0 {

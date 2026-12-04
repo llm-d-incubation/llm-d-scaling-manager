@@ -290,6 +290,11 @@ const (
 	SLOTTFTReasonNoTraffic         = "no-traffic"
 	SLOTTFTReasonTooManySlots      = "too-many-slots"
 	SLOTTFTReasonInputInvalid      = "input-invalid"
+	// SLOTTFTReasonAggregatedUnsupported: the model has no prefill role, its
+	// pods serve prefill and decode on one engine, and no aggregated TTFT
+	// model is validated (issue #636): the TTFT is unsupported, said, not
+	// left absent.
+	SLOTTFTReasonAggregatedUnsupported = "aggregated-unsupported"
 )
 
 // SLOTTFTReasons is every TTFT reason value, in the order they are published.
@@ -300,7 +305,7 @@ var SLOTTFTReasons = []string{
 	SLOTTFTReasonNoPrefillReplicas, SLOTTFTReasonNoDecodeReplicas, SLOTTFTReasonNoCapacity,
 	SLOTTFTReasonNoBatchCap, SLOTTFTReasonAboveDecodeOnset, SLOTTFTReasonSaturated,
 	SLOTTFTReasonTargetBelowFloor, SLOTTFTReasonNoTraffic, SLOTTFTReasonTooManySlots,
-	SLOTTFTReasonInputInvalid,
+	SLOTTFTReasonInputInvalid, SLOTTFTReasonAggregatedUnsupported,
 }
 
 // SLOTTFTRefusedReasons is why the model refuses a current rate as past what the

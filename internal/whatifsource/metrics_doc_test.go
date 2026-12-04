@@ -30,7 +30,7 @@ const (
 
 var (
 	// seriesName matches a series name of the families a capture reads.
-	seriesName = regexp.MustCompile(`\b(?:(?:vllm|sglang|lmcache):[A-Za-z0-9_]+|(?:llm_d_epp|llm_d_coordinator|llm_d_disagg_sidecar|inference_extension|kube|lmcache_mp|llmsm)_[A-Za-z0-9_]+|http_request_duration_seconds_(?:sum|count|bucket)|DCGM_FI_[A-Z0-9_]+)`)
+	seriesName = regexp.MustCompile(`\b(?:(?:vllm|sglang|lmcache):[A-Za-z0-9_]+|(?:llm_d_epp|llm_d_coordinator|llm_d_disagg_sidecar|inference_extension|kube|lmcache_mp|llmsm|container)_[A-Za-z0-9_]+|http_request_duration_seconds_(?:sum|count|bucket)|DCGM_FI_[A-Z0-9_]+)`)
 	// docRow is a row of the reference table: its first cell is the name.
 	docRow = regexp.MustCompile("(?m)^\\| `([^`]+)` \\|")
 	// cacheRow is a row of the cache-tier table: the name, its source and

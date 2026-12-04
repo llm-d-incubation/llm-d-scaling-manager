@@ -55,6 +55,11 @@ var (
 	// (whatifapi.Config.Estimates, BacktestRequest.Estimates):
 	// slo.SwitchLatencyEstimates in PlannerSwitches.
 	plannerLatencyEstimates = learnreplay.PlannerSwitches()[learnreplay.PackageSLO][slo.SwitchLatencyEstimates]
+	// plannerPrefillV3 is --prefill-v3's default, on every command that
+	// takes it, and a served request's where it sets none
+	// (whatifapi.InputsRequest.PrefillV3): slo.SwitchTTFTPrefillV3 in
+	// PlannerSwitches, on and provisional (prefill_v3.go).
+	plannerPrefillV3 = learnreplay.PlannerSwitches()[learnreplay.PackageSLO][slo.SwitchTTFTPrefillV3]
 )
 
 // answerFlags are the flags both questions take: where to read the fleet,
@@ -116,7 +121,13 @@ type answerFlags struct {
 	// prefillVariant are the TTFT half's flags (ttft.go); inputBucket only
 	// refuses per-bucket answers.
 	ttft, ttftPercentile, prefillVariant, inputBucket string
-	assumeVP, assumePromptCV, arrivalCV2              float64
+	// e2e is --e2e, the end-to-end target of the requests sent with no
+	// stream, and e2eTarget it parsed (checkTTFT), or set by the server.
+	e2e       string
+	e2eTarget whatif.E2ETarget
+	// e2eSizing is --e2e-sizing (whatif.TTFTFleet.E2ESizing).
+	e2eSizing                            bool
+	assumeVP, assumePromptCV, arrivalCV2 float64
 	// statedPromptMaxRatio is the bound of the histogram a stated cv was
 	// read from (whatifapi.Knobs.PromptMaxRatio): a backtest's step. No
 	// flag sets it; 0 is none.
@@ -193,9 +204,11 @@ type answerFlags struct {
 	// (whatifapi.Knobs.PromptBody); nil is none.
 	statedPromptBody *whatif.PromptBody
 	// queueTail is --prefill-queue-tail: the replay turns
-	// slo.SwitchTTFTPrefillQueueTail on (replayOptions); off by default.
+	// slo.SwitchTTFTPrefillQueueTail on (replayOptions); off by default,
+	// and on with prefillV3 as its prerequisite.
 	queueTail bool
-	// prefillV3 is --prefill-v3 (prefill_v3.go).
+	// prefillV3 is --prefill-v3 (prefill_v3.go): on by default
+	// (plannerPrefillV3), provisional.
 	prefillV3 bool
 	// stepMinuteMixture is --step-minute-mixture (step_minutes.go).
 	stepMinuteMixture bool
@@ -210,6 +223,10 @@ type answerFlags struct {
 	// loop gain, and one that amplifies its line's slope is flagged
 	// (decode_loop_gain.go); off by default.
 	decodeLoopGain bool
+	// saturationEvents is --saturation-events: the decode answer carries
+	// the recording's saturation events by resource (saturation_events.go);
+	// off by default.
+	saturationEvents bool
 	// experimentalTTFT is --experimental-ttft: the replay turns the TTFT
 	// model's off-by-default switches on (replayOptions); off by default.
 	experimentalTTFT bool
@@ -288,6 +305,10 @@ func (f *answerFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&f.output, "output", outputText, "output: text or json (the same as -o)")
 	fs.StringVar(&f.ttft, "ttft", "", "the TTFT target of slo-to-rate, end to end: a mean (200ms) or a percentile (200ms@p95)")
 	fs.StringVar(&f.ttftPercentile, "ttft-percentile", "", "the TTFT percentile, in percent (90); on replicas-to-slo, default the policy's, else 90")
+	fs.StringVar(&f.e2e, "e2e", "", "the end-to-end target of the requests sent with no stream, a mean (20s) or a percentile (20s@p90): "+
+		"they are not in the TTFT; judged and reported, and sized on only with --e2e-sizing; read with the TTFT priced")
+	fs.BoolVar(&f.e2eSizing, "e2e-sizing", whatif.DefaultE2ESizing, "experimental, not scored: let --e2e hold the TTFT rate down "+
+		"(bound non-streamed end-to-end); off, the end-to-end target is judged and reported only")
 	fs.Float64Var(&f.assumeVP, "assume-vp", 0, "V_P, a prefill pod's prompt tokens per second, in place of the learned one (flagged)")
 	fs.Float64Var(&f.assumePromptCV, "assume-prompt-cv", 0, "the prompt's coefficient of variation, 0 to 3, in place of the measured one or the default 2 (flagged)")
 	fs.StringVar(&f.flowControl, "flow-control", "", "the router's flow control, on or off, in place of its inference from the queue series (flagged as stated)")
@@ -309,10 +330,11 @@ func (f *answerFlags) register(fs *flag.FlagSet) {
 	fs.BoolVar(&f.vpServiceLine, vpServiceLineFlag, false, vpServiceLineUsage)
 	fs.BoolVar(&f.chunkedTailPS, chunkedTailPSFlag, false, chunkedTailPSUsage)
 	fs.BoolVar(&f.queueTail, queueTailFlag, false, queueTailUsage)
-	fs.BoolVar(&f.prefillV3, prefillV3Flag, false, prefillV3Usage)
+	fs.BoolVar(&f.prefillV3, prefillV3Flag, plannerPrefillV3, prefillV3Usage)
 	fs.BoolVar(&f.stepMinuteMixture, stepMinuteMixtureFlag, whatif.DefaultStepMinuteMixture, stepMinuteMixtureUsage)
 	fs.BoolVar(&f.fLoadCurve, fLoadCurveFlag, false, fLoadCurveUsage)
 	fs.BoolVar(&f.decodeLoopGain, decodeLoopGainFlag, false, decodeLoopGainUsage)
+	fs.BoolVar(&f.saturationEvents, saturationEventsFlag, false, saturationEventsUsage)
 	fs.Var(experimentalTTFTValue{switches: &f.experimentalTTFT, v2: &f.rankMixtureTTFT, nlLine: &f.rankMixtureNLLine, agg: &f.rankMixtureAgg}, experimentalTTFTFlag,
 		experimentalTTFTUsage+". On at-replicas, =v2 instead prices the tables' TTFT with the experimental rank-mixture model, fitted on "+
 			"the --recording, and "+experimentalTTFTNLLineUsage)
@@ -704,6 +726,16 @@ type pricedVariant struct {
 	// fallback is the decode fallback line the variant is priced on
 	// (applyFallbackLine), nil where it is priced on its own.
 	fallback *itl.FallbackFit
+	// prior is the decode class prior the variant is priced on where even
+	// the fallback line refused (applyFallbackLine), nil otherwise.
+	prior *whatif.DecodePrior
+	// priorAnchor is the readings' latest anchor the prior's line runs
+	// through.
+	priorAnchor itl.Observation
+	// decodeBand is the band a figure on the fallback line or the prior
+	// carries where it was chosen by class (whatif.Basis.DecodeBand), nil
+	// for whatif.DecodeFallbackBand.
+	decodeBand *whatif.FallbackBand
 }
 
 // Where the decode KV per request came from (pricedVariant.residentKV), as
@@ -738,7 +770,9 @@ const (
 // holds beyond the context (an indexer's keys, a draft model's KV) and so is
 // not capped at it. A shape the flags state scales the reading by the ratio
 // of its context to the measured one's, keeping the measured overhead factor.
-// With no reading, the whole context, IL + D x OL/2. The reading is priced by
+// With saturation.SwitchKVResidentOwnContext that factor is read from the
+// rows the reading was taken on (learnreplay.ResidentKV.Overhead), not from
+// the window's shape over every row. With no reading, the whole context, IL + D x OL/2. The reading is priced by
 // shape.PriceResident, the rule the controller's analyzer shares
 // (saturation.SwitchKVPerRequestAboveContext).
 //
@@ -769,6 +803,11 @@ func (pv *pricedVariant) residentKV() float64 {
 	case !r.Read() || !(measured > 0):
 		pv.kvSource = kvContext
 		return whole
+	case (pv.assumedIL || pv.assumedOL) && r.Overhead > 0:
+		// The factor read from the rows the reading is
+		// (saturation.SwitchKVResidentOwnContext): the window's shape is
+		// every row's, and the reading the band's alone.
+		pv.kvSource, kv = kvMeasuredScaled, r.Overhead*whole
 	case pv.assumedIL || pv.assumedOL:
 		pv.kvSource, kv = kvMeasuredScaled, r.PerRequest*whole/measured
 	default:
@@ -829,8 +868,8 @@ func (f *answerFlags) decodeVariants(st *learnreplay.State) ([]pricedVariant, er
 		pv := pricedVariant{state: vs, cycle: st.Cycle, cycles: st.Cycles, model: st.ModelID, stated: f.statedOutside(),
 			api: f.hintSource() == hintAPIRecording || f.hintSource() == hintAPIPrometheus}
 		f.assumeIntercept(&pv)
-		if st.DecodeFallbackLine {
-			pv.applyFallbackLine()
+		if st.DecodeFallbackLine || st.DecodeClassPrior {
+			pv.applyFallbackLine(st.DecodeFallbackLine, st.DecodeFallbackBandByClass, st.DecodeClassPrior)
 		}
 		vs = pv.state
 		il, ol := vs.Shape.InputTokens, vs.Shape.OutputTokens
@@ -864,7 +903,8 @@ func (f *answerFlags) decodeVariants(st *learnreplay.State) ([]pricedVariant, er
 		}
 		perRank := pv.perRank
 		pv.decode = whatif.Decode{
-			Line: vs.Line, Band: band, CapacityTokens: busiestRankCapacity(vs),
+			Line: vs.Line, Band: band, CapacityTokens: busiestRankCapacity(vs), SaturatedKV: busiestRankSaturatedKV(vs),
+			Resources:    vs.Resources,
 			KVPerRequest: pv.residentKV(), OutputTokens: pv.shape.AvgOutputTokens,
 			ReplicaCap: perRank * int64(max(vs.Ranks, 1)), Replicas: replicas, Tier: vs.Tier,
 			// A typed B is a guess: the line is not read below the band from
@@ -877,6 +917,7 @@ func (f *answerFlags) decodeVariants(st *learnreplay.State) ([]pricedVariant, er
 			// controller refuses it on the same reading.
 			FloorError: itl.LineError(vs.Readings.All, vs.Line),
 		}
+		pv.decode.Context = pv.contextFit()
 		if st.DecodeResidencePull && domain.CanonicalRole(vs.Role) == domain.RoleDecode && slices.ContainsFunc(st.Variants, func(v learnreplay.VariantState) bool {
 			return domain.CanonicalRole(v.Role) == domain.RolePrefill
 		}) {
@@ -906,6 +947,12 @@ func (f *answerFlags) decodeVariants(st *learnreplay.State) ([]pricedVariant, er
 		}
 		if pv.applySequenceAxis(st) {
 			vs = pv.state
+		} else if top, ok := pv.observedFillMax(); ok {
+			// The line is not read past the fill its readings reached
+			// (whatif.Decode.FitTop): the knee is held there. A line on
+			// the sequence axis is fitted on other readings, and keeps
+			// none.
+			pv.decode.FitTop = top
 		}
 		if t := batchTerm(vs, pv.itlB.Applied); !t.IsZero() {
 			pv.decode.Batch = t
@@ -925,6 +972,9 @@ func (f *answerFlags) decodeVariants(st *learnreplay.State) ([]pricedVariant, er
 		}
 		if pv.fallback != nil {
 			pv.flags = append(pv.flags, whatif.DecodeFallbackLine)
+		}
+		if pv.prior != nil {
+			pv.flags = append(pv.flags, whatif.DecodeClassPrior)
 		}
 		if st.ITLBandFloor > 0 {
 			pv.bandFloor, pv.bandPolicyFloor = st.ITLBandFloor, st.ITLBandPolicyFloor
@@ -1012,6 +1062,17 @@ func busiestRankCapacity(vs learnreplay.VariantState) float64 {
 	return vs.CapacityTokens
 }
 
+// busiestRankSaturatedKV is the measured k2 a decode variant's knee is
+// held to (whatif.Decode.SaturatedKV), divided by the same busiest/mean
+// rank ratio as its capacity (busiestRankCapacity), so the two stay in one
+// unit; 0 with none.
+func busiestRankSaturatedKV(vs learnreplay.VariantState) float64 {
+	if vs.BusiestRankFill && vs.BusiestRankRatio > 1 {
+		return vs.SaturatedKV / vs.BusiestRankRatio
+	}
+	return vs.SaturatedKV
+}
+
 // busiestRankAssumed is what a report and a TTFT answer list as assumed for
 // a decode line read at the busiest rank (busiestRankFill): the flag and the
 // ratio its capacity was priced at, as the text's flags line gives them; ""
@@ -1075,10 +1136,9 @@ func (pv pricedVariant) observedFill() (lo, hi float64, ok bool) {
 	return lo, hi, true
 }
 
-// observedFillMax is the top of observedFill.
+// observedFillMax is the top of observedFill (VariantState.LineFillTop).
 func (pv pricedVariant) observedFillMax() (float64, bool) {
-	_, hi, ok := pv.observedFill()
-	return hi, ok
+	return pv.state.LineFillTop()
 }
 
 // qualify adds the variant's own flags to an answer, ExtrapolatedFill when
@@ -1118,6 +1178,10 @@ func (pv pricedVariant) qualify(r whatif.Result) whatif.Result {
 		a.Basis.Batch = &b
 	}
 	a.Flags = flags
+	if pv.decodeBand != nil && (pv.fallback != nil || pv.prior != nil) {
+		b := *pv.decodeBand
+		a.Basis.DecodeBand = &b
+	}
 	return a
 }
 

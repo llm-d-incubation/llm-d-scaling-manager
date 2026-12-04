@@ -106,12 +106,13 @@ func lowerBoundKeyAs(throughputKey, role string) string {
 }
 
 // isPrefillBoundKey reports whether key is a lower bound's window key: the
-// back-pressure bound's (prefillBoundKey) or the busy-share bound's
-// (prefillBusyKey, prefill_busy_share.go). Neither is mu's window, and the
-// code that keeps mu's apart from them reads both the same way.
+// back-pressure bound's (prefillBoundKey), the busy-share bound's
+// (prefillBusyKey, prefill_busy_share.go) or the KV transfer-capacity
+// window's (kvTransferKey, kv_transfer.go). None is mu's window, and the
+// code that keeps mu's apart from them reads them all the same way.
 func isPrefillBoundKey(key string) bool {
 	f := strings.Split(key, "|")
-	return len(f) == 9 && (f[5] == prefillBoundRole || f[5] == prefillBusyRole)
+	return len(f) == 9 && (f[5] == prefillBoundRole || f[5] == prefillBusyRole || f[5] == kvTransferRole)
 }
 
 // prefillBoundReading is what the bound offers one replica: a rate, how many

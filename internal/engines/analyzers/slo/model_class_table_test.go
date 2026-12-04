@@ -52,10 +52,11 @@ func classWindow(prefill string, t0 time.Time, span time.Duration) *modelWindow 
 }
 
 // classTableOn is an analyzer with the class table on and its fits
-// stubbed (classFits).
+// stubbed (classFits), and the v2 fixes off (v2FixesOff): its stubbed
+// fits score no fold, and the tables' recipes are asked as before.
 func classTableOn(t *testing.T) (*Analyzer, *[]whatif.RankMixtureSwitches, *[]string) {
 	t.Helper()
-	a := New(nil, nil)
+	a := v2FixesOff(t, New(nil, nil))
 	require.NoError(t, a.SetSwitchesForReplay(map[string]bool{SwitchClassTable: true}))
 	ttft, tpot := classFits(a)
 	return a, ttft, tpot
@@ -128,7 +129,7 @@ func TestClassTable_TheLearnersFitTheTablesChain(t *testing.T) {
 	assert.Equal(t, "classic: no TPOT model validated for this class", w.tpot.sel.Reason)
 	assert.True(t, w.tpot.fittedAt.IsZero(), "the classic TPOT holds no fit")
 
-	off := tableOff(t, New(nil, nil))
+	off := v2FixesOff(t, tableOff(t, New(nil, nil)))
 	asked, tpots = classFits(off)
 	w = classWindow("p", t0, 2*time.Hour)
 	off.refitModel("ns", "m", w, t0)

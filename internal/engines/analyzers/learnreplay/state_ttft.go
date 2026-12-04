@@ -53,11 +53,11 @@ type PrefillState struct {
 	ChunkedTailPS bool
 	// QueueTail is slo.SwitchTTFTPrefillQueueTail: the prefill side is
 	// priced from the window's measured prompt sizes
-	// (whatif.Prefill.QueueTail). Off unless the replay's options turn it
-	// on.
+	// (whatif.Prefill.QueueTail). On in PlannerSwitches beneath V3 only;
+	// alone, off unless the replay's options turn it on.
 	QueueTail bool
 	// V3 is slo.SwitchTTFTPrefillV3, with QueueTail: the prefill side's v3
-	// parts (whatif.Prefill.V3).
+	// parts (whatif.Prefill.V3). On in PlannerSwitches, provisional.
 	V3 bool
 	// FrontQueue is the variant's latest cycles of row timing
 	// (whatif.FrontQueueWindow), kept with QueueTail only; nil otherwise.
@@ -80,6 +80,11 @@ type PrefillState struct {
 	// reads the attention span from the whole prompt less the computed one.
 	// Off unless the replay's options turn it on.
 	TierLoad bool
+	// TTFTFallback is slo.SwitchTTFTFallbackBand: where the TTFT model
+	// refuses for want of V_P or a, the planner prices the TTFT fallback
+	// (whatif.TTFTFleet.Fallback). Off unless the replay's options turn it
+	// on.
+	TTFTFallback bool
 	// TierKVWait is slo.SwitchTTFTTierKVWait: with TierLoad, the planner
 	// prices the engine's measured wait for a cached KV
 	// (PromptWindow.TierLoad's WaitPerRequest). Off unless the replay's
@@ -118,6 +123,12 @@ type PrefillState struct {
 	// the prefix hit at a prefill count other than the fit's
 	// (prefill.HitAtCountOf). Off unless the replay's options turn it on.
 	HitAtCount bool
+	// KVTier is slo.SwitchPlannerKVTier: the planner prices the prefill knee
+	// with the CPU KV tier's hit at the rate priced
+	// (PromptWindow.TierHit, whatif.Prefill.Tier), and the hit at another
+	// count with the tier's stated size (PromptWindow.HitModelWithTiers).
+	// Off unless the replay's options turn it on.
+	KVTier bool
 	// ServedComputedWindow is ServedComputed over the whole window replayed,
 	// read with VPAtServedWork alone (prefill.ServedWork.WindowPeaks); nil
 	// otherwise.
@@ -220,6 +231,8 @@ type ttftSamples struct {
 	computedHit bool
 	// tierLoad is slo.SwitchTTFTTierLoad (PrefillState.TierLoad).
 	tierLoad bool
+	// fallback is slo.SwitchTTFTFallbackBand (PrefillState.TTFTFallback).
+	fallback bool
 	// tierKVWait is slo.SwitchTTFTTierKVWait (PrefillState.TierKVWait).
 	tierKVWait bool
 	// psByEngine is slo.SwitchTTFTPSByEngine (PrefillState.PSByEngine).
@@ -240,6 +253,9 @@ type ttftSamples struct {
 	// hopWindowMeans is slo.SwitchTTFTHopWindowMeans, for the decode term's
 	// router windows (noteTerm).
 	hopWindowMeans bool
+	// streamSplit is slo.SwitchTTFTStreamSplit, on the decode term
+	// (whatif.DecodeTerm.StreamSplit).
+	streamSplit bool
 	// served is each prefill variant's served work, kept with servedOn
 	// (saturation.SwitchPrefillVPServedUnqueued; PrefillState.ServedComputed).
 	served   map[string]*prefill.ServedWork
@@ -250,6 +266,8 @@ type ttftSamples struct {
 	// hitAtCount is saturation.SwitchPrefillHitAtCount
 	// (PrefillState.HitAtCount).
 	hitAtCount bool
+	// kvTier is slo.SwitchPlannerKVTier (PrefillState.KVTier).
+	kvTier bool
 	// router is the model's router policy cycles (State.RouterPolicy).
 	router balance.RouterPolicyWindow
 }
@@ -645,10 +663,12 @@ func (r *replayer) fillTTFT(st *State, in domain.AnalyzerInput, t *ttftSamples) 
 		ps.PrefixAttention = t.prefixAttention
 		ps.ComputedHit = t.computedHit
 		ps.TierLoad = t.tierLoad
+		ps.TTFTFallback = t.fallback
 		ps.TierKVWait = t.tierKVWait
 		ps.PSByEngine = t.psByEngine
 		ps.VPAtServedWork = t.vpAtServed
 		ps.HitAtCount = t.hitAtCount
+		ps.KVTier = t.kvTier
 		ps.ServedComputed, ps.ServedComputedWindow, ps.ServedUnsteady = t.servedWorkOf(v)
 		ps.CachedTokenCost = t.cachedTokenCost
 		ps.Estimate, ps.EstimateRead = estimateAt(r.sat.PrefillEstimate, in.Namespace, in.ModelID, v, st.At)
@@ -669,6 +689,7 @@ func (r *replayer) fillTTFT(st *State, in domain.AnalyzerInput, t *ttftSamples) 
 			est = w.Estimate()
 		}
 		vs.DecodeTTFT.Term = whatif.TermFromEstimate(est)
+		vs.DecodeTTFT.Term.StreamSplit = t.streamSplit
 		if x := t.transfers[vs.Variant]; x != nil {
 			r := x.Reading()
 			vs.DecodeTTFT.TransferSeconds, vs.DecodeTTFT.AllRowsTransferSeconds = r.Figure(), r.AllRows

@@ -13,8 +13,8 @@ hour (UTC)        rate mean  rate p95 need P need D busiest    held  had P  had 
 2026-11-01 06:00       3.46      4.35      1      1     1+1     1+1      2      3  over (waste)
 2026-11-01 07:00       4.75      5.94      1      1     1+1     1+1      2      3  over (waste)
 2026-11-01 08:00       6.32      7.70      1      1     1+1     1+1      2      3  over (waste)
-2026-11-01 09:00       8.08      9.80      1      1     1+1     1+1      2      3  over (waste)
-2026-11-01 10:00       9.91     11.88      1      2     1+2     2+2      2      3  over (waste)
+2026-11-01 09:00       8.08      9.80      1      2     1+2     2+2      2      3  over (waste)
+2026-11-01 10:00       9.91     11.88      1      2     1+2     1+2      2      3  over (waste)
 2026-11-01 11:00      11.67     13.79      2      2     2+2     2+2      2      3  over (waste)
 2026-11-01 12:00      13.24     15.52      2      2     2+2     2+2      2      3  over (waste)
 2026-11-01 13:00      14.54     16.86      2      2     2+2     2+2      2      3  over (waste)
@@ -26,18 +26,18 @@ hour (UTC)        rate mean  rate p95 need P need D busiest    held  had P  had 
 2026-11-01 19:00      13.25     15.51      2      2     2+2     2+2      2      3  over (waste)
 2026-11-01 20:00      11.67     13.81      2      2     2+2     2+2      2      3  over (waste)
 2026-11-01 21:00       9.91     11.82      1      2     1+2     1+2      2      3  over (waste)
-2026-11-01 22:00       8.09      9.86      1      1     1+1     1+1      2      3  over (waste)
+2026-11-01 22:00       8.09      9.86      1      2     1+2     2+2      2      3  over (waste)
 2026-11-01 23:00       6.33      7.77      1      1     1+1     1+1      2      3  over (waste)
 
-buckets: 282 sized (26 under, 253 over, 3 match; 282 for the p95, 0 for the mean, 0 for the max), 0 beyond the bound, 0 refused, 0 too little data, 6 no data
+buckets: 282 sized (26 under, 246 over, 10 match; 282 for the p95, 0 for the mean, 0 for the max), 0 beyond the bound, 0 refused, 0 too little data, 6 no data
 needed: to hold every bucket 3 prefill + 2 decode; the busiest bucket alone 3 prefill + 2 decode, the quietest 1 prefill + 1 decode (each the fewest replicas in all; another mix may serve too)
-replica-hours over the 282 sized buckets: needed 34.83 prefill + 35.00 decode, had 47.00 prefill + 70.50 decode
-GPU-hours over the sized buckets: needed 69.83, had 117.50
-replica-hours held with the scale-up lead, each scale-up's replicas from one lead before their bucket: 34.99 prefill + 35.08 decode, 70.07 GPU-hours
+replica-hours over the 282 sized buckets: needed 35.50 prefill + 35.75 decode, had 47.00 prefill + 70.50 decode
+GPU-hours over the sized buckets: needed 71.25, had 117.50
+replica-hours held with the scale-up lead, each scale-up's replicas from one lead before their bucket: 35.78 prefill + 35.83 decode, 71.61 GPU-hours
 had over every bucket with data: 47.00 prefill + 70.50 decode replica-hours, 117.50 GPU-hours (GPUs per replica: 1 prefill, 1 decode)
 hours under (SLO risk): 14:00, 15:00, 16:00, 17:00
 hours over (waste): 00:00, 01:00, 02:00, 03:00, 04:00, 05:00, 06:00, 07:00, 08:00, 09:00, 10:00, 11:00, 12:00, 13:00, 18:00, 19:00, 20:00, 21:00, 22:00, 23:00
-flags: UnvalidatedTTFT, AssumedVP, AssumedPromptSpread, TransferOmitted, DecodeTermOmitted, RouterHopAssumed, SpreadBeyondProcessorSharing, FlowControlInferredOff, HeldByDecodeAdmission, AssumedShape, OutputSpreadUnread, AssumedPoissonArrivals, AssumedImbalance
+flags: UnvalidatedTTFT, AssumedVP, AssumedPromptSpread, TransferOmitted, DecodeTermOmitted, RouterHopAssumed, SpreadBeyondProcessorSharing, FlowControlInferredOff, HeldByDecodeAdmission, AssumedShape, OutputSpreadUnread, BatchBeyondFit, AssumedPoissonArrivals, LineNearGate, AssumedImbalance
 note: Window gaps: 5760 cycles expected, 5640 present (2% missing), largest gap 30m0s from 02:59 to 03:30Z. A bucket inside a gap has no data, and one a gap cuts into is sized from the cycles present: a gap over the busiest hours sizes them low.
 note: Steady state: each bucket is sized as if its rate held. A replica must be Ready when its bucket starts, so it starts one lead time before (prefill 142 s: 15 s to detect, 67 s to start (learned), 60 s before its readings count, decode 143 s: 15 s to detect, 68 s to start (learned), 60 s before its readings count): held is each role's most need over the bucket and every bucket that starts within its lead after it ends, and the held replica-hours count each scale-up's replicas from one lead before their bucket. The verdicts judge the need, not the held fleet.
 note: Each bucket is sized for the p95 of its cycles' rates. A p95 needs 20 cycles in the bucket; with fewer the bucket is sized for its mean, which is less conservative (FewCyclesForP95).

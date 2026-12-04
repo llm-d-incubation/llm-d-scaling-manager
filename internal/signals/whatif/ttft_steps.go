@@ -183,8 +183,11 @@ func ttftSteps(p TTFTParts, in stepInputs) []TTFTStep {
 	if t := in.term; t != nil && t.HopFromRest {
 		ns := TTFTStep{Step: StepNonStreamed, Component: stepComponentCoordinator, Seconds: p.NonStreamed, Source: StepLearned,
 			Driver: "the client's non-streamed share times its output tokens at the ITL of the fill"}
-		if t.RestFit.Source != domain.TTFTSourceCoordinator {
+		switch {
+		case t.RestFit.Source != domain.TTFTSourceCoordinator:
 			ns.Component, ns.Driver = stepComponentEPP, "none: the router's TTFT is its streamed series alone"
+		case t.StreamSplit:
+			ns.Driver = "none: the non-streamed requests are priced apart, end to end"
 		}
 		if ns.Seconds > 0 {
 			ns.Replicas = domain.RoleDecode

@@ -196,6 +196,12 @@ type Prefill struct {
 	// TTFTFleet.ProcessorSharing, processor sharing, or the larger of it and
 	// first come past MaxPSPromptCV (BeyondProcessorSharing).
 	Queue QueueChoice
+	// Tier is the CPU KV tier's law of the hit at another rate, nil for
+	// none (kv_tier.go, slo.SwitchPlannerKVTier): where it is Measured, the
+	// prefill knee is the lower of the knee at the fit's hit and the rate at
+	// which the hit the tier gives there holds the pods to it (TierKnee,
+	// BoundKVTier). A lower bound or a tier not seen moves nothing.
+	Tier *TierHit
 	// ChunkedTail is the computed prompt split at the prefill step's token
 	// budget (ReadPromptBody), set with slo.SwitchTTFTChunkedTailPS; the
 	// zero value is none, and the first-come queue prices the whole mix as
@@ -505,6 +511,13 @@ type FlowControl struct {
 // role it hands to, and flow control.
 type TTFTFleet struct {
 	Prefill Prefill
+	// Fallback is the TTFT fallback's prefill (ttft_fallback.go): where the
+	// model refuses for want of V_P or a, or past a knee priced from a lower
+	// bound, TTFTAt and RateForTTFT price it instead, flagged TTFTFallback
+	// with its band. Nil is none: the model's refusal stands. The planner
+	// sets it with slo.SwitchTTFTFallbackBand on; the SLO analyzer with the
+	// same switch, off from its constructor.
+	Fallback *FallbackPrefill
 	// Decode is the decode role; nil means no decode line: W_decode is not
 	// priced, and decode's part of the TTFT is DecodeTTFT, measured, in place
 	// of T_xfer + ITL(k_d), flagged DecodeEngineMeasured, or left out,
@@ -611,6 +624,16 @@ type TTFTFleet struct {
 	// DecodeTTFTUnmeasured, which no caller acts on.
 	DecodeTTFT  DecodeTTFT
 	FlowControl FlowControl
+	// E2E is an end-to-end target for the requests sent with no stream,
+	// zero for none (ttft_nonstreamed.go). Read only with
+	// DecodeTerm.StreamSplit and a mix learned: TTFTAt judges it
+	// (TTFT.NonStreamed), and with E2ESizing RateForTTFT caps the rate where
+	// it holds (BoundE2E). Never set, no replica is added for them.
+	E2E E2ETarget
+	// E2ESizing lets the end-to-end target hold the TTFT rate down, opt-in
+	// and off by default (DefaultE2ESizing): the end-to-end prediction is
+	// not scored yet. Off, the target is judged and reported only.
+	E2ESizing bool
 }
 
 // DecodeTTFT is the decode engine's mean TTFT, measured: on P/D, the time from
@@ -691,6 +714,9 @@ type prefillPlan struct {
 	// with ProcessorSharing and a decode line, else 0.
 	pull  float64
 	flags []Flag
+	// tier is the CPU KV tier's limit on the knee (TierKnee), read once
+	// at check: the knee takes it where it is derived.
+	tier Limit
 	// promptSlope is the rest's prompt-linear steps per whole-prompt token
 	// (DecodeTerm.PromptSlope), and decodeMean the decode pod's TTFT mean
 	// at the rate priced (priceOne sets it before the side is priced):
@@ -1050,6 +1076,7 @@ func (p Prefill) check() (prefillPlan, *Unanswerable) {
 				pl.flags = append(pl.flags, c.f)
 			}
 		}
+		pl.tier = TierKnee(pl.baseKnee(), p.Replicas, p.Tier)
 		return pl, nil
 	}
 	return prefillPlan{}, &u
@@ -1067,8 +1094,25 @@ func (p Prefill) check() (prefillPlan, *Unanswerable) {
 // saturates before the router has the idle pods to steer its excess to.
 //
 // With f against the load (ImbalanceCurveFloor) it is the lower of that
-// knee and the curve's (curveKnee).
+// knee and the curve's (curveKnee); with a CPU KV tier whose hit was seen
+// to fall with the rate (Prefill.Tier), the lower of that and the tier's
+// (TierKnee).
 func (pl prefillPlan) knee() float64 {
+	k := pl.baseKnee()
+	if pl.tierBinds(k) {
+		k = pl.tier.Value
+	}
+	return k
+}
+
+// tierBinds says the tier's limit is derived and under k, the knee without
+// it.
+func (pl prefillPlan) tierBinds(k float64) bool {
+	return pl.tier.Source == LimitDerived && pl.tier.Value < k
+}
+
+// baseKnee is knee without the CPU KV tier: the knee at the fit's hit.
+func (pl prefillPlan) baseKnee() float64 {
 	k := pl.flatKnee()
 	if pl.loadCurve() {
 		k = min(k, pl.curveKnee())
@@ -1736,7 +1780,11 @@ func PrefillKnee(p Prefill) Result {
 		return *u
 	}
 	k := pl.knee()
-	return Answer{Value: k, Flags: pl.flags, Basis: Basis{BoundBy: []Bound{BoundPrefillKnee}, TTFT: &TTFTBasis{KneeRate: k}}}
+	by := BoundPrefillKnee
+	if pl.tierBinds(pl.baseKnee()) {
+		by = BoundKVTier
+	}
+	return Answer{Value: k, Flags: pl.flags, Basis: Basis{BoundBy: []Bound{by}, TTFT: &TTFTBasis{KneeRate: k}}}
 }
 
 // FlowControlOnsets are the rates at which EPP flow control's gate starts
@@ -1758,6 +1806,37 @@ func (pl ttftPlan) lowestKnee() float64 {
 		k = min(k, pl.d.kneeRate())
 	}
 	return k
+}
+
+// rateLimits is the cap RateForTTFT bisects a rate under: the lowest of the
+// lower knee, which names no bound, and with flow control on the decode
+// gate's onset, the decode gate's closed share for a mean target
+// (ChargeDecodeGate) and the prefill cap (prefillCap), taken by LeastOf in
+// that order, so an earlier one names a tie. The closed share is bisected
+// under the lowest of the first two, which it can only lower. A knee with no
+// reading (NaN) is the cap as it is: no onset is lower than it.
+func (pl ttftPlan) rateLimits(t TTFTTarget) Least {
+	knee := Limit{Value: pl.lowestKnee(), Source: LimitDerived}
+	if math.IsNaN(knee.Value) {
+		return Least{Limit: knee, OK: true, BoundBy: []Bound{knee.By}}
+	}
+	on := pl.fc.State == FlowControlOn
+	decode, gate, prefill := NotSeen(BoundDecodeOnset), NotSeen(BoundDecodeGateCharge), NotSeen(BoundPrefillOnset)
+	if on && pl.d != nil {
+		decode.Value = pl.onsets.Decode
+	}
+	if pl.chargeGate && t.Percentile == 0 {
+		// The last rate the share is under the constant at, not the first
+		// past it.
+		under := LeastOf(knee, decode).Value
+		if lo, hi := bisectRate(under, func(r float64) bool { return pl.gateClosed(r) < MaxDecodeGateClosedShare }); hi < under {
+			gate.Value = lo
+		}
+	}
+	if on {
+		prefill.Value = pl.prefillCap()
+	}
+	return LeastOf(knee, decode, gate, prefill)
 }
 
 // priced is one TTFT at one rate, before it becomes a TTFT result.
@@ -2383,14 +2462,27 @@ func TTFTAt(fl TTFTFleet, rate, q float64) Result {
 	if u := checkPercentile(q); u != nil {
 		return *u
 	}
+	if u := checkE2E(fl.E2E); u != nil {
+		return *u
+	}
+	if u, ok := fl.fallbackReason(nil); ok {
+		return fl.ttftFallbackAt(rate, q, u)
+	}
 	pl, u := fl.plan()
 	if u != nil {
+		if f, ok := fl.fallbackReason(*u); ok {
+			return fl.ttftFallbackAt(rate, q, f)
+		}
 		return *u
 	}
 	p := pl.price(rate, q, true, true)
 	if p.u != nil {
+		if f, ok := fl.fallbackReason(*p.u); ok {
+			return fl.ttftFallbackAt(rate, q, f)
+		}
 		return *p.u
 	}
+	p.out.NonStreamed = pl.nonStreamedAt(rate, fl.E2E)
 	return p.out
 }
 
@@ -2447,12 +2539,24 @@ func RateForTTFT(fl TTFTFleet, t TTFTTarget) Result {
 	if u := checkPercentile(t.Percentile); u != nil {
 		return *u
 	}
+	if u := checkE2E(fl.E2E); u != nil {
+		return *u
+	}
+	if u, ok := fl.fallbackReason(nil); ok {
+		return fl.rateFallback(t, u)
+	}
 	pl, u := fl.plan()
 	if u != nil {
+		if f, ok := fl.fallbackReason(*u); ok {
+			return fl.rateFallback(t, f)
+		}
 		return *u
 	}
 	zero := pl.price(0, t.Percentile, true, false)
 	if zero.u != nil {
+		if f, ok := fl.fallbackReason(*zero.u); ok {
+			return fl.rateFallback(t, f)
+		}
 		return *zero.u
 	}
 	floor := zero.out.Floor
@@ -2473,20 +2577,8 @@ func RateForTTFT(fl TTFTFleet, t TTFTTarget) Result {
 	if floor >= t.Seconds {
 		return withSteps(pl.belowFloor(fl, t, fmt.Sprintf("target %.4g s at or below the TTFT floor %.4g s", t.Seconds, floor), zero.out.Flags))
 	}
-	limit, limitBy := pl.lowestKnee(), Bound("")
-	if pl.fc.State == FlowControlOn && pl.d != nil && pl.onsets.Decode < limit {
-		limit, limitBy = pl.onsets.Decode, BoundDecodeOnset
-	}
-	if pl.chargeGate && t.Percentile == 0 {
-		// The last rate the share is under the constant at, not the first
-		// past it.
-		if lo, hi := bisectRate(limit, func(r float64) bool { return pl.gateClosed(r) < MaxDecodeGateClosedShare }); hi < limit {
-			limit, limitBy = lo, BoundDecodeGateCharge
-		}
-	}
-	if c := pl.prefillCap(); pl.fc.State == FlowControlOn && c < limit {
-		limit, limitBy = c, BoundPrefillOnset
-	}
+	m := pl.rateLimits(t)
+	limit, limitBy := m.Value, m.By
 	charge := pl.chargeGate && t.Percentile > 0
 	full := pl.bisect(t, limit, bisectOpts{withDecodeWait: true, chargeGate: charge})
 	if !(full > 0) {
@@ -2520,6 +2612,20 @@ func RateForTTFT(fl TTFTFleet, t TTFTTarget) Result {
 			// prefill side alone allows.
 			by = append(by, BoundDecodeAdmission)
 			flags = append(flags, HeldByDecodeAdmission)
+		}
+	}
+	if fl.E2E.Set() && fl.E2ESizing {
+		// The non-streamed requests' end-to-end target, set by the caller
+		// and sized on with E2ESizing: the only way their latency holds the
+		// rate down.
+		e2e, priced, u := pl.e2eRate(fl.E2E, limit)
+		switch {
+		case u != nil:
+			return *u
+		case priced && !(e2e > 0):
+			return refuse(TargetBelowFloor, fmt.Sprintf("end-to-end target %.4g s: no positive rate meets it", fl.E2E.Seconds))
+		case priced && e2e < full*(1-1e-6):
+			full, by = e2e, []Bound{BoundE2E}
 		}
 	}
 	// The answer is the rate priced, under the cap: at an onset itself the

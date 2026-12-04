@@ -47,8 +47,8 @@ func TestStatesReadCollectsEveryReadersSeries(t *testing.T) {
 					return
 				}
 				require.NoError(t, err)
-				assert.Equal(t, stOwn, st, "the state")
-				assert.Equal(t, earlyOwn, early, "the early states")
+				assertSameState(t, stOwn, st, "the state")
+				assertSameState(t, earlyOwn, early, "the early states")
 				require.NotNil(t, set)
 				if set.over {
 					_, ok := set.pair(SeriesVariants{})

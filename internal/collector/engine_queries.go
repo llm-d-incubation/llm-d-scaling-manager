@@ -99,15 +99,24 @@ var agnosticReplicaQueries = []string{
 	// (registration/cache_tiers.go).
 	registration.QueryKVReuseGapBuckets,
 	registration.QueryKVIdleBeforeEvictBuckets,
+	// vLLM's stated KV offload tiers (registration/cache_tiers.go); no
+	// model_name label, attached by instance, as cache_config_info is.
+	registration.QueryKVOffloadConfigInfo,
 	// What loading those cached tokens cost: the KV moved into the GPU, read
 	// from a secondary tier, and moved by NIXL, in bytes and seconds,
 	// recorded only (registration/kv_transfers.go).
 	registration.QueryKVOffloadLoadByteRate,
 	registration.QueryKVOffloadLoadSecondsRate,
+	registration.QueryKVOffloadStoreByteRate,
+	registration.QueryKVOffloadStoreSecondsRate,
 	registration.QueryKVTierReadByteRate,
 	registration.QueryKVTierReadSecondsRate,
 	registration.QueryNIXLByteRate,
 	registration.QueryNIXLSecondsRate,
+	// The tokens pulled over a KV connector and the loads in flight, for
+	// the KV transfer row (registration/kv_transfers.go).
+	registration.QueryExternalKVTransferTokenRate,
+	registration.QueryKVFetchInProgress,
 	// The API server's own time outside the engine, recorded only
 	// (registration/frontend.go). The HTTP series carry no model_name, so
 	// they are not cut down to the model: they are attached by instance, as
@@ -134,10 +143,14 @@ var ttftAgnosticQueries = []string{
 	registration.QueryKVIdleBeforeEvictBuckets,
 	registration.QueryKVOffloadLoadByteRate,
 	registration.QueryKVOffloadLoadSecondsRate,
+	registration.QueryKVOffloadStoreByteRate,
+	registration.QueryKVOffloadStoreSecondsRate,
 	registration.QueryKVTierReadByteRate,
 	registration.QueryKVTierReadSecondsRate,
 	registration.QueryNIXLByteRate,
 	registration.QueryNIXLSecondsRate,
+	registration.QueryExternalKVTransferTokenRate,
+	registration.QueryKVFetchInProgress,
 	registration.QueryAvgE2ELatency,
 }
 
@@ -154,7 +167,9 @@ var recordOnlyReplicaQueries = map[string]bool{
 	// by the budget's binding takes it out of this list, into
 	// ttftReadReplicaQueries, and reads the same rows.
 	registration.QueryIterationTokensBuckets: true,
-	// The cache tiers: nothing reads them yet.
+	// The cache tiers: read by the CPU KV tier's limit on the prefill knee
+	// (slo.SwitchPlannerKVTier), and so issued every cycle for a model
+	// that runs a KV connector or an offload (kvTierReplicaQueries).
 	registration.QueryExternalPrefixCacheHitTokenRate:   true,
 	registration.QueryExternalPrefixCacheQueryTokenRate: true,
 	registration.QueryCachedTokenRateBySource:           true,
@@ -162,14 +177,13 @@ var recordOnlyReplicaQueries = map[string]bool{
 	// the recording (saturation.SwitchPrefillHitAtCount's reuse-gap rule).
 	registration.QueryKVReuseGapBuckets:        true,
 	registration.QueryKVIdleBeforeEvictBuckets: true,
-	// What loading them cost: read by the capacity planner only, from the
-	// recording (slo.SwitchTTFTTierLoad).
-	registration.QueryKVOffloadLoadByteRate:    true,
-	registration.QueryKVOffloadLoadSecondsRate: true,
-	registration.QueryKVTierReadByteRate:       true,
-	registration.QueryKVTierReadSecondsRate:    true,
-	registration.QueryNIXLByteRate:             true,
-	registration.QueryNIXLSecondsRate:          true,
+	// The stated tiers and the store into them: the CPU KV tier's limit.
+	registration.QueryKVOffloadConfigInfo:       true,
+	registration.QueryKVOffloadStoreByteRate:    true,
+	registration.QueryKVOffloadStoreSecondsRate: true,
+	// What loading them cost is in kvTransferReadReplicaQueries: read by
+	// the capacity planner from the recording (slo.SwitchTTFTTierLoad), and
+	// by the KV transfer row where a namespace asks for it.
 	// The API server's own time: read by the capacity planner only, from
 	// the recording (whatif.RankMixtureOptions.RemainderServer).
 	registration.QueryAvgHTTPGenerationTime: true,
@@ -216,10 +230,31 @@ var ttftReadReplicaQueries = map[string]bool{
 	registration.QueryAvgPrefillTime:        true,
 }
 
+// kvTransferReadReplicaQueries are the replica queries the KV transfer row
+// reads (saturation.SwitchPlannerKVTransfer): what moving KV into the GPU
+// cost, by kind, the tokens pulled over a connector and the loads in
+// flight. A cycle issues them for a namespace whose variants' engine
+// arguments name a KV connector or an offload, while the row is read
+// (ReadKVTransferInputsIn), and while recording; elsewhere nothing reads
+// them, so other fleets pay nothing for them.
+var kvTransferReadReplicaQueries = map[string]bool{
+	registration.QueryKVOffloadLoadByteRate:       true,
+	registration.QueryKVOffloadLoadSecondsRate:    true,
+	registration.QueryKVTierReadByteRate:          true,
+	registration.QueryKVTierReadSecondsRate:       true,
+	registration.QueryNIXLByteRate:                true,
+	registration.QueryNIXLSecondsRate:             true,
+	registration.QueryExternalKVTransferTokenRate: true,
+	registration.QueryKVFetchInProgress:           true,
+}
+
 // isScalingQuery is a replica query issued every cycle for every namespace.
 func isScalingQuery(name string) bool {
-	return !recordOnlyReplicaQueries[name] && !ttftReadReplicaQueries[name]
+	return !recordOnlyReplicaQueries[name] && !ttftReadReplicaQueries[name] && !kvTransferReadReplicaQueries[name]
 }
+
+// isKVTransferReadQuery is a query of kvTransferReadReplicaQueries.
+func isKVTransferReadQuery(name string) bool { return kvTransferReadReplicaQueries[name] }
 
 // isTTFTReadQuery is a query of ttftReadReplicaQueries.
 func isTTFTReadQuery(name string) bool { return ttftReadReplicaQueries[name] }
@@ -237,6 +272,7 @@ var (
 	ttftReadAgnosticQueries         = filterQueries(agnosticReplicaQueries, isTTFTReadQuery)
 	recordOnlyEngineSpecificQueries = filterQueries(engineSpecificReplicaQueries, isRecordOnlyQuery)
 	recordOnlyAgnosticQueries       = filterQueries(agnosticReplicaQueries, isRecordOnlyQuery)
+	kvTransferAgnosticQueries       = filterQueries(agnosticReplicaQueries, isKVTransferReadQuery)
 )
 
 // filterQueries is the queries of names that keep holds for, in order.

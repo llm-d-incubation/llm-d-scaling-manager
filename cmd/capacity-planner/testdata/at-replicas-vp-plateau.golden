@@ -1,45 +1,47 @@
 ns-01/model-02  P/D 2 prefill (variant-02) + 2 decode (variant-01)  window 2026-11-06 02:18-03:30Z, cycle 289 of 289
 decode engine   vLLM release not recorded
 prefill engine  vLLM release not recorded
-load judged     41.66 r/s, the p95 less counting noise of the 282 of 289 cycles with traffic
-load seen       per cycle (1-minute rates): mean 31.59, p95 41.70, peak 43.24 r/s; p95 less counting noise 41.66; busiest 2m0s (8 cycles): 42.13 r/s
+load judged     41.64 r/s, the p95 less counting noise of the 282 of 289 cycles with traffic
+load seen       per cycle (1-minute rates): mean 31.59, p95 41.70, peak 43.24 r/s; p95 less counting noise 41.64; busiest 2m0s (8 cycles): 42.13 r/s
 SLO             TTFT p90 2000.0 ms (asked), TPOT mean 30.0 ms (asked)
 cell = TTFT p90 ms / TPOT mean ms @ the rate priced, r/s; - refused (the shape's table says why)
-mark = the SLO (TTFT p90 2000.0 ms (asked), TPOT mean 30.0 ms (asked)) at that rate: ok met, MISS missed, MISS* missed past the prefill flow-control onset (the router queues) though the figure is within, SAT saturated, LV a TTFT over its target priced from a lower bound of V_P, which can read it high, so the miss is not known, ? not judged
-summary  50%                80%                 100%            seen
-  load   676/3.2 @18.49 ok  2248/6.8 @29.59 LV  -/- @36.99 SAT  -/- @41.66 SAT
+mark = the SLO (TTFT p90 2000.0 ms (asked), TPOT mean 30.0 ms (asked)) at that rate: ok met, MISS missed, MISS* missed past the prefill flow-control onset (the router queues) though the figure is within, SAT saturated, LB at or past a prefill knee priced from a lower bound of V_P (the knee is at least that rate), so not judged saturated, LV a TTFT over its target priced from a lower bound of V_P, which can read it high, so the miss is not known, ? not judged
+summary  50%                80%                 100%              seen
+  load   748/3.8 @20.09 ok  6292/6.6 @32.15 LV  -/13.4 @40.19 LB  -/16.4 @41.64 SAT
 verdicts
-  load    UNDER-PROVISIONED: at the p95 less counting noise load of 41.7 r/s, 1.1x the fleet knee of 37.0 r/s, the fleet saturates; needs 3 prefill + 3 decode (has 2 + 2), 6 decode if the decode knee reads 99% high; at f 1 needs 3 + 3, at f 1.5 needs 4 + 3 (prefill f 1 assumed at 3 pods).
+  load    UNDER-PROVISIONED: at the p95 less counting noise load of 41.6 r/s, the fleet runs past its operating point of 36.2 r/s (0.85 of its 42.6 r/s decode knee); needs 3 prefill + 3 decode (has 2 + 2), 5 decode if the decode knee reads 99% high; at f 1 needs 3 + 3, at f 1.5 needs 4 + 3 (prefill f 1 assumed at 3 pods).
 
 shape load: IL 8001 OL 200, prefix hit 0.00 (the load's cycles)
   the load's cycles (the p95's cycles, the p95 and above: 15, cycles 247-283): IL 8001 OL 200, prefix hit 0.00
 utilization at the load judged
-  decode        KV fill saturated (band top 0.8), slots saturated of 222, wait p saturated
-  KV pull       utilization 1.256 per decode pod, saturated: TTFT is refused
+  decode        KV fill 0.777 (band top 0.8), slots 216 of 222, wait p 0.482
+  KV pull       utilization 1.255 per decode pod, saturated: TTFT is refused
   KV spread     busiest pod's fill over the pods' mean, measured on the fleet that ran (2 decode pods), not priced: median 1.06, p95 1.24, peak 2.00 over 279 cycles; 1.02 at the load judged (15 cycles); fill peak busiest 0.821, mean 0.812
   prefill       utilization pooled 1.04, worst pod 1.04 (f 1)
-  verdict       UNDER-PROVISIONED: at the p95 less counting noise load of 41.7 r/s, 1.1x the fleet knee of 37.0 r/s, the fleet saturates; needs 3 prefill + 3 decode (has 2 + 2), 6 decode if the decode knee reads 99% high; at f 1 needs 3 + 3, at f 1.5 needs 4 + 3 (prefill f 1 assumed at 3 pods).
+  verdict       UNDER-PROVISIONED: at the p95 less counting noise load of 41.6 r/s, the fleet runs past its operating point of 36.2 r/s (0.85 of its 42.6 r/s decode knee); needs 3 prefill + 3 decode (has 2 + 2), 5 decode if the decode knee reads 99% high; at f 1 needs 3 + 3, at f 1.5 needs 4 + 3 (prefill f 1 assumed at 3 pods).
 capacity            req/s     out tok/s   in system   bound by
   prefill knee      >=40.19   8037        not known   prefill compute: N_p 2 x V_P x (1 - 0.05 margin) / (f 1.000 x 8001 tokens); at least: V_P is a lower bound
                     OUTSIDE VALIDATED REGION (prefill speed from the occupancy plateau, experimental and never validated)
-  decode knee       36.99     7397        unbounded   decode band top at fill 0.798
+  decode knee       42.64     8528        unbounded   decode fit top at fill 0.597
                     OUTSIDE VALIDATED REGION (--assume-a stated, which the run did not price)
-  fleet knee        36.99     7397        unbounded   decode
-  operating (0.85)  31.44     6287        98          0.85 x fleet knee (scaleUpThreshold)
-  max at SLO        29.03     5805        58          TTFT p90, end to end
+  fleet knee        >=40.19   8037        not known   prefill; at least: V_P is a lower bound
                     OUTSIDE VALIDATED REGION (prefill speed from the occupancy plateau, experimental and never validated)
-SLO vs load         r/s    TTFT p50/90 ms  TPOT mean/p90 ms           e2e mean (sum)  in system (mean)
-  50% of knee       18.49  140.2/676.3     3.15/TPOT bucket too wide  0.89 s          16
-  80% of knee       29.59  376.8/2248.4    6.81/TPOT bucket too wide  2.16 s          64
-  100% of knee      36.99  saturated       saturated                  saturated       unbounded
-  load seen (113%)  41.66  saturated       saturated                  saturated       unbounded
-  condition: kappa 17.0 at the decode knee, past 4: a 1% error in the ITL line's slope moves the fill there about kappa% and the TPOT as much or more, so these figures rest mostly on the slope
+  operating (0.85)  >=34.16   6831        unbounded   0.85 x fleet knee (scaleUpThreshold); at least: V_P is a lower bound
+                    OUTSIDE VALIDATED REGION (prefill speed from the occupancy plateau, experimental and never validated)
+  max at SLO        29.04     5808        53          TTFT p90, end to end
+                    OUTSIDE VALIDATED REGION (prefill speed from the occupancy plateau, experimental and never validated)
+SLO vs load         r/s    TTFT p50/90 ms           TPOT mean/p90 ms            e2e mean (sum)           in system (mean)
+  50% of knee       20.09  158.2/748.5              3.76/TPOT bucket too wide   1.04 s                   21
+  80% of knee       32.15  488.9/6291.6             6.61/TPOT bucket too wide   3.57 s                   115
+  100% of knee      40.19  past a lower-bound knee  13.38/TPOT bucket too wide  past a lower-bound knee  not known
+  load seen (104%)  41.64  saturated                16.42/TPOT bucket too wide  saturated                -
+  condition: kappa 7.9 at the decode knee, 5.1 at 100% of knee, 6.5 at load seen, past 4: a 1% error in the ITL line's slope moves the fill there about kappa% and the TPOT as much or more, so these figures rest mostly on the slope
 checks
-  2 prefill + 2 decode  does not hold: 41.66 r/s is 1.1x the fleet knee of 36.99 r/s; TTFT p90 saturated misses 2000.0 ms; TPOT mean saturated misses 30.0 ms
-assumed: prefill speed from the occupancy plateau (experimental, --prefill-vp-plateau); a 20ms (--assume-a); prompt 8001 tokens (--shape); prompt cv 2 (no computed-prompt histogram); router hop 20 ms (no fit: NoRouterMean); --assume-router-hop supplies one; flow-control thresholds 5 and 0.8 (upstream defaults); Poisson arrivals
-flags: UnvalidatedTTFT; VPLowerBound; VPFromPlateau; AssumedPromptSpread; AssumedShape; ExtrapolatedFill; BatchBeyondFit; RouterHopAssumed; SpreadBeyondProcessorSharing; BelowFittedBand; KVBoundSlots; AssumedPoissonArrivals; AssumedA; PromptSpreadAbovePeak; CoarseTPOTBucket; HostBoundTPOTTail; AboveFlowControlOnset
+  2 prefill + 2 decode  does not hold: 41.64 r/s is 1.0x the decode knee of 42.64 r/s (the prefill knee, priced from a lower bound of V_P, is at least 40.19 r/s); TTFT p90 saturated misses 2000.0 ms; TPOT mean 16.4 ms meets 30.0 ms
+assumed: prefill speed from the occupancy plateau (experimental, --prefill-vp-plateau); a 20ms (--assume-a); no prompt sizes: no computed-prompt histogram read (--prefill-queue-tail); prompt 8001 tokens (--shape); prompt cv 2 (no computed-prompt histogram); router hop 20 ms (no fit: NoRouterMean); --assume-router-hop supplies one; flow-control thresholds 5 and 0.8 (upstream defaults); Poisson arrivals
+flags: UnvalidatedTTFT; VPLowerBound; VPFromPlateau; AssumedPromptSpread; LineNearGate; AssumedShape; RouterHopAssumed; SpreadBeyondProcessorSharing; BelowFittedBand; AssumedPoissonArrivals; AssumedA; PromptSpreadAbovePeak; CoarseTPOTBucket; HostBoundTPOTTail; AboveFlowControlOnset; MeasuredFillAbovePriced
 
 not validated:
-  - decode knee: outside its validated region (see its label); inside the region the q32 staircase measured (1000-token prompts, 1000 out, Ca^2 1) it read at most +3%, and outside it, on the 0.6B goldens, 43% to 99% high (docs/proposals/slo-capacity-planner.md, Measured on the goldens)
-  - TTFT is not a bound, and is validated only where its figure says so: at the assumed prompt cv 2 it read 1.1x to 4.1x the router's percentile on the P2 recordings; at the sent spread (cv 0.06) up to 33% under it. a ASSUMED. V_P from the occupancy plateau (experimental, --prefill-vp-plateau): every prefill and TTFT figure priced from it is OUTSIDE VALIDATED REGION.
+  - decode knee: outside its validated region (see its label); inside the region the q32 staircase measured (1000-token prompts, 1000 out, Ca^2 1) it read at most +10%, and outside it, on the 0.6B goldens, 30% to 91% high, sized as 99% high (docs/proposals/slo-capacity-planner.md, Measured on the goldens)
+  - TTFT is not a bound, and is validated only where its figure says so: at the assumed prompt cv 2 it read 1.2x to 4.1x the router's percentile on the P2 recordings; at the sent spread (cv 0.06) up to 33% under it. a ASSUMED. V_P from the occupancy plateau (experimental, --prefill-vp-plateau): every prefill and TTFT figure priced from it is OUTSIDE VALIDATED REGION.
   - e2e mean is a sum, TTFT mean + (OL - 1) x TPOT mean, not a percentile; in system is the rate times it (Little's law), the requests in the system on average

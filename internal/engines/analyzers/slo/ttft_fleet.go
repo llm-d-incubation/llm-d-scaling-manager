@@ -58,10 +58,19 @@ type ttftInputs struct {
 	// outputSpreadUnread is a fleet whose KV per request read no spread
 	// (Analyzer.outputSpreadUnread).
 	outputSpreadUnread bool
+	// e2e is the policy's end-to-end target for the requests sent with no
+	// stream (e2eTarget), zero with none: read only with the stream split.
+	e2e whatif.E2ETarget
 	// est is P1's estimate, base what the model takes of it
 	// (whatif.PrefillFromEstimate).
 	est  prefill.Estimate
 	base whatif.Prefill
+	// fallback is SwitchTTFTFallbackBand: the fleet carries the TTFT
+	// fallback (whatif.FallbackFromEstimate). fallbackRefused is the model's
+	// refusal where it refused est before a fleet was priced, base then the
+	// fallback's (fallbackBase).
+	fallback        bool
+	fallbackRefused *whatif.Unanswerable
 	// estimateAt is when the estimate was stashed; zero with none this cycle.
 	estimateAt time.Time
 	// pods is N_p, the variant's Ready replicas (prefill.Serving).
@@ -108,6 +117,10 @@ type ttftInputs struct {
 	aFromJoint bool
 	flow       whatif.FlowControl
 	mismatch   bool
+	// tier is the CPU KV tier's law over the variant's prompt window
+	// (SwitchPlannerKVTier, whatif.Prefill.Tier); nil with the switch off or
+	// no stated tier.
+	tier *whatif.TierHit
 }
 
 // imbalance is f at pods, whether it is assumed, and where it came from.
@@ -167,6 +180,21 @@ func (in ttftInputs) routing() (bound, transient bool) {
 	return false, true
 }
 
+// fallbackBase is the prefill the TTFT fallback prices from est where the
+// model refused est itself (whatif.FallbackEstimate), and whether there is
+// one: on is SwitchTTFTFallbackBand.
+func fallbackBase(on bool, est prefill.Estimate) (whatif.Prefill, bool) {
+	if !on {
+		return whatif.Prefill{}, false
+	}
+	fb, _, ok := whatif.FallbackEstimate(est)
+	if !ok {
+		return whatif.Prefill{}, false
+	}
+	p, u := whatif.PrefillFromEstimate(fb)
+	return p, u == nil
+}
+
 // ttftFleet is the fleet the TTFT model prices at pods prefill replicas, and
 // the analyzer's own flags on it. S1 calls it at the current count; S2's
 // search calls it at each other count.
@@ -183,13 +211,19 @@ func ttftFleet(in ttftInputs, pods int) (whatif.TTFTFleet, []whatif.Flag) {
 	p.PromptTokens = in.prompt
 	p.PromptCV, p.PromptCVAssumed, p.PromptMaxRatio = in.spread.CV, in.spread.Assumed, in.spread.MaxRatio
 	p.TransferSecondsPerToken = in.transfer
+	p.Tier = in.tier
 	fl := whatif.TTFTFleet{Prefill: p, Decode: in.decode, FlowControl: in.flow, ProcessorSharing: in.processorSharing,
 		PriceRouterWait: in.routerWait, RouterWaitInPrefill: in.routerWaitInPrefill, PSOnsets: in.psOnsets,
-		ChargeDecodeGate: in.decodeGateCharge}
+		ChargeDecodeGate: in.decodeGateCharge, E2E: in.e2e}
 	if in.decode == nil {
 		fl.DecodeTTFT = in.decodeTTFT
 	} else {
 		fl.DecodeTerm, fl.LegacyDecodeSum = in.term, in.legacyDecodeSum
+	}
+	if in.fallback {
+		if fb, ok := whatif.FallbackFromEstimate(in.est, in.fallbackRefused); ok {
+			fl.Fallback = &fb
+		}
 	}
 	flags := []whatif.Flag{AssumedPoissonArrivals}
 	if in.spread.Clamped {

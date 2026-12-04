@@ -56,7 +56,7 @@ func TestPinnedDefaultBHint_OffersTheFloorOnlyWhereItWorks(t *testing.T) {
 
 // Where the floor works, the hint still offers it and names the B it gives.
 func TestPinnedDefaultBHint_NamesTheFloorWhereItWorks(t *testing.T) {
-	fallbackOff(t)
+	pinnedLineOff(t)
 	out, _ := runCmd(t, "replicas-to-slo", "--recording", pinnedRecording, "-o", "json")
 	r := role(t, decodeOutput(t, out), roleDecode)
 	require.NotNil(t, r.Results.Knee.Refused)
@@ -69,7 +69,7 @@ func TestPinnedDefaultBHint_NamesTheFloorWhereItWorks(t *testing.T) {
 // without, not one given at its default; --imbalance-across-counts, which
 // the fits do price with, is replayed and outside.
 func TestSelfCheckStatedSwitches(t *testing.T) {
-	f := answerFlags{psOnsets: true, priceRouterWait: false, imbalanceAcrossCounts: !plannerImbalanceAcrossCounts,
+	f := answerFlags{psOnsets: true, priceRouterWait: false, imbalanceAcrossCounts: !plannerImbalanceAcrossCounts, prefillV3: plannerPrefillV3,
 		set: map[string]bool{"ps-onsets": true, "price-router-wait": true, "imbalance-across-counts": true}}
 	st, err := f.stated()
 	require.NoError(t, err)

@@ -212,6 +212,9 @@ type DecodeTermEstimate struct {
 	// Rest is the router's rest (DecodeTermCycle.RestLevel); the zero value
 	// where it is not read.
 	Rest RestFit
+	// StreamMix is the non-streamed share and output length (stream_mix.go),
+	// read on every router window; the zero value with none read.
+	StreamMix StreamMixFit
 }
 
 // DecodeTermCycle is what one cycle gives a window.
@@ -350,6 +353,10 @@ type DecodeTermWindow struct {
 	rests        []restSample
 	lastRest     time.Time
 	restHalfLife time.Duration
+	// mixes is the router windows' non-streamed mix (stream_mix.go), lastMix
+	// the last taken.
+	mixes   []mixSample
+	lastMix time.Time
 	// now is the last cycle seen, whole the decode rows' whole prompt there
 	// and routerSeen whether a router mean was ever read.
 	now        time.Time
@@ -550,6 +557,7 @@ func (w *DecodeTermWindow) observeRouter(c DecodeTermCycle) {
 		return
 	}
 	w.engines = slices.Clone(w.engines[cut:])
+	w.observeMix(c, r)
 	if c.RestLevel {
 		w.observeRest(c, r.TTFTSumRate/r.TTFTCountRate, r, span)
 	}
@@ -765,6 +773,7 @@ func (w *DecodeTermWindow) prune(now time.Time) {
 	w.spec = slices.DeleteFunc(w.spec, func(s decodeSample) bool { return now.Sub(s.at) > Retention })
 	w.hops = slices.DeleteFunc(w.hops, func(s hopSample) bool { return now.Sub(s.at) > Retention })
 	w.rests = slices.DeleteFunc(w.rests, func(s restSample) bool { return now.Sub(s.at) > Retention })
+	w.mixes = slices.DeleteFunc(w.mixes, func(s mixSample) bool { return now.Sub(s.at) > Retention })
 	w.engines = slices.DeleteFunc(w.engines, func(e engineCycle) bool { return now.Sub(e.at) > engineHorizon })
 	maps.DeleteFunc(w.lastAt, func(_ string, at time.Time) bool { return now.Sub(at) > Retention })
 }
@@ -775,6 +784,9 @@ func (w *DecodeTermWindow) Estimate() DecodeTermEstimate {
 	est := DecodeTermEstimate{Decode: w.decodeFit, Hop: w.hopFit, Held: w.held(), WholePromptTokens: w.whole}
 	if len(w.rests) > 0 {
 		est.Rest = fitRest(w.rests, w.now, w.restHalfLife)
+	}
+	if len(w.mixes) > 0 {
+		est.StreamMix = fitStreamMix(w.mixes, w.now, w.restHalfLife)
 	}
 	return est
 }

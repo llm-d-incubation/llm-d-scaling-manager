@@ -97,15 +97,15 @@ sample:
     lang: powershell
     note: In a second PowerShell window. The address is the one above.
     run: |
-      Start-Process 'http://127.0.0.1:8080/#recording=ols-sweep.jsonl.gz&vp=30000&priceAs=1k&out=1000&ttft=0.5&tpot=0.004'
+      Start-Process 'http://127.0.0.1:8080/#recording=ols-sweep.jsonl.gz&vp=30000&priceAs=1k&out=1000&ttft=0.6&tpot=0.004'
   open:
     note: |
       vp=30000 assumes a prefill rate V_P of 30000 tokens/s per prefill replica: the sample has no prefill
       measurement to learn it from. The address also sets targets the sample can meet. If neither command opens
       a browser, paste the address into one.
     run: |
-      xdg-open 'http://127.0.0.1:8080/#recording=ols-sweep.jsonl.gz&vp=30000&priceAs=1k&out=1000&ttft=0.5&tpot=0.004' \
-        || open 'http://127.0.0.1:8080/#recording=ols-sweep.jsonl.gz&vp=30000&priceAs=1k&out=1000&ttft=0.5&tpot=0.004'
+      xdg-open 'http://127.0.0.1:8080/#recording=ols-sweep.jsonl.gz&vp=30000&priceAs=1k&out=1000&ttft=0.6&tpot=0.004' \
+        || open 'http://127.0.0.1:8080/#recording=ols-sweep.jsonl.gz&vp=30000&priceAs=1k&out=1000&ttft=0.6&tpot=0.004'
 
 get:
   image:
@@ -191,6 +191,19 @@ start:
       kubectl -n ${PROM_NS} port-forward svc/${PROM_SVC} 9090:9090 &
       bin/capacity-planner serve --prometheus http://localhost:9090 --namespace ${NAMESPACE} --kube-state-metrics \
         --engine vllm --engine-args "${ENGINE_ARGS}"
+  grafana:
+    note: |
+      Through a Grafana data source. GRAFANA is Grafana's address, https only; DS_UID is the Prometheus data source's UID.
+      The token file holds the service-account token alone and is created readable by you alone (umask 077); read -s
+      keeps the token off the screen and out of the shell history.
+    run: |
+      export GRAFANA=https://<grafana host>
+      export DS_UID=<data source UID>
+      export NAMESPACE=<model namespace>
+      export ENGINE_ARGS="<the decode Deployment's engine arguments, space-separated>"
+      read -rs -p "Grafana token: " TOKEN && (umask 077 && printf '%s' "${TOKEN}" > grafana-token); unset TOKEN
+      bin/capacity-planner serve --prometheus ${GRAFANA}/api/datasources/proxy/uid/${DS_UID} --bearer-token-file grafana-token \
+        --namespace ${NAMESPACE} --kube-state-metrics --engine vllm --engine-args "${ENGINE_ARGS}"
   recordings:
     note: |
       From recordings you saved with the record guide. Put each recording `generate` wrote (run.jsonl.gz) in one

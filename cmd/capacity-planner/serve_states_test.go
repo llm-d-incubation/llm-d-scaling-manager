@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/whatifapi"
 )
 
@@ -155,6 +156,7 @@ func TestKeptReplayKeyNamesEveryOption(t *testing.T) {
 		"a replay switch (prefillVPPlateau)":  func(r *whatifapi.InputsRequest) { r.PrefillVPPlateau = true },
 		"a replay switch (prefillHitAtCount)": func(r *whatifapi.InputsRequest) { r.PrefillHitAtCount = true },
 		"a replay switch (experimentalTTFT)":  func(r *whatifapi.InputsRequest) { r.ExperimentalTTFT = true },
+		"a replay switch (stepMinuteMixture)": func(r *whatifapi.InputsRequest) { on := !whatif.DefaultStepMinuteMixture; r.StepMinuteMixture = &on },
 		"a cycle the replay did not read": func(r *whatifapi.InputsRequest) {
 			r.Source = &whatifapi.SourceRequest{Kind: whatifapi.SourceRecording, Name: "rec.jsonl.gz", Cycle: 100}
 		},
@@ -221,6 +223,7 @@ var keptReplayFields = map[string]string{
 	"PrefillChunkedTailPS":        "key: a replay switch",
 	"PrefillQueueTail":            "key: a replay switch",
 	"PrefillV3":                   "key: a replay switch",
+	"StepMinuteMixture":           "key: a replay switch",
 	"DecodeLoopGain":              "state: priced from the state",
 	"TTFTModel":                   "state: every series is collected (seriesWantAll)",
 	"TPOTModel":                   "state: every series is collected (seriesWantAll)",

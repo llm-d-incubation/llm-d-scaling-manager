@@ -20,7 +20,31 @@ import (
 // leaves standing where it cannot read a line.
 func fallbackOff(t *testing.T) {
 	t.Helper()
-	testReplaySwitches = map[string]map[string]bool{learnreplay.PackageSaturation: {saturation.SwitchDecodeFallbackLine: false}}
+	lineSwitches(t, map[string]bool{saturation.SwitchDecodeFallbackLine: false})
+}
+
+// pinnedLineOff is fallbackOff with saturation.SwitchITLLineMeanFillSEGate
+// off too: a test of what a decode pinned on the default intercept
+// (PinnedDefaultB) answers. Its recordings (ttft-three-pods and the
+// staircases) are pinned by the gate on the fill's spread; the gate on the
+// slope's error, which the planner runs, forms each a line of its own, so
+// the premise needs the spread gate.
+func pinnedLineOff(t *testing.T) {
+	t.Helper()
+	lineSwitches(t, map[string]bool{saturation.SwitchDecodeFallbackLine: false, saturation.SwitchITLLineMeanFillSEGate: false})
+}
+
+// spreadGateLine runs t with saturation.SwitchITLLineMeanFillSEGate off: the
+// decode line gated on the fill's spread, as before the switch.
+func spreadGateLine(t *testing.T) {
+	t.Helper()
+	lineSwitches(t, map[string]bool{saturation.SwitchITLLineMeanFillSEGate: false})
+}
+
+// lineSwitches runs t with the saturation replay switches set.
+func lineSwitches(t *testing.T, set map[string]bool) {
+	t.Helper()
+	testReplaySwitches = map[string]map[string]bool{learnreplay.PackageSaturation: set}
 	t.Cleanup(func() { testReplaySwitches = nil })
 }
 
@@ -102,4 +126,91 @@ func TestDecodeFallback_LeavesAFittedOrStatedLineAlone(t *testing.T) {
 	vs, err = (&answerFlags{}).decodeVariants(agg)
 	require.NoError(t, err)
 	assert.Nil(t, vs[0].fallback, "an aggregated variant's line carries its prefill: left as it is")
+}
+
+// classTables runs t with the per-class fallback bands and the class
+// priors set.
+func classTables(t *testing.T, bands []whatif.FallbackBand, priors []whatif.DecodePrior) {
+	t.Helper()
+	ob, op := whatif.DecodeFallbackBands, whatif.DecodeClassPriors
+	whatif.DecodeFallbackBands, whatif.DecodeClassPriors = bands, priors
+	t.Cleanup(func() { whatif.DecodeFallbackBands, whatif.DecodeClassPriors = ob, op })
+}
+
+// With saturation.SwitchDecodeFallbackBandByClass, a fallback figure carries
+// its class's band on its basis (the wire reads it); off, none, and the
+// wire reads whatif.DecodeFallbackBand as before.
+func TestDecodeFallback_TheBandIsTheClasses(t *testing.T) {
+	classTables(t, []whatif.FallbackBand{{Cell: "", Factor: 1.9, Coverage: 0.9, Figures: 50, Recordings: 7, Clusters: 7,
+		Calibration: whatif.EstimateCalibratedPooled}}, nil)
+	for _, byClass := range []bool{false, true} {
+		st := narrowFleetState(itl.Model{}, "", true)
+		st.DecodeFallbackBandByClass = byClass
+		vs, err := (&answerFlags{}).decodeVariants(st)
+		require.NoError(t, err)
+		pv := vs[0]
+		require.NotNil(t, pv.fallback)
+		a, ok := pv.qualify(rateAt(pv, 30)).(whatif.Answer)
+		require.True(t, ok)
+		if !byClass {
+			assert.Nil(t, a.Basis.DecodeBand, "off, the basis names no class band")
+			continue
+		}
+		require.NotNil(t, a.Basis.DecodeBand)
+		assert.InDelta(t, 1.9, a.Basis.DecodeBand.Factor, 0)
+		assert.Contains(t, pv.fallbackWords(), "1.90")
+	}
+}
+
+// With saturation.SwitchDecodeClassPrior, a decode the fallback line cannot
+// price (two readings, under itl.FallbackMinReadings) is priced on its
+// class's prior through its latest readings, flagged DecodeClassPrior with
+// the prior's rate band; off, it stays refused.
+func TestDecodeFallback_TheClassPriorWhereTheFallbackRefuses(t *testing.T) {
+	classTables(t, nil, []whatif.DecodePrior{{Cell: "", Ratio: 3, Rate: whatif.FallbackBand{Factor: 2.2, Coverage: 0.9,
+		Clusters: 6, Source: whatif.EstimateDecodeClassPrior}, Mu: whatif.FallbackBand{Factor: 1.4, Clusters: 6}}})
+	for _, prior := range []bool{false, true} {
+		st := narrowFleetState(itl.Model{}, "", true)
+		st.Variants[0].Readings.All = st.Variants[0].Readings.All[:2]
+		st.DecodeClassPrior = prior
+		vs, err := (&answerFlags{}).decodeVariants(st)
+		require.NoError(t, err)
+		pv := vs[0]
+		assert.Nil(t, pv.fallback, "premise: the fallback refuses two readings")
+		r := pv.qualify(rateAt(pv, 20))
+		if !prior {
+			_, refused := r.(whatif.Unanswerable)
+			assert.True(t, refused, "off, the decode stays refused")
+			assert.Nil(t, pv.prior)
+			continue
+		}
+		require.NotNil(t, pv.prior)
+		assert.InDelta(t, 3, pv.decode.Line.A/pv.decode.Line.B, 1e-9, "the class's ratio")
+		a, ok := r.(whatif.Answer)
+		require.True(t, ok, "on, decode is priced")
+		assert.True(t, slices.Contains(a.Flags, whatif.DecodeClassPrior), "flags %v", a.Flags)
+		require.NotNil(t, a.Basis.DecodeBand)
+		assert.Equal(t, whatif.EstimateDecodeClassPrior, a.Basis.DecodeBand.EstimateSourceOf())
+		assert.Contains(t, pv.fallbackWords(), "class prior")
+	}
+}
+
+// Enough readings that give no line with a positive slope are evidence
+// against any line: the prior does not overrule them, and decode stays
+// refused.
+func TestDecodeFallback_ThePriorDoesNotOverruleAFlatWindow(t *testing.T) {
+	classTables(t, nil, []whatif.DecodePrior{{Cell: "", Ratio: 3, Rate: whatif.FallbackBand{Factor: 2.2, Clusters: 6}}})
+	st := narrowFleetState(itl.Model{}, "", true)
+	st.DecodeClassPrior = true
+	d := &st.Variants[0]
+	d.BelowBandITL, d.BelowBandFill = 0, 0
+	for i := range d.Readings.All {
+		d.Readings.All[i].ITLSec = 0.02
+	}
+	vs, err := (&answerFlags{}).decodeVariants(st)
+	require.NoError(t, err)
+	assert.Nil(t, vs[0].fallback, "premise: a flat window gives no fallback line")
+	assert.Nil(t, vs[0].prior, "a flat window of ten readings priced on the prior")
+	_, refused := vs[0].qualify(rateAt(vs[0], 20)).(whatif.Unanswerable)
+	assert.True(t, refused)
 }

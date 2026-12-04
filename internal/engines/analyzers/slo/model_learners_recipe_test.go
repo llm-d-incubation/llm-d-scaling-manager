@@ -24,7 +24,7 @@ func TestModelLearners_ThePlannerRecipeReachesTheFit(t *testing.T) {
 	assert.False(t, a.v2NLLine, "off from the constructor")
 	assert.False(t, a.v2KVHold, "off from the constructor")
 	assert.False(t, a.v2RemainderSpread, "off from the constructor")
-	assert.Equal(t, modelMixtureSwitches, a.mixtureSwitches(), "every switch off: the fit as before")
+	assert.Equal(t, modelMixtureSwitches, v2FixesOff(t, a).mixtureSwitches(), "every switch off: the fit as before")
 
 	t0 := time.Date(2026, 11, 29, 0, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
@@ -39,7 +39,7 @@ func TestModelLearners_ThePlannerRecipeReachesTheFit(t *testing.T) {
 		for _, on := range []bool{false, true} {
 			clk := clocktesting.NewFakePassiveClock(t0)
 			a := tableOff(t, New(nil, nil).WithClock(clk).WithModelRefits(ModelRefitEvery, false))
-			asked := emptyGateFits(a)
+			asked := emptyGateFits(v2FixesOff(t, a))
 			require.NoError(t, a.SetSwitchesForReplay(map[string]bool{tc.name: on}))
 			refitWithAFitInUse(t, a, clk, t0)
 			require.NotEmpty(t, *asked)

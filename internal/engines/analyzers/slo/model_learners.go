@@ -47,7 +47,8 @@ import (
 //     steps inside the planner's tolerance (HeldOutPasses). With
 //     SwitchV2EmptyGateAbstains, folds that scored no step do not pass; with
 //     SwitchV2HeldOutFoldSpread, the TTFT folds are scored at a spread
-//     calibrated inside each fold, not on the steps they score.
+//     calibrated inside each fold, not on the steps they score; with
+//     SwitchV2ShareLoadCurve, v2's share profile is read at the load.
 //   - hold or forget: a refit that does not pass keeps the last fit that
 //     did for ModelHoldFor; the window is forgotten when the model's prefill
 //     or decode variant, or its engine arguments, change, on the forget
@@ -174,6 +175,11 @@ type modelWindow struct {
 	// unread with the switch off.
 	pods       []rolePods
 	decodeRole string
+	// agg says the window is an aggregated model's (no prefill variant,
+	// its cycles' pods of the both role) priced by the aggregated chunked
+	// TTFT (SwitchV2AggChunked): its TTFT is priced on the decode variant,
+	// the aggregated pods. False with the switch off.
+	agg bool
 
 	// below is the readings below the band the model's cycles kept, each
 	// variant's, for the TPOT mean's floor (SwitchTPOTBelowBand,
@@ -252,18 +258,19 @@ type ModelPrefillAsk struct {
 // on a fit whose held-out folds scored no step. Off, as before, such a fit
 // passes (HeldOutPasses, tpotFoldsPass) and is used. On, it does not pass:
 // a gate with no evidence is no gate, and the refit is treated as one that
-// does not pass, so the last fit that did is held for ModelHoldFor. Off
-// from the constructor; the planner's replay turns it on
-// (learnreplay.PlannerSwitches).
+// does not pass, so the last fit that did is held for ModelHoldFor. On
+// from the constructor (v0.14.1: the v2 figures only report in the
+// controller) and in the planner's replay (learnreplay.PlannerSwitches).
 const SwitchV2EmptyGateAbstains = "slo-v2-empty-gate-abstains"
 
 // SwitchV2HeldOutFoldSpread is the replay switch for the TTFT learner's
 // held-out folds priced at a spread calibrated inside each fold
 // (whatif.RankMixtureSwitches.HeldOutFoldSpread). Off, as before, the folds
 // are priced at the window's spread, which was calibrated on the p90s of
-// the very steps they score. Off from the constructor; the planner fits
-// with it on (whatif.DefaultRankMixtureHeldOutFoldSpread), and its replay
-// turns it on (learnreplay.PlannerSwitches).
+// the very steps they score. On from the constructor (v0.14.1: the v2
+// figures only report in the controller); the planner fits with it on
+// (whatif.DefaultRankMixtureHeldOutFoldSpread), and its replay turns it on
+// (learnreplay.PlannerSwitches).
 const SwitchV2HeldOutFoldSpread = "slo-v2-held-out-fold-spread"
 
 // SwitchV2MeasuredShape and SwitchV2FitP90Closure are the replay switches
@@ -333,6 +340,16 @@ const SwitchV2Structural = "slo-v2-structural"
 // keeps the pod token rows (windowCycle) and a refit holds costs as with
 // SwitchV2Structural.
 const SwitchV2StructuralLevel = "slo-v2-structural-level"
+
+// SwitchV2ShareLoadCurve is the replay switch for the TTFT learner's v2
+// share profile read at the load asked, off the fit window's busiest share
+// against the load per rank (whatif.RankMixtureSwitches.ShareLoadCurve,
+// issue llm-d-incubation/llm-d-scaling-manager#482). Off, as before, v2
+// prices every rate at the fit window's mean profile. Off from the
+// constructor; the planner's replay sets it to the planner's default
+// (whatif.DefaultRankMixtureShareLoadCurve, learnreplay.PlannerSwitches).
+// Carrying it to the controller is tracked under #169.
+const SwitchV2ShareLoadCurve = "slo-v2-share-load-curve"
 
 // HeldOutPasses says a TTFT fit's held-out folds put at least
 // ModelMinHeldOutShare of their steps within the tolerance; a fit with no
@@ -478,6 +495,7 @@ func (a *Analyzer) observeModelLocked(in domain.AnalyzerInput, router *domain.Ro
 	}
 	a.noteBelowBandLocked(w, in, now)
 	c := whatif.FitCycleAcceptedAtMost(in, ownedRouter(router, a.keepsProcessing()), now, pv, dv, a.maxAcceptedFor(in.Namespace, in.ModelID))
+	w.agg = a.v2AggChunked && pv == "" && dv != "" && c.Mixture.Aggregated
 	if len(c.Mixture.Ranks) == 0 && len(c.Decode.Groups) == 0 && len(c.Decode.Output) == 0 {
 		w.counts[modelIdle]++
 	} else {
@@ -485,7 +503,7 @@ func (a *Analyzer) observeModelLocked(in domain.AnalyzerInput, router *domain.Ro
 		// the last one kept is priced only.
 		if n := len(w.cycles); n == 0 || c.At.Sub(w.cycles[n-1].At) >= ModelCycleSpacing {
 			w.counts[modelAdmitted]++
-			a.keepModelCycle(w, windowCycle(c, a.v2Structural || a.v2StructuralLevel))
+			a.keepModelCycle(w, windowCycleKeeping(c, a.v2Structural || a.v2StructuralLevel, w.agg))
 		}
 	}
 	w.trim(now)
@@ -585,8 +603,17 @@ func ownedRouter(r *domain.RouterLatency, processing bool) *domain.RouterLatency
 // (SwitchV2Structural, SwitchV2StructuralLevel): off, the window holds what
 // it held before it.
 func windowCycle(c whatif.FitCycle, tokenRows bool) whatif.FitCycle {
+	return windowCycleKeeping(c, tokenRows, false)
+}
+
+// windowCycleKeeping is windowCycle, keeping the aggregated ranks' decode
+// side (whatif.MixtureCycle.RankDecodes) where rankDecodes says the
+// aggregated chunked TTFT reads them (modelWindow.agg).
+func windowCycleKeeping(c whatif.FitCycle, tokenRows, rankDecodes bool) whatif.FitCycle {
 	c.Mixture.RouterProcessingHist = nil
-	c.Mixture.RankDecodes = nil
+	if !rankDecodes {
+		c.Mixture.RankDecodes = nil
+	}
 	if !tokenRows {
 		c.Mixture.TokenRows = nil
 	}
@@ -609,6 +636,7 @@ func (a *Analyzer) refitModel(namespace, modelID string, w *modelWindow, now tim
 	cycles, steps, asSteps := slices.Clone(w.cycles), slices.Clone(w.steps), a.v2WindowEvidence
 	pv, dv := w.prefill, w.decode
 	prefillPods := w.lastPrefillPods
+	agg := w.agg
 	held := a.structuralHeld(w.ttft.fit)
 	var sel *modelChoice
 	if a.classTable {
@@ -624,7 +652,14 @@ func (a *Analyzer) refitModel(namespace, modelID string, w *modelWindow, now tim
 	if asSteps {
 		steps = append(steps, openSteps(cycles, steps)...)
 	}
-	tt, tp, defaultRatio := a.fitModel(namespace, modelID, pv, dv, cycles, steps, asSteps, held, sel)
+	var tt whatif.MixtureWindowFit
+	var tp whatif.TPOTWindowFit
+	var defaultRatio [2]float64
+	if agg {
+		tt, tp, defaultRatio = a.fitAggModel(namespace, modelID, dv, cycles, steps, asSteps, held, sel)
+	} else {
+		tt, tp, defaultRatio = a.fitModel(namespace, modelID, pv, dv, cycles, steps, asSteps, held, sel)
+	}
 	overBudget := timed && time.Since(start) > ModelFitBudget
 
 	a.mu.Lock()
@@ -706,17 +741,75 @@ const (
 // controller is tracked under #169.
 var modelMixtureSwitches = whatif.RankMixtureSwitches{Stratified: whatif.DefaultRankMixtureStratified}
 
+// SwitchV2AggChunked is the replay switch for the TTFT learner fitting the
+// aggregated model in its chunked-prefill step form on a model with no
+// prefill role (whatif.RankMixtureSwitches Agg and AggChunked, issue #636):
+// the window keeps the aggregated ranks' decode side, the fit prices on
+// the aggregated pods, and the prefill ask is their count. The capacity
+// planner fits the same model (--experimental-ttft=v2agg with
+// --rank-mixture-agg-chunked). Off from the constructor, and off in the
+// planner's replay too (learnreplay.PlannerSwitches,
+// whatif.DefaultRankMixtureAggChunked): it failed its pre-registered DEV
+// score, so it stays an off switch. The class table holds no aggregated TTFT
+// model, so with SwitchClassTable on the aggregated cell stays classic.
+const SwitchV2AggChunked = "slo-v2-agg-chunked"
+
+// fitAggModel is fitModel for an aggregated window (modelWindow.agg): the
+// TTFT learner fits the aggregated chunked form on the cycles, on the
+// aggregated variant dv's engine flags, and the TPOT learner as fitModel
+// fits it. The class table's aggregated cell (sel) holds no TTFT model, so
+// with it the TTFT stays classic; kept steps carry no ranks' decode side,
+// so a window of steps abstains.
+func (a *Analyzer) fitAggModel(namespace, modelID, dv string, cycles []whatif.FitCycle, steps []whatif.FitStep, asSteps bool,
+	held *whatif.StructuralCosts, sel *modelChoice) (tt whatif.MixtureWindowFit, tp whatif.TPOTWindowFit, defaultRatio [2]float64) {
+	var chosen whatif.ModelSelection
+	if sel != nil {
+		chosen = sel.ttft
+	}
+	_, tp, defaultRatio = a.fitModel(namespace, modelID, "", dv, cycles, steps, asSteps, held, sel)
+	if sel != nil {
+		// fitModel's TTFT is a P/D fleet's, abstained with no prefill
+		// variant: the aggregated fit below answers in its place.
+		sel.ttft = chosen
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			ctrl.Log.WithName("slo").Error(fmt.Errorf("panic: %v\n%s", r, debug.Stack()),
+				"v2 aggregated TTFT: the refit failed; the fit in use is held", "namespace", namespace, "modelID", modelID)
+			tt = whatif.MixtureWindowFit{Fitted: whatif.AbstainedRankMixture(fmt.Sprintf("the refit failed: %v", r))}
+		}
+	}()
+	switch {
+	case sel != nil && sel.ttft.Model != string(whatif.QueueRankMixtureAgg):
+		tt = whatif.MixtureWindowFit{Fitted: whatif.AbstainedRankMixture(sel.ttft.Reason)}
+	case asSteps:
+		tt = whatif.MixtureWindowFit{Fitted: whatif.AbstainedRankMixture("the aggregated TTFT fits on the window's cycles; its kept steps carry no ranks' decode side")}
+	default:
+		sw := a.mixtureSwitches()
+		sw.Agg, sw.AggChunked = true, true
+		p := a.engineParams(namespace, modelID, dv)
+		if e := whatif.AggEngineOf(p); e != nil {
+			sw.Engine = *e
+		}
+		tt = a.fitMixtureWindow(cycles, ModelStep, p.PrefillSlots(), modelHeldOutTolerance, sw)
+	}
+	if sel != nil {
+		sel.ttft = sel.ttft.Abstained(tt.Abstained())
+	}
+	return tt, tp, defaultRatio
+}
+
 // mixtureSwitches is the TTFT learner's fit switches: modelMixtureSwitches
 // with the analyzer's v2 switches set (SwitchV2HeldOutFoldSpread,
-// SwitchV2NLLine, SwitchV2KVHold, SwitchV2RemainderSpread, and v2's tail
-// switches SwitchV2MeasuredShape, SwitchV2FitP90Closure and
-// SwitchV2KVWaitMean, SwitchV2PerRequestSlope, SwitchV2SlowestPod and
-// SwitchV2Structural and SwitchV2StructuralLevel, off from the constructor
-// under #169). The planner
+// SwitchV2ShareLoadCurve, SwitchV2NLLine, SwitchV2KVHold,
+// SwitchV2RemainderSpread, and v2's tail switches SwitchV2MeasuredShape,
+// SwitchV2FitP90Closure and SwitchV2KVWaitMean, SwitchV2PerRequestSlope,
+// SwitchV2SlowestPod and SwitchV2Structural and SwitchV2StructuralLevel,
+// off from the constructor under #169). The planner
 // fits the same struct from its own flags (whatifapi.TTFTModelOptions).
 func (a *Analyzer) mixtureSwitches() whatif.RankMixtureSwitches {
 	sw := modelMixtureSwitches
-	sw.HeldOutFoldSpread = a.v2HeldOutFoldSpread
+	sw.HeldOutFoldSpread, sw.ShareLoadCurve = a.v2HeldOutFoldSpread, a.v2ShareLoadCurve
 	sw.NLLine, sw.KVHold, sw.RemainderSpread = a.v2NLLine, a.v2KVHold, a.v2RemainderSpread
 	sw.MeasuredShape, sw.FitP90Closure = a.v2MeasuredShape, a.v2FitP90Closure
 	sw.KVWaitMean = a.v2KVWaitMean
@@ -837,12 +930,16 @@ func (a *Analyzer) fitModel(namespace, modelID, pv, dv string, cycles []whatif.F
 // objective's coverage. Callers hold a.mu.
 func (a *Analyzer) priceModelLocked(w *modelWindow, in domain.AnalyzerInput, c *whatif.FitCycle, now time.Time) {
 	w.now = modelFigures{ttftReason: constants.SLOModelPriced, tpotReason: constants.SLOModelPriced}
-	pods := servingPods(in.ReplicaMetrics, w.prefill)
+	pods := servingPods(in.ReplicaMetrics, w.ttftVariant())
 	w.lastPrefillPods = pods
 	tt := &w.ttft
 	span := w.span()
 	switch {
-	case w.prefill == "":
+	case w.ttftVariant() == "":
+		w.now.ttftReason = constants.SLOModelAbstained
+	case w.agg && tt.fittedAt.IsZero():
+		// The aggregated chunked TTFT's window minimum is in data terms
+		// (whatif.MinAggFitSteps), not hours: an unfitted one abstained.
 		w.now.ttftReason = constants.SLOModelAbstained
 	case tt.fittedAt.IsZero() && span < whatif.MinSpreadFitWindow:
 		w.now.ttftReason = constants.SLOModelWindowShort
@@ -872,6 +969,16 @@ func (a *Analyzer) priceModelLocked(w *modelWindow, in domain.AnalyzerInput, c *
 	case w.tpot.fittedAt.IsZero():
 		w.now.tpotReason = constants.SLOModelAbstained
 	}
+}
+
+// ttftVariant is the variant whose pods the v2 TTFT is priced on: the
+// prefill variant, or, on an aggregated window priced by the aggregated
+// chunked TTFT (agg), the aggregated pods' variant.
+func (w *modelWindow) ttftVariant() string {
+	if w.agg {
+		return w.decode
+	}
+	return w.prefill
 }
 
 // span is the time the window's cycles cover.
@@ -1034,7 +1141,7 @@ func (a *Analyzer) ModelPrefillAsk(namespace, modelID string) (ModelPrefillAsk, 
 	if w == nil || w.observed != a.cycle || !w.now.askOK {
 		return ModelPrefillAsk{}, false
 	}
-	return ModelPrefillAsk{Variant: w.prefill, Pods: w.now.ask}, true
+	return ModelPrefillAsk{Variant: w.ttftVariant(), Pods: w.now.ask}, true
 }
 
 // ModelFit is a model's v2 learners' last refit, as RefitModel returns it:

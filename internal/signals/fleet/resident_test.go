@@ -36,3 +36,28 @@ func TestResidentRead(t *testing.T) {
 		}
 	}
 }
+
+// ResidentLengths reads the short-window pair where both are read, the long
+// one otherwise, and never one half of each.
+func TestResidentLengths(t *testing.T) {
+	for name, c := range map[string]struct {
+		rm     domain.ReplicaMetrics
+		il, ol float64
+		ok     bool
+	}{
+		"short pair": {domain.ReplicaMetrics{AvgInputTokens: 611, AvgOutputTokens: 1417,
+			AvgInputTokensRecent: 1994, AvgOutputTokensRecent: 1998}, 1994, 1998, true},
+		"short output alone": {domain.ReplicaMetrics{AvgInputTokens: 611, AvgOutputTokens: 1417,
+			AvgOutputTokensRecent: 1998}, 611, 1417, true},
+		"long only":  {domain.ReplicaMetrics{AvgInputTokens: 100, AvgOutputTokens: 1200}, 100, 1200, true},
+		"no output":  {domain.ReplicaMetrics{AvgInputTokens: 100}, 0, 0, false},
+		"NaN output": {domain.ReplicaMetrics{AvgInputTokens: 100, AvgOutputTokens: math.NaN()}, 0, 0, false},
+		"Inf short": {domain.ReplicaMetrics{AvgInputTokens: 100, AvgOutputTokens: 1200,
+			AvgInputTokensRecent: math.Inf(1), AvgOutputTokensRecent: 5}, 100, 1200, true},
+	} {
+		il, ol, ok := ResidentLengths(c.rm)
+		if il != c.il || ol != c.ol || ok != c.ok {
+			t.Errorf("%s: %g, %g, %v; want %g, %g, %v", name, il, ol, ok, c.il, c.ol, c.ok)
+		}
+	}
+}

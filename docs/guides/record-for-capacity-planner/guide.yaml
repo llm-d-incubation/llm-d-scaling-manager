@@ -126,7 +126,7 @@ manual:
       vllm:request_prompt_tokens_count vllm:request_prompt_tokens_bucket vllm:request_generation_tokens_sum
       vllm:request_generation_tokens_count vllm:request_generation_tokens_bucket vllm:prefix_cache_hits_total
       vllm:prefix_cache_queries_total vllm:external_prefix_cache_hits_total vllm:external_prefix_cache_queries_total
-      vllm:prompt_tokens_cached_by_source_total vllm:request_prefill_kv_computed_tokens_sum
+      vllm:prompt_tokens_cached_by_source_total vllm:prompt_tokens_by_source_total vllm:request_prefill_kv_computed_tokens_sum
       vllm:request_prefill_kv_computed_tokens_bucket vllm:request_inference_time_seconds_sum
       vllm:request_inference_time_seconds_count vllm:time_to_first_token_seconds_sum
       vllm:time_to_first_token_seconds_count vllm:time_to_first_token_seconds_bucket
@@ -138,7 +138,8 @@ manual:
       vllm:request_prefill_time_seconds_bucket vllm:request_decode_time_seconds_bucket
       vllm:nixl_xfer_time_seconds_bucket
       vllm:kv_offload_load_bytes_total vllm:kv_offload_load_time_total vllm:kv_offload_tiering_read_bytes_total
-      vllm:kv_offload_tiering_read_time_total vllm:num_preemptions_total
+      vllm:kv_offload_tiering_read_time_total vllm:kv_offload_store_bytes_total vllm:kv_offload_store_time_total
+      vllm:kv_offload_config_info vllm:num_preemptions_total
       vllm:spec_decode_num_accepted_tokens_total vllm:e2e_request_latency_seconds_sum
       vllm:e2e_request_latency_seconds_count http_request_duration_seconds_sum http_request_duration_seconds_count
       sglang:token_usage sglang:max_total_num_tokens sglang:inter_token_latency_seconds_sum
@@ -177,6 +178,9 @@ manual:
       kube_pod_info kube_pod_owner kube_replicaset_owner kube_pod_labels kube_pod_status_phase
       kube_pod_status_ready kube_pod_status_ready_time kube_pod_created kube_pod_start_time
       kube_pod_deletion_timestamp kube_pod_container_resource_requests kube_node_labels
+      kube_pod_container_resource_limits container_cpu_usage_seconds_total
+      container_cpu_cfs_throttled_periods_total container_cpu_cfs_periods_total
+      container_memory_working_set_bytes container_memory_rss
       kube_deployment_spec_replicas kube_pod_container_info kube_deployment_annotations
       kube_horizontalpodautoscaler_info kube_horizontalpodautoscaler_labels
       kube_horizontalpodautoscaler_spec_min_replicas kube_horizontalpodautoscaler_spec_max_replicas

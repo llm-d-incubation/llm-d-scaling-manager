@@ -31,3 +31,25 @@ func ResidentRead(rm domain.ReplicaMetrics, minK float64) (tokens float64, runni
 	}
 	return rm.KvUsageInstant * float64(rm.TotalKvCapacityTokens), rm.RunningRequests, true
 }
+
+// ResidentLengths is the mean prompt and output lengths of the requests a
+// resident reading of rm (ResidentRead) counts, and whether rm read any: its
+// short-window means (AvgInputTokensRecent and AvgOutputTokensRecent, read
+// together or not at all) where both are positive, else its long-window ones
+// (AvgInputTokens, AvgOutputTokens) where the output is. The reading is an
+// instant one, and across a change of shape the long window still holds the
+// shape before it (domain.ReplicaMetrics.AvgInputTokensRecent), so the short
+// one is the nearer description of the requests resident now. The capacity
+// planner reads the context of its resident reading from them
+// (saturation.SwitchKVResidentOwnContext).
+func ResidentLengths(rm domain.ReplicaMetrics) (il, ol float64, ok bool) {
+	if rm.AvgInputTokensRecent > 0 && rm.AvgOutputTokensRecent > 0 &&
+		!math.IsInf(rm.AvgInputTokensRecent, 0) && !math.IsInf(rm.AvgOutputTokensRecent, 0) {
+		return rm.AvgInputTokensRecent, rm.AvgOutputTokensRecent, true
+	}
+	if rm.AvgOutputTokens > 0 && rm.AvgInputTokens >= 0 && !math.IsInf(rm.AvgOutputTokens, 0) &&
+		!math.IsInf(rm.AvgInputTokens, 0) {
+		return rm.AvgInputTokens, rm.AvgOutputTokens, true
+	}
+	return 0, 0, false
+}

@@ -207,8 +207,9 @@ func (f *answerFlags) experimentalReport(ctx context.Context, rep *whatifapi.Rep
 	if err != nil {
 		return err
 	}
+	v3 := f.prefillV3
 	req := whatifapi.InputsRequest{Model: f.model, PrefillVariant: f.prefillVariant, DecodeVariant: f.variant, PrefillVPPlateau: f.vpPlateau,
-		PrefillHitAtCount: f.hitAtCount, PrefillVPServiceLine: f.vpServiceLine, PrefillChunkedTailPS: f.chunkedTailPS, PrefillQueueTail: f.queueTail || f.prefillV3, PrefillV3: f.prefillV3, PrefillFLoadCurve: f.fLoadCurve, DecodeLoopGain: f.decodeLoopGain, StepMinuteMixture: stepMinuteRequest(f.stepMinuteMixture),
+		PrefillHitAtCount: f.hitAtCount, PrefillVPServiceLine: f.vpServiceLine, PrefillChunkedTailPS: f.chunkedTailPS, PrefillQueueTail: f.queueTail, PrefillV3: &v3, PrefillFLoadCurve: f.fLoadCurve, DecodeLoopGain: f.decodeLoopGain, StepMinuteMixture: stepMinuteRequest(f.stepMinuteMixture),
 		Source: &whatifapi.SourceRequest{Kind: whatifapi.SourceRecording, Name: filepath.Base(f.recording), Cycle: cycle}}
 	if f.rankMixtureTTFT {
 		req.TTFTModel = rankMixtureModel(f.rankMixtureNLLine, f.rankMixtureAgg)
@@ -260,12 +261,9 @@ func aggEngineOf(res *whatifapi.Resolved) *whatif.AggEngine {
 	if !ok {
 		return nil
 	}
-	p := variantParams(s.st, res.Inputs.Fleet.Decode.Variant)
-	if p == nil || (!p.MaxNumSeqsSet && p.MaxNumBatchedTokens <= 0) {
-		return nil
-	}
-	return &whatif.AggEngine{Read: true, Slots: p.PrefillSlots(), Chunked: p.ChunkedPrefillEnabled, Budget: max(p.MaxNumBatchedTokens, 0),
-		DataParallel: p.DataParallelSize, ExpertParallel: p.ExpertParallel}
+	// The slo analyzer reads the same flags with the same call
+	// (slo.SwitchV2AggChunked).
+	return whatif.AggEngineOf(variantParams(s.st, res.Inputs.Fleet.Decode.Variant))
 }
 
 // rankMixtureValue is the --experimental-ttft value the answer was asked

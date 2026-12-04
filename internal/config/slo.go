@@ -33,6 +33,14 @@ const DefaultTTFTPercentile = 90
 type SLOPolicy struct {
 	TPOT *SLOObjective `yaml:"tpot,omitempty"`
 	TTFT *SLOObjective `yaml:"ttft,omitempty"`
+	// E2E is an end-to-end target for the requests sent with no stream,
+	// whose first byte is their whole response: they are not in the TTFT,
+	// which is the streamed requests', and are judged against this alone. A
+	// PERCENTILE, as TTFT is (DefaultTTFTPercentile where none is named).
+	// Read with the TTFT pricing only (a TTFT target set), and only where
+	// the non-streamed requests are priced apart (slo-ttft-stream-split);
+	// unset, no replica is added for their latency.
+	E2E *SLOObjective `yaml:"e2e,omitempty" learnrec:"omitzero"`
 	// FlowControl declares whether the EPP's flowControl feature gate is on,
 	// as deployed. Empty is unset: the state is inferred from the router's
 	// flow-control series, and an inferred off is flagged, because a scrape
@@ -97,7 +105,19 @@ func (d *SLODuration) UnmarshalYAML(node *yaml.Node) error {
 
 // Empty reports whether the policy sets no objective at all.
 func (s *SLOPolicy) Empty() bool {
-	return s == nil || (s.TPOT == nil && s.TTFT == nil)
+	return s == nil || (s.TPOT == nil && s.TTFT == nil && s.E2E == nil)
+}
+
+// E2EPercentile is the end-to-end objective's percentile with its default
+// applied (DefaultTTFTPercentile), or 0 when there is no such objective.
+func (s *SLOPolicy) E2EPercentile() int {
+	if s == nil || s.E2E == nil {
+		return 0
+	}
+	if s.E2E.Percentile == 0 {
+		return DefaultTTFTPercentile
+	}
+	return int(s.E2E.Percentile)
 }
 
 // TTFTPercentile is the TTFT objective's percentile with its default applied,
@@ -132,6 +152,14 @@ func (s *SLOPolicy) Validate() error {
 		}
 		if p := s.TTFT.Percentile; p != 0 && (p < 50 || p > 99) {
 			return fmt.Errorf("ttft.percentile must be between 50 and 99, got %d", p)
+		}
+	}
+	if s.E2E != nil {
+		if s.E2E.Target.Duration <= 0 {
+			return errors.New("e2e.target must be a positive duration")
+		}
+		if p := s.E2E.Percentile; p != 0 && (p < 50 || p > 99) {
+			return fmt.Errorf("e2e.percentile must be between 50 and 99, got %d", p)
 		}
 	}
 	switch s.FlowControl {
@@ -175,6 +203,10 @@ func (c ScalingPolicy) WithDefaultSLO(s *SLOPolicy) ScalingPolicy {
 		o := *s.TTFT
 		slo.TTFT = &o
 	}
+	if s.E2E != nil {
+		o := *s.E2E
+		slo.E2E = &o
+	}
 	c.SLO = &slo
 	listed := slices.ContainsFunc(c.Analyzers, func(a AnalyzerScoreConfig) bool {
 		return a.EffectiveType() == sloAnalyzerName
@@ -212,6 +244,9 @@ func (c ScalingPolicy) WithSLO(s *SLOPolicy) ScalingPolicy {
 	if s.TTFT != nil {
 		merged.TTFT = s.TTFT
 	}
+	if s.E2E != nil {
+		merged.E2E = s.E2E
+	}
 	c.SLO = nil
 	return c.WithDefaultSLO(&merged)
 }
@@ -229,6 +264,9 @@ func (c ScalingPolicy) SLOSummary() string {
 	}
 	if c.SLO != nil && c.SLO.TTFT != nil {
 		parts = append(parts, fmt.Sprintf("ttft p%d<=%s", c.SLO.TTFTPercentile(), c.SLO.TTFT.Target))
+	}
+	if c.SLO != nil && c.SLO.E2E != nil {
+		parts = append(parts, fmt.Sprintf("e2e p%d<=%s (non-streamed)", c.SLO.E2EPercentile(), c.SLO.E2E.Target))
 	}
 	if len(parts) == 0 {
 		parts = append(parts, "no targets")

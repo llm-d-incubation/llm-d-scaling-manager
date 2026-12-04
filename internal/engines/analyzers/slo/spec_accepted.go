@@ -16,8 +16,9 @@ import (
 // No step accepts more than k, so such a count is not one a step produced.
 // Read as it is, it puts the token time ITL / (1 + alpha) under what a step
 // that accepted every draft takes, and the TPOT model prices low. Off, as
-// before, it is read as it is. Off from the constructor; the capacity
-// planner's replay turns it on (learnreplay.PlannerSwitches), for the
+// before, it is read as it is. On from the constructor (v0.14.1: it only
+// reports in the controller) and in the capacity planner's replay
+// (learnreplay.PlannerSwitches), for the
 // planner's own decode series and its line rows' sequence counts too. A row
 // of an engine whose flags state no k is read as it is either way.
 const SwitchSpecAcceptedAtMostK = "spec-accepted-at-most-k"

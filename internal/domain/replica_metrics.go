@@ -676,6 +676,46 @@ type ReplicaMetrics struct {
 	// pod having a kind only when every rank had it. Nil when none. Read by
 	// the capacity planner alone (slo.SwitchTTFTTierLoad).
 	KVTransferRates []KVTransferRate `learnrec:"omitzero"`
+	// KVTierTokens and KVTierBytes are the tokens and bytes the pod's KV
+	// offload tiers hold, as the engine states them
+	// (vllm:kv_offload_config_info's cpu_kv_cache_size_tokens and
+	// cpu_kv_cache_size_bytes labels, one series per tier): the sized tiers
+	// summed, each times the engine ranks behind the instance that state it,
+	// so the pod's whole, as TotalKvCapacityTokens is. A tier that states no
+	// size (a peer tier) adds nothing. Attached by instance, as
+	// cache_config_info is. Beside the GPU's KV they are the tier mode of
+	// the prefix hit's law (prefill.HitTier, whatif.PromptWindow.TierHit):
+	// the law sums a pod's tiers, so one figure holds them. Read only for a
+	// model whose variants' arguments name a KV connector or an offload;
+	// zero when absent.
+	KVTierTokens float64 `learnrec:"omitzero"`
+	KVTierBytes  float64 `learnrec:"omitzero"`
+	// DevShmKnown says the pod's spec was read for its /dev/shm mount (the
+	// controller lists the Pods; a recording read from series alone does
+	// not hold it), DevShmMemory that an emptyDir of medium Memory is
+	// mounted at /dev/shm in one of its containers, and DevShmSizeLimit
+	// that emptyDir's sizeLimit in bytes, 0 where it states none. The
+	// engine creates a KV offload tier as a /dev/shm mapping, so the
+	// memory row checks KVTierBytes against it (whatif.KVTierOverShm).
+	DevShmKnown     bool    `learnrec:"omitzero"`
+	DevShmMemory    bool    `learnrec:"omitzero"`
+	DevShmSizeLimit float64 `learnrec:"omitzero"`
+	// ExternalKVTransferTokenRate is the prompt tokens a second the pod took
+	// over its KV connector, over [1m], its ranks summed
+	// (vllm:prompt_tokens_by_source{source="external_kv_transfer"}): on a
+	// P/D decode pod, the tokens it pulled from prefill. The NIXL bytes over
+	// it are the bytes a pulled token takes (whatif.KVTransferOf). Known
+	// only when every rank read it.
+	ExternalKVTransferTokenRate      float64 `learnrec:"omitzero"`
+	ExternalKVTransferTokenRateKnown bool    `learnrec:"omitzero"`
+	// KVFetchInProgress is the KV loads the pod had in flight, the mean over
+	// [1m] summed over its ranks
+	// (vllm:num_requests_kv_fetch_by_stage{stage="in_progress"}, v0.32.0 and
+	// later, KV consumers only): the stage that waits on the link, where
+	// completed_waiting (LandedQueueLength) waits on this replica. Known only
+	// when every rank read it.
+	KVFetchInProgress      float64 `learnrec:"omitzero"`
+	KVFetchInProgressKnown bool    `learnrec:"omitzero"`
 
 	// --- Recorded for the TTFT model's parts, behind an option ---
 	//
@@ -714,11 +754,16 @@ const (
 	// KVTransferNIXL is a NixlConnector's transfers
 	// (vllm:nixl_bytes_transferred, nixl_xfer_time_seconds).
 	KVTransferNIXL = "nixl"
+	// KVTransferOffloadStore is the OffloadingConnector's stores from the
+	// GPU into its offload medium (vllm:kv_offload_store_bytes,
+	// _store_time): the rate the CPU tier is written at, whose bytes over
+	// it are the tier's horizon (whatif.KVTierRow).
+	KVTransferOffloadStore = "offload_store"
 )
 
 // KVTransferKinds are the kinds of KVTransferRate, sorted.
 func KVTransferKinds() []string {
-	return []string{KVTransferNIXL, KVTransferOffloadLoad, KVTransferTierRead}
+	return []string{KVTransferNIXL, KVTransferOffloadLoad, KVTransferOffloadStore, KVTransferTierRead}
 }
 
 // KVTransferRate is one kind of KV transfer on a pod

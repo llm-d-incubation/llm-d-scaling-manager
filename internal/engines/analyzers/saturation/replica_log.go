@@ -90,17 +90,21 @@ func splitEntries(entries []string, budget int) [][]string {
 // "<pod>=<capacity>/<bound>/<k2 source>", then, when they apply,
 // "/<P1-obs-* label>" for a saturated reading not recorded this cycle,
 // "/mu:<why>" for a decode replica with no derived mu, and "/bridge" for a
-// warm-pool Pod lent to the variant. The bound is k2 when the compute bound is
-// the smaller and k1 otherwise, the same rule as replica-capacity-decision's
-// boundBy, and "planner-fill" where the planner's fill priced the replica
-// (SwitchDecodeAtPlannerFill).
+// warm-pool Pod lent to the variant, and last "/sat:<resource>" for a
+// saturation event this cycle, the resource it names (whatif.NameSaturation;
+// reported only). The bound is k2 when the compute bound is the smaller and
+// k1 otherwise, the same rule as replica-capacity-decision's boundBy
+// (capacityBound), and "planner-fill" where the planner's fill priced the
+// replica (SwitchDecodeAtPlannerFill).
 func replicaSummary(rc capacity.ReplicaCapacity, muWhy string) string {
 	bound := "k1"
 	switch {
 	case rc.PlannerFill:
 		bound = boundPlannerFill
-	case rc.ComputeBoundCapacity < rc.MemoryBoundCapacity:
-		bound = "k2"
+	default:
+		if _, by := capacityBound(rc.MemoryBoundCapacity, rc.ComputeBoundCapacity, rc.K2Priority); by == boundK2Compute {
+			bound = "k2"
+		}
 	}
 	s := rc.PodName + "=" + strconv.FormatInt(rc.EffectiveCapacity, 10) + "/" + bound + "/" + rc.K2Priority.String()
 	if rc.K2NotRecorded != "" {
@@ -111,6 +115,9 @@ func replicaSummary(rc capacity.ReplicaCapacity, muWhy string) string {
 	}
 	if rc.FromWarmPool {
 		s += "/bridge"
+	}
+	if rc.SaturationNamed != "" {
+		s += "/sat:" + rc.SaturationNamed
 	}
 	return s
 }

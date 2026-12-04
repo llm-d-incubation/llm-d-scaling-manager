@@ -5,7 +5,6 @@ import (
 
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/config"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/domain"
-	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/inferenceengine"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/capacity"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/itl"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/shape"
@@ -58,12 +57,7 @@ const SwitchMoEBusiestRank = "moe-dp-busiest-rank"
 // parser does not read. Its fill is the mean over its data-parallel ranks,
 // as vLLM's is, so it is read at the mean.
 func (a *SaturationAnalyzer) BusiestRankFillFor(params *capacity.EngineParams) bool {
-	if !a.moeBusiestRank || params == nil || params.Engine == inferenceengine.EngineSGLang {
-		return false
-	}
-	switch params.MoEClass() {
-	case capacity.MoETensorParallel, capacity.MoEExpertParallel:
-	default:
+	if !a.moeBusiestRank || !params.LockstepMoE() {
 		return false
 	}
 	local := max(params.DataParallelSize, 1)

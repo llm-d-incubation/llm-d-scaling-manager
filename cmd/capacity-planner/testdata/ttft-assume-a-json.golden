@@ -140,6 +140,7 @@
         "flowControl": "off, inferred",
         "assumed": [
           "a 11ms (--assume-a)",
+          "no prompt sizes: no computed-prompt histogram read (--prefill-queue-tail)",
           "prompt cv 2 (no computed-prompt histogram)",
           "flow control off (no queue series)",
           "Poisson arrivals"
@@ -232,5 +233,5 @@
     }
   ],
   "exitCode": 3,
-  "note": "estimate from no readings of the line's own of a 193-cycle recording, not a guarantee; see basis (-o json); TTFT is not a bound, and is validated only where its figure says so: at the assumed prompt cv 2 it read 1.1x to 4.1x the router's percentile on the P2 recordings; at the sent spread (cv 0.06) up to 33% under it. a ASSUMED."
+  "note": "estimate from no readings of the line's own of a 193-cycle recording, not a guarantee; see basis (-o json); TTFT is not a bound, and is validated only where its figure says so: at the assumed prompt cv 2 it read 1.2x to 4.1x the router's percentile on the P2 recordings; at the sent spread (cv 0.06) up to 33% under it. a ASSUMED."
 }

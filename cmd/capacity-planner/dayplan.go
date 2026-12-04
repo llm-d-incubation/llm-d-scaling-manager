@@ -28,7 +28,7 @@ const defaultDayWindow = 24 * time.Hour
 type dayPlanFlags struct {
 	window                                   captureFlags
 	recording, model, prefillVariant, output string
-	decodeVariant, ttft, tpot, bucket        string
+	decodeVariant, ttft, tpot, bucket, e2e   string
 	sizeFor                                  string
 	lead                                     string
 	minRequests, headroom                    float64
@@ -114,6 +114,8 @@ func runDayPlan(ctx context.Context, args []string, out, warn io.Writer) error {
 	fs.StringVar(&f.decodeVariant, "variant", "", "the decode variant, when the model has several")
 	fs.StringVar(&f.ttft, "ttft", "", "the TTFT target: a mean (500ms) or a percentile (500ms@p95); default the policy's")
 	fs.StringVar(&f.tpot, "tpot", "", "the TPOT target: a mean (4ms) or a percentile (4ms@p90), or none; default the policy's")
+	fs.StringVar(&f.e2e, "e2e", "", "the end-to-end target of the requests sent with no stream, a mean (20s) or a percentile (20s@p90): "+
+		"they are not in the TTFT, and only this target adds replicas for them")
 	fs.Float64Var(&f.headroom, "headroom", 0, "the operating point as a fraction of the knee; default the policy's")
 	fs.StringVar(&f.bucket, "bucket", whatifapi.DefaultDayPlanStep.String(), "the length of a bucket, each sized on its own")
 	fs.StringVar(&f.sizeFor, "size-for", "", "the rate of a bucket to size for: mean, p95, p95-modulation (the p95 less counting noise) or max of its cycles; "+
@@ -136,7 +138,7 @@ func runDayPlan(ctx context.Context, args []string, out, warn io.Writer) error {
 	fs.BoolVar(&f.vpServiceLine, vpServiceLineFlag, false, vpServiceLineUsage)
 	fs.BoolVar(&f.chunkedTailPS, chunkedTailPSFlag, false, chunkedTailPSUsage)
 	fs.BoolVar(&f.queueTail, queueTailFlag, false, queueTailUsage)
-	fs.BoolVar(&f.prefillV3, prefillV3Flag, false, prefillV3Usage)
+	fs.BoolVar(&f.prefillV3, prefillV3Flag, plannerPrefillV3, prefillV3Usage)
 	fs.BoolVar(&f.stepMinuteMixture, stepMinuteMixtureFlag, whatif.DefaultStepMinuteMixture, stepMinuteMixtureUsage)
 	fs.BoolVar(&f.fLoadCurve, fLoadCurveFlag, false, fLoadCurveUsage)
 	fs.BoolVar(&f.decodeLoopGain, decodeLoopGainFlag, false, decodeLoopGainUsage)
@@ -287,9 +289,9 @@ var resolveDay = func(ctx context.Context, f *dayPlanFlags, warn io.Writer) (*wh
 // inputs is the inputs request the flags ask, but for its source: every
 // flag that changes what resolve reads, the experimental models included.
 func (f *dayPlanFlags) inputs() whatifapi.InputsRequest {
-	check := defaultSelfCheck && !f.noSelfCheck
+	check, v3 := defaultSelfCheck && !f.noSelfCheck, f.prefillV3
 	in := whatifapi.InputsRequest{Model: f.model, PrefillVariant: f.prefillVariant, DecodeVariant: f.decodeVariant, SelfCheck: &check,
-		PrefillVPPlateau: f.vpPlateau, PrefillHitAtCount: f.hitAtCount, PrefillVPServiceLine: f.vpServiceLine, PrefillChunkedTailPS: f.chunkedTailPS, PrefillQueueTail: f.queueTail || f.prefillV3, PrefillV3: f.prefillV3, PrefillFLoadCurve: f.fLoadCurve, ExperimentalTTFT: f.experimentalTTFT,
+		PrefillVPPlateau: f.vpPlateau, PrefillHitAtCount: f.hitAtCount, PrefillVPServiceLine: f.vpServiceLine, PrefillChunkedTailPS: f.chunkedTailPS, PrefillQueueTail: f.queueTail, PrefillV3: &v3, PrefillFLoadCurve: f.fLoadCurve, ExperimentalTTFT: f.experimentalTTFT,
 		DecodeLoopGain: f.decodeLoopGain, StepMinuteMixture: stepMinuteRequest(f.stepMinuteMixture)}
 	if f.rankMixtureTTFT {
 		in.TTFTModel = rankMixtureModel(f.rankMixtureNLLine, f.rankMixtureAgg)
@@ -391,7 +393,14 @@ func (f *dayPlanFlags) request() (whatifapi.DayPlanRequest, error) {
 	if slo.TPOT, err = objectiveOf("tpot", f.tpot); err != nil {
 		return req, err
 	}
-	if slo.TTFT != nil || slo.TPOT != nil {
+	if f.e2e != "" {
+		t, err := parseE2E(f.e2e)
+		if err != nil {
+			return req, err
+		}
+		slo.E2E = &whatifapi.Objective{Statistic: whatifapi.ReportStatisticName(t.Percentile), Target: &t.Seconds}
+	}
+	if slo.TTFT != nil || slo.TPOT != nil || slo.E2E != nil {
 		req.SLO = slo
 	}
 	if f.headroom != 0 {

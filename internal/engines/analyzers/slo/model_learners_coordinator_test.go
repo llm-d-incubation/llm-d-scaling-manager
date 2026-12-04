@@ -19,7 +19,7 @@ func TestModelLearners_TheCoordinatorPartsSwitchReachesTheFit(t *testing.T) {
 	for _, on := range []bool{false, true} {
 		clk := clocktesting.NewFakePassiveClock(t0)
 		a := tableOff(t, New(nil, nil).WithClock(clk).WithModelRefits(ModelRefitEvery, false))
-		asked := emptyGateFits(a)
+		asked := emptyGateFits(v2FixesOff(t, a))
 		require.NoError(t, a.SetSwitchesForReplay(map[string]bool{SwitchV2CoordinatorParts: on}))
 		refitWithAFitInUse(t, a, clk, t0)
 		require.NotEmpty(t, *asked)

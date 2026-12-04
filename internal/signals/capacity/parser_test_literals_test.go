@@ -9,6 +9,10 @@ package capacity
 const (
 	testWeightDtype  = "bfloat16"
 	testQuantization = "fp8"
+	// testHalfDtype and testAutoDtype are the other dtypes the identity
+	// tests set.
+	testHalfDtype = "float16"
+	testAutoDtype = "auto"
 )
 
 // Values the engine-identity tests mutate the version-3 fields to.

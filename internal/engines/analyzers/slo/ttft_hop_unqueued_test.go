@@ -12,13 +12,13 @@ import (
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/prefill"
 )
 
-// The router-hop switch is off from the constructor: the controller reads the
-// hop as before.
-func TestTTFT_TheHopUnqueuedOffFromTheConstructor(t *testing.T) {
+// The router-hop switch is on from the constructor (v0.14.1): the
+// controller's TTFT, which only reports, reads the hop as the planner does.
+func TestTTFT_TheHopUnqueuedOnFromTheConstructor(t *testing.T) {
 	a := New(nil, nil)
 	fields := a.switchFields()
 	require.Contains(t, fields, SwitchTTFTHopUnqueued)
-	assert.False(t, *fields[SwitchTTFTHopUnqueued])
+	assert.True(t, *fields[SwitchTTFTHopUnqueued])
 }
 
 // Through Analyze: a prefill pod that holds a capacity queue makes every

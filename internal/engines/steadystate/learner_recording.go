@@ -67,6 +67,7 @@ func (e *Engine) beginCollectorCycle(
 	e.ReplicaMetricsCollector.RecordRouterDetail(e.LearnerRecording.RouterDetail)
 	e.ReplicaMetricsCollector.ReadTTFTInputsIn(e.ttftNamespaces(modelGroups))
 	e.ReplicaMetricsCollector.ReadPredictionInputsIn(e.predictionNamespaces(modelGroups))
+	e.ReplicaMetricsCollector.ReadKVTransferInputsIn(e.kvTransferNamespaces(modelGroups))
 }
 
 // attachLearnerRecorder hands rec, nil included, to the capacity store and

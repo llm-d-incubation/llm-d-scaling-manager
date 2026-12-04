@@ -93,4 +93,14 @@ type ServiceRateSignal struct {
 	// published for it.
 	Rate       float64
 	RateSource string
+	// BoundBy is the resource whose knee capped Rate below what compute and
+	// latency gave (the shared knee, docs/proposals/shared-knee.md), "" where
+	// none did: the bound_by label of llmsm_service_rate_per_replica, which
+	// reads "" as ServiceRateBoundCompute. Left out of a recording while ""
+	// (learnrec OmitZeroTag), so a recording made before it is unchanged.
+	BoundBy string `learnrec:"omitzero"`
 }
+
+// ServiceRateBoundCompute is the bound_by label of a service rate no other
+// resource capped: compute and latency set it.
+const ServiceRateBoundCompute = "compute"

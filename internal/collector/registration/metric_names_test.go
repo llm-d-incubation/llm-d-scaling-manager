@@ -39,6 +39,9 @@ var engineGauges = map[string]bool{
 	// A gauge with a stage label, since vLLM v0.32.0, on a KV consumer only
 	// (a P/D decode).
 	"vllm:num_requests_kv_fetch_by_stage": true,
+	// An info gauge like cache_config_info, one series per offload tier
+	// (vLLM v0.33.0 and later, with an offload).
+	"vllm:kv_offload_config_info": true,
 }
 
 // exposedAsDeclared reports whether name is one the engine actually exposes:

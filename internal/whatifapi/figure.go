@@ -69,6 +69,8 @@ func figureOf(r whatif.Result, unit string, worseIsHigh bool) Figure {
 			f.Streamed = ptr(v.Streamed)
 		}
 		f.Steps = TTFTStepsOf(v.Steps)
+		f.NonStreamed = NonStreamedOf(v.NonStreamed)
+		f.Estimate = ttftFallbackEstimate(v)
 		return f
 	case whatif.Unanswerable:
 		return Figure{Refused: refusalOf(v)}
@@ -79,17 +81,50 @@ func figureOf(r whatif.Result, unit string, worseIsHigh bool) Figure {
 // decodeFallbackEstimate is the estimate of a figure priced on the decode
 // fallback line (whatif.DecodeFallbackLine): its own value, from
 // EstimateDecodeFallback, with whatif.DecodeFallbackBand's band either
-// side. nil for any other answer.
+// side, or the band the planner chose by class (whatif.Basis.DecodeBand).
+// A figure priced on the decode class prior (whatif.DecodeClassPrior) is
+// banded the same way, by the prior's band. nil for any other answer.
 func decodeFallbackEstimate(a whatif.Answer, unit string) *Estimate {
-	if !slices.Contains(a.Flags, whatif.DecodeFallbackLine) || !whatif.Finite(a.Value) {
+	prior := slices.Contains(a.Flags, whatif.DecodeClassPrior)
+	if !prior && !slices.Contains(a.Flags, whatif.DecodeFallbackLine) || !whatif.Finite(a.Value) {
 		return nil
 	}
 	b := whatif.DecodeFallbackBand
-	return &Estimate{Value: ptr(a.Value), Unit: unit, Source: string(whatif.EstimateDecodeFallback),
-		Reason: "priced on the decode fallback line: no full ITL line fits the window, so the line runs through the floor " +
-			"read below the band with the readings' slope about it; provisional, " + b.Words(),
+	if a.Basis.DecodeBand != nil {
+		b = *a.Basis.DecodeBand
+	}
+	reason := "priced on the decode fallback line: no full ITL line fits the window, so the line runs through the floor " +
+		"read below the band with the readings' slope about it; provisional, "
+	if prior {
+		reason = "priced on the decode class prior: too few readings for any line of the variant's own, so the line runs " +
+			"through the latest readings at the slope over intercept its model class holds; provisional, "
+	}
+	clusters := b.Recordings
+	if b.Clusters > 0 {
+		clusters = b.Clusters
+	}
+	return &Estimate{Value: ptr(a.Value), Unit: unit, Source: string(b.EstimateSourceOf()), Reason: reason + b.Words(),
 		Band: &EstimateBand{Lo: a.Value / b.Factor, Hi: ptr(a.Value * b.Factor), Factor: b.Factor, Spread: ptr(b.Spread()),
-			Wide: b.Wide(), Coverage: b.Coverage, Calibration: b.Calibration, Clusters: b.Recordings}}
+			Wide: b.Wide(), Coverage: b.Coverage, Calibration: b.Calibration, Clusters: clusters}}
+}
+
+// ttftFallbackEstimate is the estimate of a TTFT the TTFT fallback priced
+// (whatif.TTFT.Fallback): its own value, from EstimateTTFTFallback, its
+// basis the refusal it stands in for, with its band, the upper side widened
+// past the served peak. nil for the model's own figure.
+func ttftFallbackEstimate(t whatif.TTFT) *Estimate {
+	fb := t.Fallback
+	if fb == nil || !whatif.Finite(t.Seconds) {
+		return nil
+	}
+	b := fb.Band
+	band := &EstimateBand{Lo: fb.Lo, Hi: ptr(fb.Hi), Factor: fb.HiFactor, Wide: fb.HiFactor > whatif.EstimateWideFactor,
+		Coverage: b.Coverage, Calibration: b.Calibration, Clusters: b.Recordings}
+	if fb.HiFactor == b.Factor {
+		band.Spread = ptr(b.Spread())
+	}
+	return &Estimate{Value: ptr(t.Seconds), Unit: unitSeconds, Source: string(whatif.EstimateTTFTFallback),
+		ModelRefused: string(fb.Refused), Reason: fb.FallbackWords(), Band: band}
 }
 
 // LoopGainOf is g on the wire.

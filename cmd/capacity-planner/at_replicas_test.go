@@ -662,7 +662,8 @@ func TestAtReplicas_NeededFleetHolds(t *testing.T) {
 
 // The verdict judges each role on its own: three prefill and seven decode
 // replicas at the staircase's p95 have a decode replica to spare even at the
-// peak (six meet the decode knee's error bound), and no prefill to spare,
+// peak (five meet the decode knee's error bound, six on the decode line
+// before saturation.SwitchITLLineMeanFillSEGate), and no prefill to spare,
 // prefill being 2.0% under its operating point; the sentence says both, and
 // the f the third prefill pod is priced with, which no run learned.
 func TestAtReplicas_ShrinkIsPerRole(t *testing.T) {
@@ -682,14 +683,14 @@ func TestAtReplicas_ShrinkIsPerRole(t *testing.T) {
 
 	// Stated at the peak, decode still has one to spare and prefill is past
 	// its edge: the fleet is under-provisioned, and the fleet it needs has
-	// one decode replica fewer than it runs: the six the decode knee's error
+	// fewer decode replicas than it runs: the five the decode knee's error
 	// bound needs, not the three the point estimate would cut to. An UNDER
 	// verdict's trade cuts decode no lower than an OVER verdict's (#363).
 	v = stairReport(t, stairQuery(3, 7, 43.24)).Shapes[0].Verdict
 	assert.Equal(t, whatifapi.VerdictUnder, v.Verdict, v.Summary)
 	require.NotNil(t, v.Needed)
 	assert.Less(t, v.Needed.Decode, 7, v.Summary)
-	assert.Equal(t, 6, v.Needed.DecodeAtErrorBound, v.Summary)
+	assert.Equal(t, 5, v.Needed.DecodeAtErrorBound, v.Summary)
 	assert.Equal(t, v.Needed.DecodeAtErrorBound, v.Needed.Decode, v.Summary)
 }
 
@@ -717,11 +718,12 @@ func TestAtReplicas_NeededKeepsARoleWithNoSpare(t *testing.T) {
 	require.Equal(t, whatifapi.VerdictOver, v.Verdict, v.Summary)
 	assert.Equal(t, []string{roleDecode}, v.Shrink)
 	require.NotNil(t, v.Needed, v.Summary)
-	// Decode is cut to the 6 the decode knee's error bound needs (#363).
-	assert.Equal(t, whatifapi.ReportNeeded{Prefill: 4, Decode: 6, MaxReplicas: whatifapi.DefaultSizeBound},
+	// Decode is cut to the 5 the decode knee's error bound needs (#363; 6 on
+	// the decode line before saturation.SwitchITLLineMeanFillSEGate).
+	assert.Equal(t, whatifapi.ReportNeeded{Prefill: 4, Decode: 5, MaxReplicas: whatifapi.DefaultSizeBound},
 		whatifapi.ReportNeeded{Prefill: v.Needed.Prefill, Decode: v.Needed.Decode, MaxReplicas: v.Needed.MaxReplicas}, v.Summary)
 	assert.Contains(t, v.Summary, "prefill: no spare: one fewer misses at the peak 43.2 r/s")
-	assert.Contains(t, v.Summary, "needs 4 prefill + 6 decode (has 4 + 7)")
+	assert.Contains(t, v.Summary, "needs 4 prefill + 5 decode (has 4 + 7)")
 	for _, alt := range v.Needed.Alternatives {
 		assert.GreaterOrEqual(t, alt.Prefill, 4, "alternative %d + %d: %s", alt.Prefill, alt.Decode, v.Summary)
 	}

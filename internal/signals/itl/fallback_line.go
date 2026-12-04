@@ -31,6 +31,18 @@ type FallbackFit struct {
 	SlopeError float64
 }
 
+// UsableReadings is how many of readings have a fill and an ITL above 0,
+// the readings FallbackLine fits from.
+func UsableReadings(readings []Observation) int {
+	n := 0
+	for _, o := range readings {
+		if finitePositive(o.K) && finitePositive(o.ITLSec) {
+			n++
+		}
+	}
+	return n
+}
+
 // FallbackLine is the line a decode variant with no full fit is priced on
 // (the capacity planner's decode fallback,
 // saturation.SwitchDecodeFallbackLine): the line through floor, the floor

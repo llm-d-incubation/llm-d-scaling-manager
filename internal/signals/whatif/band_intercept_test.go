@@ -240,20 +240,43 @@ func TestBandAnswerWidensFewBlocks(t *testing.T) {
 		lines = append(lines, Resample{Line: itl.Model{A: 1, B: float64(i)}, Tier: TierPinnedB})
 	}
 	value := func(m itl.Model) (float64, bool) { return 10 + m.B, true }
-	wide := BandAnswer(Answer{Value: 14}, LineResamples{Lines: lines, Drawn: 10, Blocks: 2}, value)
+	wide := BandAnswer(Answer{Value: 14}, LineResamples{Lines: lines, Drawn: 10, Blocks: FewBlocks}, value)
 	many := BandAnswer(Answer{Value: 14}, LineResamples{Lines: lines, Drawn: 10, Blocks: 1000}, value)
 	if wide.Value != 14 || many.Value != 14 {
 		t.Fatalf("values %v %v, want 14", wide.Value, many.Value)
 	}
-	f := bandWidening(2)
+	f := bandWidening(FewBlocks)
 	if math.Abs(wide.Band.Lo-(14-f*(14-10))) > 1e-9 || math.Abs(wide.Band.Hi-(14+f*(18-14))) > 1e-9 {
 		t.Errorf("band %+v, want 10 and 18 moved from 14 by %.2f", *wide.Band, f)
 	}
-	if wide.Band.Blocks != 2 {
-		t.Errorf("blocks %d, want 2", wide.Band.Blocks)
+	if wide.Band.Blocks != FewBlocks {
+		t.Errorf("blocks %d, want %d", wide.Band.Blocks, FewBlocks)
 	}
 	if many.Band.Hi-many.Band.Lo >= wide.Band.Hi-wide.Band.Lo {
-		t.Errorf("a band of 1000 blocks %+v not narrower than one of 2 %+v", *many.Band, *wide.Band)
+		t.Errorf("a band of 1000 blocks %+v not narrower than one of FewBlocks %+v", *many.Band, *wide.Band)
+	}
+}
+
+// Under FewBlocks no band is published: the answer keeps its figure and its
+// tier flags, and carries no band. A bootstrap that counted no blocks (the
+// band as before DrawB) is banded as before.
+func TestBandAnswerOfFewerThanFewBlocksHasNoBand(t *testing.T) {
+	lines := make([]Resample, 0, 10)
+	for i := range 10 {
+		lines = append(lines, Resample{Line: itl.Model{A: 1, B: float64(i)}, Tier: TierPinnedB, TierChanged: i%2 == 0})
+	}
+	value := func(m itl.Model) (float64, bool) { return 10 + m.B, true }
+	for g := 1; g < FewBlocks; g++ {
+		got := BandAnswer(Answer{Value: 14}, LineResamples{Lines: lines, Drawn: 10, Blocks: g}, value)
+		if got.Value != 14 || got.Band != nil {
+			t.Errorf("%d blocks: value %v band %+v, want 14 and no band", g, got.Value, got.Band)
+		}
+		if !got.HasFlag(LineNearGate) && !got.HasFlag(TierUnstable) {
+			t.Errorf("%d blocks: flags %v, want the tier flag the resamples raise", g, got.Flags)
+		}
+	}
+	if got := BandAnswer(Answer{Value: 14}, LineResamples{Lines: lines, Drawn: 10}, value); got.Band == nil {
+		t.Error("a bootstrap with no blocks counted lost its band")
 	}
 }
 
@@ -266,12 +289,12 @@ func TestBandAnswerOfANonFinitePointIsUnwidened(t *testing.T) {
 	}
 	value := func(m itl.Model) (float64, bool) { return 10 + m.B, true }
 	for _, v := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
-		got := BandAnswer(Answer{Value: v}, LineResamples{Lines: lines, Drawn: 10, Blocks: 2}, value)
+		got := BandAnswer(Answer{Value: v}, LineResamples{Lines: lines, Drawn: 10, Blocks: FewBlocks}, value)
 		if got.Band == nil {
 			t.Fatalf("point %v: no band", v)
 		}
-		if got.Band.Lo != 10 || got.Band.Hi != 18 || got.Band.Blocks != 2 {
-			t.Errorf("point %v: band %+v, want the 10th to 90th percentile [10, 18] unwidened, 2 blocks", v, *got.Band)
+		if got.Band.Lo != 10 || got.Band.Hi != 18 || got.Band.Blocks != FewBlocks {
+			t.Errorf("point %v: band %+v, want the 10th to 90th percentile [10, 18] unwidened, %d blocks", v, *got.Band, FewBlocks)
 		}
 	}
 }
@@ -305,7 +328,8 @@ func TestDrawnBCoversTheTruthNearerNominal(t *testing.T) {
 		if !ok || !(learned > 0) {
 			t.Fatalf("seed %d: no learned B", seed)
 		}
-		obs := calibrationReadings(rng, truth, 12, 0.20, 0.45, 0.04)
+		// 20 cycles: 5 blocks of 4, the fewest a band is published on (FewBlocks).
+		obs := calibrationReadings(rng, truth, 20, 0.20, 0.45, 0.04)
 		line, ok := itl.FitPinnedB(obs, learned)
 		if !ok {
 			t.Fatalf("seed %d: no pinned line through %.5f", seed, learned)

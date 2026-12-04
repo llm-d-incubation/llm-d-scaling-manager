@@ -22,7 +22,9 @@ import (
 // same on every cycle, and only the engines spread. The recording made from
 // the window learns the decode line from the engines' readings, where a
 // line fitted from the groups' means had no spread to fit and pinned its
-// intercept at the default.
+// intercept at the default. The planner's switches stand as they are
+// (saturation.SwitchITLLineMeanFillSEGate on): the engines of a dense
+// model's group step independently, so the gate reads them one by one too.
 func TestCapture_AnEnginePerPodGroupTeachesTheDecodeLine(t *testing.T) {
 	srv := promtest.New()
 	t.Cleanup(srv.Close)

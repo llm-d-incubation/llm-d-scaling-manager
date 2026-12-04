@@ -77,7 +77,15 @@ func (a *SaturationAnalyzer) ITLOneSided(key string) (adm itl.Admission, raised 
 // (atStepBudget).
 func (a *SaturationAnalyzer) PricingBatchCap(namespace, modelID, variant string,
 	params *capacity.EngineParams, learning bool) (perRank int64, source string) {
+	return a.PricingBatchCapAt(namespace, modelID, variant, params, learning, whatif.StepBudgetMix{})
+}
+
+// PricingBatchCapAt is PricingBatchCap at the step-budget mix the variant
+// served (whatif.StepBudgetCapMix): its computed prompt, output and the
+// accepted drafts a step its rows read.
+func (a *SaturationAnalyzer) PricingBatchCapAt(namespace, modelID, variant string,
+	params *capacity.EngineParams, learning bool, mix whatif.StepBudgetMix) (perRank int64, source string) {
 	p := a.pricingBatchCapFor(namespace, modelID, variant, params, learning, false)
-	p = atStepBudget(p, params, a.plannerCapAtStepBudget)
+	p = atStepBudget(p, params, a.plannerCapAtStepBudget, mix)
 	return p.perRank, p.source
 }

@@ -138,10 +138,10 @@ func (a *SaturationAnalyzer) WithRecorder(rec *learnrec.Recorder) *SaturationAna
 // SwitchPrefillALowLoadByRate, SwitchPrefillAMedianOverhead,
 // SwitchITLAdaptiveBandFloor,
 // SwitchITLHoldSteadySlope, SwitchITLLineAtFloor, SwitchITLBandIntercept, SwitchITLBandConformal, SwitchITLBandHeldTier, SwitchMoEBusiestRank,
-// SwitchITLLineRowWeighted,
+// SwitchITLLineRowWeighted, SwitchITLLineMeanFillSEGate,
 // SwitchITLBatchTerm, SwitchTPOTRatioCensored,
 // SwitchDecodeResidencePull, SwitchDecodeBurstFill,
-// SwitchBacktestStepOutputDispersion, SwitchITLSequenceAxis, SwitchITLAggregatedPrefillShare,
+// SwitchBacktestStepOutputDispersion, SwitchKVResidentOwnContext, SwitchITLSequenceAxis, SwitchITLAggregatedPrefillShare,
 // SwitchK2DecodeBudgetAtComputedPrompt, SwitchDecodeLandedNeedsABound,
 // SwitchK2BatchAtITLTarget,
 // SwitchITLBaselineFromFloor, SwitchITLFloorBaselineHeld,
@@ -154,8 +154,10 @@ func (a *SaturationAnalyzer) WithRecorder(rec *learnrec.Recorder) *SaturationAna
 // SwitchShareSplitCappedBacklog,
 // SwitchLowerBoundCapsRouterShare, SwitchDecodeOwesRouterBacklog,
 // SwitchMuAtStepBudget, SwitchPlannerCapAtStepBudget,
-// SwitchStepBudgetPromptReading, SwitchStartKeepsAdmittedStarts,
-// SwitchRoleWiseScaleDown and SwitchDecodeAtPlannerFill; a name
+// SwitchPlannerKVAtSaturation, SwitchCapAtMemory, SwitchCapAtCPU, SwitchCapAtKVTransfer, SwitchPlannerKVTransfer, SwitchStepBudgetPromptReading,
+// SwitchStepBudgetDecodeReading, SwitchStartKeepsAdmittedStarts,
+// SwitchRoleWiseScaleDown, SwitchDecodeAtPlannerFill,
+// SwitchK2DerivedWindowMedian and SwitchDecodeFillMeanKV; a name
 // it does not know is an error, and sets nothing. Never called on a
 // production path; a test holds that.
 func (a *SaturationAnalyzer) SetSwitchesForReplay(switches map[string]bool) error {
@@ -355,6 +357,10 @@ func (a *SaturationAnalyzer) switchFields() map[string]*bool {
 		// The planner's ITL line weighted by what each point is a mean over
 		// (itl_line_row_weighted.go). Off from the constructor.
 		SwitchITLLineRowWeighted: &a.itlLineRowWeighted,
+		// The planner's decode line read per group at its minute-mean
+		// fill, its full fit gated on the slope's error
+		// (itl_line_mean_fill.go). Off from the constructor.
+		SwitchITLLineMeanFillSEGate: &a.itlMeanFillSEGate,
 		// Issue llm-d-incubation/llm-d-scaling-manager#312: a data-parallel
 		// MoE engine's line read at its busiest rank (moe_busiest_rank.go).
 		// Off from the constructor.
@@ -388,6 +394,11 @@ func (a *SaturationAnalyzer) switchFields() map[string]*bool {
 		// The planner's decode fallback line (decode_fallback_line.go). Off
 		// from the constructor; the analyzer does not read it.
 		SwitchDecodeFallbackLine: &a.decodeFallbackLine,
+		// The planner's fallback band by class, and the decode class prior
+		// a cold start prices on (decode_class_prior.go). Off from the
+		// constructor; the analyzer reads only the prior.
+		SwitchDecodeFallbackBandByClass: &a.decodeFallbackBandByClass,
+		SwitchDecodeClassPrior:          &a.decodeClassPrior,
 		// The planner's backtest prices each step at its own output spread
 		// (backtest_step_dispersion.go). Off from the constructor; the
 		// analyzer does not read it.
@@ -397,6 +408,10 @@ func (a *SaturationAnalyzer) switchFields() map[string]*bool {
 		// the constructor; the analyzer does not read them.
 		SwitchITLSequenceAxis:           &a.itlSequenceAxis,
 		SwitchITLAggregatedPrefillShare: &a.itlAggregatedPrefillShare,
+		// The planner scales its resident KV reading by the context of the
+		// rows it was read on (kv_resident_own_context.go). Off from the
+		// constructor; the analyzer does not read it.
+		SwitchKVResidentOwnContext: &a.kvResidentOwnContext,
 		// Issue llm-d-incubation/llm-d-scaling-manager#201: a decode's
 		// derived k2 charges its budget the prompt it computes
 		// (decode_budget.go), and a landed request is a decode's backlog
@@ -471,10 +486,27 @@ func (a *SaturationAnalyzer) switchFields() map[string]*bool {
 		// (step_budget_cap.go). Both off from the constructor.
 		SwitchMuAtStepBudget:         &a.muAtStepBudget,
 		SwitchPlannerCapAtStepBudget: &a.plannerCapAtStepBudget,
+		// Shared knee, step 3: the planner's decode slots held to the
+		// measured k2 the controller prices on (kv_at_saturation.go).
+		// Planner-only, off from the constructor.
+		SwitchPlannerKVAtSaturation: &a.plannerKVAtSaturation,
+		// Shared knee, step 6: the resource rows' knee caps a replica's
+		// rate per resource (resource_knees.go): memory on from the
+		// constructor, CPU and the KV transfer off; all on in the planner.
+		SwitchCapAtMemory:     &a.capAtMemory,
+		SwitchCapAtCPU:        &a.capAtCPU,
+		SwitchCapAtKVTransfer: &a.capAtKVTransfer,
+		// Shared knee, step 5: the KV transfer bandwidth read per variant
+		// (kv_transfer.go). Planner-only, off from the constructor.
+		SwitchPlannerKVTransfer: &a.plannerKVTransfer,
 		// llm-d-incubation/llm-d-scaling-manager#533: the step-budget class
 		// read from the prompts too (step_budget_cap.go). Off from the
 		// constructor.
 		SwitchStepBudgetPromptReading: &a.stepBudgetPromptReading,
+		// llm-d-incubation/llm-d-scaling-manager#533 item 2: a decode pool's
+		// class read by the tokens its steps scheduled (step_budget_cap.go).
+		// Off from the constructor.
+		SwitchStepBudgetDecodeReading: &a.stepBudgetDecodeReading,
 		// Audit row 3 (#169): each P/D role's scale-down decided on its own
 		// once the paired scale-up is placed (rolewise_scale_down.go). Off
 		// from the constructor, on in the planner; the optimizer reads it.
@@ -483,6 +515,13 @@ func (a *SaturationAnalyzer) switchFields() map[string]*bool {
 		// planner's reader answers, at the TPOT objective or the knee
 		// (decode_planner_fill.go). Off from the constructor, on in the planner.
 		SwitchDecodeAtPlannerFill: &a.decodeAtPlannerFill,
+		// The derived k2 (P3) priced at its windowed median
+		// (k2_derived_window.go): on from the constructor (provisional),
+		// off in the planner. Decode charged its mean KV where the planner's
+		// fill prices it (decode_planner_fill.go): off from the constructor
+		// and in the planner.
+		SwitchK2DerivedWindowMedian: &a.k2DerivedWindowMedian,
+		SwitchDecodeFillMeanKV:      &a.decodeFillMeanKV,
 	}
 }
 

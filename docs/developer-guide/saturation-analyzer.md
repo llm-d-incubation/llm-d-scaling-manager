@@ -1088,6 +1088,22 @@ The rest is the backtest's 5% grid on the step's lengths (1000 is priced as
 1021, `shapeKnob`), worth another 10% of fill there, and a lifted line 4%
 over the A phases' ITL at their fill.
 
+The planner prices a decode request it is asked about at another shape (a
+backtest step's lengths, or `--assume-input-tokens`) at the resident KV
+reading (`learnreplay.ResidentKV`) times the asked context over the measured
+one, so the engine's KV beyond the context is kept as a factor. The reading is
+taken on rows in the ITL band only. `saturation.SwitchKVResidentOwnContext`,
+planner-only (off from the constructor, on in `learnreplay.PlannerSwitches`),
+reads that factor against the context of the same rows
+(`ResidentKV.Overhead`, each row at its short-window lengths where it read
+them, `fleet.ResidentLengths`), not the window's shape over every row. On a
+fleet whose shapes alternate, only one shape may reach the band. On an MTP
+recording, the parent priced a factor of 2.97 that no engine holds into every
+step. The switch acts on a variant whose engine flags state
+`num_speculative_tokens` only (issue
+llm-d-incubation/llm-d-scaling-manager#555), the class it was found and scored
+on; every other variant keeps the window's factor.
+
 Three more planner-only switches, all off, price the decode side; the analyzer
 accepts them and does not read them. `saturation.SwitchDecodeBurstFill`
 (issue llm-d-incubation/llm-d-scaling-manager#291) reads a decode's TPOT at
@@ -2746,7 +2762,15 @@ the per-variant `replica-capacity-summary` stands in for them.
   `variant`: one Deployment applied to two namespaces logs the same variant
   name in both, and only the namespace tells their lines apart.
 - `replica-capacity-decision` — `k1MemoryBound`, `k2ComputeBound`, `k2Source`,
-  `boundBy`, `saturatedThroughput`, `saturatedThroughputBucket`.
+  `boundBy`, `saturatedThroughput`, `saturatedThroughputBucket`. `boundBy` is
+  the lower of k1 and k2 by `whatif.LeastOf` (`capacityBound`), the function
+  the planner takes its slots, operating-point cap and flow-control caps by;
+  k1 names a tie.
+- `replica-capacity-summary` — an entry ends in `/sat:<resource>` where the
+  replica read a saturated k2 this cycle (P1-obs, admitted, held or refused):
+  the resource the event names (`whatif.NameSaturation`, the table in the
+  shared-knee proposal): `batch and step budget`,
+  `GPU KV`, `flow-control onset` or `compute and latency`. Reported only.
 - `throughput-demand-floor` — `arrivalRate`, `backlogRequests`,
   `saturatedThroughput`, `perReplicaCapacity`, `replicasImplied`,
   `heldAtFleet`, `heldWhy`.

@@ -187,10 +187,19 @@ func (c *ReplicaMetricsCollector) queryReplicaSeries(
 	ttftRead := c.readsTTFTInputs(namespace)
 	predict := c.readsPredictionInputs(namespace)
 	engineSpecific, agnostic := replicaQueryListsFor(recording, ttftRead, predict)
+	// A model that runs a KV connector or an offload reads its tier's inputs
+	// every cycle (kv_tier_sizes.go).
+	agnostic = withKVTierQueries(agnostic, readsKVTier(scaleTargets), recording)
 	timings := c.recordsTimings()
 	if timings {
 		// The timing histograms: a recording's only with its timing option.
 		agnostic = slices.Concat(agnostic, timingReplicaQueries)
+	}
+	// The KV transfer row's inputs, for a namespace that names a connector
+	// or an offload; a recording issues them already.
+	kvTransfer := !recording && c.readsKVTransferInputs(namespace)
+	if kvTransfer {
+		agnostic = slices.Concat(agnostic, kvTransferAgnosticQueries)
 	}
 	queries := buildEngineQueryList(engines, engineSpecific, agnostic)
 
@@ -215,8 +224,13 @@ func (c *ReplicaMetricsCollector) queryReplicaSeries(
 	// own type, so an operator can tell its failures from the scaling
 	// queries'. The scaling queries' own failures are counted where they are
 	// read, as before.
-	if recording || ttftRead || predict {
+	if recording || ttftRead || predict || kvTransfer {
 		typeOf := make(map[string]string)
+		if kvTransfer {
+			for _, q := range kvTransferAgnosticQueries {
+				typeOf[q] = constants.QueryTypeKVTransferInputs
+			}
+		}
 		// A query the v2 models alone asked for is counted
 		// under its own type. The TTFT readers' and a recording's types are
 		// set after it and take precedence: those queries would have been
@@ -234,6 +248,11 @@ func (c *ReplicaMetricsCollector) queryReplicaSeries(
 		}
 		if recording {
 			for _, q := range buildEngineQueryList(engines, recordOnlyEngineSpecificQueries, recordOnlyAgnosticQueries) {
+				typeOf[q] = constants.QueryTypeLearnerRecording
+			}
+			// The KV transfer row's inputs, which a recording issues for
+			// every namespace.
+			for _, q := range kvTransferAgnosticQueries {
 				typeOf[q] = constants.QueryTypeLearnerRecording
 			}
 			if timings {

@@ -38,8 +38,14 @@ func rowOf(t *testing.T, s whatifapi.ReportShape, load string) whatifapi.ReportR
 // a concurrency asked as a load (--load 64c) prices at the rate that holds
 // it, which reads the same concurrency back; one past what the fleet holds
 // below its knee prices at the knee, flagged, where the concurrency is
-// unbounded.
+// unbounded. The line is gated on the fill's spread
+// (saturation.SwitchITLLineMeanFillSEGate off): the staircase's line under
+// the slope's error gate puts the fleet knee at 43.9 r/s and its operating
+// point at 37.3 r/s, past where the KV pull saturates (about 33 r/s), so the
+// operating point holds no mean and the 100000c row sits on the queue's
+// steep edge, where a rate within 1e-4 reads the concurrency 0.16% off.
 func TestAtReplicas_Concurrency(t *testing.T) {
+	spreadGateLine(t)
 	rep := concReport(t, atStair("--load", "50%", "--load", "100%")...)
 	require.Len(t, rep.Shapes, 1)
 	s := rep.Shapes[0]

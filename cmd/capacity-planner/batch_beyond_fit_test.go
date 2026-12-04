@@ -194,12 +194,15 @@ func shapeKnobOf(x float64) float64 {
 
 // On the Qwen3-32B warm-up the decode line is held, from a fit whose rows ran
 // up to 210 sequences a pod. Shape A's test steps price the mean TPOT the
-// backtest prices, at the step's own rate and lengths: up to 12:20 the batch
-// is inside the fit's and nothing is flagged; from 12:30 it runs 216 to 251
-// and the TPOT is flagged; past the decode knee (13:00, 13:15) the TPOT is
-// refused and the knee, priced at the batch cap of 256, is flagged. The
-// figures are the ones priced without the flag. The steps are read off the
-// phase's backtest (the phase's recording is not committed; the warm-up is).
+// backtest prices, at the step's own rate and lengths: up to 12:30 the batch
+// is inside the fit's and nothing is flagged; from 12:40 it runs 214 to 250
+// and the TPOT is flagged; the knee, priced at the batch cap of 256, is
+// flagged. The figures are the ones priced without the flag. On the decode
+// line the planner reads since v0.14.1 (saturation.SwitchITLLineMeanFillSEGate)
+// the knee is 16.04 r/s, over every step, so no TPOT is refused; on the line
+// before it 12:30 ran 216 and 13:00 and 13:15 were past the knee, refused.
+// The steps are read off the phase's backtest (the phase's recording is not
+// committed; the warm-up is).
 func TestBatchBeyondFit_Q32ShapeAStepsPastTheFit(t *testing.T) {
 	if testing.Short() {
 		t.Skip("replays the Qwen3-32B warm-up")
@@ -223,10 +226,10 @@ func TestBatchBeyondFit_Q32ShapeAStepsPastTheFit(t *testing.T) {
 	}{
 		{q32ShapeAStep{"12:10", 12.751, 999.52, 999.97}, false, false, 0},
 		{q32ShapeAStep{"12:20", 13.975, 1002.23, 998.94}, false, false, 0},
-		{q32ShapeAStep{"12:30", 14.276, 1000.03, 1000.81}, true, false, 216},
-		{q32ShapeAStep{"12:40", 15.009, 1000.17, 999.95}, true, false, 251},
-		{q32ShapeAStep{"13:00", 15.926, 1001.00, 999.68}, true, true, 256},
-		{q32ShapeAStep{"13:15", 15.473, 1000.59, 1000.15}, true, true, 256},
+		{q32ShapeAStep{"12:30", 14.276, 1000.03, 1000.81}, false, false, 0},
+		{q32ShapeAStep{"12:40", 15.009, 1000.17, 999.95}, true, false, 214},
+		{q32ShapeAStep{"13:00", 15.926, 1001.00, 999.68}, true, false, 250},
+		{q32ShapeAStep{"13:15", 15.473, 1000.59, 1000.15}, true, false, 232},
 	} {
 		fl, err := s.Fleet(whatifapi.Knobs{Prefill: 2, Decode: 2, PromptTokens: shapeKnobOf(c.step.prompt),
 			OutputTokens: shapeKnobOf(c.step.output), ArrivalCV2: &cv2, Headroom: 0.9})

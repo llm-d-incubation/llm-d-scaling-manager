@@ -131,6 +131,10 @@ type ControllerReplayCycle struct {
 	// the ITL line now: a variant offers readings and has no line to price
 	// them by yet, so the cycle's figures are a cold start's.
 	WarmUp bool
+	// ClassPrior is the decode variants the cycle priced on their model
+	// class's prior (saturation.SwitchDecodeClassPrior), sorted; nil for
+	// none.
+	ClassPrior []string
 }
 
 // ControllerReplay is one replayed controller for one model.
@@ -344,6 +348,7 @@ func (r *ControllerReplay) Step(ctx context.Context, at time.Time, in domain.Ana
 		}
 	}
 	out.WarmUp = r.warmUp(in.Namespace, in.ModelID)
+	out.ClassPrior = r.sat.ClassPriorVariants(in.Namespace, in.ModelID)
 	return out, nil
 }
 

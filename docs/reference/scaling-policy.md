@@ -2172,6 +2172,27 @@ replica, as above.
    `llmsm_model_scaling_blocked{model_name="<model>", reason="no-composite-signal"}`
    is absent and the log has no `no listed analyzer can size this model` line.
 
+**Requests sent with no stream have their own target.** A request sent with
+`stream: false` gets its first byte only when its whole answer is ready, so it
+is not in the TTFT: the TTFT target is judged on the streamed requests alone
+(the router's `streaming="true"` series). To hold those requests to a time,
+set `slo.e2e`, an end-to-end target, a percentile as `ttft` is (p90 when none
+is named):
+
+```yaml
+slo:
+  ttft: {target: 2s, percentile: 90}
+  e2e: {target: 30s, percentile: 90}   # requests sent with no stream only
+```
+
+The target is judged and reported; no replica is added for their latency
+yet, with or without it: sizing on it waits for its prediction to be scored.
+It is read with a
+`slo.ttft` target, and only where the non-streamed requests are priced apart
+(`slo-ttft-stream-split`): the capacity planner does that by default (its
+`--e2e` flag sets the same target); the controller does not yet, and its
+`slo-ttft-nonstreamed` log line appears once it does.
+
 **On a P/D model, say whether flow control is on.** A `slo.ttft` target also
 prices each prefill variant in shadow
 ([reading the TTFT prediction](prometheus.md#reading-the-ttft-prediction)):

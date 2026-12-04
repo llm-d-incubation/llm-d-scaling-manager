@@ -612,6 +612,13 @@ func buildModelServerBaseArgs(modelID string, useSimulator bool, maxNumSeqs int)
 		// NOT /v1/chat/completions — the simulator only tracks KV cache for the
 		// text completion API.
 		// Note: blockSize must be one of {8, 16, 32, 64, 128} per simulator validation.
+		//
+		// That cache, 8 tokens, holds less than one request at the 512-token
+		// max-model-len: a configuration vLLM refuses to start, and kept on
+		// purpose. The controller flags such a variant and scales it as
+		// before (saturation's kv_context.go logs kv-below-context once, and
+		// emits no Event, so the passive suite's no-Warning check holds); the
+		// capacity planner refuses a recording of it (KVBelowContext).
 		const (
 			simulatorKVCacheSize = 1        // minimal cache: 1 unique block / 1 max block = 100% usage during load
 			simulatorBlockSize   = 8        // minimum valid block size; 8 tokens / 8 = 1 block per request

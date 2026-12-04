@@ -13,12 +13,14 @@ import (
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
 )
 
-// --prefill-queue-tail turns on its switch and nothing else, one the planner
-// leaves off by default and the slo analyzer accepts.
+// --prefill-queue-tail with --prefill-v3=false turns on its switch alone
+// and nothing else, the v3 parts set off; the planner turns it on only
+// beneath v3, and the slo analyzer accepts it.
 func TestQueueTail_TurnsOnItsSwitch(t *testing.T) {
 	got := (&answerFlags{queueTail: true}).replayOptions()
-	assert.Equal(t, map[string]map[string]bool{learnreplay.PackageSLO: {slo.SwitchTTFTPrefillQueueTail: true}}, got.Switches)
-	assert.NotContains(t, learnreplay.PlannerSwitches()[learnreplay.PackageSLO], slo.SwitchTTFTPrefillQueueTail)
+	assert.Equal(t, map[string]map[string]bool{learnreplay.PackageSLO: {slo.SwitchTTFTPrefillQueueTail: true, slo.SwitchTTFTPrefillV3: false}}, got.Switches)
+	planner := learnreplay.PlannerSwitches()[learnreplay.PackageSLO]
+	assert.True(t, planner[slo.SwitchTTFTPrefillQueueTail] && planner[slo.SwitchTTFTPrefillV3], "on in the planner beneath v3 only")
 	require.NoError(t, slo.New(nil, nil).SetSwitchesForReplay(got.Switches[learnreplay.PackageSLO]))
 	assert.Equal(t, "slo-ttft-"+queueTailFlag, slo.SwitchTTFTPrefillQueueTail, "the switch is named for its flag")
 	assert.Equal(t, []string{"--" + queueTailFlag}, (&answerFlags{queueTail: true, set: map[string]bool{}}).statedOutside())

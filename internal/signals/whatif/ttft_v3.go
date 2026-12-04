@@ -48,9 +48,16 @@ import (
 //     with the overhead, the front counted in the load (a bug, fixed for
 //     every caller there).
 
-// PrefillV3 flags a TTFT priced with the v3 parts (Prefill.V3). Not
-// validated.
+// PrefillV3 flags a TTFT priced with the v3 parts (Prefill.V3): on in the
+// planner by default, provisional (PrefillV3Provisional).
 const PrefillV3 Flag = "PrefillV3"
+
+// PrefillV3Provisional is what a figure flagged PrefillV3 rests on, in
+// words: the v3 parts passed their pre-registered DEV score and wait for the
+// sealed days' confirmation, which keeps them or reverts them. It starts
+// with ProvisionalPrefix, as a provisional class-table entry's evidence does.
+const PrefillV3Provisional = ProvisionalPrefix + " prefill TTFT v3, DEV-validated (pre-registration 56f23e0a, " +
+	"amendments 1b81e42d and 26176624, scored 2026-12-04T17:53:32Z), sealed confirmation pending"
 
 // QueueLawJoint is LawV3's form: the queue on both loads together.
 const QueueLawJoint QueueLawForm = "joint"

@@ -44,17 +44,17 @@ func tpotMeanMean(t *testing.T, switches map[string]bool) (float64, map[string]w
 	return mean, a.TPOTBelowBand("ns", "m", []string{"d1"}), dec
 }
 
-// SwitchTPOTBelowBand, off from the constructor, keeps no reading below the
-// band and publishes the line at the fill as the TPOT mean, as before. On,
-// the analyzer keeps the decode pod's readings under the band's bottom off
+// SwitchTPOTBelowBand is on from the constructor. Off, the analyzer keeps no
+// reading below the band and publishes the line at the fill as the TPOT
+// mean, as before. On, it keeps the decode pod's readings under the band's bottom off
 // a ramp (itl.BelowBandKeeper) and publishes the mean the planner reads
 // (whatif.Decode.MeanTPOT) through the floor they give (whatif.BelowBandOf):
 // the pods' 20 ms floor lies above the line at the band's bottom, so the
 // mean is the line read there, 13 ms, held up from the 10.8 ms at the fill.
 func TestTPOTBelowBand_TheMeanReadsTheFloorOnlyWithTheSwitch(t *testing.T) {
-	assert.False(t, New(nil, nil).tpotBelowBand, "off from the constructor")
+	assert.True(t, New(nil, nil).tpotBelowBand, "on from the constructor")
 
-	off, offFloor, dec := tpotMeanMean(t, nil)
+	off, offFloor, dec := tpotMeanMean(t, map[string]bool{SwitchTPOTBelowBand: false})
 	assert.Nil(t, offFloor, "off: no reading kept")
 	assert.Equal(t, dec.Line.ITLAt(0.04), off, "off: the line at the fill")
 
@@ -116,11 +116,13 @@ func TestTPOTBelowBand_APodBackAfterTheHorizonStartsOnARamp(t *testing.T) {
 // The TPOT figures read the line at the fill it was fitted on, the minute's
 // mean (domain.ReplicaMetrics.KvUsageForITL), not the instant; and a line on
 // the default intercept, which the planner refuses (whatif.PinnedDefaultB),
-// publishes no TPOT figure.
+// publishes no TPOT figure. SwitchTPOTBelowBand is off, so the mean is the
+// line's own and not held up by a floor below the band.
 func TestModelPredictions_TheLinesFillAndNoneOnTheDefaultB(t *testing.T) {
 	t0 := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
 	clk := clocktesting.NewFakePassiveClock(t0)
 	a := New(nil, nil).WithClock(clk).WithModelRefits(365*24*time.Hour, false)
+	require.NoError(t, a.SetSwitchesForReplay(map[string]bool{SwitchTPOTBelowBand: false}))
 	in, router := modelInputsCycle()
 	in.Config = &config.ScalingPolicy{}
 	rm := &in.ReplicaMetrics[1]

@@ -132,7 +132,11 @@ type ReplicaMetricsCollector struct {
 	// (PredictionRows). Part of the cycle, like cycleRecord.
 	cyclePredictNamespaces map[string]bool
 	cyclePredictRows       map[string][]domain.ReplicaMetrics
-	cycleMu                sync.Mutex
+	// cycleKVTransferNamespaces is the namespaces this cycle reads the KV
+	// transfer row's inputs for (ReadKVTransferInputsIn). Part of the
+	// cycle, like cycleRecord.
+	cycleKVTransferNamespaces map[string]bool
+	cycleMu                   sync.Mutex
 	// warnedLWSGroups is the namespace/group keys warnLWSRanks has warned
 	// about, so it says so once per group, not every cycle. Guarded by
 	// cycleMu.
@@ -203,6 +207,30 @@ func (c *ReplicaMetricsCollector) ReadTTFTInputsIn(namespaces map[string]bool) {
 		return
 	}
 	c.cycleTTFTNamespaces = namespaces
+}
+
+// ReadKVTransferInputsIn names the namespaces whose replica collections
+// this cycle issue the queries the KV transfer row reads
+// (kvTransferReadReplicaQueries), each once per namespace through the
+// cycle's memo: the namespaces holding a variant whose engine arguments
+// name a KV connector or an offload, while the row is read. By namespace,
+// as ReadTTFTInputsIn is: the queries are namespace-scoped. Outside a
+// cycle it does nothing, and EndCycle clears it.
+func (c *ReplicaMetricsCollector) ReadKVTransferInputsIn(namespaces map[string]bool) {
+	c.cycleMu.Lock()
+	defer c.cycleMu.Unlock()
+	if c.cycleResults == nil {
+		return
+	}
+	c.cycleKVTransferNamespaces = namespaces
+}
+
+// readsKVTransferInputs reports whether this cycle reads the KV transfer
+// row's inputs for namespace (ReadKVTransferInputsIn).
+func (c *ReplicaMetricsCollector) readsKVTransferInputs(namespace string) bool {
+	c.cycleMu.Lock()
+	defer c.cycleMu.Unlock()
+	return c.cycleKVTransferNamespaces[namespace]
 }
 
 // readsTTFTInputs reports whether this cycle reads the TTFT pricing's inputs
@@ -304,6 +332,7 @@ func (c *ReplicaMetricsCollector) BeginRecordingCycleWith(record, timings bool) 
 	c.cycleRouterDetail = false
 	c.cycleTTFTNamespaces = nil
 	c.cyclePredictNamespaces = nil
+	c.cycleKVTransferNamespaces = nil
 	c.cyclePredictRows = nil
 }
 
@@ -317,6 +346,7 @@ func (c *ReplicaMetricsCollector) EndCycle() {
 	c.cycleRouterDetail = false
 	c.cycleTTFTNamespaces = nil
 	c.cyclePredictNamespaces = nil
+	c.cycleKVTransferNamespaces = nil
 	c.cyclePredictRows = nil
 	c.cycleResults = nil
 	c.cyclePods = nil

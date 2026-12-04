@@ -74,7 +74,7 @@ const outputSpreadUnreadWords = "no output-length histogram: KVreq is ILeff + OL
 // (TestTTFTFrozen_TheNotesFigures, learnreplay).
 const (
 	ttftNoteOpen     = "TTFT is not a bound, and is validated only where its figure says so: "
-	ttftNoteAssumed  = "at the assumed prompt cv %s it read 1.1x to 4.1x the router's percentile on the P2 recordings; at the sent spread (cv 0.06) up to 33%% under it."
+	ttftNoteAssumed  = "at the assumed prompt cv %s it read 1.2x to 4.1x the router's percentile on the P2 recordings; at the sent spread (cv 0.06) up to 33%% under it."
 	ttftNoteMeasured = "at the sent spread (cv 0.06) it read up to 33% under the router's percentile on the P2 recordings."
 	// ttftNoteArrivals stands for both: the P2 table was read at Poisson arrivals.
 	ttftNoteArrivals = "the P2 recordings never checked it at a stated Ca^2; the measured envelope did only where a figure reads validated."
@@ -229,6 +229,13 @@ func (f *answerFlags) checkTTFT() error {
 	case f.ttftFlagged() && f.set["headroom"] && !(f.headroom > 0 && f.headroom <= 1):
 		return usagef("--headroom %g, want a fraction of the knee in (0, 1]", f.headroom)
 	}
+	if f.e2e != "" {
+		t, err := parseE2E(f.e2e)
+		if err != nil {
+			return err
+		}
+		f.e2eTarget = t
+	}
 	return nil
 }
 
@@ -302,6 +309,29 @@ func (f *answerFlags) rateTTFT() (*ttftQuestion, error) {
 	}
 	if err != nil {
 		return nil, err
+	}
+	return t, nil
+}
+
+// parseE2E reads --e2e as --ttft is read: a duration, and optionally "@p"
+// and a percentile in percent; no percentile is the mean.
+func parseE2E(s string) (whatif.E2ETarget, error) {
+	value, pct, hasPct := strings.Cut(s, "@")
+	d, err := time.ParseDuration(value)
+	if err != nil {
+		return whatif.E2ETarget{}, usagef("--e2e %q: %v", s, err)
+	}
+	if d <= 0 {
+		return whatif.E2ETarget{}, usagef("--e2e %q: want a target above 0", s)
+	}
+	t := whatif.E2ETarget{Seconds: d.Seconds()}
+	switch {
+	case hasPct && !strings.HasPrefix(pct, "p"):
+		return whatif.E2ETarget{}, usagef("--e2e %q: a percentile is written @p90", s)
+	case hasPct:
+		if t.Percentile, err = parseTTFTPercent("--e2e", pct); err != nil {
+			return whatif.E2ETarget{}, err
+		}
 	}
 	return t, nil
 }
@@ -503,7 +533,8 @@ func noPrefillRole(st *learnreplay.State) *whatif.Unanswerable {
 // aggregatedRefusal refuses TTFT on an aggregated variant.
 func aggregatedRefusal(variant string) *whatif.Unanswerable {
 	return &whatif.Unanswerable{Reason: whatif.NoPrefillReplicas,
-		Detail: fmt.Sprintf("variant %s is aggregated: aggregated TTFT is not built (the planner's M1); the model prices P/D fleets only", variant)}
+		Detail: fmt.Sprintf("variant %s is aggregated: aggregated TTFT is unsupported (no aggregated TTFT model is validated, issue #636; "+
+			"--experimental-ttft=v2agg prices it, unvalidated); the model prices P/D fleets only", variant)}
 }
 
 // fleetFor reads one fleet, and every input's source, from the state.
@@ -593,12 +624,18 @@ func (f *answerFlags) readFleet(st *learnreplay.State, ps *learnreplay.PrefillSt
 	}
 	pf.in.PrefillEngine = variantEngine(st, ps.Variant)
 	p, refused := f.prefillInputs(pf, ps, st.Cycle)
+	var fallbackFor *whatif.Unanswerable
 	if refused != nil {
-		pf.refused = refused
-		return pf
+		fb, ok := f.fallbackInputs(pf, ps, st.Cycle)
+		if !ok {
+			pf.refused = refused
+			return pf
+		}
+		p, fallbackFor = fb, refused
 	}
 	pf.fleet.Prefill = p
 	pf.fleet.Prefill.ExperimentalTTFT = f.experimentalTTFT
+	pf.priceKVTier(ps)
 	pf.fleet.ProcessorSharing = processorSharing
 	// A rate past a knee priced from a lower-bound V_P is not priced, not
 	// saturated (issue llm-d-incubation/llm-d-scaling-manager#280).
@@ -612,6 +649,7 @@ func (f *answerFlags) readFleet(st *learnreplay.State, ps *learnreplay.PrefillSt
 	// Off by default, as in the SLO analyzer (whatif.DefaultPSOnsets,
 	// whatif.DefaultChargeDecodeGate).
 	pf.fleet.PSOnsets, pf.fleet.ChargeDecodeGate = f.psOnsets, f.chargeDecodeGate
+	pf.fleet.E2E, pf.fleet.E2ESizing = f.e2eTarget, f.e2eSizing
 	pf.fleet.Prefill.RunningCap = f.prefillRunningCap
 	// The prefill engines' context window bounds the prompt spread's top
 	// bucket (whatif.ReadPromptSpreadWithin); unknown, it is left open.
@@ -643,8 +681,57 @@ func (f *answerFlags) readFleet(st *learnreplay.State, ps *learnreplay.PrefillSt
 	}
 	pf.noteAtServedWork()
 	pf.raiseFlags(ps)
+	f.fallback(pf, ps, fallbackFor)
 	pf.describe()
 	return pf
+}
+
+// fallbackOn says the TTFT fallback may price ps's fleet: the replay turned
+// slo.SwitchTTFTFallbackBand on, and the caller stated neither V_P nor a
+// (--assume-vp, --assume-a), which it would override.
+func (f *answerFlags) fallbackOn(ps *learnreplay.PrefillState) bool {
+	return ps.TTFTFallback && !f.set["assume-vp"] && !f.set["assume-a"]
+}
+
+// fallbackInputs is the prefill the TTFT fallback prices where the model
+// refused ps's estimate itself (whatif.FallbackEstimate), and whether there
+// is one.
+func (f *answerFlags) fallbackInputs(pf *pricedFleet, ps *learnreplay.PrefillState, cycle int) (whatif.Prefill, bool) {
+	if !f.fallbackOn(ps) || !ps.EstimateRead {
+		return whatif.Prefill{}, false
+	}
+	est, _, ok := whatif.FallbackEstimate(ps.Estimate)
+	if !ok {
+		return whatif.Prefill{}, false
+	}
+	cp := *ps
+	cp.Estimate = est
+	p, refused := f.prefillInputs(pf, &cp, cycle)
+	return p, refused == nil
+}
+
+// fallback sets the TTFT fallback on pf's fleet (whatif.TTFTFleet.Fallback)
+// where ps's estimate needs one and it may price (fallbackOn), and says so
+// beside the assumptions where the model refused the estimate itself
+// (refused), so every figure is the fallback's.
+func (f *answerFlags) fallback(pf *pricedFleet, ps *learnreplay.PrefillState, refused *whatif.Unanswerable) {
+	if !f.fallbackOn(ps) || !ps.EstimateRead {
+		return
+	}
+	fb, ok := whatif.FallbackFromEstimate(ps.Estimate, refused)
+	if !ok {
+		return
+	}
+	pf.fleet.Fallback = &fb
+	if refused == nil {
+		// Where the model prices, its figures stand and the fleet's words
+		// do not move: a figure the fallback prices says so itself.
+		return
+	}
+	law := ps.Estimate.Law
+	pf.assume("TTFT fallback where the model refuses: V_P %s tokens/s and a %.0f ms from the per-rank request-time law "+
+		"(s0 %.0f ms + %.1f us a computed token over %d timed minutes), %s",
+		num(round(fb.From.VP)), 1000*fb.From.FixedLatency, 1000*law.S0, 1e6*law.Slope, law.Minutes, whatif.TTFTFallbackBand.Words())
 }
 
 // onsetNotes says what --ps-onsets and --charge-decode-gate did to the fleet,
@@ -1671,7 +1758,12 @@ func (pf *pricedFleet) knee() whatif.Result {
 		return *pf.refused
 	}
 	price := func(fl whatif.TTFTFleet) whatif.Result { return whatif.PrefillKnee(fl.Prefill) }
-	return pf.servedKneeFloor(withSpan(price(pf.atServedWork(pf.fleet)), pf.corners(price)))
+	r := pf.servedKneeFloor(withSpan(price(pf.atServedWork(pf.fleet)), pf.corners(price)))
+	if fb := pf.fleet.Fallback; fb != nil {
+		// A knee read off the fallback's prefill is the fallback's.
+		r = fb.Mark(r)
+	}
+	return r
 }
 
 // servedKneeFloor is r, a prefill knee, raised to the computed-token work
@@ -1932,6 +2024,9 @@ func (o operatingTTFT) writeRows(b *strings.Builder) {
 			fmt.Fprintf(b, "%-16s(%s if prefill and decode waits were independent)\n", "", msText(v.Independent))
 		}
 		fmt.Fprintf(b, "%-16s(floor %s, pooled %s, worst pod utilization %.3f)\n", "", msText(v.Floor), msText(v.Pooled), v.PrefillUtilization)
+		if ns := v.NonStreamed; ns != nil {
+			row(b, "non-streamed", nonStreamedValue(*ns), "", nonStreamedBasis(*ns))
+		}
 	case whatif.Unanswerable:
 		fmt.Fprintf(b, "%-16s%s\n", o.q.label(), refusedText(v))
 	}

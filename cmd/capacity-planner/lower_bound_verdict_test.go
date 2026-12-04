@@ -80,7 +80,9 @@ func TestLowerBoundKnee_PastDecodeKneeSaturates(t *testing.T) {
 	s := lowerBoundReport(t, rec, "200")
 	v := s.Verdict
 	assert.Equal(t, whatifapi.VerdictUnder, v.Verdict, v.Summary)
-	assert.Contains(t, v.Summary, "1.5x the decode knee of 134.2 r/s, the fleet saturates")
+	// 144.9 r/s on the decode line the planner reads since v0.14.1
+	// (saturation.SwitchITLLineMeanFillSEGate), 134.2 r/s before it.
+	assert.Contains(t, v.Summary, "1.4x the decode knee of 144.9 r/s, the fleet saturates")
 	assert.NotContains(t, v.Summary, "fleet knee of 4.0")
 	assert.Equal(t, whatifapi.CellSaturated, marks(s)["seen"])
 	assert.Equal(t, whatifapi.CellPastLowerBound, marks(s)["100%"], "the prefill knee's own rate is still short of decode's")

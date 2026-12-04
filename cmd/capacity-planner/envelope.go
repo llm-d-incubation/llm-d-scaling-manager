@@ -43,20 +43,17 @@ func resultFlags(r whatif.Result) []whatif.Flag {
 var (
 	flagsInside = []string{"recording", "cycle", "model", "namespace", "variant", "decode", "prefill", "prefill-variant",
 		"assume-input-tokens", "assume-output-tokens", "assume-prompt-cv", "arrival-cv2", "flow-control", "headroom", "rate",
-		"seed", "o", "output", "ttft", "ttft-percentile", "tpot", "tpot-percentile",
+		"seed", "o", "output", "ttft", "ttft-percentile", "tpot", "tpot-percentile", "e2e",
 		"prometheus", "bearer-token-file", "ca-file", "insecure-skip-verify", "timeout", "kube-state-metrics", "role-of",
 		"from", "to", "step", "force", "no-self-check",
 		// It moves no figure's value, and it can move a figure's verdict. The
-		// HybridAttention and MLAAttention engine flags follow the config
-		// (attentionFamily), and no envelope row allows either
+		// HybridAttention and MLAAttention engine flags are raised from the
+		// config alone (attentionFamily), and no envelope row allows either
 		// (DefaultEnvelope's AllowedFlags), so a figure carrying one reads
-		// outside. A config that reads MLA, a window or hybrid layers on a
-		// model whose name raised neither puts its figures outside; one that
-		// reads full attention on an MLA family's name clears MLAAttention,
-		// and a figure outside by that flag alone reads inside. It never
-		// clears HybridAttention a name raised. In flagsInside because it
-		// states what the model is, not an input the run priced: the flags it
-		// raises are what the envelope judges.
+		// outside. A config that reads MLA, a window or hybrid layers puts its
+		// figures outside; with no config neither flag is raised. In
+		// flagsInside because it states what the model is, not an input the
+		// run priced: the flags it raises are what the envelope judges.
 		modelConfigFlag,
 		// Set, it states nothing until it applies: assumeIntercept then adds
 		// --assume-itl-b to the variant's stated inputs, which puts its figures outside.
@@ -67,6 +64,12 @@ var (
 		// the run was priced (the SLO analyzer's switch for it,
 		// slo-ttft-router-wait-in-prefill, is off by default).
 		"router-wait-in-prefill",
+		// On by default (plannerPrefillV3), provisional, it states nothing
+		// either way: each figure it prices is flagged PrefillV3 and says
+		// it is provisional (whatif.PrefillV3Provisional), and the row the
+		// figure is judged by reads that flag as any other; off is how the
+		// planner priced before it was the default (prefill_v3.go).
+		prefillV3Flag,
 		// Set, it states nothing until the replay reads V_P from the plateau:
 		// each figure priced from it is then flagged VPFromPlateau, which
 		// no envelope row allows, so it, and it alone, reads outside.
@@ -98,8 +101,12 @@ var (
 		// Set, it moves no figure: a TPOT whose loop gain amplifies its
 		// line's slope is flagged DecodeLoopGain, which no envelope row
 		// allows, so it, and it alone, reads outside.
-		decodeLoopGainFlag}
-	flagsOutside = []string{"batch-cap", "assume-tpot-ratio", "assume-vp", "assume-a", "assume-router-hop", "price-router-wait",
+		decodeLoopGainFlag,
+		// Set, it moves no figure and no verdict: the decode answer only
+		// carries the recording's saturation events by resource
+		// (saturation_events.go).
+		saturationEventsFlag}
+	flagsOutside = []string{"e2e-sizing", "batch-cap", "assume-tpot-ratio", "assume-vp", "assume-a", "assume-router-hop", "price-router-wait",
 		"ps-onsets", "prefill-running-cap", "charge-decode-gate", "input-bucket", "engine", "engine-args", "prefill-engine-args", "gpus-per-replica",
 		"accelerator", "policy", "engine-image", "vllm-version", "imbalance-across-counts", "assume-transfer-base",
 		"load-aware-router",
@@ -109,15 +116,20 @@ var (
 		// The prompt body at the step budget is not validated
 		// (chunked_tail.go): set, the figures read outside.
 		chunkedTailPSFlag,
-		// The measured prompt sizes' queue is not validated
-		// (queue_tail.go): set, the figures read outside.
+		// The measured prompt sizes' queue alone, without the v3 parts,
+		// is not validated (queue_tail.go): set with --prefill-v3=false,
+		// the figures read outside. The v3 parts are not listed: on by
+		// default and provisional, their figures say so themselves
+		// (prefill_v3.go).
 		queueTailFlag,
-		// The v3 parts are not validated (prefill_v3.go).
-		prefillV3Flag,
 		// f against the load passed one offline test on the lab's own
 		// recordings (f_load_curve.go), and its figures carry no flag of
 		// their own.
-		fLoadCurveFlag}
+		fLoadCurveFlag,
+		// A step priced as the mixture of its minutes failed its
+		// pre-registered DEV score (step_minutes.go): set off the planner's
+		// default, the figures read outside.
+		stepMinuteMixtureFlag}
 )
 
 // statedOutside is the flags in flagsOutside that were set, as --name;
@@ -148,15 +160,10 @@ func (f *answerFlags) statedOutside() []string {
 		if name == "load-aware-router" && f.loadAwareRouter == whatif.DefaultPlannerLoadAwareRouter {
 			continue
 		}
-		// Read from the field, which the server sets from its request too.
-		if name == prefillV3Flag {
-			if f.prefillV3 {
-				out = append(out, "--"+name)
-			}
-			continue
-		}
+		// Read from the field, which the server sets from its request too;
+		// beneath the v3 parts it states nothing (queueTailAlone).
 		if name == queueTailFlag {
-			if f.queueTail {
+			if f.queueTailAlone() {
 				out = append(out, "--"+name)
 			}
 			continue
@@ -175,6 +182,12 @@ func (f *answerFlags) statedOutside() []string {
 		}
 		if name == fLoadCurveFlag {
 			if f.fLoadCurve {
+				out = append(out, "--"+name)
+			}
+			continue
+		}
+		if name == stepMinuteMixtureFlag {
+			if f.stepMinuteMixture != whatif.DefaultStepMinuteMixture {
 				out = append(out, "--"+name)
 			}
 			continue

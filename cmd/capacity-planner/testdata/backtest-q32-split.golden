@@ -1,6 +1,6 @@
 Over the 1 h 13 min the planner did not see:
-mean TTFT: within 20% of measured in 6 of the 12 five-minute steps scored (a figure, and enough measured requests); it leans high (median ratio 1.21). For 1 more it gave no figure, calling the fleet overloaded; the fleet measured mean 11.6 s there. p90 TTFT: within 20% in 0 of 5, median ratio 1.35. p90 TTFT not scored in 2: the measured p90 fell in a histogram bucket wider than 20% of its lower edge, too wide to place it, with the prediction inside it or within 20% of its edge; in the measured histogram bucket itself in 1, 200 ms to 400 ms (2.0x wide): consistent at the bucket's resolution, not within 20%, and outside it, within 20% of its edge, in 1.
-mean TPOT: within 20% of measured in 13 of the 13 five-minute steps scored (a figure, and enough measured requests); no overall lean (median ratio 0.99). p90 TPOT not scored in 8: the measured p90 fell in a histogram bucket wider than 20% of its lower edge, too wide to place it, with the prediction inside it or within 20% of its edge; in the measured histogram bucket itself in 8, 10 ms to 20 ms (2.0x wide): consistent at the bucket's resolution, not within 20%. To measure it, give the histogram finer edges: the router's metrics.requestTPOTBuckets in the EndpointPickerConfig (an llm-d-router build after v1.0.0), or vLLM's --custom-histogram-buckets (v0.32.0 and later). Edges about 15% apart place p90 and p95 within 20%.
+mean TTFT: within 20% of measured in 0 of the 12 five-minute steps scored (a figure, and enough measured requests); its errors are wide; it leans high (median ratio 3.27). For 1 more it gave no figure, calling the fleet overloaded; the fleet measured mean 11.6 s there. p90 TTFT: within 20% in 0 of 7, median ratio 5.92.
+mean TPOT: within 20% of measured in 13 of the 13 five-minute steps scored (a figure, and enough measured requests); no overall lean (median ratio 1.02). p90 TPOT not scored in 8: the measured p90 fell in a histogram bucket wider than 20% of its lower edge, too wide to place it, with the prediction inside it or within 20% of its edge; in the measured histogram bucket itself in 8, 10 ms to 20 ms (2.0x wide): consistent at the bucket's resolution, not within 20%. To measure it, give the histogram finer edges: the router's metrics.requestTPOTBuckets in the EndpointPickerConfig (an llm-d-router build after v1.0.0), or vLLM's --custom-histogram-buckets (v0.32.0 and later). Edges about 15% apart place p90 and p95 within 20%.
 None of these figures falls within the conditions our own accuracy benchmarks cover (docs/guides/capacity-planner/accuracy.md): this check is the evidence for this fleet.
 Judged 13 of 16 five-minute steps; not judged: 1 warm-up, 2 a burst near the knee in its window.
 
@@ -12,37 +12,37 @@ assumed: experimental TTFT model rank-mixture-nl-line abstained (fit window unde
 
 each step: predicted/measured (* inside the conditions our accuracy benchmarks cover; ~ measured in a histogram bucket too wide to place it, scored only where the prediction falls outside it)
 step (UTC)          rate   P+D  TTFT mean           TTFT p90            TPOT mean         TPOT p90          
-2026-11-14 08:20    1.06   2+2  198ms/160ms         354ms/196ms~        11ms/11ms         18ms/19ms~        not judged: warm-up
-2026-11-14 08:25    1.10   2+2  198ms/156ms         366ms/194ms~        11ms/11ms         18ms/19ms~        judged
-2026-11-14 08:30    0.57   2+2  254ms/289ms         398ms/389ms~        11ms/11ms         18ms/19ms~        judged
-2026-11-14 08:35    0.58   2+2  369ms/292ms         543ms/389ms~        11ms/11ms         18ms/19ms~        judged
-2026-11-14 08:40    0.52   2+2  367ms/286ms         539ms/389ms~        11ms/11ms         18ms/19ms~        judged
-2026-11-14 08:45    0.43   2+2  441ms/446ms         706ms/596ms~        11ms/11ms         18ms/19ms~        judged
-2026-11-14 08:50    0.42   2+2  535ms/457ms         795ms/598ms~        11ms/11ms         18ms/19ms~        judged
-2026-11-14 08:55    0.35   2+2  530ms/431ms         784ms/579ms~        11ms/11ms         18ms/19ms~        judged
-2026-11-14 09:00    0.30   2+2  609ms/603ms         864ms/-             11ms/11ms         18ms/-            judged
-2026-11-14 09:05    0.29   2+2  706ms/563ms         1.0s/-              11ms/11ms         18ms/-            judged
-2026-11-14 09:10    0.27   2+2  703ms/562ms         999ms/-             11ms/11ms         18ms/-            judged
-2026-11-14 09:15    3.09   2+2  2.2s/11.4s          4.7s/17.7s~         11ms/12ms         18ms/13ms~        not judged: a burst near the knee in its window
-2026-11-14 09:20    4.13   2+2  overloaded/11.6s    overloaded/17.9s~   11ms/12ms         18ms/13ms~        judged
-2026-11-14 09:25    2.02   2+2  1.1s/10.7s          2.0s/17.6s~         11ms/12ms         18ms/19ms~        not judged: a burst near the knee in its window
-2026-11-14 09:30    0.26   2+2  702ms/586ms         996ms/-             11ms/11ms         18ms/-            judged
-2026-11-14 09:35    0.24   2+2  700ms/589ms         992ms/-             11ms/11ms         18ms/-            judged
+2026-11-14 08:20    1.06   2+2  436ms/160ms         1.1s/196ms~         11ms/11ms         19ms/19ms~        not judged: warm-up
+2026-11-14 08:25    1.10   2+2  436ms/156ms         1.1s/194ms~         11ms/11ms         19ms/19ms~        judged
+2026-11-14 08:30    0.57   2+2  609ms/289ms         1.8s/389ms~         11ms/11ms         19ms/19ms~        judged
+2026-11-14 08:35    0.58   2+2  944ms/292ms         2.6s/389ms~         11ms/11ms         19ms/19ms~        judged
+2026-11-14 08:40    0.52   2+2  944ms/286ms         2.6s/389ms~         11ms/11ms         19ms/19ms~        judged
+2026-11-14 08:45    0.43   2+2  1.2s/446ms          2.6s/596ms~         11ms/11ms         19ms/19ms~        judged
+2026-11-14 08:50    0.42   2+2  1.4s/457ms          3.6s/598ms~         11ms/11ms         19ms/19ms~        judged
+2026-11-14 08:55    0.35   2+2  1.4s/431ms          3.6s/579ms~         11ms/11ms         19ms/19ms~        judged
+2026-11-14 09:00    0.30   2+2  1.7s/603ms          4.5s/-              11ms/11ms         19ms/-            judged
+2026-11-14 09:05    0.29   2+2  2.0s/563ms          4.6s/-              11ms/11ms         19ms/-            judged
+2026-11-14 09:10    0.27   2+2  2.0s/562ms          4.6s/-              11ms/11ms         19ms/-            judged
+2026-11-14 09:15    3.09   2+2  2.0s/11.4s          4.6s/17.7s~         11ms/12ms         19ms/13ms~        not judged: a burst near the knee in its window
+2026-11-14 09:20    4.13   2+2  overloaded/11.6s    overloaded/17.9s~   11ms/12ms         19ms/13ms~        judged
+2026-11-14 09:25    2.02   2+2  2.0s/10.7s          4.6s/17.6s~         11ms/12ms         19ms/19ms~        not judged: a burst near the knee in its window
+2026-11-14 09:30    0.26   2+2  2.0s/586ms          4.6s/-              11ms/11ms         19ms/-            judged
+2026-11-14 09:35    0.24   2+2  2.0s/589ms          4.6s/-              11ms/11ms         19ms/-            judged
 
 score over the steps with a figure
             steps  median  within     read    typical     worst-10%  under upper 
                     ratio     20% >20% low       miss          miss        bound 
-TTFT mean      12    1.21     50%        0      1.21x         1.27x          92% 1 refused Saturated
-TTFT p50        0       -       -        0          -             -            - 1 refused Saturated, 12 unresolvable (8 in the measured bucket)
-TTFT p90        5    1.35      0%        0      1.35x         1.83x         100% 1 refused Saturated, 5 fewRequests, 2 unresolvable (1 in the measured bucket)
-TTFT p95        1    2.20      0%        0      2.20x         2.20x         100% 1 refused Saturated, 11 fewRequests
-TPOT mean      13    0.99    100%        0      1.01x         1.02x         100% 
+TTFT mean      12    3.27      0%        0      3.27x         3.48x         100% 1 refused Saturated
+TTFT p50       11    1.74      0%        0      1.74x         2.21x         100% 1 refused Saturated, 1 unresolvable
+TTFT p90        7    5.92      0%        0      5.92x         6.38x         100% 1 refused Saturated, 5 fewRequests
+TTFT p95        1    5.97      0%        0      5.97x         5.97x         100% 1 refused Saturated, 11 fewRequests
+TPOT mean      13    1.02    100%        0      1.02x         1.03x         100% 
 TPOT p50        0       -       -        0          -             -            - 13 unresolvable (13 in the measured bucket)
 TPOT p90        0       -       -        0          -             -            - 5 fewRequests, 8 unresolvable (8 in the measured bucket)
-TPOT p95        0       -       -        0          -             -            - 11 fewRequests, 2 unresolvable (2 in the measured bucket)
+TPOT p95        0       -       -        0          -             -            - 11 fewRequests, 2 unresolvable
 
 by load (the step's rate over the load the planner thinks the fleet can carry): steps, median ratio, within 20%
-below 0.8 of the knee     TTFT (12 steps): mean 12 1.21 50% p90 5 1.35 0%  TPOT (13 steps): mean 13 0.99 100% p90 0 - -
+below 0.8 of the knee     TTFT (12 steps): mean 12 3.27 0% p90 7 5.92 0%  TPOT (13 steps): mean 13 1.02 100% p90 0 - -
 0.8 to 1.0 of the knee    TTFT (0 steps): mean 0 - - p90 0 - -  TPOT (0 steps): mean 0 - - p90 0 - -
 past the knee             TTFT (1 step): mean 0 - - p90 0 - -  TPOT (0 steps): mean 0 - - p90 0 - -
 

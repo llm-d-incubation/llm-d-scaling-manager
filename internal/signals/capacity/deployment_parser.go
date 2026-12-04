@@ -331,6 +331,14 @@ type EngineParams struct {
 	// --enable-hierarchical-cache ("hierarchical").
 	KVOffloadingSize    float64
 	KVOffloadingBackend string
+	// MaxNumInflightKVLoads is vLLM's --max-num-inflight-kv-loads (v0.34.0
+	// and later): the most KV loads a consumer keeps in flight. 0 is not
+	// stated, as is a value that does not read as a positive count. Where it
+	// is set, loads standing at it are that cap, not the link
+	// (whatif.TransferPlateau). Not hashed and not compared: it states a cap
+	// the KV transfer row reads, and hashing it would move every stored
+	// digest.
+	MaxNumInflightKVLoads int `learnrec:"omitzero"`
 	// PrefixCachingDisabled is vLLM --no-enable-prefix-caching or SGLang
 	// --disable-radix-cache. The zero value is the engines' default, on.
 	PrefixCachingDisabled bool
@@ -1257,6 +1265,12 @@ func applyParam(key, value string, params *EngineParams) applyResult {
 			return applyUnusable
 		}
 		params.KVOffloadingBackend = value
+	case "max_num_inflight_kv_loads":
+		// Never unresolved: an unread value leaves the cap unstated, and
+		// marking it would move the digest of every variant that sets it.
+		if v, err := strconv.Atoi(value); err == nil && v > 0 {
+			params.MaxNumInflightKVLoads = v
+		}
 	case "enable_prefix_caching":
 		params.PrefixCachingDisabled = false
 	case "no_enable_prefix_caching":

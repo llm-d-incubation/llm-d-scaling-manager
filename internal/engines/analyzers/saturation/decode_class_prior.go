@@ -1,0 +1,113 @@
+package saturation
+
+import (
+	"maps"
+	"slices"
+
+	"github.com/go-logr/logr"
+
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/domain"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/logging"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/capacity"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/itl"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
+)
+
+// SwitchDecodeFallbackBandByClass is the replay switch for the capacity
+// planner's decode fallback band calibrated per model class
+// (whatif.DecodeFallbackBandFor, issue
+// llm-d-incubation/llm-d-scaling-manager#638): a figure priced on the
+// decode fallback line carries the band of its decode engine's MoE class,
+// else the pooled one, marked wide where the class held fewer than
+// whatif.MinCalibrationClusters recording clusters. Off, it carries
+// whatif.DecodeFallbackBand. The analyzer accepts the switch and does
+// nothing with it: the planner reads it
+// (learnreplay.State.DecodeFallbackBandByClass). Off from the constructor,
+// on in the planner (learnreplay.PlannerSwitches).
+const SwitchDecodeFallbackBandByClass = "decode-fallback-band-class"
+
+// SwitchDecodeClassPrior is the replay switch for the decode class prior
+// (whatif.DecodeClassPriors): a decode variant with no line of its own and
+// none to borrow -- a cold start, no learned state -- is priced from its
+// first cycle with readings on the line through its latest readings at the
+// slope over intercept its model class holds (whatif.DecodeClassPriorLine),
+// and its derived mu is divided by the prior's mu band
+// (whatif.DecodePrior.Mu), so the warm-up errs safe: the count it adds
+// under-asks only where the variant's full line lies outside that band. The
+// line is the variant's own evidence, its level measured, so it may grow
+// the fleet (it is not a borrowed line); it is never published to siblings,
+// the k2 bound at the TPOT target does not hold on it (itlBoundClassPrior),
+// and it ends the cycle the variant's own line or a borrowed one prices.
+//
+// The capacity planner prices a decode with the same prior where even the
+// fallback line refuses (learnreplay.State.DecodeClassPrior). Off from the
+// constructor, on in the planner (learnreplay.PlannerSwitches); the
+// controller adopts it by an explicit, validated flip (issue
+// llm-d-incubation/llm-d-scaling-manager#169).
+const SwitchDecodeClassPrior = "decode-class-prior"
+
+// itlBoundClassPrior is why k2 is not held at the TPOT target on a decode
+// variant priced on the class prior: the line's slope is the class's, not
+// the variant's.
+const itlBoundClassPrior = "class-prior-line"
+
+// classPriorLine is the prior's line for a decode variant of the cycle
+// with nothing of its own and nothing to borrow (SwitchDecodeClassPrior):
+// through its readings' latest anchor at its class's ratio. ok is false
+// with the switch off, for a variant that is not decode, with no prior
+// calibrated or no anchor.
+func (c *cycle) classPriorLine(variant, role, key string, params *capacity.EngineParams, log logr.Logger) (itl.Model, whatif.DecodePrior, bool) {
+	if !c.a.decodeClassPrior || domain.CanonicalRole(role) != domain.RoleDecode {
+		return itl.Model{}, whatif.DecodePrior{}, false
+	}
+	p, ok := whatif.DecodeClassPriorFor(whatif.MoEClassName(params.MoEClass()))
+	if !ok {
+		return itl.Model{}, whatif.DecodePrior{}, false
+	}
+	m, anchor, ok := whatif.DecodeClassPriorLine(p, c.a.ITLReadings(key).All)
+	if !ok {
+		return itl.Model{}, whatif.DecodePrior{}, false
+	}
+	log.V(logging.DEFAULT).Info("itl-line-class-prior",
+		"variant", variant, "key", key, "cell", p.Cell, "ratio", p.Ratio,
+		"anchorFill", anchor.K, "anchorITL", anchor.ITLSec, "a", m.A, "b", m.B,
+		"muFactor", p.Mu.Factor, "muWide", p.Mu.Wide())
+	return m, p, true
+}
+
+// classPriorMu is mu priced on the class prior, at its band's safe end:
+// the derived rate over the prior's mu band factor (at least 1). A figure
+// not priced, or a variant not on the prior, comes back unchanged.
+func classPriorMu(d whatif.DerivedMu, p *whatif.DecodePrior) whatif.DerivedMu {
+	if p == nil || !d.OK || !(p.Mu.Factor > 1) {
+		return d
+	}
+	d.Rate /= p.Mu.Factor
+	d.TokenSec /= p.Mu.Factor
+	return d
+}
+
+// noteClassPrior keeps the variants the model's analysis priced on the
+// class prior, replacing the last analysis's.
+func (a *SaturationAnalyzer) noteClassPrior(namespace, modelID string, priced map[string]*whatif.DecodePrior) {
+	a.classPriorMu.Lock()
+	defer a.classPriorMu.Unlock()
+	key := namespace + "/" + modelID
+	if len(priced) == 0 {
+		delete(a.classPriorPriced, key)
+		return
+	}
+	if a.classPriorPriced == nil {
+		a.classPriorPriced = map[string][]string{}
+	}
+	a.classPriorPriced[key] = slices.Sorted(maps.Keys(priced))
+}
+
+// ClassPriorVariants is the decode variants of the model the analyzer's last
+// analysis of it priced on the class prior (SwitchDecodeClassPrior), sorted;
+// nil for none. Read-only: a replay reports its warm-up by it.
+func (a *SaturationAnalyzer) ClassPriorVariants(namespace, modelID string) []string {
+	a.classPriorMu.Lock()
+	defer a.classPriorMu.Unlock()
+	return slices.Clone(a.classPriorPriced[namespace+"/"+modelID])
+}

@@ -20,7 +20,7 @@ import (
 // planner leaves off by default and the slo analyzer accepts.
 func TestChunkedTailPS_TurnsOnItsSwitch(t *testing.T) {
 	got := (&answerFlags{chunkedTailPS: true}).replayOptions()
-	assert.Equal(t, map[string]map[string]bool{learnreplay.PackageSLO: {slo.SwitchTTFTChunkedTailPS: true}}, got.Switches)
+	assert.Equal(t, withV3Off(map[string]map[string]bool{learnreplay.PackageSLO: {slo.SwitchTTFTChunkedTailPS: true}}), got.Switches)
 	assert.NotContains(t, learnreplay.PlannerSwitches()[learnreplay.PackageSLO], slo.SwitchTTFTChunkedTailPS)
 	require.NoError(t, slo.New(nil, nil).SetSwitchesForReplay(got.Switches[learnreplay.PackageSLO]))
 	assert.Equal(t, "slo-ttft-"+chunkedTailPSFlag[len("prefill-"):], slo.SwitchTTFTChunkedTailPS, "the flag is named for its switch")

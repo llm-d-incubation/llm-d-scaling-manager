@@ -193,11 +193,14 @@ func (f *answerFlags) stated() (*whatifapi.Stated, error) {
 	if f.hitAtCount {
 		st.Replayed = append(st.Replayed, "--"+hitAtCountFlag)
 	}
-	if f.queueTail {
-		st.Replayed, st.Outside = append(st.Replayed, "--"+queueTailFlag), true
+	// The v3 parts are the planner's default, provisional: off is replayed
+	// away from it, but inside, as before they were the default. The queue
+	// tail beneath them states nothing; alone it is outside.
+	if f.prefillV3 != plannerPrefillV3 {
+		st.Replayed = append(st.Replayed, "--"+prefillV3Flag+"="+strconv.FormatBool(f.prefillV3))
 	}
-	if f.prefillV3 {
-		st.Replayed, st.Outside = append(st.Replayed, "--"+prefillV3Flag), true
+	if f.queueTailAlone() {
+		st.Replayed, st.Outside = append(st.Replayed, "--"+queueTailFlag), true
 	}
 	if r := stepMinuteRequest(f.stepMinuteMixture); r != nil {
 		st.Replayed = append(st.Replayed, fmt.Sprintf("--%s=%t", stepMinuteMixtureFlag, *r))

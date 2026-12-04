@@ -20,6 +20,11 @@ const FLAG_WORDS = {
   RankMixtureAbstained: ["The experimental rank-mixture model was asked for and abstained: one of its identifiability checks failed, so this TTFT is the planner's own.", "a fit window that identifies the model: 12 h or more, prompts that spread, each rank's own rate and max-num-seqs recorded"],
   RankMixtureShortFitWindow: ["The experimental TTFT model was fitted on a window shorter than 12 hours, because the minimum was lowered (--rank-mixture-min-fit-window) or the identifiability rule was on (--rank-mixture-ident-spread): its own checks read fewer hours and loads than the default asks.", "a recording of 12 hours or more"],
   LimitedPSHeavyTraffic: ["A prefill rank's utilization is above 0.9, where the limited processor sharing approximation is not taken to hold.", "fewer requests a rank, or more ranks"],
+  LPSHeavyTail: ["The busiest prefill rank is at a utilization of 0.7 or more and its prompts' tail is heavy (a sojourn tail index under 2): the limited processor sharing form rests on two moments, and its error at so heavy a tail is not known. The figure is priced as before.", "fewer requests a rank, or more ranks"],
+  OnsetUnvalidated: ["This resource row's onset (CPU, KV transfer or KV tier) comes from an onset detector that lab curves refuted: it missed a transfer saturation and read a CPU onset that was not there. Reported only; no cap reads it.", "a validated onset detector"],
+  MemoryNearLimit: ["A pod's memory is within 15% of its cliff, the limit less 5%: past the limit the pod is killed, not slowed.", "raise the memory limit, or price fewer requests a pod"],
+  KVTierOverMemoryLimit: ["The KV offload tier's stated size alone is over the engine container's memory limit less 5%: the tier is charged to the container when it is allocated, so the pod is killed.", "a smaller tier, or a higher memory limit"],
+  KVTierOverShm: ["The KV offload tier's stated size is over the /dev/shm emptyDir's sizeLimit, or no memory emptyDir is mounted at /dev/shm: the engine creates the tier there, so it fails at start-up.", "mount an emptyDir of medium Memory at /dev/shm with a sizeLimit above the tier"],
   RelaxationLong: ["The busiest prefill rank takes more than a tenth of the step to settle, so the step's rate is not one it ran at steadily.", "a longer step, or a lighter load"],
   KVDeferralOutside: ["The ranks' utilization is outside the range the KV-deferral wait was fitted over.", "a fit window that covers this load"],
   RankMixtureMeasuredShape: ["The experimental TTFT model drew its non-queue part's shape from the measured parts (the prefill engine's pre-queue overhead, the decode engine's first token and the router's remainder) at its own fitted level, so the step's mean is unchanged and only its spread moved (--rank-mixture-measured-shape). Not validated.", "a scored check of the measured shape"],
@@ -50,9 +55,9 @@ const FLAG_WORDS = {
   AssumedPromptSpread: ["The prompt-length spread (cv) is assumed, not read from a histogram.", "a prompt-length histogram (recorder R1)"],
   SpreadBeyondProcessorSharing: ["The prompt spread is wider than processor sharing was validated at: TTFT is the larger of the processor-sharing and first-come prices.", "nothing: a property of the traffic"],
   ChunkedTailShared: ["The first-come prefill wait is priced from the prompts up to the engines' step budget; the longer ones, computed a chunk a step, are priced as sharing the pod. Not validated.", "leave --prefill-chunked-tail-ps off"],
-  PrefillQueueTail: ["The prefill side is priced from the measured prompt sizes: each prompt's own time stretched by its pod's load, behind each pod's queue wait, mixed over the pods. Not validated.", "leave --prefill-queue-tail off"],
-  PrefillV3: ["The prefill side's v3 parts: each request's whole prompt through its front and the router's prompt-linear steps, the decode pod's TTFT in its measured shape, and the queue as one law on the load and the tier share, ranked with the prompt. Not validated.", "leave --prefill-v3 off"],
-  QueueRankPrior: ["The queue's rank with the prompt is the prior, not a fit: too few rows read it. The band is widened.", "leave --prefill-v3 off"],
+  PrefillQueueTail: ["The prefill side is priced from the measured prompt sizes: each prompt's own time stretched by its pod's load, behind each pod's queue wait, mixed over the pods. On by default only beneath the v3 parts (PrefillV3), which build on it; alone it is not validated.", "--prefill-v3=false, without --prefill-queue-tail"],
+  PrefillV3: ["The prefill side's v3 parts: each request's whole prompt through its front and the router's prompt-linear steps, the decode pod's TTFT in its measured shape, and the queue as one law on the load and the tier share, ranked with the prompt. On by default, provisional: DEV-validated, sealed confirmation pending.", "--prefill-v3=false on the planner"],
+  QueueRankPrior: ["The queue's rank with the prompt is the prior, not a fit: too few rows read it. The band is widened.", "a window with more rows that read the queue's rank, or --prefill-v3=false"],
   TransferOmitted: ["The KV transfer time is not in the TTFT: it over-promises by it.", "collect nixl_xfer_time_seconds"],
   TransferHeld: ["The KV transfer time was read on earlier cycles and held.", "a quiet reading of the transfer at this load"],
   DecodeSideOmitted: ["Decode's part of the TTFT (its admission wait and first token) is left out: the TTFT over-promises.", "a decode ITL line or the decode engine's TTFT"],
@@ -79,7 +84,16 @@ const FLAG_WORDS = {
   BelowFittedBand: ["The fill is below the band the ITL line was fitted over: TPOT is read at the band's bottom, a safe floor.", "readings at lower fill"],
   KVBoundSlots: ["Decode slots are set by KV capacity, an approximation.", "nothing: a property of the fleet"],
   BorrowedLine: ["The ITL line was borrowed from another variant with the same engine configuration.", "this variant's own readings"],
-  DecodeFallbackLine: ["No full ITL line fits: decode is priced on a line through the floor read below the band with its readings' slope, provisional, with a calibrated band (a factor of 2.57 either way).", "a window where decode ran at more than one load"],
+  TTFTFallback: ["The TTFT model refused for want of an input it reads only under a capacity queue or at low load: the TTFT is priced with V_P and a from the per-rank request-time law, with a calibrated band; rates are sized on the band's upper side.", "a V_P read under a capacity queue and a fixed latency read at low load"],
+  FallbackForNoPrefillCapacity: ["The TTFT fallback stands in for a refused V_P: the pods never queued for capacity, so V_P is the law's capacity (or the served peak where higher).", "minutes queued for capacity"],
+  FallbackForNoFixedLatency: ["The TTFT fallback stands in for a refused fixed latency a: a is the law's intercept plus the engine's overhead.", "low-load minutes, or timed minutes whose prompts spread"],
+  FallbackForPastLowerBoundKnee: ["The TTFT fallback prices a rate past a knee read from a lower bound of V_P.", "minutes queued for capacity"],
+  FallbackAboveServed: ["The rate asks a pod for more prefill work than any pod was seen to serve: the law is extrapolated and the band's upper side widened by the ratio.", "a window that served this load"],
+  FallbackVPAtServedPeak: ["The pods served more than the law's capacity: the fallback's V_P is the served peak, a lower bound, so the prompt's work and the queue read high.", "minutes queued for capacity"],
+  FallbackSlopeUncertain: ["The law's per-token slope has a standard error above a tenth of it.", "more timed minutes with spread prompts"],
+  FallbackLawHeld: ["The minutes kept read no law (their prompts do not spread): the last law read stands.", "timed minutes whose prompts spread"],
+  DecodeFallbackLine: ["No full ITL line fits: decode is priced on a line through the floor read below the band with its readings' slope, provisional, with a calibrated band (its model class's, shown with the figure).", "a window where decode ran at more than one load"],
+  DecodeClassPrior: ["Too few readings for any decode line of its own: decode is priced on its model class's prior, a line through the latest readings at the slope its class holds, provisional, with the prior's calibrated band.", "a few minutes of decode readings at its load"],
   HeldLine: ["The ITL line was held from an earlier fit: the window had too few readings.", "a window with more steady readings"],
   TierUnstable: ["Resamples fit the ITL line at another tier and move the answer by more than 5%.", "more steady readings"],
   LineNearGate: ["The ITL line sits near the tracker's gate; the answer does not care which side (informational).", "nothing"],
@@ -130,6 +144,7 @@ const FLAG_WORDS = {
   DefaultBatchCapBelowRelease: ["The batch cap priced is the parser's default of 256, but this vLLM release runs 1024 on this accelerator: the decode figures can ask for up to 4 times too many replicas.", "--max-num-seqs on the engine, or --batch-cap"],
   BatchCapUnresolved: ["The engine sets --max-num-seqs, but its value could not be read, so the batch cap priced is the parser's default: the engine may run fewer sequences, and the decode figures can ask for too few replicas.", "--batch-cap with the engine's value, or --max-num-seqs as a plain number"],
   DecodeLoopGain: ["The KV fill this load holds feeds the decode ITL back into itself (the loop gain), so a slope 5% off moves this TPOT by a quarter or more: the figure is priced all the same, but it rests on the slope.", "a lower load, or a recording measured at this load"],
+  KVFewFullContexts: ["An engine rank's KV cache holds at least one request at max_model_len but fewer than two: vLLM starts it, and a second request of the full context preempts the first.", "more KV memory a rank, or a lower --max-model-len"],
   BatchBeyondFit: ["At this load a decode pod runs more sequences than the most the rows its ITL line was fitted on held: ITL also rises with the batch, which the line does not carry, so TPOT may read low and the decode knee high. The figure is priced all the same.", "a recording that runs this many sequences a pod"],
 };
 
@@ -1141,6 +1156,8 @@ function planRequest() {
   const k = state.k, inputs = state.inputs;
   const req = {inputsId: inputs.inputsId, headroom: k.headroom,
     slo: {ttft: {statistic: k.ttftStat, target: k.ttftTarget}, tpot: {statistic: k.tpotStat, target: k.tpotTarget}}};
+  const e2e = linkedE2E();
+  if (e2e) req.slo.e2e = e2e;
   const fleet = {};
   if (inputs.fleet.prefill && k.prefill !== inputs.fleet.prefill.replicas) fleet.prefill = k.prefill;
   if (k.decode !== inputs.fleet.decode.replicas) fleet.decode = k.decode;
@@ -1614,7 +1631,8 @@ function renderAtTarget() {
       ? ` Near an uncertain knee: ${esc(estimatePlain(fig.estimate, fmtSec))}.` : "";
     return `<span class="${v <= target ? "ok" : "miss"}">${fmtSec(v)} at ${rate}, ${v <= target ? "meets it" : "misses"}.${near}</span>`;
   };
-  el("ttftat").innerHTML = at(p.ttft.line.atRate.figure, p.ttft.line.target) + targetNote("ttft", "TTFT", PAGE_TTFT, p.ttft.line.target);
+  el("ttftat").innerHTML = at(p.ttft.line.atRate.figure, p.ttft.line.target) + targetNote("ttft", "TTFT", PAGE_TTFT, p.ttft.line.target) +
+    nonStreamedNote(p.ttft.line.atRate.figure, rate);
   el("tpotat").innerHTML = p.tpot ? at(p.tpot.atRate.figure, p.tpot.target) + targetNote("tpot", "TPOT", PAGE_TPOT, p.tpot.target) : "";
   const k = state.k, set = [];
   if (k.ttftDefault) set.push(`TTFT ${k.ttftStat} ${fmtSec(k.ttftTarget)}`);
@@ -1636,6 +1654,41 @@ function renderAtTarget() {
     el("ratio").dataset.learnedAt = state.k.tpotStat;
   }
   refreshBoxes();
+}
+
+// nonStreamedNote is, beside the TTFT at the rate, the requests sent with no
+// stream (Figure.nonStreamed): the TTFT above is the streamed ones' alone,
+// and theirs is end to end, set side by side with their share. "" where the
+// plan prices none.
+function nonStreamedNote(fig, rate) {
+  const ns = fig && fig.nonStreamed;
+  if (!ns) return "";
+  const e = ns.e2e, v = val(fig);
+  if (ns.refused) {
+    return `<div class="ns">Requests sent with no stream: not priced (${esc(ns.refused)})` +
+      (e ? `; their end-to-end ${esc(e.statistic)} target ${fmtSec(e.target)} is not judged` : "") + ".</div>";
+  }
+  let s = `<div class="ns"><span class="nscol">Streamed TTFT <b>${fmtSec(v)}</b></span>` +
+    `<span class="nscol">Sent with no stream (${(100 * ns.share).toFixed(1)}% of requests, ${Math.round(ns.outputTokens)} output tokens), ` +
+    `end to end: p50 <b>${fmtSec(ns.p50)}</b>, p90 <b>${fmtSec(ns.p90)}</b>, p95 <b>${fmtSec(ns.p95)}</b>` +
+    (ns.measured != null ? `, measured mean ${fmtSec(ns.measured)}` : "") + ` at ${rate}.</span> `;
+  if (e && e.value != null) {
+    s += `<span class="${e.met ? "ok" : "miss"}">End-to-end ${esc(e.statistic)} target ${fmtSec(e.target)}: ${fmtSec(e.value)}, ${e.met ? "meets it" : "misses"}.</span>`;
+  } else {
+    s += `<span class="hint">They are not in the TTFT, and with no end-to-end target no replica is added for them.</span>`;
+  }
+  return s + "</div>";
+}
+
+// linkedE2E is the link's end-to-end target for the requests sent with no
+// stream (#e2e=30 or #e2e=30@p95, seconds), null with none: the page has no
+// control for it.
+function linkedE2E() {
+  const v = new URLSearchParams(location.hash.slice(1)).get("e2e");
+  if (!v) return null;
+  const [t, stat] = v.split("@");
+  const target = Number(t);
+  return target > 0 ? {statistic: stat || "p90", target} : null;
 }
 
 // targetNote is what the page says under a target: whose it is, why a page

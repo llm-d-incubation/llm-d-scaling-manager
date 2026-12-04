@@ -26,7 +26,7 @@ const threePods = "../../internal/engines/analyzers/learnreplay/testdata/goldens
 // planner leaves off by default and the saturation analyzer accepts.
 func TestFLoadCurve_TurnsOnItsSwitch(t *testing.T) {
 	got := (&answerFlags{fLoadCurve: true}).replayOptions()
-	assert.Equal(t, map[string]map[string]bool{learnreplay.PackageSaturation: {saturation.SwitchPrefillFLoadCurve: true}}, got.Switches)
+	assert.Equal(t, withV3Off(map[string]map[string]bool{learnreplay.PackageSaturation: {saturation.SwitchPrefillFLoadCurve: true}}), got.Switches)
 	assert.NotContains(t, learnreplay.PlannerSwitches()[learnreplay.PackageSaturation], saturation.SwitchPrefillFLoadCurve)
 	require.NoError(t, saturation.NewSaturationAnalyzer(capacity.NewStore()).SetSwitchesForReplay(got.Switches[learnreplay.PackageSaturation]))
 	assert.Equal(t, saturation.SwitchPrefillFLoadCurve, fLoadCurveFlag, "the flag is named for its switch")

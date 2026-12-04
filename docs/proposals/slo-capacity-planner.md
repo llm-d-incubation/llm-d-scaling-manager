@@ -41,7 +41,7 @@ from a recording, from a live Prometheus with no controller installed, or
 | **Decode** | Reuses the ITL line and the SLO analyzer's TPOT pricing unchanged, moved to a `signals` package so a CLI can call them. A per-request TPOT percentile is the mean times a ratio `R_q` learned from the router's per-request TPOT histogram. Decode admission is a birth-death chain over the batch cap's slots. |
 | **TTFT** | Per-pod queue with the measured imbalance; the router's flow-control queue only above the rate where it starts holding requests; prefill capacity as a token throughput from sources that cannot over-state it; parts combined by convolution and an optimised union bound. See [end-to-end TTFT](slo-capacity-planner-ttft.md). |
 | **Packaging** | `internal/signals/whatif` and `internal/signals/prefill`, an adapter `internal/whatifsource`, a CLI `cmd/capacity-planner`. |
-| **Validated** | TPOT is measured against the goldens: [the table](#measured-on-the-goldens), 6 of 8 lines the planner answers on in bound. The decode knee and prefill's own latency are not validated: no golden has the data. TTFT on a fixed-replica staircase, flow control off and on, prints UNVALIDATED until a run passes. |
+| **Validated** | TPOT is measured against the goldens: [the table](#measured-on-the-goldens), 14 of 16 lines the planner answers on in bound. The decode knee is in bound on 5 of its 11 figures there and is validated only where the envelope measured it; prefill's own latency is not validated: no golden has the data. TTFT on a fixed-replica staircase, flow control off and on, prints UNVALIDATED until a run passes. |
 | **Refuses** | With no evidence for a term, rather than guessing. |
 
 ## A session
@@ -591,6 +591,15 @@ golden's prefill pod never queued, so the tool refuses `V_P` from it. Prompt
 spread: coefficient of variation 1, assumed. Flow control inferred off. The
 figures are reproduced by two independent scripts.
 
+The planner no longer prices this line. Since v0.14.1 it reads the golden's
+decode line per group at its minute-mean fill (`itl-line-mean-fill-se-gate`):
+`A` = 0.003785, `B` = 0.001691 s, and holds the knee at the line's top
+reading, fill 0.572, under the batch cap's 0.732 (`fit top`, "Measured on the
+goldens"). On it the CLI prints a knee of 12.97 r/s, an operating rate of
+11.02 r/s, a mean TPOT of 3.23 ms (floor 2.26 ms, p90 4.21 ms), and question 1
+answers 11.02 r/s (TPOT alone 12.97). The steps below are the hand
+computation on the line before it, at the batch cap.
+
 | Step | Value |
 | --- | --- |
 | Batch-cap fill `64·1500/131072` | 0.732, below the band top 0.80: the cap binds |
@@ -683,16 +692,20 @@ holds its own figure. This is the replay switch `itl-band-intercept`
 (saturation.SwitchITLBandIntercept), on for the planner and off from the
 controller's constructor; the controller prices no band today. Each band carries its effective sample size, `blocks` (the
 distinct blocks of cycles drawn from), and is widened for it by
-sqrt(G/(G-1)) t(0.90, G-1)/z(0.90): 3.4 at 2 blocks, 1.34 at 5, toward 1; the
-text names the blocks under 5. A window whose strata hold no more than one
+sqrt(G/(G-1)) t(0.90, G-1)/z(0.90): 1.34 at 5, toward 1. Under 5 blocks
+(`whatif.FewBlocks`) no bootstrap band is published: a percentile of 2 to 4
+blocks is no sampling distribution, and the widening there (3.4 at 2) makes a
+band no reading supports. A window whose strata hold no more than one
 block of cycles has nothing to resample (every draw would be the same) and
 gets no band. A TPOT's band is then calibrated per class (issue
 llm-d-incubation/llm-d-scaling-manager#558; replay switch `itl-band-conformal`,
 saturation.SwitchITLBandConformal, on for the planner and off from the
 controller's constructor): each edge is widened by e^q, where q is a
-recording-weighted split-conformal quantile at 0.8. It is scored by leaving one
-recording out, per cell of the class table, with pooled rows for cells under 5
-recordings. The rows are data in the shared envelope (`estimateBands`, source
+cluster-weighted split-conformal quantile at 0.8 of held-out error, per model
+class (the decode engine's MoE class, `M=moe-ep` or `M=unknown` today), with
+pooled rows for a class with no row. It is scored by leaving one recording
+cluster out (held out 0.79 on `moe-ep`, 0.80 on `unknown`); a class of fewer
+than 5 clusters ships its own row, marked wide. The rows are data in the shared envelope (`estimateBands`, source
 `itl-band`), read by `whatif.Envelope.CalibrateITLBand`, which a controller
 that bands its TPOT reads too. A line the tracker holds (its tier dwell, or a
 window too short to fit) has no readings of its own to resample; it is banded
@@ -781,14 +794,22 @@ coincide there, unless a row sits under the variant's floor below the band.
 
 | Golden | Tier at the freeze | Mean TPOT error | Unclamped | Rows | Rows clamped | Against ±10% | Knee error | Windows | Against ±15% |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `ols-sweep` | pinned-B | -3.9% | -3.9% | 87 | 7 | in | SKIPPED: 2 windows | | |
-| `ols-sweep-slo` | held | +10.5% | +10.5% | 33 | 0 | **out** | +67.9% | 7 | **out** |
-| `ols-sweep-slo-restart` | pinned-B | -8.5% | -8.5% | 54 | 3 | in | +99.1% | 5 | **out** |
-| `throughput-sweep` | held | +3.5% | +3.5% | 33 | 0 | in | SKIPPED: none off a ramp | | |
-| `throughput-sweep-restart` | held | +50.1% | +32.6% | 124 | 124, all below | **out** | SKIPPED: none off a ramp | | |
-| `mu-paths` variant-01 (synthetic) | ols | -4.9% | 0.0% | 76 | 38 above | in | +43.0% | 38 | **out** |
-| `mu-paths` variant-02 (synthetic) | ols | -9.8% | 0.0% | 95 | 57 above | in | -41.5% | 19 | **out** |
+| `ols-sweep` | ols | -0.2% | -0.2% | 87 | 7 | in | SKIPPED: 2 windows | | |
+| `ols-sweep-slo` | ols | +12.0% | +12.0% | 33 | 0 | **out** | +58.1% | 7 | **out** |
+| `ols-sweep-slo-restart` | ols | -2.5% | -2.5% | 54 | 3 | in | +90.7% | 5 | **out** |
+| `throughput-sweep` | ols | +6.2% | +6.2% | 33 | 0 | in | SKIPPED: none off a ramp | | |
+| `throughput-sweep-restart` | pinned-B | +43.2% | +21.6% | 124 | 124, all below | **out** | SKIPPED: none off a ramp | | |
+| `e1` model-02 | ols | -7.5% | -3.3% | 327 | 295 | in | +5.3% | 14 | in |
+| `e1` model-03 | ols | +0.5% | +1.1% | 244 | 226 | in | +6.2% | 15 | in |
+| `e1-tuned` model-02 | ols | -8.0% | -4.5% | 311 | 276 | in | +5.5% | 15 | in |
+| `e1-tuned` model-03 | ols | -1.5% | -1.0% | 244 | 223 | in | +4.7% | 16 | in |
+| `ttft-staircase-b-off` | ols | -4.0% | -4.0% | 210 | 23 | in | -4.9% | 16 | in |
+| `ttft-staircase-b-on` | ols | -3.2% | -3.2% | 227 | 1 | in | -2.3% | 13 | in |
+| `ttft-three-pods` | ols | -5.0% | -5.0% | 237 | 40 | in | SKIPPED: none off a ramp | | |
+| `mu-paths` variant-01 (synthetic) | ols | -4.9% | 0.0% | 76 | 38 above | in | +30.5% | 38 | **out** |
+| `mu-paths` variant-02 (synthetic) | ols | -9.8% | 0.0% | 95 | 57 above | in | -46.6% | 19 | **out** |
 | `mu-paths` variant-03 (synthetic) | ols | 0.0% | 0.0% | 57 | 0 | in | SKIPPED: none off a ramp | | |
+| `mu-paths` variant-04 (synthetic) | ols | 0.0% | 0.0% | 57 | 19 above | in | -36.3% | 19 | **out** |
 
 **On a line the planner refuses** (`PinnedDefaultB`, or held from one), so the tool
 prints no TPOT there and this is the line's error, not an answer's. All knees here
@@ -796,46 +817,63 @@ are SKIPPED for that refusal, or for no saturated window off a ramp:
 
 | Golden | Mean TPOT error | Unclamped | Rows | Rows clamped | Against ±10% |
 | --- | --- | --- | --- | --- | --- |
-| `e1` model-02, model-03 | -3.0%, +59.9% | -39.1%, -36.6% | 327, 244 | 295, 226 | in, **out** |
-| `e1-tuned` model-02, model-03 | -4.8%, +75.2% | -39.1%, -33.8% | 311, 244 | 276, 223 | in, **out** |
-| `mu-paths` variant-04 (synthetic) | 0.0% | 0.0% | 57 | 19 | in |
 | `start-seed-restart-2` variant-01, variant-02 | +101.5%, +99.4% | +150.4%, +147.7% | 65, 23 | 65, 18 | **out**, **out** |
-| `ttft-staircase-b-off` | -18.7% | -18.7% | 210 | 23 | **out** |
-| `ttft-staircase-b-on` | -22.1% | -22.1% | 227 | 1 | **out** |
-| `ttft-staircase-c-on` | -21.2% | -21.2% | 227 | 2 | **out** |
-| `ttft-three-pods` | -9.4% | -9.4% | 237 | 40 | in |
+| `ttft-staircase-c-on` | -43.2% | -43.2% | 227 | 2 | **out** |
+
+Since v0.14.1 the planner reads a decode group's line at its minute-mean fill
+(`itl-line-mean-fill-se-gate`), and `e1`, `e1-tuned`, `mu-paths` variant-04,
+`ttft-staircase-b-off`, `ttft-staircase-b-on` and `ttft-three-pods` moved from
+this table to the one above: before it, on the default intercept, `e1` read
+-3.0% and +59.9%, `e1-tuned` -4.8% and +75.2%, the B staircases -18.7% and
+-22.1%, three-pods -9.4%, and `ttft-staircase-c-on` -21.2%.
+
+**The knee is held at the line's top reading.** A line is not read past the
+highest fill among the readings it was fitted on (`whatif.Decode.FitTop`): a
+replica's slots stop at the sequences that fill holds, the knee's bound reads
+`fit top`, and the knee is a lower bound, so its error is one-sided. Read past
+its readings, a slope fitted at low fill under-reads the ITL: on
+`ttft-staircase-b-off` the gate's line read ITL 36% low at fill 0.83-0.87, and
+the knee there 39% high. Held at the top reading, `ttft-staircase-b-off` moved
+from +14.4% to -4.9% and `ttft-staircase-b-on` from +15.3% to -2.3%, `ols-sweep-slo`
+from +68.5% to +58.1%, its restart from +95.8% to +90.7%, and the synthetic
+`mu-paths` from +43.0%, -41.5% and -21.9% to +30.5%, -46.6% and -36.3%. The
+`e1` knees did not move: their readings reach the band's top. The controller
+does not hold its replica there: a lower bound read while unsaturated never
+floors it (`whatif.FloorOf`).
 
 **What it says.**
 
-- **Mean TPOT:** 6 of the 8 lines the planner answers on are in bound, of 19 lines
-  with a figure. Three of the six are synthetic, so the real runs are 3 of 5.
-  `throughput-sweep-restart` reads 50.1% slow, and that is a low-fill tail: all 124
+- **Mean TPOT:** 14 of the 16 lines the planner answers on are in bound, of 19 lines
+  with a figure. Four of the fourteen are synthetic, so the real runs are 10 of 12.
+  `throughput-sweep-restart` reads 43.2% slow, and that is a low-fill tail: all 124
   held-out rows sit below the band, and its learned window read no floor there, so
-  each is priced at the band's bottom. Unclamped it still reads 32.6% slow. `e1`
-  model-02 and `e1-tuned` model-02 are in bound only through
-  the clamp: unclamped both read 39.1% fast. Those are lines the planner refuses.
-- **Decode knee:** four figures, all out: three high, from 43.0% to 99.1%, and `mu-paths`
-  variant-02 41.5% low. Two are
-  synthetic. The other two are `ols-sweep-slo` runs, recorded before `QueueMin`, so
-  a "saturated window" is a queue seen at one instant, not a busy minute. Treat the
-  knee as not validated: no golden saturates a line the planner answers on, off a
-  ramp, for 5 windows or more with `QueueMin` read.
+  each is priced at the band's bottom. Unclamped it still reads 21.6% slow.
+  `ols-sweep-slo` reads 12.0% slow.
+- **Decode knee:** eleven figures. Six are in bound: `e1` and `e1-tuned`, both
+  models, +4.7% to +6.2%, and the B staircases, -4.9% and -2.3%. Five are out: three high,
+  from 30.5% (`mu-paths` variant-01) to 90.7%, and `mu-paths` variant-02 and
+  variant-04, 46.6% and 36.3% low. Three of the five are synthetic, and two are
+  `ols-sweep-slo` runs, recorded before `QueueMin`, so a "saturated window" is a
+  queue seen at one instant, not a busy minute. The planner still treats a knee
+  outside the envelope's region as not validated.
 - **Prefill's own latency:** no figure. All 16 prefill variants are SKIPPED: P1
   refuses `V_P` on 14 (`NoPrefillCapacity`) and `a` on 2 (`TooFewLowLoadMinutes`) at
   the freeze. `TestDecodeValidation_ThePrefillArithmetic` holds the check's arithmetic
   on built rows; that is arithmetic, not validation.
-- **The staircase** has no line the planner answers on at the freeze. `-a-off` has no
-  line at all, and the other three are on the default intercept, reading 18.7% to
-  22.1% fast. So the four staircase goldens validate nothing of decode.
+- **The staircase:** `-a-off` has no line at the freeze. `-b-off` and `-b-on` form
+  lines of their own, reading 4.0% and 3.2% fast on TPOT, their knees, held at
+  the lines' top readings, 4.9% and 2.3% low. `-c-on` is still on the default
+  intercept, reading 43.2% fast.
 
 **A shrink holds at the decode knee's bound (#363).** `at-replicas` sizes decode a
 second time with the decode knee reading as high as its label allows: the
 validating row's upper error inside its region, 99.1% outside every row
-(`needed.decodeAtErrorBound`). An OVER-PROVISIONED verdict never cuts decode
+(`needed.decodeAtErrorBound`). The goldens read at most 90.7% high since v0.14.1;
+the bound keeps its earlier 99.1% as a floor. An OVER-PROVISIONED verdict never cuts decode
 below that count. A decode replica is spare only where one fewer still meets it,
 and the fleet needed cuts decode no lower. Otherwise decode reads `no spare: N
 decode if the decode knee reads E% high`. Removing capacity is the costly
-mistake, and a knee outside its region read 43% to 99% high on the goldens, so the
+mistake, and a knee outside its region read 30% to 91% high on the goldens, so the
 point estimate alone does not license the cut. The cost: outside the region,
 N decode replicas show a spare only where the load is at most (N-1)/(1.991 N) of
 decode's operating point: a quarter at 2, a third at 3, approaching half on a
@@ -1018,28 +1056,28 @@ the run's frozen curve.
 <!-- envelope-table: begin (go test ./cmd/capacity-planner -run TestStaircaseQ32 -update) -->
 | Figure | Shape | Error | Range | Readings | Knee share | Flow control |
 | --- | --- | --- | --- | --- | --- | --- |
-| decode-knee | 1000-token prompts, 1000 out, Ca^2 1 | at most +3% | one-sided | 1 |  | off |
+| decode-knee | 1000-token prompts, 1000 out, Ca^2 1 | at most +10% | one-sided | 1 |  | off |
 | flow-control-onset | 8000-token prompts, 200 out, Ca^2 1 | -4..+2% | bracket | 1 |  | on |
 | flow-control-onset | 8000-token prompts, 200 out, Ca^2 4 | -7..-4% | bracket | 1 |  | on |
-| mean TPOT | 1000-token prompts, 1000 out, Ca^2 1 | +1..+18% | min-max | 6 load levels (12 readings) | 0.400 to 0.900 | any |
-| mean TPOT | 8000-token prompts, 200 out, Ca^2 1 | -3..+1% | min-max | 6 load levels (12 readings) | 0.096 to 0.215 | any |
-| mean TPOT | 8000-token prompts, 200 out, Ca^2 4 | -5..-1% | min-max | 6 load levels (10 readings) | 0.096 to 0.203 | any |
+| mean TPOT | 1000-token prompts, 1000 out, Ca^2 1 | -7..+11% | min-max | 6 load levels (12 readings) | 0.377 to 0.847 | any |
+| mean TPOT | 8000-token prompts, 200 out, Ca^2 1 | +3..+5% | min-max | 6 load levels (12 readings) | 0.088 to 0.199 | any |
+| mean TPOT | 8000-token prompts, 200 out, Ca^2 4 | +1..+3% | min-max | 6 load levels (10 readings) | 0.088 to 0.188 | any |
 | prefill-knee | 8000-token prompts, 200 out, Ca^2 1 | at most +3% | one-sided | 1 |  | off |
 | prefill-knee | 8000-token prompts, 200 out, Ca^2 4 | at most +3% | one-sided | 1 |  | off |
-| rate-at-ttft p90 | 1000-token prompts, 1000 out, Ca^2 1 | -6..+0% | bracket | 1 | 0.825 to 0.875 | off, on |
-| rate-at-ttft p95 | 1000-token prompts, 1000 out, Ca^2 1 | -6..+0% | bracket | 1 | 0.825 to 0.875 | off, on |
+| rate-at-ttft p90 | 1000-token prompts, 1000 out, Ca^2 1 | +0..+6% | bracket | 1 | 0.825 to 0.875 | off, on |
+| rate-at-ttft p95 | 1000-token prompts, 1000 out, Ca^2 1 | +0..+6% | bracket | 1 | 0.825 to 0.875 | off, on |
 | rate-at-ttft p90 | 8000-token prompts, 200 out, Ca^2 1 | at most -6% | one-sided | 1 | 0.825 to 0.875 | off, on |
 | rate-at-ttft p95 | 8000-token prompts, 200 out, Ca^2 1 | at most -6% | one-sided | 1 | 0.825 to 0.875 | off, on |
 | rate-at-ttft p90 | 8000-token prompts, 200 out, Ca^2 4 | at most +0% | one-sided | 2 | 0.740 to 0.875 | off, on |
 | rate-at-ttft p95 | 8000-token prompts, 200 out, Ca^2 4 | at most +2% | one-sided | 2 | 0.740 to 0.875 | off, on |
-| ttft mean | 1000-token prompts, 1000 out, Ca^2 1 | -15..+11% | min-max | 6 load levels (12 readings) | 0.400 to 0.900 | off, on |
-| ttft p90 | 1000-token prompts, 1000 out, Ca^2 1 | -11..+11% | min-max | 6 load levels (12 readings) | 0.400 to 0.900 | off, on |
-| ttft p95 | 1000-token prompts, 1000 out, Ca^2 1 | -11..+10% | min-max | 6 load levels (12 readings) | 0.400 to 0.900 | off, on |
-| ttft mean | 8000-token prompts, 200 out, Ca^2 1 | +7..+141% | min-max | 6 load levels (12 readings) | 0.400 to 0.900 | off, on |
+| ttft mean | 1000-token prompts, 1000 out, Ca^2 1 | -13..+4% | min-max | 6 load levels (12 readings) | 0.377 to 0.847 | off, on |
+| ttft p90 | 1000-token prompts, 1000 out, Ca^2 1 | -9..+5% | min-max | 6 load levels (12 readings) | 0.377 to 0.847 | off, on |
+| ttft p95 | 1000-token prompts, 1000 out, Ca^2 1 | -10..+4% | min-max | 6 load levels (12 readings) | 0.377 to 0.847 | off, on |
+| ttft mean | 8000-token prompts, 200 out, Ca^2 1 | +8..+141% | min-max | 6 load levels (12 readings) | 0.400 to 0.900 | off, on |
 | ttft p90 | 8000-token prompts, 200 out, Ca^2 1 | +4..+152% | min-max | 6 load levels (12 readings) | 0.400 to 0.900 | off, on |
-| ttft p95 | 8000-token prompts, 200 out, Ca^2 1 | -4..+171% | min-max | 6 load levels (12 readings) | 0.400 to 0.900 | off, on |
+| ttft p95 | 8000-token prompts, 200 out, Ca^2 1 | -3..+171% | min-max | 6 load levels (12 readings) | 0.400 to 0.900 | off, on |
 | ttft mean | 8000-token prompts, 200 out, Ca^2 4 | +9..+122% | min-max | 6 load levels (9 readings) | 0.400 to 0.850 | off, on |
-| ttft p90 | 8000-token prompts, 200 out, Ca^2 4 | +25..+164% | min-max | 6 load levels (9 readings) | 0.400 to 0.850 | off, on |
+| ttft p90 | 8000-token prompts, 200 out, Ca^2 4 | +26..+164% | min-max | 6 load levels (9 readings) | 0.400 to 0.850 | off, on |
 | ttft p95 | 8000-token prompts, 200 out, Ca^2 4 | +31..+184% | min-max | 6 load levels (9 readings) | 0.400 to 0.850 | off, on |
 <!-- envelope-table: end -->
 
@@ -1274,6 +1312,7 @@ Every answer is an `Answer{Value, Band, Basis, Flags}` or an
 | `NoDecodeReplicas` | No decode replica read from the fleet |
 | `MalformedHistogram` | A TPOT histogram whose data cannot be read: a NaN, non-positive or falling edge, a negative or non-finite count, observations with no sum. Counts that dip, as `rate()` leaves them, are made monotone, not refused |
 | `TooManySlots` | More than 1,000,000 slots on one replica (a cap or capacity read wrongly); the chain holds one state per slot |
+| `KVBelowContext` | One engine rank's KV cache holds fewer tokens than its `max_model_len`: vLLM does not start such an engine, so the reading is not of one that serves. The detail names both figures; a model with sliding-window or hybrid layers is not judged |
 | `InvalidInput` | A usage or configuration error, exit `2`, not `3`: a NaN or infinite target, rate or assumed ratio, a percentile outside (0, 1), an assumed `R_q` below 1, a headroom outside (0, 1] (outside (0, 1) for question 2), both `--rate` and a headroom for question 2, an invalid band |
 
 **Flags**, never refusals: extrapolation (with its distance), a borrowed, held
@@ -1545,7 +1584,7 @@ files are regression pins, read back from the code.
 **Every TTFT output says what it is.** Each figure prints `UNVALIDATED`, with
 `V_P ASSUMED` when `--assume-vp` supplied it and `a ASSUMED` when `--assume-a` did. The closing line, and the JSON's
 `note`, give the direction for what the CLI can print: "at the assumed prompt
-cv 2 it read 1.1x to 4.1x the router's percentile on the P2 recordings; at the
+cv 2 it read 1.2x to 4.1x the router's percentile on the P2 recordings; at the
 sent spread (cv 0.06) up to 33% under it". At `cv` 2 the frozen table in
 `ttft_validation_test.go` reads 13 of 14 levels over the 25% mark, none under,
 and one pass; `TestTTFTFrozen_TheNotesFigures` holds the note to the table. With
@@ -1815,6 +1854,8 @@ roles[].inputs.engine.stepBudgetBinding.promptBoundTokens number
 roles[].inputs.engine.stepBudgetBinding.promptOverShare number
 roles[].inputs.engine.stepBudgetBinding.prompts number
 roles[].inputs.engine.stepBudgetBinding.reason string
+roles[].inputs.engine.stepBudgetBinding.scheduledShare number
+roles[].inputs.engine.stepBudgetBinding.scheduledTokens number
 roles[].inputs.engine.stepBudgetBinding.share number
 roles[].inputs.engine.stepBudgetBinding.topOpen boolean
 roles[].inputs.engine.stepBudgetBinding.topTokens number
@@ -1867,6 +1908,27 @@ roles[].inputs.rate number
 roles[].inputs.rateSource string
 roles[].inputs.replicas number
 roles[].inputs.replicasFrom string
+roles[].inputs.resources array
+roles[].inputs.resources[] object
+roles[].inputs.resources[].basis string
+roles[].inputs.resources[].component string
+roles[].inputs.resources[].flags array
+roles[].inputs.resources[].flags[] string
+roles[].inputs.resources[].fleetKnee number
+roles[].inputs.resources[].full object
+roles[].inputs.resources[].full.source string
+roles[].inputs.resources[].full.value number
+roles[].inputs.resources[].headroom number
+roles[].inputs.resources[].knee object
+roles[].inputs.resources[].knee.source string
+roles[].inputs.resources[].knee.value number
+roles[].inputs.resources[].onset object
+roles[].inputs.resources[].onset.source string
+roles[].inputs.resources[].onset.value number
+roles[].inputs.resources[].resource string
+roles[].inputs.resources[].unit string
+roles[].inputs.resources[].use number
+roles[].inputs.resources[].utilization number
 roles[].inputs.shape object
 roles[].inputs.shape.cycles number
 roles[].inputs.shape.fromCycle number
@@ -1897,6 +1959,7 @@ roles[].results.knee.answer.band.calibration.figures number
 roles[].results.knee.answer.band.calibration.heldOutCoverage number
 roles[].results.knee.answer.band.calibration.logQuantile number
 roles[].results.knee.answer.band.calibration.statistic string
+roles[].results.knee.answer.band.calibration.wide boolean
 roles[].results.knee.answer.band.hi number
 roles[].results.knee.answer.band.lo number
 roles[].results.knee.answer.basis object
@@ -1915,11 +1978,17 @@ roles[].results.knee.answer.basis.loopGain.kneeGain number
 roles[].results.knee.answer.basis.loopGain.move number
 roles[].results.knee.answer.basis.loopGain.saturates boolean
 roles[].results.knee.answer.basis.prefillOnlyRate number
+roles[].results.knee.answer.basis.provisional string
 roles[].results.knee.answer.basis.tier string
 roles[].results.knee.answer.basis.uncapped number
 roles[].results.knee.answer.flags array
 roles[].results.knee.answer.flags[] string
 roles[].results.knee.answer.kappa number
+roles[].results.knee.answer.saturation object
+roles[].results.knee.answer.saturation.events array
+roles[].results.knee.answer.saturation.events[] object
+roles[].results.knee.answer.saturation.events[].events number
+roles[].results.knee.answer.saturation.events[].resource string
 roles[].results.knee.answer.sensitivity object
 roles[].results.knee.answer.sensitivity.hi number
 roles[].results.knee.answer.sensitivity.lo number
@@ -1957,6 +2026,7 @@ roles[].results.meanTPOT.answer.band.calibration.figures number
 roles[].results.meanTPOT.answer.band.calibration.heldOutCoverage number
 roles[].results.meanTPOT.answer.band.calibration.logQuantile number
 roles[].results.meanTPOT.answer.band.calibration.statistic string
+roles[].results.meanTPOT.answer.band.calibration.wide boolean
 roles[].results.meanTPOT.answer.band.hi number
 roles[].results.meanTPOT.answer.band.lo number
 roles[].results.meanTPOT.answer.basis object
@@ -1975,11 +2045,17 @@ roles[].results.meanTPOT.answer.basis.loopGain.kneeGain number
 roles[].results.meanTPOT.answer.basis.loopGain.move number
 roles[].results.meanTPOT.answer.basis.loopGain.saturates boolean
 roles[].results.meanTPOT.answer.basis.prefillOnlyRate number
+roles[].results.meanTPOT.answer.basis.provisional string
 roles[].results.meanTPOT.answer.basis.tier string
 roles[].results.meanTPOT.answer.basis.uncapped number
 roles[].results.meanTPOT.answer.flags array
 roles[].results.meanTPOT.answer.flags[] string
 roles[].results.meanTPOT.answer.kappa number
+roles[].results.meanTPOT.answer.saturation object
+roles[].results.meanTPOT.answer.saturation.events array
+roles[].results.meanTPOT.answer.saturation.events[] object
+roles[].results.meanTPOT.answer.saturation.events[].events number
+roles[].results.meanTPOT.answer.saturation.events[].resource string
 roles[].results.meanTPOT.answer.sensitivity object
 roles[].results.meanTPOT.answer.sensitivity.hi number
 roles[].results.meanTPOT.answer.sensitivity.lo number
@@ -2017,6 +2093,7 @@ roles[].results.operatingRate.answer.band.calibration.figures number
 roles[].results.operatingRate.answer.band.calibration.heldOutCoverage number
 roles[].results.operatingRate.answer.band.calibration.logQuantile number
 roles[].results.operatingRate.answer.band.calibration.statistic string
+roles[].results.operatingRate.answer.band.calibration.wide boolean
 roles[].results.operatingRate.answer.band.hi number
 roles[].results.operatingRate.answer.band.lo number
 roles[].results.operatingRate.answer.basis object
@@ -2035,11 +2112,17 @@ roles[].results.operatingRate.answer.basis.loopGain.kneeGain number
 roles[].results.operatingRate.answer.basis.loopGain.move number
 roles[].results.operatingRate.answer.basis.loopGain.saturates boolean
 roles[].results.operatingRate.answer.basis.prefillOnlyRate number
+roles[].results.operatingRate.answer.basis.provisional string
 roles[].results.operatingRate.answer.basis.tier string
 roles[].results.operatingRate.answer.basis.uncapped number
 roles[].results.operatingRate.answer.flags array
 roles[].results.operatingRate.answer.flags[] string
 roles[].results.operatingRate.answer.kappa number
+roles[].results.operatingRate.answer.saturation object
+roles[].results.operatingRate.answer.saturation.events array
+roles[].results.operatingRate.answer.saturation.events[] object
+roles[].results.operatingRate.answer.saturation.events[].events number
+roles[].results.operatingRate.answer.saturation.events[].resource string
 roles[].results.operatingRate.answer.sensitivity object
 roles[].results.operatingRate.answer.sensitivity.hi number
 roles[].results.operatingRate.answer.sensitivity.lo number
@@ -2077,6 +2160,7 @@ roles[].results.percentileTPOT.answer.band.calibration.figures number
 roles[].results.percentileTPOT.answer.band.calibration.heldOutCoverage number
 roles[].results.percentileTPOT.answer.band.calibration.logQuantile number
 roles[].results.percentileTPOT.answer.band.calibration.statistic string
+roles[].results.percentileTPOT.answer.band.calibration.wide boolean
 roles[].results.percentileTPOT.answer.band.hi number
 roles[].results.percentileTPOT.answer.band.lo number
 roles[].results.percentileTPOT.answer.basis object
@@ -2095,11 +2179,17 @@ roles[].results.percentileTPOT.answer.basis.loopGain.kneeGain number
 roles[].results.percentileTPOT.answer.basis.loopGain.move number
 roles[].results.percentileTPOT.answer.basis.loopGain.saturates boolean
 roles[].results.percentileTPOT.answer.basis.prefillOnlyRate number
+roles[].results.percentileTPOT.answer.basis.provisional string
 roles[].results.percentileTPOT.answer.basis.tier string
 roles[].results.percentileTPOT.answer.basis.uncapped number
 roles[].results.percentileTPOT.answer.flags array
 roles[].results.percentileTPOT.answer.flags[] string
 roles[].results.percentileTPOT.answer.kappa number
+roles[].results.percentileTPOT.answer.saturation object
+roles[].results.percentileTPOT.answer.saturation.events array
+roles[].results.percentileTPOT.answer.saturation.events[] object
+roles[].results.percentileTPOT.answer.saturation.events[].events number
+roles[].results.percentileTPOT.answer.saturation.events[].resource string
 roles[].results.percentileTPOT.answer.sensitivity object
 roles[].results.percentileTPOT.answer.sensitivity.hi number
 roles[].results.percentileTPOT.answer.sensitivity.lo number
@@ -2137,6 +2227,7 @@ roles[].results.rate.answer.band.calibration.figures number
 roles[].results.rate.answer.band.calibration.heldOutCoverage number
 roles[].results.rate.answer.band.calibration.logQuantile number
 roles[].results.rate.answer.band.calibration.statistic string
+roles[].results.rate.answer.band.calibration.wide boolean
 roles[].results.rate.answer.band.hi number
 roles[].results.rate.answer.band.lo number
 roles[].results.rate.answer.basis object
@@ -2155,11 +2246,17 @@ roles[].results.rate.answer.basis.loopGain.kneeGain number
 roles[].results.rate.answer.basis.loopGain.move number
 roles[].results.rate.answer.basis.loopGain.saturates boolean
 roles[].results.rate.answer.basis.prefillOnlyRate number
+roles[].results.rate.answer.basis.provisional string
 roles[].results.rate.answer.basis.tier string
 roles[].results.rate.answer.basis.uncapped number
 roles[].results.rate.answer.flags array
 roles[].results.rate.answer.flags[] string
 roles[].results.rate.answer.kappa number
+roles[].results.rate.answer.saturation object
+roles[].results.rate.answer.saturation.events array
+roles[].results.rate.answer.saturation.events[] object
+roles[].results.rate.answer.saturation.events[].events number
+roles[].results.rate.answer.saturation.events[].resource string
 roles[].results.rate.answer.sensitivity object
 roles[].results.rate.answer.sensitivity.hi number
 roles[].results.rate.answer.sensitivity.lo number
@@ -2202,10 +2299,27 @@ roles[].results.ttft.answer.basis.loopGain.kneeGain number
 roles[].results.ttft.answer.basis.loopGain.move number
 roles[].results.ttft.answer.basis.loopGain.saturates boolean
 roles[].results.ttft.answer.basis.prefillOnlyRate number
+roles[].results.ttft.answer.basis.provisional string
 roles[].results.ttft.answer.basis.tier string
 roles[].results.ttft.answer.basis.uncapped number
 roles[].results.ttft.answer.flags array
 roles[].results.ttft.answer.flags[] string
+roles[].results.ttft.answer.nonStreamed object
+roles[].results.ttft.answer.nonStreamed.e2e object
+roles[].results.ttft.answer.nonStreamed.e2e.met boolean
+roles[].results.ttft.answer.nonStreamed.e2e.statistic string
+roles[].results.ttft.answer.nonStreamed.e2e.target number
+roles[].results.ttft.answer.nonStreamed.e2e.value number
+roles[].results.ttft.answer.nonStreamed.generation number
+roles[].results.ttft.answer.nonStreamed.mean number
+roles[].results.ttft.answer.nonStreamed.measured number
+roles[].results.ttft.answer.nonStreamed.outputTokens number
+roles[].results.ttft.answer.nonStreamed.p50 number
+roles[].results.ttft.answer.nonStreamed.p90 number
+roles[].results.ttft.answer.nonStreamed.p95 number
+roles[].results.ttft.answer.nonStreamed.refused string
+roles[].results.ttft.answer.nonStreamed.share number
+roles[].results.ttft.answer.nonStreamed.source string
 roles[].results.ttft.answer.parts object
 roles[].results.ttft.answer.parts.burstWait number
 roles[].results.ttft.answer.parts.decodeEngine number
@@ -2313,6 +2427,8 @@ roles[].ttft.prefillEngine.stepBudgetBinding.promptBoundTokens number
 roles[].ttft.prefillEngine.stepBudgetBinding.promptOverShare number
 roles[].ttft.prefillEngine.stepBudgetBinding.prompts number
 roles[].ttft.prefillEngine.stepBudgetBinding.reason string
+roles[].ttft.prefillEngine.stepBudgetBinding.scheduledShare number
+roles[].ttft.prefillEngine.stepBudgetBinding.scheduledTokens number
 roles[].ttft.prefillEngine.stepBudgetBinding.share number
 roles[].ttft.prefillEngine.stepBudgetBinding.topOpen boolean
 roles[].ttft.prefillEngine.stepBudgetBinding.topTokens number

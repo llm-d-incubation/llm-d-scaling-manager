@@ -25,18 +25,18 @@
       "variant": "variant-01",
       "inputs": {
         "line": {
-          "a": 0.002179945786395079,
-          "b": 0.0019602990400941736,
-          "tier": "pinned-B",
-          "readings": 14,
+          "a": 0.002966146547586388,
+          "b": 0.0018683157041416043,
+          "tier": "ols",
+          "readings": 46,
           "observedFill": {
-            "lo": 0.22825024437927666,
-            "hi": 0.283642880417074
+            "lo": 0.20755946562398175,
+            "hi": 0.5793418051482567
           },
-          "fromCycle": 64,
+          "fromCycle": 15,
           "toCycle": 77,
           "resamples": 200,
-          "tierChanges": 0,
+          "tierChanges": 200,
           "check": {
             "status": "ok-at-another-shape",
             "compared": 10,
@@ -44,9 +44,9 @@
             "aboveBand": 0,
             "tooOld": 0,
             "past": 0,
-            "medianErrorPct": 11.231262372828112,
-            "worstErrorPct": 14.728444423366996,
-            "signedErrorPct": 11.231262372828112,
+            "medianErrorPct": 1.9539278985462003,
+            "worstErrorPct": 11.872011389259205,
+            "signedErrorPct": 0.22732421239249745,
             "fromCycle": 33,
             "toCycle": 42,
             "rowKVPerRequest": 3061.6565656565654,
@@ -92,103 +92,103 @@
       "results": {
         "knee": {
           "answer": {
-            "value": 30.87802159050532,
+            "value": 25.122880440662094,
             "unit": "r/s",
             "band": {
-              "lo": 30.50898498280169,
-              "hi": 31.134615215190816,
-              "blocks": 6
+              "lo": 24.79048444251755,
+              "hi": 25.48583108182402,
+              "blocks": 20
             },
-            "kappa": 0.7562944812693225,
+            "kappa": 0.9110111476268321,
             "basis": {
-              "fill": 0.6800918421519332,
-              "kneeRate": 30.87802159050532,
+              "fill": 0.5738274918156936,
+              "kneeRate": 25.122880440662094,
               "floor": 0,
               "uncapped": 0,
               "boundBy": [
-                "batch cap"
+                "fit top"
               ],
-              "tier": "pinned-B",
+              "tier": "ols",
               "batchBeyondFit": {
-                "priced": 64,
+                "priced": 53,
                 "fitted": 24
               }
             },
             "flags": [
-              "ExtrapolatedFill",
+              "LineNearGate",
               "BatchBeyondFit"
             ],
             "validation": {
               "validated": false,
-              "label": "OUTSIDE VALIDATED REGION (ExtrapolatedFill: an input the run did not price)",
-              "outside": "ExtrapolatedFill: an input the run did not price"
+              "label": "OUTSIDE VALIDATED REGION (LineNearGate: an input the run did not price)",
+              "outside": "LineNearGate: an input the run did not price"
             }
           }
         },
         "operatingRate": {
           "answer": {
-            "value": 26.24631835192952,
+            "value": 21.35444837456278,
             "unit": "r/s",
             "band": {
-              "lo": 25.932637235381435,
-              "hi": 26.464422932912196,
-              "blocks": 6
+              "lo": 21.071911776139917,
+              "hi": 21.66295641955042,
+              "blocks": 20
             },
-            "kappa": 0.5773529783844402,
+            "kappa": 0.6812636575127374,
             "basis": {
-              "fill": 0.5191801082329363,
-              "kneeRate": 30.87802159050532,
+              "fill": 0.4291141956649815,
+              "kneeRate": 25.122880440662094,
               "floor": 0,
               "uncapped": 0,
               "boundBy": [
                 "operating-point cap"
               ],
-              "tier": "pinned-B",
+              "tier": "ols",
               "batchBeyondFit": {
-                "priced": 48,
+                "priced": 40,
                 "fitted": 24
               }
             },
             "flags": [
-              "ExtrapolatedFill",
+              "LineNearGate",
               "BatchBeyondFit"
             ]
           }
         },
         "meanTPOT": {
           "answer": {
-            "value": 0.003092083529416704,
+            "value": 0.0031411312941335987,
             "unit": "s",
             "band": {
-              "lo": 0.0020383141794255498,
-              "hi": 0.004699876350472647,
-              "blocks": 6,
+              "lo": 0.0019308966664521182,
+              "hi": 0.005097198737420274,
+              "blocks": 20,
               "calibration": {
-                "cell": "R=pd,L=short",
+                "cell": "M=unknown",
                 "statistic": "mean",
-                "logQuantile": 0.4129,
+                "logQuantile": 0.4747,
                 "coverage": 0.8,
-                "heldOutCoverage": 0.732,
-                "clusters": 6,
-                "figures": 338,
+                "heldOutCoverage": 0.801,
+                "clusters": 16,
+                "figures": 610,
                 "calibration": "class"
               }
             },
-            "kappa": 0.5773529783844402,
+            "kappa": 0.6812636575127374,
             "basis": {
-              "fill": 0.5191801082329363,
-              "kneeRate": 30.87802159050532,
-              "floor": 0.002221892534461583,
+              "fill": 0.4291141956649815,
+              "kneeRate": 25.122880440662094,
+              "floor": 0.002224253289851971,
               "uncapped": 0,
               "boundBy": [],
-              "tier": "pinned-B",
+              "tier": "ols",
               "batchBeyondFit": {
-                "priced": 48,
+                "priced": 40,
                 "fitted": 24
               }
             },
             "flags": [
-              "ExtrapolatedFill",
+              "LineNearGate",
               "BatchBeyondFit"
             ],
             "validation": {
@@ -202,5 +202,5 @@
     }
   ],
   "exitCode": 0,
-  "note": "estimate from 14 readings (cycles 64-77) of a 83-cycle recording, not a guarantee; see basis (-o json)"
+  "note": "estimate from 46 readings (cycles 15-77) of a 83-cycle recording, not a guarantee; see basis (-o json)"
 }

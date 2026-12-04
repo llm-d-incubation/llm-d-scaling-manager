@@ -46,7 +46,7 @@ func replayCycles(t *testing.T, slow time.Duration, slowFits int) (string, int) 
 	t.Helper()
 	t0 := time.Date(2026, 11, 25, 0, 0, 0, 0, time.UTC)
 	clk := clocktesting.NewFakePassiveClock(t0)
-	a := tableOff(t, New(nil, nil).WithClock(clk).WithModelRefits(ModelRefitEvery, false))
+	a := v2FixesOff(t, tableOff(t, New(nil, nil).WithClock(clk).WithModelRefits(ModelRefitEvery, false)))
 	refits := 0
 	windowFits(a, slow, slowFits, &refits)
 	lines := map[string]whatif.Decode{"d1": {Line: itl.Model{A: 0.02, B: 0.01}}}

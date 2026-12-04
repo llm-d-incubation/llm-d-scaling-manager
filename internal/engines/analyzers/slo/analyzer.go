@@ -109,6 +109,9 @@ type Analyzer struct {
 	// capAtStepBudget is SwitchCapAtStepBudget (issue
 	// llm-d-incubation/llm-d-scaling-manager#302): off from the constructor.
 	capAtStepBudget bool
+	// plannerKVTier is SwitchPlannerKVTier (kv_tier.go): off from the
+	// constructor, on in the planner.
+	plannerKVTier bool
 
 	// settle is the engine's settle tracker, read-only (WithSettleView);
 	// nil when the engine gave none, and ownSettle, observed by the
@@ -201,6 +204,9 @@ type Analyzer struct {
 	// ttftTierLoad is SwitchTTFTTierLoad (ttft.go): off from the
 	// constructor, planner-only; the analyzer holds it for the name.
 	ttftTierLoad bool
+	// ttftFallbackBand is SwitchTTFTFallbackBand (ttft.go): off from the
+	// constructor.
+	ttftFallbackBand bool
 	// ttftTierKVWait is SwitchTTFTTierKVWait (ttft.go): off from the
 	// constructor, planner-only; the analyzer holds it for the name.
 	ttftTierKVWait bool
@@ -253,6 +259,9 @@ type Analyzer struct {
 	// ttftHopWindowMeans is SwitchTTFTHopWindowMeans (ttft.go): off from the
 	// constructor, planner-only; only a replay turns it on.
 	ttftHopWindowMeans bool
+	// ttftStreamSplit is SwitchTTFTStreamSplit (ttft.go): off from the
+	// constructor, planner-only; only a replay turns it on.
+	ttftStreamSplit bool
 	// ttftSizesPrefill is SwitchTTFTSizesPrefill (ttft_prefill_ask.go): off
 	// from the constructor; only a replay turns it on.
 	ttftSizesPrefill bool
@@ -291,6 +300,13 @@ type Analyzer struct {
 	// v2StructuralLevel is SwitchV2StructuralLevel (model_learners.go): off
 	// from the constructor and in the planner's switches.
 	v2StructuralLevel bool
+	// v2AggChunked is SwitchV2AggChunked (model_learners.go): off from the
+	// constructor, the aggregated chunked TTFT on in the planner's replay.
+	v2AggChunked bool
+	// v2ShareLoadCurve is SwitchV2ShareLoadCurve (model_learners.go): off
+	// from the constructor; the planner's replay sets it to the planner's
+	// default (learnreplay.PlannerSwitches).
+	v2ShareLoadCurve bool
 	// latencyEstimates is SwitchLatencyEstimates (latency_estimates.go):
 	// off from the constructor; the planner's replay turns it on
 	// (learnreplay.PlannerSwitches). Analyze reads it only to band the
@@ -391,7 +407,8 @@ const SwitchBatchCapPerRank = "slo-batch-cap-per-rank"
 // saturation analyzer's derived mu (issue
 // llm-d-incubation/llm-d-scaling-manager#302). vLLM's scheduler takes 1 + k
 // tokens of max_num_batched_tokens per running request and runs no more once
-// it is spent. Off from the constructor, as before: at the cap alone. On, it
+// it is spent. On from the constructor since v0.14.1, after its held-out lab
+// arm (saturation.SwitchMuAtStepBudget), and in the planner. On, it
 // moves nothing on a dense engine at the default budget, and prices a wide-EP
 // decode at the batched all-to-all's budget of 256 with MTP k = 3 at 64
 // sequences a rank where it priced 256. No recording holds such an engine:
@@ -421,6 +438,8 @@ func New(router RouterLatencySource, store *capacity.Store) *Analyzer {
 
 		batchCapAdmission: true,
 		batchCapPerRank:   true,
+		// The step budget's batch (SwitchCapAtStepBudget): on since v0.14.1.
+		capAtStepBudget: true,
 
 		ownSettle:            settle.NewTracker(),
 		ownSettled:           make(map[string]time.Time),
@@ -441,6 +460,17 @@ func New(router RouterLatencySource, store *capacity.Store) *Analyzer {
 		itlTierHysteresis:    true,
 
 		ttftPrice: true,
+
+		// Fixes that only report in the controller (v0.14.1 switch audit,
+		// the BUG rows): they read the TTFT, the TPOT mean and the v2
+		// figures, which the controller publishes and sizes nothing on
+		// (slo-ttft-sizes-prefill, slo-online-latency and slo-v2-inputs
+		// stay off).
+		ttftHopUnqueued:     true,
+		specAcceptedAtMostK: true,
+		v2EmptyGateAbstains: true,
+		v2HeldOutFoldSpread: true,
+		tpotBelowBand:       true,
 
 		ttftMeasuredSpread:   true,
 		ttftMeasuredTransfer: true,
@@ -886,7 +916,10 @@ func (a *Analyzer) pricedBatchCap(params *capacity.EngineParams) (int64, string)
 		source = batchCapNone
 	}
 	if a.capAtStepBudget && params != nil && params.Engine != inferenceengine.EngineSGLang && batchCap > 0 {
-		if held := whatif.StepBudgetCap(batchCap, params.EffectiveMaxBatchedTokens, params.SpeculativeTokens()); held < batchCap {
+		// The draft model's slot from the flags; the prompt's share is the
+		// saturation analyzer's (whatif.StepBudgetCapMix), not priced here.
+		mix := whatif.StepBudgetMix{DraftSlots: whatif.DraftSlotsOf(params.SpeculativeConfig)}
+		if held := whatif.StepBudgetCapMix(batchCap, params.EffectiveMaxBatchedTokens, params.SpeculativeTokens(), mix); held < batchCap {
 			batchCap, source = held, batchCapStepBudget
 		}
 	}

@@ -101,7 +101,7 @@ const (
 func Reasons() []Reason {
 	r := []Reason{NoLine, PinnedDefaultB, NoCapacity, NoBatchCap, NoTraffic, TokenGapPercentile,
 		NoTPOTHistogram, TPOTQuantileUnbounded, TPOTBucketTooWide, TargetBelowFloor, TargetNearFloor, Saturated,
-		NoDecodeReplicas, MalformedHistogram, TooManySlots, InvalidInput}
+		NoDecodeReplicas, MalformedHistogram, TooManySlots, KVBelowContext, InvalidInput}
 	return append(r, ttftReasons()...)
 }
 
@@ -181,6 +181,12 @@ const (
 	// fill range too narrow for the tracker's fit. Its figures carry the
 	// band DecodeFallbackBand calibrates, and are provisional.
 	DecodeFallbackLine Flag = "DecodeFallbackLine"
+	// DecodeClassPrior is an answer priced on the decode class prior
+	// (DecodeClassPriorLine): too few readings for even the fallback line,
+	// so the line runs through the latest readings at the slope over
+	// intercept the variant's model class holds. Its figures carry the
+	// prior's calibrated band (DecodePrior.Rate), and are provisional.
+	DecodeClassPrior Flag = "DecodeClassPrior"
 	// HeldLine is an answer priced on a line the tracker held: a slope from an
 	// earlier fit, the window having too few readings to fit a new one, or a
 	// line the tier dwell kept where this cycle's readings chose another
@@ -270,6 +276,14 @@ const (
 	// BoundBandTop is the knee set by the band's top, the highest fill the
 	// line is fitted over.
 	BoundBandTop Bound = "band top"
+	// BoundKVAtSaturation is the knee set by the KV a replica held where a
+	// queue stood on it, a measured k2 (Decode.SaturatedKV).
+	BoundKVAtSaturation Bound = "kv at saturation"
+	// BoundFitTop is the knee held at the highest fill the line's readings
+	// reached (Decode.FitTop), under the band's top: the line is not read
+	// past what it was fitted on, so the knee is at least this rate, never
+	// an extrapolation above it.
+	BoundFitTop Bound = "fit top"
 )
 
 // Basis is what an answer rests on, for the operator to check it against.
@@ -312,6 +326,11 @@ type Basis struct {
 	// none of them; nil on an inverse one (RateForTPOT), on a TTFT, and
 	// where the gain is not under 1.
 	Kappa *float64
+	// DecodeBand is the calibrated band of a decode figure priced on the
+	// fallback line or the class prior, where the planner chose it by class
+	// (DecodeFallbackBandFor, DecodePrior.Rate); nil for one banded by
+	// DecodeFallbackBand, and on every other answer.
+	DecodeBand *FallbackBand
 }
 
 // BatchBeyondFit is a decode answer's batch past its line's fit, in

@@ -296,8 +296,14 @@ type TTFT struct {
 	// A diagnostic: Seconds is the figure.
 	Continuous float64
 	// Streamed is the figure of the streamed requests alone, where a
-	// non-streamed share was priced (TTFTParts.NonStreamed); 0 otherwise.
+	// non-streamed share was priced (TTFTParts.NonStreamed); 0 otherwise,
+	// and always 0 with DecodeTerm.StreamSplit, where Seconds is that figure.
 	Streamed float64
+	// NonStreamed is the requests sent with no stream, priced apart with
+	// DecodeTerm.StreamSplit (ttft_nonstreamed.go): their share, output
+	// length and end-to-end time, and the end-to-end target's verdict
+	// (TTFTFleet.E2E). Nil with no mix priced and no target set.
+	NonStreamed *NonStreamed `json:",omitempty"`
 	// Pooled is the optimistic figure: the union bound with the prefill
 	// pods pooled into one M/G/N_p queue (Allen-Cunneen) and no imbalance,
 	// in place of the worst pod's M/G/1 (with TTFTFleet.ProcessorSharing,
@@ -354,6 +360,10 @@ type TTFT struct {
 	// Sensitivity is the figure's span over V_P and f either way, set by the
 	// caller that swept them (SensitivityFleets); nil when none did.
 	Sensitivity *Sensitivity
+	// Fallback is the band and basis of a figure the TTFT fallback priced
+	// (ttft_fallback.go), in place of the model's refusal; nil for the
+	// model's own figure.
+	Fallback *TTFTFallbackBasis `json:",omitempty"`
 }
 
 func (TTFT) result() {}

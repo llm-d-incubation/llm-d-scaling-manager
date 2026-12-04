@@ -175,13 +175,16 @@ func TestRecordOnlyQueries_FailureCountedOnceUnderItsOwnType(t *testing.T) {
 		if recording {
 			// 4 per pod, 1 per pod for the tokens per iteration, 3 per pod for the
 			// cache tiers, 2 per pod for the KV
-			// residency histograms, 6 per pod for the KV transfers, 2 router
+			// residency histograms, 1 per pod for the stated offload tiers,
+			// 10 per pod for the KV transfers (the store's two and the
+			// transfer row's two inputs among them), 2 router
 			// histograms, the router's request processing (3) and render (2), 4
 			// per pod for the API server, the router prefix producer's two token
 			// rates, its other three counts, the router's four per-endpoint
 			// series, 3 pool queries; and the 5 per pod and 2 router queries
-			// the TTFT pricing reads, under their own type.
-			want, wantRead = 39, 7
+			// the TTFT pricing reads, with the 3 non-streamed TTFT ones, under
+			// their own type.
+			want, wantRead = 44, 10
 		}
 		assert.Equal(t, want, errorsOfType(t, registry, constants.QueryTypeLearnerRecording), "recording %v", recording)
 		assert.Equal(t, wantRead, errorsOfType(t, registry, constants.QueryTypeTTFTInputs), "recording %v", recording)
@@ -204,7 +207,8 @@ func TestCollectRouterLatency_RefreshErrorCountedPerIssuedQuery(t *testing.T) {
 	// The slo analyzer's three, and the four coordinator phases the TTFT is
 	// combined from (ttftPhaseQueries).
 	assert.Equal(t, 7.0, errorsOfType(t, registry, constants.QueryTypeRouterLatency))
-	assert.Equal(t, 2.0, errorsOfType(t, registry, constants.QueryTypeTTFTInputs))
+	// The TTFT _sum and _count, and the three non-streamed TTFT series.
+	assert.Equal(t, 5.0, errorsOfType(t, registry, constants.QueryTypeTTFTInputs))
 	// The TPOT and flow-control wait histograms, the router's request
 	// processing with its _sum and _count, its render _sum and _count, and
 	// the prefix producer's two token rates, its other three counts, and the

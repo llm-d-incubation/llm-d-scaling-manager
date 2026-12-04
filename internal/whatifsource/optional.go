@@ -117,15 +117,17 @@ var OptionalSeriesList = []OptionalSeries{
 	// vLLM: KV offloading (the OffloadingConnector, --kv-offloading-size).
 	{Name: "vllm:kv_offload_load_bytes_total", Source: SourceVLLM, Tier: TierCachedFleet},
 	{Name: "vllm:kv_offload_load_time_total", Source: SourceVLLM, Tier: TierCachedFleet},
-	{Name: "vllm:kv_offload_store_bytes_total", Source: SourceVLLM, Tier: TierDiagnostic},
-	{Name: "vllm:kv_offload_store_time_total", Source: SourceVLLM, Tier: TierDiagnostic},
+	// The store into the CPU tier, and the tier's stated size: the tier's
+	// limit on the prefill knee (whatif.TierKnee, whatif.KVTierRow).
+	{Name: "vllm:kv_offload_store_bytes_total", Source: SourceVLLM, Tier: TierCachedFleet},
+	{Name: "vllm:kv_offload_store_time_total", Source: SourceVLLM, Tier: TierCachedFleet},
 	{Name: "vllm:kv_offload_total_bytes_total", Source: SourceVLLM, Tier: TierCachedFleet, By: "transfer_type"},
 	{Name: "vllm:kv_offload_total_time_total", Source: SourceVLLM, Tier: TierCachedFleet, By: "transfer_type"},
 	{Name: "vllm:kv_offload_tiering_chunk_queries_total", Source: SourceVLLM, Tier: TierCachedFleet, By: "tier"},
 	{Name: "vllm:kv_offload_tiering_chunk_hits_total", Source: SourceVLLM, Tier: TierCachedFleet, By: "tier"},
 	{Name: "vllm:kv_offload_tiering_read_bytes_total", Source: SourceVLLM, Tier: TierCachedFleet},
 	{Name: "vllm:kv_offload_tiering_read_time_total", Source: SourceVLLM, Tier: TierCachedFleet},
-	{Name: "vllm:kv_offload_config_info", Source: SourceVLLM, Tier: TierDiagnostic},
+	{Name: "vllm:kv_offload_config_info", Source: SourceVLLM, Tier: TierCachedFleet},
 	// vLLM: the load time from a secondary tier (a peer) that the read
 	// time above leaves out, and where the wait for cached KV goes.
 	{Name: "vllm:kv_offload_tiering_promotion_latency_seconds_sum", Source: SourceVLLM, Tier: TierCachedFleet},
