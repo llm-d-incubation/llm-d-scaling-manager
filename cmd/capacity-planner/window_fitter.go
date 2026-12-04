@@ -69,7 +69,7 @@ type windowFitter struct {
 	// carry is the structure carried across the fits, each fit priced on
 	// it; nil prices each fit on its own window. Only the jobs touch it.
 	carry *carriedStructure
-	w    learnreplay.CycleWindow
+	w     learnreplay.CycleWindow
 	// mu guards what a job publishes: fit, curve and the records.
 	mu    sync.Mutex
 	fit   *fitted

@@ -42,9 +42,9 @@ type carriedPrefill struct{ vp, share forgetting }
 // both are scaled by the same decay as time passes.
 type forgetting struct{ sum, weight float64 }
 
-// add decays the mean by decay, then adds x at weight w.
-func (f *forgetting) add(decay, w, x float64) {
-	f.sum, f.weight = f.sum*decay+w*x, f.weight*decay+w
+// add adds x at weight w.
+func (f *forgetting) add(w, x float64) {
+	f.sum, f.weight = f.sum+w*x, f.weight+w
 }
 
 // decay scales the mean's weight by decay without adding anything.
@@ -104,8 +104,8 @@ func (c *carriedStructure) update(at time.Time, st *learnreplay.State) {
 			cl = &carriedLine{}
 			c.lines[vs.Variant] = cl
 		}
-		cl.a.add(1, w, line.A)
-		cl.b.add(1, w, line.B)
+		cl.a.add(w, line.A)
+		cl.b.add(w, line.B)
 	}
 	for _, ps := range st.Prefill {
 		cp := c.prefill[ps.Variant]
@@ -114,10 +114,10 @@ func (c *carriedStructure) update(at time.Time, st *learnreplay.State) {
 			c.prefill[ps.Variant] = cp
 		}
 		if vpRead(ps) {
-			cp.vp.add(1, float64(max(ps.Estimate.VPSamples, 1)), ps.Estimate.VP)
+			cp.vp.add(float64(max(ps.Estimate.VPSamples, 1)), ps.Estimate.VP)
 		}
 		if ps.RawShare > 0 && !math.IsInf(ps.RawShare, 0) {
-			cp.share.add(1, 1, ps.RawShare)
+			cp.share.add(1, ps.RawShare)
 		}
 	}
 }
