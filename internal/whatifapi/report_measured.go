@@ -121,13 +121,90 @@ func DecodeKVSpreadOf(series []SeriesSample, stat string, rate float64) *ReportK
 	return out
 }
 
+// loadSourceObserved is ReportLoad.Source for a load the window measured.
+const loadSourceObserved = "observed"
+
+// FlagMeasuredFillAbovePriced is a shape whose decode KV fill at the load
+// judged is held to the mean fill the fleet measured there
+// (HoldFillToMeasured): the line priced a lower one.
+const FlagMeasuredFillAbovePriced = "MeasuredFillAbovePriced"
+
+// MeasuredDecodeFillAtLoad is the decode pods' mean KV fill the window
+// measured at a load judged at stat and rate: the median of DecodeKVMean
+// over the cycles that load was read from (atLoadCycle) that served with
+// decode replicas exactly, the fleet judged. A fleet of more replicas runs
+// each at a lower fill, and one of fewer at a higher. ok is false with no
+// such cycle, or with no rate.
+func MeasuredDecodeFillAtLoad(series []SeriesSample, decode int, stat string, rate float64) (float64, bool) {
+	if !(rate > 0) || decode < 1 {
+		return 0, false
+	}
+	var fills []float64
+	for _, x := range series {
+		if x.Decode != decode || x.DecodeKVPods < 1 || !whatif.Finite(x.DecodeKVMean) || !(x.DecodeKVMean > 0) || !atLoadCycle(x, stat, rate) {
+			continue
+		}
+		fills = append(fills, x.DecodeKVMean)
+	}
+	if len(fills) == 0 {
+		return 0, false
+	}
+	return median(fills), true
+}
+
+// HoldFillToMeasured holds each shape's decode KV fill at the load judged
+// (ReportDecodeUse.KVFill) to no less than the mean fill the fleet measured
+// there (MeasuredDecodeFillAtLoad), where the load was observed and the
+// fleet judged is the one that ran: a model may not price a fleet emptier
+// than it was seen to run at that load. A measured fill at or above the band's top
+// is the fleet saturated there, and the fill, the slots and the wait are
+// refused as saturated; one under it replaces the priced fill, and scales the sequences resident
+// with it, up to the slots. The wait stays the one priced. The shape is
+// flagged FlagMeasuredFillAbovePriced either way. A shape the question typed
+// is other traffic, and a fill already refused stays as it is.
+func (r *ReportResponse) HoldFillToMeasured(series []SeriesSample) {
+	if r.Load.Seen == nil || r.Load.Source != loadSourceObserved {
+		return
+	}
+	m, ok := MeasuredDecodeFillAtLoad(series, r.Fleet.Decode, r.Load.Statistic, *r.Load.Seen)
+	if !ok {
+		return
+	}
+	for i := range r.Shapes {
+		s := &r.Shapes[i]
+		u := &s.Utilization.Decode
+		if s.Source == shapeSourceAsked || u.KVFill.Refused != nil || u.KVFill.Value == nil || *u.KVFill.Value >= m {
+			continue
+		}
+		if u.BandTop > 0 && m >= u.BandTop {
+			no := Figure{Refused: &Refusal{Reason: string(whatif.Saturated),
+				Detail: fmt.Sprintf("the fleet measured a mean KV fill of %.3f at the load judged, at or above the band top %g", m, u.BandTop)}}
+			u.KVFill, u.SlotsOccupied, u.WaitProbability = no, no, no
+		} else {
+			// The sequences resident are the fill's, at the priced KV a
+			// request holds: scaled with it, up to the fleet's slots.
+			if occ := u.SlotsOccupied.Value; occ != nil && *u.KVFill.Value > 0 {
+				n := *occ * m / *u.KVFill.Value
+				if u.Slots > 0 {
+					n = min(n, float64(u.Slots))
+				}
+				u.SlotsOccupied.Value = &n
+			}
+			v := m
+			u.KVFill.Value = &v
+			u.KVFill.Flags = appendNew(u.KVFill.Flags, FlagMeasuredFillAbovePriced)
+		}
+		s.Flags = appendNew(s.Flags, FlagMeasuredFillAbovePriced)
+	}
+}
+
 // AttachKVSpread sets each shape's decode KV spread (ReportDecodeUse.KVSpread)
 // from series, the cycles of the window the report was read from, at the
 // load judged where it was observed. The spread is the window's, of the
 // fleet that ran, whatever fleet a shape is priced at. It moves no figure.
 func (r *ReportResponse) AttachKVSpread(series []SeriesSample) {
 	var rate float64
-	if r.Load.Seen != nil && r.Load.Source == "observed" {
+	if r.Load.Seen != nil && r.Load.Source == loadSourceObserved {
 		rate = *r.Load.Seen
 	}
 	spread := DecodeKVSpreadOf(series, r.Load.Statistic, rate)
@@ -158,7 +235,7 @@ func bucketsOf(pooled map[float64]float64) []domain.LatencyBucket {
 // left as they are.
 func (r *ReportResponse) WithholdOverOnMeasured(series []SeriesSample, latency []LatencySample) {
 	t := r.SLO.TTFT
-	if t == nil || r.Load.Seen == nil || r.Load.Source != "observed" {
+	if t == nil || r.Load.Seen == nil || r.Load.Source != loadSourceObserved {
 		return
 	}
 	q, err := parseStatistic("ttft.statistic", t.Statistic)

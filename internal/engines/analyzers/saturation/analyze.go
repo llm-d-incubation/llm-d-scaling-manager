@@ -404,6 +404,8 @@ func (a *SaturationAnalyzer) newCycle(
 	c.fillBelowBand = a.noteDecodeBelowBand(input.Namespace, input.ModelID, input.ReplicaMetrics,
 		c.rolesByVariant, cfg)
 	c.busiestRatios = a.noteBusiestRatios(input.Namespace, input.ModelID, input.ReplicaMetrics, cfg)
+	// Flagged, not held (kv_context.go).
+	a.noteKVBelowContext(input.Namespace, input.ModelID, input.ReplicaMetrics, c.logger)
 	c.busyNowRoles = c.tune.rolesBusyNow(input.ReplicaMetrics, c.rolesByVariant)
 
 	return c
@@ -609,9 +611,17 @@ func (c *cycle) fitLines() {
 		// and mean ITL hide the spread the line is fitted from. A window that
 		// held the merged rows starts over the first cycle it reads the
 		// engines (itl_group_engines.go).
-		c.a.itlReadsEnginesFirst(variantKey, variant, readsEngines(c.input.ReplicaMetrics, variant),
+		// Under SwitchITLLineMeanFillSEGate a decode group whose engines
+		// step in lockstep is read as the group; independent engines are
+		// read one by one (itl_line_mean_fill.go).
+		seGated, byGroup := c.a.itlSEGated(role), c.a.itlReadsGroups(role, params)
+		c.a.itlReadsEnginesFirst(variantKey, variant, !byGroup && readsEngines(c.input.ReplicaMetrics, variant),
 			c.logger.WithValues("namespace", c.input.Namespace))
-		rows, withheld := c.a.itlRows(engineRows, variant, params)
+		lineRows := engineRows
+		if byGroup {
+			lineRows = c.input.ReplicaMetrics
+		}
+		rows, withheld := c.a.itlRows(lineRows, variant, params)
 		rollingOut := rec.InRollout() || mixed[variant]
 		if rollingOut {
 			rows = nil
@@ -631,6 +641,9 @@ func (c *cycle) fitLines() {
 		// replica at it may teach the line from above the band
 		// (itl.Admission).
 		lo, hi := c.cfg.ITLBand()
+		if seGated {
+			lo = itl.GateFloor(lo, itlFloorStated(c.input.Config))
+		}
 		atCap := c.a.atCapBatchCap(params, c.a.batchCapITLAdmission)
 		// A held slope is bounded by the horizon a finished fit is kept on
 		// (BucketRetention, which ages the shared lines too) and by the
@@ -641,7 +654,7 @@ func (c *cycle) fitLines() {
 			TierHysteresis: c.a.tierHysteresisOn(), BaselineFromFloor: c.a.baselineFromFloorOn(),
 			HoldsFloorBaseline: c.a.floorBaselineHeldOn(), FloorCapsLearnedB: c.a.floorCapsLearnedBOn(),
 			HoldsSteadySlope: c.a.itlHoldSteadySlope,
-			RowWeighted:      c.a.itlLineRowWeighted}
+			RowWeighted:      c.a.itlLineRowWeighted, SlopeSEGate: seGated}
 		// When each replica's settle began: the engine's settle tracker
 		// (itl_settle.go).
 		c.a.itlSettleAdmission(&adm, c.input.Namespace, c.input.ModelID)
@@ -939,6 +952,10 @@ func (c *cycle) priceReplicas(ctx context.Context) ([]capacity.ReplicaCapacity, 
 			rc.SaturatedThroughputLineBorrowed =
 				rc.SaturatedThroughputDerived && c.itlBorrowedFrom[rm.VariantName] != ""
 			rc.KvUnread = raw.KvUnread()
+			// The resource a saturation event names, for the summary line
+			// only; the router's gate is the model's, so it is read here.
+			rc.SaturationNamed = string(saturationNamed(*rc, rm, engineParams, rm.Ranks(), c.cfg.KvCacheThreshold,
+				c.input.FlowControlPools))
 			replicaCapacities = append(replicaCapacities, *rc)
 			pricedRows = append(pricedRows, raw)
 		}

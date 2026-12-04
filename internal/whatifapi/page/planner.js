@@ -125,6 +125,7 @@ const FLAG_WORDS = {
   DefaultBatchCapBelowRelease: ["The batch cap priced is the parser's default of 256, but this vLLM release runs 1024 on this accelerator: the decode figures can ask for up to 4 times too many replicas.", "--max-num-seqs on the engine, or --batch-cap"],
   BatchCapUnresolved: ["The engine sets --max-num-seqs, but its value could not be read, so the batch cap priced is the parser's default: the engine may run fewer sequences, and the decode figures can ask for too few replicas.", "--batch-cap with the engine's value, or --max-num-seqs as a plain number"],
   DecodeLoopGain: ["The KV fill this load holds feeds the decode ITL back into itself (the loop gain), so a slope 5% off moves this TPOT by a quarter or more: the figure is priced all the same, but it rests on the slope.", "a lower load, or a recording measured at this load"],
+  KVFewFullContexts: ["An engine rank's KV cache holds at least one request at max_model_len but fewer than two: vLLM starts it, and a second request of the full context preempts the first.", "more KV memory a rank, or a lower --max-model-len"],
   BatchBeyondFit: ["At this load a decode pod runs more sequences than the most the rows its ITL line was fitted on held: ITL also rises with the batch, which the line does not carry, so TPOT may read low and the decode knee high. The figure is priced all the same.", "a recording that runs this many sequences a pod"],
 };
 

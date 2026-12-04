@@ -29,12 +29,16 @@ var selfCheckQ32 = []string{"at-replicas", "--recording", q32Recording, "--ttft"
 
 // The answer carries its self-check: the line, why, and what to trust,
 // ahead of the answer. The JSON answer carries it too. On the q32 warm-up
-// the mean TTFT reads within 20% in 8 of 11 steps (median ratio 1.18) and
-// its p90, scored in 5 steps (2 more fall in a bucket too wide to place
-// it, 4 hold too few requests), reads low in none and is too few for the
-// p90-low rule: weak, not inconsistent, and no issue is offered. The
-// self-check is what an issue would carry, so in neither output does it
-// name the recording, its namespace, model or variants (the issue's own
+// the mean TPOT reads within 20% in 14 of 14 steps (median ratio 1.02) and
+// the mean TTFT within 20% in 3 of 7 (median ratio 1.21), under the 50% the
+// ttft-within rule wants: inconsistent, TTFT is not trusted and an issue is
+// offered. Before the decode line was read per group at its minute-mean
+// fill (saturation.SwitchITLLineMeanFillSEGate, on in the planner since
+// v0.14.1), 4 of the 7 read within 20% (median ratio 1.20) and the
+// self-check was weak: the new line moves one TTFT step out of the band and
+// brings TPOT's median from 0.98 to 1.02. The self-check is what an issue
+// would carry, so in neither output does it name the recording, its
+// namespace, model or variants, the issue's link included (the issue's own
 // body is internal/whatifapi's TestSelfCheck_IssueHoldsNoName). (Each run
 // replays the q32 warm-up: two runs, not more.)
 func TestSelfCheckGolden(t *testing.T) {
@@ -52,12 +56,20 @@ func TestSelfCheckGolden(t *testing.T) {
 	assert.Equal(t, whatif.ExitRefused, rep.ExitCode)
 	sc := rep.SelfCheck
 	require.NotNil(t, sc)
-	assert.Equal(t, whatifapi.SelfCheckWeak, sc.Status, sc.Line)
-	assert.Empty(t, sc.Untrusted)
-	assert.Empty(t, sc.IssueURL)
+	// Inconsistent on TTFT alone: one step of 7 short of the ttft-within
+	// rule's 50% (3 of 7 within 20%), since the ITL-line switch.
+	assert.Equal(t, whatifapi.SelfCheckInconsistent, sc.Status, sc.Line)
+	assert.Equal(t, []string{"ttft"}, sc.Untrusted)
+	assert.NotEmpty(t, sc.IssueURL)
 	require.NotNil(t, sc.TTFT)
 	assert.Equal(t, "mean", sc.TTFT.Statistic)
-	assert.False(t, slices.ContainsFunc(sc.Checks, func(r whatifapi.SelfCheckRule) bool { return !r.Passed }), "%+v", sc.Checks)
+	var failed []string
+	for _, r := range sc.Checks {
+		if !r.Passed {
+			failed = append(failed, r.Name)
+		}
+	}
+	assert.Equal(t, []string{"ttft-within"}, failed, "%+v", sc.Checks)
 	require.NotEmpty(t, rep.Shapes)
 	assert.Equal(t, whatifapi.VerdictNotJudged, rep.Shapes[0].Verdict.Verdict)
 	assert.Contains(t, rep.Shapes[0].Verdict.Summary, phasesWords)

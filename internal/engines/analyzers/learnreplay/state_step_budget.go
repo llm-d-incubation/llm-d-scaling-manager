@@ -53,9 +53,10 @@ func noteStepTokens(steps map[string]*capacity.StepTokens, rows []domain.Replica
 //
 // With saturation.SwitchStepBudgetPromptReading on in the replay, it adds the
 // reading of capacity.BindingOptions: the computed prompts above the budget.
+// A P/D decode variant is read as one (capacity.BindingOptions.Decode): with
+// no chunked prompt seen it reads unknown, not does-not-bind, since its
+// decode steps never count past the budget (issue #533).
 func (v *VariantState) StepBudgetBinding() capacity.StepBudgetBinding {
-	if !v.stepBudgetPrompts {
-		return v.Params.StepBudgetBinding(v.StepTokens)
-	}
-	return v.StepTokens.BindingWith(v.Params.StepBudget(), capacity.BindingOptions{Prompts: true})
+	return v.StepTokens.BindingWith(v.Params.StepBudget(), capacity.BindingOptions{Prompts: v.stepBudgetPrompts,
+		Decode: domain.CanonicalRole(v.Role) == domain.RoleDecode})
 }

@@ -117,7 +117,12 @@ bound was chunked but is not counted. A budget above 16384, the last
 iteration bound, is read from the prompts alone: `binds` where they reach
 5%, `unknown` otherwise. Both readings only see prompts longer than the
 budget. A decode step never counts more than its budget, so on a decode pool,
-speculating or not, the class says nothing of the decode batch. The budget also binds when several prompts, each shorter than it,
+speculating or not, the class says nothing of the decode batch: a decode pool
+that chunked no prompt reads `unknown` (a decode pool's steps never count past
+the budget), not `does not bind`. The planner's cap on the batch per rank at
+the budget does not wait for this class: where the budget is under the batch
+times 1 plus the speculative tokens, it applies whatever the class reads.
+The budget also binds when several prompts, each shorter than it,
 arrive together with the running decodes and fill every step. vLLM does not
 count the iterations that only ran a chunk of a prompt, and records no tokens
 scheduled per step, so that case reads `does not bind`. Read `does not bind`

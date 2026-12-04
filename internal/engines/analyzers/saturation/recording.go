@@ -138,7 +138,7 @@ func (a *SaturationAnalyzer) WithRecorder(rec *learnrec.Recorder) *SaturationAna
 // SwitchPrefillALowLoadByRate, SwitchPrefillAMedianOverhead,
 // SwitchITLAdaptiveBandFloor,
 // SwitchITLHoldSteadySlope, SwitchITLLineAtFloor, SwitchITLBandIntercept, SwitchITLBandConformal, SwitchITLBandHeldTier, SwitchMoEBusiestRank,
-// SwitchITLLineRowWeighted,
+// SwitchITLLineRowWeighted, SwitchITLLineMeanFillSEGate,
 // SwitchITLBatchTerm, SwitchTPOTRatioCensored,
 // SwitchDecodeResidencePull, SwitchDecodeBurstFill,
 // SwitchBacktestStepOutputDispersion, SwitchITLSequenceAxis, SwitchITLAggregatedPrefillShare,
@@ -155,7 +155,8 @@ func (a *SaturationAnalyzer) WithRecorder(rec *learnrec.Recorder) *SaturationAna
 // SwitchLowerBoundCapsRouterShare, SwitchDecodeOwesRouterBacklog,
 // SwitchMuAtStepBudget, SwitchPlannerCapAtStepBudget,
 // SwitchStepBudgetPromptReading, SwitchStartKeepsAdmittedStarts,
-// SwitchRoleWiseScaleDown and SwitchDecodeAtPlannerFill; a name
+// SwitchRoleWiseScaleDown, SwitchDecodeAtPlannerFill,
+// SwitchK2DerivedWindowMedian and SwitchDecodeFillMeanKV; a name
 // it does not know is an error, and sets nothing. Never called on a
 // production path; a test holds that.
 func (a *SaturationAnalyzer) SetSwitchesForReplay(switches map[string]bool) error {
@@ -355,6 +356,10 @@ func (a *SaturationAnalyzer) switchFields() map[string]*bool {
 		// The planner's ITL line weighted by what each point is a mean over
 		// (itl_line_row_weighted.go). Off from the constructor.
 		SwitchITLLineRowWeighted: &a.itlLineRowWeighted,
+		// The planner's decode line read per group at its minute-mean
+		// fill, its full fit gated on the slope's error
+		// (itl_line_mean_fill.go). Off from the constructor.
+		SwitchITLLineMeanFillSEGate: &a.itlMeanFillSEGate,
 		// Issue llm-d-incubation/llm-d-scaling-manager#312: a data-parallel
 		// MoE engine's line read at its busiest rank (moe_busiest_rank.go).
 		// Off from the constructor.
@@ -483,6 +488,13 @@ func (a *SaturationAnalyzer) switchFields() map[string]*bool {
 		// planner's reader answers, at the TPOT objective or the knee
 		// (decode_planner_fill.go). Off from the constructor, on in the planner.
 		SwitchDecodeAtPlannerFill: &a.decodeAtPlannerFill,
+		// The derived k2 (P3) priced at its windowed median
+		// (k2_derived_window.go): on from the constructor (provisional),
+		// off in the planner. Decode charged its mean KV where the planner's
+		// fill prices it (decode_planner_fill.go): off from the constructor
+		// and in the planner.
+		SwitchK2DerivedWindowMedian: &a.k2DerivedWindowMedian,
+		SwitchDecodeFillMeanKV:      &a.decodeFillMeanKV,
 	}
 }
 

@@ -157,7 +157,7 @@ func (a *Analyzer) modelTable() []whatif.ClassModels {
 // (whatifapi.byClass).
 func (a *Analyzer) tableSwitches(model string, noModes bool) whatif.RankMixtureSwitches {
 	sw := modelMixtureSwitches
-	sw.HeldOutFoldSpread = a.v2HeldOutFoldSpread
+	sw.HeldOutFoldSpread, sw.ShareLoadCurve = a.v2HeldOutFoldSpread, a.v2ShareLoadCurve
 	if model == string(whatif.QueueRankMixtureNLLine) {
 		sw.NLLine, sw.KVHold, sw.RemainderSpread = true, !noModes, !noModes
 	}

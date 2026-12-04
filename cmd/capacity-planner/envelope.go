@@ -47,16 +47,13 @@ var (
 		"prometheus", "bearer-token-file", "ca-file", "insecure-skip-verify", "timeout", "kube-state-metrics", "role-of",
 		"from", "to", "step", "force", "no-self-check",
 		// It moves no figure's value, and it can move a figure's verdict. The
-		// HybridAttention and MLAAttention engine flags follow the config
-		// (attentionFamily), and no envelope row allows either
+		// HybridAttention and MLAAttention engine flags are raised from the
+		// config alone (attentionFamily), and no envelope row allows either
 		// (DefaultEnvelope's AllowedFlags), so a figure carrying one reads
-		// outside. A config that reads MLA, a window or hybrid layers on a
-		// model whose name raised neither puts its figures outside; one that
-		// reads full attention on an MLA family's name clears MLAAttention,
-		// and a figure outside by that flag alone reads inside. It never
-		// clears HybridAttention a name raised. In flagsInside because it
-		// states what the model is, not an input the run priced: the flags it
-		// raises are what the envelope judges.
+		// outside. A config that reads MLA, a window or hybrid layers puts its
+		// figures outside; with no config neither flag is raised. In
+		// flagsInside because it states what the model is, not an input the
+		// run priced: the flags it raises are what the envelope judges.
 		modelConfigFlag,
 		// Set, it states nothing until it applies: assumeIntercept then adds
 		// --assume-itl-b to the variant's stated inputs, which puts its figures outside.
@@ -98,7 +95,11 @@ var (
 		// Set, it moves no figure: a TPOT whose loop gain amplifies its
 		// line's slope is flagged DecodeLoopGain, which no envelope row
 		// allows, so it, and it alone, reads outside.
-		decodeLoopGainFlag}
+		decodeLoopGainFlag,
+		// Set, it moves no figure and no verdict: the decode answer only
+		// carries the recording's saturation events by resource
+		// (saturation_events.go).
+		saturationEventsFlag}
 	flagsOutside = []string{"batch-cap", "assume-tpot-ratio", "assume-vp", "assume-a", "assume-router-hop", "price-router-wait",
 		"ps-onsets", "prefill-running-cap", "charge-decode-gate", "input-bucket", "engine", "engine-args", "prefill-engine-args", "gpus-per-replica",
 		"accelerator", "policy", "engine-image", "vllm-version", "imbalance-across-counts", "assume-transfer-base",

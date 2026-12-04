@@ -19,12 +19,15 @@ const heldCycle = "50"
 // bootstrap's (blocks counted) and holds its figure. The negative control is
 // the switch off: the held line has no readings of its own to resample, and
 // its band is no bootstrap's (only the class's calibrated width, or none).
-// No point figure moves; the band may say the line is near the gate.
+// No point figure moves; the band may say the line is near the gate. The
+// line is the spread gate's (saturation.SwitchITLLineMeanFillSEGate off):
+// with the slope's error gate on, cycle 50's line is not a held one.
 func TestBandHeldTierSwitch(t *testing.T) {
 	args := slices.Concat([]string{"replicas-to-slo", "--recording", outputSpreadRun, "--cycle", heldCycle,
 		"--tpot-percentile", "90", "--assume-tpot-ratio", "1.3", "-o", "json"}, workedShape)
 	run := func(on bool) wireOutput {
-		testReplaySwitches = map[string]map[string]bool{learnreplay.PackageSaturation: {saturation.SwitchITLBandHeldTier: on}}
+		testReplaySwitches = map[string]map[string]bool{learnreplay.PackageSaturation: {saturation.SwitchITLBandHeldTier: on,
+			saturation.SwitchITLLineMeanFillSEGate: false}}
 		defer func() { testReplaySwitches = nil }()
 		out, code := runCmd(t, args...)
 		if code != 0 {

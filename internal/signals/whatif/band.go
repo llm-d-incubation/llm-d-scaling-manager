@@ -502,8 +502,10 @@ func cyclesOf(all, steady []itl.Observation) []cycle {
 // 90th percentile of the figures (nearest rank), so it need not be
 // symmetric about a.Value. Where rs counted its blocks (Refit.DrawB), the
 // band is stretched to hold a finite a.Value where it falls outside, then
-// widened about it for few blocks (bandWidening). With no figure to band, a
-// comes back unchanged.
+// widened about it for few blocks (bandWidening). Where it counted fewer
+// than FewBlocks, no band is published: the tier flags below still read the
+// resamples, but a percentile of so few blocks is no sampling distribution.
+// With no figure to band, a comes back unchanged.
 //
 // More than a tenth of the drawn resamples changing tier flags the answer,
 // one of two ways. TierUnstable when the change moves this figure: the
@@ -545,7 +547,9 @@ func BandAnswer(a Answer, rs LineResamples, value func(itl.Model) (float64, bool
 			}
 		}
 	}
-	a.Band = &Interval{Lo: lo, Hi: hi, Blocks: rs.Blocks}
+	if rs.Blocks == 0 || rs.Blocks >= FewBlocks {
+		a.Band = &Interval{Lo: lo, Hi: hi, Blocks: rs.Blocks}
+	}
 	if !(float64(rs.TierChanges()) > tierChangeShare*float64(rs.Drawn)) {
 		return a
 	}
@@ -559,9 +563,12 @@ func BandAnswer(a Answer, rs LineResamples, value func(itl.Model) (float64, bool
 	return a
 }
 
-// FewBlocks is the effective sample size under which a band is named with
-// its blocks: about five independent blocks are what a percentile of a
-// block bootstrap needs before its edges mean what they say.
+// FewBlocks is the effective sample size under which no bootstrap band is
+// published (BandAnswer): about five independent blocks are what a
+// percentile of a block bootstrap needs before its edges mean what they say.
+// At 2 blocks every resample is one of three draws of the same two blocks,
+// and bandWidening stretches their percentiles by 3.4; from 5 the widening
+// is 1.34 and falls toward 1.
 const FewBlocks = 5
 
 // bandZ is the standard normal's 90th percentile, the band's upper edge.

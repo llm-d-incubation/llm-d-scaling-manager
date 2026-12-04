@@ -20,7 +20,31 @@ import (
 // leaves standing where it cannot read a line.
 func fallbackOff(t *testing.T) {
 	t.Helper()
-	testReplaySwitches = map[string]map[string]bool{learnreplay.PackageSaturation: {saturation.SwitchDecodeFallbackLine: false}}
+	lineSwitches(t, map[string]bool{saturation.SwitchDecodeFallbackLine: false})
+}
+
+// pinnedLineOff is fallbackOff with saturation.SwitchITLLineMeanFillSEGate
+// off too: a test of what a decode pinned on the default intercept
+// (PinnedDefaultB) answers. Its recordings (ttft-three-pods and the
+// staircases) are pinned by the gate on the fill's spread; the gate on the
+// slope's error, which the planner runs, forms each a line of its own, so
+// the premise needs the spread gate.
+func pinnedLineOff(t *testing.T) {
+	t.Helper()
+	lineSwitches(t, map[string]bool{saturation.SwitchDecodeFallbackLine: false, saturation.SwitchITLLineMeanFillSEGate: false})
+}
+
+// spreadGateLine runs t with saturation.SwitchITLLineMeanFillSEGate off: the
+// decode line gated on the fill's spread, as before the switch.
+func spreadGateLine(t *testing.T) {
+	t.Helper()
+	lineSwitches(t, map[string]bool{saturation.SwitchITLLineMeanFillSEGate: false})
+}
+
+// lineSwitches runs t with the saturation replay switches set.
+func lineSwitches(t *testing.T, set map[string]bool) {
+	t.Helper()
+	testReplaySwitches = map[string]map[string]bool{learnreplay.PackageSaturation: set}
 	t.Cleanup(func() { testReplaySwitches = nil })
 }
 

@@ -141,7 +141,9 @@ func replicasToSLO(ctx context.Context, args []string, out, warn io.Writer) erro
 				in.TPOT = f.tpotInputs(st, 0, q, a.ratio)
 			}
 			w.Roles = append(w.Roles, wireRole{Role: "decode", Variant: a.pv.state.Variant, Inputs: in, Results: wireResults{
-				Knee: validated(toWire(a.slo.KneeRate, unitRate), decodeKneeValidation(a.class(), a.slo.KneeRate)), OperatingRate: toWire(a.slo.Rate, unitRate),
+				Knee: withSaturationEvents(validated(toWire(a.slo.KneeRate, unitRate), decodeKneeValidation(a.class(), a.slo.KneeRate)),
+					f.saturationEvents, a.pv.state.SaturationEvents),
+				OperatingRate:  toWire(a.slo.Rate, unitRate),
 				MeanTPOT:       validated(toWire(a.slo.MeanTPOT, unitSeconds), a.tpotValidation(0, a.slo.MeanTPOT)),
 				PercentileTPOT: validated(toWire(a.slo.PercentileTPOT, unitSeconds), a.tpotValidation(q, a.slo.PercentileTPOT)),
 			}})
@@ -357,24 +359,12 @@ func tpotRow(b *strings.Builder, label string, r whatif.Result, basis string) {
 	case whatif.Answer:
 		band := ""
 		if v.Band != nil {
-			band = fmt.Sprintf("[%.2f .. %.2f%s]", 1000*v.Band.Lo, 1000*v.Band.Hi, fewBlocksText(*v.Band))
+			band = fmt.Sprintf("[%.2f .. %.2f]", 1000*v.Band.Lo, 1000*v.Band.Hi)
 		}
 		row(b, label, fmt.Sprintf("%.2f ms", 1000*v.Value), band, basis)
 	case whatif.Unanswerable:
 		fmt.Fprintf(b, "%-16s%s\n", label, refusedText(v))
 	}
-}
-
-// fewBlocksText names a band's effective sample size where it is under
-// whatif.FewBlocks: "; 2 blocks", the band widened for it. Empty otherwise.
-func fewBlocksText(b whatif.Interval) string {
-	if b.Blocks < 1 || b.Blocks >= whatif.FewBlocks {
-		return ""
-	}
-	if b.Blocks == 1 {
-		return "; 1 block"
-	}
-	return fmt.Sprintf("; %d blocks", b.Blocks)
 }
 
 // row is one line of question 2's output: the label, the value, and, for a

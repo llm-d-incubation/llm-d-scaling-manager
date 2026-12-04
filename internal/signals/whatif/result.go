@@ -101,7 +101,7 @@ const (
 func Reasons() []Reason {
 	r := []Reason{NoLine, PinnedDefaultB, NoCapacity, NoBatchCap, NoTraffic, TokenGapPercentile,
 		NoTPOTHistogram, TPOTQuantileUnbounded, TPOTBucketTooWide, TargetBelowFloor, TargetNearFloor, Saturated,
-		NoDecodeReplicas, MalformedHistogram, TooManySlots, InvalidInput}
+		NoDecodeReplicas, MalformedHistogram, TooManySlots, KVBelowContext, InvalidInput}
 	return append(r, ttftReasons()...)
 }
 
@@ -263,6 +263,11 @@ const (
 	// BoundBandTop is the knee set by the band's top, the highest fill the
 	// line is fitted over.
 	BoundBandTop Bound = "band top"
+	// BoundFitTop is the knee held at the highest fill the line's readings
+	// reached (Decode.FitTop), under the band's top: the line is not read
+	// past what it was fitted on, so the knee is at least this rate, never
+	// an extrapolation above it.
+	BoundFitTop Bound = "fit top"
 )
 
 // Basis is what an answer rests on, for the operator to check it against.

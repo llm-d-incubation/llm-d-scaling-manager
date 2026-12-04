@@ -46,6 +46,25 @@ With `--fit` and `--test`, `--fit-below` reads the fit's steps and
 `--test-above` the test's, and the two recordings may cover the same hours:
 a test step that the fit read a cycle of is not judged.
 
+To score a staircase level by level, give the load driver's log:
+
+```bash
+capacity-planner backtest --recording run.jsonl.gz --split 50% --levels driver.log
+```
+
+A clock step does not know where a level starts, so on levels that do not
+start on the five minutes, every step holds two of them. With `--levels`
+(the driver's `LEVEL` lines, or a JSON array of levels) there is one step
+per level. Its inputs are read from `--settle` after the level starts to the
+level's last cycle, and it is measured at that cycle. A level shorter than
+the settle plus one cycle has no step; the answer lists it with why. Each
+step's `level` in `-o json` names the level, its shape (`in=4000 out=200`)
+to group steps by, and `share`: how much of the step's measurement window
+lies inside the level. The router's window is five minutes, so on a
+four-minute level `share` is below 1: the window reaches into the level
+before. `--steps-by levels` without `--levels` finds the levels from the
+rate's changes; it does not see a change of shape at one rate.
+
 On the page: load the recording in Source, open **Check the planner against
 a period it did not see**, set the slider, and press **Run**. To test on
 another recording, pick **another recording** and choose it. The page never
@@ -387,7 +406,9 @@ Size from the planner when, below the load it thinks the fleet can carry:
 | `--fit`, `--test` | | Two recordings. The fit must end before the test starts, unless they are split by load. |
 | `--fit-below`, `--test-above` | | Split by load: fit on the steps whose rate is below the first, judge the steps at or above the second. A rate (`12.5`) or a percentile of the steps' rates (`p50`). Give both. Not with `--split` or `--fit-until`. |
 | `--step` | `5m` | A step, from `1m` to `1h`. A step shorter than the router's five-minute window shares requests with its neighbours. |
-| `--settle` | `2m` | How long after a change of replicas, and after the test starts, a measurement is not judged. |
+| `--settle` | `2m` | How long after a change of replicas, and after the test starts, a measurement is not judged. With level steps, also how long after each level starts. |
+| `--steps-by` | `clock` | `clock`: a step of `--step` every `--step`. `levels`: one step per load level. Not with `--fit-below`. |
+| `--levels` | | The load levels: the load driver's log, or a JSON array of `{n, start, end, rate, promptTokens, outputTokens}`. Implies `--steps-by levels`. |
 | `--arrival-cv2` | random | How bursty arrivals are, when you know it: 1 is random. |
 | `--ttft-target` | | Judge each step against a target too: `500ms@p90`. The summary counts the steps predicted to meet it that measured a miss. Where the measured percentile fell in a bucket too wide to place it, the bucket judges: met at or over its upper edge, missed at or under its lower, and not judged on the measured side for a target inside it. |
 | `--measured` | `auto` | `router`, `engine`, or `auto` (the router's where recorded). |

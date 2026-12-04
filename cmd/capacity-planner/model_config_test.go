@@ -30,10 +30,10 @@ func fixtureConfig(t *testing.T, name string) capacity.ModelConfig {
 	return m
 }
 
-// A config read names the attention kind in the engine notes in place of the
-// model's name: a full-attention config clears what the name said, and an
-// MLA or a sliding-window config flags a model whose name says nothing. With
-// no config the name is read, as before (TestEngineNotes_EachUnmodeledConfiguration).
+// A config read names the attention kind in the engine notes, and the
+// model's name is never read: a full-attention config raises nothing under a
+// hybrid or an MLA family's name, and an MLA or a sliding-window config flags
+// a model whose name says nothing (issue #541).
 func TestEngineNotes_TheModelConfigWinsOverTheName(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -43,11 +43,7 @@ func TestEngineNotes_TheModelConfigWinsOverTheName(t *testing.T) {
 		detail string
 	}{
 		{"a full-attention config under an MLA family's name", "deepseek-ai/DeepSeek-V3", "dense-full.json", nil, ""},
-		// A config never clears a hybrid the name says: the note stays, and
-		// says the config reads otherwise.
-		{"a full-attention config under a hybrid family's name", "openai/gpt-oss-120b", "dense-full.json",
-			[]whatif.Flag{hybridAttention}, "gpt-oss by its name, though the model config reads full attention " +
-				"(8 KV heads of 64): KV per request and ITL are not those of full attention"},
+		{"a full-attention config under a hybrid family's name", "openai/gpt-oss-120b", "dense-full.json", nil, ""},
 		// A hybrid the reader now knows, under a plain name.
 		{"a Jamba-style config under a plain name", "org/model", "hybrid-attn-layer-period.json", []whatif.Flag{hybridAttention},
 			"hybrid attention: KV per request and ITL are not those of full attention"},

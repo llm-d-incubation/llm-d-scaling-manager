@@ -360,6 +360,14 @@ type VariantCapacity struct {
 	// average. See WarmPoolPerReplicaCapacity for the bridge's own reading.
 	PerReplicaCapacity float64
 
+	// SizedReplicas is the replica count the analyzer sized the variant at,
+	// when it sized it in replicas rather than in capacity; 0 when it did
+	// not. Its demand over PerReplicaCapacity is then that count. The
+	// composite reads such a count as the decision itself: the scale-up
+	// threshold's headroom is not added to it again, and the scale-down
+	// band does not hold the role above it (allocation.Decision).
+	SizedReplicas int `learnrec:"omitzero"`
+
 	// Reason is a free-text string set by the analyzer to describe how the
 	// variant's per-replica capacity was computed. Empty for analyzers that
 	// do not set it. Saturation V2 uses "P0-store", "P1-obs", "P1-obs-unadmitted"

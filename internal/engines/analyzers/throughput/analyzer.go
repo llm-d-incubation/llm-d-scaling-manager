@@ -248,13 +248,14 @@ func (a *ThroughputAnalyzer) observeDefaultBand(
 	modelID, namespace string,
 	metrics []domain.ReplicaMetrics,
 ) map[string]SanityReport {
-	return a.observe(ctx, now, modelID, namespace, metrics, func(string) (itl.Admission, bool) {
-		return itl.Admission{MinK: itl.DefaultMinObservableK, MaxK: itl.DefaultMaxObservableK}, false
+	return a.observe(ctx, now, modelID, namespace, metrics, func(string) (itl.Admission, domain.ITLStep, bool) {
+		return itl.Admission{MinK: itl.DefaultMinObservableK, MaxK: itl.DefaultMaxObservableK}, domain.ITLStep{}, false
 	})
 }
 
-// observe is Observe with each variant's admission and whether it is rolling
-// out (lineFor): the KV band [MinK, MaxK] a reading must fall in is the policy
+// observe is Observe with each variant's admission, how its engine reports
+// the ITL (domain.ITLStep: every reading the line takes is per token,
+// itl_per_token.go) and whether it is rolling out (lineFor): the KV band [MinK, MaxK] a reading must fall in is the policy
 // band (analyzerTuning.itlBand), which Analyze passes, as the saturation and
 // slo analyzers read them. The parent's window (SwitchITLSteadyGate off) reads
 // only the band, and takes no capped replica above it; the line on
@@ -266,7 +267,7 @@ func (a *ThroughputAnalyzer) observe(
 	now time.Time,
 	modelID, namespace string,
 	metrics []domain.ReplicaMetrics,
-	lineFor func(variant string) (itl.Admission, bool),
+	lineFor func(variant string) (itl.Admission, domain.ITLStep, bool),
 ) map[string]SanityReport {
 	if err := ctx.Err(); err != nil {
 		return nil
@@ -347,12 +348,12 @@ func (a *ThroughputAnalyzer) observe(
 			}
 		}
 
-		adm, rolling := lineFor(variantName)
+		adm, step, rolling := lineFor(variantName)
 		state.batchCap, state.batchCapSource = adm.MaxNumSeqs, adm.MaxNumSeqsSource
 		// On the shared tracker (SwitchITLSteadyGate, itl_line.go) the
 		// tracker judges each row; the window below is left as it was.
 		if a.itlSteadyGate {
-			rows := freshRows(variantMetrics)
+			rows := perTokenRows(freshRows(variantMetrics), step)
 			state.rollout, state.rolloutHeld = rolling && a.itlRolloutGuard, false
 			if a.itlRolloutGuard {
 				sight := a.lines.RolloutRows(key, variantName, rows, rolling)
@@ -372,7 +373,7 @@ func (a *ThroughputAnalyzer) observe(
 		// Collect one (k*, ITL) observation per healthy replica. Per-replica variation
 		// in k* provides the k-spread needed for a reliable OLS fit.
 		lo, hi := adm.MinK, adm.MaxK
-		for _, m := range healthyMetrics {
+		for _, m := range perTokenRows(healthyMetrics, step) {
 			// The k paired with the replica's ITL: the KV fill averaged over
 			// the minute its rate covers when the collector read that, the
 			// instant fill otherwise (issue ev-shindin/llm-scaling-manager#403, as ev-shindin/llm-scaling-manager#393 for itl.Tracker).
@@ -507,8 +508,8 @@ func (a *ThroughputAnalyzer) analyze(
 	adm := a.admission(itlPolicyOf(input.Config), input.Namespace, input.ModelID)
 	spreadHold := spreadHoldOf(input.Config)
 	engines := a.engineOf(input.Namespace, input.ModelID, ownMetrics)
-	a.observe(ctx, now, input.ModelID, input.Namespace, ownMetrics, func(variant string) (itl.Admission, bool) {
-		return a.lineAdmission(adm, input.Namespace, input.ModelID, engines[variant]), engines[variant].rollout
+	a.observe(ctx, now, input.ModelID, input.Namespace, ownMetrics, func(variant string) (itl.Admission, domain.ITLStep, bool) {
+		return a.lineAdmission(adm, input.Namespace, input.ModelID, engines[variant]), engines[variant].step, engines[variant].rollout
 	})
 
 	byVariant := groupByVariant(ownMetrics)
@@ -574,6 +575,9 @@ func (a *ThroughputAnalyzer) analyze(
 		// upward → systematic under-provisioning. Supply counting (computeVariantSupply,
 		// computeDemand) uses the unfiltered variantMetrics to include booting replicas.
 		healthyMetrics := filterHealthyForShape(variantMetrics)
+		// The same rows with each ITL per token (itl_per_token.go), for what
+		// reads the ITL against the line: the pinned fit and the GPS check.
+		itlMetrics := perTokenRows(healthyMetrics, engines[variantName].step)
 		// The KV a resident request holds, with the spread of output lengths
 		// read from the rows the shape averages, and held at 1 while a shape
 		// change is recent (kv_output_dispersion.go).
@@ -587,7 +591,7 @@ func (a *ThroughputAnalyzer) analyze(
 		if a.itlSteadyGate {
 			model, reason, ok = a.lineModel(ctx, key, state, input.Namespace, input.ModelID, variantName, now)
 		} else {
-			model, reason, ok = a.resolveITLModel(ctx, state, healthyMetrics, input.Namespace, input.ModelID, variantName)
+			model, reason, ok = a.resolveITLModel(ctx, state, itlMetrics, input.Namespace, input.ModelID, variantName)
 		}
 		if !ok {
 			ctrl.LoggerFrom(ctx).V(logging.DEBUG).Info("throughput analyzer: no ITL model available, skipping variant",
@@ -653,10 +657,10 @@ func (a *ThroughputAnalyzer) analyze(
 		switch {
 		case a.itlKeepsOnGPSMismatch:
 			// A diagnostic only: the window keeps its readings (itl_line.go).
-			if a.noteGPSMismatch(ctx, state, healthyMetrics, shape, model, input.Namespace, input.ModelID, variantName) {
+			if a.noteGPSMismatch(ctx, state, itlMetrics, shape, model, input.Namespace, input.ModelID, variantName) {
 				anyGPSMismatch = true
 			}
-		case checkVariantGPSMismatch(ctx, healthyMetrics, shape, model, input.Namespace, input.ModelID, variantName):
+		case checkVariantGPSMismatch(ctx, itlMetrics, shape, model, input.Namespace, input.ModelID, variantName):
 			anyGPSMismatch = true
 			state.consecutiveGPSMismatches++
 			if state.consecutiveGPSMismatches >= DefaultGPSMismatchClearThreshold {
@@ -1171,7 +1175,10 @@ func checkVariantGPSMismatch(
 			)
 		} else {
 			// ITL model matches observed ITL but GPS disagrees: N_dec derivation
-			// (shape.KVreq via IL/OL/hit-rate) may be wrong.
+			// (shape.KVreq via IL/OL/hit-rate) may be wrong. The rows are read
+			// per token (itl_per_token.go), so tokens a second times seconds a
+			// token is the sequences running; a step time in its place counted
+			// 1 + the accepted drafts per sequence on a speculating engine.
 			nDecGPS := m.GenerationTokenRate * m.AvgITL
 			nDecErrPct := math.Abs(nDec-nDecGPS) / nDec * 100
 			if nDecErrPct > DefaultNearKSatNDecResidualThreshold*100 {

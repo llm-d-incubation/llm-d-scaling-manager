@@ -194,6 +194,10 @@ type answerFlags struct {
 	// loop gain, and one that amplifies its line's slope is flagged
 	// (decode_loop_gain.go); off by default.
 	decodeLoopGain bool
+	// saturationEvents is --saturation-events: the decode answer carries
+	// the recording's saturation events by resource (saturation_events.go);
+	// off by default.
+	saturationEvents bool
 	// experimentalTTFT is --experimental-ttft: the replay turns the TTFT
 	// model's off-by-default switches on (replayOptions); off by default.
 	experimentalTTFT bool
@@ -293,6 +297,7 @@ func (f *answerFlags) register(fs *flag.FlagSet) {
 	fs.BoolVar(&f.vpServiceLine, vpServiceLineFlag, false, vpServiceLineUsage)
 	fs.BoolVar(&f.fLoadCurve, fLoadCurveFlag, false, fLoadCurveUsage)
 	fs.BoolVar(&f.decodeLoopGain, decodeLoopGainFlag, false, decodeLoopGainUsage)
+	fs.BoolVar(&f.saturationEvents, saturationEventsFlag, false, saturationEventsUsage)
 	fs.Var(experimentalTTFTValue{switches: &f.experimentalTTFT, v2: &f.rankMixtureTTFT, nlLine: &f.rankMixtureNLLine, agg: &f.rankMixtureAgg}, experimentalTTFTFlag,
 		experimentalTTFTUsage+". On at-replicas, =v2 instead prices the tables' TTFT with the experimental rank-mixture model, fitted on "+
 			"the --recording, and "+experimentalTTFTNLLineUsage)
@@ -857,6 +862,7 @@ func (f *answerFlags) decodeVariants(st *learnreplay.State) ([]pricedVariant, er
 			// controller refuses it on the same reading.
 			FloorError: itl.LineError(vs.Readings.All, vs.Line),
 		}
+		pv.decode.Context = pv.contextFit()
 		if st.DecodeResidencePull && domain.CanonicalRole(vs.Role) == domain.RoleDecode && slices.ContainsFunc(st.Variants, func(v learnreplay.VariantState) bool {
 			return domain.CanonicalRole(v.Role) == domain.RolePrefill
 		}) {
@@ -886,6 +892,12 @@ func (f *answerFlags) decodeVariants(st *learnreplay.State) ([]pricedVariant, er
 		}
 		if pv.applySequenceAxis(st) {
 			vs = pv.state
+		} else if top, ok := pv.observedFillMax(); ok {
+			// The line is not read past the fill its readings reached
+			// (whatif.Decode.FitTop): the knee is held there. A line on
+			// the sequence axis is fitted on other readings, and keeps
+			// none.
+			pv.decode.FitTop = top
 		}
 		if t := batchTerm(vs, pv.itlB.Applied); !t.IsZero() {
 			pv.decode.Batch = t
@@ -1055,10 +1067,9 @@ func (pv pricedVariant) observedFill() (lo, hi float64, ok bool) {
 	return lo, hi, true
 }
 
-// observedFillMax is the top of observedFill.
+// observedFillMax is the top of observedFill (VariantState.LineFillTop).
 func (pv pricedVariant) observedFillMax() (float64, bool) {
-	_, hi, ok := pv.observedFill()
-	return hi, ok
+	return pv.state.LineFillTop()
 }
 
 // qualify adds the variant's own flags to an answer, ExtrapolatedFill when

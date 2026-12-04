@@ -402,6 +402,10 @@ type wireAnswer struct {
 	Sensitivity *wireSensitivity `json:"sensitivity,omitempty"`
 	// Validation is the envelope's verdict on the figure (envelope.go).
 	Validation *whatifapi.Validation `json:"validation,omitempty"`
+	// Saturation is the recording's saturation events by the resource each
+	// names, on the decode answer with --saturation-events only
+	// (saturation_events.go). It moves no figure.
+	Saturation *wireSaturation `json:"saturation,omitempty"`
 }
 
 // wireSensitivity is whatif.Sensitivity on the wire: Refused is a corner's

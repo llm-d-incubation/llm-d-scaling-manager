@@ -30,9 +30,12 @@ type backtestFlags struct {
 	fitBelow, testAbove                  string
 	model, decodeVariant, prefillVariant string
 	step, settle, ttft, measured, output string
-	arrivalCV2, assumeVP                 float64
-	assumeA                              time.Duration
-	allowMismatch                        bool
+	// stepsBy and levels are --steps-by and --levels
+	// (whatifapi.BacktestRequest's StepsBy and Levels, backtest_levels.go).
+	stepsBy, levels      string
+	arrivalCV2, assumeVP float64
+	assumeA              time.Duration
+	allowMismatch        bool
 	// assumePromptCV, assumeRouterHop and assumeITLB are the answers' own
 	// --assume-* flags, and flowControl, routerWaitInPrefill and
 	// priceRouterWait their TTFT flags of the same names (answer.go), so
@@ -114,6 +117,11 @@ type backtestFlags struct {
 	// aggTPOTLine is --agg-tpot-line, the experimental aggregated TPOT
 	// line (whatifapi.BacktestRequest.AggTPOTLine).
 	aggTPOTLine string
+	// rankMixtureShareLoadCurve is --rank-mixture-share-load-curve, v2's
+	// share profile at the load asked
+	// (whatifapi.BacktestRequest.RankMixtureShareLoadCurve): nil is the
+	// default (whatif.DefaultRankMixtureShareLoadCurve).
+	rankMixtureShareLoadCurve *bool
 	// fitWindow is --rank-mixture-min-fit-window and tpotFit
 	// --tpot-dist-min-fit-steps (rank_mixture_fit.go).
 	fitWindow rankMixtureFit
@@ -173,6 +181,9 @@ func runBacktest(ctx context.Context, args []string, out, warn io.Writer) error 
 	fs.StringVar(&f.decodeVariant, "variant", "", "the decode variant, when the model has several")
 	fs.StringVar(&f.step, "step", whatifapi.DefaultBacktestStep.String(), "the length of a step, 1m to 1h, each judged on its own")
 	fs.StringVar(&f.settle, "settle", whatifapi.DefaultBacktestSettle.String(), "how long after a change of replicas, and after the test's start, a step is not judged")
+	fs.StringVar(&f.stepsBy, "steps-by", "", "clock (the default): a step of --step every --step; levels: one step per load level of a staircase, "+
+		"read --settle after the level starts, the levels from --levels or, without it, the test's rate changes")
+	fs.StringVar(&f.levels, "levels", "", "the test's load levels: the load driver's log (its LEVEL lines) or a JSON array of levels; implies --steps-by=levels")
 	fs.StringVar(&f.ttft, "ttft-target", "", "a TTFT target to judge each step by, predicted and measured: 500ms or 500ms@p90")
 	fs.Float64Var(&f.arrivalCV2, "arrival-cv2", 0, "the test's arrivals' Ca^2, when known; default Poisson (1), flagged")
 	fs.StringVar(&f.measured, "measured", whatifapi.MeasuredAuto, "the latency scored against: auto (the router's where recorded), router or engine")
@@ -194,6 +205,8 @@ func runBacktest(ctx context.Context, args []string, out, warn io.Writer) error 
 	fs.BoolVar(&f.rankMixtureIdentSpread, rankMixtureIdentSpreadFlag, false, rankMixtureIdentSpreadUsage)
 	fs.StringVar(&f.rankMixtureAggStructural, rankMixtureAggStructuralFlag, "", rankMixtureAggStructuralUsage)
 	fs.StringVar(&f.aggTPOTLine, aggTPOTLineFlag, "", aggTPOTLineUsage)
+	fs.Var(optionalBool{&f.rankMixtureShareLoadCurve, whatif.DefaultRankMixtureShareLoadCurve}, rankMixtureShareLoadCurveFlag,
+		rankMixtureShareLoadCurveUsage)
 	f.fitWindow.registerWindow(fs)
 	f.tpotFit.register(fs)
 	fs.StringVar(&f.experimentalTPOT, experimentalTPOTFlag, "", experimentalTPOTUsage)
@@ -405,6 +418,7 @@ func (f *backtestFlags) rankMixtureRequest(req *whatifapi.BacktestRequest, fit *
 	req.RankMixtureIdentSpread = f.rankMixtureIdentSpread
 	req.RankMixtureAggStructural = f.rankMixtureAggStructural
 	req.AggTPOTLine = f.aggTPOTLine
+	req.RankMixtureShareLoadCurve = f.rankMixtureShareLoadCurve
 	req.TTFTFallback = f.ttftFallback
 }
 
@@ -420,7 +434,17 @@ func backtestError(err error) error {
 // request is the backtest the flags ask.
 func (f *backtestFlags) request() (whatifapi.BacktestRequest, error) {
 	req := whatifapi.BacktestRequest{Step: f.step, Settle: f.settle, Measured: f.measured, AllowConfigMismatch: f.allowMismatch,
-		FitBelow: f.fitBelow, TestAbove: f.testAbove}
+		FitBelow: f.fitBelow, TestAbove: f.testAbove, StepsBy: f.stepsBy}
+	if f.levels != "" {
+		levels, err := readLevels(f.levels)
+		if err != nil {
+			return req, err
+		}
+		req.Levels = levels
+		if req.StepsBy == "" {
+			req.StepsBy = whatifapi.StepsByLevels
+		}
+	}
 	if plannerLatencyEstimates {
 		on := true
 		req.Estimates = &on
@@ -751,6 +775,12 @@ func writeBacktestText(out io.Writer, bt *whatifapi.BacktestResponse) error {
 	case bt.Split != "":
 		fmt.Fprintf(&b, " (one recording split: %s)", bt.Split)
 	}
+	if lv := bt.Levels; lv != nil {
+		fmt.Fprintf(&b, "\nsteps by load level (%s): %d levels, %d with no step", lv.Source, lv.Levels, len(lv.Skipped))
+		for _, s := range lv.Skipped {
+			fmt.Fprintf(&b, "\n  level %d, %s to %s UTC: %s", s.N, at(s.Start), at(s.End), s.Reason)
+		}
+	}
 	b.WriteString("\n")
 	switch {
 	case bt.Config.Match:
@@ -786,6 +816,13 @@ func writeBacktestText(out io.Writer, bt *whatifapi.BacktestResponse) error {
 		}
 		if s.Target != nil && s.Excluded == "" {
 			status += fmt.Sprintf(" (target: predicted %s, measured %s)", s.Target.Predicted, s.Target.Measured)
+		}
+		if lv := s.Level; lv != nil {
+			shape := ""
+			if lv.Shape != "" {
+				shape = " " + lv.Shape
+			}
+			status += fmt.Sprintf(" [level %d%s, %.0f%% of the window inside it]", lv.N, shape, 100*lv.Share)
 		}
 		fmt.Fprintf(&b, layout, at(s.Start), fmt.Sprintf("%.2f", s.Rate), fmt.Sprintf("%d+%d", s.Prefill, s.Decode),
 			pointText(s.TTFT, backtestMean), pointText(s.TTFT, backtestP90), pointText(s.TPOT, backtestMean), pointText(s.TPOT, backtestP90), status)

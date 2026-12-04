@@ -7,36 +7,36 @@ SLO             TTFT p95 200.0 ms (policy)
 cell = TTFT p95 ms / TPOT p90 ms @ the rate priced, r/s; - refused (the shape's table says why); m the TPOT mean, where the p90 is refused
 mark = the SLO (TTFT p95 200.0 ms (policy)) at that rate: ok met, MISS missed, MISS* missed past the prefill flow-control onset (the router queues) though the figure is within, SAT saturated, ? not judged
 summary  50%             80%              100%            seen
-  load   -/27.1 @6.67 ?  -/39.7 @10.68 ?  -/- @13.35 SAT  -/50.0 @12.46 ?
+  load   -/28.0 @7.10 ?  -/39.4 @11.37 ?  -/- @14.21 SAT  -/44.0 @12.46 ?
 verdicts
-  load    UNDER-PROVISIONED: at the p95 less counting noise load of 12.5 r/s, the fleet runs past its operating point of 11.3 r/s (0.85 of its 13.3 r/s knee); needs at least 3 decode (has 2), 5 decode if the decode knee reads 99% high.
+  load    UNDER-PROVISIONED: at the p95 less counting noise load of 12.5 r/s, the fleet runs past its operating point of 12.1 r/s (0.85 of its 14.2 r/s knee); needs at least 3 decode (has 2), 5 decode if the decode knee reads 99% high.
 
 shape load: IL 1000 OL 1133, prefix hit 0.00 (the load's cycles)
   the load's cycles (the p95's cycles, the p95 and above: 30, cycles 8-89): IL 1000 OL 1133, prefix hit 0.00
 utilization at the load judged
-  decode        KV fill 0.448 (band top 0.8), slots 416 of 512, wait p 0.041
+  decode        KV fill 0.394 (band top 0.8), slots 365 of 512, wait p 0.001
   KV pull       utilization 0.018 per decode pod, mean wait unpriced (TTFT refused)
   KV spread     busiest pod's fill over the pods' mean, measured on the fleet that ran (2 decode pods), not priced: median 1.03, p95 1.36, peak 1.46 over 204 cycles; 1.01 at the load judged (30 cycles); fill peak busiest 0.800, mean 0.797
   prefill       utilization pooled 0.38, worst pod 0.38 (f 1)
-  verdict       UNDER-PROVISIONED: at the p95 less counting noise load of 12.5 r/s, the fleet runs past its operating point of 11.3 r/s (0.85 of its 13.3 r/s knee); needs at least 3 decode (has 2), 5 decode if the decode knee reads 99% high.
+  verdict       UNDER-PROVISIONED: at the p95 less counting noise load of 12.5 r/s, the fleet runs past its operating point of 12.1 r/s (0.85 of its 14.2 r/s knee); needs at least 3 decode (has 2), 5 decode if the decode knee reads 99% high.
 capacity            req/s     out tok/s   in system   bound by
   prefill knee      >=32.37   36680       not known   prefill compute: N_p 2 x V_P x (1 - 0.05 margin) / (f 1.000 x 1000 tokens); at least: V_P is a lower bound
-  decode knee       13.35     15124       unbounded   decode batch cap at fill 0.551
+  decode knee       14.21     16099       unbounded   decode batch cap at fill 0.551
                     OUTSIDE VALIDATED REGION (more sequences a pod than the decode line was fitted on, never measured there)
-  fleet knee        13.35     15124       unbounded   decode
-  operating (0.85)  11.35     12855       -           0.85 x fleet knee (scaleUpThreshold)
+  fleet knee        14.21     16099       unbounded   decode
+  operating (0.85)  12.08     13684       -           0.85 x fleet knee (scaleUpThreshold)
   max at SLO        TTFT not priced (V_P a lower bound)                        V_P 17046 tokens/s is only the rate a prefill pod was seen to compute (it never queued for capacity): no TTFT is priced from it; pass --assume-vp for a flagged answer
 SLO vs load        r/s    TTFT p50/90 ms                       TPOT mean/p90 ms  e2e mean (sum)                       in system (mean)
-  50% of knee      6.67   TTFT not priced (V_P a lower bound)  15.94/27.08       TTFT not priced (V_P a lower bound)  -
-  80% of knee      10.68  TTFT not priced (V_P a lower bound)  23.36/39.68       TTFT not priced (V_P a lower bound)  -
-  100% of knee     13.35  TTFT not priced (V_P a lower bound)  saturated         TTFT not priced (V_P a lower bound)  unbounded
-  load seen (93%)  12.46  TTFT not priced (V_P a lower bound)  29.45/50.04       TTFT not priced (V_P a lower bound)  -
+  50% of knee      7.10   TTFT not priced (V_P a lower bound)  16.49/28.01       TTFT not priced (V_P a lower bound)  -
+  80% of knee      11.37  TTFT not priced (V_P a lower bound)  23.19/39.39       TTFT not priced (V_P a lower bound)  -
+  100% of knee     14.21  TTFT not priced (V_P a lower bound)  saturated         TTFT not priced (V_P a lower bound)  unbounded
+  load seen (88%)  12.46  TTFT not priced (V_P a lower bound)  25.88/43.97       TTFT not priced (V_P a lower bound)  -
 checks
-  2 prefill + 2 decode  does not hold: 12.46 r/s is above 0.85 x the fleet knee 13.35 r/s = 11.35 r/s; TTFT p95 not judged (TTFT not priced (V_P a lower bound))
+  2 prefill + 2 decode  does not hold: 12.46 r/s is above 0.85 x the fleet knee 14.21 r/s = 12.08 r/s; TTFT p95 not judged (TTFT not priced (V_P a lower bound))
 assumed: V_P 17046 tokens/s is only the rate a prefill pod was seen to compute: the pods never queued for capacity, so the prefill knee is at least the rate it gives and no TTFT is priced from it; --assume-vp states one; prompt 1000 tokens (--shape); prompt cv 2 (no computed-prompt histogram); flow control off (no queue series); Poisson arrivals
 flags: UnvalidatedTTFT; VPLowerBound; AssumedPromptSpread; AssumedShape; HeldLine; BatchBeyondFit; BelowFittedBand; CoarseTPOTBucket; MeanBoundedTPOTPercentile
 
 not validated:
-  - decode knee: outside its validated region (see its label); inside the region the q32 staircase measured (1000-token prompts, 1000 out, Ca^2 1) it read at most +3%, and outside it, on the 0.6B goldens, 43% to 99% high (docs/proposals/slo-capacity-planner.md, Measured on the goldens)
+  - decode knee: outside its validated region (see its label); inside the region the q32 staircase measured (1000-token prompts, 1000 out, Ca^2 1) it read at most +10%, and outside it, on the 0.6B goldens, 30% to 91% high, sized as 99% high (docs/proposals/slo-capacity-planner.md, Measured on the goldens)
   - TTFT is not a bound, and is validated only where its figure says so: at the assumed prompt cv 2 it read 1.1x to 4.1x the router's percentile on the P2 recordings; at the sent spread (cv 0.06) up to 33% under it.
   - e2e mean is a sum, TTFT mean + (OL - 1) x TPOT mean, not a percentile; in system is the rate times it (Little's law), the requests in the system on average

@@ -44,7 +44,11 @@ func TestKappa_OnTheWorkedExample(t *testing.T) {
 		}
 		near(t, name+" kappa", *a.Kappa, in.Line.A*a.Basis.Fill/in.Line.B, 1e-9)
 	}
-	near(t, "operating kappa", *r.OperatingRate.Answer.Kappa, 1.35, 0.01)
+	// 0.91 on the line the planner reads since v0.14.1
+	// (saturation.SwitchITLLineMeanFillSEGate), at the lower fill its knee
+	// held at the line's top reading (whatif.BoundFitTop) puts the operating
+	// rate at; 1.12 at the knee before, and 1.35 on the line before it.
+	near(t, "operating kappa", *r.OperatingRate.Answer.Kappa, 0.913, 0.01)
 	if *r.MeanTPOT.Answer.Kappa != *r.OperatingRate.Answer.Kappa {
 		t.Errorf("mean TPOT kappa %g, want the operating rate's %g", *r.MeanTPOT.Answer.Kappa, *r.OperatingRate.Answer.Kappa)
 	}

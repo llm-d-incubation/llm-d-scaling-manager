@@ -125,6 +125,23 @@ controller by default.
 | `slo-v2-window-evidence` | slo | off | not listed (off) | Keeps each model's v2 window in a ConfigMap across a restart, with `LEARNED_STATE_SNAPSHOT` on. No planner side. |
 | `spec-accepted-at-most-k` | slo | off | on | Withholds speculative-decoding rows whose accepted drafts per step read above `num_speculative_tokens`. |
 
+#### Switches added in v0.14.1
+
+The columns mean what they do in the v0.14.0 table above: *Controller* is
+the analyzer's constructor and *Capacity planner* is
+`learnreplay.PlannerSwitches`, read from code at the release commit. Unlike
+that table, one switch here is on in the controller by default:
+`k2-derived-window-median`. *Provisional* means on by default on its
+pre-registered evidence, and turned back off if a held-out day shows it
+worse.
+
+| Switch | Analyzer | Controller | Capacity planner | What it does on |
+| --- | --- | --- | --- | --- |
+| `k2-derived-window-median` | saturation | **on (provisional)** | off | Prices each replica's derived k2 (P3) at the lower of this cycle's reading and the median of the variant's readings (all its replicas pooled) over the last 10 minutes, outliers past 3 scaled MADs dropped. A fall in capacity is priced at once; a rise reaches the price after about half the window. The median alone, replayed as shipped over five production P/D days, moved no fold the wrong way and cut decode's ask reversals by 33%; the lower-of rule keeps that damping on rises only. Listed off in the planner: with the planner's recipe it missed the reversal bar. Turn it off with `k2-derived-window-median=false`. |
+| `decode-fill-mean-kv` | saturation | off | off | Charges decode its mean KV where the planner's fill prices it. Failed its check; leave it off. |
+| `itl-line-mean-fill-se-gate` | saturation | off | on | Reads a decode group whose engines step in lockstep (a MoE engine over data-parallel ranks) as one reading at its minute-mean fill, and a group of independent engines (a dense model) engine by engine; takes the full line when the slope's standard error is under 5% of it (not when the fill spreads 0.30), from 30 minutes of readings, with the band's floor at 0.05 where the policy states none. Moves every decode line. Provisional. With it on, the self-check on the Qwen3-32B staircase's warm-up reads inconsistent on TTFT (3 of 7 steps within 20%). The controller does not read it yet (issue #169). |
+| `slo-v2-share-load-curve` | slo | off | on | v2 reads the busiest prefill rank's share over the mean against the load per rank on its fit window, and prices the share profile at the load asked, held inside the loads the window read. Provisional: it passed a pre-registered cross-validation on production recordings of one P/D fleet at one pod count. The planner's `backtest --rank-mixture-share-load-curve=false` turns it off there. The controller does not read it yet (issue #169). |
+
 Experimental, for shadow runs: run the controller with `passive: "true"` until
 the switches have been validated. A switch can change the replica counts the
 controller suggests, and an active controller writes them; the controller

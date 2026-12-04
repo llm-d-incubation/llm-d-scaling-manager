@@ -208,6 +208,9 @@ func kneeCheck(vs VariantState, band whatif.FillBand, rows []domain.ReplicaMetri
 		s := rowShape(rm)
 		d := whatif.Decode{Line: vs.Line, Band: band, CapacityTokens: vs.CapacityTokens, KVPerRequest: rowResidentKV(rm, s),
 			OutputTokens: s.AvgOutputTokens, ReplicaCap: vs.BatchCap * int64(max(vs.Ranks, 1)), Replicas: 1, Tier: vs.Tier}
+		// The knee is held at the line's top reading, as the planner
+		// holds it (whatif.Decode.FitTop).
+		d.FitTop, _ = vs.LineFillTop()
 		switch v := whatif.KneeRate(d).(type) {
 		case whatif.Answer:
 			predicted := v.Value * s.AvgOutputTokens

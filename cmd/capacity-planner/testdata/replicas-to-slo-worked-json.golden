@@ -25,18 +25,18 @@
       "variant": "variant-01",
       "inputs": {
         "line": {
-          "a": 0.004437632383842851,
-          "b": 0.0015568837184686396,
+          "a": 0.0037848359185664554,
+          "b": 0.001690805666111442,
           "tier": "ols",
-          "readings": 15,
+          "readings": 63,
           "observedFill": {
-            "lo": 0.17953730856956665,
-            "hi": 0.501466275659824
+            "lo": 0.1259367872271098,
+            "hi": 0.5817855979146301
           },
-          "fromCycle": 197,
-          "toCycle": 220,
+          "fromCycle": 107,
+          "toCycle": 221,
           "resamples": 200,
-          "tierChanges": 10,
+          "tierChanges": 200,
           "check": {
             "status": "ok-at-another-shape",
             "compared": 10,
@@ -44,9 +44,9 @@
             "aboveBand": 0,
             "tooOld": 10,
             "past": 0,
-            "medianErrorPct": 4.632585386172405,
-            "worstErrorPct": 8.10552975998107,
-            "signedErrorPct": -4.632585386172405,
+            "medianErrorPct": 2.216575453162829,
+            "worstErrorPct": 2.9681708927346877,
+            "signedErrorPct": 1.0214062926686136,
             "fromCycle": 122,
             "toCycle": 131,
             "rowKVPerRequest": 6615.187416688883,
@@ -97,32 +97,32 @@
       "results": {
         "knee": {
           "answer": {
-            "value": 13.313632625239457,
+            "value": 12.965103139599472,
             "unit": "r/s",
             "band": {
-              "lo": 13.150991171319403,
-              "hi": 13.408479226914741,
-              "blocks": 6
+              "lo": 12.738826992559103,
+              "hi": 13.19124856458711,
+              "blocks": 30
             },
-            "kappa": 2.0876440498278415,
+            "kappa": 1.2808689536686642,
             "basis": {
-              "fill": 0.732421875,
-              "kneeRate": 13.313632625239457,
+              "fill": 0.57220458984375,
+              "kneeRate": 12.965103139599472,
               "floor": 0,
               "uncapped": 0,
               "boundBy": [
-                "batch cap"
+                "fit top"
               ],
               "tier": "ols",
               "batchBeyondFit": {
-                "priced": 64,
-                "fitted": 55
+                "priced": 50,
+                "fitted": 11
               }
             },
             "flags": [
+              "LineNearGate",
               "AssumedShape",
               "OutputSpreadUnread",
-              "ExtrapolatedFill",
               "BatchBeyondFit"
             ],
             "validation": {
@@ -134,38 +134,44 @@
         },
         "operatingRate": {
           "answer": {
-            "value": 11.316587731453538,
+            "value": 11.02033766865955,
             "unit": "r/s",
             "band": {
-              "lo": 11.178342495621493,
-              "hi": 11.397207342877529,
-              "blocks": 6
+              "lo": 10.828002943675237,
+              "hi": 11.212561279899042,
+              "blocks": 30
             },
-            "kappa": 1.351332312975238,
+            "kappa": 0.9132714530464957,
             "basis": {
-              "fill": 0.4740967917873882,
-              "kneeRate": 13.313632625239457,
+              "fill": 0.4079871837862161,
+              "kneeRate": 12.965103139599472,
               "floor": 0,
               "uncapped": 0,
               "boundBy": [
                 "operating-point cap"
               ],
-              "tier": "ols"
+              "tier": "ols",
+              "batchBeyondFit": {
+                "priced": 35,
+                "fitted": 11
+              }
             },
             "flags": [
+              "LineNearGate",
               "AssumedShape",
-              "OutputSpreadUnread"
+              "OutputSpreadUnread",
+              "BatchBeyondFit"
             ]
           }
         },
         "meanTPOT": {
           "answer": {
-            "value": 0.0036607509947803553,
+            "value": 0.0032349702136202866,
             "unit": "s",
             "band": {
-              "lo": 0.002408654151243242,
-              "hi": 0.005604009690328637,
-              "blocks": 6,
+              "lo": 0.002118645681517451,
+              "hi": 0.004934381370517264,
+              "blocks": 30,
               "calibration": {
                 "cell": "R=pd,L=short",
                 "statistic": "mean",
@@ -177,18 +183,24 @@
                 "calibration": "class"
               }
             },
-            "kappa": 1.351332312975238,
+            "kappa": 0.9132714530464957,
             "basis": {
-              "fill": 0.4740967917873882,
-              "kneeRate": 13.313632625239457,
-              "floor": 0.002222528576045067,
+              "fill": 0.4079871837862161,
+              "kneeRate": 12.965103139599472,
+              "floor": 0.00225853105389641,
               "uncapped": 0,
               "boundBy": [],
-              "tier": "ols"
+              "tier": "ols",
+              "batchBeyondFit": {
+                "priced": 35,
+                "fitted": 11
+              }
             },
             "flags": [
+              "LineNearGate",
               "AssumedShape",
-              "OutputSpreadUnread"
+              "OutputSpreadUnread",
+              "BatchBeyondFit"
             ],
             "validation": {
               "validated": false,
@@ -199,12 +211,12 @@
         },
         "percentileTPOT": {
           "answer": {
-            "value": 0.004758976293214462,
+            "value": 0.004205461277706372,
             "unit": "s",
             "band": {
-              "lo": 0.0031312503966162146,
-              "hi": 0.007285212597427228,
-              "blocks": 6,
+              "lo": 0.0027542393859726864,
+              "hi": 0.006414695781672444,
+              "blocks": 30,
               "calibration": {
                 "cell": "R=pd,L=short",
                 "logQuantile": 0.4129,
@@ -215,19 +227,25 @@
                 "calibration": "pooled"
               }
             },
-            "kappa": 1.351332312975238,
+            "kappa": 0.9132714530464957,
             "basis": {
-              "fill": 0.4740967917873882,
-              "kneeRate": 13.313632625239457,
-              "floor": 0.0028892871488585873,
+              "fill": 0.4079871837862161,
+              "kneeRate": 12.965103139599472,
+              "floor": 0.002936090370065333,
               "uncapped": 0,
               "boundBy": [],
-              "tier": "ols"
+              "tier": "ols",
+              "batchBeyondFit": {
+                "priced": 35,
+                "fitted": 11
+              }
             },
             "flags": [
               "AssumedTPOTRatio",
+              "LineNearGate",
               "AssumedShape",
-              "OutputSpreadUnread"
+              "OutputSpreadUnread",
+              "BatchBeyondFit"
             ],
             "validation": {
               "validated": false,
@@ -240,5 +258,5 @@
     }
   ],
   "exitCode": 0,
-  "note": "estimate from 15 readings (cycles 197-220) of a 226-cycle recording, not a guarantee; see basis (-o json)"
+  "note": "estimate from 63 readings (cycles 107-221) of a 226-cycle recording, not a guarantee; see basis (-o json)"
 }

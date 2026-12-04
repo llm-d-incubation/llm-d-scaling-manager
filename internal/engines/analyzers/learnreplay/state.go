@@ -269,6 +269,10 @@ type VariantState struct {
 	// Resident is the KV a running request held, measured over the same
 	// window (residentOf); not read for a prefill variant.
 	Resident ResidentKV
+	// SaturationEvents is the variant's rows that were saturation events, in
+	// every cycle up to the one asked, counted by the resource each names
+	// (noteSaturation); nil for none. Reported only: no figure reads it.
+	SaturationEvents []whatif.SaturationCount
 	// ShapeRange is the range of the per-cycle mean lengths over every cycle
 	// with traffic up to the one asked: what the recording saw, and what a
 	// stated shape is extrapolated past.
@@ -375,6 +379,18 @@ type MeasuredShape struct {
 	// taken over, and Cycles how many of the cycles between had traffic;
 	// all 0 when no cycle up to the one asked had any.
 	FromCycle, ToCycle, Cycles int
+}
+
+// LineFillTop is the highest fill among the readings the line was fitted from
+// (LineReadings), ok false with none: the fill past which the line is not
+// read (whatif.Decode.FitTop).
+func (v VariantState) LineFillTop() (top float64, ok bool) {
+	for i, o := range v.LineReadings {
+		if i == 0 || o.K > top {
+			top = o.K
+		}
+	}
+	return top, len(v.LineReadings) > 0
 }
 
 // shapeCycles is how many of a variant's latest cycles with traffic its
@@ -521,6 +537,10 @@ type shapeSample struct {
 //   - slo.SwitchV2HeldOutFoldSpread: each v2 TTFT fold fitted, spread
 //     included, as the learner would fit its steps alone, as the planner's
 //     own main view scores them (whatif.DefaultRankMixtureHeldOutFoldSpread).
+//   - slo.SwitchV2ShareLoadCurve: v2's share profile read at the load
+//     asked, off the fit window's busiest share against the load per rank,
+//     as the planner's own fit reads it (whatif.DefaultRankMixtureShareLoadCurve,
+//     provisional: client CV; issue llm-d-incubation/llm-d-scaling-manager#482).
 //   - slo.SwitchLatencyEstimates: every TTFT and TPOT figure the planner is
 //     asked for carries an estimate beside it, with a source, a reason and
 //     a calibrated band: the model's figure, else the source's measured
@@ -706,6 +726,15 @@ type shapeSample struct {
 // 120 per rank, 0.034 ms per sequence) to read it, so a recording of one
 // shape cannot. A replay turns it on by name.
 //
+// saturation.SwitchITLLineMeanFillSEGate is planner-only and on here,
+// provisional: the decode line read per group at its minute-mean fill, its
+// full fit gated on the slope's standard error. On its pre-registered DEV
+// score it formed a line in every 30-minute window of five production
+// days, where the spread gate formed one in 0-89%, predicted each held-out
+// day's decode ITL to |ln| q50 0.026-0.031 and q90 0.066-0.080, and asked
+// no fewer decode replicas than before in any day-plan bucket. The
+// controller's constructor keeps it off (issue #169 tracks the backport).
+//
 // Three planner-only switches are listed off, so that one list names them
 // (issue llm-d-incubation/llm-d-scaling-manager#561):
 //
@@ -809,6 +838,7 @@ func PlannerSwitches() map[string]map[string]bool {
 		saturation.SwitchITLSequenceAxis:              false,
 		saturation.SwitchITLAggregatedPrefillShare:    false,
 		saturation.SwitchITLLineRowWeighted:           false,
+		saturation.SwitchITLLineMeanFillSEGate:        true,
 		saturation.SwitchFloorTrustOnShrinkingQueue:   true,
 		saturation.SwitchStartKeepsAdmittedStarts:     true,
 		saturation.SwitchITLBaselineFromFloor:         false,
@@ -816,6 +846,11 @@ func PlannerSwitches() map[string]map[string]bool {
 		saturation.SwitchRoleWiseScaleDown:            true,
 		saturation.SwitchDecodeAtPlannerFill:          true,
 		saturation.SwitchDecodeFallbackLine:           true,
+		// The derived k2 at its windowed median: on from the constructor
+		// (provisional), off here. Its pre-registration passed it as shipped
+		// and failed it with this recipe on the reversal bar alone, so the
+		// recipe's controller replay keeps it off.
+		saturation.SwitchK2DerivedWindowMedian: false,
 	}, PackageSLO: {
 		slo.SwitchTTFTHopUnqueued:           true,
 		slo.SwitchTTFTDecodeSpeculatingHeld: true,
@@ -842,6 +877,7 @@ func PlannerSwitches() map[string]map[string]bool {
 		slo.SwitchV2SlowestPod:       false,
 		slo.SwitchV2Structural:       false,
 		slo.SwitchV2StructuralLevel:  false,
+		slo.SwitchV2ShareLoadCurve:   whatif.DefaultRankMixtureShareLoadCurve,
 		slo.SwitchLatencyEstimates:   true,
 		slo.SwitchV2NLLine:           true,
 		slo.SwitchV2KVHold:           true,
@@ -985,6 +1021,7 @@ func StatesRead(ctx context.Context, src Source, opts Options, q StateQuery, als
 		engine   []whatif.TPOTWindow
 		shapes   = map[string][]shapeSample{}
 		resident = map[string][]residentSample{}
+		satTally = map[string]whatif.SaturationTally{}
 		ttft     = newTTFTSamples(opts.Switches[PackageSLO][slo.SwitchTTFTHopUnqueued])
 		lines    = newLineSamples()
 		batch    = newBatchSamples(opts.Switches[PackageSaturation][saturation.SwitchITLBatchTerm])
@@ -1082,6 +1119,7 @@ func StatesRead(ctx context.Context, src Source, opts Options, q StateQuery, als
 		}
 		noteStepTokens(steps, in.ReplicaMetrics, since, stepBudgetPrompts)
 		noteResident(resident, in, n)
+		noteSaturation(satTally, in, r.store)
 		ttft.note(in, n, ev.Now)
 		args := func(variant string) string {
 			if rec := r.store.Get(in.Namespace, in.ModelID, variant); rec != nil {
@@ -1125,6 +1163,7 @@ func StatesRead(ctx context.Context, src Source, opts Options, q StateQuery, als
 					v.Resident = residentOf(resident[v.Variant], v.Shape)
 				}
 				v.HeldBand = heldBandFor(*v, carried, heldTier)
+				v.SaturationEvents = satTally[v.Variant].Counts()
 			}
 			// The window's first cycle, for the age of a V_P read before the
 			// samples kept (PrefillState.WindowFrom); set again below.
@@ -1615,6 +1654,9 @@ func (vs *VariantState) refit() {
 		adm = vs.analyzerOneSided
 	}
 	adm.OLSLatched = vs.Tier == whatif.TierOLS && vs.Readings.OLSLatched
+	// The readings are judged by the gate their windows were made under
+	// (saturation.SwitchITLLineMeanFillSEGate).
+	adm.SlopeSEGate = vs.Readings.SlopeSEGate
 	if got := itl.Refit(vs.Readings.All, vs.Readings.Steady, vs.Baseline, vs.MinSettled, adm); got.Tier != "" && sameLine(got.Model, vs.Line) {
 		vs.Tier, vs.LineReadings, vs.Refitted, vs.OneSided = got.Tier, got.Read, true, adm
 		return

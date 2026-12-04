@@ -376,8 +376,9 @@ type ReportDecodeUse struct {
 	// KVSpread is how unevenly the window's decode pods were filled
 	// (DecodeKVSpreadOf): a measurement of the fleet that ran, the same on
 	// every shape and every fleet asked. It is reported, not priced: KVFill
-	// is the fill the model predicts at the load (whatif.FillAtRate), not a
-	// measured mean, and nothing reads KVSpread to price it. Nil where no
+	// is the fill the model predicts at the load (whatif.FillAtRate), held
+	// to no less than the mean the fleet judged measured there
+	// (HoldFillToMeasured), and nothing reads KVSpread to price it. Nil where no
 	// cycle read two decode pods filled to MinKVSpreadFill.
 	KVSpread *ReportKVSpread `json:"kvSpread,omitempty"`
 }
@@ -732,6 +733,7 @@ func (s *Server) report(ctx context.Context, req ReportRequest) (*ReportResponse
 	// The source's self-check was read before this report stated anything.
 	out.SelfCheck = e.doc.SelfCheck.RanWithout(&Stated{Assume: q.Assume, ArrivalCV2: q.ArrivalCV2})
 	out.WithholdOverOnMeasured(e.series, e.latency)
+	out.HoldFillToMeasured(e.series)
 	out.AttachKVSpread(e.series)
 	out.JudgeTrust()
 	estimates := s.estimates

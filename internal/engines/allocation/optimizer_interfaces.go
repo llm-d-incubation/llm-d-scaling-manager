@@ -101,6 +101,15 @@ type NamedAnalyzerResult struct {
 	// OtherFrameDemand: as demand, not as a floor, it holds a role no deeper
 	// than its own analyzer would and still shares a shortfall by weight.
 	OtherFrames map[string]OtherFrames
+
+	// ReplicaSizedRoles names the roles (domain.RoleBoth on an aggregated
+	// model) the composite priced in the frame of an analyzer that sized them
+	// in replicas (domain.VariantCapacity.SizedReplicas). Such a role's need
+	// is the count that analyzer decided, so it has no band: the engine
+	// measures its spare, and initRoleState its release, at the scale-up
+	// threshold its demand is priced at, and the role scales to the count
+	// from above as from below. nil when no role is.
+	ReplicaSizedRoles map[string]bool `learnrec:"omitzero"`
 }
 
 // FrameReading is one analyzer's reading of a role in its own frame: Supply,

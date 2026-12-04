@@ -132,6 +132,137 @@ changed, and there is no compatibility path. Reinstall.
 3. Install from this tree and re-create what you need. Learned state, tuned
    policy, labels on namespaces and ScaledObject addresses are not carried over.
 
+### Upgrading from v0.14.0 to v0.14.1
+
+[Upgrade](#upgrade) as for any release. The settings, the scaling policy,
+the alerts and the ScaledObjects carry over.
+
+#### The capacity planner's decode line moves
+
+- **What changed:** the capacity planner reads a P/D decode group whose
+  engines step in lockstep (a MoE engine over data-parallel ranks) as one
+  reading at its minute-mean KV fill, and a group of independent engines (a
+  dense model) engine by engine; it takes the full line once the
+  slope's standard error is under 5% of it, from 30 minutes of readings, with
+  the band's floor at 0.05 where the policy sets none of its own (switch
+  `itl-line-mean-fill-se-gate`, on in the planner, provisional).
+- **What you see:** on a decode fleet whose fill stays low, the planner now
+  learns its own decode line instead of refusing the default intercept
+  (`PinnedDefaultB`). Where the new line is steeper at high fill, the
+  planner's TPOT figures at a high fill and its day plan's decode counts go
+  up, and its decode knee comes down. On the production days it was scored
+  on, no bucket asked for fewer decode replicas than before. Where the new
+  line is shallower it goes the other way, but the knee is held at the
+  highest fill the line was fitted on (below, "never prices decode emptier
+  than it ran"): on the lab
+  recordings the tests replay, the decode knee moves from 16% lower to 15%
+  higher, and one shape at 1.2x the load seen needs one decode replica fewer
+  (1k-token prompts, 1k out: 3, where v0.14.0 said 4), as does the 16k/200
+  shape (5 and 6, at the load and at 1.2x, where v0.14.0 said 6 and 7). On
+  the Qwen3-32B staircase's warm-up the
+  self-check now reads inconsistent on TTFT: 3 of 7 steps within 20%, where
+  it wants half (4 of 7 before); TPOT reads 14 of 14 within.
+- **It is slower.** The line now reads 30 minutes of readings (1,300 to
+  2,600 on a busy P/D fleet, where it read 20 to 40), and every bootstrap
+  band resamples them. A day plan of a 24-hour P/D recording took about 3.5
+  times as long when the switch was scored (45 minutes, where it took 13).
+  In `capacity-planner serve` a day plan stops at `--plan-budget` (5 minutes
+  by default, at most 9) and answers 503 `PlanBudgetExceeded`, so one that
+  fitted the budget in v0.14.0 may not now.
+- **What you do:** nothing for the controller, which does not change: the
+  switch is off in it. If a day plan in `serve` now runs out of time, start
+  the server with a larger `--plan-budget`, plan a shorter window, or run
+  `capacity-planner day-plan`, which has no budget
+  ([the plan budget](../guides/capacity-planner/api.md#the-plan-budget)).
+
+#### The capacity planner's v2 TTFT reads the busiest rank at the load
+
+- **What changed:** v2 prices its prefill share profile at the load asked,
+  from the busiest rank's share over the mean against the load per rank on
+  its fit window (switch `slo-v2-share-load-curve`, on in the planner,
+  provisional).
+- **What you see:** on a P/D fleet whose router spreads a light load less
+  evenly than a heavy one, the planner's v2 TTFT figures read a busy step
+  less lopsided and a quiet one more. Where the window's loads span under
+  1.5x, or the share does not fall with the load, v2 keeps one profile and
+  the assumed line says why.
+- **What you do:** nothing. The controller does not change: the switch is
+  off in it. `backtest --rank-mixture-share-load-curve=false` prices as
+  v0.14.0 did.
+
+#### Decode's derived k2 is smoothed on the way up (provisional)
+
+- **What changed:** the saturation switch `k2-derived-window-median` is now
+  on in the controller. A replica's derived k2 (P3) is the lower of this
+  cycle's reading and the median of the variant's readings, all its
+  replicas pooled, over the last 10 minutes.
+- **What you see:** decode's ask moves less from one cycle to the next. A
+  fall in capacity reaches the ask at once; a rise reaches it after about 5
+  minutes, so the ask stays higher for that long. It is provisional: on its
+  pre-registered replay of five production days, not yet on a held-out day.
+  That replay scored the median alone; the lower-of rule takes back the
+  part of it that lowered the ask while capacity fell. The capacity planner
+  is unchanged.
+- **What you do:** nothing. To run as v0.14.0 did, set
+  `k2-derived-window-median=false` in `LLMSM_ANALYZER_SWITCHES`
+  ([advanced configuration](configuration-advanced.md)).
+
+#### The throughput analyzer reads a speculating engine per token
+
+- **What changed:** on vLLM with speculative decoding or MTP, the throughput
+  analyzer reads the engine's ITL per generated token, as the saturation and
+  slo analyzers already did. vLLM times each engine step, and such a step
+  emits 1 + the accepted draft tokens, so v0.14.0's line priced each replica
+  that many times too slow. A bug fix, with no switch.
+- **What you see:** a policy that runs the throughput analyzer prices each
+  speculating decode replica at about (1 + accepted drafts a step) times the
+  token rate it did, and asks for fewer decode replicas than v0.14.0 did for
+  the same traffic. A speculating replica whose accepted-drafts counter is
+  not read offers no ITL reading to the line; it still counts toward the
+  shape and the supply. Engines that do not speculate do not change.
+- **What you do:** nothing; no switch restores v0.14.0's figures. No learner
+  recording in the tests runs a speculating engine yet, so the move has no
+  replay of its own: check the decode ask on such a fleet after the upgrade.
+  A reading is refused only where its accepted drafts a step exceed the
+  speculative tokens the engine runs, so a counter that counts proposed
+  drafts in place of accepted ones is not caught.
+
+#### The capacity planner never prices decode emptier than it ran
+
+- **What changed:** two bug fixes in the capacity planner, with no switch.
+  The decode line is not read past the highest KV fill among the readings
+  it was fitted on: a replica's slots stop at the sequences that fill
+  holds, and the decode knee's bound reads `fit top`. And at an observed
+  load, on the fleet that ran, the decode KV fill at the load judged is no
+  lower than the mean fill the fleet measured there (flag
+  `MeasuredFillAbovePriced`), and saturated where that mean is at the
+  band's top.
+- **What you see:** a decode knee at or below the one before, where the
+  line's readings stopped short of the band's top or the batch cap: on the
+  0.6B staircases the knee's error against the measured knee went from
+  +14.4% and +15.3% to -4.9% and -2.3%, and on the `ols-sweep` worked
+  example the knee is 12.97 r/s at fill 0.572 (14.34 r/s at the batch cap's
+  0.732 before). The day plan of the 24-hour P/D recording needs 35.75
+  decode replica-hours (35.00 in v0.14.0). The controller does not change:
+  it never floors its count on a limit it has not seen saturate.
+- **What you do:** nothing. To learn a higher knee, record a window in which
+  decode runs nearer its band's top.
+
+#### The capacity planner refuses a decode rank that cannot hold one context
+
+- **What changed:** where the model config reads full attention or MLA,
+  the planner refuses a decode whose engine rank holds less KV than one
+  request at `--max-model-len` (`KVBelowContext`); vLLM does not start
+  such an engine. The controller logs it once per change as
+  `kv-below-context` and prices as before.
+- **What you see:** a recording of a simulator, or one whose context
+  window or KV capacity was read wrong, answers `KVBelowContext` for
+  decode where v0.14.0 priced it. A model with sliding-window or hybrid
+  layers, and one with no model config read, is not judged.
+- **What you do:** check the `--max-model-len` the engine arguments state
+  against the KV cache the engine reports
+  ([troubleshooting](../guides/capacity-planner/troubleshooting.md)).
+
 ### Upgrading from v0.13.1 to v0.14.0
 
 [Upgrade](#upgrade) as for any release. The settings, the scaling policy,

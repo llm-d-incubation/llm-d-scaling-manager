@@ -2746,7 +2746,15 @@ the per-variant `replica-capacity-summary` stands in for them.
   `variant`: one Deployment applied to two namespaces logs the same variant
   name in both, and only the namespace tells their lines apart.
 - `replica-capacity-decision` — `k1MemoryBound`, `k2ComputeBound`, `k2Source`,
-  `boundBy`, `saturatedThroughput`, `saturatedThroughputBucket`.
+  `boundBy`, `saturatedThroughput`, `saturatedThroughputBucket`. `boundBy` is
+  the lower of k1 and k2 by `whatif.LeastOf` (`capacityBound`), the function
+  the planner takes its slots, operating-point cap and flow-control caps by;
+  k1 names a tie.
+- `replica-capacity-summary` — an entry ends in `/sat:<resource>` where the
+  replica read a saturated k2 this cycle (P1-obs, admitted, held or refused):
+  the resource the event names (`whatif.NameSaturation`, the table in the
+  shared-knee proposal): `batch and step budget`,
+  `GPU KV`, `flow-control onset` or `compute and latency`. Reported only.
 - `throughput-demand-floor` — `arrivalRate`, `backlogRequests`,
   `saturatedThroughput`, `perReplicaCapacity`, `replicasImplied`,
   `heldAtFleet`, `heldWhy`.

@@ -66,12 +66,18 @@ func TestPlannerSwitches_TheFloorBIsOffInThePlanner(t *testing.T) {
 	assert.True(t, set, "PlannerSwitches names the floor switch")
 	assert.False(t, on, "the planner's replay turns the floor's B off")
 
-	pinned, onDefault := floorPinnedLines(t, "ttft-three-pods", "ns-01", "model-02", nil)
+	// The line gated on the fill's spread (saturation.SwitchITLLineMeanFillSEGate
+	// off): gated on the slope's error, as the planner reads it, ttft-three-pods
+	// forms a line of its own and pins none at an intercept.
+	spread := map[string]bool{saturation.SwitchITLLineMeanFillSEGate: false}
+	pinned, onDefault := floorPinnedLines(t, "ttft-three-pods", "ns-01", "model-02",
+		map[string]map[string]bool{PackageSaturation: spread})
 	require.Positive(t, pinned, "the fixture has pinned-B lines to read")
 	assert.Equal(t, pinned, onDefault, "every pinned-B line of the planner's replay is on the default B")
 
 	pinnedOn, onDefaultOn := floorPinnedLines(t, "ttft-three-pods", "ns-01", "model-02",
-		map[string]map[string]bool{PackageSaturation: {saturation.SwitchITLBaselineFromFloor: true}})
+		map[string]map[string]bool{PackageSaturation: {saturation.SwitchITLBaselineFromFloor: true,
+			saturation.SwitchITLLineMeanFillSEGate: false}})
 	require.Positive(t, pinnedOn)
 	assert.Less(t, onDefaultOn, pinnedOn, "with the switch set on, the floor pins some line off the default B")
 }

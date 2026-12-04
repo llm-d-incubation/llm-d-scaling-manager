@@ -332,6 +332,7 @@ var keyRules = map[string]rule{
 	"Holds": {class: classVocab}, "HoldReasons": {class: classVocab}, "ReleaseBound": {class: classVocab},
 	"OtherFrames": {class: classVocab}, "RoleCapacities": {class: classVocab}, "RoleSpare": {class: classVocab},
 	"RoleReleasable":                   {class: classVocab},
+	"ReplicaSizedRoles":                {class: classVocab},
 	saturation.KindTakeRestoreOutcomes: {class: classVocab},
 }
 

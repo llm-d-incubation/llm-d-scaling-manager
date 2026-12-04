@@ -219,6 +219,14 @@ type Admission struct {
 	// pinned fit is not changed. The saturation analyzer sets it under a
 	// planner-only switch (saturation.SwitchITLLineRowWeighted).
 	RowWeighted bool
+	// SlopeSEGate takes the full fit on its slope's standard error, not on
+	// the readings' spread in k, from a window that holds
+	// DefaultObservationMaxAge of readings (slope_se_gate.go). A key's
+	// windows are sized on its first Observe, by the admission of that call.
+	// Without it, as before, the spread gate and the windows of
+	// DefaultWindowMaxSize readings. The saturation analyzer sets it under
+	// saturation.SwitchITLLineMeanFillSEGate, off from its constructor.
+	SlopeSEGate bool
 }
 
 // readingTokens is the weight a reading of rm takes in the full fit

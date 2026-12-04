@@ -165,8 +165,9 @@ func TestExport_EveryRecordedStringIsClassified(t *testing.T) {
 	// Statistics, keyed by statistic (issue #440). 56 with
 	// AnalyzerResult.RoleSplitDemand, keyed by role. 59 with the controller's
 	// figures on a variant state (issue #486): ControllerReading.Short, keyed
-	// by reason, and its TTFTSeconds and TPOTSeconds, keyed by statistic.
-	assert.Len(t, keys, 59, "string-keyed maps")
+	// by reason, and its TTFTSeconds and TPOTSeconds, keyed by statistic. 60
+	// with the composite's ReplicaSizedRoles, keyed by role.
+	assert.Len(t, keys, 60, "string-keyed maps")
 }
 
 // canaryRecording is a small recording with one more event, of an owner the

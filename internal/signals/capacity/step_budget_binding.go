@@ -65,8 +65,19 @@ import (
 // A decode step never counts more than the budget: it schedules at most the
 // budget and emits no more than it scheduled. So the iteration share says
 // nothing of a decode pool's budget, speculating or not, and no reading here
-// claims to (a speculating pool, whose steps emit fewer tokens than they
-// schedule, stays open in llm-d-incubation/llm-d-scaling-manager#533).
+// claims to. A P/D decode pool (BindingOptions.Decode) whose iterations and
+// prompts show no chunked prompt therefore reads StepBudgetUnknown
+// (StepBudgetDecodeSteps), not StepBudgetDoesNotBind: "does not bind" there
+// would say a full decode step is free when the series cannot show one
+// (llm-d-incubation/llm-d-scaling-manager#533). A speculating step makes it
+// worse, not different: it schedules 1 + k tokens a request and the series
+// counts the 1 + alpha it emitted, so a step that fills an 8192-token budget
+// at k = 3 and one accepted counts 4096. Reading near that emitted budget
+// instead lands on a power-of-two bound between half and 0.9 of it, so a
+// pool at half its budget would read binds: no reading of this series tells
+// a full decode step from a half-full one. Where a decode pool's prompts or
+// iterations do show a chunked prompt (a local prefill on a decode pod), it
+// still reads StepBudgetBinds: that is direct evidence on any pool.
 
 // StepBudgetClass is what a pool's iterations say of its step budget.
 type StepBudgetClass string
@@ -107,6 +118,10 @@ const (
 	// budget: an iteration above the budget cannot be told from one under
 	// it.
 	StepBudgetTooCoarse = "no finite histogram bound at or over the budget"
+	// StepBudgetDecodeSteps is a P/D decode pool that showed no chunked
+	// prompt (BindingOptions.Decode): its decode steps never count past the
+	// budget, so a full step cannot be told from a free one.
+	StepBudgetDecodeSteps = "a decode pool's steps never count past the budget"
 )
 
 const (
@@ -287,6 +302,12 @@ type BindingOptions struct {
 	// budget over 16384, vLLM's last) is then classified by the prompts where
 	// they bind, and is StepBudgetTooCoarse where they do not.
 	Prompts bool
+	// Decode says the pool is a P/D decode pool (domain.RoleDecode): a pool
+	// whose iterations and prompts show no chunked prompt reads
+	// StepBudgetUnknown (StepBudgetDecodeSteps) in place of
+	// StepBudgetDoesNotBind, because its decode steps never count past the
+	// budget whether they fill it or not. Binds still reads binds.
+	Decode bool
 }
 
 // StepBudgetBinding is the binding of p's step budget (StepBudget) against
@@ -379,9 +400,12 @@ func (s StepTokens) BindingWith(budget int64, o BindingOptions) StepBudgetBindin
 		out.Reason = StepBudgetTooCoarse
 		return out
 	}
-	if out.OverShare >= StepBudgetBindsShare || promptsBind {
+	switch {
+	case out.OverShare >= StepBudgetBindsShare || promptsBind:
 		out.Class = StepBudgetBinds
-	} else {
+	case o.Decode:
+		out.Reason = StepBudgetDecodeSteps
+	default:
 		out.Class = StepBudgetDoesNotBind
 	}
 	return out

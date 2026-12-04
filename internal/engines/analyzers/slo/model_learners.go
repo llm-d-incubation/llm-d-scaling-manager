@@ -47,7 +47,8 @@ import (
 //     steps inside the planner's tolerance (HeldOutPasses). With
 //     SwitchV2EmptyGateAbstains, folds that scored no step do not pass; with
 //     SwitchV2HeldOutFoldSpread, the TTFT folds are scored at a spread
-//     calibrated inside each fold, not on the steps they score.
+//     calibrated inside each fold, not on the steps they score; with
+//     SwitchV2ShareLoadCurve, v2's share profile is read at the load.
 //   - hold or forget: a refit that does not pass keeps the last fit that
 //     did for ModelHoldFor; the window is forgotten when the model's prefill
 //     or decode variant, or its engine arguments, change, on the forget
@@ -333,6 +334,16 @@ const SwitchV2Structural = "slo-v2-structural"
 // keeps the pod token rows (windowCycle) and a refit holds costs as with
 // SwitchV2Structural.
 const SwitchV2StructuralLevel = "slo-v2-structural-level"
+
+// SwitchV2ShareLoadCurve is the replay switch for the TTFT learner's v2
+// share profile read at the load asked, off the fit window's busiest share
+// against the load per rank (whatif.RankMixtureSwitches.ShareLoadCurve,
+// issue llm-d-incubation/llm-d-scaling-manager#482). Off, as before, v2
+// prices every rate at the fit window's mean profile. Off from the
+// constructor; the planner's replay sets it to the planner's default
+// (whatif.DefaultRankMixtureShareLoadCurve, learnreplay.PlannerSwitches).
+// Carrying it to the controller is tracked under #169.
+const SwitchV2ShareLoadCurve = "slo-v2-share-load-curve"
 
 // HeldOutPasses says a TTFT fit's held-out folds put at least
 // ModelMinHeldOutShare of their steps within the tolerance; a fit with no
@@ -708,15 +719,15 @@ var modelMixtureSwitches = whatif.RankMixtureSwitches{Stratified: whatif.Default
 
 // mixtureSwitches is the TTFT learner's fit switches: modelMixtureSwitches
 // with the analyzer's v2 switches set (SwitchV2HeldOutFoldSpread,
-// SwitchV2NLLine, SwitchV2KVHold, SwitchV2RemainderSpread, and v2's tail
-// switches SwitchV2MeasuredShape, SwitchV2FitP90Closure and
-// SwitchV2KVWaitMean, SwitchV2PerRequestSlope, SwitchV2SlowestPod and
-// SwitchV2Structural and SwitchV2StructuralLevel, off from the constructor
-// under #169). The planner
+// SwitchV2ShareLoadCurve, SwitchV2NLLine, SwitchV2KVHold,
+// SwitchV2RemainderSpread, and v2's tail switches SwitchV2MeasuredShape,
+// SwitchV2FitP90Closure and SwitchV2KVWaitMean, SwitchV2PerRequestSlope,
+// SwitchV2SlowestPod and SwitchV2Structural and SwitchV2StructuralLevel,
+// off from the constructor under #169). The planner
 // fits the same struct from its own flags (whatifapi.TTFTModelOptions).
 func (a *Analyzer) mixtureSwitches() whatif.RankMixtureSwitches {
 	sw := modelMixtureSwitches
-	sw.HeldOutFoldSpread = a.v2HeldOutFoldSpread
+	sw.HeldOutFoldSpread, sw.ShareLoadCurve = a.v2HeldOutFoldSpread, a.v2ShareLoadCurve
 	sw.NLLine, sw.KVHold, sw.RemainderSpread = a.v2NLLine, a.v2KVHold, a.v2RemainderSpread
 	sw.MeasuredShape, sw.FitP90Closure = a.v2MeasuredShape, a.v2FitP90Closure
 	sw.KVWaitMean = a.v2KVWaitMean

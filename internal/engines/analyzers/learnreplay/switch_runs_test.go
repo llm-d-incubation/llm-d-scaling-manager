@@ -133,6 +133,11 @@ import (
 // state an output reads there; S1b's TTFT pricing reads the estimate it
 // stashes. Its unit tests hold it (heldBy).
 var replaySwitches = withMoves(staircaseSwitchMoves, map[string][]string{
+	// The derived k2 (P3) at its windowed median, on from the constructor
+	// (provisional): every golden replay runs it on, so it is this PR's
+	// switch, and all off is the base, where it was off. Alone it moves the
+	// outputs below: a P3 reading priced at its window's median.
+	saturation.SwitchK2DerivedWindowMedian: k2DerivedWindowMoves,
 	// The decode term of a TTFT on a decode line. It moves no golden, the
 	// four staircase goldens included: those list slo and price each cycle, but
 	// none of their cycles holds an a, so S1 stops at no-fixed-latency before a
@@ -227,6 +232,11 @@ var replaySwitches = withMoves(staircaseSwitchMoves, map[string][]string{
 	slo.SwitchV2Structural: nil,
 	// v2 at the structural TTFT's level: as above. No golden moves.
 	slo.SwitchV2StructuralLevel: nil,
+	// Issue llm-d-incubation/llm-d-scaling-manager#482: v2's share profile
+	// at the load asked. Only a refit of the v2 TTFT learner reads it, and
+	// no golden replay refits one. No golden moves; its unit tests hold it
+	// (heldBy).
+	slo.SwitchV2ShareLoadCurve: nil,
 	// The capacity planner's latency estimates beside its figures, and the
 	// band on the controller's report-only v2 figures. Analyze reads it only
 	// to band an SLOPrediction, which only a model observed on the
@@ -1336,7 +1346,7 @@ func switchPackage(name string) string {
 // in the PR, or cleanup PR, that deletes it with zero golden diff. Learner
 // PR 4a's rows are learner4aSeams, 4b-1's learner4b1Seams and 4b-2's
 // learner4b2Seams, merged in.
-var earlierSeams = withMoves(kvAboveContextSeamMoves, withMoves(queueDrainSeamMoves, withMoves(floorVariantsSeamMoves, withMoves(staircaseSeamMoves, withMoves(startSeedSeamMoves, withSeams(learner4b2Seams, withSeams(learner4b1Seams, withSeams(learner4aSeams, map[string][]string{
+var earlierSeams = withMoves(k2DerivedWindowSeamMoves, withMoves(kvAboveContextSeamMoves, withMoves(queueDrainSeamMoves, withMoves(floorVariantsSeamMoves, withMoves(staircaseSeamMoves, withMoves(startSeedSeamMoves, withSeams(learner4b2Seams, withSeams(learner4b1Seams, withSeams(learner4aSeams, map[string][]string{
 	// The capacity planner's switches (learnreplay.PlannerSwitches): off from
 	// the constructor, so every golden replay, the controller's, runs them
 	// off, and off alone from all on moves nothing. Only StateAt turns them
@@ -1514,6 +1524,18 @@ var earlierSeams = withMoves(kvAboveContextSeamMoves, withMoves(queueDrainSeamMo
 	// constructor; read by the planner's answer, not the replay, so no
 	// learner golden moves. Its unit tests hold it.
 	saturation.SwitchDecodeFallbackLine: nil,
+	// The planner's decode line read per group at its minute-mean fill,
+	// its full fit gated on the slope's error: planner-only, off from the
+	// constructor, so the controller's goldens run it off and none moves;
+	// the planner's goldens move with it. Its unit tests hold it.
+	saturation.SwitchITLLineMeanFillSEGate: nil,
+	// Decode charged its mean KV where the planner's fill prices it: off
+	// from the constructor and in the planner, so every golden replay runs
+	// it off, and off alone from all on moves nothing the goldens pin. Its
+	// unit tests hold it. Its sibling, the derived k2 at its windowed
+	// median, is on from the constructor and so a switch of this PR
+	// (replaySwitches).
+	saturation.SwitchDecodeFillMeanKV: nil,
 	// llm-d-incubation/llm-d-scaling-manager#302 holds the derived mu, and
 	// the planner's batch cap, to the batch the step budget runs: both off
 	// from the constructor, so every golden replay runs them off, and off
@@ -1598,7 +1620,8 @@ var earlierSeams = withMoves(kvAboveContextSeamMoves, withMoves(queueDrainSeamMo
 		"throughput-sweep-restart/composite-roles.csv",
 		"throughput-sweep-restart/composite-variants.csv",
 		"throughput-sweep-restart/results.csv",
-		"throughput-sweep-restart/store-records.csv",
+		// Not its store-records: with the windowed k2 on, the window's median
+		// absorbs the few-parts-in-100-million move.
 		"throughput-sweep-restart/variant-capacities.csv",
 		"throughput-sweep-restart/warm-pool-pressure.csv",
 		"throughput-sweep/composite-release.csv",
@@ -1672,7 +1695,7 @@ var earlierSeams = withMoves(kvAboveContextSeamMoves, withMoves(queueDrainSeamMo
 		"acceptance/learned-state.csv", "acceptance/lines.csv", "acceptance/variant-capacities.csv",
 		"engine/learned-state.csv", "engine/lines.csv", "engine/variant-capacities.csv",
 	},
-}))))))))
+})))))))))
 
 // kvAboveContextSeamMoves is what each earlier seam, off alone from all on,
 // moves since llm-d-incubation/llm-d-scaling-manager#188: its
@@ -1705,6 +1728,30 @@ func kvAboveContextPastHitsResident() []string {
 	}
 	return slices.DeleteFunc(slices.Concat(kvAboveContextMoves, kvAboveContextFloorMoves),
 		func(o string) bool { return slices.Contains(own, o) })
+}
+
+// k2DerivedWindowSeamMoves is what each earlier seam, off alone from all on, moves
+// beyond its own row since the windowed derived k2 is on in every run but all off
+// (SwitchK2DerivedWindowMedian): the k2 key's bucket held changes which P3 readings
+// a window pools, so off it moves every fixture whose decode k2 is derived and
+// priced off the window: under the lower-of rule (b56dea4b) not ols-sweep-slo
+// or throughput-sweep, whose replicas price their own reading throughout.
+var k2DerivedWindowSeamMoves = map[string][]string{
+	saturation.SwitchK2KeyBucketHeld: {
+		"ols-sweep-slo-restart/composite-results.csv", "ols-sweep-slo-restart/composite-roles.csv",
+		"ols-sweep-slo-restart/composite-variants.csv", "ols-sweep-slo-restart/results.csv",
+		"ols-sweep-slo-restart/store-records.csv", "ols-sweep-slo-restart/variant-capacities.csv",
+		"ols-sweep-slo-restart/warm-pool-pressure.csv",
+		"ols-sweep/composite-results.csv", "ols-sweep/composite-roles.csv", "ols-sweep/composite-variants.csv",
+		"ols-sweep/results.csv", "ols-sweep/store-records.csv", "ols-sweep/variant-capacities.csv",
+		"ols-sweep/warm-pool-pressure.csv", "throughput-sweep-restart/composite-results.csv",
+		"throughput-sweep-restart/composite-roles.csv", "throughput-sweep-restart/composite-variants.csv",
+		"throughput-sweep-restart/results.csv", "throughput-sweep-restart/store-records.csv",
+		"throughput-sweep-restart/warm-pool-pressure.csv", "ttft-staircase-b-off/composite-results.csv",
+		"ttft-staircase-b-off/composite-roles.csv", "ttft-staircase-b-off/composite-variants.csv",
+		"ttft-staircase-b-off/results.csv", "ttft-staircase-b-off/store-records.csv",
+		"ttft-staircase-b-off/variant-capacities.csv",
+	},
 }
 
 // queueDrainSeamMoves is what each earlier seam, off alone from all on,
@@ -1931,6 +1978,22 @@ var heldBy = map[string][]heldTest{
 		{"../../../../cmd/capacity-planner", "TestDecodeFallback_PricesADecodeWithNoFullFit"},
 		{"../../../../cmd/capacity-planner", "TestDecodeFallback_LeavesAFittedOrStatedLineAlone"},
 	},
+	// The decode line per group at its minute-mean fill, gated on the
+	// slope's error: off from the constructor, and the gate, the window,
+	// the floor and the reading unit (a lockstep group, independent engines)
+	// run on and off.
+	saturation.SwitchITLLineMeanFillSEGate: {
+		{"../saturation", "TestPlannerSwitches_OffFromTheConstructor"},
+		{"../saturation", "TestITLLineMeanFillSEGate_ALockstepGroupIsOneReading"},
+		{"../saturation", "TestITLLineMeanFillSEGate_IndependentEnginesAreReadOneByOne"},
+		{"../../../whatifsource", "TestCapture_AnEnginePerPodGroupTeachesTheDecodeLine"},
+		{"../saturation", "TestITLLineMeanFillSEGate_TheFloorIsTheGatesUnlessStated"},
+		{"../../../signals/itl", "TestTracker_SlopeSEGateFitsANarrowFleet"},
+		{"../../../signals/itl", "TestTracker_SlopeSEGateWindowHoldsThirtyMinutes"},
+		{"../../../signals/itl", "TestTracker_SlopeSEGateRefusesAFlatNoisyFleet"},
+		{"../../../signals/itl", "TestSlopeRelSE_CountsAReplicaMinuteOnce"},
+		{"../../../signals/itl", "TestRefit_SlopeSEGateReadsTheKeptGate"},
+	},
 	// Audit row 4: off from the constructor, and the fill and the price run
 	// on and off.
 	saturation.SwitchDecodeAtPlannerFill: {
@@ -1939,6 +2002,18 @@ var heldBy = map[string][]heldTest{
 		{"../saturation", "TestDecodeAtPlannerFill_TheFillIsThePlanners"},
 		{"../saturation", "TestDecodeAtPlannerFill_ThroughAnalyze"},
 		{"../saturation", "TestDecodeAtPlannerFill_OnlyDecode"},
+	},
+	// The window on and the charge off from the constructor, and each run
+	// on and off.
+	saturation.SwitchK2DerivedWindowMedian: {
+		{"../saturation", "TestDecodeFillMeanKVAndWindow_ConstructorDefaults"},
+		{"../saturation", "TestK2DerivedWindowMedian_ASwingingReadingIsPricedAtTheWindowsMedian"},
+		{"../saturation", "TestK2DerivedWindowMedian_AReadingPastTheWindowIsDropped"},
+	},
+	saturation.SwitchDecodeFillMeanKV: {
+		{"../saturation", "TestDecodeFillMeanKVAndWindow_ConstructorDefaults"},
+		{"../saturation", "TestDecodeFillMeanKV_ChargedTheMeanWhereTheFillPrices"},
+		{"../saturation", "TestDecodeFillMeanKV_OnlyWhereTheFillPrices"},
 	},
 	// llm-d-incubation/llm-d-scaling-manager#312: off from the constructor,
 	// and the reading, the planner's rows and its price run on and off.
@@ -2568,6 +2643,14 @@ var heldBy = map[string][]heldTest{
 		{".", "TestModelWindowEvidence_ARestartAtEveryCycleOfARecording"},
 		{"../../steadystate", "TestModelWindowStore_SurvivesARestart"},
 	},
+	// The first runs the switch off from the constructor and on and asserts
+	// the fit is asked for it; the others fit it on a window whose
+	// imbalance falls with the load, off and on, and hold it to v2.
+	slo.SwitchV2ShareLoadCurve: {
+		{"../slo", "TestModelLearners_TheShareLoadCurveSwitchReachesTheFit"},
+		{"../../../signals/whatif", "TestShareLoadCurve_ALightLoadPricesTheLightRatio"},
+		{"../../../signals/whatif", "TestShareLoadCurve_V2Only"},
+	},
 	slo.SwitchV2HeldOutFoldSpread: {
 		{"../slo", "TestModelLearners_TheFoldSpreadSwitchReachesTheFit"},
 		{"../../../signals/whatif", "TestRankMixtureHeldOutFoldSpread_NoScoredP90SetsTheSpread"},
@@ -3083,6 +3166,42 @@ func TestGoldens_ASwitchWithTwoRowsPanics(t *testing.T) {
 	require.NotPanics(t, func() { mergedRows() })
 }
 
+// k2DerivedWindowMoves is the outputs SwitchK2DerivedWindowMedian alone
+// moves from all off. Since the lower-of rule (b56dea4b) the window prices
+// below a replica's own reading only while k2 rises past its median, so
+// ols-sweep-slo and throughput-sweep, whose derived k2 the median alone held
+// above a falling reading, move nothing, and ttft-open-loop-long's results
+// do not move (its composite outputs still do).
+var k2DerivedWindowMoves = []string{
+	"ols-sweep-slo-restart/composite-results.csv", "ols-sweep-slo-restart/composite-roles.csv",
+	"ols-sweep-slo-restart/composite-variants.csv", "ols-sweep-slo-restart/results.csv",
+	"ols-sweep-slo-restart/store-records.csv", "ols-sweep-slo-restart/variant-capacities.csv",
+	"ols-sweep-slo-restart/warm-pool-pressure.csv",
+	"ols-sweep/composite-results.csv", "ols-sweep/composite-roles.csv", "ols-sweep/composite-variants.csv",
+	"ols-sweep/results.csv", "ols-sweep/store-records.csv", "ols-sweep/variant-capacities.csv",
+	"ols-sweep/warm-pool-pressure.csv", "pd-restart/composite-results.csv", "pd-restart/composite-roles.csv",
+	"pd-restart/composite-variants.csv", "pd-restart/store-records.csv", "pd-restart/variant-capacities.csv",
+	"pd-restart/warm-pool-pressure.csv", "throughput-sweep-restart/composite-results.csv",
+	"throughput-sweep-restart/composite-roles.csv", "throughput-sweep-restart/composite-variants.csv",
+	"throughput-sweep-restart/results.csv", "throughput-sweep-restart/store-records.csv",
+	"throughput-sweep-restart/variant-capacities.csv", "throughput-sweep-restart/warm-pool-pressure.csv",
+	"ttft-open-loop-long/composite-results.csv", "ttft-open-loop-long/composite-roles.csv",
+	"ttft-open-loop-long/composite-variants.csv",
+	"ttft-open-loop-long/store-records.csv", "ttft-open-loop-long/variant-capacities.csv",
+	"ttft-open-loop-short/composite-results.csv", "ttft-open-loop-short/composite-roles.csv",
+	"ttft-open-loop-short/composite-variants.csv", "ttft-open-loop-short/results.csv",
+	"ttft-open-loop-short/store-records.csv", "ttft-open-loop-short/variant-capacities.csv",
+	"ttft-open-loop-short/warm-pool-pressure.csv", "ttft-saturated/composite-results.csv",
+	"ttft-saturated/composite-roles.csv", "ttft-saturated/composite-variants.csv", "ttft-saturated/results.csv",
+	"ttft-saturated/store-records.csv", "ttft-saturated/variant-capacities.csv", "ttft-saturated/warm-pool-pressure.csv",
+	"ttft-staircase-a-off/composite-results.csv", "ttft-staircase-a-off/composite-roles.csv",
+	"ttft-staircase-a-off/composite-variants.csv", "ttft-staircase-a-off/store-records.csv",
+	"ttft-staircase-a-off/variant-capacities.csv", "ttft-staircase-a-off/warm-pool-pressure.csv",
+	"ttft-staircase-b-off/composite-results.csv", "ttft-staircase-b-off/composite-roles.csv",
+	"ttft-staircase-b-off/composite-variants.csv", "ttft-staircase-b-off/results.csv",
+	"ttft-staircase-b-off/store-records.csv", "ttft-staircase-b-off/variant-capacities.csv",
+}
+
 // switchBase is the sha256 of each output a switch of this PR names, as the
 // base commit's goldens hold it (main at 891c071c4, learner PR 4b-2 merged;
 // the same bytes as at 1c9a34fe8, since 4b-2 moved none). It also holds the
@@ -3095,6 +3214,16 @@ func TestGoldens_ASwitchWithTwoRowsPanics(t *testing.T) {
 // earlier digest's file with that field added to every row, and nothing
 // else.
 var switchBase = withDigests(staircaseBase, map[string]string{
+	// The windowed derived k2's outputs that no other switch names, at the
+	// base: feat/k2-smooth-and-recipe-mean-kv 17ca91a3, where it was off
+	// from the constructor.
+	"ols-sweep-slo-restart/store-records.csv":    "7bdaf751f9de5ecfa1ce3387ddde48e0c1a24b454bd09e3ded468ab11e0d1587",
+	"ols-sweep-slo/store-records.csv":            "4ce217f3ba5cee32e69dfa77de0b9857f430be022cb51614d007d01413591ac6",
+	"ols-sweep/store-records.csv":                "a51a2495c09631dff657fa8bbf5b544c7738d04b4eee96331fbb1a6e29025821",
+	"throughput-sweep-restart/store-records.csv": "45c221f7b5cd1d269740fad5de7b81e3cfd9839ce0e5eafc7b11f368bf510926",
+	"throughput-sweep/store-records.csv":         "9c9eb3a63ef11159a29fb68f0a80343bb4a290ba0b7ae7410079a2c6ffe28eac",
+	"ttft-staircase-a-off/store-records.csv":     "c4f1f8d2f0b9321156b9341d7028a3aa78aec170fb9811f5ee5134144e3495a2",
+	"ttft-staircase-b-off/store-records.csv":     "22acfbb98514297b0c767d036dfddd55bec9ef02c9ecef7480c9315b8ffcfd94",
 	// llm-d-incubation/llm-d-scaling-manager#201's budget switch, at main
 	// 22745c3, where it was off from the constructor.
 	"ttft-open-loop-long/store-records.csv":  "898a6947e053f7f89eeb8a944ea43ecd7ff1d38250763f576efe42c847a076df",

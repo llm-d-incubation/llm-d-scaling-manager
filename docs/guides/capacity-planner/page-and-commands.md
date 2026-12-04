@@ -709,6 +709,17 @@ TPOT shows its g, and one that a 5% steeper slope moves 1.25x or more (g of
 and reads OUTSIDE VALIDATED REGION. No figure changes. The same commands take
 it, and `POST /v1/inputs` takes `decodeLoopGain` ([API](api.md)).
 
+**What the recording saturated on (`--saturation-events`).** A saturation
+event is a replica whose queue reached `queueLengthThreshold`. With this flag,
+`replicas-to-slo`'s decode knee and `slo-to-rate`'s decode rate carry
+`saturation.events` in the JSON: how many events the variant had up to the
+cycle priced, by the resource each one points at. The resource is the batch
+and step budget when the replica ran at its stated `max-num-seqs`; the GPU KV
+when requests waited for capacity with the KV at `kvCacheThreshold` or
+preempting; the router's flow-control onset when the gate was closed; and
+compute and latency otherwise. No figure changes. The controller writes the
+same name per replica in `replica-capacity-summary` (`/sat:<resource>`).
+
 **How far to trust a forward decode figure (`kappa`).** With no flag, every
 decode knee, KV fill, operating rate and TPOT at a rate carries `kappa` in
 the JSON and the API: g/(1 - g) at the figure's rate. A 1% error in the ITL
@@ -846,6 +857,17 @@ In a cluster, add both to the StatefulSet's `args`
   ([accuracy](accuracy.md)), and is refused with
   `--rank-mixture-min-fit-window`; `serve` does not take it, and it is off
   by default because it failed its check on P/D.
+- **The busiest rank at the load asked.** v2 reads the busiest rank's
+  share over the mean against the requests a second a rank on the fit
+  window's steps, fitted as `1 + c u^-k`, and prices the share profile at
+  the load asked, held inside the loads the window read. Where the share
+  does not fall with the load, or the window holds too few steps or too
+  narrow a load range, v2 keeps one profile, the window's mean, and the
+  assumed line says why. On by default, provisional: it passed a
+  cross-validation on production recordings of one P/D fleet at one pod
+  count. `backtest --rank-mixture-share-load-curve=false` prices the mean
+  profile at every load; `serve`, `at-replicas` and `day-plan` follow the
+  default.
 - **All of them at once.** On a production recording of 12 hours or more:
 
   ```bash
@@ -1253,7 +1275,7 @@ verdicts
 Read the label under the decode knee in each shape's capacity table: inside
 the region a run measured it reads `validated in-sample: one-sided, error at
 most +3%`; outside it, the `not validated` lines at the end of the report add
-that the knee read 43% to 99% high on the 0.6B goldens. The needed fleet gives
+that the knee read 30% to 91% high on the 0.6B goldens. The needed fleet gives
 the decode count at the label's upper error beside the point answer: +3%
 inside the region, 99% outside it
 ([accuracy](accuracy.md#what-was-measured)). TTFT is not validated.

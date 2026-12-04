@@ -1659,6 +1659,37 @@ func (pl ttftPlan) lowestKnee() float64 {
 	return k
 }
 
+// rateLimits is the cap RateForTTFT bisects a rate under: the lowest of the
+// lower knee, which names no bound, and with flow control on the decode
+// gate's onset, the decode gate's closed share for a mean target
+// (ChargeDecodeGate) and the prefill cap (prefillCap), taken by LeastOf in
+// that order, so an earlier one names a tie. The closed share is bisected
+// under the lowest of the first two, which it can only lower. A knee with no
+// reading (NaN) is the cap as it is: no onset is lower than it.
+func (pl ttftPlan) rateLimits(t TTFTTarget) Least {
+	knee := Limit{Value: pl.lowestKnee(), Source: LimitDerived}
+	if math.IsNaN(knee.Value) {
+		return Least{Limit: knee, OK: true, BoundBy: []Bound{knee.By}}
+	}
+	on := pl.fc.State == FlowControlOn
+	decode, gate, prefill := NotSeen(BoundDecodeOnset), NotSeen(BoundDecodeGateCharge), NotSeen(BoundPrefillOnset)
+	if on && pl.d != nil {
+		decode.Value = pl.onsets.Decode
+	}
+	if pl.chargeGate && t.Percentile == 0 {
+		// The last rate the share is under the constant at, not the first
+		// past it.
+		under := LeastOf(knee, decode).Value
+		if lo, hi := bisectRate(under, func(r float64) bool { return pl.gateClosed(r) < MaxDecodeGateClosedShare }); hi < under {
+			gate.Value = lo
+		}
+	}
+	if on {
+		prefill.Value = pl.prefillCap()
+	}
+	return LeastOf(knee, decode, gate, prefill)
+}
+
 // priced is one TTFT at one rate, before it becomes a TTFT result.
 type priced struct {
 	out TTFT
@@ -2220,20 +2251,8 @@ func RateForTTFT(fl TTFTFleet, t TTFTTarget) Result {
 	if floor >= t.Seconds {
 		return pl.belowFloor(fl, t, fmt.Sprintf("target %.4g s at or below the TTFT floor %.4g s", t.Seconds, floor), zero.out.Flags)
 	}
-	limit, limitBy := pl.lowestKnee(), Bound("")
-	if pl.fc.State == FlowControlOn && pl.d != nil && pl.onsets.Decode < limit {
-		limit, limitBy = pl.onsets.Decode, BoundDecodeOnset
-	}
-	if pl.chargeGate && t.Percentile == 0 {
-		// The last rate the share is under the constant at, not the first
-		// past it.
-		if lo, hi := bisectRate(limit, func(r float64) bool { return pl.gateClosed(r) < MaxDecodeGateClosedShare }); hi < limit {
-			limit, limitBy = lo, BoundDecodeGateCharge
-		}
-	}
-	if c := pl.prefillCap(); pl.fc.State == FlowControlOn && c < limit {
-		limit, limitBy = c, BoundPrefillOnset
-	}
+	m := pl.rateLimits(t)
+	limit, limitBy := m.Value, m.By
 	charge := pl.chargeGate && t.Percentile > 0
 	full := pl.bisect(t, limit, bisectOpts{withDecodeWait: true, chargeGate: charge})
 	if !(full > 0) {

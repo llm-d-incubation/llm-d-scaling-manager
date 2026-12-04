@@ -315,6 +315,14 @@ type BacktestRequest struct {
 	// is not judged; absent, 2m.
 	Step   string `json:"step,omitempty"`
 	Settle string `json:"settle,omitempty"`
+	// StepsBy cuts the test into steps: StepsByClock (absent) a step of
+	// Step every Step on the clock, StepsByLevels one step per load level,
+	// read Settle after the level starts (backtest_levels.go). Levels are
+	// the levels, the load driver's markers; absent with StepsByLevels,
+	// they are detected from the test's rate changes. Not with FitBelow
+	// and TestAbove.
+	StepsBy string          `json:"stepsBy,omitempty"`
+	Levels  []BacktestLevel `json:"levels,omitempty"`
 	// TTFT is a TTFT target to judge each step by, predicted and measured.
 	TTFT *Objective `json:"ttft,omitempty"`
 	// ArrivalCV2 is the test's Ca^2, when known; absent, Poisson.
@@ -465,6 +473,12 @@ type BacktestRequest struct {
 	// none. It reads the aggregated model's fit steps and classes, fitted
 	// for it where the TTFT is another model's (backtest_agg_tpot.go).
 	AggTPOTLine string `json:"aggTPOTLine,omitempty"`
+	// RankMixtureShareLoadCurve prices v2's share profile at the load
+	// asked, off the fit window's busiest share against the load per rank
+	// (whatif.RankMixtureSwitches.ShareLoadCurve). Absent, the planner's
+	// default (whatif.DefaultRankMixtureShareLoadCurve). Read only where v2
+	// (rank-mixture) is fitted, asked or chosen by class.
+	RankMixtureShareLoadCurve *bool `json:"rankMixtureShareLoadCurve,omitempty"`
 	// PrefillSlots is the prefill engine's max-num-seqs, read by
 	// TTFTModel's limited-PS check; 0 not known.
 	PrefillSlots int `json:"prefillSlots,omitempty"`
@@ -525,7 +539,11 @@ type BacktestResponse struct {
 	Config    BacktestConfig     `json:"config"`
 	Step      float64            `json:"step"`
 	Settle    float64            `json:"settle"`
-	Measured  string             `json:"measured"`
+	// StepsBy is StepsByLevels where the steps follow the test's load
+	// levels, and Levels how they were cut; both absent for clock steps.
+	StepsBy  string          `json:"stepsBy,omitempty"`
+	Levels   *BacktestLevels `json:"levels,omitempty"`
+	Measured string          `json:"measured"`
 	// MeasuredNote says what the measured figures are.
 	MeasuredNote string `json:"measuredNote"`
 	// Assumed is every input of the prediction the test did not give.
@@ -642,6 +660,9 @@ type BacktestStep struct {
 	// Target is the TTFT target judged, predicted and measured: met,
 	// missed or unknown.
 	Target *BacktestJudged `json:"target,omitempty"`
+	// Level is the load level the step priced, in a level backtest
+	// (BacktestRequest.StepsBy): absent for a clock step.
+	Level *BacktestStepLevel `json:"level,omitempty"`
 	// BatchBeyondFit is the batch the step's decode runs past the most the
 	// fit's ITL line rows held (flag BatchBeyondFit): its mean TPOT's, or,
 	// on a step past the decode knee, the knee's, where the TPOT is refused.
@@ -1245,6 +1266,10 @@ type backtestQuestion struct {
 	// read off the fit's own steps (trendsOf).
 	fitIndices []int
 	estimates  bool
+	// levels is the test's load levels, one step each, nil for clock steps
+	// (BacktestRequest.StepsBy); levelsReport says how they were cut.
+	levels       []BacktestLevel
+	levelsReport *BacktestLevels
 }
 
 // backtestQuestionOf checks req against fit and test, and refuses a test
@@ -1318,6 +1343,9 @@ func questionOf(fit, test *inputsEntry, req BacktestRequest, cutoff, until time.
 		}
 	}
 	q.fitIndices, q.estimates = fitIdx, req.Estimates != nil && *req.Estimates
+	if req.StepsBy == StepsByLevels && loadSplitAsked(req) {
+		return nil, InputErrorf("stepsBy %s cuts the test by its load levels, fitBelow and testAbove by the clock's steps: give one", StepsByLevels)
+	}
 	if err := checkLoadSplit(req); err != nil {
 		return nil, err
 	}
@@ -1357,6 +1385,9 @@ func questionOf(fit, test *inputsEntry, req BacktestRequest, cutoff, until time.
 		return nil, InputErrorf("no test cycle after the split")
 	}
 	slices.SortStableFunc(q.testIndices, func(a, b int) int { return test.series[a].At.Compare(test.series[b].At) })
+	if err := q.levelsOf(req); err != nil {
+		return nil, err
+	}
 	span := test.series[q.testIndices[len(q.testIndices)-1]].At.Sub(test.series[q.testIndices[0]].At)
 	if int(span/q.step)+1 > maxBacktestSteps {
 		return nil, InputErrorf("the test spans %s: at a step of %s that is more than %d steps; ask a longer step", span, q.step, maxBacktestSteps)
@@ -1640,6 +1671,11 @@ type stepOf struct {
 	window        []int
 	windowStart   time.Time
 	windowSeconds float64
+	// dt is the seconds the step spans, for the fluid backlog: 0 is the
+	// backtest's step. level is the load level of a level step, nil for a
+	// clock step.
+	dt    float64
+	level *BacktestStepLevel
 }
 
 // defaultMeasureWindow is the rate window a measurement is read over when
@@ -1661,6 +1697,9 @@ func measureWindowOf(l LatencySample, source string) float64 {
 // q.measureWindow seconds when set (a prediction made with no latency to
 // read it from), else the one the anchor's latency was read over.
 func (q *backtestQuestion) layout() ([]stepOf, []time.Time, time.Time) {
+	if q.levels != nil {
+		return q.levelLayout()
+	}
 	return layoutOf(q.test, q.testIndices, q.step, q.measureWindow, q.source)
 }
 
@@ -1758,6 +1797,9 @@ func (q *backtestQuestion) run(ctx context.Context) (*BacktestResponse, error) {
 		r := q.load.report
 		out.LoadSplit = &r
 	}
+	if q.levelsReport != nil {
+		out.StepsBy, out.Levels = StepsByLevels, q.levelsReport
+	}
 	if c := q.fit.doc.CachedTokenCost; c != nil {
 		// The fit's phi prices every step (slo.SwitchTTFTCachedTokenCost).
 		cc := *c
@@ -1806,6 +1848,9 @@ func (q *backtestQuestion) finish(out *BacktestResponse) {
 	}
 	out.Verdict = strings.Join(out.VerdictLines, " ")
 	out.Notes = append(out.Notes, backtestNotes(q)...)
+	if q.levelsReport != nil {
+		out.Notes = append(out.Notes, levelNote(q.levelsReport, q.settle))
+	}
 	if n := batchBeyondFitNote(out.Steps); n != "" {
 		out.Notes = append(out.Notes, n)
 	}
@@ -1853,6 +1898,12 @@ func (q *backtestQuestion) finish(out *BacktestResponse) {
 			ID   string
 			Load BacktestLoadSplit
 		}{out.BacktestID, q.load.report})
+	}
+	if q.levels != nil {
+		out.BacktestID = contentID("backtest", struct {
+			ID     string
+			Levels []BacktestLevel
+		}{out.BacktestID, q.levels})
 	}
 }
 
@@ -1957,7 +2008,11 @@ func burstIn(samples []SeriesSample, knee float64) (lo, hi float64, ok bool) {
 // measurement window, why it is not judged, and each statistic predicted.
 // It reads no latency: scoreStep sets the measurement beside it.
 func (q *backtestQuestion) stepOf(p *predictor, st stepOf, changes []time.Time, first time.Time, fl *fluid) BacktestStep {
-	out := BacktestStep{Start: st.start, Cycles: len(st.idx), TTFT: []BacktestPoint{}, TPOT: []BacktestPoint{}}
+	out := BacktestStep{Start: st.start, Cycles: len(st.idx), TTFT: []BacktestPoint{}, TPOT: []BacktestPoint{}, Level: st.level}
+	dt := q.step.Seconds()
+	if st.dt > 0 {
+		dt = st.dt
+	}
 	if st.anchor < 0 || len(st.window) == 0 {
 		out.Excluded, out.Detail = ExcludedNoMeasurement, "no cycle in the step"
 		return out
@@ -1974,7 +2029,7 @@ func (q *backtestQuestion) stepOf(p *predictor, st stepOf, changes []time.Time, 
 		if math.IsNaN(in.rate) {
 			fl.reset() // a rate that is no number says nothing of what drained
 		} else {
-			fl.idle(q.step.Seconds())
+			fl.idle(dt)
 		}
 		out.Excluded, out.Detail = ExcludedNoTraffic, "no requests arrived"
 		return out
@@ -2003,7 +2058,7 @@ func (q *backtestQuestion) stepOf(p *predictor, st stepOf, changes []time.Time, 
 			out.Unsettled = !settles(tr, st.windowSeconds)
 		}
 		fl.mu = *pred.prefillKnee
-		if w, most := fl.step(in.rate, *pred.prefillKnee, q.step.Seconds(), st.windowSeconds); w > 0 {
+		if w, most := fl.step(in.rate, *pred.prefillKnee, dt, st.windowSeconds); w > 0 {
 			out.Backlog, out.BacklogWait = ptr(fl.carried), ptr(w)
 			for i := range pred.ttft {
 				if v := pred.ttft[i].Value; v != nil {
@@ -3343,6 +3398,9 @@ func verdictOf(out *BacktestResponse, step time.Duration, aggregated bool) ([]st
 		span += span / time.Duration(out.Test.Cycles-1)
 	}
 	unit := stepWords(step)
+	if out.StepsBy == StepsByLevels {
+		unit = "level steps"
+	}
 	lines := []string{fmt.Sprintf("Over the %s the planner did not see:", durationWords(span))}
 	if s.Judged == 0 {
 		lines = append(lines, "no step could be judged; see what was not judged.")

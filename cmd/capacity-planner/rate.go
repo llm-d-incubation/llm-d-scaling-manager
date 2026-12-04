@@ -123,7 +123,8 @@ func sloToRate(ctx context.Context, args []string, out, warn io.Writer) error {
 			}
 			if a.result != nil {
 				w.Roles = append(w.Roles, wireRole{Role: "decode", Variant: a.pv.state.Variant, Inputs: in,
-					Results: wireResults{Rate: validated(toWire(a.result, unitRate), a.pv.rateValidation(a.result))}})
+					Results: wireResults{Rate: withSaturationEvents(validated(toWire(a.result, unitRate), a.pv.rateValidation(a.result)),
+						f.saturationEvents, a.pv.state.SaturationEvents)}})
 			}
 			w.Roles = append(w.Roles, a.wireTTFT()...)
 		}
@@ -275,7 +276,7 @@ func writeRateText(out io.Writer, st *learnreplay.State, variants []pricedVarian
 			}
 			basis := r.Basis.Tier
 			if r.Band != nil {
-				basis += fmt.Sprintf(" [%.1f .. %.1f%s]", r.Band.Lo, r.Band.Hi, fewBlocksText(*r.Band))
+				basis += fmt.Sprintf(" [%.1f .. %.1f]", r.Band.Lo, r.Band.Hi)
 			}
 			fmt.Fprintf(&b, layout, role, rateText(r.Value), by, strings.TrimSpace(basis)+"; "+a.pv.rateValidation(r).String())
 		case whatif.Unanswerable:

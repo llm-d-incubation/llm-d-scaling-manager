@@ -301,6 +301,11 @@ type rankMixtureSwitches struct {
 	// (whatif.RankMixtureSwitches.IdentSpread):
 	// BacktestRequest.RankMixtureIdentSpread.
 	identSpread bool
+	// shareLoadCurve prices v2's share profile at the load asked
+	// (whatif.RankMixtureSwitches.ShareLoadCurve):
+	// BacktestRequest.RankMixtureShareLoadCurve, the planner's default
+	// where absent (whatif.DefaultRankMixtureShareLoadCurve).
+	shareLoadCurve bool
 	// agg fits the aggregated model whatif.QueueRankMixtureAgg
 	// (BacktestRequest.TTFTModel) on the aggregated pods' engine flags
 	// aggEngine (BacktestRequest.AggregatedEngine).
@@ -333,6 +338,7 @@ func rankMixtureSwitchesOf(req BacktestRequest) rankMixtureSwitches {
 		structuralLevel:  level,
 		levelByDefault:   byDefault,
 		identSpread:      req.RankMixtureIdentSpread,
+		shareLoadCurve:   stratifiedOf(req.RankMixtureShareLoadCurve, whatif.DefaultRankMixtureShareLoadCurve),
 		agg:              req.TTFTModel == string(whatif.QueueRankMixtureAgg),
 		aggEngine:        aggEngineOf(req.AggregatedEngine),
 		aggStructural:    aggStructuralOf(req.RankMixtureAggStructural)}
@@ -384,7 +390,7 @@ func (sw rankMixtureSwitches) shared() whatif.RankMixtureSwitches {
 		CoordinatorParts: sw.coordinatorParts && sw.nlLine, Agg: sw.agg, Engine: sw.aggEngine, AggStructural: sw.aggStructural, HeldOutFoldSpread: whatif.DefaultRankMixtureHeldOutFoldSpread,
 		MeasuredShape: sw.measuredShape, FitP90Closure: sw.fitP90Closure,
 		KVWaitMean: sw.kvWaitMean, PerRequestSlope: sw.perRequestSlope, SlowestPod: sw.slowestPod, Structural: sw.structural,
-		StructuralLevel: sw.structuralLevel, IdentSpread: sw.identSpread}
+		StructuralLevel: sw.structuralLevel, IdentSpread: sw.identSpread, ShareLoadCurve: sw.shareLoadCurve}
 }
 
 // fallback is sw for the table's fallback model f, fitted in the place of

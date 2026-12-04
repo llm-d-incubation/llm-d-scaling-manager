@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -377,6 +378,7 @@ func (f captureFlags) client(warn io.Writer) (promv1.API, error) {
 		}
 		rt = bearer{base: transport, host: u.Host, token: token}
 	}
+	rt = accessCheck{base: rt}
 	c, err := api.NewClient(api.Config{Address: f.prometheus, Client: &http.Client{Transport: rt, Timeout: f.timeout}})
 	if err != nil {
 		return nil, usageError{err}
@@ -404,6 +406,45 @@ func (b bearer) RoundTrip(req *http.Request) (*http.Response, error) {
 		req.Header.Set("Authorization", "Bearer "+b.token)
 	}
 	return b.base.RoundTrip(req)
+}
+
+// accessCheck turns a response that refuses the request's credentials into
+// whatifsource.ErrPrometheusAccess: every 401, and a 403 to any request but
+// a POST. The Prometheus client asks a query by POST first and asks it
+// again by GET on a 403, as a server that takes no POST answers, so a 403
+// to a POST is left to that retry, and the GET's 403 is the refusal.
+type accessCheck struct {
+	base http.RoundTripper
+}
+
+// maxAccessMessage bounds the server's message an access error quotes.
+const maxAccessMessage = 200
+
+// RoundTrip implements http.RoundTripper.
+func (a accessCheck) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := a.base.RoundTrip(req)
+	if err != nil {
+		return resp, err
+	}
+	if resp.StatusCode != http.StatusUnauthorized && (resp.StatusCode != http.StatusForbidden || req.Method == http.MethodPost) {
+		return resp, nil
+	}
+	defer func() { _ = resp.Body.Close() }()
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	// A Grafana proxy names the refusal in a JSON message ("invalid API
+	// key", "Access denied to datasource"); only that field is quoted.
+	var body struct {
+		Message string `json:"message"`
+	}
+	why := ""
+	if json.Unmarshal(b, &body) == nil && body.Message != "" {
+		m := body.Message
+		if len(m) > maxAccessMessage {
+			m = m[:maxAccessMessage]
+		}
+		why = fmt.Sprintf(" (%q)", m)
+	}
+	return nil, fmt.Errorf("%w: %s answered %s%s", whatifsource.ErrPrometheusAccess, req.URL.Host, resp.Status, why)
 }
 
 // argsFlag is a string flag that says whether it was given: an empty
