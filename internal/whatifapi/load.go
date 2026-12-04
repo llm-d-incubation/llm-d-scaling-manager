@@ -1,6 +1,10 @@
 package whatifapi
 
-import "math"
+import (
+	"math"
+
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
+)
 
 // LoadP95Modulation is the p95 of the per-cycle arrival rate with the
 // counting noise of a one-minute rate taken out: what a load judged at the
@@ -72,18 +76,7 @@ func ModulationP95Every(rates []float64, mean, p95, step float64) float64 {
 // 1 for readings a window or more apart, or a step that is not a figure
 // above 0; about 0.86 for 20 readings 15 s apart.
 func CountingShare(n int, step float64) float64 {
-	if n < 2 || !(step > 0) || step >= RateWindowSeconds || math.IsInf(step, 0) {
-		return 1
-	}
-	var sum float64
-	for k := 1; k < n; k++ {
-		rho := 1 - float64(k)*step/RateWindowSeconds
-		if rho <= 0 {
-			break
-		}
-		sum += float64(n-k) * rho
-	}
-	return 1 - 2*sum/(float64(n)*float64(n-1))
+	return whatif.CountingShareOver(n, step, RateWindowSeconds)
 }
 
 // FlagShapeLoadMismatch is a measured shape that differs from the shape of

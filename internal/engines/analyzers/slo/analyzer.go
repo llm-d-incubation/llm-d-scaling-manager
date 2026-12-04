@@ -308,6 +308,12 @@ type Analyzer struct {
 	// constructor; the planner's replay turns it on
 	// (learnreplay.PlannerSwitches).
 	tpotBelowBand bool
+	// decodeArrivalMeasured and decodeFillSpike are
+	// SwitchDecodeArrivalMeasured and SwitchDecodeFillSpike
+	// (decode_arrivals.go): off from the constructor; the planner's replay
+	// turns them on where learnreplay.PlannerSwitches does.
+	decodeArrivalMeasured bool
+	decodeFillSpike       bool
 	// onlineLatency is SwitchOnlineLatency (latency_online.go): off from the
 	// constructor; the planner's replay turns it on
 	// (learnreplay.PlannerSwitches). online is each model's online latency

@@ -129,8 +129,14 @@ func (a *Analyzer) tpotMeansLocked(w *modelWindow, rows []domain.ReplicaMetrics,
 		if !ok {
 			continue
 		}
-		d := decodes[v]
+		d := a.pricedArrivalsLocked(w, decodes[v])
 		if !a.tpotBelowBand {
+			if d.ArrivalCV2 > 1 || d.BurstSequences > 0 {
+				// Priced at the arrivals: the line at the fill a request
+				// sees (SwitchDecodeArrivalMeasured, SwitchDecodeFillSpike).
+				out[v] = d.Line.ITLAt(d.SeenFill(k))
+				continue
+			}
 			out[v] = d.Line.ITLAt(k)
 			continue
 		}

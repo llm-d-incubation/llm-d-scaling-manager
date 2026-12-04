@@ -102,6 +102,14 @@ type State struct {
 	// clustered arrivals (saturation.SwitchDecodeBurstFill,
 	// whatif.Decode.ArrivalCV2).
 	DecodeBurstFill bool
+	// DecodeArrivalMeasured and DecodeFillSpike say a decode figure priced
+	// with no Ca^2 stated reads its TPOT at the fill a request sees beside
+	// the arrivals' own clustering: the one-minute rates' modulation at the
+	// decode residence, and a spike shorter than a minute from the fill's
+	// spread over the pods' scrapes (slo.SwitchDecodeArrivalMeasured,
+	// slo.SwitchDecodeFillSpike, whatif.Decode.PricedArrivals). A backtest
+	// step reads its own (whatifapi.Knobs.DecodeArrivals).
+	DecodeArrivalMeasured, DecodeFillSpike bool
 	// DecodeFallbackLine says a decode variant whose tracker fitted no line
 	// of its own, or one on the default intercept, is priced on the line
 	// through the floor below the band and its readings' slope about it
@@ -1035,6 +1043,8 @@ func StatesRead(ctx context.Context, src Source, opts Options, q StateQuery, als
 	censored := opts.Switches[PackageSaturation][saturation.SwitchTPOTRatioCensored]
 	residence := opts.Switches[PackageSaturation][saturation.SwitchDecodeResidencePull]
 	burst := opts.Switches[PackageSaturation][saturation.SwitchDecodeBurstFill]
+	arrivalMeasured := opts.Switches[PackageSLO][slo.SwitchDecodeArrivalMeasured]
+	fillSpike := opts.Switches[PackageSLO][slo.SwitchDecodeFillSpike]
 	fallback := opts.Switches[PackageSaturation][saturation.SwitchDecodeFallbackLine]
 	acceptedAtMostK := opts.Switches[PackageSLO][slo.SwitchSpecAcceptedAtMostK]
 	stepSpread := opts.Switches[PackageSaturation][saturation.SwitchBacktestStepOutputDispersion]
@@ -1203,6 +1213,7 @@ func StatesRead(ctx context.Context, src Source, opts Options, q StateQuery, als
 	st.ArrivalRates, st.ServingReplicas = arrivals, servingUpTo(serving, len(arrivals))
 	st.CycleTimes, st.TPOTRatioCensored, st.DecodeResidencePull, st.DecodeBurstFill = times, censored, residence, burst
 	st.StepOutputDispersion, st.DecodeFallbackLine = stepSpread, fallback
+	st.DecodeArrivalMeasured, st.DecodeFillSpike = arrivalMeasured, fillSpike
 	st.SequenceAxis, st.AggregatedPrefillShare = seqAxis, prefillShare
 	for i := range st.Variants {
 		st.Variants[i].ReadingsFrom, st.Variants[i].ReadingsTo = cyclesSpanned(st.Variants[i].LineReadings, cycleAt)
@@ -1229,6 +1240,7 @@ func StatesRead(ctx context.Context, src Source, opts Options, q StateQuery, als
 		s.ServingReplicas = servingUpTo(serving, sn.arrived)
 		s.TPOTRatioCensored, s.DecodeResidencePull, s.DecodeBurstFill = censored, residence, burst
 		s.StepOutputDispersion, s.DecodeFallbackLine = stepSpread, fallback
+		s.DecodeArrivalMeasured, s.DecodeFillSpike = arrivalMeasured, fillSpike
 		s.SequenceAxis, s.AggregatedPrefillShare = seqAxis, prefillShare
 		s.CycleTimes = slices.Clone(times[:sn.arrived])
 		for i := range s.Variants {

@@ -126,9 +126,14 @@ type answerFlags struct {
 	// saturation.SwitchBacktestStepOutputDispersion. No flag sets it; 0 is
 	// none.
 	stepOutputDispersion float64
-	assumeRouterHop      time.Duration
-	prefill              int
-	set                  map[string]bool
+	// stepArrivals is what a backtest step's own arrivals read
+	// (whatifapi.Knobs.DecodeArrivals), priced on its decode where no Ca^2
+	// is stated, on slo.SwitchDecodeArrivalMeasured and
+	// slo.SwitchDecodeFillSpike. No flag sets it; nil is none.
+	stepArrivals    *whatif.ArrivalReading
+	assumeRouterHop time.Duration
+	prefill         int
+	set             map[string]bool
 	// inputTokensRead says inputTokens was read from the source's cycles (a
 	// day plan's bucket, a backtest's step), not stated
 	// (whatifapi.Knobs.PromptTokensRead).
@@ -642,7 +647,10 @@ type pricedVariant struct {
 	// last has later ones to answer at.
 	cycles int
 	decode whatif.Decode
-	shape  shape.Shape
+	// arrivals is what the decode was priced at of its arrivals' own
+	// clustering (whatif.Decode.PricedArrivals); the zero value with none.
+	arrivals whatif.ArrivalPricing
+	shape    shape.Shape
 	// outputDispersion is the output spread D the shape was priced at as
 	// read, 0 where none was (shape.Shape holds 1 there): the fit's, or a
 	// backtest step's own (saturation.SwitchBacktestStepOutputDispersion).
@@ -927,6 +935,14 @@ func (f *answerFlags) decodeVariants(st *learnreplay.State) ([]pricedVariant, er
 			if pv.check.Mismatch() {
 				pv.flags = append(pv.flags, lineMismatch)
 			}
+		}
+		if (st.DecodeArrivalMeasured || st.DecodeFillSpike) && f.stepArrivals != nil && !f.set["arrival-cv2"] {
+			// The arrivals' own clustering where no Ca^2 is stated
+			// (slo.SwitchDecodeArrivalMeasured, slo.SwitchDecodeFillSpike),
+			// read at the decode's residence and loop gain on the line as
+			// priced, so after every term of it is set. The prefill queue
+			// never reads it.
+			pv.decode, pv.arrivals = pv.decode.PricedArrivals(*f.stepArrivals, st.DecodeArrivalMeasured, st.DecodeFillSpike)
 		}
 		pv.loopGain = f.decodeLoopGain
 		pv.notes = pv.engineNotes()

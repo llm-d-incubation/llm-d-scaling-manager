@@ -17,6 +17,9 @@ import (
 // refusals.
 type stubResolver struct {
 	refusePrefill bool
+	// arrivalModulation and arrivalSpike are what PricesDecodeArrivals
+	// says the stub prices (ArrivalPricer).
+	arrivalModulation, arrivalSpike bool
 	// fleets counts the fleets priced.
 	fleets atomic.Int64
 	// gate, when set, holds every Fleet until it is closed; onPlainLimits,

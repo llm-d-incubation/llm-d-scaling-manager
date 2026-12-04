@@ -114,6 +114,7 @@ func (a *Analyzer) SlopeHoldFor() time.Duration { return a.slopeHoldFor }
 // SwitchLatencyEstimates,
 // SwitchV2NLLine, SwitchV2KVHold, SwitchV2RemainderSpread,
 // SwitchClassTable, SwitchV2WindowEvidence, SwitchTPOTBelowBand,
+// SwitchDecodeArrivalMeasured, SwitchDecodeFillSpike,
 // SwitchOnlineLatency, SwitchV2MeasuredShape, SwitchV2FitP90Closure, SwitchV2KVWaitMean,
 // SwitchV2PerRequestSlope, SwitchV2SlowestPod, SwitchV2Structural and
 // SwitchV2StructuralLevel; a name it
@@ -308,6 +309,11 @@ func (a *Analyzer) switchFields() map[string]*bool {
 		// floor below the band (tpot_mean.go, #169 item 3). Off from the
 		// constructor.
 		SwitchTPOTBelowBand: &a.tpotBelowBand,
+		// The TPOT mean priced at the arrivals' own clustering and at a
+		// spike shorter than a minute (decode_arrivals.go, #295 and #521).
+		// Off from the constructor.
+		SwitchDecodeArrivalMeasured: &a.decodeArrivalMeasured,
+		SwitchDecodeFillSpike:       &a.decodeFillSpike,
 		// The online latency learner: a figure at the running fleet every
 		// cycle, and an ask where the analyzer's own model left a variant
 		// no-data (latency_online.go). Off from the constructor.

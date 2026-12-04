@@ -182,6 +182,13 @@ type modelWindow struct {
 	// it again, as it does the cycles: the capacity planner's replay keeps
 	// its own across an argument change.
 	below itl.BelowBandKeeper
+
+	// fills is each decode pod's last scrapes and arrivals the window's
+	// last cycles' rates and fill spreads (noteArrivalsLocked), for the TPOT
+	// mean's arrival burst (SwitchDecodeArrivalMeasured,
+	// SwitchDecodeFillSpike); nil and empty with both switches off.
+	fills    whatif.FillTraces
+	arrivals whatif.ArrivalWindow
 }
 
 // modelPricing is a model's last v2 TTFT pricing and what it was priced at:
@@ -474,6 +481,7 @@ func (a *Analyzer) observeModelLocked(in domain.AnalyzerInput, router *domain.Ro
 		w.seen, w.observed, w.counts = now, a.cycle, map[learn.Reason]int64{modelIdle: 1}
 		w.now = modelFigures{ttftReason: constants.SLOModelSignalMissing, tpotReason: constants.SLOModelSignalMissing}
 		a.noteBelowBandLocked(w, in, now)
+		a.noteArrivalsLocked(w, in, now)
 		return w, whatif.FitCycle{}, false
 	}
 	if w == nil || w.prefill != pv || w.decode != dv || w.prefillArgs != pArgs || w.decodeArgs != dArgs {
@@ -488,6 +496,7 @@ func (a *Analyzer) observeModelLocked(in domain.AnalyzerInput, router *domain.Ro
 		w.notePodsLocked(in, now)
 	}
 	a.noteBelowBandLocked(w, in, now)
+	a.noteArrivalsLocked(w, in, now)
 	c := whatif.FitCycleAcceptedAtMost(in, ownedRouter(router, a.keepsProcessing()), now, pv, dv, a.maxAcceptedFor(in.Namespace, in.ModelID))
 	if len(c.Mixture.Ranks) == 0 && len(c.Decode.Groups) == 0 && len(c.Decode.Output) == 0 {
 		w.counts[modelIdle]++

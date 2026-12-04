@@ -617,6 +617,11 @@ type BacktestStep struct {
 	// computed-token histograms; absent where they read none, and the
 	// test's whole-window spread, else the fit's, is priced.
 	PromptCV *float64 `json:"promptCV,omitempty"`
+	// DecodeArrivals is what the step's own arrivals read and what its
+	// decode was priced at of them (StepArrivals), where the replay turned
+	// slo.SwitchDecodeArrivalMeasured or slo.SwitchDecodeFillSpike on and no
+	// Ca^2 is stated; absent otherwise.
+	DecodeArrivals *StepArrivals `json:"decodeArrivals,omitempty"`
 	// Requests is the requests the measured histograms hold over the step.
 	Requests float64 `json:"requests"`
 	// KneeShare is the rate over the fit's lower knee at the step's fleet,
@@ -1760,6 +1765,10 @@ func (q *backtestQuestion) predictSteps(ctx context.Context) ([]stepOf, []Backte
 	steps, changes, first := q.layout()
 	p := &predictor{pricer: q.fit.pricer, fleets: map[predictKey]Fleet{}, cv2: q.cv2, promptCV: q.promptCV, promptMaxRatio: q.promptMaxRatio,
 		headroom: q.fit.doc.Policy.Headroom, assume: q.assume, cachedCost: q.cachedCost, aggregated: !q.pd()}
+	// A stated Ca^2 is every step's; only without one is a step's own read.
+	if ap, ok := q.fit.pricer.(ArrivalPricer); ok && q.cv2 == nil {
+		p.modulation, p.spike = ap.PricesDecodeArrivals()
+	}
 	out := make([]BacktestStep, 0, len(steps))
 	var fl fluid
 	for _, st := range steps {
@@ -2036,6 +2045,7 @@ func (q *backtestQuestion) stepOf(p *predictor, st stepOf, changes []time.Time, 
 	}
 	out.Excluded, out.Detail = excludedOf(q.test, in, st, changes, first, q.settle, q.pd())
 	pred, err := p.predict(in)
+	out.DecodeArrivals = pred.arrivals
 	if err != nil {
 		fl.reset()
 		if out.Excluded == "" {
@@ -2226,6 +2236,8 @@ type stepInputs struct {
 	outputDispersion float64
 	// otherPods says variants other than the priced ones served in it.
 	otherPods bool
+	// arrivals is what its cycles read of their arrivals (stepArrivalsOf).
+	arrivals whatif.ArrivalReading
 }
 
 // stepInputsOf is the step's inputs: its mean rate, the median serving pods
@@ -2239,6 +2251,7 @@ func stepInputsOf(samples []SeriesSample, contextTokens float64) stepInputs {
 	in.prompt, in.output, _, in.hasShape = bucketShape(samples)
 	in.otherPods = slices.ContainsFunc(samples, func(x SeriesSample) bool { return x.OtherPods > 0 })
 	in.outputDispersion = outputDispersionOf(samples)
+	in.arrivals = stepArrivalsOf(samples, in.rate)
 	pooled := map[float64]float64{}
 	var computed, requests, computedAll, requestsAll float64
 	for _, x := range samples {
@@ -2324,7 +2337,11 @@ type predictKey struct {
 	promptCV         float64
 	promptMaxRatio   float64
 	outputDispersion float64
-	q                float64
+	// arrivals is the step's arrival reading where it can price
+	// (arrivalKeyOf); the zero key otherwise, and always with both
+	// switches off.
+	arrivals arrivalKey
+	q        float64
 }
 
 // predictor prices steps from the fit alone: the Pricer, and the inputs of
@@ -2345,6 +2362,10 @@ type predictor struct {
 	// aggregated says the fleet has no prefill variant: each step is priced
 	// at its decode pods alone, which serve both roles.
 	aggregated bool
+	// modulation and spike say the pricer prices a decode at its arrivals'
+	// own clustering, each part (ArrivalPricer), and no Ca^2 is stated: a
+	// step is priced at its own (Knobs.DecodeArrivals).
+	modulation, spike bool
 }
 
 // prediction is one step's figures at each statistic of backtestStats.
@@ -2360,6 +2381,9 @@ type prediction struct {
 	// promptCV is the prompt spread priced, and ca2 the arrivals' (1 for
 	// random arrivals).
 	promptCV, ca2 float64
+	// arrivals is what the step reports of its own arrivals (StepArrivals),
+	// nil with neither part priced.
+	arrivals *StepArrivals
 	// beyondFit is the batch the step's decode runs past its line's fit
 	// (BacktestStep.BatchBeyondFit), nil inside it.
 	beyondFit *BatchBeyondFit
@@ -2375,6 +2399,9 @@ func (p *predictor) predict(in stepInputs) (prediction, error) {
 	}
 	for _, q := range backtestStats {
 		k := predictKey{np: in.prefill, nd: in.decode, q: q, promptCV: -1, outputDispersion: in.outputDispersion}
+		if p.modulation || p.spike {
+			k.arrivals = arrivalKeyOf(in.arrivals, p.modulation, p.spike)
+		}
 		if in.hasShape {
 			k.prompt, k.output = shapeKnob(in.prompt), shapeKnob(in.output)
 			// The computed prompt on the same grid, never above the whole
@@ -2408,6 +2435,7 @@ func (p *predictor) predict(in stepInputs) (prediction, error) {
 			kn.Assume.PromptCV = cv
 			kn.PromptMaxRatio = k.promptMaxRatio
 			kn.OutputDispersion = k.outputDispersion
+			kn.DecodeArrivals = k.arrivals.reading()
 			kn.CachedTokenCost = p.cachedCost
 			kn.PrefillComputedTokens = k.computed
 			var err error
@@ -2417,6 +2445,9 @@ func (p *predictor) predict(in stepInputs) (prediction, error) {
 			p.fleets[k] = fl
 		}
 		class := fl.Class()
+		if q == 0 && (p.modulation || p.spike) {
+			out.arrivals = stepArrivalsReport(in.arrivals, fl)
+		}
 		t, _ := fl.TTFTPoint(in.rate)
 		tf := figureOf(t, unitSeconds, true)
 		share := 0.0

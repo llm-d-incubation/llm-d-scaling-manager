@@ -69,6 +69,12 @@ type Decode struct {
 	// llm-d-incubation/llm-d-scaling-manager#291): 0 or 1 is Poisson, as the
 	// controller prices, and below 1 prices as Poisson too (burstFill).
 	ArrivalCV2 float64
+	// BurstSequences is the requests beside each one on a replica beyond
+	// Poisson's that a spike shorter than a minute puts there, read from the
+	// fill's spread over the pods' scrapes (PricedArrivals, issue
+	// llm-d-incubation/llm-d-scaling-manager#521): added to ArrivalCV2's in
+	// burstFill. 0, as the controller prices, is none.
+	BurstSequences float64
 	// AssumedB says the caller stated Line's intercept B and refitted the
 	// slope through it (the capacity planner's --assume-itl-b): a line on the
 	// default intercept is then priced, not refused (PinnedDefaultB), and the
@@ -412,11 +418,26 @@ func (d Decode) replicaRate(k float64) float64 {
 // (Poisson for every recording that states none), so only the excess over
 // Poisson is priced, and a Ca^2 at or below 1 prices none: a smoother
 // stream would read a lower TPOT, which no recording has shown.
+//
+// A measured Ca^2 (PricedArrivals) is the one at the request's own
+// residence, I(R), so that it holds only the clusters the residence
+// overlaps; a spike's requests (BurstSequences) are a replica's already and
+// are added as they are.
 func (d Decode) burstFill() float64 {
-	if !Finite(d.ArrivalCV2) || !(d.ArrivalCV2 > 1) || d.Replicas < 1 {
+	if d.Replicas < 1 {
 		return 0
 	}
-	return (d.ArrivalCV2 - 1) / float64(d.Replicas) * d.KVPerRequest / d.CapacityTokens
+	var seqs float64
+	if Finite(d.ArrivalCV2) && d.ArrivalCV2 > 1 {
+		seqs = (d.ArrivalCV2 - 1) / float64(d.Replicas)
+	}
+	if Finite(d.BurstSequences) && d.BurstSequences > 0 {
+		seqs += d.BurstSequences
+	}
+	if seqs == 0 {
+		return 0
+	}
+	return seqs * d.KVPerRequest / d.CapacityTokens
 }
 
 // seenFill is the fill a request runs at where the time average is k: k and

@@ -267,6 +267,15 @@ var replaySwitches = withMoves(staircaseSwitchMoves, map[string][]string{
 	// mean, and no golden replay observes one. No golden moves; its unit
 	// test and the parity test hold it (heldBy).
 	slo.SwitchTPOTBelowBand: nil,
+	// The decode's TPOT mean priced at the arrivals' own clustering: the
+	// rate's modulation at the decode residence, and a spike shorter than a
+	// minute from the fill's spread (issues
+	// llm-d-incubation/llm-d-scaling-manager#295 and #521). Only an
+	// observed model keeps the arrivals and publishes the mean, and no
+	// golden replay observes one; the planner reads them in a backtest's
+	// steps alone. No golden moves; their unit tests hold them (heldBy).
+	slo.SwitchDecodeArrivalMeasured: nil,
+	slo.SwitchDecodeFillSpike:       nil,
 	// ev-shindin/llm-scaling-manager#495's one slow pod (mu_slow_pod.go), four switches, measured each
 	// alone against all off:
 	//
@@ -2674,6 +2683,21 @@ var heldBy = map[string][]heldTest{
 	// asserts the published mean; the second reads the controller's floor
 	// below the band on recordings against the planner's, and the mean
 	// through it.
+	// The first runs the controller's mean with each switch off and on, and
+	// a steady pod as the negative control; the rest hold the shared
+	// estimator, its nulls and the pricing, and the backtest's knobs.
+	slo.SwitchDecodeArrivalMeasured: {
+		{"../slo", "TestDecodeArrivals_TheMeanReadsTheSpikeOnlyWithTheSwitch"},
+		{"../../../signals/whatif", "TestArrivalModulation_SteadyPoissonPricesNothing"},
+		{"../../../signals/whatif", "TestPricedArrivals"},
+		{"../../../whatifapi", "TestBacktestStep_ReadsItsOwnArrivals"},
+	},
+	slo.SwitchDecodeFillSpike: {
+		{"../slo", "TestDecodeArrivals_TheMeanReadsTheSpikeOnlyWithTheSwitch"},
+		{"../../../signals/whatif", "TestFillSpread_SteadyPoissonPricesNothing"},
+		{"../../../signals/whatif", "TestPricedArrivals"},
+		{"../../../whatifapi", "TestBacktestStep_ReadsItsOwnArrivals"},
+	},
 	slo.SwitchTPOTBelowBand: {
 		{"../slo", "TestTPOTBelowBand_TheMeanReadsTheFloorOnlyWithTheSwitch"},
 		{"../../../../cmd/capacity-planner", "TestTPOTMeanParity_TheControllerReadsThePlannersMean"},

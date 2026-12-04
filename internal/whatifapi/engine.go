@@ -194,9 +194,30 @@ type Knobs struct {
 	// saturation.SwitchBacktestStepOutputDispersion on (the planner's
 	// default); 0 is the fit's. No flag sets it.
 	OutputDispersion float64
-	ArrivalCV2       *float64
+	// DecodeArrivals is what a backtest step's own arrivals read, priced on
+	// its decode alone (whatif.Decode.PricedArrivals) where the replay
+	// turned slo.SwitchDecodeArrivalMeasured or slo.SwitchDecodeFillSpike
+	// on and no ArrivalCV2 is stated; nil is none, and the predictor states
+	// it only to a Pricer that prices it (ArrivalPricer). No flag sets it.
+	DecodeArrivals *whatif.ArrivalReading
+	ArrivalCV2     *float64
 	// Headroom is the operating point's fraction of the lower knee.
 	Headroom float64
+}
+
+// ArrivalPricer is a Pricer that says whether it prices a decode at its
+// arrivals' own clustering (Knobs.DecodeArrivals): the rate's modulation, a
+// spike from the fill's spread, each. A backtest reads a step's arrivals
+// only for one that prices either, so a Pricer that does not implement it
+// prices every step as before.
+type ArrivalPricer interface {
+	PricesDecodeArrivals() (modulation, spike bool)
+}
+
+// ArrivalFleet is a Fleet that says what its decode was priced at of the
+// arrivals' own clustering (whatif.Decode.PricedArrivals).
+type ArrivalFleet interface {
+	Arrivals() whatif.ArrivalPricing
 }
 
 // Fleet prices one fleet. Each method is one of the CLI's own figures, with

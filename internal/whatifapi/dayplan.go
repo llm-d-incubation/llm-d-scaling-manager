@@ -79,6 +79,10 @@ type SeriesSample struct {
 	// (learnreplay.CycleSample): what DecodeKVSpreadOf reads.
 	DecodeKVBusiest, DecodeKVMean float64
 	DecodeKVPods                  int
+	// DecodeFillSpread is the fill spread of each decode row of the cycle
+	// that reads one (learnreplay.CycleSample): what a backtest step's
+	// arrival reading takes its spread from (stepArrivalsOf).
+	DecodeFillSpread []float64
 }
 
 // The day plan's defaults and bounds.

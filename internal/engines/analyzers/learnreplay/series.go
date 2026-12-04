@@ -97,6 +97,12 @@ type CycleSample struct {
 	// llm-d-incubation/llm-d-scaling-manager#483).
 	DecodeKVBusiest, DecodeKVMean float64
 	DecodeKVPods                  int
+	// DecodeFillSpread is the fill spread of each decode row of the cycle
+	// that reads one (observeFillSpreads): its fill's spread over its pod's
+	// latest scrapes, counted in running sequences
+	// (whatif.FillSpreadIndex). Nil with none. A backtest step reads the
+	// sub-minute spike its decode saw from it (whatif.ArrivalReadingOf).
+	DecodeFillSpread []float64
 }
 
 // SeriesVariants names the variants a series counts: the prefill and the
@@ -155,6 +161,9 @@ func seriesScan(src Source, q StateQuery, v SeriesVariants, withLatency bool) ([
 	}
 	var out []CycleSample
 	var lat []CycleLatency
+	// Each decode pod's latest scrapes, cycle after cycle: a row's fill
+	// spread reads the minute before it.
+	fills := whatif.FillTraces{}
 	err := scan(src, func(ev learnrec.RawEvent) (bool, error) {
 		if ev.Kind != saturation.KindAnalyze {
 			return true, nil
@@ -168,7 +177,9 @@ func seriesScan(src Source, q StateQuery, v SeriesVariants, withLatency bool) ([
 			return false, fmt.Errorf("learnreplay: seq %d %s: %w", ev.Seq, ev.Kind, err)
 		}
 		if in.Namespace == ns && in.ModelID == model {
-			out = append(out, sampleOf(in, ev.Now, v))
+			s := sampleOf(in, ev.Now, v)
+			s.DecodeFillSpread = observeFillSpreads(fills, in, ev.Now, v)
+			out = append(out, s)
 			if withLatency {
 				lat = append(lat, latencyOf(in, ev.Now, v))
 			}

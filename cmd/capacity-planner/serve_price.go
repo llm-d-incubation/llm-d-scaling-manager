@@ -630,6 +630,7 @@ func (s *servedState) fleetAtImbalance(k whatifapi.Knobs, fixedF float64) (*serv
 		set("assume-output-tokens")
 	}
 	f.stepOutputDispersion = k.OutputDispersion
+	f.stepArrivals = k.DecodeArrivals
 	a := k.Assume
 	if a.VP != nil {
 		f.assumeVP = *a.VP
@@ -868,3 +869,14 @@ func (sf *servedFleet) Assumed() []string { return sf.assumed }
 
 // Class is the class of the fleet's figures, as the CLI judges them.
 func (sf *servedFleet) Class() whatif.FigureClass { return sf.pf.class() }
+
+// Arrivals is what the decode was priced at of the arrivals' own clustering
+// (whatifapi.ArrivalFleet).
+func (sf *servedFleet) Arrivals() whatif.ArrivalPricing { return sf.pv.arrivals }
+
+// PricesDecodeArrivals says the replay prices a decode at its arrivals' own
+// clustering (whatifapi.ArrivalPricer): slo.SwitchDecodeArrivalMeasured and
+// slo.SwitchDecodeFillSpike, each.
+func (s *servedState) PricesDecodeArrivals() (modulation, spike bool) {
+	return s.st.DecodeArrivalMeasured, s.st.DecodeFillSpike
+}
