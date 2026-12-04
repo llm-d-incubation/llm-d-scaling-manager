@@ -304,6 +304,10 @@ type sizer struct {
 	// cachedOnly prices no fleet: one not in the caches is errCurveMiss
 	// (LimitCurve.Count).
 	cachedOnly bool
+	// memo, where set, is shared with other searches of the same caches
+	// running at once (LimitCurve.Warm): the caches are read and written
+	// under it.
+	memo *sharedMemo
 }
 
 // sizeEval is one fleet's limits at the scenario's targets and headroom:
@@ -344,12 +348,32 @@ func (z *sizer) searched() int { return len(z.seen) + len(z.plain) }
 
 // priced is the fleet of n priced into cache, with its span or without.
 func (z *sizer) priced(ctx context.Context, cache map[FleetCounts]sizeEval, n FleetCounts, span bool) (sizeEval, error) {
+	if z.memo != nil {
+		key := memoKey{n: n, plain: !span && z.low}
+		return do(ctx, z.memo, key, func() (sizeEval, bool) { v, ok := cache[n]; return v, ok },
+			func(v sizeEval) { cache[n] = v }, func() (sizeEval, error) {
+				if z.cachedOnly {
+					return sizeEval{}, errCurveMiss
+				}
+				return z.price(ctx, n, span)
+			})
+	}
 	if v, ok := cache[n]; ok {
 		return v, nil
 	}
 	if z.cachedOnly {
 		return sizeEval{}, errCurveMiss
 	}
+	v, err := z.price(ctx, n, span)
+	if err != nil {
+		return sizeEval{}, err
+	}
+	cache[n] = v
+	return v, nil
+}
+
+// price prices the fleet of n, with its span or without, caching nothing.
+func (z *sizer) price(ctx context.Context, n FleetCounts, span bool) (sizeEval, error) {
 	if err := ctx.Err(); err != nil {
 		return sizeEval{}, err
 	}
@@ -372,7 +396,6 @@ func (z *sizer) priced(ctx context.Context, cache map[FleetCounts]sizeEval, n Fl
 		v.decode, v.prefill, v.fleet = fl.PlainLimits(z.sc.TTFT.Target, tpot, z.sc.Headroom)
 	}
 	v.extrapolated = z.models.markLimit(fl, k, figureOf(v.fleet, unitRate, false)).Extrapolated
-	cache[n] = v
 	return v, nil
 }
 

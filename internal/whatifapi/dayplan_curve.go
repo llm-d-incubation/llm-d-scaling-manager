@@ -7,6 +7,7 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"sync"
 	"time"
 )
 
@@ -252,14 +253,31 @@ func (c *LimitCurve) Warm(ctx context.Context, rates []float64) (*LimitCurve, er
 	z.cachedOnly = false
 	g.z = &z
 	out.warmed = slices.Clone(c.warmed)
-	for _, r := range rates {
-		n, err := c.count(ctx, &g, r)
-		if err != nil {
-			return nil, err
-		}
-		out.warmed = append(out.warmed, warmedCount{rate: r, n: n})
+	// Each rate's search runs at once over the caches, shared through a
+	// memo: a fleet's limits do not depend on the rate, so the caches and
+	// the counts are those of one search after another.
+	z.memo = newSharedMemo()
+	counts := make([]CurveCount, len(rates))
+	errs := make([]error, len(rates))
+	var wg sync.WaitGroup
+	for i, r := range rates {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			gi, zi := g, z
+			gi.z = &zi
+			counts[i], errs[i] = c.count(ctx, &gi, r)
+		}()
 	}
-	slices.SortFunc(out.warmed, func(a, b warmedCount) int { return cmp.Compare(a.rate, b.rate) })
+	wg.Wait()
+	z.memo = nil
+	for i, r := range rates {
+		if errs[i] != nil {
+			return nil, errs[i]
+		}
+		out.warmed = append(out.warmed, warmedCount{rate: r, n: counts[i]})
+	}
+	slices.SortStableFunc(out.warmed, func(a, b warmedCount) int { return cmp.Compare(a.rate, b.rate) })
 	out.g = &g
 	return &out, nil
 }
@@ -326,7 +344,7 @@ func (c *LimitCurve) count(ctx context.Context, g *dayGroup, rate float64) (Curv
 		if !ok {
 			return CurveCount{Decode: q.bound.Decode, Status: BucketUnmet}, nil
 		}
-		return countOf(FleetCounts{Decode: d}, figureOf(g.limits[d], unitRate, false)), nil
+		return countOf(FleetCounts{Decode: d}, figureOf(g.z.memo.readLimit(g.limits, d), unitRate, false)), nil
 	}
 	z := g.z
 	z.rate = rate
@@ -344,7 +362,7 @@ func (c *LimitCurve) count(ctx context.Context, g *dayGroup, rate float64) (Curv
 	case unmet != "":
 		return CurveCount{Decode: z.bound.Decode, Prefill: z.bound.Prefill, Status: BucketUnmet}, nil
 	}
-	return countOf(n, figureOf(z.seen[n].fleet, unitRate, false)), nil
+	return countOf(n, figureOf(z.memo.readEval(z.seen, n).fleet, unitRate, false)), nil
 }
 
 // countOf is the sized count n on its limit lim.

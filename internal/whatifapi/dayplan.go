@@ -1562,12 +1562,32 @@ func (q *dayQuestion) decodeGroup(ctx context.Context, g *dayGroup, refused *[]D
 // TPOT rate under the operating-point cap (the size's decode limit); with
 // none, decode's knee times headroom. Priced once per count.
 func (q *dayQuestion) decodeLimit(ctx context.Context, g *dayGroup, d int) (whatif.Result, error) {
+	if m := g.z.memo; m != nil {
+		return do(ctx, m, memoKey{n: FleetCounts{Prefill: 1, Decode: d}, decode: true},
+			func() (whatif.Result, bool) { r, ok := g.limits[d]; return r, ok },
+			func(r whatif.Result) { g.limits[d] = r }, func() (whatif.Result, error) {
+				if g.z.cachedOnly {
+					return nil, errCurveMiss
+				}
+				return q.priceDecodeLimit(ctx, g, d)
+			})
+	}
 	if r, ok := g.limits[d]; ok {
 		return r, nil
 	}
 	if g.z.cachedOnly {
 		return nil, errCurveMiss
 	}
+	r, err := q.priceDecodeLimit(ctx, g, d)
+	if err != nil {
+		return nil, err
+	}
+	g.limits[d] = r
+	return r, nil
+}
+
+// priceDecodeLimit prices decodeLimit's limit, caching nothing.
+func (q *dayQuestion) priceDecodeLimit(ctx context.Context, g *dayGroup, d int) (whatif.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -1588,7 +1608,6 @@ func (q *dayQuestion) decodeLimit(ctx context.Context, g *dayGroup, d int) (what
 			r = a
 		}
 	}
-	g.limits[d] = r
 	return r, nil
 }
 
