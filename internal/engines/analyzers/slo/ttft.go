@@ -143,8 +143,9 @@ const SwitchTTFTLowLoadDecodeTTFT = "slo-ttft-low-load-decode-ttft"
 // compute. Off, as before, a window whose prefill pods queued counts too, and
 // its R is the queue's timing, not the hop: on the Qwen3-32B staircase's
 // warm-up it put 0.31 s of hop on every 8k prompt, about 0.3 s over the
-// router's measured TTFT at low load. Off from the constructor; the capacity
-// planner's replay turns it on (learnreplay.PlannerSwitches)
+// router's measured TTFT at low load. On from the constructor (v0.14.1:
+// the controller's TTFT only reports) and in the capacity planner's
+// replay (learnreplay.PlannerSwitches)
 // (llm-d-incubation/llm-d-scaling-manager#281).
 const SwitchTTFTHopUnqueued = "slo-ttft-hop-unqueued"
 
@@ -175,6 +176,21 @@ const SwitchTTFTDecodeSpeculatingHeld = "slo-ttft-decode-speculating-held"
 // remainder past both engines was priced at the assumed 20 ms. Planner-only:
 // off from the constructor, so the controller never runs it.
 const SwitchTTFTHopWindowMeans = "slo-ttft-hop-window-means"
+
+// SwitchTTFTStreamSplit is the replay switch for whatif.DecodeTerm.StreamSplit:
+// on, the requests sent with no stream never enter the TTFT, which is the
+// streamed requests' alone and sized against the TTFT target, and their
+// end-to-end time is priced beside it from the share and output length the
+// decode term's window learns (prefill.StreamMixFit): read off the EPPs'
+// streaming="false" TTFT series where the router exports them, else off a
+// coordinator's client TTFT. It is judged, and holds the rate down, only
+// against an end-to-end target the policy sets (config.SLOPolicy.E2E). Off,
+// as before: behind a coordinator its share is mixed into the TTFT. On a
+// fleet with no non-streamed series and no coordinator it moves no figure.
+// Planner-only: off from the constructor, so the controller prices as
+// before until it is validated (issue llm-d-incubation/llm-d-scaling-manager#169
+// tracks the backport).
+const SwitchTTFTStreamSplit = "slo-ttft-stream-split"
 
 // SwitchTTFTDecodeGateCharge is the replay switch for
 // whatif.TTFTFleet.ChargeDecodeGate: on, the published rate is charged the
@@ -213,6 +229,46 @@ const SwitchTTFTMeasuredSpread = "slo-ttft-measured-spread"
 // not turned on in the planner's replay either (learnreplay.PlannerSwitches
 // says why).
 const SwitchTTFTPromptSupport = "slo-ttft-prompt-support"
+
+// SwitchTTFTChunkedTailPS is the replay switch for the prompt tail under
+// chunked prefill: on, the computed-prompt histogram is split at the prefill
+// engines' step budget (max_num_batched_tokens, the release's default where
+// the flag is unset), the first-come prefill wait is priced from the body's
+// spread alone, and the prompts past the budget as processor sharing, a
+// share of the pod (whatif.Prefill.ChunkedTail, whatif.ReadPromptBody). Off,
+// the whole mix's spread prices the wait, as before. Planner-only: off from
+// the constructor, and the controller prices no body (issue
+// llm-d-incubation/llm-d-scaling-manager#169 tracks the backport); the
+// capacity planner's --prefill-chunked-tail-ps turns it on.
+const SwitchTTFTChunkedTailPS = "slo-ttft-chunked-tail-ps"
+
+// SwitchTTFTPrefillQueueTail is the replay switch for the prefill side
+// priced from the measured prompt sizes: on, the computed-prompt
+// histogram is read as a size distribution (whatif.ReadPromptSizes),
+// never a fitted gamma; each prompt's own time is priced at its size, the
+// prompts past the prefill engines' step budget (max_num_batched_tokens)
+// as processor sharing holding the engine's slots (max_num_seqs a rank),
+// and the slot wait as a mixture of no wait and an exponential a state,
+// the percentiles the quantiles of their convolution
+// (whatif.Prefill.QueueTail). Off, the queue models price as before.
+// Planner-only: off from the constructor, and the controller prices no
+// sizes (issue llm-d-incubation/llm-d-scaling-manager#169 tracks the
+// backport); the capacity planner's --prefill-queue-tail turns it on.
+const SwitchTTFTPrefillQueueTail = "slo-ttft-prefill-queue-tail"
+
+// SwitchTTFTPrefillV3 is the replay switch for the prefill side's v3
+// parts, on top of SwitchTTFTPrefillQueueTail (whatif.Prefill.V3): a
+// request's whole prompt prices its front and the rest's prompt-linear
+// steps together, the decode pod's TTFT is priced in its measured shape,
+// and the engine queue is one law on the occupancy and the load path's
+// busy share together, ranked with the prompt. Off, the queue-tail
+// pricing stands as before. Planner-only: off from the constructor; the
+// controller learns the rest's prompt slope in the shared decode-term
+// window and prices no sizes (issue
+// llm-d-incubation/llm-d-scaling-manager#169 tracks the backport); the
+// capacity planner's --prefill-v3 turns it on with
+// SwitchTTFTPrefillQueueTail.
+const SwitchTTFTPrefillV3 = "slo-ttft-prefill-v3"
 
 // SwitchTTFTPrefixAttention is the replay switch for a prefix hit's cost in
 // the capacity planner (issue llm-d-incubation/llm-d-scaling-manager#311).
@@ -275,6 +331,25 @@ const SwitchTTFTComputedHit = "slo-ttft-computed-hit"
 // before. Planner-only: off from the constructor; the analyzer prices no
 // tier.
 const SwitchTTFTTierLoad = "slo-ttft-tier-load"
+
+// SwitchTTFTFallbackBand is the replay switch for the TTFT fallback
+// (whatif.TTFTFleet.Fallback): on, where the TTFT model refuses for want of
+// V_P (NoPrefillCapacity, a V_P that is only the served peak included) or a
+// (NoFixedLatency), or past a knee priced from a lower bound of V_P
+// (PastLowerBoundKnee), the TTFT is priced with V_P and a from the per-rank
+// request-time law (prefill.Law), flagged whatif.TTFTFallback and the
+// refusal it stands in for, with whatif.TTFTFallbackBand's band; a rate is
+// sized on the band's upper side. The law is read where the engine's timed
+// minutes are kept (saturation.SwitchPrefillAEngineTiming), so in the
+// analyzer it needs that switch too. Off, the refusal stands, as before.
+// Where the model answers nothing moves either way. On in the planner
+// (learnreplay.PlannerSwitches), off from the constructor. Provisional;
+// reads low (0.71-0.80 of measured on DEV); the band under-covers (its
+// pre-registered coverage and safe-edge bars failed; the answered share
+// passed). It stands only where the model refuses: where
+// slo-ttft-prefill-v3 prices, v3's own law answers and the fallback does
+// not.
+const SwitchTTFTFallbackBand = "slo-ttft-fallback-band"
 
 // SwitchTTFTTierKVWait is the replay switch for what a request pays for its
 // cached KV, with SwitchTTFTTierLoad on: on, the engine's measured wait for
@@ -592,7 +667,7 @@ func (a *Analyzer) priceTTFTVariants(logger logr.Logger, input domain.AnalyzerIn
 	if !a.ttftPrice || cfg.SLO == nil || cfg.SLO.TTFT == nil {
 		return nil, nil
 	}
-	var prefills, decodes []string
+	var prefills, decodes, both []string
 	readyPrefill := 0
 	for _, vs := range fleet.variants {
 		switch domain.CanonicalRole(vs.Role) {
@@ -601,13 +676,15 @@ func (a *Analyzer) priceTTFTVariants(logger logr.Logger, input domain.AnalyzerIn
 			readyPrefill += fleet.ready[vs.VariantName]
 		case domain.RoleDecode:
 			decodes = append(decodes, vs.VariantName)
+		case domain.RoleBoth:
+			both = append(both, vs.VariantName)
 		}
 	}
+	statistic := "p" + strconv.Itoa(cfg.SLO.TTFTPercentile())
 	if len(prefills) == 0 {
-		return nil, nil
+		return aggregatedUnsupported(both, statistic), nil
 	}
 	target := whatif.TTFTTarget{Seconds: cfg.SLO.TTFT.Target.Seconds(), Percentile: float64(cfg.SLO.TTFTPercentile()) / 100}
-	statistic := "p" + strconv.Itoa(cfg.SLO.TTFTPercentile())
 	flow, mismatch := flowControlState(cfg.SLO, input.FlowControlSeries())
 	if mismatch {
 		logger.V(logging.VERBOSE).Info("slo.flowControl contradicts the router's flow-control series; priced as declared",
@@ -674,8 +751,12 @@ func (a *Analyzer) priceTTFTVariants(logger logr.Logger, input domain.AnalyzerIn
 			HopUnqueued:     a.ttftHopUnqueued,
 			SpeculatingHeld: a.ttftDecodeSpeculatingHeld,
 			HopWindowMeans:  a.ttftHopWindowMeans,
+			// The same rest the planner learns, forgetting in minutes
+			// (prefill.DefaultRestHalfLife).
+			RestLevel: a.ttftPrefillQueueTail,
 		})
 		t := whatif.TermFromEstimate(est)
+		t.StreamSplit = a.ttftStreamSplit
 		term = &t
 	}
 	arrival := modelArrival(input, fleet)
@@ -703,7 +784,8 @@ func (a *Analyzer) priceTTFTVariants(logger logr.Logger, input domain.AnalyzerIn
 		share, shareOK := rawShare(rows, view, now)
 		prompt, _ := prefill.MeanEffectivePrompt(rows, a.sglang(input, []string{v}))
 		in := ttftInputs{
-			est: est, estimateAt: estimateAt, pods: pods, otherPods: readyPrefill - pods, percent: cfg.SLO.TTFTPercentile(),
+			fallback: a.ttftFallbackBand,
+			est:      est, estimateAt: estimateAt, pods: pods, otherPods: readyPrefill - pods, percent: cfg.SLO.TTFTPercentile(),
 			prompt: prompt, spread: a.promptSpread(ttftWindowKey(input.Namespace, input.ModelID, v), rows, now,
 				contextTokens(a.engineParams(input.Namespace, input.ModelID, v))),
 			shares:   a.noteShare(ttftWindowKey(input.Namespace, input.ModelID, v), pods, share, shareOK, now),
@@ -716,6 +798,7 @@ func (a *Analyzer) priceTTFTVariants(logger logr.Logger, input domain.AnalyzerIn
 		}
 		in.tier = a.tierHit(ttftWindowKey(input.Namespace, input.ModelID, v), pods, decodeRows)
 		in.outputSpreadUnread = a.outputSpreadUnread(fleet)
+		in.e2e = e2eTarget(cfg.SLO)
 		p := gateOrPrice(&in, fresh, arrival, target)
 		if onTTFTPriced != nil {
 			onTTFTPriced(in, arrival, target)
@@ -741,6 +824,22 @@ func (a *Analyzer) priceTTFTVariants(logger logr.Logger, input domain.AnalyzerIn
 		logJoint(logger, input, v, joint)
 	}
 	return out, asks
+}
+
+// aggregatedUnsupported is a TTFT objective's reading on each aggregated
+// variant of a model with no prefill role: no prediction, reason
+// aggregated-unsupported (issue #636), so the objective's TTFT reads as
+// unsupported, not absent. Nil with none.
+func aggregatedUnsupported(variants []string, statistic string) []metrics.SLOTTFTReading {
+	if len(variants) == 0 {
+		return nil
+	}
+	out := make([]metrics.SLOTTFTReading, 0, len(variants))
+	for _, v := range variants {
+		out = append(out, metrics.SLOTTFTReading{Variant: v, Statistic: statistic, Predicted: math.NaN(), PerReplica: math.NaN(),
+			Reason: constants.SLOTTFTReasonAggregatedUnsupported})
+	}
+	return out
 }
 
 // onTTFTPriced, when set, is called with each variant's inputs, rate and
@@ -850,9 +949,13 @@ func gateOrPrice(in *ttftInputs, fresh bool, rate float64, target whatif.TTFTTar
 		}
 		base, refused := whatif.PrefillFromEstimate(in.est)
 		if refused != nil {
-			gated.reason = ttftReason(*refused)
-			gated.rateRefused = refused
-			return gated
+			fb, ok := fallbackBase(in.fallback, in.est)
+			if !ok {
+				gated.reason = ttftReason(*refused)
+				gated.rateRefused = refused
+				return gated
+			}
+			base, in.fallbackRefused = fb, refused
 		}
 		in.base = base
 	}
@@ -901,6 +1004,19 @@ func logTTFT(logger logr.Logger, input domain.AnalyzerInput, variant string, in 
 	bound, independent, pooled, floor, beta, rho, theta := nan, nan, nan, nan, nan, nan, nan
 	knee, onsetPrefill, onsetDecode := nan, nan, nan
 	engineWait, kvPullWait := nan, nan
+	// steps is the TTFT step by step (whatif.TTFT.Steps), the planner's
+	// rows, and fixedSeconds the fixed steps' sum that came off the target
+	// first: on the rate, or on its refusal where they alone reach it.
+	var steps string
+	fixedSeconds := nan
+	if t := p.at; t != nil {
+		steps = whatif.StepsWords(t.Steps)
+	}
+	if r := p.rate; r != nil && r.Basis.TTFT != nil && r.Basis.TTFT.FixedSeconds > 0 {
+		fixedSeconds = r.Basis.TTFT.FixedSeconds
+	} else if u := p.rateRefused; u != nil && u.Band != nil {
+		fixedSeconds = u.Band.Lo
+	}
 	if t := p.at; t != nil {
 		bound, independent, pooled, floor, beta = t.Seconds, t.Independent, t.Pooled, t.Floor, t.DecodeShare
 		rho, theta, knee = t.PrefillUtilization, t.WaitScale, t.PrefillKnee
@@ -951,7 +1067,7 @@ func logTTFT(logger logr.Logger, input domain.AnalyzerInput, variant string, in 
 		// The model's figures.
 		"bound", bound, "independent", independent, "pooled", pooled, "floor", floor, "beta", beta,
 		"rho", rho, "theta", theta, "processorSharing", in.processorSharing,
-		"engineWait", engineWait, "kvPullWait", kvPullWait,
+		"engineWait", engineWait, "kvPullWait", kvPullWait, "steps", steps, "fixedSeconds", fixedSeconds,
 		"fleetRate", fleetRate, "perReplicaRate", p.perReplica,
 		"prefillOnlyRate", prefillRate, "boundBy", boundBy, "knee", knee,
 		"onsetPrefill", onsetPrefill, "onsetDecode", onsetDecode, "flags", p.flags,
@@ -971,4 +1087,38 @@ func logTTFT(logger logr.Logger, input domain.AnalyzerInput, variant string, in 
 		"hopHeldPrompt", term.Hop.HeldPromptTokens, "hopRefused", string(term.HopRefused),
 		// Both calls' refusals.
 		"rateRefused", refusal(p.rateRefused), "ttftRefused", refusal(p.atRefused))
+	if p.at != nil && p.at.NonStreamed != nil {
+		logNonStreamed(log, input, variant, *p.at.NonStreamed)
+	}
+}
+
+// e2eTarget is the policy's end-to-end target for the requests sent with no
+// stream, zero with none (config.SLOPolicy.E2E).
+func e2eTarget(s *config.SLOPolicy) whatif.E2ETarget {
+	if s == nil || s.E2E == nil {
+		return whatif.E2ETarget{}
+	}
+	return whatif.E2ETarget{Seconds: s.E2E.Target.Seconds(), Percentile: float64(s.E2EPercentile()) / 100}
+}
+
+// logNonStreamed is the variant's non-streamed requests beside its TTFT line
+// (whatif.TTFT.NonStreamed): their share and output length as learned,
+// their end-to-end time at the current rate, and the end-to-end target's
+// verdict where the policy sets one. Its own line, so the TTFT line keeps
+// its fields.
+func logNonStreamed(log logr.Logger, input domain.AnalyzerInput, variant string, ns whatif.NonStreamed) {
+	nan := math.NaN()
+	target, percentile, at := nan, nan, nan
+	var unmet bool
+	if ns.Target.Set() {
+		target, percentile = ns.Target.Seconds, ns.Target.Percentile
+		if ns.Refused == "" {
+			at, unmet = ns.AtTarget, !ns.Met
+		}
+	}
+	log.Info("slo-ttft-nonstreamed",
+		"modelID", input.ModelID, "namespace", input.Namespace, "variant", variant,
+		"share", ns.Share, "outputTokens", ns.OutputTokens, "source", ns.Source, "measured", ns.MeasuredSeconds,
+		"generation", ns.Generation, "mean", ns.Mean, "p50", ns.P50, "p90", ns.P90, "p95", ns.P95,
+		"e2eTarget", target, "e2ePercentile", percentile, "e2eAtTarget", at, "e2eUnmet", unmet, "refused", ns.Refused)
 }

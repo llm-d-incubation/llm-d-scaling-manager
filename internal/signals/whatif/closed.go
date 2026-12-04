@@ -112,6 +112,19 @@ type Decode struct {
 	// a rate reads it stretched by 1/(1 - rho) at that rate. The zero value
 	// prices Line as it is, as the controller does.
 	Prefill PrefillShare
+	// FitTop is the highest fill among the readings Line was fitted on, 0
+	// where they are not known. Above it the line is an extrapolation of a
+	// slope no reading tested, and a slope fitted low under-reads the ITL
+	// there: on the 0.6B B-off staircase the slope-error gate's line read
+	// ITL 36% low at fill 0.83-0.87 and its knee 39% high. So the replica's
+	// slots stop at the fill FitTop holds (BoundFitTop, a lower bound:
+	// the knee is at least the rate the line carries there, and its error
+	// one-sided), where that is under the band's top and the batch cap.
+	// The capacity planner sets it; the controller leaves it 0, since a
+	// lower bound read while unsaturated never floors the controller
+	// (FloorOf): priced at its own top reading, a fleet held under that top
+	// reads a lower one at each window, and the count ratchets up.
+	FitTop float64
 }
 
 // BelowBand is how a Decode reads its line at a fill under the band's bottom.
@@ -356,22 +369,39 @@ type fullPoint struct {
 	extrapolated bool
 }
 
-// slotLimits is the lowest of the two limits on a replica's sequences
-// (LeastOf): the batch cap, which the engine's flags state, and the
-// sequences the band's top holds, floor(band.Hi*C/KVreq), which the line's
-// fit range sets. The batch cap is given first, so it names a tie. Where a
-// k2 was measured (SaturatedKV), the sequences it holds,
-// floor(SaturatedKV/KVreq), are the third, given last: a measured k2 names
-// the knee only where it is under both.
+// slotLimits is the lowest of the limits on a replica's sequences (LeastOf):
+// the batch cap, which the engine's flags state, the sequences the band's
+// top holds, floor(band.Hi*C/KVreq), which the policy's band sets, and the
+// sequences the line's top reading holds (fitTopSlots), a lower bound. The
+// batch cap is given first, so it names a tie, and the band's top before
+// the fit's. Where a k2 was measured (SaturatedKV), the sequences it holds,
+// floor(SaturatedKV/KVreq), are the last: a measured k2 names the knee only
+// where it is under the others.
 func (d Decode) slotLimits() Least {
 	limits := []Limit{
 		{By: BoundBatchCap, Value: float64(d.ReplicaCap), Source: LimitStated},
 		{By: BoundBandTop, Value: math.Floor(d.Band.Hi * d.CapacityTokens / d.KVPerRequest), Source: LimitDerived},
+		d.fitTopSlots(),
 	}
 	if d.SaturatedKV > 0 && Finite(d.SaturatedKV) {
 		limits = append(limits, Limit{By: BoundKVAtSaturation, Value: math.Floor(d.SaturatedKV / d.KVPerRequest), Source: LimitMeasured})
 	}
 	return LeastOf(limits...)
+}
+
+// fitTopSlots is the sequences the fill FitTop holds, floor(FitTop*C/KVreq)
+// and at least one, as a lower bound (BoundFitTop): the line was read up to
+// there. A FitTop at or under the band's bottom is read at the bottom: the
+// line is priced over the band at the least, as below it (lowestFill). Not
+// seen where FitTop is unknown (0), not finite, or at or above the band's
+// top, which then binds.
+func (d Decode) fitTopSlots() Limit {
+	top := d.FitTop
+	if !(top > 0) || !Finite(top) || top >= d.Band.Hi {
+		return NotSeen(BoundFitTop)
+	}
+	top = max(top, d.Band.Lo)
+	return Limit{By: BoundFitTop, Value: max(math.Floor(top*d.CapacityTokens/d.KVPerRequest), 1), Source: LimitLowerBound}
 }
 
 // full is the replica's saturation point. The knee and the admission chain

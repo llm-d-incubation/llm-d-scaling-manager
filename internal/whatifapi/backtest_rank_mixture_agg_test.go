@@ -131,7 +131,7 @@ func TestBacktest_RankMixtureAggRefusesPastTheKnee(t *testing.T) {
 	test := btEntry(t, r, "test", ts, tl, btConfig("H100"))
 	test.mixture = tc
 
-	req := BacktestRequest{TTFTModel: string(whatif.QueueRankMixtureAgg), RankMixtureMinFitWindow: "2h"}
+	req := BacktestRequest{TTFTModel: string(whatif.QueueRankMixtureAgg), RankMixtureMinFitWindow: "2h", RankMixtureAggChunked: new(false)}
 	out := btRun(t, fit, test, req)
 	require.NotNil(t, out.RankMixture)
 	require.Empty(t, out.RankMixture.Abstained)
@@ -199,7 +199,7 @@ func TestBacktest_RankMixtureAggPricesAtCompletionsWithNoArrival(t *testing.T) {
 	test := btEntry(t, r, "test", ts, tl, btConfig("H100"))
 	test.mixture = tc
 
-	out := btRun(t, fit, test, BacktestRequest{TTFTModel: string(whatif.QueueRankMixtureAgg), RankMixtureMinFitWindow: "2h"})
+	out := btRun(t, fit, test, BacktestRequest{TTFTModel: string(whatif.QueueRankMixtureAgg), RankMixtureMinFitWindow: "2h", RankMixtureAggChunked: new(false)})
 	require.NotNil(t, out.RankMixture)
 	require.Empty(t, out.RankMixture.Abstained)
 	from := btT0.Add(blind * btCycle)
@@ -238,7 +238,7 @@ func TestBacktest_RankMixtureAggTakesASourceWithNoPrefillVariant(t *testing.T) {
 	test.mixture = tc
 	fit.doc.Fleet.Prefill, test.doc.Fleet.Prefill = nil, nil
 
-	out := btRun(t, fit, test, BacktestRequest{TTFTModel: string(whatif.QueueRankMixtureAgg), RankMixtureMinFitWindow: "2h"})
+	out := btRun(t, fit, test, BacktestRequest{TTFTModel: string(whatif.QueueRankMixtureAgg), RankMixtureMinFitWindow: "2h", RankMixtureAggChunked: new(false)})
 	require.NotNil(t, out.RankMixture)
 	assert.Empty(t, out.RankMixture.Abstained)
 

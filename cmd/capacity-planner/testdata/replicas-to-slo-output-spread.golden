@@ -1,8 +1,8 @@
-knee            27.36 r/s   decode, batch cap binds at fill 0.680; OUTSIDE VALIDATED REGION (LineNearGate: an input the run did not price)
-operating rate  23.26 r/s   0.85 x knee (scaleUpThreshold)
-mean TPOT       3.34 ms     [2.19 .. 5.10]   line ols, observed fill up to 0.58; OUTSIDE VALIDATED REGION (arrivals not measured (Poisson assumed), measured at Ca^2 0.8 to 1.25)
+knee            25.12 r/s   decode, fit top binds at fill 0.574; OUTSIDE VALIDATED REGION (LineNearGate: an input the run did not price)
+operating rate  21.35 r/s   0.85 x knee (scaleUpThreshold)
+mean TPOT       3.14 ms     [1.93 .. 5.10]   line ols, observed fill up to 0.58; OUTSIDE VALIDATED REGION (arrivals not measured (Poisson assumed), measured at Ca^2 0.8 to 1.25)
 shape           IL 1000 OL 602 (measured, cycles 64-83), output spread D 1.304 (measured)
 engine          vLLM release not recorded
 line check      ok at another shape (rows at KV 3062 a request, priced at 1393): median 2.0% off the rate read, line high; 0 of 10 rows past 15%, worst 11.9%, fill 0.48-0.58, cycles 33-42; left out 17 on a ramp, 0 above the band, 0 older than 30m0s
-flags: LineNearGate (200/200); ExtrapolatedFill (fill 0.680, 0.101 above the readings); BatchBeyondFit (the decode line was fitted on up to 24 sequences a pod; this load runs about 64, so TPOT may read low and the decode knee high)
+flags: LineNearGate (200/200); BatchBeyondFit (the decode line was fitted on up to 24 sequences a pod; this load runs about 53, so TPOT may read low and the decode knee high)
 estimate from 46 readings (cycles 15-77) of a 83-cycle recording, not a guarantee; see basis (-o json)

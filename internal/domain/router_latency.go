@@ -14,8 +14,9 @@ type LatencyBucket struct {
 // The router's time to first token starts when the request reaches the router,
 // BEFORE flow-control admission, so it is the one server-side TTFT that
 // includes the router's queue -- the number a client's TTFT SLO is judged on.
-// Only streaming requests are counted: for a non-streaming response the router
-// records the whole request duration as its TTFT.
+// Only streaming requests are counted in the TTFT: for a non-streaming
+// response the router records the whole request duration as its TTFT, which
+// is kept apart (NonStreamedTTFTBuckets).
 type RouterLatency struct {
 	// WindowSeconds is the rate window the figures below were taken over.
 	WindowSeconds float64
@@ -60,6 +61,21 @@ type RouterLatency struct {
 	DecodePhaseTTFTCountRate float64         `learnrec:"omitzero"`
 	CoordinatorOverhead      float64         `learnrec:"omitzero"`
 	CoordinatorOverheadKnown bool            `learnrec:"omitzero"`
+
+	// NonStreamedTTFTBuckets, NonStreamedTTFTSumRate and
+	// NonStreamedTTFTCountRate are the same EPP histogram's
+	// streaming="false" series, from the decode-phase EPPs as the streamed
+	// one is: the requests sent with no stream, whose first byte is their
+	// whole response, so their TTFT is their end-to-end time. They are kept
+	// apart and never summed into the TTFT above, which stays the streamed
+	// one the SLO is judged on. The TTFT model reads them for the
+	// non-streamed share and its output length (prefill.StreamMixFit). Nil
+	// and zero with no such series or a failed query, and left out of a
+	// recording then, so a recording made before they existed is written
+	// again byte for byte.
+	NonStreamedTTFTBuckets   []LatencyBucket `learnrec:"omitzero"`
+	NonStreamedTTFTSumRate   float64         `learnrec:"omitzero"`
+	NonStreamedTTFTCountRate float64         `learnrec:"omitzero"`
 
 	// TPOTSumRate and TPOTCountRate are the rates of the streaming
 	// time-per-output-token histogram's _sum and _count. Their ratio is the

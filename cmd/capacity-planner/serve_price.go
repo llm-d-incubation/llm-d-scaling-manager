@@ -99,10 +99,15 @@ func (s *servedSources) Resolve(ctx context.Context, req whatifapi.InputsRequest
 // picks given req's, each of them resolved as Resolve resolves req at that
 // cycle, from the same replay (servedSources.ResolveCycles).
 func (s *servedSources) resolveAt(ctx context.Context, req whatifapi.InputsRequest, also func(cycle int) []int) (*whatifapi.Resolved, map[int]*whatifapi.Resolved, error) {
+	// The v3 parts are on unless the request turns them off (plannerPrefillV3).
+	v3 := plannerPrefillV3
+	if req.PrefillV3 != nil {
+		v3 = *req.PrefillV3
+	}
 	f := answerFlags{question: "serve", cycle: "last", model: req.Model, variant: req.DecodeVariant, prefillVariant: req.PrefillVariant,
 		serveSelfCheck: req.SelfCheck != nil && *req.SelfCheck,
 		seed:           whatif.DefaultResampling().Seed, vpPlateau: req.PrefillVPPlateau, hitAtCount: req.PrefillHitAtCount,
-		vpServiceLine: req.PrefillVPServiceLine, fLoadCurve: req.PrefillFLoadCurve, decodeLoopGain: req.DecodeLoopGain,
+		vpServiceLine: req.PrefillVPServiceLine, chunkedTailPS: req.PrefillChunkedTailPS, queueTail: req.PrefillQueueTail, prefillV3: v3, fLoadCurve: req.PrefillFLoadCurve, decodeLoopGain: req.DecodeLoopGain,
 		experimentalTTFT: req.ExperimentalTTFT || s.experimentalTTFT, set: map[string]bool{}, warn: s.warn, priceRouterWait: whatif.DefaultPriceRouterWait,
 		routerWaitInPrefill: plannerRouterWaitInPrefill, psOnsets: whatif.DefaultPSOnsets, chargeDecodeGate: whatif.DefaultChargeDecodeGate, imbalanceAcrossCounts: plannerImbalanceAcrossCounts, loadAwareRouter: whatif.DefaultPlannerLoadAwareRouter}
 
@@ -496,7 +501,7 @@ func (s *servedSources) resolved(ctx context.Context, f *answerFlags, st *learnr
 	}
 	pricer := &servedState{st: st, decodeVariant: f.variant, prefillVariant: f.prefillVariant, hint: f.hintSource(),
 		imbalanceAcrossCounts: plannerImbalanceAcrossCounts, loadAwareRouter: whatif.DefaultPlannerLoadAwareRouter,
-		experimentalTTFT: f.experimentalTTFT, vpServiceLine: f.vpServiceLine, fLoadCurve: f.fLoadCurve,
+		experimentalTTFT: f.experimentalTTFT, vpServiceLine: f.vpServiceLine, chunkedTailPS: f.chunkedTailPS, queueTail: f.queueTail, prefillV3: f.prefillV3, fLoadCurve: f.fLoadCurve,
 		decodeLoopGain: f.decodeLoopGain}
 	res := &whatifapi.Resolved{
 		Inputs:  inputsDoc(f, st, &variants[0], ps, fleets[0], info),
@@ -522,6 +527,26 @@ func (s *servedSources) resolved(ctx context.Context, f *answerFlags, st *learnr
 		// Another replay, so other inputs: never the id of the default's.
 		res.Inputs.PrefillHitAtCount = true
 		res.Content += "\x00" + hitAtCountFlag
+	}
+	if f.queueTail {
+		res.Inputs.PrefillQueueTail = true
+		// With v3 on (the default) the queue tail is on already: the same
+		// replay, so the same inputs.
+		if !f.prefillV3 {
+			// Another replay, so other inputs: never the id of the default's.
+			res.Content += "\x00" + queueTailFlag
+		}
+	}
+	// The v3 parts are the default (plannerPrefillV3): off is another
+	// replay, so other inputs, never the id of the default's.
+	res.Inputs.PrefillV3 = f.prefillV3
+	if f.prefillV3 != plannerPrefillV3 {
+		res.Content += "\x00" + prefillV3Flag + "=" + strconv.FormatBool(f.prefillV3)
+	}
+	if f.chunkedTailPS {
+		// Another replay, so other inputs: never the id of the default's.
+		res.Inputs.PrefillChunkedTailPS = true
+		res.Content += "\x00" + chunkedTailPSFlag
 	}
 	if f.vpServiceLine {
 		// Another replay, so other inputs: never the id of the default's.
@@ -575,6 +600,21 @@ type servedState struct {
 	// prefillVPServiceLine): the state was replayed with it, and every
 	// fleet read states it (statedOutside).
 	vpServiceLine bool
+	// chunkedTailPS is --prefill-chunked-tail-ps (the request's
+	// prefillChunkedTailPS): the state was replayed with it, a backtest
+	// states each step's prompt body (PricesChunkedTail), and every fleet
+	// read states it (statedOutside).
+	chunkedTailPS bool
+	// queueTail is --prefill-queue-tail (the request's
+	// prefillQueueTail): the state was replayed with it, a backtest
+	// states each step's prompt sizes (PricesQueueTail), and every fleet
+	// read states it (statedOutside).
+	queueTail bool
+	// prefillV3 is --prefill-v3 (the request's prefillV3, else
+	// plannerPrefillV3): the state was replayed with the v3 parts and the
+	// queue tail beneath them, and a backtest states each step's prompt
+	// sizes (PricesQueueTail). On by default, provisional.
+	prefillV3 bool
 	// fLoadCurve is --prefill-f-load-curve (the request's
 	// prefillFLoadCurve): the state was replayed with it, f is priced
 	// against the load, and every fleet read states it (statedOutside).
@@ -610,7 +650,7 @@ func (s *servedState) fleetAtImbalance(k whatifapi.Knobs, fixedF float64) (*serv
 		seed: whatif.DefaultResampling().Seed, set: map[string]bool{"ttft": true, "headroom": true}, warn: io.Discard,
 		decode: k.Decode, prefill: k.Prefill, headroom: k.Headroom, priceRouterWait: whatif.DefaultPriceRouterWait,
 		routerWaitInPrefill: plannerRouterWaitInPrefill, psOnsets: whatif.DefaultPSOnsets, chargeDecodeGate: whatif.DefaultChargeDecodeGate, imbalanceAcrossCounts: s.imbalanceAcrossCounts, loadAwareRouter: s.loadAwareRouter,
-		experimentalTTFT: s.experimentalTTFT, vpServiceLine: s.vpServiceLine, fLoadCurve: s.fLoadCurve,
+		experimentalTTFT: s.experimentalTTFT, vpServiceLine: s.vpServiceLine, chunkedTailPS: s.chunkedTailPS, queueTail: s.queueTail, prefillV3: s.prefillV3, fLoadCurve: s.fLoadCurve,
 		decodeLoopGain: s.decodeLoopGain}
 	set := func(name string) { f.set[name] = true }
 	if k.PromptTokens > 0 {
@@ -644,6 +684,8 @@ func (s *servedState) fleetAtImbalance(k whatifapi.Knobs, fixedF float64) (*serv
 		f.statedPromptMaxRatio = k.PromptMaxRatio
 		set("assume-prompt-cv")
 	}
+	f.statedPromptBody = k.PromptBody
+	f.statedPromptSizes = k.PromptSizes
 	if a.RouterHop != nil {
 		f.assumeRouterHop = seconds(*a.RouterHop)
 		set("assume-router-hop")
@@ -660,6 +702,7 @@ func (s *servedState) fleetAtImbalance(k whatifapi.Knobs, fixedF float64) (*serv
 		f.assumeITLB = seconds(*a.ITLB).String()
 		set("assume-itl-b")
 	}
+	f.e2eTarget = k.E2E
 	if k.ArrivalCV2 != nil {
 		f.arrivalCV2 = *k.ArrivalCV2
 		set("arrival-cv2")

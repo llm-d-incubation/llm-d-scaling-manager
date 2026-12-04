@@ -114,6 +114,16 @@ type MixtureStep struct {
 	// nil outside a TTFT combined from them; only the coordinator parts read
 	// it (RankMixtureOptions.CoordinatorParts).
 	Coordinator *CoordinatorParts
+	// NonStreamed is the step's non-streamed share, the router's TTFT
+	// observations with no streaming-TPOT one (1 - TPOT count / TTFT count,
+	// held to [0, 1]), read at the anchor where NonStreamedRead; and
+	// RouterBounds the anchor's router TTFT histogram's finite bounds,
+	// increasing. Set from a fit window's cycles (mixtureStepAt), not kept
+	// by the fit-step codec; only the aggregated chunked form reads them
+	// (RankMixtureOptions.AggChunked).
+	NonStreamed     float64
+	NonStreamedRead bool
+	RouterBounds    []float64
 }
 
 // minRankRate is the least rate a rank's means are read at: below it a
@@ -475,6 +485,11 @@ type RankMixtureOptions struct {
 	// (rank_mixture_agg_structural.go); off by default, and nothing
 	// without Agg.
 	AggStructural AggStructuralMode
+	// AggChunked fits the aggregated model's chunked-prefill step form
+	// alone (AggServiceChunkStep, rank_mixture_agg_chunked.go), with its fit
+	// window's minimum in data terms in place of MinSpreadSpan; off by
+	// default, and nothing without Agg.
+	AggChunked bool
 	// IdentSpread is the identifiability rule for v2's spread in place of
 	// a minimum fit window (RankMixtureSwitches.IdentSpread): where the
 	// folds do not solve for the spread (SpreadAtBound, or a fold at

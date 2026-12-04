@@ -76,9 +76,9 @@ tuning has been measured yet; when one is, its rows will print `validated on
 a holdout`.
 
 **The decode knee.** Inside its region (the row below) the decode knee read
-at most 10% high. Outside it, on the Qwen3-0.6B goldens, four
-knees read 15% to 96% high past the table's bound and two 42% and 22% low; the
-planner says the same 15% to 96%, and sizes at 99.1%, the highest they read before v0.14.1. `at-replicas` prints the label under the decode knee
+at most 10% high. Outside it, on the Qwen3-0.6B goldens, three
+knees read 30% to 91% high past the table's bound and two 47% and 36% low; the
+planner says the same 30% to 91%, and sizes at 99.1%, the highest they read before v0.14.1. `at-replicas` prints the label under the decode knee
 in its capacity table, says the 0.6B range under `not validated` only when
 the knee is outside, and sizes decode at the label's upper error inside the
 region, or at 99.1% outside it, beside the point answer
@@ -715,7 +715,37 @@ The backtest's `rankMixture.aggregated.classes` lists what was detected.
 
 - the prefill-token cost `c` or the KV term `A` is not identified;
 - the fit window does not price its own mean and p90;
-- the fit window is under 12 h.
+- the fit window is under 12 h (the chunked form below replaces this rule).
+
+**The chunked form** (off by default; `backtest --experimental-ttft=v2agg
+--rank-mixture-agg-chunked`, `rankMixtureAggChunked: true`, turns it on). It
+prices an aggregated pod's TTFT the way chunked prefill runs it. A
+step carries at most the step budget's tokens, and the running decodes take
+theirs first, so a prompt of U uncached tokens takes ceil(U / (budget -
+running decodes)) steps of the step time. Its TTFT is the step in progress,
+a first-come wait for the prompts ahead of it, those steps, and the router's
+remainder. Every term is one the model already reads:
+
+- the step time is the aggregated step line at the pod's rate;
+- the budget is `--max-num-batched-tokens`, or the engine's own default where
+  the flags state none; with no flags read, aggregated TTFT is unsupported
+  and the backtest says so;
+- the running decodes are Little's law on the step time, each taking one
+  token plus the drafts it verifies (`num_speculative_tokens`).
+
+A rate past the aggregated knee is refused as saturated: the knee is the
+lowest of the KV fill, `--max-num-seqs` and the step budget. Its fit window's
+minimum is in data terms, not hours: 24 steps that read their prefill tokens
+a step, spread by a cv of 0.1 or more. Percentiles are read off the router
+histogram's bounds, as the measured ones are, and a share of non-streamed
+requests (read as the router's TTFT count less its TPOT count) gets its first
+token at the end of its generation. `rankMixture.aggregated.chunked` reports
+what it read. It failed its pre-registered score on the aggregated DEV
+recordings (issue #636): on every split it read its own fit window's mean
+TTFT at 0.35 to 0.89 of measured, so by its own check it abstained and
+priced no step. So the planner's default answers aggregated TTFT as
+unsupported, and the controller publishes the reason
+`aggregated-unsupported`.
 
 **What it does not price.** Most of an aggregated fleet's TTFT can lie outside
 the engine: router TTFT less engine TTFT, which no recorded series measures.

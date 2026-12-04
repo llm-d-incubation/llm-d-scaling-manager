@@ -53,9 +53,14 @@ func describe(r Result) string {
 		// Kappa is the loop's condition number and moves no figure; the
 		// pins predate it too.
 		basis.Kappa = nil
+		// DecodeBand is a decode figure's class band and moves no figure;
+		// the pins predate it too.
+		basis.DecodeBand = nil
 		out := fmt.Sprintf("answer %v flags %v band %s basis %+v ttft %s sensitivity %s",
 			v.Value, v.Flags, followed(v.Band), basis, followed(v.Basis.TTFT), followed(v.Sensitivity))
-		for _, unset := range []string{" Batch:<nil>", " LoopGain:<nil>", " Kappa:<nil>"} {
+		// FixedSeconds is the fixed steps' sum, 0 with no steps (TTFT.Steps),
+		// and moves no figure; the pins predate it too.
+		for _, unset := range []string{" Batch:<nil>", " LoopGain:<nil>", " Kappa:<nil>", " DecodeBand:<nil>", " FixedSeconds:0"} {
 			out = strings.Replace(out, unset, "", 1)
 		}
 		return out
@@ -65,7 +70,15 @@ func describe(r Result) string {
 		// PrefillWork splits OwnPrefill for the planner's concurrency and
 		// moves no figure; the pins predate it, so it is left out of them.
 		v.Parts.PrefillWork = 0
-		return strings.Replace(fmt.Sprintf("ttft %+v sensitivity %s", v, followed(s)), " PrefillWork:0", "", 1)
+		// Fallback is nil on the model's own figure; the pins predate it.
+		out := fmt.Sprintf("ttft %+v sensitivity %s", v, followed(s))
+		// The bucket read's continuous figure, the streamed figure, the
+		// non-streamed part and requests and the steps are unset with no measured laws
+		// and no learned rest, and move no figure; the pins predate them.
+		for _, unset := range []string{" PrefillWork:0", " Continuous:0 Streamed:0", " NonStreamed:<nil>", " NonStreamed:0", " Steps:[]", " Fallback:<nil>"} {
+			out = strings.Replace(out, unset, "", 1)
+		}
+		return out
 	default:
 		return fmt.Sprintf("%T %+v", r, r)
 	}

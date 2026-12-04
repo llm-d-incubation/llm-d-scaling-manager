@@ -18,7 +18,7 @@ target into a scaling policy.
 | Who | Series or field | Starts and ends | Streaming | Window | Statistic |
 | --- | --- | --- | --- | --- | --- |
 | **Client** (a benchmark such as guidellm, or your application) | its own per-request records | TTFT: from sending the request to the first token received, network, router queue and engine queue included. TPOT: the rest of the request over its output tokens after the first | needs streaming for TTFT and TPOT | the client's run | whatever the client reports: mean, median, p90, p99 over requests |
-| **Router** (llm-d EPP) TTFT | `llm_d_epp_request_ttft_seconds` | from the router receiving the request to the first token it relays; includes the router's flow-control queue, excludes the client's network | `streaming="true"` only; recorded when the stream ends | the SLO analyzer reads 5 minutes | per request; the SLO analyzer reads a percentile from the histogram buckets, interpolated between bucket bounds |
+| **Router** (llm-d EPP) TTFT | `llm_d_epp_request_ttft_seconds` | from the router receiving the request to the first token it relays; includes the router's flow-control queue, excludes the client's network | `streaming="true"` only; recorded when the stream ends. The `streaming="false"` series (a request sent with no stream: its whole duration) is read apart, for the non-streamed share and their end-to-end time, never into the TTFT | the SLO analyzer reads 5 minutes | per request; the SLO analyzer reads a percentile from the histogram buckets, interpolated between bucket bounds |
 | **Router** (llm-d EPP) TPOT | `llm_d_epp_request_streaming_tpot_seconds` | per request, the time after the first token over the tokens after it | streaming responses that carry `usage` only | the SLO analyzer reads 5 minutes | per request; the SLO analyzer reads the mean over requests (sum over count), each request counted once |
 | **Engine** (vLLM) TTFT | `vllm:time_to_first_token_seconds` | from the engine receiving the request to its first token; includes the engine's own queue, excludes the router | all requests | the controller reads 1 minute per pod | per request; the controller reads the mean over requests |
 | **Engine** (vLLM) ITL | `vllm:inter_token_latency_seconds` | one value per decode step per running request; with speculative decoding a step emits several tokens, so one value covers several | all requests | the saturation analyzer reads 1 minute per pod | the mean over intervals: a long request weighs more than a short one. Saturation divides it by the tokens a step emits, so its line is per token |
@@ -50,6 +50,15 @@ target into a scaling policy.
 - **A client's figures are longer again,** by its network, and are over the
   client's own run, not a 5-minute window. To score what users got, score the
   client's records.
+- **The operational dashboard's raw TTFT and ITL panels are not the scored
+  series.** Its "TTFT p95 (EPP)" panel reads `llm_d_epp_request_ttft_seconds`
+  with no `streaming="true"` filter, so non-streamed requests (their whole
+  duration) are mixed in, and it sums every EPP, so on a P/D fleet with
+  per-role EPPs a request is counted twice. Its ITL p95 panel reads
+  `llm_d_epp_request_ntpot_seconds`, the normalized time per output token,
+  not the TPOT above. The SLO analyzer and the capacity planner score the
+  router's streamed TTFT and its TPOT as the table says. Use the panels for
+  trends, not to check a figure against the target.
 - **Speculative decoding** emits several tokens per engine step. The engine's
   ITL is then the step time, and saturation corrects it to a time per token
   with the accepted draft tokens. The router's TPOT is per token already.

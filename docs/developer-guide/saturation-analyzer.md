@@ -1088,6 +1088,22 @@ The rest is the backtest's 5% grid on the step's lengths (1000 is priced as
 1021, `shapeKnob`), worth another 10% of fill there, and a lifted line 4%
 over the A phases' ITL at their fill.
 
+The planner prices a decode request it is asked about at another shape (a
+backtest step's lengths, or `--assume-input-tokens`) at the resident KV
+reading (`learnreplay.ResidentKV`) times the asked context over the measured
+one, so the engine's KV beyond the context is kept as a factor. The reading is
+taken on rows in the ITL band only. `saturation.SwitchKVResidentOwnContext`,
+planner-only (off from the constructor, on in `learnreplay.PlannerSwitches`),
+reads that factor against the context of the same rows
+(`ResidentKV.Overhead`, each row at its short-window lengths where it read
+them, `fleet.ResidentLengths`), not the window's shape over every row. On a
+fleet whose shapes alternate, only one shape may reach the band. On an MTP
+recording, the parent priced a factor of 2.97 that no engine holds into every
+step. The switch acts on a variant whose engine flags state
+`num_speculative_tokens` only (issue
+llm-d-incubation/llm-d-scaling-manager#555), the class it was found and scored
+on; every other variant keeps the window's factor.
+
 Three more planner-only switches, all off, price the decode side; the analyzer
 accepts them and does not read them. `saturation.SwitchDecodeBurstFill`
 (issue llm-d-incubation/llm-d-scaling-manager#291) reads a decode's TPOT at

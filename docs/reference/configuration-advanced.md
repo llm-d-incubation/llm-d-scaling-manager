@@ -86,16 +86,20 @@ analyzer's constructor, what a released controller runs with while
 `learnreplay.PlannerSwitches`, what the planner replays a recording with;
 *not listed* means the planner leaves it at the constructor's value. The
 values were read from code, not typed: the constructors' `SwitchValues()`
-and `PlannerSwitches()` at the release commit. None of them is on in the
-controller by default.
+and `PlannerSwitches()` at the release commit. One of them was on in the
+controller by default at v0.14.0: `slo-class-table`. Four more are on in
+the controller from v0.14.1, where they only change a figure the controller
+publishes, not a replica count; the *Controller* column says so.
 
 | Switch | Analyzer | Controller | Capacity planner | What it does on |
 | --- | --- | --- | --- | --- |
 | `decode-at-planner-fill` | saturation | off | on | A live decode replica is priced at the fill the planner prices decode at, not at k2, once it has gone `plannerRules.recentSaturation` without a saturation reading. k2 is still computed and stored. |
 | `decode-fallback-line` | saturation | off | on | Where the decode line has no full fit (`NoLine`, `PinnedDefaultB`), the planner prices decode on a line through the floor read below the band with the slope of its readings, and gives every decode figure on it a calibrated band (flag `DecodeFallbackLine`). Provisional. The controller does not read it. |
+| `decode-class-prior` | saturation | off | on | A cold start's decode, with no ITL line of its own and none to borrow, is priced from its first cycle on its model class's prior: a line through its latest readings with the slope over intercept its class holds (the decode engine's MoE class). The controller prices it at the band's safe end (mu divided by the prior's band factor), so the warm-up asks for more replicas, not fewer. The planner uses the same prior where even the fallback line cannot price decode (flag `DecodeClassPrior`). Provisional. |
+| `decode-fallback-band-class` | saturation | off | on | A figure on the decode fallback line carries the band calibrated for its decode engine's MoE class, else the pooled one, marked wide where the class had fewer than 5 recording clusters. Off, it carries the single band. The controller does not read it. |
 | `floor-trust-on-shrinking-queue` | saturation | off | on | While a role's queue shrinks, its arrival rate is trusted in full, so the floor does not lag a drop. |
 | `itl-aggregated-prefill-share` | saturation | off | off | Takes an aggregated pod's prefill share out of the running-sequence ITL line. Does nothing without `itl-sequence-axis`. |
-| `itl-band-conformal` | saturation | off | on | The planner widens a TPOT's ITL band by the conformal quantile calibrated for the fleet's class. The controller prices no ITL band from it. |
+| `itl-band-conformal` | saturation | off | on | The planner widens a TPOT's ITL band by the quantile of held-out error calibrated for the decode engine's MoE class (held-out coverage 0.79 on `moe-ep`, 0.80 on `unknown`, against 0.80). The controller prices no ITL band from it. |
 | `itl-band-intercept` | saturation | off | on | The planner's bootstrap bands include the error of a pinned ITL line's intercept. The controller prices no band from it. |
 | `itl-line-row-weighted` | saturation | off | off | Weights each reading of the ITL line by its replica's token rate. Failed its check; leave it off. |
 | `itl-sequence-axis` | saturation | off | off | Fits the decode ITL line by running sequences where the KV fill cannot carry it. Missed its check; leave it off. |
@@ -105,14 +109,14 @@ controller by default.
 | `share-split-capped-backlog` | saturation | off | not listed (off) | The utilization share splits a short budget with each engine queue capped. The planner runs no share split. |
 | `start-keeps-admitted-starts` | saturation | off | on | Keeps a role's recent replica starts, so the day plan's lead reads their 90th percentile. |
 | `step-budget-prompt-reading` | saturation | off | on | The step-budget class also reads prompts longer than the budget. Reported only. |
-| `slo-class-table` | slo | off | on | The v2 latency models are chosen by the planner's per-class table. |
+| `slo-class-table` | slo | **on** | on | The v2 latency models are chosen by the planner's per-class table. On in the controller after its controller check passed (10 figures, no count moved). |
 | `slo-latency-estimates` | slo | off | on | Publishes the calibrated band `llmsm_slo_predicted_band_seconds` beside the v2 figures. |
 | `slo-online-latency` | slo | off | on | The online learner publishes a TTFT and a TPOT every cycle (`learner="online"`). |
-| `slo-tpot-below-band` | slo | off | on | The TPOT mean below the ITL band is read the way the planner reads it. |
+| `slo-tpot-below-band` | slo | **on** (v0.14.1; reports only) | on | The TPOT mean below the ITL band is read the way the planner reads it. |
 | `slo-v2-coordinator-parts` | slo | off | off | Fits each step of the TTFT behind an llm-d coordinator as its own part of the v2nl-line recipe. Needs `slo-v2-nl-line`. Not validated. |
-| `slo-v2-empty-gate-abstains` | slo | off | on | A v2 fit whose held-out folds scored no step does not pass its gate. |
+| `slo-v2-empty-gate-abstains` | slo | **on** (v0.14.1; reports only) | on | A v2 fit whose held-out folds scored no step does not pass its gate. |
 | `slo-v2-fit-p90-closure` | slo | off | off | Closes the v2 fit window's own p90 gap and floors its constant. Not validated. |
-| `slo-v2-held-out-fold-spread` | slo | off | on | The v2 held-out folds are priced at a spread fitted inside each fold. |
+| `slo-v2-held-out-fold-spread` | slo | **on** (v0.14.1; reports only) | on | The v2 held-out folds are priced at a spread fitted inside each fold. |
 | `slo-v2-kv-hold` | slo | off | on | A mode of the v2nl-line TTFT recipe. Needs `slo-v2-nl-line`. |
 | `slo-v2-kv-wait-mean` | slo | off | off | Fits the v2 KV-deferral wait to the engines' measured queue-time mean. Not validated. |
 | `slo-v2-measured-shape` | slo | off | off | Draws the v2 non-queue shape from its measured parts. Not validated. |
@@ -123,27 +127,44 @@ controller by default.
 | `slo-v2-structural` | slo | off | off | Prices the v2 TTFT from its structural parts. Not validated. |
 | `slo-v2-structural-level` | slo | off | off | Moves the v2 TTFT's mean onto the structural level. The planner's backtests turn it on by default; its fleet pricing and the replay do not. |
 | `slo-v2-window-evidence` | slo | off | not listed (off) | Keeps each model's v2 window in a ConfigMap across a restart, with `LEARNED_STATE_SNAPSHOT` on. No planner side. |
-| `spec-accepted-at-most-k` | slo | off | on | Withholds speculative-decoding rows whose accepted drafts per step read above `num_speculative_tokens`. |
+| `spec-accepted-at-most-k` | slo | **on** (v0.14.1; reports only) | on | Withholds speculative-decoding rows whose accepted drafts per step read above `num_speculative_tokens`. |
 
 #### Switches added in v0.14.1
 
-Read as the v0.14.0 table above. *Provisional* means on by default on its
+The columns mean what they do in the v0.14.0 table above: *Controller* is
+the analyzer's constructor and *Capacity planner* is
+`learnreplay.PlannerSwitches`, read from code at the release commit. On in
+the controller by default: `k2-derived-window-median`, `cap-at-memory` and
+the two step-budget switches, which move counts, and the fixes at the end of
+the table, which only change figures. *Provisional* means on by default on its
 pre-registered evidence, and turned back off if a held-out day shows it
-worse.
+worse. The shared knee's other switches are off in both until a scored check
+backs them.
 
 | Switch | Analyzer | Controller | Capacity planner | What it does on |
 | --- | --- | --- | --- | --- |
-| `k2-derived-window-median` | saturation | **on (provisional)** | off | Prices each replica's derived k2 (P3) at the median of its readings over the last 10 minutes, outliers past 3 scaled MADs dropped, not at one cycle's figure. Replayed as shipped over five production P/D days: no fold moved the wrong way, and decode's ask reversed 33% less often. Listed off in the planner: with the planner's recipe it missed the reversal bar. The cost is lag: a real change in the fleet's shape reaches the price after about half the window. Turn it off with `k2-derived-window-median=false`. |
+| `k2-derived-window-median` | saturation | **on (provisional)** | off | Prices each replica's derived k2 (P3) at the lower of this cycle's reading and the median of the variant's readings (all its replicas pooled) over the last 10 minutes, outliers past 3 scaled MADs dropped. A fall in capacity is priced at once; a rise reaches the price after about half the window. The median alone, replayed as shipped over five production P/D days, moved no fold the wrong way and cut decode's ask reversals by 33%; the lower-of rule keeps that damping on rises only. Listed off in the planner: with the planner's recipe it missed the reversal bar. Turn it off with `k2-derived-window-median=false`. |
 | `decode-fill-mean-kv` | saturation | off | off | Charges decode its mean KV where the planner's fill prices it. Failed its check; leave it off. |
-| `itl-line-mean-fill-se-gate` | saturation | off | on | Reads a decode group's ITL as one reading at its minute-mean fill, takes the full line when the slope's standard error is under 5% of it (not when the fill spreads 0.30), from 30 minutes of readings, with the band's floor at 0.05 where the policy states none. Moves every decode line. Provisional. With it on, the self-check on the Qwen3-32B staircase's warm-up reads inconsistent on TTFT (3 of 7 steps within 20%). The controller does not read it yet (issue #169). |
+| `itl-line-mean-fill-se-gate` | saturation | off | on | Reads a decode group whose engines step in lockstep (a MoE engine over data-parallel ranks) as one reading at its minute-mean fill, and a group of independent engines (a dense model) engine by engine; takes the full line when the slope's standard error is under 5% of it (not when the fill spreads 0.30), from 30 minutes of readings, with the band's floor at 0.05 where the policy states none. Moves every decode line. Provisional. With it on, the self-check on the Qwen3-32B staircase's warm-up reads inconsistent on TTFT (3 of 7 steps within 20%). The controller does not read it yet (issue #169). |
+| `slo-ttft-fallback-band` | slo | off | on | Where the TTFT model refuses for want of V_P (`NoPrefillCapacity`, the served peak of Pods that never queued for compute included) or of a (`NoFixedLatency`), or past a knee priced from a lower bound of V_P (`PastLowerBoundKnee`), prices the TTFT anyway with V_P and a from the prefill engines' own request timing, flagged `TTFTFallback` and the refusal it stands in for, with a band of 1.57x either way; a rate is sized on the band's upper side. Provisional: the band was calibrated on one P/D fleet, where the figure read low and held-out days fell short. In the controller it also needs `prefill-a-engine-timing`. Provisional; reads low (0.71-0.80 of measured on DEV); the band under-covers. Where `slo-ttft-prefill-v3` prices, v3 answers and the fallback does not stand in. |
 | `slo-v2-share-load-curve` | slo | off | on | v2 reads the busiest prefill rank's share over the mean against the load per rank on its fit window, and prices the share profile at the load asked, held inside the loads the window read. Provisional: it passed a pre-registered cross-validation on production recordings of one P/D fleet at one pod count. The planner's `backtest --rank-mixture-share-load-curve=false` turns it off there. The controller does not read it yet (issue #169). |
 | `cap-at-memory` | saturation | **on** | on | Caps a replica's saturated completion rate at the rate where a pod's memory (the engine's, or a request-path pod's) reaches its limit less 5%, fitted from the working set against the pod's request rate. Stated and exact: past the limit the pod is killed. Needs cAdvisor and kube-state-metrics; without them nothing moves. |
-| `cap-at-cpu` | saturation | off | on | Caps the same rate where a pod's CPU reaches the onset of throttling. Reported only in the controller (`bound_by="cpu"` names it) until a fleet measures an onset. |
-| `cap-at-kv-transfer` | saturation | off | on | Caps the same rate at the KV transfer row's knee, with `planner-kv-transfer`. Off until its lab run passes. |
-| `planner-kv-at-saturation` | saturation | off | on | Holds the planner's decode knee to the KV a replica held where a queue stood (the controller's measured k2, which the controller already floors on). |
-| `planner-kv-transfer` | saturation | off | on | Learns each variant's KV transfer (bytes a token, the link's onset, and a capacity that only rises) where its arguments name a connector or an offload, and reads it as a resource row. |
-| `planner-kv-tier` | slo | off | on | Lowers the prefill knee by the CPU KV tier's hit at the rate priced, where the tier's hit was read falling with its store rate; a lower bound elsewhere. |
+| `cap-at-cpu` | saturation | off | off | Caps the same rate where a pod's CPU reaches the onset of throttling. Off in both: the CPU row reports, and a row that shows an onset is flagged `OnsetUnvalidated`, because the onset detector read a CPU onset that was not there on the lab curves. `bound_by="cpu"` still names it. |
+| `cap-at-kv-transfer` | saturation | off | off | Caps the same rate at the KV transfer row's knee, with `planner-kv-transfer`. Off in both: the onset detector missed the transfer's saturation on the lab curves, so no cap rests on it yet. |
+| `planner-kv-at-saturation` | saturation | off | off | Holds the planner's decode knee to the KV a replica held where a queue stood (the controller's measured k2, which the controller already floors on). Off in the planner too until a scored check: it moves planner decode counts on any fleet that has saturated before. |
+| `planner-kv-transfer` | saturation | off | off | Learns each variant's KV transfer (bytes a token, the link's onset, and a capacity that only rises) where its arguments name a connector or an offload, and reads it as a resource row. Off in both until a scored check; lab networks differ from production ones. |
+| `planner-kv-tier` | slo | off | off | Lowers the prefill knee by the CPU KV tier's hit at the rate priced, where the tier's hit was read falling with its store rate; a lower bound elsewhere. Off in both: its scored check could not run (the lab pair was aggregated and exported no residency histograms). |
 | `mu-at-step-budget`, `slo-cap-at-step-budget` | saturation, slo | **on** (was off) | **on** (was off) | Holds the derived mu and the slo batch to the batch the step budget runs: budget / ((1 + k) + d + P (1 + a) / O), with k the drafts a step, d 1 for a draft model, P the computed prompt and O the output a request, and a the accepted drafts a step the engine reads live (an unread acceptance reads 0, the higher cap). On a lab staircase it read three budgeted arms within 2%, and a held-out arm, predicted before its data, at +2.9% (43.6 running against 42.4); ceil(budget / (1 + k)) read 17% to 50% high. Moves nothing on an engine whose budget holds its batch cap. |
+| `slo-ttft-stream-split` | slo | off | on | Requests sent with no stream leave the TTFT, which is the streamed requests' alone, and their end-to-end time is priced beside it (`TTFT.NonStreamed`) from the non-streamed share and output length, read off the EPPs' `streaming="false"` TTFT series, else a coordinator's client TTFT. Judged only against an end-to-end target (`--e2e`, `slo.e2e`). Sizing on that target stays off: its score failed. On a fleet with no non-streamed series the streamed TTFT is unchanged (byte-identical on 10 of 10 fold outputs). |
+| `slo-ttft-prefill-queue-tail` | slo | off | **on, beneath v3 only** | Prices the prefill side from the measured prompt sizes, the long prompts' slots and the slot wait as a mixture. On in the planner only as the prerequisite of `slo-ttft-prefill-v3`, which prices on top of it. Alone it failed three pre-registered scores: the planner's `--prefill-v3=false` turns both off, and `--prefill-queue-tail` with `--prefill-v3=false` reads outside the validated region. |
+| `kv-resident-own-context` | saturation | off | on | On a speculating decode (`num_speculative_tokens` > 0), the planner scales the resident KV reading by its own rows' context, not the window's: a factor read across shapes no engine holds is not priced into every step. Held-out check passed. The controller prices each cycle's reading on its own rows and does nothing with it. |
+| `step-budget-decode-reading` | saturation | off | on | The planner's step-budget class reads a decode pool by the tokens its steps scheduled (requests a step times 1 + k, plus the computed prompt), so a decode pool no longer reads unknown. Report only; the controller does not read it. |
+| `slo-ttft-prefill-v3` | slo | off | **on (provisional)** | The prefill side's v3 parts: a request's whole prompt prices its front and the rest's prompt-linear steps together, the decode pod's TTFT is priced in its measured shape, and the engine queue is one law on the occupancy (without the front) and the load path's busy share. Needs `slo-ttft-prefill-queue-tail`, which it turns on. Provisional: DEV-validated (pre-registration `56f23e0a`, amendments `1b81e42d` and `26176624`, scored 2026-12-04), sealed confirmation pending. Caveats: the prompt term adds about 0 on two folds; every figure carries `QueueRankPrior` (the queue's rank with the prompt is the prior), so its band is 1.8x wider; the margins are thin on the top-load fold. The sealed scoring confirms it or reverts it before the v0.14.1 tag. Each figure it prices is flagged `PrefillV3` and says it is provisional. Turn it off with the planner's `--prefill-v3=false`. The controller does not read it yet (issue #169). |
+| `slo-ttft-chunked-tail-ps` | slo | off | off | Prices the prompts past the prefill step budget as processor sharing and the body as first come. Failed its score; leave it off. |
+| `slo-v2-agg-chunked` | slo | off | off | Fits the aggregated TTFT in its chunked-prefill step form. Failed its score; an aggregated TTFT is reported unsupported instead. |
+| `saturation-decode-owes-router-backlog` | saturation | off | not listed (off) | On a P/D fleet, charges decode its share of the router queue at the rate prefill hands it on. Not validated; off until a P/D run checks it. |
+| `slo-ttft-hop-unqueued` | slo | **on** (v0.14.1; reports only) (was off) | on | The router hop counts only from windows whose prefill pods held no queue, so queue time is not read as hop. |
+| `prefill-a-low-load-per-rank`, `prefill-a-low-load-by-rate`, `prefill-a-median-overhead` | saturation | **on** (v0.14.1; reports only) (was off) | on | The fixed latency `a` of the prefill TTFT: the low-load test per engine rank, by the cluster's service time rather than the minute's own, and the median overhead rather than the least. Each fixes an estimator bias. `a` feeds only the TTFT, which the controller publishes. |
 
 Experimental, for shadow runs: run the controller with `passive: "true"` until
 the switches have been validated. A switch can change the replica counts the

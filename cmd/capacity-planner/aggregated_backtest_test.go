@@ -164,19 +164,28 @@ func TestAggregatedBacktest_RefusesTPOTNamingTheFill(t *testing.T) {
 // Where the aggregated pods' line prices, the backtest prices TPOT from it:
 // the 0.6B staircase (B on) at its own fill, its pinned-B line read through
 // the floor's B as --assume-itl-b floor states it, prices the mean TPOT of
-// every judged step.
+// every judged step under the knee; a step at or past the knee, held at the
+// line's top reading (whatif.BoundFitTop), is refused as saturated, not
+// priced off the line past its readings.
 func TestAggregatedBacktest_PricesTPOTFromTheDecodeLine(t *testing.T) {
 	r := backtestOf(t, "--recording", aggregatedRecording(t, stairBOn, 1), "--split", "50%", "--assume-itl-b", "floor")
-	judged := 0
+	judged, priced := 0, 0
 	for _, st := range r.Steps {
 		if st.Excluded != "" {
 			continue
 		}
 		judged++
 		require.NotNil(t, st.TTFT[0].Predicted.Refused)
-		assert.NotNil(t, st.TPOT[0].Predicted.Value, "the mean TPOT is priced: %+v", st.TPOT[0].Predicted.Refused)
+		p := st.TPOT[0].Predicted
+		if p.Value != nil {
+			priced++
+			continue
+		}
+		require.NotNil(t, p.Refused)
+		assert.Equal(t, string(whatif.Saturated), p.Refused.Reason, "the mean TPOT is priced, or past the knee: %+v", p.Refused)
 	}
 	require.Positive(t, judged, "steps judged: %s", r.Excluded)
+	assert.Positive(t, priced, "the steps under the knee are priced")
 }
 
 // The fit and the test must be the same kind of fleet: an aggregated fit

@@ -92,11 +92,6 @@
           "answer": {
             "value": 18.304829561055996,
             "unit": "r/s",
-            "band": {
-              "lo": 4.149176686772696,
-              "hi": 20.578180713865155,
-              "blocks": 2
-            },
             "kappa": 2.6821062456786438,
             "basis": {
               "fill": 0.795841134150669,
@@ -151,17 +146,16 @@
             "value": 0.012892677169388963,
             "unit": "s",
             "band": {
-              "lo": 0.008310547489080337,
-              "hi": 0.01995069741617223,
-              "blocks": 2,
+              "lo": 0.008020168959287,
+              "hi": 0.020725389382427746,
               "calibration": {
-                "cell": "R=pd,L=short",
+                "cell": "M=unknown",
                 "statistic": "mean",
-                "logQuantile": 0.4129,
+                "logQuantile": 0.4747,
                 "coverage": 0.8,
-                "heldOutCoverage": 0.732,
-                "clusters": 6,
-                "figures": 338,
+                "heldOutCoverage": 0.801,
+                "clusters": 16,
+                "figures": 610,
                 "calibration": "class"
               }
             },
@@ -243,6 +237,7 @@
         "decodePerStep": 8.627566545897512,
         "flowControl": "off, inferred",
         "assumed": [
+          "no prompt sizes with a typed prompt cv (--prefill-queue-tail)",
           "prompt 8000 tokens (--assume-input-tokens)",
           "prompt cv 0.0577 (--assume-prompt-cv)",
           "flow control off (no queue series)",

@@ -39,7 +39,7 @@ func TestBandInterceptSwitch(t *testing.T) {
 	}
 	// The figures from the planner's golden before the switch
 	// (replicas-to-slo-worked-json.golden at the parent of #307's change).
-	if want := (wireBand{Lo: 0.0036463320177845945, Hi: 0.0036982043841233066}); *a.Band != want {
+	if want := (wireBand{Lo: 0.0030771587866877115, Hi: 0.0031251817515946904}); *a.Band != want {
 		t.Errorf("off: band %+v, want the band before the switch %+v", *a.Band, want)
 	}
 	if strings.Contains(offJSON, `"blocks"`) {

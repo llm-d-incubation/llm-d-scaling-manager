@@ -9,8 +9,10 @@ import (
 )
 
 // overlappingMinutes is n one-minute rates of a steady Poisson stream of
-// rate r, read every step seconds: consecutive windows share 60 - step
-// seconds of arrivals.
+// rate r, read every step seconds as Prometheus reads rate(...[1m]) at a
+// ScrapeSeconds scrape: the arrivals over the CountedWindowSeconds the
+// minute's samples span, divided by it. Consecutive readings share
+// CountedWindowSeconds - step seconds of arrivals.
 func overlappingMinutes(rng *rand.Rand, n int, r, step float64) []float64 {
 	span := RateWindowSeconds + float64(n-1)*step
 	var at []float64
@@ -22,20 +24,21 @@ func overlappingMinutes(rng *rand.Rand, n int, r, step float64) []float64 {
 		lo := float64(i) * step
 		k := 0
 		for _, t := range at {
-			if t >= lo && t < lo+RateWindowSeconds {
+			if t >= lo+ScrapeSeconds && t < lo+RateWindowSeconds {
 				k++
 			}
 		}
-		out[i] = float64(k) / RateWindowSeconds
+		out[i] = float64(k) / CountedWindowSeconds
 	}
 	return out
 }
 
 // The sample variance of 20 one-minute rates read 15 s apart holds about
-// 0.86 of the counting variance r/60, as CountingShare says; readings a
-// window or more apart hold all of it (#295).
+// 0.90 of the counting variance r/45, as CountingShare says; readings a
+// span or more apart hold all of it (#295).
 func TestCountingShare(t *testing.T) {
-	assert.InDelta(t, 0.855, CountingShare(20, 15), 0.001)
+	assert.InDelta(t, 0.902, CountingShare(20, 15), 0.001)
+	assert.Equal(t, 1.0, CountingShare(20, 45))
 	assert.Equal(t, 1.0, CountingShare(20, 60))
 	assert.Equal(t, 1.0, CountingShare(20, 0), "no clock: all of it")
 	assert.Equal(t, 1.0, CountingShare(1, 15))
@@ -55,7 +58,7 @@ func TestCountingShare(t *testing.T) {
 		}
 		sum += ss / 19
 	}
-	got := sum / buckets / (r / RateWindowSeconds)
+	got := sum / buckets / (r / CountedWindowSeconds)
 	assert.InDelta(t, CountingShare(20, 15), got, 0.03, "the simulated share")
 }
 

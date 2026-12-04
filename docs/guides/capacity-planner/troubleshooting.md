@@ -45,7 +45,7 @@ and under **Inputs**; the API puts it in `refused`.
 | `NoLine` | No inter-token latency line to price TPOT from. | Record a window in which decode's KV-cache use spans 0.30 or more between 0.15 and 0.80 full. If the recording has later cycles, answer at one where the line is learned (`--cycle N`, the page's **Cycle** box); the refusal offers this only when one exists ([what the line needs](metrics.md#what-your-prometheus-must-keep)). |
 | `PinnedDefaultB` | The decode line rests on a 6 ms default for its intercept B, the per-token latency with the cache empty. No engine measured it: no window spread the decode Pods' KV fill enough for a full fit. Common on real P/D windows. The controller takes B from the Pods' low-load readings where it has them; the planner does not unless asked, so it can refuse a cycle whose controller line was priced. `--assume-itl-b floor` reads the latest low-load readings in the recording, of any age. | Add `--assume-itl-b floor` (API `assume.itlBFromFloor: true`) to take B from what the decode Pods read at low KV fill, or a value: `--assume-itl-b 12ms` (API `assume.itlB: 0.012`; page **Assume a term**, ITL B in ms, which shows the floor's value: the page has no floor switch). Figures are flagged `AssumedITLB`. On a `held` or `borrowed` line it does nothing: pick a cycle where the line is `pinned-B` (`--cycle N`, the page's **Cycle** box). |
 | `NoCapacity`, `NoBatchCap` | No KV capacity, or no batch cap, for the replica. | Make sure Prometheus keeps `vllm:cache_config_info`; pass the engine arguments (`--engine-args`, and `--prefill-engine-args` for a P/D fleet) or `--batch-cap` when you record or serve. |
-| `KVBelowContext` | One decode engine rank's KV cache holds fewer tokens than its `--max-model-len`. vLLM does not start such an engine, so the recording is not of one that serves: a simulator, or a context window or a KV capacity read wrong. The detail names both figures. Models with sliding-window or hybrid layers are not checked. | Record an engine that runs, or check the `--max-model-len` the engine arguments state against the KV cache the engine reports. |
+| `KVBelowContext` | One decode engine rank's KV cache holds fewer tokens than its `--max-model-len`. vLLM does not start such an engine, so the recording is not of one that serves: a simulator, or a context window or a KV capacity read wrong. The detail names both figures. Models with sliding-window or hybrid layers, and a model whose config was not read, are not checked. | Record an engine that runs, or check the `--max-model-len` the engine arguments state against the KV cache the engine reports. |
 | `NoTPOTHistogram` | A TPOT percentile asked with no ratio R_q of percentile to mean. | Type an assumed ratio (**TPOT percentile**, API `assume.tpotRatio`), or ask for the mean. |
 | `TargetBelowFloor` | The target is under what any number of replicas reaches. | Raise the target. More replicas do not help. |
 | `TargetNearFloor` | The TPOT target is above the decode line's floor by less than the line's own error against its readings. The fill that meets it cannot be read: a little error in the line would move the answer several times over. The controller refuses the same target and keeps its k1/k2 capacity (`boundBy=target-near-floor`). | Raise the TPOT target, or record a window where decode ran at more than one load. |
@@ -60,6 +60,21 @@ and under **Inputs**; the API puts it in `refused`.
 | A refused term in a size | The search hit a refusal no replica count changes. | Fix that term as above, or raise the target. With **Size for the worst corner** ticked, untick it. |
 | `NoPerRequestLengths` on the observed rate and bucket shares | Expected: the source carries no per-request lengths. | Nothing; the mix line uses the mean prompt and output. |
 | `NotRecorded`, `UnreadableArgument` on `maxModelLen` | No `--max-model-len` in the recorded arguments, or one the planner cannot read. | Pass the engine arguments as the engine ran them. |
+
+A TTFT flagged `TTFTFallback` is one the TTFT model refused, priced anyway
+(`slo-ttft-fallback-band`, on in the planner): the flag beside it names the
+refusal (`FallbackForNoPrefillCapacity`, `FallbackForNoFixedLatency`,
+`FallbackForPastLowerBoundKnee`). V_P and a come from the prefill engines'
+own timing of each request against the tokens it computed, which needs no
+queue for compute and no quiet minute. Its estimate (`source`
+`ttft-fallback`) carries a band of 1.57x either way, and a rate or a size is
+read on the band's upper side. The band is provisional: on the one P/D fleet
+it was calibrated on, the figure read 20-30% low, and a day held out fell
+outside it. `FallbackAboveServed` widens the upper side where the rate asks
+more of a Pod than any Pod served; `FallbackVPAtServedPeak`,
+`FallbackSlopeUncertain` and `FallbackLawHeld` say the timing was weaker
+than usual. To clear them, record a window where the prefill Pods queue for
+compute and run quiet for a few minutes.
 
 A TTFT flagged `DecodeQueueUnread` uses a decode TTFT the planner cannot check
 for a queue: the engine does not report why requests wait (SGLang, or vLLM
@@ -82,7 +97,8 @@ that point.
 
 | Flag | What it means | What to do |
 | --- | --- | --- |
-| `DecodeFallbackLine` | Decode's KV fill never spread far enough for a full ITL line (`NoLine` or `PinnedDefaultB` before). The planner priced decode anyway, on a line through the floor read below the band with the slope of its readings. Each decode figure carries an estimate with source `decode-fallback-line` and a band of a factor of 2.57 either way, calibrated on recordings where the full line was known. The line reads high, so the counts lean toward more replicas. | Treat the counts as provisional. Record a window where decode ran at more than one load for a full fit. |
+| `DecodeFallbackLine` | Decode's KV fill never spread far enough for a full ITL line (`NoLine` or `PinnedDefaultB` before). The planner priced decode anyway, on a line through the floor read below the band with the slope of its readings. Each decode figure carries an estimate with source `decode-fallback-line` and a band calibrated on recordings where the full line was known: by default its decode engine's model class's (a factor of about 1.4 either way on the planner's decode line), with `decode-fallback-band-class` off the single band of 2.57. The line reads high, so the counts lean toward more replicas. | Treat the counts as provisional. Record a window where decode ran at more than one load for a full fit. |
+| `DecodeClassPrior` | Decode had too few readings for even the fallback line: a fresh fleet, or one just started. The planner priced decode on its model class's prior, a line through the latest readings with the slope its class holds. The estimate's source is `decode-class-prior`, and its band says how far off it may be; on a class with few recordings it is marked wide. | Treat the counts as provisional. Let the fleet run at its load for a few minutes and ask again. |
 | `MoEDataParallel` | A MoE model on vLLM with more than one data-parallel rank, with or without expert parallelism. The class comes from the model config, or, with no config, from `--enable-expert-parallel`. The ranks step together at the busiest rank's pace, but the fill priced is the mean over ranks, so the busiest rank can run out of KV first. | Leave headroom below the band's top. |
 | `StepBudgetBindsBatch` | The batch priced, times 1 plus the speculative tokens, is more than the step budget (`--max-num-batched-tokens`). The engine runs fewer sequences than the knee assumes. Wide-EP engines with a batched all-to-all default to 256 tokens a step. | Raise the budget, or price at the budget's batch with `--batch-cap`. |
 | `PastCUDAGraphCeiling` | The batch priced is past the largest CUDA graph the engine captures, or the engine runs without graphs (`--enforce-eager`, `-O0`, `cudagraph_mode` NONE, SGLang `--disable-cuda-graph`). Those steps run slower than the line. | Drop `--enforce-eager`; raise `--max-cudagraph-capture-size` (SGLang: `--cuda-graph-max-bs`); or lower `--batch-cap`. |
@@ -133,7 +149,7 @@ extended down to its own count, and carries `ExtrapolatedBelowFloor`.
 | `404` on an `inputsId` | The server no longer holds it, or restarted. Call `POST /v1/inputs` again. |
 | `415` | Send `Content-Type: application/json`. |
 | `503` with `Retry-After` | Busy: every plan slot is taken. Ask again after the delay. |
-| `503` with `PlanBudgetExceeded` | The plan took longer than `--plan-budget` (default 5m) and was stopped. Untick "Show if all traffic were bucket b", use fewer bucket edges, or restart the server with a larger `--plan-budget` (at most 9m). [Details](api.md#the-plan-budget). |
+| `503` with `PlanBudgetExceeded` | The plan took longer than `--plan-budget` (default 5m) and was stopped. Since v0.14.1 a P/D decode line reads 30 minutes of readings, so a day plan of a long P/D recording takes about 3.5 times as long as in v0.14.0. Untick "Show if all traffic were bucket b", use fewer bucket edges, plan a shorter window, run `capacity-planner day-plan` instead (no budget), or restart the server with a larger `--plan-budget` (at most 9m). [Details](api.md#the-plan-budget). |
 | `503` "the request ended before it was priced" | The client went away or timed out. Ask again. |
 | `500` | A server error; the message, or with `--auth=kubernetes` the server's stderr, says what. |
 | `504`, or the connection closes with no answer, while a long recording loads | A proxy in front of the planner gave up first: an OpenShift Route and oauth-proxy wait 30 s by default. Raise both to 31m ([Long recordings load slowly](in-cluster.md#long-recordings-load-slowly)). The planner itself lets a request run 30 minutes. |

@@ -58,6 +58,11 @@ type Prefill struct {
 	// besides its prompt's work. It enters the request's own latency only,
 	// never the queue's work (busy-minute V_P is already net of it).
 	FixedLatency float64
+	// FixedOverhead is the part of a that is the prefill pod's TTFT outside
+	// its prefill and queue times (prefill.Estimate.AOverhead), 0 where not
+	// read. With the measured front law (FrontQueue) that time is the
+	// front, priced there, so a less it is what a request pays besides.
+	FixedOverhead float64
 	// Imbalance is f, at least 1 and at most Replicas: the busiest pod's
 	// share of the work over the mean share. 0 is unknown, which one pod
 	// prices as 1 and more than one refuses (NoImbalance).
@@ -197,6 +202,72 @@ type Prefill struct {
 	// which the hit the tier gives there holds the pods to it (TierKnee,
 	// BoundKVTier). A lower bound or a tier not seen moves nothing.
 	Tier *TierHit
+	// ChunkedTail is the computed prompt split at the prefill step's token
+	// budget (ReadPromptBody), set with slo.SwitchTTFTChunkedTailPS; the
+	// zero value is none, and the first-come queue prices the whole mix as
+	// before. Set, the first-come wait is the body's alone behind the tail's
+	// share of the pod, and the tail is priced as processor sharing
+	// (prefillPlan.chunkedTail): a prompt longer than the budget is computed
+	// a chunk a step beside the others, not ahead of them. Processor
+	// sharing's own price (TTFTFleet.ProcessorSharing) does not read it.
+	// Figures carry ChunkedTailShared.
+	ChunkedTail PromptBody
+	// QueueTail is the measured computed-prompt size distribution with the
+	// prefill engine's step budget (ReadPromptSizes), set with
+	// slo.SwitchTTFTPrefillQueueTail; the zero value is none. Set, the
+	// prefill side is priced from it alone (ttft_queue_tail.go): each
+	// prompt's own time at its measured size stretched by its pod's
+	// contention, the prompts past the budget as processor sharing, behind
+	// the pod's queue wait as a mixture, mixed over the pods by their
+	// requests; the percentiles are the quantiles of that convolution. It takes the
+	// place of both queue models (ChunkedTail and processor sharing's
+	// price, TTFTFleet.ProcessorSharing), not the knee. Figures carry
+	// PrefillQueueTail.
+	QueueTail PromptSizes
+	// FrontQueue is the measured front (arrival to queued) and engine queue
+	// laws (FrontQueueWindow.Law), read with QueueTail; the zero value is
+	// none. Set with QueueTail, each pod's TTFT is the front's, the queue's
+	// and the own time's discrete times convolved (ttft_queue_tail.go), in
+	// place of the body's first-come wait; the front and queue means are
+	// in TTFTParts.EngineWait.
+	FrontQueue FrontQueue
+	// ReadBounds are the finite upper bounds, increasing, of the TTFT
+	// histogram the figure is scored on (the router's), its first
+	// NReadBounds; with QueueTail and FrontQueue a percentile is read off
+	// them as histogram_quantile reads a histogram (TTFT.Continuous keeps
+	// the continuous one). None leaves the continuous figure.
+	ReadBounds  [MaxReadBounds]float64
+	NReadBounds int
+	// V3 prices the prefill side's v3 parts (slo.SwitchTTFTPrefillV3,
+	// ttft_v3.go), with QueueTail and a FrontQueue read by
+	// FrontQueueWindow.LawV3: each request's whole prompt through the
+	// front and the rest's prompt-linear steps together, the decode pod's
+	// TTFT in its measured shape, and the queue's joint law on the load
+	// and the tier share, ranked with the prompt. False prices as before.
+	V3 bool
+}
+
+// MaxReadBounds is the most bounds Prefill.ReadBounds holds.
+const MaxReadBounds = 64
+
+// bucketRead is the q-quantile of a TTFT whose exceedance is exceeds, read
+// as histogram_quantile reads a histogram with the finite bounds: linear
+// between the bounds the share q falls in, from 0 below the first. Past the
+// last bound the continuous quantile cont stands (the histogram reads it as
+// open).
+func bucketRead(bounds []float64, exceeds func(float64) float64, q, cont float64) float64 {
+	lo, flo := 0.0, 0.0
+	for _, b := range bounds {
+		f := 1 - exceeds(b)
+		if f >= q {
+			if !(f > flo) {
+				return b
+			}
+			return lo + (b-lo)*(q-flo)/(f-flo)
+		}
+		lo, flo = b, f
+	}
+	return cont
 }
 
 // QueueModel names a model of the prefill pods' queue. The planner chooses one
@@ -432,6 +503,13 @@ type FlowControl struct {
 // role it hands to, and flow control.
 type TTFTFleet struct {
 	Prefill Prefill
+	// Fallback is the TTFT fallback's prefill (ttft_fallback.go): where the
+	// model refuses for want of V_P or a, or past a knee priced from a lower
+	// bound, TTFTAt and RateForTTFT price it instead, flagged TTFTFallback
+	// with its band. Nil is none: the model's refusal stands. The planner
+	// sets it with slo.SwitchTTFTFallbackBand on; the SLO analyzer with the
+	// same switch, off from its constructor.
+	Fallback *FallbackPrefill
 	// Decode is the decode role; nil means no decode line: W_decode is not
 	// priced, and decode's part of the TTFT is DecodeTTFT, measured, in place
 	// of T_xfer + ITL(k_d), flagged DecodeEngineMeasured, or left out,
@@ -538,6 +616,16 @@ type TTFTFleet struct {
 	// DecodeTTFTUnmeasured, which no caller acts on.
 	DecodeTTFT  DecodeTTFT
 	FlowControl FlowControl
+	// E2E is an end-to-end target for the requests sent with no stream,
+	// zero for none (ttft_nonstreamed.go). Read only with
+	// DecodeTerm.StreamSplit and a mix learned: TTFTAt judges it
+	// (TTFT.NonStreamed), and with E2ESizing RateForTTFT caps the rate where
+	// it holds (BoundE2E). Never set, no replica is added for them.
+	E2E E2ETarget
+	// E2ESizing lets the end-to-end target hold the TTFT rate down, opt-in
+	// and off by default (DefaultE2ESizing): the end-to-end prediction is
+	// not scored yet. Off, the target is judged and reported only.
+	E2ESizing bool
 }
 
 // DecodeTTFT is the decode engine's mean TTFT, measured: on P/D, the time from
@@ -621,6 +709,11 @@ type prefillPlan struct {
 	// tier is the CPU KV tier's limit on the knee (TierKnee), read once
 	// at check: the knee takes it where it is derived.
 	tier Limit
+	// promptSlope is the rest's prompt-linear steps per whole-prompt token
+	// (DecodeTerm.PromptSlope), and decodeMean the decode pod's TTFT mean
+	// at the rate priced (priceOne sets it before the side is priced):
+	// with Prefill.V3 both spread around their means (ttft_v3.go).
+	promptSlope, decodeMean float64
 }
 
 // withTransfer is the plan with its own latency at a transfer of x per token.
@@ -933,6 +1026,14 @@ func (p Prefill) check() (prefillPlan, *Unanswerable) {
 		u = refuse(InvalidInput, fmt.Sprintf("curve b %g, c %g, want finite values of at least 0", p.CurveSlope, p.CurveCurvature))
 	case !(p.VPMargin >= 0 && p.VPMargin <= MaxVPMargin):
 		u = refuse(InvalidInput, fmt.Sprintf("V_P margin %g, want 0 <= margin <= %g", p.VPMargin, MaxVPMargin))
+	case p.ChunkedTail != (PromptBody{}) && !p.ChunkedTail.valid():
+		b := p.ChunkedTail
+		u = refuse(InvalidInput, fmt.Sprintf("prompt body cv %g, request share %g, work share %g, want 0 <= cv <= %d and shares in (0, 1]",
+			b.CV, b.RequestShare, b.WorkShare, maxPromptCV))
+	case p.QueueTail != (PromptSizes{}) && !p.QueueTail.valid():
+		s := p.QueueTail
+		u = refuse(InvalidInput, fmt.Sprintf("prompt sizes: %d points, budget %g, want 1 to %d points of positive ratio "+
+			"and share and a finite budget above 0", s.N, s.Budget, MaxPromptSizePoints))
 	case p.RunningCap < 0 || p.RunningCap > MaxRunningCap:
 		u = refuse(InvalidInput, fmt.Sprintf("running cap %d, want 0 <= cap <= %d (0 is not known)", p.RunningCap, MaxRunningCap))
 	default:
@@ -958,6 +1059,10 @@ func (p Prefill) check() (prefillPlan, *Unanswerable) {
 			{p.promptNotCovered(), VPPromptNotCovered},
 			{p.ImbalanceAssumed, AssumedImbalance}, {p.PromptCVAssumed, AssumedPromptSpread},
 			{p.TransferSecondsPerToken == 0, TransferOmitted},
+			{p.ChunkedTail.Set() && !p.QueueTail.Set(), ChunkedTailShared},
+			{p.QueueTail.Set(), PrefillQueueTail},
+			{p.V3 && p.QueueTail.Set() && p.FrontQueue.V3, PrefillV3},
+			{p.V3 && p.QueueTail.Set() && p.FrontQueue.V3 && p.FrontQueue.QueueRankPrior, QueueRankPrior},
 		} {
 			if c.on {
 				pl.flags = append(pl.flags, c.f)
@@ -1324,11 +1429,13 @@ type ttftPlan struct {
 	// decode line.
 	decodeTTFT DecodeTTFT
 	// term is decode's part with a decode line; nil with none, or with
-	// LegacyDecodeSum.
-	term   *termPlan
-	fc     FlowControl
-	onsets Onsets
-	flags  []Flag
+	// LegacyDecodeSum. decodeTerm is the term it was checked from, which
+	// the steps read (TTFT.Steps).
+	term       *termPlan
+	decodeTerm *DecodeTerm
+	fc         FlowControl
+	onsets     Onsets
+	flags      []Flag
 	// ps is TTFTFleet.ProcessorSharing.
 	ps bool
 	// psCapped is ps at a prompt spread past MaxPSPromptCV, with no support
@@ -1387,7 +1494,10 @@ func (fl TTFTFleet) plan() (ttftPlan, *Unanswerable) {
 		if u := t.check(); u != nil {
 			return ttftPlan{}, u
 		}
-		pl.term = termOn(t, &pf)
+		pl.term, pl.decodeTerm = termOn(t, &pf), &t
+		if fl.Prefill.V3 {
+			pf.promptSlope = t.PromptSlope
+		}
 	}
 	if fl.Decode == nil {
 		dt := fl.DecodeTTFT
@@ -1736,6 +1846,12 @@ type priced struct {
 // queues' prices (the plan carries SpreadBeyondProcessorSharing): the figure
 // and its parts are the larger one's. A refusal from either is the answer.
 func (pl ttftPlan) price(rate, q float64, withDecodeWait, extras bool) priced {
+	if pl.pf.p.QueueTail.Set() {
+		// The measured sizes price the prefill side alone, in place of both
+		// queues (Prefill.QueueTail): its tail is the processor-sharing part.
+		pl.ps = false
+		return pl.priceOne(rate, q, withDecodeWait, extras)
+	}
 	overSlots := pl.ps && pl.pf.overSlots(rate)
 	if !pl.psCapped && !overSlots {
 		return pl.priceOne(rate, q, withDecodeWait, extras)
@@ -1842,16 +1958,27 @@ func (pl ttftPlan) priceOne(rate, q float64, withDecodeWait, extras bool) priced
 	own := pf.own()
 	// The tier load waits as a does: a request's own, before its prefill.
 	a := pl.pf.p.FixedLatency + pl.pf.p.TierLoadSeconds
+	if pl.pf.p.QueueTail.Set() && pl.pf.p.FrontQueue.Set() {
+		// The front law prices the pod's time outside its prefill and queue,
+		// which a holds as its overhead (Prefill.FixedOverhead): once.
+		a -= pl.pf.p.FixedOverhead
+	}
 	out.Parts.TierLoad = pl.pf.p.TierLoadSeconds
 	out.PrefillUtilization = rho
 	out.Parts.OwnPrefill = a + own.mean
 	out.Parts.PrefillWork = pf.work
+	// si is what the steps read beside the parts (TTFT.Steps).
+	si := stepInputs{a: a, term: pl.decodeTerm, prompt: pl.pf.p.PromptTokens, decodeLine: pl.d != nil,
+		laws: pl.pf.p.QueueTail.Set() && pl.pf.p.FrontQueue.Set()}
 	// side is block 1 for a plan's own time: the worst pod's wait and the own
 	// time, or the PS stages; old at the old sum's transfer; pooled, the pods
 	// pooled with no imbalance. Under processor sharing each of the four is
 	// worked out once a price, and a refusal of any is the price's.
 	var side func(old, pooled bool) (quantiler, *Unanswerable)
 	var wait waitTail
+	// qtMix is the pods' mixture from the measured sizes
+	// (Prefill.QueueTail), nil where they do not price the side.
+	var qtMix *mixBlock
 	if pl.ps {
 		m, parts, u := pf.psStages(rate, pl.decodePods(), false)
 		if u != nil {
@@ -1908,11 +2035,44 @@ func (pl ttftPlan) priceOne(rate, q float64, withDecodeWait, extras bool) priced
 		}
 		mixes[key{}] = withGate(m, false)
 		out.Parts.EngineWait, out.Parts.KVPullWait, out.Parts.KVPullUtilization = parts.prefill, parts.pull, parts.pullRho
+	} else if qt, ok := pf.queueTail(rate, false); ok {
+		// The measured sizes (Prefill.QueueTail): each pod's queue wait, and
+		// each prompt's own time stretched as it shares its pod, mixed over
+		// the pods; the mean beyond the own work is in EngineWait, the time a
+		// prompt waits on its pod.
+		out.Parts.EngineWait = qt.wait + qt.stretch
+		si.front, si.frontPriced = qt.front, pl.pf.p.FrontQueue.Set()
+		if r := qt.pods.minRate(); r > 0 {
+			out.WaitScale = 1 / r
+		}
+		side = func(old, pooled bool) (quantiler, *Unanswerable) {
+			p := pf
+			if old {
+				p = pf.withTransfer(pl.term.oldTransfer)
+			}
+			q, ok := p.queueTail(rate, pooled)
+			if !ok {
+				u := refuse(Saturated, fmt.Sprintf("no finite prefill wait at %.4g r/s", rate))
+				return nil, &u
+			}
+			return q.pods, nil
+		}
+		qtMix = &qt.pods
 	} else {
-		theta := pf.waitScale(rho)
+		// The first-come queue: the whole prompt mix's, or with a prompt body
+		// (Prefill.ChunkedTail) the body's behind the tail's share
+		// (chunkedTail).
+		// The tail's share stretches the own time beyond its work, so its
+		// mean is in EngineWait, the time a prompt waits on its pod.
+		wq, wrho, scale, tailStretch := pf, rho, 1.0, 0.0
+		if ct, ok := pf.chunkedTail(rho); ok {
+			wq, wrho, scale = ct.queue, ct.rho, ct.scale
+			tailStretch = own.mean*(scale-1) + ct.tailExtra*own.mean
+		}
+		theta := wq.waitScale(wrho)
 		var tail float64
-		wait, tail = pf.engineWait(rho)
-		if rho > 0 && (!Finite(tail) || !(tail > 0)) {
+		wait, tail = wq.engineWait(wrho)
+		if wrho > 0 && (!Finite(tail) || !(tail > 0)) {
 			u := refuse(Saturated, fmt.Sprintf("no finite wait tail at %.4g r/s (decay rate %.3g)", rate, tail))
 			return priced{u: &u}
 		}
@@ -1920,25 +2080,29 @@ func (pl ttftPlan) priceOne(rate, q float64, withDecodeWait, extras bool) priced
 		if len(wait.s) > 0 {
 			out.WaitOffset = wait.s[0]
 		}
-		out.Parts.EngineWait = rho * theta
+		out.Parts.EngineWait = wrho*theta + tailStretch
+		own = own.scaled(scale)
 		side = func(old, pooled bool) (quantiler, *Unanswerable) {
 			p := pf
 			if old {
 				p = pf.withTransfer(pl.term.oldTransfer)
 			}
 			if pooled {
-				return block{wait: pf.pooledWait(rate), own: p.own()}, nil
+				return block{wait: pf.pooledWait(rate), own: p.own().scaled(scale)}, nil
 			}
-			return block{wait: wait, own: p.own()}, nil
+			return block{wait: wait, own: p.own().scaled(scale)}, nil
 		}
 	}
 	// stretch is the mean of the waits on the prefill side, the KV pull's
 	// stretch with them.
 	stretch := out.Parts.EngineWait + out.Parts.KVPullWait + out.Parts.RouterWait + out.Parts.BurstWait
-	b1, _ := side(false, false)
 
 	var dec waitTail
 	var first, floorStep float64
+	// nsShare and nsGen are the non-streamed requests' share and the time
+	// their first byte waits past the streamed one: their generation, O
+	// tokens at the ITL at the fill (termPlan.nsOut); 0 with no rest.
+	var nsShare, nsGen float64
 	// oldFirst and oldFloorStep are the old sum's steps, with a term.
 	var oldFirst, oldFloorStep float64
 	if pl.d != nil {
@@ -1992,6 +2156,10 @@ func (pl ttftPlan) priceOne(rate, q float64, withDecodeWait, extras bool) priced
 				out.Parts.DecodeEngine = engine
 			}
 			first = engine + hop
+			if t.nsShare > 0 {
+				nsShare, nsGen = t.nsShare, t.nsOut*d.itlAt(fill)
+				out.Parts.NonStreamed = nsShare * nsGen
+			}
 			engine, hop = t.at(d.itlAt(0), floorStep)
 			floorStep = engine + hop
 		}
@@ -2049,6 +2217,17 @@ func (pl ttftPlan) priceOne(rate, q float64, withDecodeWait, extras bool) priced
 		*seconds = max(*seconds, *old)
 	}
 
+	// With Prefill.V3 the decode pod's TTFT spreads around its mean in its
+	// measured shape (ttft_v3.go), and its mean is known only here: the
+	// side is priced after it. The side's mean does not move.
+	if pl.pf.p.V3 && qtMix != nil {
+		pf.decodeMean = out.Parts.DecodeEngine + out.Parts.FirstStep
+		if qt, ok := pf.queueTail(rate, false); ok {
+			qtMix = &qt.pods
+		}
+	}
+	b1, _ := side(false, false)
+
 	if q == 0 {
 		mean := stretch + out.Parts.OwnPrefill + out.Parts.DecodeWait + first
 		oldMean := stretch + a + oldOwn.mean + out.Parts.DecodeWait + oldFirst
@@ -2062,6 +2241,10 @@ func (pl ttftPlan) priceOne(rate, q float64, withDecodeWait, extras bool) priced
 			return priced{u: &u}
 		}
 		out.Seconds, out.Independent = mean, mean
+		if nsShare > 0 {
+			out.Streamed = mean
+			out.Seconds = mean + nsShare*nsGen
+		}
 		if extras {
 			pooledWait := pl.pooledMeanWait(pf, rate)
 			out.Pooled = pooledWait + out.Parts.OwnPrefill + out.Parts.DecodeWait + first
@@ -2069,6 +2252,7 @@ func (pl ttftPlan) priceOne(rate, q float64, withDecodeWait, extras bool) priced
 				out.Pooled = max(out.Pooled, pooledWait+a+oldOwn.mean+out.Parts.DecodeWait+oldFirst)
 			}
 		}
+		out.Steps = ttftSteps(out.Parts, si)
 		return priced{out: out}
 	}
 	v, beta := split(b1, dec, q)
@@ -2123,6 +2307,19 @@ func (pl ttftPlan) priceOne(rate, q float64, withDecodeWait, extras bool) priced
 					out.Independent = max(out.Independent, a+withDec.quantile(1-q)+oldFirst)
 				}
 			}
+		} else if qtMix != nil {
+			if len(dec.w) > 0 {
+				if withDec, ok := qtMix.withWait(dec); ok {
+					out.Independent = a + withDec.quantile(1-q) + first
+				}
+				if oldCounts {
+					if old, u := side(true, false); u == nil {
+						if withDec, ok := old.(mixBlock).withWait(dec); ok {
+							out.Independent = max(out.Independent, a+withDec.quantile(1-q)+oldFirst)
+						}
+					}
+				}
+			}
 		} else if both, ok := wait.sum(dec); ok && len(dec.w) > 0 && !pl.ps {
 			out.Independent = a + block{wait: both, own: own}.quantile(1-q) + first
 			if oldCounts {
@@ -2148,6 +2345,33 @@ func (pl ttftPlan) priceOne(rate, q float64, withDecodeWait, extras bool) priced
 		// the figure it is the optimistic side of.
 		out.Pooled = min(out.Pooled, out.Seconds)
 	}
+	if p := pl.pf.p; qtMix != nil && p.FrontQueue.Set() && (p.NReadBounds > 0 || nsShare > 0) {
+		// The priced distribution, shifted so that its continuous quantile
+		// is the headline's; with non-streamed requests the mixture of it
+		// and it past their generation (a hump the tail reaches where their
+		// share is over 1 - q); then read as the scored histogram reads it
+		// (Prefill.ReadBounds).
+		base := *qtMix
+		if len(dec.w) > 0 {
+			if withDec, ok := qtMix.withWait(dec); ok {
+				base = withDec
+			}
+		}
+		shift := out.Seconds - base.quantile(1-q)
+		exceeds := func(t float64) float64 { return base.exceeds(t - shift) }
+		if nsShare > 0 {
+			out.Streamed = out.Seconds
+			exceeds = func(t float64) float64 {
+				return (1-nsShare)*base.exceeds(t-shift) + nsShare*base.exceeds(t-shift-nsGen)
+			}
+			out.Seconds = tailQuantile(exceeds, base.mean()+shift+nsShare*nsGen, 1-q)
+		}
+		if p.NReadBounds > 0 {
+			out.Continuous = out.Seconds
+			out.Seconds = bucketRead(p.ReadBounds[:p.NReadBounds], exceeds, q, out.Seconds)
+		}
+	}
+	out.Steps = ttftSteps(out.Parts, si)
 	return priced{out: out}
 }
 
@@ -2213,14 +2437,27 @@ func TTFTAt(fl TTFTFleet, rate, q float64) Result {
 	if u := checkPercentile(q); u != nil {
 		return *u
 	}
+	if u := checkE2E(fl.E2E); u != nil {
+		return *u
+	}
+	if u, ok := fl.fallbackReason(nil); ok {
+		return fl.ttftFallbackAt(rate, q, u)
+	}
 	pl, u := fl.plan()
 	if u != nil {
+		if f, ok := fl.fallbackReason(*u); ok {
+			return fl.ttftFallbackAt(rate, q, f)
+		}
 		return *u
 	}
 	p := pl.price(rate, q, true, true)
 	if p.u != nil {
+		if f, ok := fl.fallbackReason(*p.u); ok {
+			return fl.ttftFallbackAt(rate, q, f)
+		}
 		return *p.u
 	}
+	p.out.NonStreamed = pl.nonStreamedAt(rate, fl.E2E)
 	return p.out
 }
 
@@ -2236,7 +2473,14 @@ func TTFTAt(fl TTFTFleet, rate, q float64) Result {
 // (BoundBy TTFT then BoundDecodeAdmission, flagged HeldByDecodeAdmission);
 // Basis.TTFT.PrefillOnlyRate is the prefill side's own rate. If
 // the TTFT at no load, the floor, already reaches the target, it refuses
-// (TargetBelowFloor). The operating-point cap is not applied: the fleet
+// (TargetBelowFloor). Where the TTFT carries its steps (TTFT.Steps), the
+// fixed ones, which no replica count moves (FixedSteps), come off the
+// target first: where they alone reach it, the refusal names them and
+// carries the band any count reaches, from their sum to the floor
+// (Unanswerable.FixedSteps, Band); else the rate's basis carries their sum
+// (TTFTBasis.FixedSeconds) and the load-driven steps are sized against what
+// is left. The bisection prices the whole figure with the fixed steps in it
+// at their value, which is the same rate. The operating-point cap is not applied: the fleet
 // carries the smaller of the roles' rates, then the cap, as the caller
 // combines them.
 //
@@ -2270,17 +2514,43 @@ func RateForTTFT(fl TTFTFleet, t TTFTTarget) Result {
 	if u := checkPercentile(t.Percentile); u != nil {
 		return *u
 	}
+	if u := checkE2E(fl.E2E); u != nil {
+		return *u
+	}
+	if u, ok := fl.fallbackReason(nil); ok {
+		return fl.rateFallback(t, u)
+	}
 	pl, u := fl.plan()
 	if u != nil {
+		if f, ok := fl.fallbackReason(*u); ok {
+			return fl.rateFallback(t, f)
+		}
 		return *u
 	}
 	zero := pl.price(0, t.Percentile, true, false)
 	if zero.u != nil {
+		if f, ok := fl.fallbackReason(*zero.u); ok {
+			return fl.rateFallback(t, f)
+		}
 		return *zero.u
 	}
 	floor := zero.out.Floor
+	// The fixed steps come off the target first (TTFT.Steps): no replica
+	// count moves them, so where they alone reach it the refusal names
+	// them, with the band any count reaches, from their sum to the floor.
+	fixedSteps, fixed := FixedSteps(zero.out.Steps, t.Percentile)
+	withSteps := func(u Unanswerable) Unanswerable {
+		if len(zero.out.Steps) > 0 {
+			u.FixedSteps, u.Band = fixedSteps, &Interval{Lo: fixed, Hi: max(floor, fixed)}
+		}
+		return u
+	}
+	if len(zero.out.Steps) > 0 && fixed >= t.Seconds {
+		return withSteps(pl.belowFloor(fl, t, fmt.Sprintf("target %.4g s at or below the fixed steps alone, %.4g s (%s), "+
+			"which no replica count changes", t.Seconds, fixed, StepsWords(fixedSteps)), zero.out.Flags))
+	}
 	if floor >= t.Seconds {
-		return pl.belowFloor(fl, t, fmt.Sprintf("target %.4g s at or below the TTFT floor %.4g s", t.Seconds, floor), zero.out.Flags)
+		return withSteps(pl.belowFloor(fl, t, fmt.Sprintf("target %.4g s at or below the TTFT floor %.4g s", t.Seconds, floor), zero.out.Flags))
 	}
 	m := pl.rateLimits(t)
 	limit, limitBy := m.Value, m.By
@@ -2289,7 +2559,8 @@ func RateForTTFT(fl TTFTFleet, t TTFTTarget) Result {
 	if !(full > 0) {
 		// The floor is under the target, but by less than the bisection
 		// resolves: no positive rate is known to meet it.
-		return pl.belowFloor(fl, t, fmt.Sprintf("target %.4g s: no positive rate meets it (TTFT floor %.4g s)", t.Seconds, floor), zero.out.Flags)
+		return withSteps(pl.belowFloor(fl, t, fmt.Sprintf("target %.4g s: no positive rate meets it (TTFT floor %.4g s)", t.Seconds, floor),
+			zero.out.Flags))
 	}
 	alone := pl.bisect(t, limit, bisectOpts{chargeGate: charge})
 	// uncharged is the rate with the gate's closed share left out, to tell
@@ -2318,6 +2589,20 @@ func RateForTTFT(fl TTFTFleet, t TTFTTarget) Result {
 			flags = append(flags, HeldByDecodeAdmission)
 		}
 	}
+	if fl.E2E.Set() && fl.E2ESizing {
+		// The non-streamed requests' end-to-end target, set by the caller
+		// and sized on with E2ESizing: the only way their latency holds the
+		// rate down.
+		e2e, priced, u := pl.e2eRate(fl.E2E, limit)
+		switch {
+		case u != nil:
+			return *u
+		case priced && !(e2e > 0):
+			return refuse(TargetBelowFloor, fmt.Sprintf("end-to-end target %.4g s: no positive rate meets it", fl.E2E.Seconds))
+		case priced && e2e < full*(1-1e-6):
+			full, by = e2e, []Bound{BoundE2E}
+		}
+	}
 	// The answer is the rate priced, under the cap: at an onset itself the
 	// verdict there (TTFTMeets) is a miss, which a rate answer never is.
 	full = min(full, limit*(1-1e-12))
@@ -2341,7 +2626,7 @@ func RateForTTFT(fl TTFTFleet, t TTFTTarget) Result {
 	}
 	return Answer{Value: full, Flags: flags, Basis: Basis{
 		Fill: fill, BoundBy: by, Tier: tier,
-		TTFT: &TTFTBasis{Floor: floor, KneeRate: pl.lowestKnee(), PrefillOnlyRate: alone},
+		TTFT: &TTFTBasis{Floor: floor, KneeRate: pl.lowestKnee(), PrefillOnlyRate: alone, FixedSeconds: fixed},
 	}}
 }
 

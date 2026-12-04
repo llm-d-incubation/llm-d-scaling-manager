@@ -34,6 +34,13 @@ var servedRecordings = map[string]string{
 // the directory.
 func servedAPI(t testing.TB) (http.Handler, *servedSources) {
 	t.Helper()
+	return servedAPIPlans(t, 0)
+}
+
+// servedAPIPlans is servedAPI admitting maxPlans plans at once
+// (whatifapi.Config.MaxPlans; 0 is the default, GOMAXPROCS).
+func servedAPIPlans(t testing.TB, maxPlans int) (http.Handler, *servedSources) {
+	t.Helper()
 	dir := t.TempDir()
 	for name, from := range servedRecordings {
 		b, err := os.ReadFile(from)
@@ -41,7 +48,7 @@ func servedAPI(t testing.TB) (http.Handler, *servedSources) {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, name), b, 0o644))
 	}
 	src := &servedSources{recordings: dir, warn: io.Discard}
-	return whatifapi.New(whatifapi.Config{Resolver: src, WhatifSchema: "schema-v3"}).Handler(), src
+	return whatifapi.New(whatifapi.Config{Resolver: src, WhatifSchema: "schema-v3", MaxPlans: maxPlans}).Handler(), src
 }
 
 // apiPost posts body and returns the status and body.

@@ -125,6 +125,19 @@ const QueueLimitedProcessorSharing QueueModel = "limited-processor-sharing"
 // approximation, and the model is not taken to hold that close to the knee.
 const MaxLPSRho = 0.9
 
+// LPSHeavyTailRho and LPSHeavyTailIndex are where the limited-PS figure is
+// flagged LPSHeavyTail: the busiest rank at a utilization of 0.7 or more
+// with its sojourn tail index (RankMixtureChecks.TailIndex) under 2, or a
+// service index of 1 or under (outside Nair, Wierman and Zwart's theorem,
+// heavier still). Under an index of 2 the sojourn has no finite variance,
+// which a two-moment form (the mean and cs^2) does not describe; its error
+// at a heavier tail is not known (Zhang and Zwart). Stated, not measured: a
+// flag only, the figure is priced as before.
+const (
+	LPSHeavyTailRho   = 0.7
+	LPSHeavyTailIndex = 2
+)
+
 // KVDeferral is the fitted KV-deferral wait: with probability
 // P0 + P1 rho (held in [MinKVDeferralP, 1]) a request waits an exponential
 // of mean M0 + M1 rho (at least MinKVDeferralMean) seconds; otherwise it
@@ -308,6 +321,9 @@ func (c RankMixtureChecks) Flags(stepSeconds float64) []Flag {
 	if c.HeavyTraffic {
 		out = append(out, LimitedPSHeavyTraffic)
 	}
+	if c.heavyTail() {
+		out = append(out, LPSHeavyTail)
+	}
 	if stepSeconds > 0 && c.Relaxation > MaxRelaxationShare*stepSeconds {
 		out = append(out, RelaxationLong)
 	}
@@ -318,6 +334,15 @@ func (c RankMixtureChecks) Flags(stepSeconds float64) []Flag {
 		out = append(out, RemainderRestPastFit)
 	}
 	return out
+}
+
+// heavyTail reports the busiest rank (Rho's first, the rank TailIndex is
+// read for) at LPSHeavyTailRho or more with a heavy tail (LPSHeavyTailIndex).
+func (c RankMixtureChecks) heavyTail() bool {
+	if len(c.Rho) == 0 || !(c.Rho[0] >= LPSHeavyTailRho) {
+		return false
+	}
+	return (c.TailIndex > 0 && c.TailIndex < LPSHeavyTailIndex) || (c.ServiceTailIndex > 0 && c.ServiceTailIndex <= 1)
 }
 
 // The flags of the experimental model.
@@ -350,6 +375,10 @@ const (
 	// LimitedPSHeavyTraffic is a figure with a rank above MaxLPSRho, where
 	// the limited-PS approximation is not taken to hold.
 	LimitedPSHeavyTraffic Flag = "LimitedPSHeavyTraffic"
+	// LPSHeavyTail is a figure whose busiest rank is at LPSHeavyTailRho or
+	// more with a sojourn tail index under LPSHeavyTailIndex: the
+	// two-moment limited-PS form is not known to hold there. A flag only.
+	LPSHeavyTail Flag = "LPSHeavyTail"
 	// RelaxationLong is a figure whose busiest rank relaxes over more than
 	// MaxRelaxationShare of the step: the pointwise-stationary approximation
 	// is not taken to hold.
@@ -440,6 +469,10 @@ type RankMixtureDraws struct {
 	// Z is each request's non-queue part where it is drawn (ZParts.draws);
 	// Stats then adds it in place of a0 + sb L.
 	Z []float64
+	// NS is each request's non-streamed generation where the aggregated
+	// chunked form prices it (AggChunked.NonStreamed), 0 for a streamed
+	// one; Stats adds it to Z. nil elsewhere.
+	NS []float64
 	// ZShape is each request's draw of the measured shape less the draws'
 	// weighted mean (RankMixture.Shape), LMean the draws' weighted mean
 	// prompt and ShapeScale the shape's scale: Stats then adds
@@ -510,6 +543,9 @@ func (m RankMixture) Draws(rate float64, computed, prompt map[float64]float64, n
 		if load, why = m.Step.loadOf(computed, prompt); why != "" {
 			u := refuse(NoPrefillCapacity, why)
 			return RankMixtureDraws{}, &u
+		}
+		if m.Step.Service == AggServiceChunkStep {
+			return m.chunkedDraws(rate, hx, hl, load, n)
 		}
 	}
 	shares := m.sharesAt(rate)
@@ -664,12 +700,25 @@ func LPSAdmissionWait(es, rho, cs2 float64) float64 {
 
 // tailIndex is theta, the tail index the histogram's top two finite edges
 // read, ln(P(X > a)/P(X > b)) / ln(b/a); 0 where it reads none.
+//
+// The requests of the +Inf bucket lie past the histogram's last finite
+// edge, where newCumHist holds that bucket. The top survival, their share,
+// is read at that edge: it holds there even where the finite buckets just
+// under it hold no requests (newCumHist keeps none of those), and read at
+// the last bucket that holds any it would place that share lower than the
+// histogram does, and so read the tail lighter than it is.
 func (h cumHist) tailIndex() float64 {
 	var edges, surv []float64
 	for i := range h.hi {
 		if s := 1 - h.cum[i]; s > 1e-12 && h.hi[i] > h.lo[i] {
 			edges, surv = append(edges, h.hi[i]), append(surv, s)
 		}
+	}
+	if top := len(h.hi) - 1; top > 0 && len(edges) > 0 && !(h.hi[top] > h.lo[top]) && h.lo[top] > edges[len(edges)-1] {
+		// The last bucket is the +Inf one (newCumHist holds it at the last
+		// finite edge, lo = hi), and the share past the top bucket read is
+		// its share alone: read it at that edge.
+		edges[len(edges)-1] = h.lo[top]
 	}
 	n := len(edges)
 	if n < 2 || !(edges[n-1] > edges[n-2]) || !(surv[n-2] > surv[n-1]) {
@@ -773,6 +822,8 @@ func (d RankMixtureDraws) ttft(i int, a0, sb float64) float64 {
 	switch {
 	case d.Structural:
 		return d.structuralTTFT(i)
+	case d.Z != nil && d.NS != nil:
+		return d.QP[i] + d.Z[i] + d.NS[i]
 	case d.Z != nil:
 		return d.QP[i] + d.Z[i]
 	case d.SlopeOn:

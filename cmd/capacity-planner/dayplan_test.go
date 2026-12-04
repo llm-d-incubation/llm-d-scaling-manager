@@ -578,8 +578,9 @@ func TestDayPlanStaircaseNeededTotalRises(t *testing.T) {
 // the day the fewest replicas in all are 3 prefill and 2 decode for 17.97
 // r/s; the fleet that ran, 2 prefill and 3 decode, as many in all, serves it
 // too, so the bucket is no SLO risk, though prefill alone (2 against 3) reads
-// short. At 10:15 the fewest in all are 1 prefill and 1 decode (1 + 2 on
-// the decode line before saturation.SwitchITLLineMeanFillSEGate), where a
+// short. At 10:15 the fewest in all are 1 prefill and 2 decode (1 + 1 on
+// the slope-error gate's line before its knee was held at the line's top
+// reading, whatif.BoundFitTop), where a
 // search fixing decode at its own floor first found 3 + 1. Every verdict is
 // the had fleet's limit against the rate.
 func TestDayPlanVerdictIsTheFleetItHad(t *testing.T) {
@@ -600,7 +601,7 @@ func TestDayPlanVerdictIsTheFleetItHad(t *testing.T) {
 	require.NotNil(t, b.HadLimit.Value)
 	assert.GreaterOrEqual(t, *b.HadLimit.Value, *b.SizedRate, "the fleet it had serves the rate")
 	assert.NotEqual(t, whatifapi.DayVerdictUnder, b.Verdict)
-	assert.Equal(t, whatifapi.DayNeeded{Prefill: ptrInt(1), Decode: 1}, *at("10:15").Needed, "the fewest in all, not 3 + 1")
+	assert.Equal(t, whatifapi.DayNeeded{Prefill: ptrInt(1), Decode: 2}, *at("10:15").Needed, "the fewest in all, not 3 + 1")
 	for _, x := range p.Buckets {
 		if x.Status != whatifapi.BucketSized {
 			continue

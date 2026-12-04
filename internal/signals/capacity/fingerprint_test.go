@@ -338,7 +338,7 @@ func TestFingerprintOfNilIsEmpty(t *testing.T) {
 // pretending otherwise is what the previous version did.
 func TestFingerprintResistsBoundaryShifting(t *testing.T) {
 	split := defaultEngineParams()
-	split.WeightDtype = "auto"
+	split.WeightDtype = testAutoDtype
 	split.Quantization = "fp8"
 	resolveEffectiveMaxBatchedTokens(&split)
 

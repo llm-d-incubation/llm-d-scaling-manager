@@ -30,15 +30,13 @@ import (
 // engine's own reading, else the stated override, whatif.CapacityTokens) over
 // its engine ranks against the max_model_len the arguments state. Unknown
 // with no parameters, a window not stated or not read, or a model whose
-// config reads sliding-window or hybrid layers, whose KV a request is not its
-// context.
+// config does not read full attention or MLA
+// (capacity.AttentionKind.HoldsContext): a sliding-window or hybrid model's
+// request holds less KV than its context, and with no config read the model
+// may be either.
 func contextFitOf(rm domain.ReplicaMetrics, params *capacity.EngineParams) whatif.ContextFit {
-	if params == nil || params.MaxModelLen <= 0 ||
+	if params == nil || params.MaxModelLen <= 0 || !params.AttentionKind().HoldsContext() ||
 		slices.Contains(params.Unresolved, "max_model_len") || slices.Contains(params.Unresolved, "context_length") {
-		return whatif.ContextFit{}
-	}
-	switch params.AttentionKind() {
-	case capacity.AttentionSlidingWindow, capacity.AttentionHybrid:
 		return whatif.ContextFit{}
 	}
 	ranks := rm.Ranks()

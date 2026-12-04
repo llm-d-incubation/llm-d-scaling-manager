@@ -85,6 +85,10 @@ type resourceWindow struct {
 	limit      float64
 	limitKnown bool
 	pods       int
+	// tier is, on an engine's memory row, what the pod read last states of
+	// its KV offload tier and /dev/shm (whatif.KVTierMemory): the row's use
+	// is at least the tier's bytes, and its flags the check's.
+	tier whatif.KVTierMemory
 }
 
 // resourceKey is the window key of a row: an engine pod's rows by variant,
@@ -103,9 +107,15 @@ func (a *SaturationAnalyzer) ReadsContainerResources() bool { return true }
 // pod's variant at the pod's request rate; a request-path container under
 // the model, at the model's arrival rate over the component's pods that
 // read any CPU (an active-passive standby carries no load, and is left out
-// of the split).
+// of the split). An engine pod that states a KV offload tier
+// (domain.ReplicaMetrics.KVTierBytes) files its tier and /dev/shm on its
+// memory row (whatif.KVTierMemory), and files a memory reading with no use
+// where no working set was read, so the row is at least the tier's stated
+// bytes; a variant with no engine container read at all gets the row from
+// its pods' tiers alone, its limit not seen.
 func (a *SaturationAnalyzer) noteResources(input domain.AnalyzerInput, now time.Time) {
-	if len(input.ContainerResources) == 0 && len(input.FlowControlPools) == 0 {
+	if len(input.ContainerResources) == 0 && len(input.FlowControlPools) == 0 &&
+		!slices.ContainsFunc(input.ReplicaMetrics, func(rm domain.ReplicaMetrics) bool { return rm.KVTierBytes > 0 }) {
 		return
 	}
 	byPod := make(map[string]domain.ReplicaMetrics, len(input.ReplicaMetrics))
@@ -137,6 +147,20 @@ func (a *SaturationAnalyzer) noteResources(input domain.AnalyzerInput, now time.
 		w.readings = w.readings[cut:]
 		w.limit, w.limitKnown, w.pods = limit, limitKnown, pods
 	}
+	// noteTier files an engine memory reading with no working set read, a
+	// pod that states a KV tier: no use (the row's use is the tier's bytes
+	// at least, whatif.ResourceModel.UseFloor), and a limit that replaces
+	// the window's only where one was read, so a pod with no container
+	// series never unsets another's limit.
+	noteTier := func(key string, rate float64, tier whatif.KVTierMemory, limit float64, limitKnown bool) {
+		w := a.resourceWindows[key]
+		if w != nil && !limitKnown {
+			limit, limitKnown = w.limit, w.limitKnown
+		}
+		note(key, whatif.UsePoint{Use: math.NaN(), Rate: rate, Cost: math.NaN()}, limit, limitKnown, 1)
+		a.resourceWindows[key].tier = tier
+	}
+	engineVariants := map[string]bool{}
 	// The router's flow-control pools: the highest effective saturation
 	// over the model's pools, a request-path row of the EPP. The gate stops
 	// dispatching at 1, its stated full; the row is reported, and sets no
@@ -156,8 +180,8 @@ func (a *SaturationAnalyzer) noteResources(input domain.AnalyzerInput, now time.
 		var variant string
 		var rate float64
 		pods := 1
-		switch {
-		case cr.Component == domain.ComponentEngine:
+		switch cr.Component {
+		case domain.ComponentEngine:
 			rm, ok := byPod[cr.Pod]
 			if !ok || !rm.RequestRateKnown || rm.FromWarmPool {
 				continue
@@ -178,9 +202,30 @@ func (a *SaturationAnalyzer) noteResources(input domain.AnalyzerInput, now time.
 			note(resourceKey(input.Namespace, input.ModelID, variant, cr.Component, resourceCPU),
 				whatif.UsePoint{Use: cr.CPUCores, Rate: rate, Cost: cost}, cr.CPULimit, cr.CPULimitKnown, pods)
 		}
-		if cr.MemoryKnown {
-			note(resourceKey(input.Namespace, input.ModelID, variant, cr.Component, resourceMemory),
-				whatif.UsePoint{Use: cr.MemoryBytes, Rate: rate, Cost: math.NaN()}, cr.MemoryLimit, cr.MemoryLimitKnown, pods)
+		var tier whatif.KVTierMemory
+		if cr.Component == domain.ComponentEngine {
+			tier = whatif.KVTierMemoryOf(byPod[cr.Pod])
+			engineVariants[variant] = true
+		}
+		key := resourceKey(input.Namespace, input.ModelID, variant, cr.Component, resourceMemory)
+		switch {
+		case cr.MemoryKnown:
+			note(key, whatif.UsePoint{Use: cr.MemoryBytes, Rate: rate, Cost: math.NaN()}, cr.MemoryLimit, cr.MemoryLimitKnown, pods)
+			a.resourceWindows[key].tier = tier
+		case tier.TierBytes > 0:
+			noteTier(key, rate, tier, cr.MemoryLimit, cr.MemoryLimitKnown)
+		}
+	}
+	// An engine pod that states a KV tier on a variant no engine container
+	// was read for: its memory row is the tier's bytes at least, its limit
+	// not seen.
+	for _, rm := range input.ReplicaMetrics {
+		if engineVariants[rm.VariantName] || !rm.RequestRateKnown || rm.FromWarmPool {
+			continue
+		}
+		if tier := whatif.KVTierMemoryOf(rm); tier.TierBytes > 0 {
+			noteTier(resourceKey(input.Namespace, input.ModelID, rm.VariantName, domain.ComponentEngine, resourceMemory),
+				rm.RequestRate, tier, 0, false)
 		}
 	}
 }
@@ -285,6 +330,13 @@ func resourceModelOf(component, resource string, w *resourceWindow) whatif.Resou
 		}
 		m.Onset = whatif.MemoryOnset(w.limit, w.limitKnown)
 		m.Basis = fmt.Sprintf("working set of %d readings; onset the limit less %.0f%%", len(points), 100*whatif.MemoryCliffMargin)
+		// A stated KV tier: the use is at least its bytes, and the row
+		// carries the tier's check against the limit and /dev/shm. The
+		// knee is the fit's and does not move.
+		if w.tier.TierBytes > 0 {
+			m.UseFloor, m.Flags = w.tier.TierBytes, w.tier.Flags(w.limit, w.limitKnown)
+			m.Basis += "; " + w.tier.Basis()
+		}
 	}
 	if resource == resourceFlowControl {
 		// The router's own gate: full at 1, stated. Its onset is the

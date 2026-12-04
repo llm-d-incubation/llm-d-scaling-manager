@@ -572,6 +572,12 @@ func (c *ReplicaMetricsCollector) attributeInstance(
 	// The API server's own time, as read (domain.ReplicaMetrics
 	// AvgFrontendTime, AvgRenderTime, RenderRate).
 	data.frontend.setFrontend(&metric)
+	// The /dev/shm mount a stated KV tier is created in, from the Pod's
+	// spec, read only beside a tier (whatif.KVTierOverShm).
+	if metric.KVTierBytes > 0 {
+		shm := c.devShmOf(ctx, namespace, podName)
+		metric.DevShmKnown, metric.DevShmMemory, metric.DevShmSizeLimit = shm.known, shm.memory, shm.sizeLimit
+	}
 
 	return metric, pairedAs, place, true
 }

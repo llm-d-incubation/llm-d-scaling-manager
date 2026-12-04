@@ -141,7 +141,7 @@ func (a *SaturationAnalyzer) WithRecorder(rec *learnrec.Recorder) *SaturationAna
 // SwitchITLLineRowWeighted, SwitchITLLineMeanFillSEGate,
 // SwitchITLBatchTerm, SwitchTPOTRatioCensored,
 // SwitchDecodeResidencePull, SwitchDecodeBurstFill,
-// SwitchBacktestStepOutputDispersion, SwitchITLSequenceAxis, SwitchITLAggregatedPrefillShare,
+// SwitchBacktestStepOutputDispersion, SwitchKVResidentOwnContext, SwitchITLSequenceAxis, SwitchITLAggregatedPrefillShare,
 // SwitchK2DecodeBudgetAtComputedPrompt, SwitchDecodeLandedNeedsABound,
 // SwitchK2BatchAtITLTarget,
 // SwitchITLBaselineFromFloor, SwitchITLFloorBaselineHeld,
@@ -154,7 +154,8 @@ func (a *SaturationAnalyzer) WithRecorder(rec *learnrec.Recorder) *SaturationAna
 // SwitchShareSplitCappedBacklog,
 // SwitchLowerBoundCapsRouterShare, SwitchDecodeOwesRouterBacklog,
 // SwitchMuAtStepBudget, SwitchPlannerCapAtStepBudget,
-// SwitchPlannerKVAtSaturation, SwitchCapAtMemory, SwitchCapAtCPU, SwitchCapAtKVTransfer, SwitchPlannerKVTransfer, SwitchStepBudgetPromptReading, SwitchStartKeepsAdmittedStarts,
+// SwitchPlannerKVAtSaturation, SwitchCapAtMemory, SwitchCapAtCPU, SwitchCapAtKVTransfer, SwitchPlannerKVTransfer, SwitchStepBudgetPromptReading,
+// SwitchStepBudgetDecodeReading, SwitchStartKeepsAdmittedStarts,
 // SwitchRoleWiseScaleDown, SwitchDecodeAtPlannerFill,
 // SwitchK2DerivedWindowMedian and SwitchDecodeFillMeanKV; a name
 // it does not know is an error, and sets nothing. Never called on a
@@ -393,6 +394,11 @@ func (a *SaturationAnalyzer) switchFields() map[string]*bool {
 		// The planner's decode fallback line (decode_fallback_line.go). Off
 		// from the constructor; the analyzer does not read it.
 		SwitchDecodeFallbackLine: &a.decodeFallbackLine,
+		// The planner's fallback band by class, and the decode class prior
+		// a cold start prices on (decode_class_prior.go). Off from the
+		// constructor; the analyzer reads only the prior.
+		SwitchDecodeFallbackBandByClass: &a.decodeFallbackBandByClass,
+		SwitchDecodeClassPrior:          &a.decodeClassPrior,
 		// The planner's backtest prices each step at its own output spread
 		// (backtest_step_dispersion.go). Off from the constructor; the
 		// analyzer does not read it.
@@ -402,6 +408,10 @@ func (a *SaturationAnalyzer) switchFields() map[string]*bool {
 		// the constructor; the analyzer does not read them.
 		SwitchITLSequenceAxis:           &a.itlSequenceAxis,
 		SwitchITLAggregatedPrefillShare: &a.itlAggregatedPrefillShare,
+		// The planner scales its resident KV reading by the context of the
+		// rows it was read on (kv_resident_own_context.go). Off from the
+		// constructor; the analyzer does not read it.
+		SwitchKVResidentOwnContext: &a.kvResidentOwnContext,
 		// Issue llm-d-incubation/llm-d-scaling-manager#201: a decode's
 		// derived k2 charges its budget the prompt it computes
 		// (decode_budget.go), and a landed request is a decode's backlog
@@ -493,6 +503,10 @@ func (a *SaturationAnalyzer) switchFields() map[string]*bool {
 		// read from the prompts too (step_budget_cap.go). Off from the
 		// constructor.
 		SwitchStepBudgetPromptReading: &a.stepBudgetPromptReading,
+		// llm-d-incubation/llm-d-scaling-manager#533 item 2: a decode pool's
+		// class read by the tokens its steps scheduled (step_budget_cap.go).
+		// Off from the constructor.
+		SwitchStepBudgetDecodeReading: &a.stepBudgetDecodeReading,
 		// Audit row 3 (#169): each P/D role's scale-down decided on its own
 		// once the paired scale-up is placed (rolewise_scale_down.go). Off
 		// from the constructor, on in the planner; the optimizer reads it.

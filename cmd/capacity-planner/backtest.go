@@ -61,6 +61,14 @@ type backtestFlags struct {
 	// vpServiceLine is --prefill-vp-service-line, as answerFlags'
 	// (vp_service_line.go): both sides are read with the switch on.
 	vpServiceLine bool
+	// chunkedTailPS is --prefill-chunked-tail-ps, as answerFlags'
+	// (chunked_tail.go).
+	chunkedTailPS bool
+	// queueTail is --prefill-queue-tail, as answerFlags'
+	// (queue_tail.go).
+	queueTail bool
+	// prefillV3 is --prefill-v3, as answerFlags'.
+	prefillV3 bool
 	// fLoadCurve is --prefill-f-load-curve, as answerFlags'
 	// (f_load_curve.go): both sides are read with the switch on.
 	fLoadCurve bool
@@ -114,6 +122,11 @@ type backtestFlags struct {
 	// aggregated model's structural level
 	// (whatifapi.BacktestRequest.RankMixtureAggStructural).
 	rankMixtureAggStructural string
+	// rankMixtureAggChunked is --rank-mixture-agg-chunked, the aggregated
+	// model's chunked-prefill step form
+	// (whatifapi.BacktestRequest.RankMixtureAggChunked); nil is the
+	// planner's default.
+	rankMixtureAggChunked *bool
 	// aggTPOTLine is --agg-tpot-line, the experimental aggregated TPOT
 	// line (whatifapi.BacktestRequest.AggTPOTLine).
 	aggTPOTLine string
@@ -147,6 +160,9 @@ func (f *backtestFlags) registerAssume(fs *flag.FlagSet) {
 	fs.BoolVar(&f.vpPlateau, vpPlateauFlag, false, vpPlateauUsage)
 	fs.BoolVar(&f.hitAtCount, hitAtCountFlag, false, hitAtCountUsage)
 	fs.BoolVar(&f.vpServiceLine, vpServiceLineFlag, false, vpServiceLineUsage)
+	fs.BoolVar(&f.chunkedTailPS, chunkedTailPSFlag, false, chunkedTailPSUsage)
+	fs.BoolVar(&f.queueTail, queueTailFlag, false, queueTailUsage)
+	fs.BoolVar(&f.prefillV3, prefillV3Flag, plannerPrefillV3, prefillV3Usage)
 	fs.BoolVar(&f.fLoadCurve, fLoadCurveFlag, false, fLoadCurveUsage)
 	fs.BoolVar(&f.decodeLoopGain, decodeLoopGainFlag, false, decodeLoopGainUsage)
 	fs.Var(experimentalTTFTValue{switches: &f.experimentalTTFT, v2: &f.rankMixtureTTFT, nlLine: &f.rankMixtureNLLine, agg: &f.rankMixtureAgg}, experimentalTTFTFlag,
@@ -204,6 +220,8 @@ func runBacktest(ctx context.Context, args []string, out, warn io.Writer) error 
 	f.rankMixtureTail.register(fs)
 	fs.BoolVar(&f.rankMixtureIdentSpread, rankMixtureIdentSpreadFlag, false, rankMixtureIdentSpreadUsage)
 	fs.StringVar(&f.rankMixtureAggStructural, rankMixtureAggStructuralFlag, "", rankMixtureAggStructuralUsage)
+	fs.Var(optionalBool{&f.rankMixtureAggChunked, whatif.DefaultRankMixtureAggChunked}, rankMixtureAggChunkedFlag,
+		rankMixtureAggChunkedUsage)
 	fs.StringVar(&f.aggTPOTLine, aggTPOTLineFlag, "", aggTPOTLineUsage)
 	fs.Var(optionalBool{&f.rankMixtureShareLoadCurve, whatif.DefaultRankMixtureShareLoadCurve}, rankMixtureShareLoadCurveFlag,
 		rankMixtureShareLoadCurveUsage)
@@ -417,6 +435,7 @@ func (f *backtestFlags) rankMixtureRequest(req *whatifapi.BacktestRequest, fit *
 	req.RankMixtureStructural, req.RankMixtureStructuralLevel = f.rankMixtureTail.structural, f.rankMixtureTail.structuralLevel
 	req.RankMixtureIdentSpread = f.rankMixtureIdentSpread
 	req.RankMixtureAggStructural = f.rankMixtureAggStructural
+	req.RankMixtureAggChunked = f.rankMixtureAggChunked
 	req.AggTPOTLine = f.aggTPOTLine
 	req.RankMixtureShareLoadCurve = f.rankMixtureShareLoadCurve
 	req.TTFTFallback = f.ttftFallback
@@ -527,8 +546,9 @@ var resolveBacktest = func(ctx context.Context, f *backtestFlags, path string, c
 // is not nil: a load split's fit (whatifapi.LoadFitCycles).
 func resolveCycles(ctx context.Context, f *backtestFlags, path string, cycle int, cycles *whatifapi.CycleSet, warn io.Writer) (*whatifapi.Resolved, error) {
 	src := &servedSources{warn: warn, recordings: filepath.Dir(path)}
+	v3 := f.prefillV3
 	in := whatifapi.InputsRequest{Model: f.model, PrefillVariant: f.prefillVariant, DecodeVariant: f.decodeVariant,
-		PrefillVPPlateau: f.vpPlateau, PrefillHitAtCount: f.hitAtCount, PrefillVPServiceLine: f.vpServiceLine, PrefillFLoadCurve: f.fLoadCurve, ExperimentalTTFT: f.experimentalTTFT,
+		PrefillVPPlateau: f.vpPlateau, PrefillHitAtCount: f.hitAtCount, PrefillVPServiceLine: f.vpServiceLine, PrefillChunkedTailPS: f.chunkedTailPS, PrefillQueueTail: f.queueTail, PrefillV3: &v3, PrefillFLoadCurve: f.fLoadCurve, ExperimentalTTFT: f.experimentalTTFT,
 		DecodeLoopGain: f.decodeLoopGain, Source: &whatifapi.SourceRequest{Kind: whatifapi.SourceRecording, Name: filepath.Base(path), Cycle: cycle, Cycles: cycles}}
 	res, err := src.Resolve(ctx, in)
 	if err != nil && whatifapi.IsInputError(err) {

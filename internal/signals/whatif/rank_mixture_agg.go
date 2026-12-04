@@ -113,6 +113,13 @@ type AggEngine struct {
 	// MoE expert parallelism on: with both, the ranks step in lockstep.
 	DataParallel   int  `json:"dataParallel,omitempty"`
 	ExpertParallel bool `json:"expertParallel,omitempty"`
+	// DefaultBudget is the engine's own step budget where the flags state
+	// none (capacity.EngineParams.EffectiveMaxBatchedTokens), and
+	// DraftTokens the drafts a speculating step verifies
+	// (num_speculative_tokens), 0 not speculating or not read. Only the
+	// chunked form reads them (RankMixtureOptions.AggChunked).
+	DefaultBudget int64 `json:"defaultBudget,omitempty"`
+	DraftTokens   int   `json:"draftTokens,omitempty"`
 }
 
 // StepCost is an aggregated pod's step: t = B + A k + C x seconds, k the KV
@@ -150,6 +157,9 @@ type StepCost struct {
 	// Structural is the structural level fitted beside the step cost
 	// (RankMixtureOptions.AggStructural); nil where it is off.
 	Structural *AggStructural
+	// Chunked is the chunked form's reading (AggServiceChunkStep,
+	// rank_mixture_agg_chunked.go); its zero value where the form is off.
+	Chunked AggChunked
 }
 
 // AggClass is the model classes the aggregated fit detected, each from
@@ -765,6 +775,24 @@ func FitRankMixtureAgg(steps []MixtureStep, o RankMixtureOptions) (RankMixture, 
 	if sc.Budget > 0 {
 		services = append(services, AggServiceChunk)
 	}
+	if o.AggChunked {
+		// The chunked form alone, on the budget it reads; its fit window's
+		// minimum is in data terms, not hours (rank_mixture_agg_chunked.go).
+		ch, why := aggChunkedOf(class, eng)
+		if why != "" {
+			return RankMixture{}, RankMixtureFit{}, errors.New(why)
+		}
+		ch.Steps, ch.Spread, ch.Short = aggDataShort(steps)
+		ch.NonStreamed, ch.NonStreamedRead = nonStreamedOf(steps)
+		ch.ReadBounds = readBoundsOf(steps)
+		sc.Chunked = ch
+		diag.SpreadDefaulted = false
+		services = []AggService{AggServiceChunkStep}
+		if class.Slots == 0 {
+			// K not stated by the flags: no batch cap.
+			slots = []int{0}
+		}
+	}
 	sub := subsample(steps, aggSelectSteps)
 	bestScore := math.Inf(1)
 	var best RankMixture
@@ -794,7 +822,7 @@ func FitRankMixtureAgg(steps []MixtureStep, o RankMixtureOptions) (RankMixture, 
 	}
 	m.Step.Class.Slots = m.Slots
 	m.KVHold, m.RemainderSpread = true, true
-	parts, unid, err := fitZPartsAgg(steps)
+	parts, unid, err := fitZPartsAgg(steps, m.Step.Service == AggServiceChunkStep && m.Step.Chunked.NonStreamedRead)
 	if err != nil {
 		return RankMixture{}, RankMixtureFit{}, err
 	}
@@ -823,6 +851,11 @@ func FitRankMixtureAgg(steps []MixtureStep, o RankMixtureOptions) (RankMixture, 
 	}
 	diag.FitMean = medianOf(means)
 	diag.FitP90, _ = medianP90(all, m.A0, 1)
+	if m.Step.Service == AggServiceChunkStep {
+		// The fit window's p90 read as it is scored, off the router
+		// histogram's bounds.
+		diag.FitP90 = m.chunkedMedianP90(all)
+	}
 	return m, diag, nil
 }
 
@@ -830,14 +863,21 @@ func FitRankMixtureAgg(steps []MixtureStep, o RankMixtureOptions) (RankMixture, 
 // overhead on each rank's mean prompt (as FitZParts), and the router's
 // remainder, its mean less the engine's TTFT, on the step's mean prompt,
 // read at the requests' mean prompt (ZPart.AtMean). There is no decode
-// engine: the decode part is 0, named "decode (aggregated)".
-func fitZPartsAgg(steps []MixtureStep) (ZParts, []string, error) {
+// engine: the decode part is 0, named "decode (aggregated)". With
+// nonStreamed (the chunked form, rank_mixture_agg_chunked.go) the remainder
+// is taken net of each step's non-streamed share times its generation,
+// which the form prices apart.
+func fitZPartsAgg(steps []MixtureStep, nonStreamed bool) (ZParts, []string, error) {
 	lo, ov, _, _, _ := zSeries(steps)
 	var ls, rem []float64
 	for _, st := range steps {
 		if st.PromptMean > 0 && st.PrefillTTFT > 0 && st.RouterMean > 0 {
+			r := st.RouterMean - st.PrefillTTFT
+			if nonStreamed && st.NonStreamedRead {
+				r -= st.NonStreamed * stepGeneration(st)
+			}
 			ls = append(ls, st.PromptMean)
-			rem = append(rem, st.RouterMean-st.PrefillTTFT)
+			rem = append(rem, r)
 		}
 	}
 	if len(lo) == 0 || len(ls) == 0 {
@@ -868,9 +908,10 @@ func (m *RankMixture) fitRemainderSigma(steps []MixtureStep) {
 				continue
 			}
 			d := p.d
-			d.Z = m.Parts.draws(d.L)
-			_, q := d.Stats(m.A0, m.Beta, 0.9)
-			r = append(r, q[0]/p.p90)
+			if z := m.Parts.draws(d.L); z != nil || d.NS == nil {
+				d.Z = z
+			}
+			r = append(r, m.p90Of(d)/p.p90)
 		}
 		if len(r) == 0 {
 			return 1
@@ -919,6 +960,9 @@ func (rq *RankMixtureFitted) identifiedAgg() *RankMixtureFitted {
 	}
 	if a := r.Aggregated; a != nil && a.Structural != nil && a.Structural.Unidentified != "" {
 		why = append(why, "the structural level not identified: "+a.Structural.Unidentified)
+	}
+	if a := r.Aggregated; a != nil && a.Chunked != nil && a.Chunked.Short != "" {
+		why = append(why, a.Chunked.Short+": too little data for its own checks")
 	}
 	if r.SpreadDefaulted {
 		why = append(why, fmt.Sprintf("fit window under %s: too short for its own checks", r.Window()))
@@ -976,6 +1020,9 @@ type RankMixtureAgg struct {
 	// Structural is the structural level where it was asked
 	// (RankMixtureOptions.AggStructural); nil where it is off.
 	Structural *AggStructural `json:"structural,omitempty"`
+	// Chunked is the chunked form's reading where it was asked
+	// (RankMixtureOptions.AggChunked); nil where it is off.
+	Chunked *AggChunked `json:"chunked,omitempty"`
 }
 
 // aggReport is m's step cost as a report carries it; nil where m is not
@@ -991,6 +1038,10 @@ func (m RankMixture) aggReport() *RankMixtureAgg {
 		RemainderSigmaFitted: sc.RemainderSigmaFitted, Structural: sc.Structural}
 	if m.Parts != nil {
 		r.RemainderSigma = m.Parts.Remainder.Sigma
+	}
+	if sc.Service == AggServiceChunkStep {
+		c := sc.Chunked
+		r.Chunked = &c
 	}
 	return r
 }
@@ -1016,6 +1067,9 @@ func (m RankMixture) assumedAgg() string {
 		AggServicePT:     fmt.Sprintf("S(x) = t_d + %.3g us x x", sc.CPT*1e6),
 		AggServiceChunk:  fmt.Sprintf("S(x) = ceil(x / %.0f) t_d + %.3g us x x", sc.Budget, sc.C*1e6),
 	}[sc.Service]
+	if sc.Service == AggServiceChunkStep {
+		svc, queue = sc.assumedChunked(m.Slots), "the chunked step's first-come queue"
+	}
 	rem := "on the router's processing law"
 	if p := m.Parts; p != nil && p.Remainder.Shape == nil {
 		rem = fmt.Sprintf("lognormal, sigma %.3g calibrated to the fit window's router p90", p.Remainder.Sigma)

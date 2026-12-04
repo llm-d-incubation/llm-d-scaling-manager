@@ -51,9 +51,11 @@ func withIterationTokens(t *testing.T, srv *promtest.Server, per ...float64) {
 // them, and the engine the inputs name carries the class against the budget
 // the engine arguments set. A window with no such series carries none, so an
 // older recording's answer reads as before. The sweep's variant is a P/D
-// decode pool, whose steps never count past the budget, so a window whose
-// iterations stay under it reads unknown, not does-not-bind
-// (capacity.StepBudgetDecodeSteps).
+// decode pool, whose steps never count past the budget: the planner reads it
+// by the tokens its steps scheduled on the mean
+// (saturation.SwitchStepBudgetDecodeReading, #533 item 2), and the sweep's
+// steps run far under the budget, so it does not bind. Before that reading
+// it read unknown (capacity.StepBudgetDecodeSteps).
 func TestStepBudgetBinding_FromTheWindowToTheAnswer(t *testing.T) {
 	flags := []string{"--accelerator", "NVIDIA-H200", "--vllm-version", "0.34", "--engine-args", "--max-num-batched-tokens=8192"}
 	for _, c := range []struct {
@@ -65,7 +67,7 @@ func TestStepBudgetBinding_FromTheWindowToTheAnswer(t *testing.T) {
 	}{
 		{"binds", []float64{0, 0, 0, 0, 10, 20, 10, 5, 5, 10, 10, 20, 6, 4}, capacity.StepBudgetBinds, "", 0.1},
 		{"under the budget on a decode pool", []float64{0, 0, 0, 0, 40, 30, 15, 8, 4, 2, 0.76, 0.2, 0.03, 0.01},
-			capacity.StepBudgetUnknown, capacity.StepBudgetDecodeSteps, 0.0004},
+			capacity.StepBudgetDoesNotBind, "", 0.0004},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			srv := sweepServer(t)
@@ -77,6 +79,10 @@ func TestStepBudgetBinding_FromTheWindowToTheAnswer(t *testing.T) {
 			assert.InDelta(t, c.over, e.StepBudgetBinding.OverShare, 1e-6)
 			assert.Equal(t, 8192.0, e.StepBudgetBinding.BoundTokens)
 			assert.Equal(t, 4096.0, e.StepBudgetBinding.NearTokens)
+			if c.class == capacity.StepBudgetDoesNotBind {
+				assert.Greater(t, e.StepBudgetBinding.ScheduledTokens, 0.0, "read by what its steps scheduled")
+				assert.Less(t, e.StepBudgetBinding.ScheduledShare, capacity.StepBudgetScheduledBindsShare)
+			}
 		})
 	}
 	t.Run("no series", func(t *testing.T) {
@@ -111,6 +117,15 @@ func TestStepBudgetBindingText(t *testing.T) {
 			PromptBoundTokens: 50000, PromptOverShare: 0.5, Prompts: 1000},
 			"binds (50% of computed prompts above 50000 tokens, the budget's bound: prompts it chunked; " +
 				"no iteration bound at or over the budget; iterations above the top bound, 16384 tokens)"},
+		// The decode reading (saturation.SwitchStepBudgetDecodeReading): a
+		// decode pool leads with the tokens its steps scheduled.
+		{whatifapi.StepBudgetBinding{Class: "binds", BoundTokens: 8192, NearTokens: 4096, Share: 1, TopTokens: 8192,
+			ScheduledTokens: 7946, ScheduledShare: 0.97},
+			"binds (decode steps scheduled 97% of the budget on the mean, 7946 tokens; 0% of iterations above 8192 " +
+				"tokens, the budget's bound; 100% above 4096; 99.9% of iterations at or under 8192 tokens)"},
+		{whatifapi.StepBudgetBinding{Class: "does-not-bind", ScheduledTokens: 4096, ScheduledShare: 0.2},
+			"does not bind (decode steps scheduled 20% of the budget on the mean, 4096 tokens; " +
+				"no iteration bound at or over the budget)"},
 	} {
 		assert.Equal(t, c.want, stepBudgetBindingText(&c.b))
 	}

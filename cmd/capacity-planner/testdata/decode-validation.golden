@@ -14,15 +14,15 @@ engine ns-01/model-02 freeze 3 of 4 variant-03 no-line; tpot SKIPPED no line at 
 engine ns-01/model-03 freeze 8 of 12 variant-04 no-line; tpot SKIPPED no line at the freeze; knee SKIPPED no line at the freeze
 engine ns-01/model-03 freeze 8 of 12 variant-05 no-line; tpot SKIPPED no line at the freeze; knee SKIPPED no line at the freeze
 engine ns-01/model-03 freeze 8 of 12 variant-06 prefill; own SKIPPED P1 refused V_P: NoPrefillCapacity
-mu-paths ns-01/model-01 freeze 29 of 48 variant-01 ols; tpot -4.9% over 76 rows, in of +-10%, unclamped -0.0%, 0 below the band, 38 above it; knee +43.0% over 38 rows, OUT of +-15%
-mu-paths ns-01/model-01 freeze 29 of 48 variant-02 ols; tpot -9.8% over 95 rows, in of +-10%, unclamped -0.0%, 0 below the band, 57 above it; knee -41.5% over 19 rows, OUT of +-15%
+mu-paths ns-01/model-01 freeze 29 of 48 variant-01 ols; tpot -4.9% over 76 rows, in of +-10%, unclamped -0.0%, 0 below the band, 38 above it; knee +30.5% over 38 rows, OUT of +-15%
+mu-paths ns-01/model-01 freeze 29 of 48 variant-02 ols; tpot -9.8% over 95 rows, in of +-10%, unclamped -0.0%, 0 below the band, 57 above it; knee -46.6% over 19 rows, OUT of +-15%
 mu-paths ns-01/model-01 freeze 29 of 48 variant-03 ols; tpot -0.0% over 57 rows, in of +-10%, unclamped -0.0%, 0 below the band, 0 above it; knee SKIPPED no saturated window off a ramp held out
-mu-paths ns-01/model-01 freeze 29 of 48 variant-04 ols; tpot -0.0% over 57 rows, in of +-10%, unclamped -0.0%, 0 below the band, 19 above it; knee -21.9% over 19 rows, OUT of +-15%
+mu-paths ns-01/model-01 freeze 29 of 48 variant-04 ols; tpot -0.0% over 57 rows, in of +-10%, unclamped -0.0%, 0 below the band, 19 above it; knee -36.3% over 19 rows, OUT of +-15%
 ols-sweep ns-01/model-02 freeze 136 of 226 variant-01 ols; tpot -0.2% over 87 rows, in of +-10%, unclamped -0.2%, 7 below the band, 0 above it; knee SKIPPED 2 rows, want 5
 ols-sweep ns-01/model-02 freeze 136 of 226 variant-02 prefill; own SKIPPED no held-out row reads a service time and a prompt
-ols-sweep-slo ns-01/model-02 freeze 50 of 83 variant-01 ols; tpot +12.0% over 33 rows, OUT of +-10%, unclamped +12.0%, 0 below the band, 0 above it; knee +68.5% over 7 rows, OUT of +-15%
+ols-sweep-slo ns-01/model-02 freeze 50 of 83 variant-01 ols; tpot +12.0% over 33 rows, OUT of +-10%, unclamped +12.0%, 0 below the band, 0 above it; knee +58.1% over 7 rows, OUT of +-15%
 ols-sweep-slo ns-01/model-02 freeze 50 of 83 variant-02 prefill; own SKIPPED P1 refused a: NoPromptSpread
-ols-sweep-slo-restart ns-01/model-02 freeze 86 of 143 variant-01 ols; tpot -2.5% over 54 rows, in of +-10%, unclamped -2.5%, 3 below the band, 0 above it; knee +95.8% over 5 rows, OUT of +-15%
+ols-sweep-slo-restart ns-01/model-02 freeze 86 of 143 variant-01 ols; tpot -2.5% over 54 rows, in of +-10%, unclamped -2.5%, 3 below the band, 0 above it; knee +90.7% over 5 rows, OUT of +-15%
 ols-sweep-slo-restart ns-01/model-02 freeze 86 of 143 variant-02 prefill; own SKIPPED no held-out row reads a service time and a prompt
 pd-restart ns-01/model-02 freeze 140 of 233 variant-01 no-line; tpot SKIPPED no line at the freeze; knee SKIPPED no line at the freeze
 pd-restart ns-01/model-02 freeze 140 of 233 variant-02 prefill; own SKIPPED P1 refused a: NoPromptSpread
@@ -46,9 +46,9 @@ ttft-saturated ns-01/model-02 freeze 116 of 193 variant-01 no-line; tpot SKIPPED
 ttft-saturated ns-01/model-02 freeze 116 of 193 variant-02 prefill; own SKIPPED P1 refused a: TooFewLowLoadMinutes
 ttft-staircase-a-off ns-01/model-02 freeze 77 of 128 variant-01 no-line; tpot SKIPPED no line at the freeze; knee SKIPPED no line at the freeze
 ttft-staircase-a-off ns-01/model-02 freeze 77 of 128 variant-02 prefill; own SKIPPED P1 refused a: NoPromptSpread
-ttft-staircase-b-off ns-01/model-02 freeze 174 of 289 variant-01 ols; tpot -4.0% over 210 rows, in of +-10%, unclamped -4.0%, 0 below the band, 23 above it; knee +14.4% over 16 rows, in of +-15%
+ttft-staircase-b-off ns-01/model-02 freeze 174 of 289 variant-01 ols; tpot -4.0% over 210 rows, in of +-10%, unclamped -4.0%, 0 below the band, 23 above it; knee -4.9% over 16 rows, in of +-15%
 ttft-staircase-b-off ns-01/model-02 freeze 174 of 289 variant-02 prefill; own SKIPPED P1 refused a: TooFewLowLoadMinutes
-ttft-staircase-b-on ns-01/model-02 freeze 174 of 289 variant-01 ols; tpot -3.2% over 227 rows, in of +-10%, unclamped -3.2%, 1 below the band, 0 above it; knee +15.3% over 13 rows, OUT of +-15%
+ttft-staircase-b-on ns-01/model-02 freeze 174 of 289 variant-01 ols; tpot -3.2% over 227 rows, in of +-10%, unclamped -3.2%, 1 below the band, 0 above it; knee -2.3% over 13 rows, in of +-15%
 ttft-staircase-b-on ns-01/model-02 freeze 174 of 289 variant-02 prefill; own SKIPPED P1 refused a: TooFewLowLoadMinutes
 ttft-staircase-c-on ns-01/model-02 freeze 176 of 292 variant-01 pinned-B; tpot -43.2% over 227 rows, OUT of +-10%, unclamped -43.2%, 2 below the band, 0 above it, on a line the planner refuses; knee SKIPPED the knee refused on all 1 saturated windows: PinnedDefaultB
 ttft-staircase-c-on ns-01/model-02 freeze 176 of 292 variant-02 prefill; own SKIPPED P1 refused a: TooFewLowLoadMinutes

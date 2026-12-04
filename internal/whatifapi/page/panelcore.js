@@ -62,6 +62,11 @@ const PANEL_NEAR_KNEE_WORDS = "near an uncertain knee";
 // with that band and the source, as it shows a fallback figure.
 const PANEL_DECODE_FALLBACK = "decode-fallback-line";
 
+// PANEL_DECODE_CLASS_PRIOR is the estimate source of a decode figure priced
+// on the model class's prior (flag DecodeClassPrior), where even the
+// fallback line could not price decode; shown as a fallback figure is.
+const PANEL_DECODE_CLASS_PRIOR = "decode-class-prior";
+
 // PANEL_MODEL_NAMES are the models' short names, as the panel prints them.
 const PANEL_MODEL_NAMES = {
   "rank-mixture-nl-line": "v2nl-line", "rank-mixture": "v2",
@@ -170,10 +175,10 @@ function panelPct(x) { return Math.round(100 * x) + " %"; }
 // why it is a fallback.
 function panelLimit(lim) {
   lim = lim || {};
-  const fb = lim.estimate && lim.estimate.source === PANEL_DECODE_FALLBACK ? lim.estimate : null;
+  const fb = lim.estimate && (lim.estimate.source === PANEL_DECODE_FALLBACK || lim.estimate.source === PANEL_DECODE_CLASS_PRIOR) ? lim.estimate : null;
   if (lim.value != null && fb) {
     const band = fb.band && fb.band.wide ? "band too wide to plan on" : fb.band && fb.band.spread != null ? "±" + panelPct(fb.band.spread) : "no band";
-    return {value: lim.value, fallback: true, bound: "", rel: "≈", text: "≈ " + panelNum(lim.value, "r/s"), band, source: PANEL_DECODE_FALLBACK + " (provisional)",
+    return {value: lim.value, fallback: true, bound: "", rel: "≈", text: "≈ " + panelNum(lim.value, "r/s"), band, source: fb.source + " (provisional)",
       note: fb.reason || "priced on the decode fallback line"};
   }
   if (lim.value != null) return {value: lim.value, fallback: false, bound: "", rel: "", text: panelNum(lim.value, "r/s"), band: "", source: "model", note: ""};

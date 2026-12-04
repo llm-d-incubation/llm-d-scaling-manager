@@ -28,11 +28,13 @@ func classTableTTFTModels() []string {
 	return models
 }
 
-// The controller fits no aggregated model (whatif.QueueRankMixtureAgg, the
-// planner's --experimental-ttft=v2agg): no slo switch turns it on, and a
-// window of aggregated pods (the both role) gives the TTFT learner no fit,
-// even where the both-role variant is handed to it as the prefill variant.
-// Carrying the model to the controller is tracked under #169. With
+// The controller's P/D learner fits no aggregated model
+// (whatif.QueueRankMixtureAgg, the planner's --experimental-ttft=v2agg): its
+// switches never ask Agg, and a window of aggregated pods (the both role)
+// gives the P/D fit no fit, even where the both-role variant is handed to it
+// as the prefill variant. Only SwitchV2AggChunked fits it, on a window with
+// no prefill variant, through fitAggModel
+// (TestModelLearners_TheAggregatedChunkedTTFT). With
 // SwitchClassTable on, the table chooses the model, so each TTFT model the
 // planner's table can name (whatif.ModelByClass, its fallbacks too) is
 // chosen in turn by a test's table for the window's class, and none fits

@@ -26,6 +26,7 @@
 -byte
 -c
 -dp
+-epp
 -f
 -inf
 -m
@@ -50,6 +51,7 @@
 /bin/bash
 /bin/sh
 /bridge
+/dev/shm
 /etc/scaling-manager-prometheus-ca/ca.crt
 /mu
 /sat
@@ -70,14 +72,17 @@
 12m
 16
 168h
+1b81e42d
 1h
 1m
 2
 20
 20060102T150405.000000000Z
+2026-12-04T17:53:32Z
 24
 24h
 24ns
+26176624
 2m
 3
 30
@@ -90,6 +95,7 @@
 447
 5
 50
+56f23e0a
 5m
 7
 72
@@ -142,12 +148,14 @@ C1-single
 C4-no-signal
 CA
 CONFIG_MAP_NAME
+CPU
 CPU-load
 CRD
 CV
 Ca
 Cannot
 Check
+ChunkedTailShared
 Closing
 ClusterQueue
 CoarseTPOTBucket
@@ -181,6 +189,7 @@ DCGM_FI_PROF_SM_ACTIVE
 DCGM_FI_PROF_SM_UTIL_RATIO
 DCGM_FI_PROF_TENSOR_UTIL_RATIO
 DEV
+DEV-validated
 DP
 DSET_ROLE_WRITER
 Data
@@ -188,6 +197,7 @@ DataParallelRanks
 Datastore
 Decode
 DecodeChecked
+DecodeClassPrior
 DecodeEngineMeasured
 DecodeFallbackLine
 DecodeLoopGain
@@ -225,6 +235,13 @@ F
 FMA
 Failed
 FailedCreate
+FallbackAboveServed
+FallbackForNoFixedLatency
+FallbackForNoPrefillCapacity
+FallbackForPastLowerBoundKnee
+FallbackLawHeld
+FallbackSlopeUncertain
+FallbackVPAtServedPeak
 FitNotSettled
 Fix
 FlowControlInferredOff
@@ -253,6 +270,7 @@ HEALTH_PROBE_BIND_ADDRESS
 HPA
 HPA/KEDA
 HPAs
+HTTP
 Health
 HeldByDecodeAdmission
 HeldLine
@@ -285,6 +303,8 @@ KV-deferral
 KVBelowContext
 KVBoundSlots
 KVDeferralOutside
+KVTierOverMemoryLimit
+KVTierOverShm
 KVreq
 Kind
 KneeAtServedWork
@@ -315,6 +335,7 @@ LLMSM_QUOTA_SCOPE
 LLMSM_SCALE_TO_ZERO
 LLMSM_STICKY_SCALE_DOWN
 LLMSM_WATCH_NS
+LPSHeavyTail
 LWS
 Leader
 LeaderWorkerSet
@@ -326,6 +347,7 @@ LineNearGate
 LineOnly
 Loaded
 M
+M/G/1
 METRICS_BIND_ADDRESS
 METRICS_CERT_KEY
 METRICS_CERT_NAME
@@ -337,6 +359,7 @@ MaxPSPromptCV
 MeanBoundedTPOTPercentile
 Meanwhile
 MeasuredLowConfirmFor
+MemoryNearLimit
 Metrics
 Mimir
 Minimum
@@ -385,6 +408,7 @@ NonPositiveDecodeBase
 NonPositiveDecodePlane
 NonPositiveHop
 NonPositiveIntercept
+NonPositiveRest
 NonPositiveSlope
 NonPositiveStepSlope
 NotTriggerScaleUp
@@ -393,6 +417,7 @@ Now
 OLS
 OUTSIDE
 OnePod
+OnsetUnvalidated
 Optimization
 Optimizer
 OutOf
@@ -447,6 +472,8 @@ Pods
 Poisson
 Pre-populated
 Preemptions
+PrefillQueueTail
+PrefillV3
 PrefixHitAtCount
 PrefixHitHeld
 Preserving
@@ -457,6 +484,7 @@ PromptSpreadAbovePeak
 PromptSpreadClamped
 Published
 PullUnseen
+QueueRankPrior
 R
 R2
 REGION
@@ -499,6 +527,7 @@ Retention
 Retrying
 RollingOut
 RouterHopAssumed
+RouterRestLearned
 Running
 S
 SCALE_FROM_ZERO_ENGINE_MAX_CONCURRENCY
@@ -552,7 +581,9 @@ TPOTDistributionAbstained
 TPOTDistributionShortFit
 TPOTQuantileUnbounded
 TTFT
+TTFTFallback
 TYPE
+T_tier
 Target
 TargetBelowFloor
 TargetNearFloor
@@ -567,6 +598,7 @@ TooFewHopWindows
 TooFewImbalanceMinutes
 TooFewLowLoadMinutes
 TooFewPromptClusters
+TooFewRestWindows
 TooFewTimedMinutes
 TooManySlots
 TransferHeld
@@ -732,6 +764,7 @@ alone
 already
 already-serving
 also
+amendments
 among
 amount
 an
@@ -743,6 +776,8 @@ analyzerDefinitions
 analyzerTuning
 analyzerTuning.itlBand
 analyzers
+anchorFill
+anchorITL
 anchored
 and
 annotation
@@ -867,6 +902,7 @@ beta
 better
 between
 between-step
+bf16
 bfloat16
 biased
 binary
@@ -931,7 +967,9 @@ but
 by
 by-sequences
 byRole
+byte
 bytes
+bytes/s
 c
 caFromSecret
 cache
@@ -943,6 +981,7 @@ cacheReason
 cached
 cached-token
 calibrated
+call
 called
 callers
 calm
@@ -953,6 +992,9 @@ candidate
 candidates
 cannot
 cap
+cap-at-cpu
+cap-at-kv-transfer
+cap-at-memory
 capBytes
 capacity
 capacity-store
@@ -962,6 +1004,7 @@ capitals
 capped
 caps
 capture
+carried
 carries
 carry
 case
@@ -988,15 +1031,19 @@ checking
 checks
 choose
 chunk
+chunk-step
 chunked
+chunked-prefill
 chunked_attention
 chunked_prefill_size
+chunks
 cited
 cites
 claimed
 claiming
 clamping
 class
+class-prior-line
 classes
 classic
 clearAfter
@@ -1012,6 +1059,7 @@ cluster-gpu-inventory
 cluster-scoped
 cluster-wide
 clustering
+clusters
 code
 coefficient
 cohort
@@ -1072,6 +1120,7 @@ configs
 configuration
 configured
 confirmCycles
+confirmation
 confirmedFor
 consecutive
 consecutiveFailures
@@ -1101,6 +1150,7 @@ cooldown
 cooldowns
 coordinator
 copy
+cores
 corrupt
 cost
 cost-aware
@@ -1110,6 +1160,7 @@ count
 countBorrowable
 counted
 counter
+counters
 counting
 counts
 coverage
@@ -1163,9 +1214,12 @@ declared
 declares
 declined
 decode
+decode-api
 decode-at-mu
 decode-at-planner-fill
 decode-burst-fill
+decode-class-prior
+decode-fallback-band-class
 decode-fallback-line
 decode-fill-mean-kv
 decode-knee
@@ -1176,8 +1230,11 @@ decode-pods
 decode-queue-unknown
 decode-request-rate
 decode-residence-pull
+decode-routing
 decode-style
+decode-ttft
 decode-ttft-mean
+decode-wait
 decodeBase
 decodeBaseNet
 decodeFillReads
@@ -1201,6 +1258,7 @@ decodeTTFT
 decodeTTFTPrompt
 decodeTermRefused
 decodeVariant
+decodes
 decoding
 deduced
 deepep
@@ -1244,6 +1302,7 @@ describes
 desiredReplicas
 detail
 detected
+development
 device
 device-cached
 device_memory_utilization
@@ -1297,6 +1356,7 @@ doubling
 down
 downstreamSaturated
 dp_size
+draft_model
 drafts
 drainArrival
 drainBacklog
@@ -1326,6 +1386,13 @@ during
 dwell
 e
 e.g
+e2e
+e2e.percentile
+e2e.target
+e2eAtTarget
+e2ePercentile
+e2eTarget
+e2eUnmet
 each
 earlier
 early
@@ -1346,6 +1413,7 @@ emit
 emitted
 emitting
 empty
+emptyDir
 emptyIsMissing
 enable
 enable_chunked_prefill
@@ -1363,6 +1431,7 @@ enables
 encode
 encoding
 end
+end-to-end
 ended
 endpoint
 ends
@@ -1389,11 +1458,14 @@ env
 env.VLLM_ALL2ALL_BACKEND
 envelope
 environment
+envoy
 ep
 ep_size
 episode
 episodeGap
 eplb_config
+epp
+epp-
 eppQueueBytes
 eppQueueSize
 equation
@@ -1495,6 +1567,7 @@ finding
 finished_reason
 finite
 first
+first-come
 first-sample
 firstDroppedSeq
 firstWrite
@@ -1506,6 +1579,7 @@ fitted
 fitting
 fix
 fixed
+fixedSeconds
 flag
 flagged
 flags
@@ -1526,6 +1600,7 @@ flipped
 float
 float16
 float32
+float8
 float8_e4m3fn
 float8_e5m2
 floor
@@ -1563,6 +1638,8 @@ form
 format
 formula
 found
+fp16
+fp32
 fp8
 fragment
 frame
@@ -1576,6 +1653,7 @@ from
 fromBucket
 fromG
 fromLastConstraintsAge
+front
 frontend
 frozen
 full
@@ -1588,12 +1666,14 @@ gap
 gaps
 gate
 gates
+gateway
 gb10
 gb200
 gb300
 generated
 generatingMark
 generatingMarkAt
+generation
 generationTokenRate
 get
 gets
@@ -1762,6 +1842,7 @@ independent
 index
 inf
 inference
+inference-scheduler
 inference_extension_flow_control_queue_size
 inferencepool
 inferencepools
@@ -1784,6 +1865,8 @@ instance
 instant
 instead
 int
+int8
+intake
 integer
 intercept
 interface
@@ -1828,6 +1911,7 @@ itl-keeps-the-settle-through-a-missing-row
 itl-line
 itl-line-at-floor
 itl-line-borrowed
+itl-line-class-prior
 itl-line-fits-aggregated
 itl-line-mean-fill-se-gate
 itl-line-none
@@ -2014,6 +2098,9 @@ kv-cache-utilization-scorer
 kv-per-request-above-context
 kv-per-request-hits-resident
 kv-per-request-output-dispersion
+kv-pull
+kv-resident-own-context
+kv-transfer
 kvCacheThreshold
 kvCacheUsagePct
 kvCeiling
@@ -2026,6 +2113,7 @@ kvReqFleet
 kvReqPerSeq
 kvTokensPerRank
 kvTokensPerRequest
+kvTransfers
 kvUsageDemand
 kvUsageInstant
 kvUsageMax
@@ -2141,6 +2229,7 @@ lines
 list
 listed
 lists
+little
 live
 liveness
 llm-d.ai/model-id
@@ -2228,6 +2317,7 @@ lmcache_mp_lookup_requested_tokens_total
 lo
 load
 load-aware
+load-path
 loadAware
 loadAwareByHit
 loadAwareBySpread
@@ -2272,6 +2362,7 @@ m
 m-prefill
 m_d
 made
+main
 main.go
 make
 makes
@@ -2311,6 +2402,7 @@ max_cudagraph_capture_size
 max_model_len
 max_num_active_seqs
 max_num_batched_tokens
+max_num_inflight_kv_loads
 max_num_seq
 max_num_seqs
 max_prefill_tokens
@@ -2328,6 +2420,7 @@ means
 meanwhile
 measure
 measured
+measuredK2
 measuredRate
 measuredSeconds
 measures
@@ -2456,6 +2549,7 @@ muChoice.returnRatio
 muCycles
 muDecModel
 muDivisor
+muFactor
 muForgotten
 muInputTokens
 muKey
@@ -2463,6 +2557,7 @@ muKeyMoved
 muLogged
 muShortWindow
 muSource
+muWide
 muWindows
 multi
 multi-Pod
@@ -2479,6 +2574,7 @@ nDecGPS
 nDecModel
 nITL
 nSteady
+n_d
 n_eff
 n_routed_experts
 n_shared_experts
@@ -2514,6 +2610,7 @@ nest
 nested
 net
 network
+network-sidecar
 never
 new
 newEntries
@@ -2581,6 +2678,7 @@ nominal
 nominal-lent-out
 non-nil
 non-queue
+non-streamed
 none
 noneArrivedSince
 none|
@@ -2631,6 +2729,7 @@ off
 offered
 offers
 offload_load
+offload_store
 often
 ok
 ok|
@@ -2727,6 +2826,7 @@ p
 p1
 p10-p90
 p2p
+p50
 p90
 p95
 p_d
@@ -2756,6 +2856,7 @@ paused
 paused-replicas
 pd
 pd-pair-borrows-whole
+peak
 peak-under-queue
 peakClaimGPUs
 peaks
@@ -2772,6 +2873,7 @@ per
 per-Pod
 per-endpoint
 per-model
+per-rank
 per-replica
 per-request
 per-role
@@ -2814,6 +2916,9 @@ planned
 planner
 planner-cap-at-step-budget
 planner-fill
+planner-kv-at-saturation
+planner-kv-tier
+planner-kv-transfer
 plannerRules.recentSaturation
 plannerRules.shedFraction
 planning
@@ -2834,6 +2939,7 @@ podsNeeded
 podsOmitted
 point
 pointer
+points
 policies
 policy
 policy-namespace
@@ -2842,12 +2948,14 @@ pool
 poolCarve
 pooled
 pools
+port
 position
 positive
 pp_size
 pplx
 pre-population
 pre-registered
+pre-registration
 predictedGPS
 predictedITL
 prediction
@@ -2863,6 +2971,7 @@ prefill-a-low-load-by-rate
 prefill-a-low-load-per-rank
 prefill-a-median-overhead
 prefill-a-quadratic
+prefill-api
 prefill-bound
 prefill-bound-held-confidence
 prefill-busy
@@ -2870,17 +2979,21 @@ prefill-busy-minutes
 prefill-capacity-observe
 prefill-capacity-observed
 prefill-catchup
+prefill-compute
 prefill-demand-held
 prefill-f-busy-minutes
 prefill-f-load-curve
 prefill-f-pooled-minutes
+prefill-front
 prefill-hit-at-count
 prefill-knee
 prefill-latency
 prefill-pods
+prefill-queue
 prefill-queue-by-capacity
 prefill-request-rate
 prefill-required
+prefill-routing
 prefill-spare
 prefill-throughput-bound-reading
 prefill-time-mean
@@ -3030,6 +3143,7 @@ ranks
 rate
 rate-at-tpot
 rate-at-ttft
+rateBefore
 rateRefused
 rates
 rather
@@ -3154,6 +3268,7 @@ republishing
 request
 request-arrival
 request-processing
+request-time
 requestCount
 requestRate
 requestedBucketRetention
@@ -3182,7 +3297,10 @@ resolve
 resolved
 resolves
 resource
+resource-knee
+resourceWindows
 resources
+response
 rest
 rest-client-timeout
 restart
@@ -3241,15 +3359,18 @@ round
 routed
 routedVariants
 router
+router-hop
 router-processing-histogram
 router-tpot-histogram
 router-tpot-mean
 router-ttft-histogram
 router-ttft-mean
+router-wait
 routerBacklogOwed
 routerBacklogOwedBy
 routerMeasured
 routing
+routing-proxy
 row
 rowEngineRanks
 rows
@@ -3373,6 +3494,7 @@ scorer
 scrape
 scrapeError
 scraped
+sealed
 second
 seconds
 see
@@ -3482,6 +3604,7 @@ single-sample
 singular
 sit
 size
+sizeLimit
 sized
 sizedBy
 sizedSeconds
@@ -3523,10 +3646,12 @@ slo-tpot-below-band
 slo-transient
 slo-ttft
 slo-ttft-cached-token-cost
+slo-ttft-chunked-tail-ps
 slo-ttft-computed-hit
 slo-ttft-decode-gate-charge
 slo-ttft-decode-speculating-held
 slo-ttft-decode-term
+slo-ttft-fallback-band
 slo-ttft-hop-unqueued
 slo-ttft-hop-window-means
 slo-ttft-imbalance-across-counts
@@ -3535,6 +3660,9 @@ slo-ttft-joint-inputs
 slo-ttft-low-load-decode-ttft
 slo-ttft-measured-spread
 slo-ttft-measured-transfer
+slo-ttft-nonstreamed
+slo-ttft-prefill-queue-tail
+slo-ttft-prefill-v3
 slo-ttft-prefix-attention
 slo-ttft-price
 slo-ttft-processor-sharing
@@ -3546,9 +3674,11 @@ slo-ttft-quiet-transfer
 slo-ttft-router-wait
 slo-ttft-router-wait-in-prefill
 slo-ttft-sizes-prefill
+slo-ttft-stream-split
 slo-ttft-tier-kv-wait
 slo-ttft-tier-load
 slo-ttft-variant
+slo-v2-agg-chunked
 slo-v2-coordinator-parts
 slo-v2-empty-gate-abstains
 slo-v2-fit-p90-closure
@@ -3618,6 +3748,7 @@ speed
 spend
 spends
 spent
+split
 spread
 spreadBalancing
 spreadCycles
@@ -3697,6 +3828,7 @@ steeper
 steered
 step
 step-budget
+step-budget-decode-reading
 step-budget-prompt-reading
 step-time
 step_interval
@@ -3714,6 +3846,9 @@ stored
 stored-live
 str
 stream
+streamed
+streaming
+streaming-label
 strict
 string
 structural
@@ -3785,6 +3920,7 @@ thisControllerGPUs
 those
 threshold
 thresholdPct
+throttled
 through
 throughput
 throughput-demand-floor
@@ -3851,6 +3987,8 @@ together
 tok/s
 token
 tokenSec
+tokenize
+tokenizer
 tokens
 tokens-per-iteration
 tokens/s
@@ -3894,6 +4032,7 @@ transient
 transient-admitted
 transients
 transitional
+transmit
 treated
 treating
 trend
@@ -3904,6 +4043,8 @@ truncated
 trustFraction
 trying
 ttft
+ttft-fallback
+ttft-fallback-law
 ttft-mixture
 ttft.percentile
 ttft.target
@@ -4010,6 +4151,7 @@ v2-mix
 v2nl-line
 v2w2
 v2w3
+v3
 vLLM
 v_head_dim
 va
@@ -4187,7 +4329,9 @@ whole-node
 wholeReplicaCoverage
 whose
 why
+wide
 widely
+widened
 will
 window
 windowDropped
@@ -4208,6 +4352,7 @@ woken
 work
 workRefused
 workSamples
+working
 workload
 workload/
 workloads
@@ -4247,3 +4392,4 @@ zero-replica-data-parallel
 |i
 |open
 |q
+||

@@ -109,7 +109,7 @@ func atReplicas(ctx context.Context, args []string, out, warn io.Writer) error {
 	}
 	s := &servedState{st: st, decodeVariant: variants[0].state.Variant, prefillVariant: f.prefillVariant, hint: f.hintSource(),
 		imbalanceAcrossCounts: f.imbalanceAcrossCounts, loadAwareRouter: f.loadAwareRouter, cachedCost: f.cachedCost,
-		experimentalTTFT: f.experimentalTTFT, vpServiceLine: f.vpServiceLine, fLoadCurve: f.fLoadCurve,
+		experimentalTTFT: f.experimentalTTFT, vpServiceLine: f.vpServiceLine, chunkedTailPS: f.chunkedTailPS, queueTail: f.queueTail, prefillV3: f.prefillV3, fLoadCurve: f.fLoadCurve,
 		decodeLoopGain: f.decodeLoopGain}
 	rep, err := buildReport(ctx, st, s, q)
 	if err != nil {
@@ -143,6 +143,9 @@ func atReplicas(ctx context.Context, args []string, out, warn io.Writer) error {
 	// As POST /v1/report: an over the router measured missing its TTFT
 	// target at the load judged is withheld.
 	rep.WithholdOverOnMeasured(f.series, f.latency)
+	// And a decode fill under the one the fleet measured at that load is
+	// held to it.
+	rep.HoldFillToMeasured(f.series)
 	rep.AttachKVSpread(f.series)
 	rep.JudgeTrust()
 	if f.output == outputJSON {

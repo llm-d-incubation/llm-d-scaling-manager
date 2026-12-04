@@ -19,16 +19,19 @@ import (
 // than ShapeLoadTolerance off it, and prices it on asking (--shape load).
 
 // loadCycles is the cycles the load judged at was read from, numbered from
-// 1: for the p95 (and the p95 less its noise) every cycle at or above the
-// p95, for the peak every cycle at it, for the mean every cycle with
-// traffic. Nil with a stated load or none.
+// 1: for the p95 every cycle at or above the p95, for the p95 less its noise
+// every cycle at or above that figure (it was read at the p95 before, issue
+// llm-d-incubation/llm-d-scaling-manager#295), for the peak every cycle at
+// it, for the mean every cycle with traffic. Nil with a stated load or none.
 func loadCycles(rates []float64, stat string, stats map[string]float64) []int {
 	var floor float64
 	switch stat {
 	case whatifapi.LoadMean:
 		floor = 0
-	case whatifapi.LoadP95, whatifapi.LoadP95Modulation:
+	case whatifapi.LoadP95:
 		floor = stats[whatifapi.LoadP95]
+	case whatifapi.LoadP95Modulation:
+		floor = stats[whatifapi.LoadP95Modulation]
 	case whatifapi.LoadPeak:
 		floor = stats[whatifapi.LoadPeak]
 	default:

@@ -1,6 +1,7 @@
 package whatif
 
 import (
+	"fmt"
 	"math"
 	"slices"
 
@@ -233,6 +234,13 @@ type ResourceModel struct {
 	Pods int
 	// Basis says what the figures rest on.
 	Basis string
+	// UseFloor is a use the row reads at least, whatever the fit projects
+	// or where no use was read: a memory row's pod's stated KV tier bytes
+	// (KVTierMemory). The knee is the fit's and does not move with it.
+	// Flags are what the window states of the row (KVTierOverMemoryLimit,
+	// KVTierOverShm), carried on every row read from it.
+	UseFloor float64 `learnrec:"omitzero"`
+	Flags    []Flag  `learnrec:"omitzero"`
 }
 
 // perPodRate is the rate one pod of m's component carries when the fleet
@@ -255,7 +263,7 @@ func (m ResourceModel) fleetPods(replicas int) int {
 }
 
 // RowsAt is every model's row when the fleet carries fleetRate requests a
-// second over replicas replicas of the variant: the planner's what-if at any
+// second over a count of replicas of the variant: the planner's what-if at any
 // replica count, and the controller's at its own. A row's use and knee are
 // one pod's.
 func RowsAt(models []ResourceModel, fleetRate float64, replicas int) []ResourceRow {
@@ -285,13 +293,19 @@ func FleetKneeOf(models []ResourceModel, rows []ResourceRow, replicas int) Least
 
 // RowAt is the model's row at rate per pod: the use the fit projects there
 // (the last reading, at its own rate, where the fit is not OK), and the
-// knee at the onset (NewResourceRow).
+// knee at the onset (NewResourceRow). The use is at least UseFloor, and the
+// row carries the model's Flags.
 func (m ResourceModel) RowAt(rate float64) ResourceRow {
 	use := m.Now
 	if m.Fit.OK && Finite(rate) && rate >= 0 && rate != m.NowRate {
 		use = m.Fit.At(rate)
 	}
-	return NewResourceRow(m.Component, m.Resource, m.Unit, use, m.Full, m.Onset, m.Fit, m.Basis)
+	if m.UseFloor > 0 && !(use >= m.UseFloor) {
+		use = m.UseFloor
+	}
+	r := NewResourceRow(m.Component, m.Resource, m.Unit, use, m.Full, m.Onset, m.Fit, m.Basis)
+	r.Flags = append(r.Flags, m.Flags...)
+	return r
 }
 
 // MemoryCliffMargin is the share of a container's memory limit a memory
@@ -307,6 +321,84 @@ const (
 // MemoryNearLimit flags a memory row whose headroom to its cliff is under
 // MemoryWarnHeadroom.
 const MemoryNearLimit Flag = "MemoryNearLimit"
+
+// The flags of a memory row's KV tier check (KVTierMemory.Flags).
+const (
+	// KVTierOverMemoryLimit is an engine pod's memory row where the KV
+	// offload tier's stated bytes alone exceed the container's memory
+	// limit less MemoryCliffMargin: the tier is charged to the container in
+	// full when it is allocated, so the pod is killed at start-up or soon
+	// after, at any rate.
+	KVTierOverMemoryLimit Flag = "KVTierOverMemoryLimit"
+	// KVTierOverShm is an engine pod's memory row where the KV offload
+	// tier's stated bytes exceed the sizeLimit of the emptyDir mounted at
+	// /dev/shm, or where a tier is stated and no emptyDir of medium Memory
+	// is mounted there (the container runtime's 64 MiB default): the
+	// engine creates the tier as a /dev/shm mapping, so it fails at
+	// start-up. Read from the pod spec, by the controller only.
+	KVTierOverShm Flag = "KVTierOverShm"
+)
+
+// KVTierMemory is what an engine pod states of its KV offload tier and its
+// /dev/shm, for the memory row's check (KVTierOverMemoryLimit,
+// KVTierOverShm): the tier's stated bytes (domain.ReplicaMetrics.KVTierBytes,
+// from vllm:kv_offload_config_info), and whether the pod spec was read
+// (ShmKnown; a recording read from series alone does not hold it), an
+// emptyDir of medium Memory is mounted at /dev/shm (ShmMemory), and its
+// sizeLimit in bytes (ShmLimit, 0 where it states none).
+type KVTierMemory struct {
+	TierBytes           float64
+	ShmKnown, ShmMemory bool
+	ShmLimit            float64
+}
+
+// KVTierMemoryOf is rm's tier and /dev/shm as the memory row's check reads
+// them.
+func KVTierMemoryOf(rm domain.ReplicaMetrics) KVTierMemory {
+	t := KVTierMemory{ShmKnown: rm.DevShmKnown, ShmMemory: rm.DevShmMemory, ShmLimit: rm.DevShmSizeLimit}
+	if Finite(rm.KVTierBytes) && rm.KVTierBytes > 0 {
+		t.TierBytes = rm.KVTierBytes
+	}
+	return t
+}
+
+// Flags is the check against a container memory limit (limitKnown false:
+// none read) and the /dev/shm mount: none with no tier stated. A
+// memory-backed emptyDir with no sizeLimit is bounded by the memory limit,
+// which the first check reads.
+func (t KVTierMemory) Flags(limit float64, limitKnown bool) []Flag {
+	if !(t.TierBytes > 0) {
+		return nil
+	}
+	var out []Flag
+	if onset := MemoryOnset(limit, limitKnown); onset.seen() && t.TierBytes > onset.Value {
+		out = append(out, KVTierOverMemoryLimit)
+	}
+	if t.ShmKnown && (!t.ShmMemory || (t.ShmLimit > 0 && t.TierBytes > t.ShmLimit)) {
+		out = append(out, KVTierOverShm)
+	}
+	return out
+}
+
+// Basis is the check in words, "" with no tier stated: the floor the tier
+// sets on the use, and the /dev/shm mount as read, "not seen" where the
+// pod spec was not read (the planner, which reads series only).
+func (t KVTierMemory) Basis() string {
+	if !(t.TierBytes > 0) {
+		return ""
+	}
+	shm := "/dev/shm not seen"
+	switch {
+	case !t.ShmKnown:
+	case !t.ShmMemory:
+		shm = "no memory emptyDir at /dev/shm"
+	case t.ShmLimit > 0:
+		shm = fmt.Sprintf("/dev/shm emptyDir of %.4g bytes", t.ShmLimit)
+	default:
+		shm = "/dev/shm emptyDir with no sizeLimit"
+	}
+	return fmt.Sprintf("use at least the KV tier's stated %.4g bytes; %s", t.TierBytes, shm)
+}
 
 // MemoryOnset is the memory row's onset for a stated limit: the limit less
 // MemoryCliffMargin, stated; not seen without a limit.
@@ -350,7 +442,8 @@ type ResourceRow struct {
 	// not seen where no fit converts the use to a rate.
 	Knee Limit
 	// Basis says, in words, what the figures rest on, and Flags what the
-	// row warns of (MemoryNearLimit).
+	// row warns of (MemoryNearLimit, OnsetUnvalidated, KVTierOverMemoryLimit,
+	// KVTierOverShm).
 	Basis string
 	Flags []Flag
 }
@@ -382,7 +475,24 @@ func NewResourceRow(component string, by Bound, unit string, use float64, full, 
 	if by == BoundMemory && r.Headroom < MemoryWarnHeadroom {
 		r.Flags = append(r.Flags, MemoryNearLimit)
 	}
+	if onsetFromOnsetOf(by) && onset.seen() {
+		r.Flags = append(r.Flags, OnsetUnvalidated)
+	}
 	return r
+}
+
+// OnsetUnvalidated is a resource row whose onset OnsetOf read (the CPU's,
+// the KV transfer's and the KV tier's), measured or a lower bound: the
+// detector was refuted on lab curves (it missed a transfer saturation and
+// read a CPU onset that was not there), so the onset is reported and not
+// taken as validated. The caps that would read it (SwitchCapAtCPU,
+// SwitchCapAtKVTransfer in the saturation analyzer) stay off.
+const OnsetUnvalidated Flag = "OnsetUnvalidated"
+
+// onsetFromOnsetOf reports whether a row of resource by takes its onset from
+// OnsetOf.
+func onsetFromOnsetOf(by Bound) bool {
+	return by == BoundCPU || by == BoundKVTransfer || by == BoundKVTier
 }
 
 // KneeOfResources is the shared knee over rows' knees and the knees the

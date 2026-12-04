@@ -6,6 +6,7 @@ import (
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/config"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/domain"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/engines/analyzers/saturation"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/capacity"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/fleet"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/shape"
 )
@@ -31,6 +32,24 @@ type residentSample struct {
 	cycle   int
 	tokens  float64
 	running int
+	// il and ol are the rows' mean prompt and output lengths
+	// (fleet.ResidentLengths), weighted by their running requests, over the
+	// lengthsRunning of running that read them: the requests the reading
+	// counts (saturation.SwitchKVResidentOwnContext).
+	il, ol         float64
+	lengthsRunning int
+}
+
+// ownContextFor is whether a variant reads ResidentKV.Overhead: the switch
+// (saturation.SwitchKVResidentOwnContext) on, and the variant's engine flags
+// state num_speculative_tokens (capacity.EngineParams.SpeculativeTokens), the
+// speculating-engine class of issue
+// llm-d-incubation/llm-d-scaling-manager#555, read from the engine's
+// arguments, never a model name. Every other variant is read as before the
+// switch: the mechanism is not specific to speculation, but it was found and
+// scored on speculating decodes only.
+func ownContextFor(on bool, params *capacity.EngineParams) bool {
+	return on && params.SpeculativeTokens() > 0
 }
 
 // ResidentKV is the KV a running request held on a variant, measured.
@@ -43,6 +62,14 @@ type ResidentKV struct {
 	// Cycles is how many cycles were read, FromCycle and ToCycle the first
 	// and the last.
 	Cycles, FromCycle, ToCycle int
+	// Overhead is, with saturation.SwitchKVResidentOwnContext on, the median
+	// over the same cycles of each one's tokens in use a running request over
+	// the context of the requests it counted (residentSample's lengths, at
+	// the window's spread of output lengths): the KV the engine holds beyond
+	// the context, as a factor, read from the rows the reading is. 0 with
+	// the switch off, or where a cycle read no lengths: the planner then
+	// scales PerRequest by the window's shape (pricedVariant.residentKV).
+	Overhead float64
 }
 
 // Read reports a reading.
@@ -77,6 +104,10 @@ func noteResident(resident map[string][]residentSample, in domain.AnalyzerInput,
 		}
 		s.tokens += tokens
 		s.running += running
+		if il, ol, ok := fleet.ResidentLengths(rm); ok {
+			w := float64(running)
+			s.il, s.ol, s.lengthsRunning = s.il+w*il, s.ol+w*ol, s.lengthsRunning+running
+		}
 	}
 	for v, s := range now {
 		resident[v] = append(resident[v], *s)
@@ -90,17 +121,29 @@ func noteResident(resident map[string][]residentSample, in domain.AnalyzerInput,
 // median per request over the samples with at least as many running requests
 // as the spread of their ages asks (saturation.MinResidentSequences, at m
 // with no hit), and no reading with fewer than minResidentCycles of them. Not
-// bounded by m: the reading is what the engine holds.
-func residentOf(samples []residentSample, m MeasuredShape) ResidentKV {
+// bounded by m: the reading is what the engine holds. ownContext
+// (saturation.SwitchKVResidentOwnContext) also reads Overhead over the same
+// samples, each against its own rows' context at m's spread; a sample that
+// read no lengths for every running request it counted leaves it 0.
+func residentOf(samples []residentSample, m MeasuredShape, ownContext bool) ResidentKV {
 	need := saturation.MinResidentSequences(shape.New(m.InputTokens, m.OutputTokens, 0).WithOutputDispersion(m.OutputDispersion))
-	var per []float64
+	var per, overhead []float64
 	var running []int
 	var out ResidentKV
+	lengths := ownContext
 	for _, s := range samples {
 		if s.running < need || !(s.tokens > 0) {
 			continue
 		}
 		per, running = append(per, s.tokens/float64(s.running)), append(running, s.running)
+		if lengths {
+			lengths = s.lengthsRunning == s.running
+			n := float64(s.lengthsRunning)
+			own := shape.New(s.il/n, s.ol/n, 0).WithOutputDispersion(m.OutputDispersion).KVreq
+			if lengths = lengths && own > 0; lengths {
+				overhead = append(overhead, s.tokens/float64(s.running)/own)
+			}
+		}
 		if out.FromCycle == 0 {
 			out.FromCycle = s.cycle
 		}
@@ -112,6 +155,10 @@ func residentOf(samples []residentSample, m MeasuredShape) ResidentKV {
 	slices.Sort(per)
 	slices.Sort(running)
 	out.PerRequest, out.Running, out.Cycles = medianOfSorted(per), running[len(running)/2], len(per)
+	if lengths {
+		slices.Sort(overhead)
+		out.Overhead = medianOfSorted(overhead)
+	}
 	return out
 }
 

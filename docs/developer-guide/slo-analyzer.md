@@ -316,6 +316,24 @@ windows while both climb. The capacity planner's replay turns it on
 That holds on a recording with no slo analyzer too
 (llm-d-incubation/llm-d-scaling-manager#281).
 
+`slo-ttft-stream-split` (off, planner-only) prices the requests sent with no
+stream apart from the TTFT (`whatif.DecodeTerm.StreamSplit`). Their first
+byte is their whole response, so the TTFT is the streamed requests' alone,
+sized against the TTFT target, and their end-to-end time is the streamed TTFT
+at the percentile plus their output tokens at the decode line's TPOT at the
+fill (`whatif.TTFT.NonStreamed`). The share and the output length are mix
+inputs, learned in the decode term's window (`prefill.StreamMixFit`): off the
+EPPs' `streaming="false"` TTFT series (`domain.RouterLatency.NonStreamedTTFT*`)
+where the router exports it, otherwise off a coordinator's client TTFT, as
+the rest's share was. They are judged only against `slo.e2e`, and that
+target holds the TTFT rate down (`whatif.BoundE2E`) only with
+`whatif.TTFTFleet.E2ESizing`, off by default (`DefaultE2ESizing`, the
+planner's `--e2e-sizing`; the controller never sets it) until the
+prediction is scored. Off, a coordinator's share is
+mixed into the TTFT as before; on, the controller logs
+`slo-ttft-nonstreamed` beside `slo-ttft-variant`. On a fleet with neither
+series nor coordinator it moves no figure.
+
 `slo-ttft-hop-window-means` (off, planner-only) reads the hop R on each
 router window's means (`prefill.DecodeTermCycle.HopWindowMeans`). The
 per-cycle gates hold every cycle of a window to the rate ratio and the prompt

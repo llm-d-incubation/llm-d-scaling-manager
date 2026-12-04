@@ -30,6 +30,18 @@ func emptyGateFits(a *Analyzer) *[]whatif.RankMixtureSwitches {
 	return &asked
 }
 
+// v2FixesOff is a with SwitchV2EmptyGateAbstains and
+// SwitchV2HeldOutFoldSpread off, as the constructor had them before the
+// v0.14.1 switch audit: the tests of another switch's wiring, which compare
+// the fit's switches against modelMixtureSwitches and install a refit whose
+// folds scored no step, keep that baseline.
+func v2FixesOff(t *testing.T, a *Analyzer) *Analyzer {
+	t.Helper()
+	require.NoError(t, a.SetSwitchesForReplay(map[string]bool{
+		SwitchV2EmptyGateAbstains: false, SwitchV2HeldOutFoldSpread: false}))
+	return a
+}
+
 // refitWithAFitInUse observes one cycle on a, installs a passing fit in use
 // for both learners at t0, and refits a minute later. It returns the window.
 func refitWithAFitInUse(t *testing.T, a *Analyzer, clk *clocktesting.FakePassiveClock, t0 time.Time) *modelWindow {
@@ -56,23 +68,21 @@ func refitWithAFitInUse(t *testing.T, a *Analyzer, clk *clocktesting.FakePassive
 	return w
 }
 
-// A refit whose held-out folds scored no step: off from the constructor, as
-// before, it passes and replaces the fit in use; with
-// SwitchV2EmptyGateAbstains it does not pass, and the fit in use is held as
-// after any refit that does not pass.
+// A refit whose held-out folds scored no step: with
+// SwitchV2EmptyGateAbstains, on from the constructor, it does not pass, and
+// the fit in use is held as after any refit that does not pass; off, as
+// before, it passes and replaces the fit in use.
 func TestModelLearners_AnEmptyGateAbstainsWithTheSwitch(t *testing.T) {
 	t0 := time.Date(2026, 11, 25, 0, 0, 0, 0, time.UTC)
 
-	assert.False(t, New(nil, nil).v2EmptyGateAbstains, "off from the constructor")
+	assert.True(t, New(nil, nil).v2EmptyGateAbstains, "on from the constructor")
 	assert.Contains(t, ReplaySwitchNames(), SwitchV2EmptyGateAbstains)
 
 	for _, on := range []bool{false, true} {
 		clk := clocktesting.NewFakePassiveClock(t0)
 		a := tableOff(t, New(nil, nil).WithClock(clk).WithModelRefits(ModelRefitEvery, false))
 		emptyGateFits(a)
-		if on {
-			require.NoError(t, a.SetSwitchesForReplay(map[string]bool{SwitchV2EmptyGateAbstains: true}))
-		}
+		require.NoError(t, a.SetSwitchesForReplay(map[string]bool{SwitchV2EmptyGateAbstains: on}))
 		w := refitWithAFitInUse(t, a, clk, t0)
 		a.mu.Lock()
 		assert.Equal(t, on, w.ttft.held, "switch %v: the TTFT fit in use held", on)
@@ -99,10 +109,10 @@ func TestModelLearners_AnEmptyGateAbstainsWithTheSwitch(t *testing.T) {
 }
 
 // The TTFT learner asks its fit for the folds' own spread only with
-// SwitchV2HeldOutFoldSpread, off from the constructor; its other switches
+// SwitchV2HeldOutFoldSpread, on from the constructor; its other switches
 // are the ones it always fitted with.
 func TestModelLearners_TheFoldSpreadSwitchReachesTheFit(t *testing.T) {
-	assert.False(t, New(nil, nil).v2HeldOutFoldSpread, "off from the constructor")
+	assert.True(t, New(nil, nil).v2HeldOutFoldSpread, "on from the constructor")
 	assert.Contains(t, ReplaySwitchNames(), SwitchV2HeldOutFoldSpread)
 	t0 := time.Date(2026, 11, 25, 0, 0, 0, 0, time.UTC)
 	for _, on := range []bool{false, true} {
@@ -149,7 +159,7 @@ func TestModelLearners_TheTailSwitchesReachTheFit(t *testing.T) {
 		{true, true, true, true, true, true}} {
 		clk := clocktesting.NewFakePassiveClock(t0)
 		a := tableOff(t, New(nil, nil).WithClock(clk).WithModelRefits(ModelRefitEvery, false))
-		asked := emptyGateFits(a)
+		asked := emptyGateFits(v2FixesOff(t, a))
 		require.NoError(t, a.SetSwitchesForReplay(map[string]bool{SwitchV2MeasuredShape: c.shape, SwitchV2FitP90Closure: c.closure,
 			SwitchV2KVWaitMean: c.kv, SwitchV2PerRequestSlope: c.slope, SwitchV2SlowestPod: c.slow, SwitchV2Structural: c.structural}))
 		refitWithAFitInUse(t, a, clk, t0)
@@ -181,7 +191,7 @@ func TestModelLearners_TheStructuralLevelSwitchReachesTheFit(t *testing.T) {
 	for _, on := range []bool{false, true} {
 		clk := clocktesting.NewFakePassiveClock(t0)
 		a := tableOff(t, New(nil, nil).WithClock(clk).WithModelRefits(ModelRefitEvery, false))
-		asked := emptyGateFits(a)
+		asked := emptyGateFits(v2FixesOff(t, a))
 		require.NoError(t, a.SetSwitchesForReplay(map[string]bool{SwitchV2StructuralLevel: on}))
 		refitWithAFitInUse(t, a, clk, t0)
 		require.NotEmpty(t, *asked)

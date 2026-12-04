@@ -65,8 +65,8 @@ const cellTTFTQ = 0.9
 // v0.14.1): a line that prices more goldens does not loosen the bound a
 // knee outside its region is sized at.
 const (
-	decodeKneeGoldensLow  = 0.153
-	decodeKneeGoldensMax  = 0.958
+	decodeKneeGoldensLow  = 0.305
+	decodeKneeGoldensMax  = 0.907
 	decodeKneeBoundFloor  = 0.991
 	decodeKneeGoldensHigh = max(decodeKneeGoldensMax, decodeKneeBoundFloor)
 )

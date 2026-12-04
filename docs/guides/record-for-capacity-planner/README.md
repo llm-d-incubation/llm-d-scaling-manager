@@ -980,7 +980,7 @@ capacity-planner slo-to-rate     --recording run.jsonl.gz --tpot 4ms --ttft 200m
 
 - **Treat every TTFT figure as unvalidated.** Each prints `UNVALIDATED`, and it
   is not a bound. At the assumed prompt `cv` 2, which is what the CLI prints
-  for rows with no computed-token histogram, it read 1.1x to 4.1x the router's
+  for rows with no computed-token histogram, it read 1.2x to 4.1x the router's
   percentile on the validation recordings; at the spread the load generator
   sent (`cv` 0.06) up to 33% under it. Do not size from it yet.
 - **Read the `assumed` row first.** It names each input the recording did not

@@ -86,6 +86,13 @@ per pod at each prefill count whose fit is identified (the CLI's
 recordings only: every figure's `validation` reads OUTSIDE VALIDATED REGION,
 and the answer carries `prefillFLoadCurve: true` and its own `inputsId`.
 
+`prefillV3` prices the prefill TTFT with the v3 parts (the CLI's
+`--prefill-v3`). It is on when the request leaves it out, and provisional:
+DEV-validated, with the sealed confirmation pending. Each TTFT it prices is
+flagged `PrefillV3`, and its estimate's `reason` starts "provisional:".
+`prefillV3: false` prices the prefill side as v0.14.0 did and gets its own
+`inputsId`; the answer carries `prefillV3: true` when v3 priced it.
+
 `decodeLoopGain: true` adds `loopGain` to every decode TPOT figure (the
 CLI's `--decode-loop-gain`): the loop gain at the figure's rate (`gain`), at
 the knee (`kneeGain`), and the TPOT a 5% steeper ITL slope prices over the
@@ -359,12 +366,13 @@ so a fill's `hi` can pass 1. A window with no more than one block of cycles
 (a decode fleet with more pods than the ITL window holds readings) has
 nothing to resample, and its figures have no bootstrap band. A TPOT's band is
 then calibrated on held-out recordings: each edge is widened by e^q, where q is
-the conformal quantile for the fleet's class (`R=pd,L=short`, for example), at
-nominal coverage 0.8. A TPOT with no bootstrap band is banded about its value.
+the quantile of held-out error for the decode engine's MoE class (`M=moe-ep`,
+`M=unknown`), at nominal coverage 0.8. A TPOT with no bootstrap band is banded about its value.
 `band.calibration` names the row it rests on: `cell` (absent where pooled over
 every class), `statistic`, `logQuantile`, `coverage` (nominal), `heldOutCoverage`
 (what the class reached on held-out recordings), `clusters` (recordings),
-`figures`, and `calibration`: `class`, `pooled` or `untested`. Its `sensitivity` is the span over
+`figures`, `calibration`: `class`, `pooled` or `untested`, and `wide` where the
+row rests on fewer than 5 recording clusters. Its `sensitivity` is the span over
 V_P and f, ±15%, with `hiRefused` or `loRefused` where a corner is refused.
 The knees, both points, the TPOT's points and the limits carry `validation`:
 whether a measured run covered the figure, and how far off it read there
@@ -386,14 +394,15 @@ request can turn them off with `"estimates": false`.
 
 A TTFT at 0.85 or more of the fleet knee (a plan's rate, a backtest step's
 `kneeShare`, a report row's `shareOfKnee`) is `model-near-knee`. No shipped band is
-calibrated for it, so it is a bound from below: `bound` is `atLeast`, `value`
-is the figure's no-queue floor, there is no `band`, and `reason` starts "near
-an uncertain knee". Show it as "≥ value", never as a point or with a "±".
+calibrated for it (its 2 recording clusters left no held-out fold), so it is a
+bound from below: `bound` is `atLeast`, `value` is the figure's no-queue floor,
+there is no `band`, and `reason` starts "near an uncertain knee". Show it as
+"≥ value", never as a point or with a "±".
 
 | Key | What it is |
 | --- | --- |
 | `value`, `unit` | The estimate: in seconds for a latency, in r/s for a limit or the headroom (see [Limit estimates](#limit-estimates)). Absent for `none`. For a bound it is the bound, not a point. |
-| `source` | Where the value came from, strongest first: `model` (the figure's own value), `model-near-knee` (a TTFT the planner's own model priced at 0.85 or more of its knee, where its queue term is not reliable), `trend` (a line of the source's own measured latency against load per pod, read inside the load it measured), `bound` (that line at the edge of the measured load, past it), `decode-fallback-line` (a decode figure priced on the decode fallback line, flag `DecodeFallbackLine`: no full ITL line fitted, so the line runs through the floor read below the band with the readings' slope; its band is calibrated on recordings where the full line is known, and the figure is provisional), `none` (nothing could read one). |
+| `source` | Where the value came from, strongest first: `model` (the figure's own value), `model-near-knee` (a TTFT the planner's own model priced at 0.85 or more of its knee, where its queue term is not reliable), `trend` (a line of the source's own measured latency against load per pod, read inside the load it measured), `bound` (that line at the edge of the measured load, past it), ``ttft-fallback` (a TTFT the TTFT model refused, priced with V_P and a from the prefill engines' own request timing, flag `TTFTFallback`; `modelRefused` names the refusal, the band is 1.57x either way, its upper side widened past the most any Pod served, and the figure is provisional), `decode-fallback-line` (a decode figure priced on the decode fallback line, flag `DecodeFallbackLine`: no full ITL line fitted, so the line runs through the floor read below the band with the readings' slope; its band is calibrated on recordings where the full line is known, and the figure is provisional), `decode-class-prior` (a decode figure priced on the model class's prior, flag `DecodeClassPrior`: too few readings for any line of the variant's own, so the line runs through the latest readings at the slope its class holds; banded by the prior's calibration, provisional), `none` (nothing could read one). |
 | `bound` | Set only for a bound: `atLeast` (from below: the load is above any measured, or the figure is near the knee) or `atMost` (from above: the load is below any measured). Test `bound`, not `source`, to tell a bound from a point: a `model-near-knee` estimate with no band of its own is a bound from below whose `value` is the figure's no-queue floor (`floor`), not its `value`. |
 | `reason` | Why each stronger source refused, what the value rests on, and what its band does not rest on. |
 | `modelRefused` | The model's refusal reason, where it refused. |
@@ -408,16 +417,26 @@ figures. It is a factor `factor` around the value:
 - `atMost`: from 0 (`lo`) up to `hi`. It reaches above the bound only.
 
 `spread` is present for a point only: a bound's band is one-sided, so a "±"
-would misstate it. `wide` is true when `factor` is over 3. Such a band is too
-wide to plan on, and the page says so instead of printing the number.
+would misstate it. `wide` is true when `factor` is over 3, or when the band's
+row rests on fewer than 5 recording clusters of its class. Such a band is too
+wide or too thinly calibrated to plan on, and the page says so instead of
+printing the number.
+
+The bands are calibrated per model class, the decode engine's MoE class (the
+class table's `M`: `moe-ep`, `moe-tp`, `dense`, or `unknown` where the engine's
+configuration was not read), on held-out error: each recording cluster left out
+in turn, the quantile of the others' log error at 0.80. On the development
+recordings the held-out coverage was 0.76 to 0.80 for the `model` TTFT and TPOT
+bands of both classes read, and 0.79 to 0.80 for the TPOT ITL band. The bias is
+not taken out: a band is centred on its figure.
 
 `calibration` says what the band was calibrated on:
 
 | Value | Meaning |
 | --- | --- |
-| `class` | Held-out figures of the figure's own statistic and class (P/D or aggregated, how V_P was learned, one or more prefill pods). |
-| `pooled` | A wider pool: the figure's class had fewer than 5 recording clusters. Every shipped band was calibrated on P/D recordings only, so an aggregated figure's band is a P/D pool, and its `reason` says so. |
-| `untested` | A cell of exactly 5 recording clusters: it meets the rule, but no held-out test ever scored it. Today: every TTFT `model` band, and the `atMost` bands of TPOT and of the TTFT p90 and p95. |
+| `class` | Held-out figures of the figure's own statistic and model class. |
+| `pooled` | A wider pool: every class, or every statistic of the figure's class, where no row of its own statistic and class was calibrated. |
+| `untested` | A row no held-out fold scored. No shipped band is untested today. |
 | `own-fit` | The trend's own steps, each left out in turn: no calibration covers it, and it may hold less than it says. |
 | `span` | A limit the model priced, on a fleet limit's estimate: its span over V_P and f (`sensitivity`). It is never tested on held-out figures. |
 
@@ -560,7 +579,7 @@ The answer:
 | `shapes[].table[]` | One row per load: TTFT at each statistic, TPOT mean and percentile, and `e2eMeanSum`, TTFT mean + (OL - 1) x TPOT mean, a sum of means and not a percentile. `cell` is the row in the summary: the TTFT and the TPOT at the statistics the SLO judges them at (with no target, TTFT p90 and the table's TPOT percentile; the TPOT mean where the percentile is refused; each `statistic` says which), and `mark`, the SLO judged at its own statistics (`met`, `missed`, `missed at onset` for a TTFT past the prefill flow-control onset, `saturated`, `past a lower-bound knee` for a rate at or past a prefill knee priced from a lower bound of V_P and short of decode's knee, never judged saturated, `over target, V_P a lower bound` for a TTFT over its target priced from a lower bound of V_P, whose miss is not known, `unknown`, `no target`). A TTFT priced from a V_P known only as a lower bound (flag `VPLowerBound`, no `AssumedVP`) carries that flag and no bound (`upperBound` is never set, #515): its V_P terms read high and its other terms are point estimates that can read low, so it is neither a point nor a bound. A target it meets is met; one it misses is not known to be missed. `concurrency` is the load at the row's rate as requests in the system on average, by Little's law: `fleet` is `rate` x `e2eMeanSum`, `prefill`, `routerQueue`, `decode` and `decodePerPod` as in `limits.chosen.concurrency` of a plan; each is refused where the mean it rests on is, and `unbounded` is true at or past the knee or where a mean is refused `Saturated`. A row asked as a concurrency carries `fromConcurrency`: the concurrency asked, the `rate` it translates into, `atKnee` where the fleet holds fewer requests than that below its knee (the label then ends `saturates`), and never `lowerBound` (deprecated: never set, #515). One the fleet does not hold below a lower-bound prefill knee is not translated (`untranslated`). A decode figure (a TPOT, the decode knee) whose load runs more sequences a pod than the most the rows its ITL line was fitted on held carries the flag `BatchBeyondFit` and `batchBeyondFit` (`priced`, `fitted`, in sequences a pod, or an engine rank on a pod of several data-parallel ranks, which `ranks` then counts): the figure is priced all the same, and may read low (a TPOT) or high (the knee). |
 | `shapes[].verdict` | `UNDER-PROVISIONED` when the load judged is past headroom times the fleet knee or a target is missed there; `OVER-PROVISIONED` when a role has a replica to spare: one fewer of it holds every target at the load judged, and the role's own knee and target at the peak (`shrink` names the roles); `RIGHT-SIZED` otherwise; `roles[]` is each role's `spare` and `detail` (decode is spare only where one fewer still meets `decodeAtErrorBound`, and `needed` cuts decode no lower); `needed` (on UNDER and OVER, and on RIGHT-SIZED as below) is the cheapest fleet that holds, `{prefill, decode, decodeOnly, alternatives, unmet, maxReplicas, minimizes, gpusPerReplica, gpus, withSpare, decodeAtErrorBound, decodeKneeError}`, by the search `/v1/size` runs (`decodeAtErrorBound`: the decode count when the decode knee reads as high as its label allows, `decodeKneeError` that share, the 0.6B goldens' 0.991 outside every validated region, absent where it is 0; never above `maxReplicas`, which it reads where more would be needed; `alternatives` are other mixes of as many replicas, which may take more GPUs; `minimizes` is absent on a decode-only need and on the fleet judged; `gpus` and `gpusPerReplica` are absent where a counted role's GPUs are not stated, and on a decode-only need `gpus` counts decode alone; `withSpare` is absent with `unmet`; on RIGHT-SIZED it is a mix of fewer GPUs that holds when the roles' GPUs differ, else with a `spare` the fleet judged); each role it cuts also holds its own knee and target at the peak, as a `spare` must, so it cuts a role with no spare only in trade for more of the other, which the summary says ("trading prefill for decode"); `grow` names the roles it adds to, and on OVER can name a role `shrink` names too; `NOT JUDGED` where it would be `UNDER-PROVISIONED` on a load whose cycles ran more than 20% lighter, in prompt or output, than the measured shape priced (the load and the shape priced are of different traffic), or where it would be `RIGHT-SIZED` or `OVER-PROVISIONED` and the measured shape priced is more than 20% lighter, in prompt or output, than the load's cycles (the knee reads high for that load), or, with the load past the operating point, where at the shape priced the fleet priced or a smaller one served more than 1.25x the fleet knee for 3 minutes without a break (the window contradicts the model; over the band's top where that sets the decode knee, never on a lower-bound prefill knee); with no knee, no load, a target its own check cannot price, or a prefill side that does not price (`scope` `decode only`: never right-sized or over-provisioned, and no `maxAtSLO`; `needed` is the decode it takes, `decodeOnly`, and the summary says how many decode hold it and that it is no fleet recommendation); or `OVER-PROVISIONED` where the router measured the TTFT over its target at the cycles of the load judged (`POST /v1/report` only; flag `MeasuredTTFTOverTarget`: a fleet that missed its target has nothing to spare); or a load past the operating point of a prefill knee priced from a lower bound of V_P, short of decode's (the summary gives the knee as "at least" its rate and never says the fleet saturates; past decode's knee too, `UNDER-PROVISIONED` on decode's knee); or a TTFT over its target priced from a lower bound of V_P, where no other target is missed (the summary says the miss is not known and that `assume.vp` prices it). `summary` is one plain sentence, `reason` gives the numbers, and `checks` each fleet tried. `trust` is what the source's self-check says of the verdict: `not trusted: ...` when it rests on figures the self-check found inconsistent (`selfCheck.untrusted`; the report's `exitCode` is then 4, with the verdict still given), `not covered by the self-check: ...` at a rate, fleet or shape it did not test; absent otherwise. |
 | `shapes[].growth[]` | One per growth load asked, in order: `load` (`seen x1.5`), `x`, the `rate` judged at, and a `verdict` of the same form. A what-if beside `verdict`, never in its place. |
-| `notValidated` | What no run has validated: where the decode knee is outside its validated region (its own `capacity.decodeKnee.validation` says), that inside it read at most +10% and on the 0.6B goldens 15% to 96% high, sized as 99% high; and TTFT is unvalidated. |
+| `notValidated` | What no run has validated: where the decode knee is outside its validated region (its own `capacity.decodeKnee.validation` says), that inside it read at most +10% and on the 0.6B goldens 30% to 91% high, sized as 99% high; and TTFT is unvalidated. |
 
 Each shape and load is priced from the one replay the inputs resolved: a
 report replays nothing.
@@ -729,6 +748,7 @@ is in [Check the planner](check.md).
 | `rankMixtureStructural` | false | With `rank-mixture` only (any other model is a 400), and not with `rankMixtureMeasuredShape`, `rankMixtureKVWaitMean` or `rankMixturePerRequestSlope` (a 400): `backtest --rank-mixture-structural`. The TTFT is a fixed latency, the router's hop, the step's measured engine queue and a cost for each uncached, device-cached and host-cached token, the costs fitted across the prefill pods within each step and each gated on its n_eff (500); a step that needs a cost not identified is refused. `rankMixture.structural` reports `fixed`, `hop`, `uncached`, `deviceCached` and `hostCached` (each `cost`, `nEff`, `fitted`, `held`, `off`), `rows`, `steps`, `fixedFrom` and `fitMean`. Every TTFT is flagged `RankMixtureStructural` ([accuracy](accuracy.md)). Not validated. |
 | `rankMixtureStructuralLevel` | on for `rank-mixture` | Backtests only. Absent, on with `rank-mixture` (provisional: client CV) where no tail switch but `rankMixtureSlowestPod` is given, and off otherwise; a fit window the structural TTFT cannot be fitted on is priced by v2 alone, and the answer says why. `false` turns it off. `true` asks for it: with `rank-mixture` only (any other model is a 400), and alone or with `rankMixtureSlowestPod` only (any other tail switch is a 400): `backtest --rank-mixture-structural-level`. v2 is fitted as without it, and the structural TTFT beside it on the same window; each step's mean is moved onto the structural TTFT's level and each quantile by the same ratio, so each quantile over the mean is v2's. A step either model refuses is refused. `rankMixture.structuralLevel` reports the structural TTFT's fit as `rankMixture.structural` does, its `fitMean` the fit window's at the level. Every TTFT is flagged `RankMixtureStructuralLevel` ([accuracy](accuracy.md)). Provisional: client CV, confirmation pending on two new client days. |
 | `rankMixtureMeasuredShape`, `rankMixtureFitP90Closure` | false | With `rank-mixture` only (any other model is a 400): two of v2's tail switches, `backtest --rank-mixture-measured-shape` and `--rank-mixture-fit-p90-closure`. The first draws the non-queue part's shape from its measured parts at v2's fitted level, so each step's mean is unchanged; `rankMixture` reports `measuredShape` and `shapeScale`. The second closes the fit window's own p90 gap after the spread's fit and floors `a0` at the fixed latency the window measures; `rankMixture` reports `fitP90Closure`, `fitP90Before`, `a0Floor`, `a0Floored` and `a0FloorAboveMean`. Every TTFT is flagged `RankMixtureMeasuredShape` or `RankMixtureFitP90Closed` ([accuracy](accuracy.md)). Not validated. |
+| `rankMixtureAggChunked` | off | With `rank-mixture-agg` only: `backtest --rank-mixture-agg-chunked`. Prices each aggregated pod's TTFT in the chunked form: the step in progress, a first-come wait and ceil(U / (budget - running decodes)) steps of the step time; refused past the aggregated knee; its fit window's minimum in steps, not hours. Off fits `rank-mixture-agg`'s own forms. `rankMixture.aggregated.chunked` reports what it read ([accuracy](accuracy.md#the-aggregated-model---experimental-ttftv2agg)). It failed its pre-registered score. |
 | `rankMixtureAggStructural` | off | With `rank-mixture-agg` only (any other model is a 400): `backtest --rank-mixture-agg-structural`. `on`, `load`, `spread`, `tail` or `cpu` prices each step's mean at the aggregated model's structural level, its quantiles moved by the same ratio or, for `spread`, `tail` and `cpu`, drawn from the step's own histograms; `off` or empty is off; any other value is a 400. A step is priced at its own pods only. `rankMixture.aggregated.structural` reports the fit, and every TTFT is flagged `RankMixtureAggStructural` ([accuracy](accuracy.md#the-aggregated-model---experimental-ttftv2agg)). Not validated. |
 | `aggTPOTLine` | the class table's | `backtest --agg-tpot-line`: an aggregated fleet's mean TPOT, where the planner refuses it, from the aggregated TPOT line: `fill`, `seq` or `select`; `off` none; any other value is a 400. Empty is the class table's where the table chooses the TPOT model (`select` on an aggregated fleet, provisional), else none. It needs no `ttftModel`: the line fits its own steps. Each mean it prices is flagged `AggregatedTPOTLine` ([accuracy](accuracy.md#the-aggregated-model---experimental-ttftv2agg)). Provisional. |
 | `prefillSlots` | the fit's | The prefill engine's `--max-num-seqs`, read by `rank-mixture`. Without it, the server takes it from the fit's recorded engine flags. |

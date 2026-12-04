@@ -44,6 +44,10 @@ type trendSet struct {
 	trends map[trendKey]whatif.Trend
 	why    map[trendKey]string
 	pd     bool
+	// moe is the fleet's MoE class as the class table names it
+	// (whatif.ClassAxisMoE): the class its bands are read by. Empty reads
+	// the pooled rows only.
+	moe string
 }
 
 // trendsOf is the trends of e's cycles idx, laid out in steps as a
@@ -176,7 +180,9 @@ func (ts *trendSet) attachReport(r *ReportResponse) {
 // (whatif.Envelope.EstimateBand, classOf), or the trend's own. share is
 // the rate over the fleet's knee (0 where none priced): a TTFT the
 // planner's own model priced at whatif.NearKneeShare of it or more is
-// nearKnee's.
+// nearKnee's. Where the model priced f with the prefill v3 parts (flag
+// whatif.PrefillV3), the reason starts with whatif.PrefillV3Provisional
+// (provisionalV3).
 func (ts *trendSet) estimate(f Figure, family string, q, x float64, xOK bool, prefill int, share float64) *Estimate {
 	if e := fallbackKept(f); e != nil {
 		return e
@@ -186,17 +192,23 @@ func (ts *trendSet) estimate(f Figure, family string, q, x float64, xOK bool, pr
 	class := ts.classOf(f, family, prefill)
 	if f.Value != nil && family == whatif.EstimateTTFT && share >= whatif.NearKneeShare &&
 		!slices.Contains(f.Flags, string(whatif.RankMixtureTTFT)) {
-		return nearKnee(env, f, stat, class)
+		return provisionalV3(f, nearKnee(env, f, stat, class))
 	}
 	if f.Value != nil {
 		e := &Estimate{Value: ptr(*f.Value), Unit: unitSeconds, Source: string(whatif.EstimateModel)}
 		if r, ok := env.EstimateBand(whatif.EstimateModel, "", family, stat, class); ok {
-			e.Band = bandOf(*f.Value, r.Q, "", r.Calibration(stat), r.Clusters)
+			bq := r.Q
+			if slices.Contains(f.Flags, string(whatif.QueueRankPrior)) {
+				// The queue's rank with the prompt is the prior, not a fit:
+				// the band is wider until rows enough read it.
+				bq *= whatif.QueueRankPriorBand
+			}
+			e.Band = rowBand(*f.Value, bq, "", r, stat)
 			e.Reason = strings.Join(bandNotes(env, r, class), "; ")
 		} else {
 			e.Reason = noBandWords
 		}
-		return e
+		return provisionalV3(f, e)
 	}
 	var reasons []string
 	e := &Estimate{Unit: unitSeconds, Source: EstimateNone}
@@ -228,7 +240,7 @@ func (ts *trendSet) estimate(f Figure, family string, q, x float64, xOK bool, pr
 			reasons = append(reasons, why)
 		}
 		if r, ok := env.EstimateBand(src, side, family, stat, class); ok {
-			e.Band = bandOf(v, r.Q, side, r.Calibration(stat), r.Clusters)
+			e.Band = rowBand(v, r.Q, side, r, stat)
 			reasons = append(reasons, bandNotes(env, r, class)...)
 		} else if oq, ok := t.OwnQuantile(); ok {
 			e.Band = bandOf(v, oq, side, EstimateCalibratedOwnFit, 0)
@@ -296,7 +308,7 @@ func (ts *trendSet) limitEstimate(f Figure, family string, q, target float64, pr
 		// own (the point row), whatever side the rate's bound is.
 		class := ts.classOf(f, family, prefill)
 		if r, ok := env.EstimateBand(whatif.EstimateTrend, "", family, stat, class); ok {
-			e.Band = bandOf(rate, t.LoadQuantile(x, target, r.Q, side), side, r.Calibration(stat), r.Clusters)
+			e.Band = rowBand(rate, t.LoadQuantile(x, target, r.Q, side), side, r, stat)
 			reasons = append(reasons, bandNotes(env, r, class)...)
 		} else if oq, ok := t.OwnQuantile(); ok {
 			e.Band = bandOf(rate, t.LoadQuantile(x, target, oq, side), side, EstimateCalibratedOwnFit, 0)
@@ -427,11 +439,11 @@ func fleetLimitEstimate(fleet Figure, roles []roleLimit) *Estimate {
 }
 
 // fallbackKept is f's own estimate where it was priced on the decode
-// fallback line (decodeFallbackEstimate), which the estimates read off the
-// source's trends do not replace: the figure is the model's own, on a line
-// with a calibrated band. nil otherwise.
+// fallback line or the decode class prior (decodeFallbackEstimate), which
+// the estimates read off the source's trends do not replace: the figure is
+// the model's own, on a line with a calibrated band. nil otherwise.
 func fallbackKept(f Figure) *Estimate {
-	if e := f.Estimate; e != nil && e.Source == string(whatif.EstimateDecodeFallback) {
+	if e := f.Estimate; e != nil && (e.Source == string(whatif.EstimateDecodeFallback) || e.Source == string(whatif.EstimateDecodeClassPrior) || e.Source == string(whatif.EstimateTTFTFallback)) {
 		return e
 	}
 	return nil
@@ -602,7 +614,7 @@ var nearKneeWords = fmt.Sprintf("near an uncertain knee (at %g or more of the kn
 func nearKnee(env whatif.Envelope, f Figure, stat string, class map[string]string) *Estimate {
 	e := &Estimate{Value: ptr(*f.Value), Unit: unitSeconds, Source: string(whatif.EstimateNearKnee), Reason: nearKneeWords}
 	if r, ok := env.EstimateBand(whatif.EstimateNearKnee, "", whatif.EstimateTTFT, stat, class); ok {
-		e.Band = bandOf(*f.Value, r.Q, "", r.Calibration(stat), r.Clusters)
+		e.Band = rowBand(*f.Value, r.Q, "", r, stat)
 		e.Reason = strings.Join(append([]string{e.Reason}, bandNotes(env, r, class)...), "; ")
 		return e
 	}
@@ -610,12 +622,24 @@ func nearKnee(env whatif.Envelope, f Figure, stat string, class map[string]strin
 		e.Value, e.Bound = ptr(*f.Floor), string(whatif.AtLeast)
 		e.Reason += "; no band calibrated for it: at least its no-queue floor"
 		if r, ok := env.EstimateBand(whatif.EstimateNearKnee, whatif.AtLeast, whatif.EstimateTTFT, stat, class); ok {
-			e.Band = bandOf(*f.Floor, r.Q, whatif.AtLeast, r.Calibration(stat), r.Clusters)
+			e.Band = rowBand(*f.Floor, r.Q, whatif.AtLeast, r, stat)
 			e.Reason = strings.Join(append([]string{e.Reason}, bandNotes(env, r, class)...), "; ")
 		}
 		return e
 	}
 	e.Reason += "; " + noBandWords
+	return e
+}
+
+// provisionalV3 is e, its reason led by whatif.PrefillV3Provisional where
+// the model priced f with the prefill v3 parts (flag whatif.PrefillV3): the
+// figure is provisional, DEV-validated with the sealed confirmation
+// pending, whatever band it carries. e unchanged otherwise.
+func provisionalV3(f Figure, e *Estimate) *Estimate {
+	if e == nil || f.Value == nil || !slices.Contains(f.Flags, string(whatif.PrefillV3)) {
+		return e
+	}
+	e.Reason = strings.Join(slices.DeleteFunc([]string{whatif.PrefillV3Provisional, e.Reason}, func(s string) bool { return s == "" }), "; ")
 	return e
 }
 
@@ -676,8 +700,19 @@ func roleWords(roles []string) []string {
 // without VPLowerBound, a lower bound queued where priced with it, never
 // queued where refused with it; no V where refused without it. A TPOT
 // takes no V: V_P is prefill's, and every TPOT the planner prices reads
-// "learned", so a V cell for it is its role's cell again.
+// "learned", so a V cell for it is its role's cell again. The fleet's MoE
+// class (whatif.ClassAxisMoE, ts.moe) is added where set: the bands are
+// calibrated per MoE class (cells M=...).
 func (ts *trendSet) classOf(f Figure, family string, prefill int) map[string]string {
+	c := ts.roleClassOf(f, family, prefill)
+	if ts.moe != "" {
+		c[whatif.ClassAxisMoE] = ts.moe
+	}
+	return c
+}
+
+// roleClassOf is classOf less the MoE class.
+func (ts *trendSet) roleClassOf(f Figure, family string, prefill int) map[string]string {
 	if !ts.pd {
 		return whatif.EstimateClass(false, "", prefill)
 	}
@@ -693,6 +728,15 @@ func (ts *trendSet) classOf(f Figure, family string, prefill int) map[string]str
 		vp = "lb-never"
 	}
 	return whatif.EstimateClass(true, vp, prefill)
+}
+
+// rowBand is the band of value v at log quantile q read from row r for a
+// figure of statistic stat (bandOf): it names r's calibration and clusters,
+// and is wide where r is (whatif.EstimateBandRow.Wide).
+func rowBand(v, q float64, side whatif.BoundSide, r whatif.EstimateBandRow, stat string) *EstimateBand {
+	b := bandOf(v, q, side, r.Calibration(stat), r.Clusters)
+	b.Wide = b.Wide || r.Wide
+	return b
 }
 
 // bandOf is the band of value v at log quantile q (whatif.EstimateBounds),
@@ -756,7 +800,16 @@ func entryTrends(e *inputsEntry) *trendSet {
 	}) {
 		source = MeasuredRouter
 	}
-	return trendsOf(e, idx, DefaultBacktestStep, DefaultBacktestSettle, source, e.doc.Fleet.Prefill != nil)
+	ts := trendsOf(e, idx, DefaultBacktestStep, DefaultBacktestSettle, source, e.doc.Fleet.Prefill != nil)
+	ts.moe = moeClassOf(&e.doc)
+	return ts
+}
+
+// moeClassOf is doc's fleet's MoE class as the class table names it
+// (whatif.ClassAxisMoE, read by whatif.ClassOf): the class an estimate's
+// band is read by, "unknown" where the engines' configuration says none.
+func moeClassOf(doc *InputsResponse) string {
+	return whatif.ClassOf(signalsOf(doc))[whatif.ClassAxisMoE]
 }
 
 // estimate sets the plan's TTFT and TPOT at its rate their estimates, at

@@ -100,6 +100,22 @@ type serviceLine struct {
 // fitServiceLine fits the key's service line by the rule above; the refusal
 // is "" when it is read. minutes is how many timed minutes it read.
 func fitServiceLine(ks *keyState) (serviceLine, int, Refusal) {
+	ln, n, refused, se := fitLine(ks)
+	if refused != "" {
+		return serviceLine{}, n, refused
+	}
+	if !(se <= MaxVPLineSlopeRelSE*ln.slope) {
+		return serviceLine{}, n, SlopeUncertain
+	}
+	return ln, n, ""
+}
+
+// fitLine fits the key's service line by the rule above but for the gate on
+// the slope's standard error, which it returns (NaN where it is not read)
+// for the caller to gate: the service line refuses it past
+// MaxVPLineSlopeRelSE of the slope, the TTFT fallback's law marks it
+// (fitLaw).
+func fitLine(ks *keyState) (serviceLine, int, Refusal, float64) {
 	var xs, ys []float64
 	var minutes []sample
 	ranks := 0
@@ -118,28 +134,25 @@ func fitServiceLine(ks *keyState) (serviceLine, int, Refusal) {
 	}
 	n := len(xs)
 	if n < MinTimingMinutes {
-		return serviceLine{}, n, TooFewTimedMinutes
+		return serviceLine{}, n, TooFewTimedMinutes, math.NaN()
 	}
 	sorted := slices.Sorted(slices.Values(xs))
 	lo, hi := percentileSorted(sorted, timingPercentile), percentileSorted(sorted, 1-timingPercentile)
 	if !(hi >= MinPromptSpread*lo) {
-		return serviceLine{}, n, NoPromptSpread
+		return serviceLine{}, n, NoPromptSpread, math.NaN()
 	}
 	intercept, slope := ols(xs, ys)
 	if !(slope > 0) || !isFinite(slope) {
-		return serviceLine{}, n, NonPositiveSlope
+		return serviceLine{}, n, NonPositiveSlope, math.NaN()
 	}
 	if !(intercept >= 0) || !isFinite(intercept) {
-		return serviceLine{}, n, NonPositiveIntercept
-	}
-	if !(olsSlopeSE(xs, ys, intercept, slope) <= MaxVPLineSlopeRelSE*slope) {
-		return serviceLine{}, n, SlopeUncertain
+		return serviceLine{}, n, NonPositiveIntercept, math.NaN()
 	}
 	prompt := meanPrompt(xs)
 	out := serviceLine{s0: intercept, slope: slope, prompt: prompt, minutes: n, ranks: max(ranks, 1), lo: lo, hi: hi}
 	out.vp = float64(out.ranks) * prompt / (intercept + slope*prompt)
 	out.whole, out.hit = meanWhole(minutes)
-	return out, n, ""
+	return out, n, "", olsSlopeSE(xs, ys, intercept, slope)
 }
 
 // lineFill reads the service line, records it on est, and sets V_P from it

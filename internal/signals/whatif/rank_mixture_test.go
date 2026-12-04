@@ -481,6 +481,42 @@ func TestRankMixture_TailIndex(t *testing.T) {
 	assert.InDelta(t, 1, d.Checks.TailIndex, 1e-9)
 }
 
+// The +Inf bucket's share is read at the last finite edge, past which its
+// requests lie, also where the buckets just under that edge hold none: read
+// at the last bucket that holds requests, it would read the tail lighter
+// than the histogram says.
+func TestRankMixture_TailIndexReadsTheInfBucketAtTheLastEdge(t *testing.T) {
+	// P(X > 2000) = 1/4 and P(X > 4000) = 1/16, nothing from 4000 to 32000,
+	// and the last 1/16 past 32000: P(X > 32000) = 1/16 too.
+	gap := map[float64]float64{1000: 0, 2000: 0.75, 4000: 1 - 1.0/16, 8000: 1 - 1.0/16, 16000: 1 - 1.0/16,
+		32000: 1 - 1.0/16, math.Inf(1): 1}
+	hx, ok := newCumHist(gap)
+	require.True(t, ok)
+	// ln((1/4)/(1/16)) / ln(32000/2000): the share past 32000 read at 32000,
+	// not at 4000 (which reads 2).
+	assert.InDelta(t, math.Log(4)/math.Log(16), hx.tailIndex(), 1e-9)
+
+	// The checks carry it: a service index of 0.5, under 1, is outside Nair,
+	// Wierman and Zwart's theorem, so the sojourn's index is not read.
+	m := RankMixture{S0: 0.1, V: 10000, Shares: []float64{1}, Slots: 4}
+	d, u := m.Draws(0.5, gap, gap, 2000)
+	require.Nil(t, u)
+	assert.InDelta(t, math.Log(4)/math.Log(16), d.Checks.ServiceTailIndex, 1e-9)
+	assert.Zero(t, d.Checks.TailIndex)
+
+	// The last finite buckets holding the requests (the +Inf bucket empty),
+	// and a +Inf bucket right above a bucket that holds requests, read from
+	// the top two edges as before.
+	dense := map[float64]float64{1000: 0, 2000: 0.75, 4000: 1 - 1.0/16, 8000: 1 - 1.0/64, 16000: 1, math.Inf(1): 1}
+	hd, ok := newCumHist(dense)
+	require.True(t, ok)
+	assert.InDelta(t, 2, hd.tailIndex(), 1e-9)
+	full := map[float64]float64{1000: 0, 2000: 0.75, 4000: 1 - 1.0/16, math.Inf(1): 1}
+	hf, ok := newCumHist(full)
+	require.True(t, ok)
+	assert.InDelta(t, 2, hf.tailIndex(), 1e-9)
+}
+
 // lpsSim simulates one M/G/1-LPS(k) rank at Poisson rate lam: at most k jobs
 // share the server equally, the rest wait first come. sizes draws a job's
 // service time. It returns the mean buffer wait, the mean time in service

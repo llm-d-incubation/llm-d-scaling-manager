@@ -834,8 +834,9 @@ In a cluster, add both to the StatefulSet's `args`
   aggregated fleet (pods in the `both` role) the same way, as if every
   request asked for `ttftModel` `rank-mixture-agg`
   ([how it reads](accuracy.md#the-aggregated-model---experimental-ttftv2agg)).
-  It prices the tables only, and it has no score yet. Two `backtest` flags
-  go with it. `--rank-mixture-agg-structural=on|load|spread|tail|cpu`
+  It prices the tables only, and it has no score yet. Its chunked form is off
+  by default (`backtest --rank-mixture-agg-chunked` turns it on): it failed its
+  pre-registered score. Two more `backtest` flags go with it. `--rank-mixture-agg-structural=on|load|spread|tail|cpu`
   prices each step's mean at the structural level; it is off by default and
   needs `=v2agg`. `--agg-tpot-line=fill|seq|select|off` prices the
   aggregated fleet's mean TPOT where the planner refuses it. Unset, it
@@ -1002,6 +1003,25 @@ puts the p90 at about 0.022 s, just past the router's 0.02 s bucket edge,
 while the measured p90 sits under it. The router's buckets there are 0.01
 to 0.02 s and 0.02 to 0.04 s, so a 10 % miss reads as a whole bucket. The
 score is shown as computed.
+
+### Requests sent with no stream
+
+A request sent with `stream: false` gets its first byte only when its whole
+answer is ready. The TTFT the planner prices, and the target it sizes
+against, is the streamed requests' alone. The others are shown beside it,
+under the TTFT target on the page and as a `non-streamed` row in the text
+output: their share of requests, their output length, and their time end to
+end (the streamed TTFT plus their output at the decode TPOT). The planner
+learns the share and the length from the router's `streaming="false"` TTFT
+series, or behind a coordinator from its TTFT and TPOT counts.
+
+They add no replica. Give them a target of their own and it is judged:
+`--e2e 30s@p90` on `slo-to-rate`, `replicas-to-slo`, `at-replicas` and
+`day-plan`, `slo.e2e` in a plan request ([API](api.md)), or `#e2e=30@p90` in
+the page's link. The figure says whether they meet it. Sizing on it is
+experimental and not scored: only with `--e2e-sizing` does the fleet's
+limit stop where they miss it, the binding target then reading
+`non-streamed end-to-end`.
 
 ## Find the fleet a rate needs
 
@@ -1275,7 +1295,7 @@ verdicts
 Read the label under the decode knee in each shape's capacity table: inside
 the region a run measured it reads `validated in-sample: one-sided, error at
 most +3%`; outside it, the `not validated` lines at the end of the report add
-that the knee read 15% to 96% high on the 0.6B goldens. The needed fleet gives
+that the knee read 30% to 91% high on the 0.6B goldens. The needed fleet gives
 the decode count at the label's upper error beside the point answer: +3%
 inside the region, 99% outside it
 ([accuracy](accuracy.md#what-was-measured)). TTFT is not validated.

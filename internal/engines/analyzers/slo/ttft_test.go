@@ -1390,6 +1390,9 @@ func TestTTFT_TheReasonSet(t *testing.T) {
 	p := priceTTFT(in, 1, ttftTarget)
 	seen[p.reason] = true
 	assert.Equal(t, constants.SLOTTFTReasonRoutingBound, p.reason)
+	assert.Equal(t, constants.SLOTTFTReasonAggregatedUnsupported, fresh(func(r *ttftRig) {
+		r.in.VariantStates[0].Role = domain.RoleBoth
+	}).Reason)
 
 	for _, r := range []whatif.Reason{whatif.NoImbalance, whatif.Saturated, whatif.AboveDecodeOnset} {
 		seen[ttftReason(whatif.Unanswerable{Reason: r})] = true
@@ -1399,7 +1402,8 @@ func TestTTFT_TheReasonSet(t *testing.T) {
 	}
 	assert.NotContains(t, constants.SLOTTFTReasons, "flow-control-unknown")
 	assert.ElementsMatch(t, slicesOfMap(seen), constants.SLOTTFTReasons, "nothing outside the published set")
-	assert.Len(t, ttftReasons, len(constants.SLOTTFTReasons)-5, "every refusal the list names has its mapping: the five others are S1's")
+	assert.Len(t, ttftReasons, len(constants.SLOTTFTReasons)-6,
+		"every refusal the list names has its mapping: the five others are S1's, and aggregated-unsupported the analyzer's own")
 
 	// A refusal the list does not name never reads as priced.
 	assert.Equal(t, constants.SLOTTFTReasonInputInvalid, ttftReason(whatif.Unanswerable{Reason: whatif.PinnedDefaultB}))
@@ -1420,7 +1424,7 @@ func TestTTFT_TheFlagListIsTheModels(t *testing.T) {
 	flags := []whatif.Flag{whatif.UnvalidatedTTFT, whatif.AssumedVP, whatif.VPLowerBound, whatif.VPAboveSlopeBound,
 		whatif.AssumedImbalance, whatif.AssumedPromptSpread, whatif.TransferOmitted, whatif.DecodeSideOmitted,
 		whatif.DecodeTTFTUnmeasured, whatif.DecodeEngineMeasured, whatif.DecodeTermOmitted,
-		whatif.DecodeStepSlopeAssumed, whatif.RouterHopAssumed, whatif.DecodeTermFloored, whatif.DecodeTermPrefixHits,
+		whatif.DecodeStepSlopeAssumed, whatif.RouterHopAssumed, whatif.RouterRestLearned, whatif.DecodeTermFloored, whatif.DecodeTermPrefixHits,
 		whatif.VPScaledToPrompt, whatif.VPShapeMoved,
 		whatif.FlowControlInferredOff, whatif.AboveFlowControlOnset, whatif.FlowControlWaitPriced,
 		whatif.HeldByDecodeAdmission, whatif.DecodeOnsetUnchecked, whatif.SpreadBeyondProcessorSharing, whatif.BelowFittedBand, whatif.KVBoundSlots,
@@ -1484,7 +1488,9 @@ func TestTTFT_NoObjectiveNoEntry(t *testing.T) {
 	r.in.Config = policy(0, 3*time.Second)
 	r.in.VariantStates[0].Role = domain.RoleBoth
 	_, got = r.analyze(t)
-	assert.Nil(t, got, "an aggregated variant waits for M1")
+	require.Len(t, got, 1, "an aggregated variant reads unsupported, not nothing (#636)")
+	assert.Equal(t, constants.SLOTTFTReasonAggregatedUnsupported, got[0].Reason)
+	assert.True(t, math.IsNaN(got[0].Predicted), "and predicts nothing")
 }
 
 // Test 20: with the switch off the snapshot's TTFT is nil, and it encodes as

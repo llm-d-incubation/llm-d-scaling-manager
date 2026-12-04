@@ -27,7 +27,7 @@ const sweepRestart = "../../internal/engines/analyzers/learnreplay/testdata/gold
 // planner leaves off by default and the saturation analyzer accepts.
 func TestVPServiceLine_TurnsOnItsSwitch(t *testing.T) {
 	got := (&answerFlags{vpServiceLine: true}).replayOptions()
-	assert.Equal(t, map[string]map[string]bool{learnreplay.PackageSaturation: {saturation.SwitchPrefillVPServiceLine: true}}, got.Switches)
+	assert.Equal(t, withV3Off(map[string]map[string]bool{learnreplay.PackageSaturation: {saturation.SwitchPrefillVPServiceLine: true}}), got.Switches)
 	assert.NotContains(t, learnreplay.PlannerSwitches()[learnreplay.PackageSaturation], saturation.SwitchPrefillVPServiceLine)
 	require.NoError(t, saturation.NewSaturationAnalyzer(capacity.NewStore()).SetSwitchesForReplay(got.Switches[learnreplay.PackageSaturation]))
 	assert.Equal(t, saturation.SwitchPrefillVPServiceLine, vpServiceLineFlag, "the flag is named for its switch")

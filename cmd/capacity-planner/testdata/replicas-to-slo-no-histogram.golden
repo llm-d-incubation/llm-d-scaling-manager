@@ -1,9 +1,9 @@
-knee            14.34 r/s   decode, batch cap binds at fill 0.732; OUTSIDE VALIDATED REGION (LineNearGate: an input the run did not price)
-operating rate  12.19 r/s   0.85 x knee (scaleUpThreshold)
-mean TPOT       3.58 ms     [2.34 .. 5.47]   line ols, observed fill up to 0.58; OUTSIDE VALIDATED REGION (arrivals not measured (Poisson assumed), measured at Ca^2 0.8 to 1.25)
+knee            12.97 r/s   decode, fit top binds at fill 0.572; OUTSIDE VALIDATED REGION (LineNearGate: an input the run did not price)
+operating rate  11.02 r/s   0.85 x knee (scaleUpThreshold)
+mean TPOT       3.23 ms     [1.99 .. 5.25]   line ols, observed fill up to 0.58; OUTSIDE VALIDATED REGION (arrivals not measured (Poisson assumed), measured at Ca^2 0.8 to 1.25)
 TPOT p90        refused: NoTPOTHistogram (the recording carries no TPOT histogram; pass --assume-tpot-ratio for a flagged answer)
 shape           IL 1000 OL 1000 (assumed)
 engine          vLLM release not recorded
 line check      ok at another shape (rows at KV 6615 a request, priced at 1500): median 2.2% off the rate read, line high; 0 of 10 rows past 15%, worst 3.0%, fill 0.52-0.55, cycles 122-131; left out 20 on a ramp, 0 above the band, 10 older than 30m0s
-flags: LineNearGate (200/200); AssumedShape (IL 1000, OL 1000); OutputSpreadUnread (no output-length histogram: KVreq is ILeff + OL/2, which over-promises by 7-44% on a real spread); ExtrapolatedFill (fill 0.732, 0.151 above the readings); BatchBeyondFit (the decode line was fitted on up to 11 sequences a pod; this load runs about 64, so TPOT may read low and the decode knee high)
+flags: LineNearGate (200/200); AssumedShape (IL 1000, OL 1000); OutputSpreadUnread (no output-length histogram: KVreq is ILeff + OL/2, which over-promises by 7-44% on a real spread); BatchBeyondFit (the decode line was fitted on up to 11 sequences a pod; this load runs about 50, so TPOT may read low and the decode knee high)
 estimate from 63 readings (cycles 107-221) of a 226-cycle recording, not a guarantee; see basis (-o json)

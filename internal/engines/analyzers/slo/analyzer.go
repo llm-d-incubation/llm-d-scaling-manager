@@ -182,6 +182,19 @@ type Analyzer struct {
 	// ttftPromptSupport is SwitchTTFTPromptSupport (ttft.go): off from the
 	// constructor, planner-only (learnreplay.PlannerSwitches).
 	ttftPromptSupport bool
+	// ttftChunkedTailPS is SwitchTTFTChunkedTailPS (ttft.go): off from the
+	// constructor, planner-only; the analyzer holds it for the name, and
+	// prices no body (issue llm-d-incubation/llm-d-scaling-manager#169
+	// tracks the backport).
+	ttftChunkedTailPS bool
+	// ttftPrefillQueueTail is SwitchTTFTPrefillQueueTail (ttft.go): off
+	// from the constructor, planner-only; the analyzer holds it for the
+	// name, and prices no sizes (issue
+	// llm-d-incubation/llm-d-scaling-manager#169 tracks the backport).
+	ttftPrefillQueueTail bool
+	// ttftPrefillV3 is SwitchTTFTPrefillV3 (ttft.go): off from the
+	// constructor, planner-only; the analyzer holds it for the name.
+	ttftPrefillV3 bool
 	// ttftPrefixAttention is SwitchTTFTPrefixAttention (ttft.go): off from
 	// the constructor, planner-only; the analyzer holds it for the name.
 	ttftPrefixAttention bool
@@ -191,6 +204,9 @@ type Analyzer struct {
 	// ttftTierLoad is SwitchTTFTTierLoad (ttft.go): off from the
 	// constructor, planner-only; the analyzer holds it for the name.
 	ttftTierLoad bool
+	// ttftFallbackBand is SwitchTTFTFallbackBand (ttft.go): off from the
+	// constructor.
+	ttftFallbackBand bool
 	// ttftTierKVWait is SwitchTTFTTierKVWait (ttft.go): off from the
 	// constructor, planner-only; the analyzer holds it for the name.
 	ttftTierKVWait bool
@@ -243,6 +259,9 @@ type Analyzer struct {
 	// ttftHopWindowMeans is SwitchTTFTHopWindowMeans (ttft.go): off from the
 	// constructor, planner-only; only a replay turns it on.
 	ttftHopWindowMeans bool
+	// ttftStreamSplit is SwitchTTFTStreamSplit (ttft.go): off from the
+	// constructor, planner-only; only a replay turns it on.
+	ttftStreamSplit bool
 	// ttftSizesPrefill is SwitchTTFTSizesPrefill (ttft_prefill_ask.go): off
 	// from the constructor; only a replay turns it on.
 	ttftSizesPrefill bool
@@ -281,6 +300,9 @@ type Analyzer struct {
 	// v2StructuralLevel is SwitchV2StructuralLevel (model_learners.go): off
 	// from the constructor and in the planner's switches.
 	v2StructuralLevel bool
+	// v2AggChunked is SwitchV2AggChunked (model_learners.go): off from the
+	// constructor, the aggregated chunked TTFT on in the planner's replay.
+	v2AggChunked bool
 	// v2ShareLoadCurve is SwitchV2ShareLoadCurve (model_learners.go): off
 	// from the constructor; the planner's replay sets it to the planner's
 	// default (learnreplay.PlannerSwitches).
@@ -438,6 +460,17 @@ func New(router RouterLatencySource, store *capacity.Store) *Analyzer {
 		itlTierHysteresis:    true,
 
 		ttftPrice: true,
+
+		// Fixes that only report in the controller (v0.14.1 switch audit,
+		// the BUG rows): they read the TTFT, the TPOT mean and the v2
+		// figures, which the controller publishes and sizes nothing on
+		// (slo-ttft-sizes-prefill, slo-online-latency and slo-v2-inputs
+		// stay off).
+		ttftHopUnqueued:     true,
+		specAcceptedAtMostK: true,
+		v2EmptyGateAbstains: true,
+		v2HeldOutFoldSpread: true,
+		tpotBelowBand:       true,
 
 		ttftMeasuredSpread:   true,
 		ttftMeasuredTransfer: true,

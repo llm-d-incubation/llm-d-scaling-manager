@@ -195,7 +195,9 @@ func TestModelConfig_WhereAnAnswerReadsIt(t *testing.T) {
 // End to end on a golden recording: the classes are named in the JSON and
 // the text, and no figure moves. The recording's model has an anonymous name,
 // so no engine note is raised either way and the two outputs differ in the
-// engine's model fields alone.
+// engine's model fields and in the bands alone: a band is calibrated per MoE
+// class, so the class the config names reads its own row (dense reads the
+// pool, where unknown reads the unknown class's row).
 func TestModelConfig_NamedAndNoFigureMoves(t *testing.T) {
 	args := []string{"replicas-to-slo", "--recording", olsSweep, "--model", "model-02", "--tpot-percentile", "90",
 		"--assume-tpot-ratio", "1.3", "-o", "json", "--assume-input-tokens", "1000", "--assume-output-tokens", "1000"}
@@ -208,6 +210,7 @@ func TestModelConfig_NamedAndNoFigureMoves(t *testing.T) {
 	assert.Equal(t, []string{"unknown/unknown"}, engineClasses(t, without))
 	assert.Equal(t, []string{"full/dense"}, engineClasses(t, with))
 	assert.Equal(t, strippedModelFields(t, without), strippedModelFields(t, with))
+	assert.NotEqual(t, without, with)
 
 	text, code := runCmd(t, "replicas-to-slo", "--recording", olsSweep, "--model", "model-02",
 		"--"+modelConfigFlag, filepath.Join(modelConfigs, "mla-moe.json"))
@@ -246,7 +249,7 @@ func engineClasses(t *testing.T, out string) []string {
 }
 
 // strippedModelFields is the JSON answer out with every engine's model
-// fields removed, re-encoded.
+// fields and every band removed, re-encoded.
 func strippedModelFields(t *testing.T, out string) string {
 	t.Helper()
 	var v any
@@ -260,6 +263,7 @@ func strippedModelFields(t *testing.T, out string) string {
 					delete(x, k)
 				}
 			}
+			delete(x, "band")
 			for _, e := range x {
 				strip(e)
 			}

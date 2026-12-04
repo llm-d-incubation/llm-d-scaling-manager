@@ -399,6 +399,12 @@ type RankMixtureSwitches struct {
 	// the slo analyzer never sets it. The planner's
 	// BacktestRequest.RankMixtureAggStructural.
 	AggStructural AggStructuralMode
+	// AggChunked is the aggregated model's chunked-prefill step form
+	// (RankMixtureOptions.AggChunked): the planner's
+	// BacktestRequest.RankMixtureAggChunked (off by default,
+	// DefaultRankMixtureAggChunked), the learner's slo.SwitchV2AggChunked,
+	// off from the constructor. Read only with Agg.
+	AggChunked bool
 	// HeldOutFoldSpread scores v2's held-out folds each at a spread
 	// calibrated on the fold's own training steps
 	// (RankMixtureHeldOutFoldSpread), not at the window's, which was
@@ -516,6 +522,7 @@ func (sw RankMixtureSwitches) Options(slots int) RankMixtureOptions {
 		e := sw.Engine
 		o.Agg = &e
 		o.AggStructural = sw.AggStructural
+		o.AggChunked = sw.AggChunked
 	}
 	return o
 }
@@ -550,6 +557,9 @@ func FitRankMixtureCycles(cycles []FitCycle, step time.Duration, slots int, sw R
 	var t mixtureStepTally
 	for _, k := range order {
 		st, skip, even := mixtureStepAt(cycles, anchors[k])
+		if skip == MixtureStepFitted && sw.Agg && sw.AggChunked {
+			st.NonStreamed, st.NonStreamedRead, st.RouterBounds = routerMixOf(cycles[anchors[k]].Router)
+		}
 		t.add(st, skip, even)
 	}
 	return fitRankMixtureSteps(t, len(order), slots, sw)
@@ -927,7 +937,10 @@ func (w MixtureWindowFit) Price(rate, scale float64, qs ...float64) (mean float6
 	if u != nil {
 		return 0, nil, false
 	}
-	mean, quantiles = m.DrawStats(d, qs...)
+	// The aggregated chunked form reads its percentiles off the router
+	// histogram's bounds; any other model is DrawStats's.
+	f := m.AggChunkedStats(d, qs...)
+	mean, quantiles = f.Mean, f.Quantiles
 	if !Finite(mean) {
 		return 0, nil, false
 	}

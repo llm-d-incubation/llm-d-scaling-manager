@@ -148,8 +148,12 @@ func TestLowerBoundKnee_Golden(t *testing.T) {
 }
 
 // On the synthetic fleet the knee is priced from a floored lower bound, and
-// no step of the backtest is called overloaded on TTFT.
+// no step of the backtest is called overloaded on TTFT. The TTFT model's own
+// behaviour, with the TTFT fallback off; with it on, see
+// TestLowerBoundKnee_TheFallbackCallsNoStepOverloaded.
 func TestLowerBoundKnee_NoStepIsCalledOverloaded(t *testing.T) {
+	testReplaySwitches = ttftFallbackOff()
+	defer func() { testReplaySwitches = nil }()
 	rec := lowerBoundRecording(t)
 	got, _ := runCmd(t, "slo-to-rate", "--recording", rec, "--ttft", "20s", "-o", "json")
 	assert.Contains(t, got, `"VPLowerBound"`)

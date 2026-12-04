@@ -121,9 +121,15 @@ bound was chunked but is not counted. A budget above 16384, the last
 iteration bound, is read from the prompts alone: `binds` where they reach
 5%, `unknown` otherwise. Both readings only see prompts longer than the
 budget. A decode step never counts more than its budget, so on a decode pool,
-speculating or not, the class says nothing of the decode batch: a decode pool
-that chunked no prompt reads `unknown` (a decode pool's steps never count past
-the budget), not `does not bind`. The planner's cap on the batch per rank at
+speculating or not, the iterations say nothing of the decode batch. The planner
+reads a decode pool from rates instead: the requests a step ran (generated
+tokens over 1 plus the accepted drafts a step, from
+`vllm:spec_decode_num_accepted_tokens_total`), times 1 plus
+`num_speculative_tokens` (plus 1 for a draft model), plus the prompt tokens the
+pod computed, over the steps the iteration histogram counted. That is the
+tokens a step scheduled, on the mean, and the pool `binds` where it reaches
+90% of the budget and `does not bind` under it. A speculating pool whose
+acceptance counter is missing reads `unknown`. The planner's cap on the batch per rank at
 the budget does not wait for this class: where the budget is under the batch
 times 1 plus the speculative tokens, it applies whatever the class reads.
 The budget also binds when several prompts, each shorter than it,
@@ -178,9 +184,9 @@ flow control and the router's own latency go unread.
 | `llm_d_epp_request_streaming_tpot_seconds_bucket` | histogram buckets | `le` | per-request TPOT spread: a TPOT percentile from the mean | TPOT |
 | `llm_d_epp_request_streaming_tpot_seconds_sum` | histogram sum | | the router's mean TPOT | optional |
 | `llm_d_epp_request_streaming_tpot_seconds_count` | histogram count | | the router's mean TPOT | optional |
-| `llm_d_epp_request_ttft_seconds_bucket` | histogram buckets | `le`, `streaming="true"` | the router's TTFT: the hop between router and engines | optional |
-| `llm_d_epp_request_ttft_seconds_sum` | histogram sum | `streaming="true"` | the router's mean TTFT | optional |
-| `llm_d_epp_request_ttft_seconds_count` | histogram count | `streaming="true"` | the router's mean TTFT | optional |
+| `llm_d_epp_request_ttft_seconds_bucket` | histogram buckets | `le`, `streaming` | `streaming="true"`: the router's TTFT, the hop between router and engines. `streaming="false"`, kept apart: the requests sent with no stream, their whole duration | optional |
+| `llm_d_epp_request_ttft_seconds_sum` | histogram sum | `streaming` | `"true"`: the router's mean TTFT. `"false"`: the non-streamed requests' mean end-to-end time | optional |
+| `llm_d_epp_request_ttft_seconds_count` | histogram count | `streaming` | `"true"`: the router's mean TTFT. `"false"`: the non-streamed share of requests | optional |
 | `llm_d_coordinator_request_total` | counter | `model_name` (no `target_model_name`) | arrival rate behind a coordinator, each request once; which EPPs serve the prefill phase | optional |
 | `llm_d_coordinator_request_ttft_seconds_bucket` | histogram buckets | `le`, `model_name` | the client's TTFT behind a coordinator that exports it | optional |
 | `llm_d_coordinator_request_ttft_seconds_sum` | histogram sum | `model_name` | as above | optional |

@@ -2,6 +2,7 @@ package collector
 
 import (
 	"context"
+	"path"
 	"strconv"
 	"time"
 
@@ -64,6 +65,46 @@ type podServingState struct {
 	// revision is the pod template revision the Pod was created from
 	// (podRevision), "" when it carries none.
 	revision string
+	// shm is the Pod's /dev/shm mount as its spec states it (podDevShm).
+	shm devShm
+}
+
+// devShm is a Pod's /dev/shm mount (domain.ReplicaMetrics.DevShmKnown,
+// DevShmMemory, DevShmSizeLimit): known where the spec lists a container,
+// memory where an emptyDir of medium Memory is mounted at /dev/shm in one of
+// them, sizeLimit its sizeLimit in bytes, 0 where it states none.
+type devShm struct {
+	known, memory bool
+	sizeLimit     float64
+}
+
+// podDevShm reads the Pod's /dev/shm mount from its spec. A Pod with no
+// container listed (the capacity planner's, made from kube-state series,
+// whatifsource) is not known, never "nothing mounted".
+func podDevShm(p *corev1.Pod) devShm {
+	if len(p.Spec.Containers) == 0 {
+		return devShm{}
+	}
+	out := devShm{known: true}
+	volumes := make(map[string]*corev1.EmptyDirVolumeSource, len(p.Spec.Volumes))
+	for i := range p.Spec.Volumes {
+		if ed := p.Spec.Volumes[i].EmptyDir; ed != nil && ed.Medium == corev1.StorageMediumMemory {
+			volumes[p.Spec.Volumes[i].Name] = ed
+		}
+	}
+	for _, c := range p.Spec.Containers {
+		for _, m := range c.VolumeMounts {
+			ed := volumes[m.Name]
+			if ed == nil || path.Clean(m.MountPath) != "/dev/shm" {
+				continue
+			}
+			out.memory = true
+			if ed.SizeLimit != nil {
+				out.sizeLimit = max(out.sizeLimit, ed.SizeLimit.AsApproximateFloat64())
+			}
+		}
+	}
+	return out
 }
 
 // namespacePods is one namespace's listing, plus whether it could be read.
@@ -126,6 +167,7 @@ func podStates(ctx context.Context, reader client.Reader, namespace string) name
 		state.startSeconds = podStartSeconds(p)
 		state.readySince = podReadySince(p)
 		state.revision = podRevision(p)
+		state.shm = podDevShm(p)
 		out[p.Name] = state
 	}
 	groups := groupReadyTimes(pods.Items)
@@ -406,6 +448,16 @@ func (c *ReplicaMetricsCollector) podRevision(ctx context.Context, namespace, po
 		return ""
 	}
 	return state.revision
+}
+
+// devShmOf reports the Pod's /dev/shm mount (podDevShm), not known when the
+// listing could not be read or does not contain the Pod.
+func (c *ReplicaMetricsCollector) devShmOf(ctx context.Context, namespace, podName string) devShm {
+	state, found, listed := c.servingState(ctx, namespace, podName)
+	if !listed || !found {
+		return devShm{}
+	}
+	return state.shm
 }
 
 // podReady reports whether the Pod is in the rotation.

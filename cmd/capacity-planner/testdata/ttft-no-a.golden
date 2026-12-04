@@ -3,4 +3,4 @@ shape           IL 36661 OL 16 (measured, cycles 171-190), output spread D 1.000
 engine          vLLM release not recorded
 TTFT p95        refused: NoFixedLatency (P1 refused a: TooFewLowLoadMinutes; pass --assume-a for a flagged answer)
 estimate from no readings of the line's own of a 193-cycle recording, not a guarantee; see basis (-o json)
-TTFT is not a bound, and is validated only where its figure says so: at the assumed prompt cv 2 it read 1.1x to 4.1x the router's percentile on the P2 recordings; at the sent spread (cv 0.06) up to 33% under it.
+TTFT is not a bound, and is validated only where its figure says so: at the assumed prompt cv 2 it read 1.2x to 4.1x the router's percentile on the P2 recordings; at the sent spread (cv 0.06) up to 33% under it.

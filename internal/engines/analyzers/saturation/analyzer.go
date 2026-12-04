@@ -37,6 +37,11 @@ type SaturationAnalyzer struct {
 	// (TakeDecodePacking). Apart from mu, which Analyze holds.
 	packingMu sync.Mutex
 	packing   map[string]map[string]domain.DecodePacking
+	// classPriorMu guards classPriorPriced: the decode variants the model's
+	// last analysis priced on the class prior (SwitchDecodeClassPrior),
+	// keyed namespace/model (ClassPriorVariants). Apart from mu.
+	classPriorMu     sync.Mutex
+	classPriorPriced map[string][]string
 	// paths counts how often each learner path ran, for the replay
 	// (PathCounts).
 	paths pathCounters
@@ -584,6 +589,9 @@ type SaturationAnalyzer struct {
 	// constructor, on in the planner (learnreplay.PlannerSwitches), and never
 	// read here (the planner reads the step-budget class).
 	stepBudgetPromptReading bool
+	// stepBudgetDecodeReading is SwitchStepBudgetDecodeReading: off from the
+	// constructor, on in the planner, and never read here.
+	stepBudgetDecodeReading bool
 	// roleWiseScaleDown is SwitchRoleWiseScaleDown (rolewise_scale_down.go):
 	// off from the constructor, on in the planner. The analyzer does not
 	// read it; the engine hands it to the optimizer.
@@ -654,6 +662,13 @@ type SaturationAnalyzer struct {
 	// constructor, on in the planner (learnreplay.PlannerSwitches), and
 	// never read here (the planner prices decode on the fallback line).
 	decodeFallbackLine bool
+	// decodeFallbackBandByClass is SwitchDecodeFallbackBandByClass: off
+	// from the constructor, on in the planner, and never read here.
+	decodeFallbackBandByClass bool
+	// decodeClassPrior is SwitchDecodeClassPrior: off from the
+	// constructor, on in the planner; with it on, a cold start's decode is
+	// priced on its class's prior (decode_class_prior.go).
+	decodeClassPrior bool
 	// backtestStepOutputDispersion is SwitchBacktestStepOutputDispersion:
 	// off from the constructor, on in the planner
 	// (learnreplay.PlannerSwitches), and never read here (the planner's
@@ -664,6 +679,11 @@ type SaturationAnalyzer struct {
 	// in the planner (learnreplay.PlannerSwitches), and never read here (the planner
 	// fits and prices the line by sequences, itl_sequence_axis.go).
 	itlSequenceAxis, itlAggregatedPrefillShare bool
+	// kvResidentOwnContext is SwitchKVResidentOwnContext: off from the
+	// constructor, on in the planner (learnreplay.PlannerSwitches), and
+	// never read here (the analyzer prices each cycle's reading against the
+	// same cycle's rows and never scales it to an asked shape).
+	kvResidentOwnContext bool
 	// prefillVPFloorServed is SwitchPrefillVPFloorServed: off from the
 	// constructor, planner-only (learnreplay.PlannerSwitches).
 	prefillVPFloorServed bool
@@ -1049,6 +1069,12 @@ func NewSaturationAnalyzer(store *capacity.Store) *SaturationAnalyzer {
 		prefillObserve:         true,
 		prefillBusyMinutes:     true,
 		prefillAQuadratic:      true,
+		// The three estimator fixes of a (v0.14.1 switch audit, BUG rows):
+		// a is read only by the slo analyzer's TTFT, which the controller
+		// publishes and sizes nothing on.
+		prefillALowLoadPerRank: true,
+		prefillALowLoadByRate:  true,
+		prefillAMedianOverhead: true,
 		itlOneSidedAtCap:       true,
 		itlBaselineFromFloor:   true,
 		itlFloorBaselineHeld:   true,

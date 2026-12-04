@@ -465,6 +465,13 @@ type BacktestRequest struct {
 	// "load" or "spread"; empty or "off" is off, the default. Only with TTFTModel
 	// rank-mixture-agg; a step is priced at its own rate only.
 	RankMixtureAggStructural string `json:"rankMixtureAggStructural,omitempty"`
+	// RankMixtureAggChunked prices the aggregated model in its
+	// chunked-prefill step form (whatif.RankMixtureSwitches.AggChunked):
+	// queue wait plus ceil(U / (budget - running decodes)) steps, refused
+	// past the aggregated knee, its fit window's minimum in data terms.
+	// Absent is the planner's default (whatif.DefaultRankMixtureAggChunked);
+	// read only with TTFTModel rank-mixture-agg.
+	RankMixtureAggChunked *bool `json:"rankMixtureAggChunked,omitempty"`
 	// AggTPOTLine prices an aggregated fleet's mean TPOT, where the
 	// planner refuses it, from the aggregated TPOT line
 	// (whatif.AggTPOTLine): "fill", "seq" or "select"; "off" none. Empty
@@ -1183,8 +1190,11 @@ func earlierCycleOf(fit, test *inputsEntry) (int, bool) {
 // cycle's time.
 func refitRequest(e *inputsEntry, cycle int, cutoff time.Time, req BacktestRequest) (InputsRequest, error) {
 	d := e.doc
+	// The v3 parts as the source was read, on or off: absent, a request
+	// takes the planner's default.
+	v3 := d.PrefillV3
 	in := InputsRequest{Model: d.Model, DecodeVariant: d.Fleet.Decode.Variant, PrefillVPPlateau: d.PrefillVPPlateau, PrefillHitAtCount: d.PrefillHitAtCount,
-		PrefillVPServiceLine: d.PrefillVPServiceLine, PrefillFLoadCurve: d.PrefillFLoadCurve, ExperimentalTTFT: d.ExperimentalTTFT,
+		PrefillVPServiceLine: d.PrefillVPServiceLine, PrefillChunkedTailPS: d.PrefillChunkedTailPS, PrefillQueueTail: d.PrefillQueueTail, PrefillV3: &v3, PrefillFLoadCurve: d.PrefillFLoadCurve, ExperimentalTTFT: d.ExperimentalTTFT,
 		DecodeLoopGain: d.DecodeLoopGain}
 	if d.Fleet.Prefill != nil {
 		in.PrefillVariant = d.Fleet.Prefill.Variant
@@ -1234,10 +1244,19 @@ type backtestQuestion struct {
 	// contextTokens is the test's engines' context window (contextWindowOf),
 	// which holds each step's prompt spread; 0 where unknown.
 	contextTokens float64
-	config        BacktestConfig
-	assumed       []string
-	testIndices   []int
-	assume        Assume
+	// bodyCut is the step budget each step's prompt body is read at
+	// (chunkedTailCut), 0 for none; promptBody is the test's whole body
+	// there, for a step whose own reads none.
+	bodyCut    float64
+	promptBody *whatif.PromptBody
+	// sizesOn says each step's prompt sizes are read (pricesQueueTail);
+	// promptSizes is the test's whole, for a step whose own reads none.
+	sizesOn     bool
+	promptSizes *whatif.PromptSizes
+	config      BacktestConfig
+	assumed     []string
+	testIndices []int
+	assume      Assume
 	// targetAsked is the target as the answer names it.
 	targetAsked *Objective
 	// source is the latency scored against; measureWindow, when above 0,
@@ -1408,6 +1427,14 @@ func questionOf(fit, test *inputsEntry, req BacktestRequest, cutoff, until time.
 	// The test's prompt spread is an input, its lengths, never its latency:
 	// pooled over the test's cycles, for a step whose own reads none.
 	q.contextTokens, _ = contextWindowOf(&test.doc)
+	q.sizesOn = pricesQueueTail(fit.pricer)
+	if q.sizesOn {
+		q.promptSizes = promptSizesOf(seriesAt(test.series, q.testIndices), q.contextTokens)
+	}
+	q.bodyCut = chunkedTailCut(fit.pricer, &test.doc)
+	if q.bodyCut > 0 {
+		q.promptBody = promptBodyOf(seriesAt(test.series, q.testIndices), q.contextTokens, q.bodyCut)
+	}
 	if whole := stepInputsOf(seriesAt(test.series, q.testIndices), q.contextTokens); whole.promptCV != nil {
 		q.promptCV, q.promptMaxRatio = whole.promptCV, whole.promptMaxRatio
 	}
@@ -1759,7 +1786,8 @@ func layoutOf(test *inputsEntry, idx []int, step time.Duration, measureWindow fl
 func (q *backtestQuestion) predictSteps(ctx context.Context) ([]stepOf, []BacktestStep, error) {
 	steps, changes, first := q.layout()
 	p := &predictor{pricer: q.fit.pricer, fleets: map[predictKey]Fleet{}, cv2: q.cv2, promptCV: q.promptCV, promptMaxRatio: q.promptMaxRatio,
-		headroom: q.fit.doc.Policy.Headroom, assume: q.assume, cachedCost: q.cachedCost, aggregated: !q.pd()}
+		headroom: q.fit.doc.Policy.Headroom, assume: q.assume, cachedCost: q.cachedCost, aggregated: !q.pd(),
+		bodyOn: q.bodyCut > 0, promptBody: q.promptBody, sizesOn: q.sizesOn, promptSizes: q.promptSizes}
 	out := make([]BacktestStep, 0, len(steps))
 	var fl fluid
 	for _, st := range steps {
@@ -1809,6 +1837,9 @@ func (q *backtestQuestion) run(ctx context.Context) (*BacktestResponse, error) {
 	var trends *trendSet
 	if q.estimates {
 		trends = trendsOf(q.fit, q.fitIndices, q.step, q.settle, source, q.pd())
+		// The bands are read by the test fleet's MoE class, the class the
+		// backtest's models are chosen by (ClassOfBacktest).
+		trends.moe = moeClassOf(&q.test.doc)
 	}
 	for k, s := range predicted {
 		if st := steps[k]; st.anchor >= 0 {
@@ -2018,6 +2049,12 @@ func (q *backtestQuestion) stepOf(p *predictor, st stepOf, changes []time.Time, 
 		return out
 	}
 	in := stepInputsOf(seriesAt(q.test.series, st.window), q.contextTokens)
+	if q.bodyCut > 0 {
+		in.body = promptBodyOf(seriesAt(q.test.series, st.window), q.contextTokens, q.bodyCut)
+	}
+	if q.sizesOn {
+		in.sizes = promptSizesOf(seriesAt(q.test.series, st.window), q.contextTokens)
+	}
 	out.Rate, out.Prefill, out.Decode = in.rate, in.prefill, in.decode
 	if in.hasShape {
 		out.PromptTokens, out.OutputTokens = ptr(in.prompt), ptr(in.output)
@@ -2226,6 +2263,12 @@ type stepInputs struct {
 	outputDispersion float64
 	// otherPods says variants other than the priced ones served in it.
 	otherPods bool
+	// body is the step's prompt body at the step budget (promptBodyOf), on
+	// its grids; nil where it reads none or none is asked.
+	body *whatif.PromptBody
+	// sizes is the step's prompt sizes (promptSizesOf), on their grid;
+	// nil where it reads none or none is asked.
+	sizes *whatif.PromptSizes
 }
 
 // stepInputsOf is the step's inputs: its mean rate, the median serving pods
@@ -2325,6 +2368,12 @@ type predictKey struct {
 	promptMaxRatio   float64
 	outputDispersion float64
 	q                float64
+	// body is the prompt body priced (Knobs.PromptBody), the zero value for
+	// none.
+	body whatif.PromptBody
+	// sizes is the prompt sizes priced (Knobs.PromptSizes), the zero
+	// value for none.
+	sizes whatif.PromptSizes
 }
 
 // predictor prices steps from the fit alone: the Pricer, and the inputs of
@@ -2345,6 +2394,14 @@ type predictor struct {
 	// aggregated says the fleet has no prefill variant: each step is priced
 	// at its decode pods alone, which serve both roles.
 	aggregated bool
+	// bodyOn says each step's prompt body is priced (chunkedTailCut), the
+	// step's own or, where it reads none, promptBody, the test's.
+	bodyOn     bool
+	promptBody *whatif.PromptBody
+	// sizesOn says each step's prompt sizes are priced (pricesQueueTail),
+	// the step's own or, where it reads none, promptSizes, the test's.
+	sizesOn     bool
+	promptSizes *whatif.PromptSizes
 }
 
 // prediction is one step's figures at each statistic of backtestStats.
@@ -2398,6 +2455,22 @@ func (p *predictor) predict(in stepInputs) (prediction, error) {
 		if cv != nil {
 			k.promptCV = *cv
 		}
+		if p.sizesOn {
+			switch {
+			case in.sizes != nil:
+				k.sizes = *in.sizes
+			case p.promptSizes != nil:
+				k.sizes = *p.promptSizes
+			}
+		}
+		if p.bodyOn {
+			switch {
+			case in.body != nil:
+				k.body = *in.body
+			case p.promptBody != nil:
+				k.body = *p.promptBody
+			}
+		}
 		fl, ok := p.fleets[k]
 		if !ok {
 			// The step's prompt is read from its cycles, not stated
@@ -2410,6 +2483,14 @@ func (p *predictor) predict(in stepInputs) (prediction, error) {
 			kn.OutputDispersion = k.outputDispersion
 			kn.CachedTokenCost = p.cachedCost
 			kn.PrefillComputedTokens = k.computed
+			if k.sizes.N > 0 {
+				s := k.sizes
+				kn.PromptSizes = &s
+			}
+			if k.body.Set() {
+				b := k.body
+				kn.PromptBody = &b
+			}
 			var err error
 			if fl, err = p.pricer.Fleet(kn); err != nil {
 				return out, err

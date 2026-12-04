@@ -1,9 +1,9 @@
 kind,now,group,item,data
 engine.Composite,2026-11-06T01:04:03.07644899Z,ns-01/model-02,decode,"{""Role"":""decode"",""TotalSupply"":767700,""TotalDemand"":0,""TotalAnticipatedSupply"":767700,""RequiredCapacity"":0,""SpareCapacity"":767700}"
 engine.Composite,2026-11-06T01:04:03.07644899Z,ns-01/model-02,prefill,"{""Role"":""prefill"",""TotalSupply"":1.839308e+06,""TotalDemand"":0,""TotalAnticipatedSupply"":1.839308e+06,""RequiredCapacity"":0,""SpareCapacity"":1.839308e+06}"
-engine.Composite,2026-11-06T01:04:18.116639347Z,ns-01/model-02,decode,"{""Role"":""decode"",""TotalSupply"":768450,""TotalDemand"":0,""TotalAnticipatedSupply"":768450,""RequiredCapacity"":0,""SpareCapacity"":768450}"
+engine.Composite,2026-11-06T01:04:18.116639347Z,ns-01/model-02,decode,"{""Role"":""decode"",""TotalSupply"":767994,""TotalDemand"":0,""TotalAnticipatedSupply"":767994,""RequiredCapacity"":0,""SpareCapacity"":767994}"
 engine.Composite,2026-11-06T01:04:18.116639347Z,ns-01/model-02,prefill,"{""Role"":""prefill"",""TotalSupply"":1.839308e+06,""TotalDemand"":0,""TotalAnticipatedSupply"":1.839308e+06,""RequiredCapacity"":0,""SpareCapacity"":1.839308e+06}"
-engine.Composite,2026-11-06T01:04:33.1376474Z,ns-01/model-02,decode,"{""Role"":""decode"",""TotalSupply"":767700,""TotalDemand"":0,""TotalAnticipatedSupply"":767700,""RequiredCapacity"":0,""SpareCapacity"":767700}"
+engine.Composite,2026-11-06T01:04:33.1376474Z,ns-01/model-02,decode,"{""Role"":""decode"",""TotalSupply"":767464,""TotalDemand"":0,""TotalAnticipatedSupply"":767464,""RequiredCapacity"":0,""SpareCapacity"":767464}"
 engine.Composite,2026-11-06T01:04:33.1376474Z,ns-01/model-02,prefill,"{""Role"":""prefill"",""TotalSupply"":1.839308e+06,""TotalDemand"":0,""TotalAnticipatedSupply"":1.839308e+06,""RequiredCapacity"":0,""SpareCapacity"":1.839308e+06}"
 engine.Composite,2026-11-06T01:04:48.160943627Z,ns-01/model-02,decode,"{""Role"":""decode"",""TotalSupply"":768208,""TotalDemand"":0,""TotalAnticipatedSupply"":768208,""RequiredCapacity"":0,""SpareCapacity"":768208}"
 engine.Composite,2026-11-06T01:04:48.160943627Z,ns-01/model-02,prefill,"{""Role"":""prefill"",""TotalSupply"":1.839308e+06,""TotalDemand"":0,""TotalAnticipatedSupply"":1.839308e+06,""RequiredCapacity"":0,""SpareCapacity"":1.839308e+06}"

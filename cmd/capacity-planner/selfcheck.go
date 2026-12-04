@@ -86,7 +86,7 @@ func (f *answerFlags) foldFits(decodeVariant, prefillVariant string) []whatifapi
 	for c, st := range f.folds {
 		out = append(out, whatifapi.FoldFit{Cycle: c, At: st.At, Pricer: &servedState{st: st, decodeVariant: decodeVariant,
 			prefillVariant: prefillVariant, hint: f.hintSource(), imbalanceAcrossCounts: f.imbalanceAcrossCounts, loadAwareRouter: f.loadAwareRouter,
-			experimentalTTFT: f.experimentalTTFT, vpServiceLine: f.vpServiceLine, fLoadCurve: f.fLoadCurve,
+			experimentalTTFT: f.experimentalTTFT, vpServiceLine: f.vpServiceLine, chunkedTailPS: f.chunkedTailPS, queueTail: f.queueTail, prefillV3: f.prefillV3, fLoadCurve: f.fLoadCurve,
 			decodeLoopGain: f.decodeLoopGain}})
 	}
 	return out
@@ -192,6 +192,18 @@ func (f *answerFlags) stated() (*whatifapi.Stated, error) {
 	}
 	if f.hitAtCount {
 		st.Replayed = append(st.Replayed, "--"+hitAtCountFlag)
+	}
+	// The v3 parts are the planner's default, provisional: off is replayed
+	// away from it, but inside, as before they were the default. The queue
+	// tail beneath them states nothing; alone it is outside.
+	if f.prefillV3 != plannerPrefillV3 {
+		st.Replayed = append(st.Replayed, "--"+prefillV3Flag+"="+strconv.FormatBool(f.prefillV3))
+	}
+	if f.queueTailAlone() {
+		st.Replayed, st.Outside = append(st.Replayed, "--"+queueTailFlag), true
+	}
+	if f.chunkedTailPS {
+		st.Replayed, st.Outside = append(st.Replayed, "--"+chunkedTailPSFlag), true
 	}
 	if f.vpServiceLine {
 		st.Replayed, st.Outside = append(st.Replayed, "--"+vpServiceLineFlag), true

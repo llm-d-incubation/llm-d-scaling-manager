@@ -85,6 +85,22 @@ const SwitchPlannerCapAtStepBudget = "planner-cap-at-step-budget"
 // (the unit tests).
 const SwitchStepBudgetPromptReading = "step-budget-prompt-reading"
 
+// SwitchStepBudgetDecodeReading is the replay switch for the step-budget
+// class's reading of a decode pool by the tokens its steps scheduled
+// (capacity.BindingOptions.Scheduled, issue
+// llm-d-incubation/llm-d-scaling-manager#533 item 2): the requests a step ran
+// (generated tokens over 1 + the accepted drafts a step) times 1 + k, plus
+// the prompt it computed, over the budget. Without it a decode pool reads
+// unknown, since its iterations never count past the budget; a speculating
+// one emits 1 + alpha of the 1 + k it schedules a request, so its
+// iterations read even further under it. The analyzer accepts the switch and
+// does nothing with it: the class is the planner's report alone, and nothing
+// in the controller reads it. Planner-only: off from the constructor, on in
+// the planner (learnreplay.PlannerSwitches). No committed recording carries
+// the tokens-per-iteration series, so no golden moves; the evidence is
+// synthetic (the unit tests) and the lab staircase its threshold cites.
+const SwitchStepBudgetDecodeReading = "step-budget-decode-reading"
+
 // atStepBudget is p held to the batch params' step budget runs, with its
 // source batchCapStepBudget where that lowers it; p itself with on false, on
 // an engine other than vLLM (SGLang's chunked prefill size is not a decode

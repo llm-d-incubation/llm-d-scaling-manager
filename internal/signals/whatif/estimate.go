@@ -70,7 +70,8 @@ const EstimateCoverage = 0.8
 
 // MinCalibrationClusters is the fewest recording clusters a band is
 // calibrated on (issue llm-d-incubation/llm-d-scaling-manager#558): a cell
-// with fewer pools wider, or is not calibrated.
+// with fewer pools wider, is not calibrated, or is read marked wide
+// (EstimateBandRow.Wide).
 const MinCalibrationClusters = 5
 
 // EstimateWideFactor is the band factor (e^q, EstimateBounds) past which a
@@ -336,7 +337,10 @@ const (
 // or a Cell of the class table's axes, ParseClassCell; neither pools every
 // class), over Clusters recording clusters and Figures figures.
 // HeldOutCoverage is the coverage the row reached on held-out recordings
-// when it was calibrated, 0 where none was scored.
+// when it was calibrated, 0 where none was scored. Wide marks a row of
+// fewer than MinCalibrationClusters clusters: EstimateBand reads it all the
+// same, and its band says it is wide (as the decode fallback band of a class
+// of few clusters, FallbackBand.Wide).
 type EstimateBandRow struct {
 	Source          EstimateSource `json:"source"`
 	Bound           BoundSide      `json:"bound,omitempty"`
@@ -350,6 +354,7 @@ type EstimateBandRow struct {
 	Clusters        int            `json:"clusters"`
 	Figures         int            `json:"figures"`
 	HeldOutCoverage float64        `json:"heldOutCoverage,omitempty"`
+	Wide            bool           `json:"wide,omitempty"`
 }
 
 // Pooled says the row pools every class: it names no axis and no cell.
@@ -367,10 +372,20 @@ func (r EstimateBandRow) holds(class map[string]string) bool {
 }
 
 // HeldOutTested says the row's quantile was tested on held-out recordings:
-// a leave-one-cluster-out fold of a cell with MinCalibrationClusters holds
-// one fewer, too few to calibrate it, so no fold ever scored a band of its
-// own quantile. A row with more clusters was.
-func (r EstimateBandRow) HeldOutTested() bool { return r.Clusters > MinCalibrationClusters }
+// it names the coverage a held-out scoring reached (HeldOutCoverage), or it
+// has more than MinCalibrationClusters clusters. A row of exactly
+// MinCalibrationClusters with no held-out coverage was calibrated under the
+// rule that a leave-one-cluster-out fold needs that many to calibrate, so
+// no fold ever scored a band of its own quantile.
+func (r EstimateBandRow) HeldOutTested() bool {
+	return r.HeldOutCoverage > 0 || r.Clusters > MinCalibrationClusters
+}
+
+// readable says EstimateBand may read the row: it has MinCalibrationClusters
+// clusters, or fewer and is marked Wide.
+func (r EstimateBandRow) readable() bool {
+	return r.Clusters >= MinCalibrationClusters || r.Wide
+}
 
 // The calibrations an estimate's band names (EstimateBandRow.Calibration).
 const (
@@ -394,13 +409,13 @@ const (
 
 // Calibration is what the row calibrates a figure of statistic stat on: a
 // cell no held-out fold tested (EstimateCalibratedUntested), a cell of its
-// class at its statistic (EstimateCalibratedClass), or a pool
-// (EstimateCalibratedPooled).
+// class (an axis value or a class cell) at its statistic
+// (EstimateCalibratedClass), or a pool (EstimateCalibratedPooled).
 func (r EstimateBandRow) Calibration(stat string) string {
 	if !r.HeldOutTested() {
 		return EstimateCalibratedUntested
 	}
-	if r.Axis != "" && r.Statistic == stat {
+	if !r.Pooled() && r.Statistic == stat {
 		return EstimateCalibratedClass
 	}
 	return EstimateCalibratedPooled
@@ -431,7 +446,8 @@ func EstimateClass(pd bool, vp string, prefill int) map[string]string {
 
 // EstimateBand is the calibrated cell an estimate's band is read from,
 // for a figure whose class holds a value for some axes: of the cells with
-// MinCalibrationClusters, the widest that names one of the figure's axis
+// MinCalibrationClusters (or fewer, marked Wide: EstimateBandRow.Wide),
+// the widest that names one of the figure's axis
 // values (or whose class cell holds the figure, EstimateBandRow.Cell), at
 // its statistic, then over every statistic; else the pooled cell at its
 // statistic, then over every statistic. ok is false where none is
@@ -441,7 +457,7 @@ func (e Envelope) EstimateBand(src EstimateSource, side BoundSide, family, stati
 		var best EstimateBandRow
 		found := false
 		for _, r := range e.EstimateBands {
-			if r.Source != src || r.Bound != side || r.Family != family || r.Statistic != stat || r.Clusters < MinCalibrationClusters {
+			if r.Source != src || r.Bound != side || r.Family != family || r.Statistic != stat || !r.readable() {
 				continue
 			}
 			// ParseEnvelope refuses an axis row with no value, so an axis

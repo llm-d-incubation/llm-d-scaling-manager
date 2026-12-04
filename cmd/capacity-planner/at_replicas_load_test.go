@@ -42,7 +42,8 @@ func TestAtReplicas_JudgedAtTheBusyLoad(t *testing.T) {
 		require.NotNil(t, rep.Load.Rate.Value)
 		require.NotNil(t, rep.Load.P95Modulation)
 		assert.Equal(t, *rep.Load.P95Modulation, *rep.Load.Rate.Value, "the default load is the p95 less counting noise (#295)")
-		assert.InDelta(t, 41.66, *rep.Load.Rate.Value, 0.01, "the busy part, not the mean")
+		// 41.64: the counting noise out at r/45 (#295); 41.66 at r/60.
+		assert.InDelta(t, 41.64, *rep.Load.Rate.Value, 0.01, "the busy part, not the mean")
 		assert.Equal(t, whatifapi.VerdictOver, rep.Shapes[0].Verdict.Verdict, "decode has one to spare even at the peak: %s",
 			rep.Shapes[0].Verdict.Summary)
 

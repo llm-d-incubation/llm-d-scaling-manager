@@ -19,8 +19,8 @@ import (
 // throttled by throttle(r), 200 GiB of a 256 GiB memory limit, and one EPP
 // at the model's whole rate, with no CPU limit.
 func resourceInput(r float64, cores, throttle func(float64) float64) domain.AnalyzerInput {
-	var rows []domain.ReplicaMetrics
-	var crs []domain.ContainerResource
+	rows := make([]domain.ReplicaMetrics, 0, 2)
+	crs := make([]domain.ContainerResource, 0, 3)
 	for _, pod := range []string{"d-0", "d-1"} {
 		rows = append(rows, domain.ReplicaMetrics{PodName: pod, VariantName: "decode", RequestRate: r, RequestRateKnown: true})
 		crs = append(crs, domain.ContainerResource{Pod: pod, Container: "vllm", Component: domain.ComponentEngine,

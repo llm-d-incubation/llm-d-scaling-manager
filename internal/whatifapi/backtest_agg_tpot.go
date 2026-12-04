@@ -69,7 +69,10 @@ func fitAggTPOTAlone(fit, test *inputsEntry, fitIdx []int, step time.Duration, s
 	if len(fit.mixture) != len(fit.series) || len(test.mixture) != len(test.series) {
 		return &aggTPOTQ{line: whatif.AggTPOTLine{Asked: axis, Unidentified: "the source did not give the per-rank series"}}
 	}
-	sw := rankMixtureSwitchesOf(BacktestRequest{TTFTModel: string(whatif.QueueRankMixtureAgg), AggregatedEngine: fit.engine.Aggregated})
+	// The line reads the step cost alone: v2agg's own forms, never the chunked
+	// form, which is unsupported where no step budget is read.
+	sw := rankMixtureSwitchesOf(BacktestRequest{TTFTModel: string(whatif.QueueRankMixtureAgg), AggregatedEngine: fit.engine.Aggregated,
+		RankMixtureAggChunked: new(false)})
 	rq, steps, err := fitRankMixtureSteps(fit, fitIdx, step, slots, sw)
 	return fitAggTPOT(axis, rq, steps, err)
 }

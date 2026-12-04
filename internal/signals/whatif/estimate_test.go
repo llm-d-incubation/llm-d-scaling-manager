@@ -152,29 +152,31 @@ func TestStatisticName(t *testing.T) {
 	assert.Equal(t, "p95", StatisticName(0.95))
 }
 
-// The shipped envelope carries the bands the fallback study calibrated
-// (release-tools ttft/fallback-results.md): a P/D TTFT trend at p90 reads
-// its own class's cell, on five recording clusters or more, and no cell is
-// shipped for a near-knee figure, which had too few.
+// The shipped envelope carries the bands the held-out calibration computed
+// (release-tools bands/prereg.md): a P/D TTFT trend at p90 reads a row, and
+// every row rests on MinCalibrationClusters clusters or is marked wide, at
+// the nominal coverage, with the coverage its cell reached held out where a
+// fold scored it.
 func TestEnvelope_TheShippedEstimateBands(t *testing.T) {
 	e := DefaultEnvelope()
 	require.NotEmpty(t, e.EstimateBands)
 	r, ok := e.EstimateBand(EstimateTrend, "", EstimateTTFT, "p90", map[string]string{AxisRole: "pd"})
 	require.True(t, ok)
-	assert.GreaterOrEqual(t, r.Clusters, MinCalibrationClusters)
 	assert.Positive(t, r.Q)
 	for _, r := range e.EstimateBands {
-		assert.NotEqual(t, EstimateNearKnee, r.Source, "no near-knee cell had five clusters")
-		assert.GreaterOrEqual(t, r.Clusters, MinCalibrationClusters)
+		assert.True(t, r.Clusters >= MinCalibrationClusters || r.Wide, "%+v", r)
 		assert.InDelta(t, EstimateCoverage, r.Coverage, 1e-12)
+		if r.Source == EstimateModel {
+			assert.Positive(t, r.HeldOutCoverage, "%+v", r)
+		}
 	}
 }
 
-// The shipped bands were calibrated on P/D recordings only, and say so: an
-// aggregated figure finds no role of its own among them.
+// The shipped bands were calibrated on P/D and aggregated recordings, and
+// say so; a role cell names one of them.
 func TestEnvelope_TheShippedEstimateBandsNameTheirRoles(t *testing.T) {
 	e := DefaultEnvelope()
-	assert.Equal(t, []string{"pd"}, e.EstimateBandRoles)
+	assert.Equal(t, []string{"agg", "pd"}, e.EstimateBandRoles)
 	for _, r := range e.EstimateBands {
 		if r.Axis == AxisRole {
 			assert.Contains(t, e.EstimateBandRoles, r.Value, "a role cell of a role the bands do not name")

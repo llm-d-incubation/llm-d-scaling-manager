@@ -18,17 +18,21 @@ import (
 // window: at a 0.9 memory fraction its 1.16M tokens are priced; at 0.05 the
 // same engine holds 64,444 tokens and is refused; at 0.2, 257,778 tokens,
 // under two full contexts, it is priced and flagged KVFewFullContexts. The
-// literal names keep the test compiling on the commit before the check.
+// model's config reads full attention: only a config read says a request
+// holds its whole context. The literal names keep the test compiling on the
+// commit before the check.
 func TestKVContext_ASmallerMemoryFractionUnderTheSameWindowIsRefused(t *testing.T) {
 	const window = 131072
 	full := 1.16e6
 	hybridConfig := fixtureConfig(t, "hybrid-linear.json")
+	fullConfig := fixtureConfig(t, "dense-full.json")
 	priced := func(fraction float64, hybrid bool) pricedVariant {
 		st := residenceState(false, false, 0)
 		vs := &st.Variants[0]
 		vs.CapacityTokens = full * fraction / 0.9
 		vs.MaxModelLen = window
-		vs.Params = &capacity.EngineParams{Engine: inferenceengine.EngineVLLM, MaxModelLen: window, ModelPath: "Qwen/Qwen3-32B"}
+		vs.Params = &capacity.EngineParams{Engine: inferenceengine.EngineVLLM, MaxModelLen: window, ModelPath: "Qwen/Qwen3-32B",
+			ModelConfig: fullConfig}
 		if hybrid {
 			// The attention kind is read from the model config alone, never
 			// from the model's name.
@@ -65,9 +69,35 @@ func TestKVContext_ASmallerMemoryFractionUnderTheSameWindowIsRefused(t *testing.
 	// No window stated: nothing to judge.
 	st := residenceState(false, false, 0)
 	st.Variants[0].CapacityTokens = 64444
-	st.Variants[0].Params = &capacity.EngineParams{Engine: inferenceengine.EngineVLLM, ModelPath: "Qwen/Qwen3-32B"}
+	st.Variants[0].Params = &capacity.EngineParams{Engine: inferenceengine.EngineVLLM, ModelPath: "Qwen/Qwen3-32B",
+		ModelConfig: fullConfig}
 	pvs, err := (&answerFlags{set: map[string]bool{}}).decodeVariants(st)
 	require.NoError(t, err)
 	_, ok = knee(pvs[0]).(whatif.Answer)
 	require.True(t, ok, "a variant with no max_model_len was refused")
+}
+
+// A hybrid model known by its name, served with no model config read: its
+// rank may hold less KV than its context legitimately, and the attention
+// kind is read from the config alone, so nothing judges it. Its decode is
+// priced, and its engine row says the attention is unknown. Before the
+// check was keyed on a config read, the same engine was refused
+// KVBelowContext.
+func TestKVContext_AHybridModelWithNoConfigIsPriced(t *testing.T) {
+	const window = 262144
+	st := residenceState(false, false, 0)
+	vs := &st.Variants[0]
+	vs.CapacityTokens = 64444
+	vs.MaxModelLen = window
+	vs.Params = &capacity.EngineParams{Engine: inferenceengine.EngineVLLM, MaxModelLen: window,
+		ModelPath: "Qwen/Qwen3-Next-80B-A3B-Instruct"}
+	require.False(t, vs.Params.ModelConfig.Read(), "premise: no model config")
+	require.True(t, whatif.ContextFitOf(vs.CapacityTokens, max(vs.Ranks, 1), window).Refused(),
+		"premise: the rank holds less than one request at the window")
+	pvs, err := (&answerFlags{set: map[string]bool{}}).decodeVariants(st)
+	require.NoError(t, err)
+	require.Len(t, pvs, 1)
+	_, ok := whatif.KneeRate(pvs[0].decode).(whatif.Answer)
+	require.True(t, ok, "a hybrid model with no config read was refused on its context: %v", whatif.KneeRate(pvs[0].decode))
+	require.False(t, pvs[0].contextFit().Known(), "no config read: the fit is unknown")
 }

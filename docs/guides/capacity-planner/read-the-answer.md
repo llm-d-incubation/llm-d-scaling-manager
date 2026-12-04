@@ -282,7 +282,7 @@ If you drive load at a fixed concurrency, ask for it as a load:
 flags: DecodeOnly; ExtrapolatedFill; BelowFittedBand; CoarseTPOTBucket; HostBoundTPOTTail
 
 not validated:
-  - decode knee: outside its validated region (see its label); inside the region the q32 staircase measured (1000-token prompts, 1000 out, Ca^2 1) it read at most +10%, and outside it, on the 0.6B goldens, 15% to 96% high, sized as 99% high (docs/proposals/slo-capacity-planner.md, Measured on the goldens)
+  - decode knee: outside its validated region (see its label); inside the region the q32 staircase measured (1000-token prompts, 1000 out, Ca^2 1) it read at most +10%, and outside it, on the 0.6B goldens, 30% to 91% high, sized as 99% high (docs/proposals/slo-capacity-planner.md, Measured on the goldens)
   - e2e mean is a sum, TTFT mean + (OL - 1) x TPOT mean, not a percentile; in system is the rate times it (Little's law), the requests in the system on average
 ```
 
@@ -410,7 +410,7 @@ measure how bursty arrivals were, so Poisson arrivals are assumed.
 
 It does not mean the figure is wrong. It means no run has checked it. The
 `not validated` lines give the error seen elsewhere (the decode knee read
-15% to 96% high outside the region, sized as 99%), and the verdict gives the need at that
+30% to 91% high outside the region, sized as 99%), and the verdict gives the need at that
 error beside its point answer (`6 decode if the decode knee reads 99%
 high`). Size between the two by how much a miss costs you.
 [How accurate each figure is](accuracy.md) has what was measured.

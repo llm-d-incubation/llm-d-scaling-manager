@@ -56,7 +56,7 @@ func limitOf(l whatif.Limit) *wireLimit {
 	return &wireLimit{Value: l.Value, Source: string(l.Source)}
 }
 
-// resourcesOf is the decode variant's resource rows at replicas replicas
+// resourcesOf is the decode variant's resource rows at a count of replicas
 // and the fleet rate the recording carried (each engine row's last rate
 // times the recorded replicas), nil without rows.
 func resourcesOf(models []whatif.ResourceModel, recorded, replicas int) []wireResource {

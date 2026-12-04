@@ -39,7 +39,7 @@ const elasticityGrid = 0.02
 // ComputedScaleAtRate is the computed tokens a request at to times the
 // fit's fleet rate on count prefill pods, over those at from times it on the
 // same count: (1 - h')/(1 - h), h the hit the caller's prompt was read at,
-// at from, and h' its move by the law's total hit from from to to
+// at the rate from, and h' its move by the law's total hit between the two rates
 // (hitMove.move). 1 where the law holds the hit (a = 1), and where h is not
 // in [0, 1); false where the law does not price both rates.
 func (m HitModel) ComputedScaleAtRate(count int, from, to, h float64) (float64, bool) {

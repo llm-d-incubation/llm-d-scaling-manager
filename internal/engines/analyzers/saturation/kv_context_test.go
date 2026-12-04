@@ -21,11 +21,13 @@ import (
 // not held: the replica is priced as it would be without the check. The
 // fixture is the e2e simulator's shape, one block of eight tokens under a
 // 512-token window; the literal line names keep the test compiling on the
-// commit before the check.
+// commit before the check. The model's config reads full attention: with
+// none read, nothing is judged (TestKVContext_NoModelConfigIsNotJudged).
 func TestKVContext_AnalyzeFlagsAVariantOnceAndScalesItAsBefore(t *testing.T) {
 	analyzer := func(maxModelLen int64) *SaturationAnalyzer {
 		params := keyParams(256)
 		params.MaxModelLen = maxModelLen
+		params.ModelConfig = capacity.ModelConfig{Source: "config.json", Attention: capacity.AttentionFull}
 		store := capacity.NewStore()
 		store.Update("test-ns", "test-model", "sim", capacity.Record{AcceleratorName: "H100", GpuCount: 1,
 			EngineParams: params}, propStart)
@@ -76,4 +78,32 @@ func TestKVContext_AnalyzeFlagsAVariantOnceAndScalesItAsBefore(t *testing.T) {
 	assert.Equal(t, 1, n, "one kv-below-context-ended line once the rank holds a full context")
 	n, _ = count("kv-below-context")
 	assert.Equal(t, 1, n, "the flag was logged again")
+}
+
+// A model whose config was not read may be sliding-window or hybrid, whose
+// rank legitimately holds less KV than its context: it is not judged, so the
+// same engine that is flagged with a full-attention config logs nothing.
+func TestKVContext_NoModelConfigIsNotJudged(t *testing.T) {
+	params := keyParams(256)
+	params.MaxModelLen = 512
+	params.ModelPath = "Qwen/Qwen3-Next-80B-A3B-Instruct"
+	store := capacity.NewStore()
+	store.Update("test-ns", "test-model", "sim", capacity.Record{AcceleratorName: "H100", GpuCount: 1,
+		EngineParams: params}, propStart)
+	a := NewSaturationAnalyzer(store)
+	a.now = func() time.Time { return propStart }
+	var lines []string
+	ctx := ctrl.LoggerInto(context.Background(),
+		funcr.New(func(prefix, args string) { lines = append(lines, prefix+" "+args) }, funcr.Options{Verbosity: 2}))
+	states := []domain.VariantReplicaState{
+		{VariantName: "sim", Role: domain.RoleDecode, AcceleratorName: "H100", CurrentReplicas: 1, GPUsPerReplica: 1},
+	}
+	rm := makeReplicaMetrics("sim-0", "sim", 8, 8, 3, 9, 400)
+	_, err := a.Analyze(ctx, makeAnalyzerInput([]domain.ReplicaMetrics{rm}, states))
+	require.NoError(t, err)
+	require.NotEmpty(t, lines, "premise: the analyzer logged")
+	for _, l := range lines {
+		assert.NotContains(t, l, "kv-below-context", "a model with no config read was judged on its context")
+	}
+	assert.False(t, contextFitOf(rm, params).Known(), "no config read: the fit is unknown")
 }

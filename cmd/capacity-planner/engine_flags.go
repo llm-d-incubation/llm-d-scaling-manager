@@ -122,7 +122,7 @@ func (pv pricedVariant) engineNotes() []engineNote {
 		out = append(out, engineNote{flag: f, detail: fmt.Sprintf(format, args...)})
 	}
 	batch := pv.pricedBatchPerRank()
-	if dp := max(p.DataParallelSize, 1); dp > 1 && lockstepMoE(p) {
+	if dp := max(p.DataParallelSize, 1); dp > 1 && p.LockstepMoE() {
 		a2a := ""
 		if p.BatchedDPMoE() {
 			a2a = ", batched all-to-all"
@@ -186,37 +186,19 @@ func (pv pricedVariant) engineNotes() []engineNote {
 	return out
 }
 
-// lockstepMoE reports whether p's data-parallel ranks step in lockstep: a
-// vLLM engine of the MoE class, with or without expert parallelism (issue
-// #542). It is the class saturation.SaturationAnalyzer.BusiestRankFillFor
-// reads the busiest rank on, so the note and the line agree. With no model
-// config the class falls back to the expert-parallel flag (MoEClass), as the
-// note read before the config was.
-func lockstepMoE(p *capacity.EngineParams) bool {
-	if p.Engine == inferenceengine.EngineSGLang {
-		return false
-	}
-	switch p.MoEClass() {
-	case capacity.MoETensorParallel, capacity.MoEExpertParallel:
-		return true
-	}
-	return false
-}
-
 // contextFit is one engine rank's KV against the engine's context window
 // (whatif.ContextFit, issue #634): the variant's KV capacity, the engine's
 // own reading where it ran, over its engine ranks, against the
 // max_model_len its recorded arguments state. Unknown (the zero value) with
 // no engine parameters, a window the arguments do not state or the parser
-// could not read, or a model whose layers are not all full attention
-// (attentionFamily): vLLM sizes such a model's check by each layer group's
-// own need, not by the context.
+// could not read, or a model whose config does not read full attention or
+// MLA (capacity.AttentionKind.HoldsContext): vLLM sizes a sliding-window or
+// hybrid model's check by each layer group's own need, not by the context,
+// and with no config read the model may be either, so a known hybrid served
+// without its config is priced, not refused.
 func (pv pricedVariant) contextFit() whatif.ContextFit {
 	vs := pv.state
-	if vs.Params == nil || vs.MaxModelLenUnresolved {
-		return whatif.ContextFit{}
-	}
-	if hybrid, _ := pv.attentionFamily(); hybrid != "" {
+	if vs.Params == nil || vs.MaxModelLenUnresolved || !vs.Params.AttentionKind().HoldsContext() {
 		return whatif.ContextFit{}
 	}
 	return whatif.ContextFitOf(vs.CapacityTokens, vs.Ranks, vs.MaxModelLen)

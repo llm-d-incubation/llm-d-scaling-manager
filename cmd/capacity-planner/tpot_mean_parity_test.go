@@ -118,9 +118,12 @@ func TestTPOTMeanParity_TheControllerReadsThePlannersMean(t *testing.T) {
 		}
 	}
 	require.Positive(t, planner.BelowBand.LeastITL, "the golden reads a floor below the band")
-	off, err := learnreplay.TPOTBelowBandAt(ctx, learnreplay.BytesSource(rec), learnreplay.StateQuery{}, nil, nil)
+	// slo-tpot-below-band is on from the constructor (v0.14.1); the control
+	// turns it off.
+	off, err := learnreplay.TPOTBelowBandAt(ctx, learnreplay.BytesSource(rec), learnreplay.StateQuery{},
+		map[string]bool{slo.SwitchTPOTBelowBand: false}, nil)
 	require.NoError(t, err)
-	assert.Nil(t, off, "off from the constructor: no reading kept")
+	assert.Nil(t, off, "off: no reading kept")
 	k := planner.Band.Lo / 4
 	assert.NotEqual(t, planner.MeanTPOT(k), planner.Line.ITLAt(k), "off, the controller's mean is the line at the fill")
 	assert.Less(t, planner.Line.ITLAt(k), planner.MeanTPOT(k), "the line reads under the floor below the band")

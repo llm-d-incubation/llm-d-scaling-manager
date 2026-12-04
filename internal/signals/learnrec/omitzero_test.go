@@ -66,13 +66,15 @@ func TestCodec_R1FieldsAreLeftOutWhileZero(t *testing.T) {
 			"ExternalPrefixCacheQueryTokenRateKnown", "CachedTokenRateBySource", "KVTransferRates",
 			"KVReuseGapBuckets", "KVIdleBeforeEvictBuckets", "IterationTokensBuckets",
 			"PrefillTimeBuckets", "DecodeTimeBuckets", "KVTransferTimeBuckets", "KVTierTokens", "KVTierBytes",
+			"DevShmKnown", "DevShmMemory", "DevShmSizeLimit",
 			"ExternalKVTransferTokenRate", "ExternalKVTransferTokenRateKnown", "KVFetchInProgress", "KVFetchInProgressKnown"},
 		reflect.TypeFor[domain.RouterLatency](): {"TTFTSumRate", "TTFTCountRate", "TPOTBuckets", "FlowControlWaitBuckets",
 			"ProcessingBuckets", "ProcessingSumRate", "ProcessingCountRate", "RenderSumRate", "RenderCountRate",
 			"PrefixPredictedTokenRate", "PrefixBestAvailableTokenRate", "Endpoints", "PrefixProducers",
 			"InputTokenBuckets", "CachedTokenBuckets", "OutputTokenBuckets", "PrefixPredictedBuckets",
 			"TTFTSource", "PrefillPhaseBuckets", "PrefillPhaseSumRate", "PrefillPhaseCountRate", "DecodePhaseTTFTBuckets",
-			"DecodePhaseTTFTSumRate", "DecodePhaseTTFTCountRate", "CoordinatorOverhead", "CoordinatorOverheadKnown"},
+			"DecodePhaseTTFTSumRate", "DecodePhaseTTFTCountRate", "CoordinatorOverhead", "CoordinatorOverheadKnown",
+			"NonStreamedTTFTBuckets", "NonStreamedTTFTSumRate", "NonStreamedTTFTCountRate"},
 		reflect.TypeFor[Input](): {"RouterLatency", "FlowControlPools", "ContainerResources"},
 	}
 	for typ, added := range r1 {

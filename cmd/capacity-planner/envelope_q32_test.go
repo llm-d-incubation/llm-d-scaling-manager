@@ -158,6 +158,12 @@ var q32State = sync.OnceValues(func() (*learnreplay.State, error) {
 	for i := range st.Variants {
 		st.Variants[i].Shape.PrefixHitRate = 0
 	}
+	// The frozen errors and the envelope's rows are the TTFT model's own: a
+	// figure the TTFT fallback prices carries its own band, never the
+	// envelope's.
+	for i := range st.Prefill {
+		st.Prefill[i].TTFTFallback = false
+	}
 	return st, nil
 })
 

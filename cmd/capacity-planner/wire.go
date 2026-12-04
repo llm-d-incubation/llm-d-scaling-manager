@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"io"
+	"slices"
 	"time"
 
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/engines/analyzers/learnreplay"
@@ -445,6 +446,9 @@ type wireTTFTAnswer struct {
 	Sensitivity *wireSensitivity `json:"sensitivity,omitempty"`
 	// Validation is the envelope's verdict on the figure (envelope.go).
 	Validation *whatifapi.Validation `json:"validation,omitempty"`
+	// NonStreamed is the requests sent with no stream, priced apart
+	// (whatif.TTFT.NonStreamed); absent with none.
+	NonStreamed *whatifapi.NonStreamed `json:"nonStreamed,omitempty"`
 }
 
 // wireTTFTParts is the figures beside the union bound, and its parts' means,
@@ -508,6 +512,18 @@ type wireBasis struct {
 	// LoopGain is a decode TPOT's loop gain at its rate, with
 	// --decode-loop-gain (flag DecodeLoopGain where it is high).
 	LoopGain *whatifapi.LoopGain `json:"loopGain,omitempty"`
+	// Provisional is what a provisional figure rests on, in words: on a
+	// figure flagged whatif.PrefillV3, whatif.PrefillV3Provisional; absent
+	// otherwise (provisionalOf).
+	Provisional string `json:"provisional,omitempty"`
+}
+
+// provisionalOf is the basis' Provisional of a figure flagged flags.
+func provisionalOf(flags []whatif.Flag) string {
+	if slices.Contains(flags, whatif.PrefillV3) {
+		return whatif.PrefillV3Provisional
+	}
+	return ""
 }
 
 // wireBatchBeyondFit is whatif.BatchBeyondFit on the wire, in sequences an
@@ -593,6 +609,7 @@ func toWire(r whatif.Result, unit string) *wireResult {
 		for _, f := range v.Flags {
 			a.Flags = append(a.Flags, string(f))
 		}
+		a.Basis.Provisional = provisionalOf(v.Flags)
 		return &wireResult{Answer: a}
 	case whatif.Unanswerable:
 		return &wireResult{Refused: toWireRefusal(v)}
@@ -619,9 +636,11 @@ func toWireTTFT(r whatif.Result) *wireTTFTResult {
 		if v.Onsets != (whatif.Onsets{}) {
 			a.Parts.Onsets = &wireOnsets{Prefill: v.Onsets.Prefill, Decode: v.Onsets.Decode}
 		}
+		a.NonStreamed = whatifapi.NonStreamedOf(v.NonStreamed)
 		for _, f := range v.Flags {
 			a.Flags = append(a.Flags, string(f))
 		}
+		a.Basis.Provisional = provisionalOf(v.Flags)
 		return &wireTTFTResult{Answer: a}
 	case whatif.Unanswerable:
 		return &wireTTFTResult{Refused: toWireRefusal(v)}

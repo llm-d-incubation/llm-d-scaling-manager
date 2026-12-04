@@ -127,6 +127,10 @@ const (
 	// between the router and the engines: R is AssumedRouterHopSeconds, or the
 	// operator's (--assume-router-hop).
 	RouterHopAssumed Flag = "RouterHopAssumed"
+	// RouterRestLearned is a TTFT on a decode line whose hop is the router's
+	// learned rest (DecodeTerm.HopFromRest): its mean less both engines',
+	// at a forgetting level, where no hop fit stands. Not validated.
+	RouterRestLearned Flag = "RouterRestLearned"
 	// DecodeTermFloored is a headline or a floor where the decode term read
 	// under the old sum T_xfer + ITL(k_d), which stands in its place. The term
 	// holds what was measured of the pull and the step, so a term under the old
@@ -265,6 +269,10 @@ type TTFTBasis struct {
 	// admission wait left out; above the answer when decode admission holds
 	// it down (HeldByDecodeAdmission).
 	PrefillOnlyRate float64
+	// FixedSeconds is the sum of the fixed steps at no load that come off
+	// the target first (FixedSteps), seconds: the load-driven steps are
+	// sized against the target less it. 0 where the TTFT carries no steps.
+	FixedSeconds float64 `json:",omitempty"`
 }
 
 // TTFT is an end-to-end TTFT priced at one rate: the answer (Seconds) and
@@ -283,6 +291,19 @@ type TTFT struct {
 	// independent, printed beside the union bound; never above it. Equal to
 	// Seconds for the mean, and when there is no decode side.
 	Independent float64
+	// Continuous is the percentile before it was read off the scored
+	// histogram's bounds (Prefill.ReadBounds), where it was; 0 otherwise.
+	// A diagnostic: Seconds is the figure.
+	Continuous float64
+	// Streamed is the figure of the streamed requests alone, where a
+	// non-streamed share was priced (TTFTParts.NonStreamed); 0 otherwise,
+	// and always 0 with DecodeTerm.StreamSplit, where Seconds is that figure.
+	Streamed float64
+	// NonStreamed is the requests sent with no stream, priced apart with
+	// DecodeTerm.StreamSplit (ttft_nonstreamed.go): their share, output
+	// length and end-to-end time, and the end-to-end target's verdict
+	// (TTFTFleet.E2E). Nil with no mix priced and no target set.
+	NonStreamed *NonStreamed `json:",omitempty"`
 	// Pooled is the optimistic figure: the union bound with the prefill
 	// pods pooled into one M/G/N_p queue (Allen-Cunneen) and no imbalance,
 	// in place of the worst pod's M/G/1 (with TTFTFleet.ProcessorSharing,
@@ -303,6 +324,12 @@ type TTFT struct {
 	// Parts are the means of the terms, in seconds: their sum is the mean
 	// TTFT.
 	Parts TTFTParts
+	// Steps is the TTFT step by step (ttft_steps.go): each step's driver,
+	// its mean and the role whose replicas move it. Their means sum to the
+	// mean TTFT. Set with the measured queue and front laws
+	// (Prefill.QueueTail and FrontQueue) or a learned rest
+	// (DecodeTerm.HopFromRest), nil otherwise; left out of a freeze.
+	Steps []TTFTStep `json:"-"`
 	// PrefillUtilization is rho_w, the worst prefill pod's utilization,
 	// f * rate * E[I_eff] / (N_p * V_P), at V_P rescaled to the prompt and
 	// less the margin applied; it is also the probability a request waits
@@ -333,6 +360,10 @@ type TTFT struct {
 	// Sensitivity is the figure's span over V_P and f either way, set by the
 	// caller that swept them (SensitivityFleets); nil when none did.
 	Sensitivity *Sensitivity
+	// Fallback is the band and basis of a figure the TTFT fallback priced
+	// (ttft_fallback.go), in place of the model's refusal; nil for the
+	// model's own figure.
+	Fallback *TTFTFallbackBasis `json:",omitempty"`
 }
 
 func (TTFT) result() {}
@@ -390,6 +421,10 @@ type TTFTParts struct {
 	// RouterHop is the fixed part of R, the hop between the router and the
 	// engines; 0 with no DecodeTerm.
 	RouterHop float64
+	// NonStreamed is the non-streamed requests' part of the mean: their
+	// share times their generation at the fill's ITL (DecodeTerm.RestFit);
+	// 0 with none priced.
+	NonStreamed float64
 	// RouterWait is W_router, the mean time a request waits at a closed
 	// flow-control gate, and BurstWait W_burst, the mean time it waits behind
 	// the rest of the burst the gate released to its prefill pod

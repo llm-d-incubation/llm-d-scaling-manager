@@ -40,7 +40,7 @@ func linkRun(capacity float64) []TransferPoint {
 		perByte       = 1e-9 // 1 s a GB a handle
 	)
 	bytesPerRequest := tokens * bytesPerToken
-	var out []TransferPoint
+	out := make([]TransferPoint, 0, 120)
 	for i := range 120 {
 		offered := 0.5 * float64(i+1) // 0.5 to 60 req/s
 		moved := min(offered*bytesPerRequest, capacity)
@@ -149,7 +149,7 @@ func TestTransferPlateau_AtTheInflightCapIsStated(t *testing.T) {
 // A plateau needs the loads to stand: the bytes flat with the loads flat
 // too (a load that simply stopped growing) is no plateau.
 func TestTransferPlateau_NotSeenWithoutStandingLoads(t *testing.T) {
-	var points []TransferPoint
+	points := make([]TransferPoint, 0, 40)
 	for i := range 40 {
 		p := NotReadTransferPoint()
 		p.BytesPerSecond = 1e9 * float64(min(i+1, 20)) / 20

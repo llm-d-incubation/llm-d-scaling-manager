@@ -349,6 +349,11 @@ type Estimate struct {
 	VPLineSlope   float64
 	VPLineMinutes int
 	VPLineRefused Refusal
+	// Law is the TTFT fallback's per-rank request-time law (law.go), read
+	// wherever the timed minutes are kept (Cycle.AFromTiming or
+	// Cycle.VPServiceLine) on a P/D prefill pod; nil where they are not.
+	// Nothing but the TTFT fallback reads it.
+	Law *Law
 	// VPQueuedMinutes, VPLongestQueuedRun and VPBusyMinutes say why V_P was
 	// refused or where it stands: the samples kept that held a queue on
 	// some sample, the longest run of them (a peak needs PeakRun), and the
@@ -585,6 +590,11 @@ type keyState struct {
 	// V_P only where no pod was ever seen to serve more than
 	// LoneServedTolerance over it (loneFill).
 	bestServed float64
+	// lastLaw is the last TTFT fallback law the key read (fitLaw), at
+	// lastLawAt, kept past Retention; lastLawOK says one was read.
+	lastLaw   Law
+	lastLawAt time.Time
+	lastLawOK bool
 }
 
 // Observer is the learned state of every key. Safe for concurrent use.
@@ -732,6 +742,10 @@ func (o *Observer) Observe(c Cycle) Estimate {
 		est.lineFill(ks)
 	}
 	est.fixed(ks, c)
+	if (c.AFromTiming || c.VPServiceLine) && c.Disaggregated {
+		law := fitLaw(ks, c.Now)
+		est.Law = &law
+	}
 	if c.AFromTiming {
 		switch est.ARefused {
 		case "":

@@ -47,6 +47,9 @@ func PrefillFromEstimate(est prefill.Estimate) (Prefill, *Unanswerable) {
 	if est.AModel == prefill.AModelQuadratic {
 		p.CurveSlope, p.CurveCurvature = est.ASlope, est.ACurve
 	}
+	if est.AOverheadKnown && est.AOverhead > 0 && est.AOverhead < est.A {
+		p.FixedOverhead = est.AOverhead
+	}
 	if est.F >= 1 && est.FRefused == "" {
 		p.Imbalance = est.F
 	}

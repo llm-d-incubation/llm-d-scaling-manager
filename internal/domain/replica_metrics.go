@@ -690,6 +690,16 @@ type ReplicaMetrics struct {
 	// zero when absent.
 	KVTierTokens float64 `learnrec:"omitzero"`
 	KVTierBytes  float64 `learnrec:"omitzero"`
+	// DevShmKnown says the pod's spec was read for its /dev/shm mount (the
+	// controller lists the Pods; a recording read from series alone does
+	// not hold it), DevShmMemory that an emptyDir of medium Memory is
+	// mounted at /dev/shm in one of its containers, and DevShmSizeLimit
+	// that emptyDir's sizeLimit in bytes, 0 where it states none. The
+	// engine creates a KV offload tier as a /dev/shm mapping, so the
+	// memory row checks KVTierBytes against it (whatif.KVTierOverShm).
+	DevShmKnown     bool    `learnrec:"omitzero"`
+	DevShmMemory    bool    `learnrec:"omitzero"`
+	DevShmSizeLimit float64 `learnrec:"omitzero"`
 	// ExternalKVTransferTokenRate is the prompt tokens a second the pod took
 	// over its KV connector, over [1m], its ranks summed
 	// (vllm:prompt_tokens_by_source{source="external_kv_transfer"}): on a

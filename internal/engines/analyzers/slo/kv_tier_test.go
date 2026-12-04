@@ -24,7 +24,7 @@ func tierRows(x, hit float64) []domain.ReplicaMetrics {
 		gap = append(gap, domain.LatencyBucket{UpperBound: e, Rate: f(min(e, 20))})
 	}
 	idle := []domain.LatencyBucket{{UpperBound: 10, Rate: 0}, {UpperBound: 30, Rate: 1}, {UpperBound: math.Inf(1), Rate: 1}}
-	var rows []domain.ReplicaMetrics
+	rows := make([]domain.ReplicaMetrics, 0, 4)
 	for i := range 4 {
 		r := 2 * x
 		rows = append(rows, domain.ReplicaMetrics{PodName: string(rune('a' + i)), VariantName: "p", Ready: true,

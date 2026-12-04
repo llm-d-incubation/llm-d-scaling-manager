@@ -244,7 +244,7 @@ func (o TTFTModelOptions) switches() rankMixtureSwitches {
 	return rankMixtureSwitches{stratified: o.Stratified, nlLine: o.Model == string(whatif.QueueRankMixtureNLLine),
 		kvHold: o.KVHold, remainderSpread: o.RemainderSpread, remainderServer: o.RemainderServer, minFitWindow: o.MinFitWindow,
 		coordinatorParts: o.CoordinatorParts, agg: o.Model == string(whatif.QueueRankMixtureAgg),
-		shareLoadCurve: whatif.DefaultRankMixtureShareLoadCurve}
+		shareLoadCurve: whatif.DefaultRankMixtureShareLoadCurve, aggChunked: aggChunkedDefault}
 }
 
 // moved says the options fit the model other than its defaults do, apart

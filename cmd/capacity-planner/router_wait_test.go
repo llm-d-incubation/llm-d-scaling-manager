@@ -140,7 +140,7 @@ func TestTTFT_TheAPIAndTheCLIReadOneFleet(t *testing.T) {
 	require.False(t, ss.st.FlowControlSeries, "precondition: no committed recording has flow control on")
 	ss.st.FlowControlSeries = true
 
-	vp, a, cv := 20000.0, 0.009, 0.06
+	vp, a, cv := 17000.0, 0.009, 0.06
 	served, err := ss.Fleet(whatifapi.Knobs{Prefill: 2, Headroom: 0.9, Assume: whatifapi.Assume{VP: &vp, A: &a, PromptCV: &cv}, TTFTPercentile: 0.9})
 	require.NoError(t, err)
 	api := served.(*servedFleet)
@@ -149,7 +149,7 @@ func TestTTFT_TheAPIAndTheCLIReadOneFleet(t *testing.T) {
 	fs := flag.NewFlagSet("t", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	f.register(fs)
-	require.NoError(t, fs.Parse([]string{"--recording", outputSpreadRun, "--prefill", "2", "--assume-vp", "20000",
+	require.NoError(t, fs.Parse([]string{"--recording", outputSpreadRun, "--prefill", "2", "--assume-vp", "17000",
 		"--assume-a", "9ms", "--assume-prompt-cv", "0.06", "--ttft", "500ms@p90"}))
 	f.question = rateQuestion
 	require.NoError(t, f.check(fs))

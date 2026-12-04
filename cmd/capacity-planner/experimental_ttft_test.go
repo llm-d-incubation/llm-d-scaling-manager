@@ -24,10 +24,11 @@ import (
 var experimentalArgs = slices.Concat([]string{"--recording", stairBOn}, stairAssumed)
 
 // --experimental-ttft turns on exactly the TTFT model's seven switches that
-// are off by default, and nothing else; without it the replay's options are
-// the zero options, as before the flag.
+// are off by default, and nothing else; without it the replay's options set
+// only the v3 parts and the queue tail beneath them, here off
+// (prefill_v3.go).
 func TestExperimentalTTFT_TurnsOnExactlyItsSwitches(t *testing.T) {
-	assert.Equal(t, learnreplay.Options{}, (&answerFlags{}).replayOptions(), "off, the options are as before")
+	assert.Equal(t, learnreplay.Options{Switches: withV3Off(nil)}, (&answerFlags{}).replayOptions(), "off, the options are as before but for v3")
 
 	want := map[string]map[string]bool{
 		learnreplay.PackageSaturation: {
@@ -43,7 +44,7 @@ func TestExperimentalTTFT_TurnsOnExactlyItsSwitches(t *testing.T) {
 		},
 	}
 	got := (&answerFlags{experimentalTTFT: true}).replayOptions()
-	assert.Equal(t, want, got.Switches)
+	assert.Equal(t, withV3Off(want), got.Switches)
 
 	// Each is a switch its package accepts, off in the planner by default,
 	// so the flag moves what the default does not.

@@ -102,7 +102,7 @@ func TestArrivalCV2_TheWorkedFleetPricesNoBetterThanPoisson(t *testing.T) {
 	monotone("processor sharing")
 	firstCome(t)
 	near(t, "the Poisson rate", rate(), 5.14, 0.005)
-	near(t, "the Poisson p95", p95(), 0.3961, 0.00005)
+	near(t, "the Poisson p95", p95(), 0.4342, 0.00005)
 	monotone("first come")
 }
 
@@ -250,7 +250,8 @@ func TestInputs_AFloorRefusalKeepsItsFlags(t *testing.T) {
 // The page's figures for the worked question at the inputs it can now state,
 // on the decode line the planner reads since v0.14.1
 // (saturation.SwitchITLLineMeanFillSEGate): at prompt cv 1 the fleet reads
-// 9.47 r/s, 9.45 before it.
+// 9.26 r/s with its knee held at the line's top reading (whatif.BoundFitTop),
+// 9.47 before that, 9.45 before the line.
 func TestInputs_TheWorkedExampleAtTheStatedInputs(t *testing.T) {
 	asked := workedTTFT("slo-to-rate", "--tpot", "4ms", "--ttft", "200ms@p95")
 	for _, c := range []struct {
@@ -258,7 +259,7 @@ func TestInputs_TheWorkedExampleAtTheStatedInputs(t *testing.T) {
 		want  string
 	}{
 		{nil, "fleet    0.15 r/s"},
-		{[]string{"--assume-prompt-cv", "1"}, "fleet    9.47 r/s"},
+		{[]string{"--assume-prompt-cv", "1"}, "fleet    9.26 r/s"},
 		{[]string{"--assume-prompt-cv", "1", "--arrival-cv2", "4"}, "fleet    4.11 r/s"},
 	} {
 		text, code := runCmd(t, slices.Concat(asked, c.flags)...)
