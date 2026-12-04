@@ -115,11 +115,15 @@ func analyzeCycles(t *testing.T, fixture string) []analyzeCycle {
 // ownSeries is the readers' own series of v over cycles of ns/model.
 func ownSeries(cycles []analyzeCycle, ns, model string, v SeriesVariants) *pairSeries {
 	p := &pairSeries{}
+	fills := whatif.FillTraces{}
 	for _, c := range cycles {
 		if c.in.Namespace != ns || c.in.ModelID != model {
 			continue
 		}
-		p.samples = append(p.samples, sampleOf(c.in, c.ev.Now, v))
+		// As seriesScan reads it: the sample and its rows' fill spreads.
+		s := sampleOf(c.in, c.ev.Now, v)
+		s.DecodeFillSpread = observeFillSpreads(fills, c.in, c.ev.Now, v)
+		p.samples = append(p.samples, s)
 		p.latency = append(p.latency, latencyOf(c.in, c.ev.Now, v))
 		p.mixture = append(p.mixture, mixtureCycleOf(c.in, c.ev.Now, v))
 	}
