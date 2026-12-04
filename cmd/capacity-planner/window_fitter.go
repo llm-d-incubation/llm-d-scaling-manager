@@ -28,8 +28,12 @@ const (
 	// bucket's cycles, the last bucket's mostly.
 	minShapeCycles = 3
 	// defaultCarryHalfLife is the half-life of the structure carried across
-	// the fits (carriedStructure).
-	defaultCarryHalfLife = 12 * time.Hour
+	// the fits (carriedStructure): of 6, 12 and 24 h, the one whose carried
+	// decode line best predicted the line fitted three hours later on a
+	// recorded production day (median |ln| of the fill at the TPOT target
+	// 0.118, against 0.081 for each fit on its own window, whose p90 was
+	// 0.40 against 0.22).
+	defaultCarryHalfLife = 24 * time.Hour
 )
 
 // warmFactors are the rates, as factors of the cycle's sized rate,
