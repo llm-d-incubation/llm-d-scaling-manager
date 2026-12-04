@@ -15,6 +15,7 @@ func TestReplayOptions_KVTierHoldFlag(t *testing.T) {
 	assert.False(t, learnreplay.PlannerSwitches()[learnreplay.PackageSLO][slo.SwitchPlannerKVTierHold], "off in the planner")
 	on := (&answerFlags{kvTierHold: true}).replayOptions()
 	assert.True(t, on.Switches[learnreplay.PackageSLO][slo.SwitchPlannerKVTierHold])
+	assert.True(t, on.Switches[learnreplay.PackageSLO][slo.SwitchPlannerKVTier], "the tier switch it refines, with it")
 	off := (&answerFlags{}).replayOptions()
 	assert.False(t, off.Switches[learnreplay.PackageSLO][slo.SwitchPlannerKVTierHold])
 }

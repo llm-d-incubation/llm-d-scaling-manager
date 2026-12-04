@@ -80,6 +80,9 @@ func (f *answerFlags) replayOptions() learnreplay.Options {
 		on(sw, learnreplay.PackageSaturation, saturation.SwitchPrefillVPServiceLine)
 	}
 	if f.kvTierHold {
+		// The hold law prices the tier's limit, so the tier's switch it
+		// refines is on with it.
+		on(sw, learnreplay.PackageSLO, slo.SwitchPlannerKVTier)
 		on(sw, learnreplay.PackageSLO, slo.SwitchPlannerKVTierHold)
 	}
 	if f.fLoadCurve {

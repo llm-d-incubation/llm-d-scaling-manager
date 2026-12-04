@@ -195,8 +195,9 @@ type answerFlags struct {
 	// saturation.SwitchPrefillHitAtCount on (replayOptions); off by default.
 	hitAtCount bool
 	// kvTierHold is --prefill-kv-tier-hold: the replay turns
-	// slo.SwitchPlannerKVTierHold on (replayOptions); its default is the
-	// planner's switch (learnreplay.PlannerSwitches).
+	// slo.SwitchPlannerKVTierHold on, and slo.SwitchPlannerKVTier with it
+	// (replayOptions); its default is the planner's switch
+	// (learnreplay.PlannerSwitches).
 	kvTierHold bool
 	// vpServiceLine is --prefill-vp-service-line: the replay turns
 	// saturation.SwitchPrefillVPServiceLine on (replayOptions); off by default.
