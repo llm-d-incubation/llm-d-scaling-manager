@@ -1362,6 +1362,14 @@ const (
 	// or a TTFT target issues too is counted under that type instead. The
 	// models are shadow, so a failure here never touches scaling.
 	QueryTypeSLOModelInputs = "slo_model_inputs"
+	// QueryTypeKVTransferInputs is every per-pod query the KV transfer row
+	// reads (saturation.SwitchPlannerKVTransfer): the transfer bytes and
+	// seconds, the tokens pulled over the connector, the loads in flight.
+	// They run on scaling cycles only in a namespace whose variants' engine
+	// arguments name a KV connector or an offload; the row moves no figure
+	// of the controller, so a failure here never touches scaling. A query a
+	// recording issues too is counted under that type instead.
+	QueryTypeKVTransferInputs = "kv_transfer_inputs"
 )
 
 // Value for the LabelUnit Prometheus label: the metric carries an absolute

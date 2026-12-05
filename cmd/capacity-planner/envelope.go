@@ -43,20 +43,17 @@ func resultFlags(r whatif.Result) []whatif.Flag {
 var (
 	flagsInside = []string{"recording", "cycle", "model", "namespace", "variant", "decode", "prefill", "prefill-variant",
 		"assume-input-tokens", "assume-output-tokens", "assume-prompt-cv", "arrival-cv2", "flow-control", "headroom", "rate",
-		"seed", "o", "output", "ttft", "ttft-percentile", "tpot", "tpot-percentile",
+		"seed", "o", "output", "ttft", "ttft-percentile", "tpot", "tpot-percentile", "e2e",
 		"prometheus", "bearer-token-file", "ca-file", "insecure-skip-verify", "timeout", "kube-state-metrics", "role-of",
 		"from", "to", "step", "force", "no-self-check",
 		// It moves no figure's value, and it can move a figure's verdict. The
-		// HybridAttention and MLAAttention engine flags follow the config
-		// (attentionFamily), and no envelope row allows either
+		// HybridAttention and MLAAttention engine flags are raised from the
+		// config alone (attentionFamily), and no envelope row allows either
 		// (DefaultEnvelope's AllowedFlags), so a figure carrying one reads
-		// outside. A config that reads MLA, a window or hybrid layers on a
-		// model whose name raised neither puts its figures outside; one that
-		// reads full attention on an MLA family's name clears MLAAttention,
-		// and a figure outside by that flag alone reads inside. It never
-		// clears HybridAttention a name raised. In flagsInside because it
-		// states what the model is, not an input the run priced: the flags it
-		// raises are what the envelope judges.
+		// outside. A config that reads MLA, a window or hybrid layers puts its
+		// figures outside; with no config neither flag is raised. In
+		// flagsInside because it states what the model is, not an input the
+		// run priced: the flags it raises are what the envelope judges.
 		modelConfigFlag,
 		// Set, it states nothing until it applies: assumeIntercept then adds
 		// --assume-itl-b to the variant's stated inputs, which puts its figures outside.
@@ -98,14 +95,32 @@ var (
 		// Set, it moves no figure: a TPOT whose loop gain amplifies its
 		// line's slope is flagged DecodeLoopGain, which no envelope row
 		// allows, so it, and it alone, reads outside.
-		decodeLoopGainFlag}
-	flagsOutside = []string{"batch-cap", "assume-tpot-ratio", "assume-vp", "assume-a", "assume-router-hop", "price-router-wait",
+		decodeLoopGainFlag,
+		// Set, it moves no figure and no verdict: the decode answer only
+		// carries the recording's saturation events by resource
+		// (saturation_events.go).
+		saturationEventsFlag}
+	flagsOutside = []string{"e2e-sizing", "batch-cap", "assume-tpot-ratio", "assume-vp", "assume-a", "assume-router-hop", "price-router-wait",
 		"ps-onsets", "prefill-running-cap", "charge-decode-gate", "input-bucket", "engine", "engine-args", "prefill-engine-args", "gpus-per-replica",
 		"accelerator", "policy", "engine-image", "vllm-version", "imbalance-across-counts", "assume-transfer-base",
 		"load-aware-router",
 		// V_P from the prefill service line failed the public cross-validation
 		// (vp_service_line.go), and its figures carry no flag of their own.
 		vpServiceLineFlag,
+		// The prompt body at the step budget is not validated
+		// (chunked_tail.go): set, the figures read outside.
+		chunkedTailPSFlag,
+		// The measured prompt sizes' queue is not validated
+		// (queue_tail.go): set, the figures read outside.
+		queueTailFlag,
+		// The extrapolation switches are not scored (extrap_coverage.go):
+		// set, the figures read outside.
+		"ttft-computed-hit", "ttft-fallback-below-floor", "prefill-law-short-gate", "decode-class-prior-stacked",
+		// Always answer is off by default and not scored (extrap_coverage.go):
+		// set, the figures read outside.
+		alwaysAnswerFlag,
+		// The v3 parts are not validated (prefill_v3.go).
+		prefillV3Flag,
 		// f against the load passed one offline test on the lab's own
 		// recordings (f_load_curve.go), and its figures carry no flag of
 		// their own.
@@ -141,6 +156,24 @@ func (f *answerFlags) statedOutside() []string {
 			continue
 		}
 		// Read from the field, which the server sets from its request too.
+		if name == prefillV3Flag {
+			if f.prefillV3 {
+				out = append(out, "--"+name)
+			}
+			continue
+		}
+		if name == queueTailFlag {
+			if f.queueTail {
+				out = append(out, "--"+name)
+			}
+			continue
+		}
+		if name == chunkedTailPSFlag {
+			if f.chunkedTailPS {
+				out = append(out, "--"+name)
+			}
+			continue
+		}
 		if name == vpServiceLineFlag {
 			if f.vpServiceLine {
 				out = append(out, "--"+name)

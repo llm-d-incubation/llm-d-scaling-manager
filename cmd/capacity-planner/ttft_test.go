@@ -150,7 +150,7 @@ func TestTTFT_SaysUnvalidatedAndAssumedInTextAndJSON(t *testing.T) {
 		require.Equal(t, 0, code, text)
 		assert.Regexp(t, `OUTSIDE VALIDATED REGION \(.+\); V_P ASSUMED`, text)
 		assert.Contains(t, text, "TTFT is not a bound, and is validated only where its figure says so: at the assumed prompt cv 2 it read "+
-			"1.1x to 4.1x the router's percentile on the P2 recordings; at the sent spread (cv 0.06) up to 33% under it.")
+			"1.2x to 4.1x the router's percentile on the P2 recordings; at the sent spread (cv 0.06) up to 33% under it.")
 		assert.Contains(t, text, "UnvalidatedTTFT")
 		assert.Contains(t, text, "AssumedVP")
 		// Each assumed input is named.
@@ -191,7 +191,7 @@ func TestTTFT_TheNoteFollowsTheSpread(t *testing.T) {
 		return pf
 	}
 	want := "TTFT is not a bound, and is validated only where its figure says so: at the assumed prompt cv 2 it read " +
-		"1.1x to 4.1x the router's percentile on the P2 recordings; at the sent spread (cv 0.06) up to 33% under it."
+		"1.2x to 4.1x the router's percentile on the P2 recordings; at the sent spread (cv 0.06) up to 33% under it."
 	assert.Equal(t, want, footerNote([]*pricedFleet{assumed(false)}))
 	assert.Equal(t, want+" V_P ASSUMED.", footerNote([]*pricedFleet{assumed(false), assumed(true)}))
 	// A refused fleet has no spread of its own to go by.
@@ -298,7 +298,14 @@ func TestTTFT_ThePromptSpreadIsHeldUnderTheContextWindow(t *testing.T) {
 // The asked-for TTFT is priced from the same fleet the page's worked example
 // computes by hand. The page assumes cv 1, and a of 12.6 ms; the planner's is 13.24 ms
 // (the median overhead, issue llm-d-incubation/llm-d-scaling-manager#306), so
-// the figures are the page's, read 0.6 ms higher.
+// the floor and utilization are the page's, read 0.6 ms higher. The page's
+// tails are of its decode line (A 4.438 ms, B 1.557 ms): p90 160 ms,
+// independent 154 ms, p95 231 ms, 11.10 r/s at 200 ms p95. On the line the
+// planner reads since v0.14.1 (saturation.SwitchITLLineMeanFillSEGate), its
+// knee held at the line's top reading (whatif.BoundFitTop: 12.97 r/s at fill
+// 0.572, not 13.31 at the batch cap's 0.732), 11.32 r/s is nearer the decode
+// knee, decode waits more, and they read 503.1 ms, 285.3 ms, 961.5 ms and
+// 10.34 r/s.
 func TestTTFT_TheWorkedExampleFromTheRecording(t *testing.T) {
 	st := workedState(t)
 	f := answerFlags{question: "replicas-to-slo", set: map[string]bool{"assume-vp": true, "prefill": true, "decode": true,
@@ -326,17 +333,17 @@ func TestTTFT_TheWorkedExampleFromTheRecording(t *testing.T) {
 
 	got, ok := whatif.TTFTAt(fl, 11.32, 0.9).(whatif.TTFT)
 	require.True(t, ok)
-	near(t, "TTFT p90", got.Seconds, 0.160+0.0006, 0.001)
-	near(t, "independent", got.Independent, 0.154+0.0006, 0.001)
+	near(t, "TTFT p90", got.Seconds, 0.5031, 0.001)
+	near(t, "independent", got.Independent, 0.2853, 0.001)
 	near(t, "floor", got.Floor, 0.0916+0.0006, 0.001)
 	near(t, "rho", got.PrefillUtilization, 0.377, 0.001)
 	got95, ok := whatif.TTFTAt(fl, 11.32, 0.95).(whatif.TTFT)
 	require.True(t, ok)
-	near(t, "TTFT p95", got95.Seconds, 0.231+0.0006, 0.001)
+	near(t, "TTFT p95", got95.Seconds, 0.9615, 0.001)
 
 	rate, ok := whatif.RateForTTFT(fl, whatif.TTFTTarget{Seconds: 0.2, Percentile: 0.95}).(whatif.Answer)
 	require.True(t, ok)
-	near(t, "the rate at 200 ms p95", rate.Value, 11.10, 0.05)
+	near(t, "the rate at 200 ms p95", rate.Value, 10.34, 0.05)
 }
 
 // --assume-router-hop stands in for the hop, flagged and named, and a refusal
@@ -664,10 +671,10 @@ func TestTTFT_AggregatedIsRefused(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, fleets[0].refused)
 	assert.Equal(t, whatif.NoPrefillReplicas, fleets[0].refused.Reason)
-	assert.Contains(t, fleets[0].refused.Detail, "aggregated TTFT is not built")
+	assert.Contains(t, fleets[0].refused.Detail, "aggregated TTFT is unsupported")
 
 	// --variant left the aggregated variant out of what is priced.
-	assert.Contains(t, noPrefillRole(st).Detail, "aggregated TTFT is not built")
+	assert.Contains(t, noPrefillRole(st).Detail, "aggregated TTFT is unsupported")
 	assert.Contains(t, noPrefillRole(&learnreplay.State{Namespace: "ns", ModelID: "m", Cycle: 3}).Detail, "no prefill variant at cycle 3")
 
 	mixed := learnedState()
@@ -675,7 +682,7 @@ func TestTTFT_AggregatedIsRefused(t *testing.T) {
 	fleets, err = f.ttftFleets(mixed, ttftQuestion{q: 0.9}, []pricedVariant{{state: st.Variants[0]}})
 	require.NoError(t, err)
 	require.NotNil(t, fleets[0].refused)
-	assert.Contains(t, fleets[0].refused.Detail, "aggregated TTFT is not built")
+	assert.Contains(t, fleets[0].refused.Detail, "aggregated TTFT is unsupported")
 
 	// Through the command, from a window of aggregated pods.
 	srv := sweepServer(t)
@@ -685,7 +692,7 @@ func TestTTFT_AggregatedIsRefused(t *testing.T) {
 	window[i] = "both=app=m-dec"
 	out, code := runCmd(t, slices.Concat([]string{"slo-to-rate"}, window, []string{"--ttft", "1s", "--assume-vp", "30000"})...)
 	require.Equal(t, 3, code, out)
-	assert.Contains(t, out, "aggregated TTFT is not built")
+	assert.Contains(t, out, "aggregated TTFT is unsupported")
 }
 
 // Several prefill variants are one to name: the CLI prices one fleet.
@@ -782,7 +789,7 @@ func TestTTFT_SaturatedIsARefusal(t *testing.T) {
 // it is the lower, and the TPOT is read at that rate.
 func TestTTFT_ThePrefillKneeBindsTheOperatingRate(t *testing.T) {
 	low := workedTTFT("replicas-to-slo", "--tpot-percentile", "90", "--assume-tpot-ratio", "1.3")
-	low[slices.Index(low, "30000")] = "8000" // a prefill knee of 8 r/s, under decode's 13.31
+	low[slices.Index(low, "30000")] = "8000" // a prefill knee of 8 r/s, under decode's 14.34
 	out, code := runCmd(t, slices.Concat(low, []string{"-o", "json"})...)
 	require.Equal(t, 0, code, out)
 	w := decodeOutput(t, out)
@@ -802,7 +809,7 @@ func TestTTFT_ThePrefillKneeBindsTheOperatingRate(t *testing.T) {
 	assert.Equal(t, sourcePrefillKnee, in.RateSource)
 	mean := w.Roles[0].Results.MeanTPOT.Answer
 	require.NotNil(t, mean, out)
-	assert.InDelta(t, 0.00238, mean.Value, 0.00001)
+	assert.InDelta(t, 0.00240, mean.Value, 0.00001, "2.38 ms on the line before saturation.SwitchITLLineMeanFillSEGate")
 	for _, r := range []*wireAnswer{rate, mean, w.Roles[0].Results.PercentileTPOT.Answer} {
 		assert.Contains(t, r.Flags, string(whatif.UnvalidatedTTFT))
 		assert.Contains(t, r.Flags, string(whatif.AssumedVP))
@@ -1348,7 +1355,7 @@ func TestTTFT_AggregatedInJSON(t *testing.T) {
 	require.GreaterOrEqual(t, i, 0, out)
 	require.NotNil(t, w.Roles[i].Results.TTFT.Refused, out)
 	assert.Equal(t, string(whatif.NoPrefillReplicas), w.Roles[i].Results.TTFT.Refused.Reason)
-	assert.Contains(t, w.Roles[i].Results.TTFT.Refused.Detail, "the planner's M1")
+	assert.Contains(t, w.Roles[i].Results.TTFT.Refused.Detail, "aggregated TTFT is unsupported")
 }
 
 // A fleet refused before pricing prints no input it did not read.

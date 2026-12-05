@@ -103,10 +103,21 @@ var reviewed = map[reflect.Type]buckets{
 		// (rolewise_scale_down.go); the analyzer prices nothing from it.
 		// SwitchValues reads the replay switches as they are set, for the
 		// engine's tests of LLMSM_ANALYZER_SWITCHES; it changes nothing.
+		// ClassPriorVariants copies the variants the last analysis priced on
+		// the class prior (decode_class_prior.go), which every analysis
+		// replaces; the replay reads it so a prior line is not taken for a
+		// learned one.
 		readers: []string{"Name", "Horizons", "BorrowTickGap", "PathCounts", "LearnerReports", "TakeLearnerReports",
 			"ITLReadings", "ITLSlopeFittedAt", "ITLWindowKey", "PricingBatchCap", "ITLOneSided", "ITLBandFloor", "PrefillEstimate",
-			"TakeDecodePacking",
-			"BusiestRankFillFor", "StartQuantileSecondsByRole", "RoleWiseScaleDown", "SwitchValues"},
+			"TakeDecodePacking", "ClassPriorVariants",
+			"BusiestRankFillFor", "StartQuantileSecondsByRole", "RoleWiseScaleDown", "SwitchValues",
+			// The shared knee's views copy what the cycle priced and change
+			// nothing: the measured k2 (kv_at_saturation.go), the batch cap
+			// at the step-budget mix, the resource rows and whether the
+			// engine asks for their series (resource_knees.go), and the KV
+			// transfer's row and floor (kv_transfer.go).
+			"MeasuredK2", "PricingBatchCapAt", "ResourceModels", "ReadsContainerResources",
+			"KVTransfer", "KVTransferRow", "KVTransferFloor", "ReadsKVTransfer"},
 		// WithSettleView hands k2 the engine's settle tracker; the replay hands
 		// it its own, observed from the settle events (settle.go).
 		builders: []string{"WithHorizons", "WithOptimizationInterval", "WithClock", "WithRecorder", "WithSettleView"},

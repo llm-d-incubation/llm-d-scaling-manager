@@ -123,6 +123,17 @@ func (r rankMixtureTail) check(rankMixture, nlLine bool) error {
 	return nil
 }
 
+// rankMixtureAggChunkedFlag is backtest's flag for the aggregated model's
+// chunked-prefill step form
+// (whatifapi.BacktestRequest.RankMixtureAggChunked).
+const rankMixtureAggChunkedFlag = "rank-mixture-agg-chunked"
+
+// rankMixtureAggChunkedUsage is its help.
+const rankMixtureAggChunkedUsage = "with --experimental-ttft=v2agg, price an aggregated pod's TTFT as its chunked-prefill steps: " +
+	"the step in progress, the first-come wait and ceil(U / (budget - running decodes)) steps of the step time, U the uncached " +
+	"prompt; refused past the aggregated knee; its fit window's minimum in steps and prefill-token spread, not hours " +
+	"(default false, v2agg's own forms: the chunked form failed its pre-registered score, issue #636)"
+
 // rankMixtureAggStructuralFlag is backtest's flag for the aggregated
 // model's structural level
 // (whatifapi.BacktestRequest.RankMixtureAggStructural).
@@ -158,6 +169,15 @@ const rankMixtureIdentSpreadUsage = "with --experimental-ttft=v2, fit the spread
 	"not abstain for it; a TTFT priced above the fit window's rates is flagged RankMixtureLoadExtrapolated; refused with " +
 	"--rank-mixture-min-fit-window, whose minimum it replaces, and with --rank-mixture-structural, which has no spread, or " +
 	"--rank-mixture-fit-p90-closure, which solves for the spread again; off by default"
+
+// rankMixtureShareLoadCurveFlag is backtest's flag for v2's share profile
+// at the load asked (whatifapi.BacktestRequest.RankMixtureShareLoadCurve).
+const rankMixtureShareLoadCurveFlag = "rank-mixture-share-load-curve"
+
+// rankMixtureShareLoadCurveUsage is its help.
+const rankMixtureShareLoadCurveUsage = "where v2 prices, asked or chosen by class, read the ranks' share profile at the load asked: " +
+	"the busiest rank's share over the mean fitted as 1 + c u^-k against the requests a second a rank on the fit window's steps, " +
+	"held inside the loads they read; the mean profile where it is not identified, and the assumed line says why"
 
 // rankMixtureMinFitWindowFlag is the shortest fit window's flag.
 const rankMixtureMinFitWindowFlag = "rank-mixture-min-fit-window"

@@ -52,10 +52,10 @@
   },
   "load": {
     "rate": {
-      "value": 41.65853396665036,
+      "value": 41.64447638106767,
       "unit": "r/s"
     },
-    "seen": 41.65853396665036,
+    "seen": 41.64447638106767,
     "source": "observed",
     "statistic": "p95-modulation",
     "cycles": 289,
@@ -63,7 +63,7 @@
     "mean": 31.59170423955871,
     "p95": 41.7,
     "peak": 43.24,
-    "p95Modulation": 41.65853396665036,
+    "p95Modulation": 41.64447638106767,
     "rolling": {
       "windowSeconds": 120.20136059205555,
       "cycles": 8,
@@ -109,27 +109,22 @@
       "utilization": {
         "decode": {
           "kvFill": {
-            "refused": {
-              "reason": "Saturated",
-              "detail": "rate 41.66 r/s at or above the knee 36.99 r/s"
-            }
+            "value": 0.7768758853759441,
+            "kappa": 6.508594996981164,
+            "flags": [
+              "MeasuredFillAbovePriced"
+            ]
           },
           "bandTop": 0.8,
           "slotsOccupied": {
-            "refused": {
-              "reason": "Saturated",
-              "detail": "rate 41.66 r/s at or above the knee 36.99 r/s"
-            }
+            "value": 216.1022557107583
           },
           "slots": 222,
           "waitProbability": {
-            "refused": {
-              "reason": "Saturated",
-              "detail": "41.66 r/s at or above the knee 36.99 r/s"
-            }
+            "value": 0.48191422978955556
           },
           "kvPull": {
-            "utilization": 1.25551564245402,
+            "utilization": 1.2550919713135922,
             "unpriced": "ttftRefused",
             "setsTTFT": false
           },
@@ -151,10 +146,10 @@
         },
         "prefill": {
           "pooled": {
-            "value": 0.8333232766244597
+            "value": 0.8330420734191675
           },
           "worstPod": {
-            "value": 0.8336597555637832
+            "value": 0.8333784388143732
           },
           "imbalance": 1.000403779600021
         }
@@ -188,33 +183,28 @@
           }
         },
         "decodeKnee": {
-          "value": 36.98725986715774,
+          "value": 42.644054764950475,
           "unit": "r/s",
           "band": {
-            "lo": 36.98725986715774,
-            "hi": 43.831620524423634,
-            "blocks": 4
+            "lo": 42.14538717999255,
+            "hi": 44.34836668401491,
+            "blocks": 31
           },
-          "kappa": 17.036295518905618,
+          "kappa": 7.898797333274354,
           "boundBy": [
-            "band top"
+            "fit top"
           ],
           "flags": [
-            "AssumedShape",
-            "ExtrapolatedFill",
-            "BatchBeyondFit"
+            "LineNearGate",
+            "AssumedShape"
           ],
           "validation": {
             "validated": false,
             "label": "OUTSIDE VALIDATED REGION (--assume-vp stated, which the run did not price)",
             "outside": "--assume-vp stated, which the run did not price"
           },
-          "batchBeyondFit": {
-            "priced": 110,
-            "fitted": 85
-          },
-          "outputTokensPerSecond": 7396.996222484839,
-          "binds": "decode band top at fill 0.798",
+          "outputTokensPerSecond": 8528.2854999449,
+          "binds": "decode fit top at fill 0.597",
           "concurrency": {
             "fleet": {
               "refused": {
@@ -226,9 +216,9 @@
           }
         },
         "fleetKnee": {
-          "value": 36.98725986715774,
+          "value": 42.644054764950475,
           "unit": "r/s",
-          "outputTokensPerSecond": 7396.996222484839,
+          "outputTokensPerSecond": 8528.2854999449,
           "binds": "decode",
           "concurrency": {
             "fleet": {
@@ -241,35 +231,26 @@
           }
         },
         "operating": {
-          "value": 31.439170887084078,
+          "value": 36.247446550207904,
           "unit": "r/s",
-          "outputTokensPerSecond": 6287.446789112113,
+          "outputTokensPerSecond": 7249.042674953164,
           "binds": "0.85 x fleet knee (scaleUpThreshold)",
           "concurrency": {
             "fleet": {
-              "value": 94.66604393247923,
-              "unit": "requests"
+              "refused": {
+                "reason": "Saturated",
+                "detail": "the mean TTFT is refused as saturated (the KV pull saturates the 2 decode pods at 36.25 r/s (utilization 1.09)): requests queue without bound, so no mean concurrency holds"
+              }
             },
-            "prefill": {
-              "value": 3.3893648314191034,
-              "unit": "requests"
-            },
-            "decode": {
-              "value": 53.07353528858653,
-              "unit": "requests"
-            },
-            "decodePerPod": {
-              "value": 26.536767644293263,
-              "unit": "requests"
-            }
+            "unbounded": true
           }
         },
         "maxAtSLO": {
-          "value": 29.70756999335191,
+          "value": 29.723229682180964,
           "unit": "r/s",
           "sensitivity": {
-            "lo": 29.079168813677917,
-            "hi": 29.895014596855468
+            "lo": 29.094045246787857,
+            "hi": 29.910421840147556
           },
           "boundBy": [
             "TTFT p90, end to end"
@@ -281,30 +262,28 @@
             "RouterHopAssumed",
             "SpreadBeyondProcessorSharing",
             "BelowFittedBand",
-            "KVBoundSlots",
             "AssumedShape",
             "AssumedPoissonArrivals",
             "AssumedA",
-            "ExtrapolatedFill",
-            "BatchBeyondFit"
+            "LineNearGate"
           ],
-          "outputTokensPerSecond": 5941.147946867747,
+          "outputTokensPerSecond": 5944.279691677441,
           "binds": "TTFT p90, end to end",
           "concurrency": {
             "fleet": {
-              "value": 62.725951401917946,
+              "value": 55.765932787907154,
               "unit": "requests"
             },
             "prefill": {
-              "value": 2.929269445484446,
+              "value": 2.933078029723824,
               "unit": "requests"
             },
             "decode": {
-              "value": 40.96165375774135,
+              "value": 34.09780713534215,
               "unit": "requests"
             },
             "decodePerPod": {
-              "value": 20.480826878870676,
+              "value": 17.048903567671076,
               "unit": "requests"
             }
           }
@@ -317,15 +296,15 @@
           "load": "50%",
           "label": "50% of knee",
           "shareOfKnee": 0.5,
-          "rate": 18.49362993357887,
+          "rate": 21.322027382475238,
           "ttft": [
             {
               "statistic": "p50",
-              "value": 0.11149382193798212,
+              "value": 0.131781364848712,
               "unit": "s",
               "sensitivity": {
-                "lo": 0.09591971015661521,
-                "hi": 0.16453903643208245
+                "lo": 0.11109805128818835,
+                "hi": 0.207482700856982
               },
               "floor": 0.05751910677833362,
               "flags": [
@@ -335,7 +314,6 @@
                 "RouterHopAssumed",
                 "SpreadBeyondProcessorSharing",
                 "BelowFittedBand",
-                "KVBoundSlots",
                 "AssumedPoissonArrivals",
                 "AssumedA",
                 "PromptSpreadAbovePeak",
@@ -344,11 +322,11 @@
             },
             {
               "statistic": "p90",
-              "value": 0.6166658078722919,
+              "value": 0.7370986335876467,
               "unit": "s",
               "sensitivity": {
-                "lo": 0.5815718320341423,
-                "hi": 0.6938482747096448
+                "lo": 0.6945774346966572,
+                "hi": 0.8235316297938916
               },
               "floor": 0.3410091209416446,
               "flags": [
@@ -358,7 +336,6 @@
                 "RouterHopAssumed",
                 "SpreadBeyondProcessorSharing",
                 "BelowFittedBand",
-                "KVBoundSlots",
                 "AssumedPoissonArrivals",
                 "AssumedA",
                 "AssumedShape"
@@ -366,27 +343,28 @@
             }
           ],
           "tpotMean": {
-            "value": 0.0031531536576163205,
+            "value": 0.003932728091146344,
             "unit": "s",
             "band": {
-              "lo": 0.0006307298493710529,
-              "hi": 0.009912477646482962,
-              "blocks": 4,
+              "lo": 0.0021770694155397244,
+              "hi": 0.00817429792198699,
+              "blocks": 31,
               "calibration": {
-                "cell": "R=pd,L=short",
+                "cell": "M=unknown",
                 "statistic": "mean",
-                "logQuantile": 0.4129,
+                "logQuantile": 0.4747,
                 "coverage": 0.8,
-                "heldOutCoverage": 0.732,
-                "clusters": 6,
-                "figures": 338,
+                "heldOutCoverage": 0.801,
+                "clusters": 16,
+                "figures": 610,
                 "calibration": "class"
               }
             },
-            "kappa": 0.894937541917558,
+            "kappa": 0.7979552532834376,
             "floor": 0.003072972705812775,
             "flags": [
               "BelowFittedBand",
+              "LineNearGate",
               "AssumedShape"
             ]
           },
@@ -402,35 +380,35 @@
             }
           },
           "e2eMeanSum": {
-            "value": 0.8680151771375593,
+            "value": 1.0669093755271502,
             "unit": "s"
           },
           "concurrency": {
             "fleet": {
-              "value": 16.05275146271193,
+              "value": 22.748670919609452,
               "unit": "requests"
             },
             "prefill": {
-              "value": 1.174302760483006,
+              "value": 1.4874720597357363,
               "unit": "requests"
             },
             "decode": {
-              "value": 11.661932847151087,
+              "value": 16.769713977474673,
               "unit": "requests"
             },
             "decodePerPod": {
-              "value": 5.830966423575544,
+              "value": 8.384856988737337,
               "unit": "requests"
             }
           },
           "cell": {
             "ttft": {
               "statistic": "p90",
-              "value": 0.6166658078722919,
+              "value": 0.7370986335876467,
               "unit": "s",
               "sensitivity": {
-                "lo": 0.5815718320341423,
-                "hi": 0.6938482747096448
+                "lo": 0.6945774346966572,
+                "hi": 0.8235316297938916
               },
               "floor": 0.3410091209416446,
               "flags": [
@@ -440,7 +418,6 @@
                 "RouterHopAssumed",
                 "SpreadBeyondProcessorSharing",
                 "BelowFittedBand",
-                "KVBoundSlots",
                 "AssumedPoissonArrivals",
                 "AssumedA",
                 "AssumedShape"
@@ -448,27 +425,28 @@
             },
             "tpot": {
               "statistic": "mean",
-              "value": 0.0031531536576163205,
+              "value": 0.003932728091146344,
               "unit": "s",
               "band": {
-                "lo": 0.0006307298493710529,
-                "hi": 0.009912477646482962,
-                "blocks": 4,
+                "lo": 0.0021770694155397244,
+                "hi": 0.00817429792198699,
+                "blocks": 31,
                 "calibration": {
-                  "cell": "R=pd,L=short",
+                  "cell": "M=unknown",
                   "statistic": "mean",
-                  "logQuantile": 0.4129,
+                  "logQuantile": 0.4747,
                   "coverage": 0.8,
-                  "heldOutCoverage": 0.732,
-                  "clusters": 6,
-                  "figures": 338,
+                  "heldOutCoverage": 0.801,
+                  "clusters": 16,
+                  "figures": 610,
                   "calibration": "class"
                 }
               },
-              "kappa": 0.894937541917558,
+              "kappa": 0.7979552532834376,
               "floor": 0.003072972705812775,
               "flags": [
                 "BelowFittedBand",
+                "LineNearGate",
                 "AssumedShape"
               ]
             },
@@ -479,76 +457,45 @@
           "load": "80%",
           "label": "80% of knee",
           "shareOfKnee": 0.8,
-          "rate": 29.589807893726192,
+          "rate": 34.11524381196038,
           "ttft": [
             {
               "statistic": "p50",
-              "value": 0.21508641111114746,
-              "unit": "s",
-              "sensitivity": {
-                "lo": 0.16943850896502383,
-                "hi": 0.472658579675795
-              },
-              "floor": 0.05751910677833362,
-              "flags": [
-                "UnvalidatedTTFT",
-                "AssumedVP",
-                "AssumedPromptSpread",
-                "RouterHopAssumed",
-                "SpreadBeyondProcessorSharing",
-                "BelowFittedBand",
-                "KVBoundSlots",
-                "AssumedPoissonArrivals",
-                "AssumedA",
-                "PromptSpreadAbovePeak",
-                "AssumedShape"
-              ]
+              "refused": {
+                "reason": "Saturated",
+                "detail": "the KV pull saturates the 2 decode pods at 34.12 r/s (utilization 1.03)"
+              }
             },
             {
               "statistic": "p90",
-              "value": 1.945304008773421,
-              "unit": "s",
-              "sensitivity": {
-                "lo": 1.8541226601616392,
-                "hi": 2.2309577522059794
-              },
-              "floor": 0.3410091209416446,
-              "flags": [
-                "UnvalidatedTTFT",
-                "AssumedVP",
-                "AssumedPromptSpread",
-                "RouterHopAssumed",
-                "SpreadBeyondProcessorSharing",
-                "BelowFittedBand",
-                "KVBoundSlots",
-                "AssumedPoissonArrivals",
-                "AssumedA",
-                "AssumedShape"
-              ]
+              "refused": {
+                "reason": "Saturated",
+                "detail": "the KV pull saturates the 2 decode pods at 34.12 r/s (utilization 1.03)"
+              }
             }
           ],
           "tpotMean": {
-            "value": 0.0068097159061292385,
+            "value": 0.007545137220023752,
             "unit": "s",
             "band": {
-              "lo": 0,
-              "hi": 0.01792400644484283,
-              "blocks": 4,
+              "lo": 0.0043773070936562785,
+              "hi": 0.013754531481725767,
+              "blocks": 31,
               "calibration": {
-                "cell": "R=pd,L=short",
+                "cell": "M=unknown",
                 "statistic": "mean",
-                "logQuantile": 0.4129,
+                "logQuantile": 0.4747,
                 "coverage": 0.8,
-                "heldOutCoverage": 0.732,
-                "clusters": 6,
-                "figures": 338,
+                "heldOutCoverage": 0.801,
+                "clusters": 16,
+                "figures": 610,
                 "calibration": "class"
               }
             },
-            "kappa": 3.0924064354264353,
+            "kappa": 2.4494678470211295,
             "floor": 0.003072972705812775,
             "flags": [
-              "BelowFittedBand",
+              "LineNearGate",
               "AssumedShape"
             ]
           },
@@ -564,111 +511,89 @@
             }
           },
           "e2eMeanSum": {
-            "value": 2.0745582236547713,
-            "unit": "s"
+            "refused": {
+              "reason": "Saturated",
+              "detail": "the KV pull saturates the 2 decode pods at 34.12 r/s (utilization 1.03)"
+            }
           },
           "concurrency": {
             "fleet": {
-              "value": 61.38577930229454,
-              "unit": "requests"
+              "refused": {
+                "reason": "Saturated",
+                "detail": "the mean TTFT is refused as saturated (the KV pull saturates the 2 decode pods at 34.12 r/s (utilization 1.03)): requests queue without bound, so no mean concurrency holds"
+              }
             },
-            "prefill": {
-              "value": 2.9008159007214376,
-              "unit": "requests"
-            },
-            "decode": {
-              "value": 40.29715426706632,
-              "unit": "requests"
-            },
-            "decodePerPod": {
-              "value": 20.14857713353316,
-              "unit": "requests"
-            }
+            "unbounded": true
           },
           "cell": {
             "ttft": {
               "statistic": "p90",
-              "value": 1.945304008773421,
-              "unit": "s",
-              "sensitivity": {
-                "lo": 1.8541226601616392,
-                "hi": 2.2309577522059794
-              },
-              "floor": 0.3410091209416446,
-              "flags": [
-                "UnvalidatedTTFT",
-                "AssumedVP",
-                "AssumedPromptSpread",
-                "RouterHopAssumed",
-                "SpreadBeyondProcessorSharing",
-                "BelowFittedBand",
-                "KVBoundSlots",
-                "AssumedPoissonArrivals",
-                "AssumedA",
-                "AssumedShape"
-              ]
+              "refused": {
+                "reason": "Saturated",
+                "detail": "the KV pull saturates the 2 decode pods at 34.12 r/s (utilization 1.03)"
+              }
             },
             "tpot": {
               "statistic": "mean",
-              "value": 0.0068097159061292385,
+              "value": 0.007545137220023752,
               "unit": "s",
               "band": {
-                "lo": 0,
-                "hi": 0.01792400644484283,
-                "blocks": 4,
+                "lo": 0.0043773070936562785,
+                "hi": 0.013754531481725767,
+                "blocks": 31,
                 "calibration": {
-                  "cell": "R=pd,L=short",
+                  "cell": "M=unknown",
                   "statistic": "mean",
-                  "logQuantile": 0.4129,
+                  "logQuantile": 0.4747,
                   "coverage": 0.8,
-                  "heldOutCoverage": 0.732,
-                  "clusters": 6,
-                  "figures": 338,
+                  "heldOutCoverage": 0.801,
+                  "clusters": 16,
+                  "figures": 610,
                   "calibration": "class"
                 }
               },
-              "kappa": 3.0924064354264353,
+              "kappa": 2.4494678470211295,
               "floor": 0.003072972705812775,
               "flags": [
-                "BelowFittedBand",
+                "LineNearGate",
                 "AssumedShape"
               ]
             },
-            "mark": "met"
+            "mark": "saturated"
           }
         },
         {
           "load": "100%",
           "label": "100% of knee",
           "shareOfKnee": 1,
-          "rate": 36.98725986715774,
+          "rate": 42.644054764950475,
           "ttft": [
             {
               "statistic": "p50",
               "refused": {
                 "reason": "AboveDecodeOnset",
-                "detail": "36.99 r/s at or above the decode gate's onset 35.75 r/s"
+                "detail": "42.64 r/s at or above the decode gate's onset 40.77 r/s"
               }
             },
             {
               "statistic": "p90",
               "refused": {
                 "reason": "AboveDecodeOnset",
-                "detail": "36.99 r/s at or above the decode gate's onset 35.75 r/s"
+                "detail": "42.64 r/s at or above the decode gate's onset 40.77 r/s"
               }
             }
           ],
           "tpotMean": {
             "refused": {
               "reason": "Saturated",
-              "detail": "rate 36.99 r/s at or above the knee 36.99 r/s"
+              "detail": "rate 42.64 r/s at or above the knee 42.64 r/s, bound by fit top"
             }
           },
           "tpotPercentile": {
             "statistic": "p90",
             "refused": {
               "reason": "Saturated",
-              "detail": "rate 36.99 r/s at or above the knee 36.99 r/s",
+              "detail": "rate 42.64 r/s at or above the knee 42.64 r/s, bound by fit top",
               "flags": [
                 "CoarseTPOTBucket",
                 "HostBoundTPOTTail"
@@ -678,7 +603,7 @@
           "e2eMeanSum": {
             "refused": {
               "reason": "AboveDecodeOnset",
-              "detail": "36.99 r/s at or above the decode gate's onset 35.75 r/s"
+              "detail": "42.64 r/s at or above the decode gate's onset 40.77 r/s"
             }
           },
           "concurrency": {
@@ -695,14 +620,14 @@
               "statistic": "p90",
               "refused": {
                 "reason": "AboveDecodeOnset",
-                "detail": "36.99 r/s at or above the decode gate's onset 35.75 r/s"
+                "detail": "42.64 r/s at or above the decode gate's onset 40.77 r/s"
               }
             },
             "tpot": {
               "statistic": "mean",
               "refused": {
                 "reason": "Saturated",
-                "detail": "rate 36.99 r/s at or above the knee 36.99 r/s"
+                "detail": "rate 42.64 r/s at or above the knee 42.64 r/s, bound by fit top"
               }
             },
             "mark": "saturated"
@@ -711,35 +636,54 @@
         {
           "load": "seen",
           "label": "load seen",
-          "shareOfKnee": 1.1262941379347868,
-          "rate": 41.65853396665036,
+          "shareOfKnee": 0.9765599591926148,
+          "rate": 41.64447638106767,
           "ttft": [
             {
               "statistic": "p50",
               "refused": {
                 "reason": "AboveDecodeOnset",
-                "detail": "41.66 r/s at or above the decode gate's onset 35.75 r/s"
+                "detail": "41.64 r/s at or above the decode gate's onset 40.77 r/s"
               }
             },
             {
               "statistic": "p90",
               "refused": {
                 "reason": "AboveDecodeOnset",
-                "detail": "41.66 r/s at or above the decode gate's onset 35.75 r/s"
+                "detail": "41.64 r/s at or above the decode gate's onset 40.77 r/s"
               }
             }
           ],
           "tpotMean": {
-            "refused": {
-              "reason": "Saturated",
-              "detail": "rate 41.66 r/s at or above the knee 36.99 r/s"
-            }
+            "value": 0.01642380277025371,
+            "unit": "s",
+            "band": {
+              "lo": 0.008754707178935534,
+              "hi": 0.028580712920347175,
+              "blocks": 31,
+              "calibration": {
+                "cell": "M=unknown",
+                "statistic": "mean",
+                "logQuantile": 0.4747,
+                "coverage": 0.8,
+                "heldOutCoverage": 0.801,
+                "clusters": 16,
+                "figures": 610,
+                "calibration": "class"
+              }
+            },
+            "kappa": 6.508594996981164,
+            "floor": 0.003072972705812775,
+            "flags": [
+              "LineNearGate",
+              "AssumedShape"
+            ]
           },
           "tpotPercentile": {
             "statistic": "p90",
             "refused": {
-              "reason": "Saturated",
-              "detail": "rate 41.66 r/s at or above the knee 36.99 r/s",
+              "reason": "TPOTBucketTooWide",
+              "detail": "the decode step is host-bound (the line's intercept and floor at most 3.07 ms, under 5 ms) and the router's TPOT histogram's q bucket is coarse: its tail is host jitter the line does not model, and the bucket grid would set the percentile; pass --assume-tpot-ratio for a flagged answer, or ask for the mean",
               "flags": [
                 "CoarseTPOTBucket",
                 "HostBoundTPOTTail"
@@ -749,32 +693,58 @@
           "e2eMeanSum": {
             "refused": {
               "reason": "AboveDecodeOnset",
-              "detail": "41.66 r/s at or above the decode gate's onset 35.75 r/s"
+              "detail": "41.64 r/s at or above the decode gate's onset 40.77 r/s"
             }
           },
           "concurrency": {
             "fleet": {
               "refused": {
-                "reason": "Saturated",
-                "detail": "at or past the knee requests queue without bound: no mean concurrency holds"
+                "reason": "AboveDecodeOnset",
+                "detail": "the mean TTFT is refused: 41.64 r/s at or above the decode gate's onset 40.77 r/s"
               }
             },
-            "unbounded": true
+            "decode": {
+              "value": 136.7837056595292,
+              "unit": "requests"
+            },
+            "decodePerPod": {
+              "value": 68.3918528297646,
+              "unit": "requests"
+            }
           },
           "cell": {
             "ttft": {
               "statistic": "p90",
               "refused": {
                 "reason": "AboveDecodeOnset",
-                "detail": "41.66 r/s at or above the decode gate's onset 35.75 r/s"
+                "detail": "41.64 r/s at or above the decode gate's onset 40.77 r/s"
               }
             },
             "tpot": {
               "statistic": "mean",
-              "refused": {
-                "reason": "Saturated",
-                "detail": "rate 41.66 r/s at or above the knee 36.99 r/s"
-              }
+              "value": 0.01642380277025371,
+              "unit": "s",
+              "band": {
+                "lo": 0.008754707178935534,
+                "hi": 0.028580712920347175,
+                "blocks": 31,
+                "calibration": {
+                  "cell": "M=unknown",
+                  "statistic": "mean",
+                  "logQuantile": 0.4747,
+                  "coverage": 0.8,
+                  "heldOutCoverage": 0.801,
+                  "clusters": 16,
+                  "figures": 610,
+                  "calibration": "class"
+                }
+              },
+              "kappa": 6.508594996981164,
+              "floor": 0.003072972705812775,
+              "flags": [
+                "LineNearGate",
+                "AssumedShape"
+              ]
             },
             "mark": "saturated"
           }
@@ -782,14 +752,14 @@
       ],
       "verdict": {
         "verdict": "UNDER-PROVISIONED",
-        "summary": "UNDER-PROVISIONED: at the p95 less counting noise load of 41.7 r/s, 1.1x the fleet knee of 37.0 r/s, the fleet saturates; needs 3 prefill + 3 decode (has 2 + 2), 6 decode if the decode knee reads 99% high; the same at f 1 to 1.5 (prefill f 1 assumed at 3 pods).",
+        "summary": "UNDER-PROVISIONED: at the p95 less counting noise load of 41.6 r/s, the fleet runs past its operating point of 36.2 r/s (0.85 of its 42.6 r/s knee); needs 3 prefill + 3 decode (has 2 + 2), 5 decode if the decode knee reads 99% high; the same at f 1 to 1.5 (prefill f 1 assumed at 3 pods).",
         "scope": "fleet",
-        "reason": "2 prefill + 2 decode: 41.66 r/s is 1.1x the fleet knee of 36.99 r/s; TTFT p90 saturated misses 2000.0 ms; TPOT mean saturated misses 30.0 ms. Add decode: decode sets the knee",
+        "reason": "2 prefill + 2 decode: 41.64 r/s is above 0.85 x the fleet knee 42.64 r/s = 36.25 r/s; TTFT p90 saturated misses 2000.0 ms; TPOT mean 16.4 ms meets 30.0 ms. Add decode: decode sets the knee",
         "needed": {
           "prefill": 3,
           "decode": 3,
           "maxReplicas": 32,
-          "decodeAtErrorBound": 6,
+          "decodeAtErrorBound": 5,
           "decodeKneeError": 0.991,
           "minimizes": "gpus",
           "gpusPerReplica": {
@@ -822,7 +792,7 @@
             "decode": 2,
             "holds": false,
             "known": true,
-            "reason": "41.66 r/s is 1.1x the fleet knee of 36.99 r/s; TTFT p90 saturated misses 2000.0 ms; TPOT mean saturated misses 30.0 ms"
+            "reason": "41.64 r/s is above 0.85 x the fleet knee 42.64 r/s = 36.25 r/s; TTFT p90 saturated misses 2000.0 ms; TPOT mean 16.4 ms meets 30.0 ms"
           }
         ]
       },
@@ -831,18 +801,17 @@
         "UnvalidatedTTFT",
         "AssumedVP",
         "AssumedPromptSpread",
+        "LineNearGate",
         "AssumedShape",
-        "ExtrapolatedFill",
-        "BatchBeyondFit",
         "RouterHopAssumed",
         "SpreadBeyondProcessorSharing",
         "BelowFittedBand",
-        "KVBoundSlots",
         "AssumedPoissonArrivals",
         "AssumedA",
         "PromptSpreadAbovePeak",
         "CoarseTPOTBucket",
-        "HostBoundTPOTTail"
+        "HostBoundTPOTTail",
+        "MeasuredFillAbovePriced"
       ],
       "assumed": [
         "V_P 200000 tok/s (--assume-vp)",
@@ -856,8 +825,8 @@
     }
   ],
   "notValidated": [
-    "decode knee: outside its validated region (see its label); inside the region the q32 staircase measured (1000-token prompts, 1000 out, Ca^2 1) it read at most +3%, and outside it, on the 0.6B goldens, 43% to 99% high (docs/proposals/slo-capacity-planner.md, Measured on the goldens)",
-    "TTFT is not a bound, and is validated only where its figure says so: at the assumed prompt cv 2 it read 1.1x to 4.1x the router's percentile on the P2 recordings; at the sent spread (cv 0.06) up to 33% under it. V_P ASSUMED. a ASSUMED.",
+    "decode knee: outside its validated region (see its label); inside the region the q32 staircase measured (1000-token prompts, 1000 out, Ca^2 1) it read at most +10%, and outside it, on the 0.6B goldens, 30% to 91% high, sized as 99% high (docs/proposals/slo-capacity-planner.md, Measured on the goldens)",
+    "TTFT is not a bound, and is validated only where its figure says so: at the assumed prompt cv 2 it read 1.2x to 4.1x the router's percentile on the P2 recordings; at the sent spread (cv 0.06) up to 33% under it. V_P ASSUMED. a ASSUMED.",
     "e2e mean is a sum, TTFT mean + (OL - 1) x TPOT mean, not a percentile; in system is the rate times it (Little's law), the requests in the system on average"
   ],
   "exitCode": 0,
@@ -870,12 +839,12 @@
   "models": {
     "ttft": {
       "model": "",
-      "class": "R=pd M=unknown A=unknown B=unknown P=none F=none T=none N=multi X=unknown L=short",
+      "class": "R=pd M=unknown A=unknown B=unknown P=none F=lo T=none N=multi X=unknown L=short",
       "reason": "classic: v2nl-line without modes abstained (the experimental TTFT model rank-mixture-nl-line fits against the router's measured TTFT mean and p90 and the prefill ranks' own rates on stationary steps: of the fit window's 16 steps, 16 read no router TTFT, 0 no prefill rank's rate and 0 were not stationary)"
     },
     "tpot": {
       "model": "",
-      "class": "R=pd M=unknown A=unknown B=unknown P=none F=none T=none N=multi X=unknown L=short",
+      "class": "R=pd M=unknown A=unknown B=unknown P=none F=lo T=none N=multi X=unknown L=short",
       "reason": "classic: no TPOT model validated for this class"
     }
   }

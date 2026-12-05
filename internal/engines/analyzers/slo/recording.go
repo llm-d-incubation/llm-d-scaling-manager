@@ -95,27 +95,32 @@ func (a *Analyzer) SlopeHoldFor() time.Duration { return a.slopeHoldFor }
 // SetSwitchesForReplay sets the package's replay switches by name: the test
 // seam a replay drives one named change through (analyzer-learner.md, 2.5).
 // The switches are SwitchBatchCapAdmission, SwitchBatchCapPerRank,
-// SwitchCapAtStepBudget,
+// SwitchCapAtStepBudget, SwitchPlannerKVTier,
 // SwitchITLReadsSettle, SwitchITLWaitsAfterRestart,
 // SwitchITLKeepsSettleThroughMissingRow, SwitchITLReadsFinitePodMean,
 // SwitchITLRestartUnderName, SwitchITLIdleOnEvidence and
 // SwitchITLForgetReachesTheLine, SwitchITLOneSidedAtCap, SwitchTTFTPrice,
 // SwitchTTFTMeasuredSpread, SwitchTTFTMeasuredTransfer, SwitchTTFTPullWork,
 // SwitchTTFTPrefixAttention, SwitchTTFTComputedHit, SwitchTTFTTierLoad,
+// SwitchTTFTFallbackBand, SwitchTTFTFallbackBelowFloor, SwitchAlwaysAnswer,
 // SwitchTTFTTierKVWait, SwitchTTFTPSByEngine, SwitchTTFTCachedTokenCost,
 // SwitchTTFTProcessorSharing,
 // SwitchTTFTRouterWait, SwitchTTFTRouterWaitInPrefill, SwitchTTFTPSOnsets,
 // SwitchTTFTDecodeGateCharge, SwitchTTFTImbalanceAcrossCounts,
 // SwitchTTFTLowLoadDecodeTTFT, SwitchTTFTHopUnqueued, SwitchTTFTHopWindowMeans,
+// SwitchTTFTStreamSplit,
 // SwitchTTFTDecodeSpeculatingHeld, SwitchTTFTJointInputs,
-// SwitchTTFTPromptSupport, SwitchSpecAcceptedAtMostK,
+// SwitchTTFTPromptSupport, SwitchTTFTChunkedTailPS, SwitchTTFTPrefillQueueTail,
+// SwitchTTFTPrefillV3,
+// SwitchSpecAcceptedAtMostK,
 // SwitchKVPerRequestOutputDispersion, SwitchV2Inputs,
-// SwitchV2EmptyGateAbstains, SwitchV2HeldOutFoldSpread, SwitchLatencyEstimates,
+// SwitchV2EmptyGateAbstains, SwitchV2HeldOutFoldSpread, SwitchV2ShareLoadCurve,
+// SwitchLatencyEstimates,
 // SwitchV2NLLine, SwitchV2KVHold, SwitchV2RemainderSpread,
 // SwitchClassTable, SwitchV2WindowEvidence, SwitchTPOTBelowBand,
 // SwitchOnlineLatency, SwitchV2MeasuredShape, SwitchV2FitP90Closure, SwitchV2KVWaitMean,
 // SwitchV2PerRequestSlope, SwitchV2SlowestPod, SwitchV2Structural and
-// SwitchV2StructuralLevel; a name it
+// SwitchV2StructuralLevel and SwitchV2AggChunked; a name it
 // does not know is an error, and sets nothing. Never called on a production
 // path; a test holds that.
 func (a *Analyzer) SetSwitchesForReplay(switches map[string]bool) error {
@@ -152,6 +157,9 @@ func (a *Analyzer) switchFields() map[string]*bool {
 		// Issue llm-d-incubation/llm-d-scaling-manager#302: the price's cap
 		// held to the step budget's batch. Off from the constructor.
 		SwitchCapAtStepBudget: &a.capAtStepBudget,
+		// Shared knee, step 4: the CPU KV tier's hit at the rate priced
+		// lowers the prefill knee (kv_tier.go). Off from the constructor.
+		SwitchPlannerKVTier: &a.plannerKVTier,
 
 		// Learner PR 4a: the line on the settle tracker (settle.go).
 		SwitchITLReadsSettle:                  &a.itlReadsSettle,
@@ -191,6 +199,9 @@ func (a *Analyzer) switchFields() map[string]*bool {
 		SwitchTTFTPrice:            &a.ttftPrice,
 		SwitchTTFTMeasuredSpread:   &a.ttftMeasuredSpread,
 		SwitchTTFTPromptSupport:    &a.ttftPromptSupport,
+		SwitchTTFTChunkedTailPS:    &a.ttftChunkedTailPS,
+		SwitchTTFTPrefillQueueTail: &a.ttftPrefillQueueTail,
+		SwitchTTFTPrefillV3:        &a.ttftPrefillV3,
 		SwitchTTFTMeasuredTransfer: &a.ttftMeasuredTransfer,
 		SwitchTTFTQuietTransfer:    &a.ttftQuietTransfer,
 		// The KV pull's work, not its stretched time, from each decode row
@@ -205,6 +216,15 @@ func (a *Analyzer) switchFields() map[string]*bool {
 		// attention over every tier's cached context, planner-only
 		// (ttft.go).
 		SwitchTTFTTierLoad: &a.ttftTierLoad,
+		// The TTFT fallback with a band where the model refuses for want of
+		// V_P or a (ttft.go).
+		SwitchTTFTFallbackBand: &a.ttftFallbackBand,
+		// The TTFT fallback in place of TargetBelowFloor on a lower bound of
+		// V_P (ttft.go).
+		SwitchTTFTFallbackBelowFloor: &a.ttftFallbackBelowFloor,
+		// A refused rate answered at its band's safe edge, planner-only
+		// (ttft.go).
+		SwitchAlwaysAnswer: &a.alwaysAnswer,
 		// The engine's measured wait for a cached KV in place of the
 		// transfer's seconds, planner-only (ttft.go).
 		SwitchTTFTTierKVWait: &a.ttftTierKVWait,
@@ -250,6 +270,9 @@ func (a *Analyzer) switchFields() map[string]*bool {
 		// The router hop read on its windows' means, planner-only, off by
 		// default (ttft.go).
 		SwitchTTFTHopWindowMeans: &a.ttftHopWindowMeans,
+		// The non-streamed requests priced apart from the TTFT, planner-only,
+		// off by default (ttft.go).
+		SwitchTTFTStreamSplit: &a.ttftStreamSplit,
 		// A prefill variant sized on TTFT, the joint a₀ where P1 refused a,
 		// off by default (ttft_prefill_ask.go,
 		// llm-d-incubation/llm-d-scaling-manager#131).
@@ -284,6 +307,12 @@ func (a *Analyzer) switchFields() map[string]*bool {
 		// v2 at the structural TTFT's level (model_learners.go). Off from
 		// the constructor.
 		SwitchV2StructuralLevel: &a.v2StructuralLevel,
+		// The aggregated chunked TTFT (model_learners.go). Off from the
+		// constructor.
+		SwitchV2AggChunked: &a.v2AggChunked,
+		// v2's share profile at the load asked (model_learners.go). Off
+		// from the constructor.
+		SwitchV2ShareLoadCurve: &a.v2ShareLoadCurve,
 		// The capacity planner's latency estimates beside a refused figure
 		// (latency_estimates.go). Off from the constructor.
 		SwitchLatencyEstimates: &a.latencyEstimates,

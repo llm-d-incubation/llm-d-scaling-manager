@@ -214,17 +214,16 @@ figure has, not the most. The measured accuracy per figure is on
 
 The models above apply to any LLM only if the scaling manager knows what kind
 of engine it is pricing. It reads that from the engine's own configuration and
-metrics. One exception remains: without a model config, the planner falls back
-to fragments of the model's name to raise the hybrid and MLA attention flags,
-and keeps a hybrid flag raised by name even when a config reads full
-attention. No figure's value changes, but a flag raised by name puts the
-figure outside the validated region. Removing the name fallback is issue #541.
+metrics, never from the model's name. Without a model config the attention
+kind reads `unknown`, and the planner raises neither the hybrid nor the MLA
+attention flag: supply the config (`--model-config`, or the `model-config`
+annotation) to have them.
 
 | Class | Read from | What it changes today |
 | --- | --- | --- |
 | Attention kind: full, sliding window, MLA, hybrid | the model's `config.json` (the [`model-config` annotation](../reference/configuration.md#seeds-the-learners-replace) in the controller; `--model-config` in the planner) | reported; in the planner, MLA and hybrid put figures outside the validated region |
-| MoE class: dense, MoE with or without expert parallelism | the same `config.json`, and the engine's flags | reported beside the engine |
-| Whether the step budget binds (the engine's token limit per step, `--max-num-batched-tokens`) | vLLM's `vllm:iteration_tokens_total` | reported; the planner also caps the batch per rank at the budget itself |
+| MoE class: dense, MoE with or without expert parallelism | the same `config.json`, and the engine's flags | reported beside the engine; in the planner, a MoE model with more than one data-parallel rank carries the `MoEDataParallel` note, with or without expert parallelism |
+| Whether the step budget binds (the engine's token limit per step, `--max-num-batched-tokens`) | vLLM's `vllm:iteration_tokens_total` | reported, `unknown` on a decode pool that chunked no prompt (its steps never count past the budget); the planner also caps the batch per rank at the budget itself, whatever this reads |
 | Host-bound decode step | the line's fixed cost `B` and the lowest step time measured, both under 5 ms | the planner refuses a TPOT percentile read off coarse router buckets |
 | Role (prefill or decode) | the engine's own signals | behind a controller switch, off by default: labels decide |
 

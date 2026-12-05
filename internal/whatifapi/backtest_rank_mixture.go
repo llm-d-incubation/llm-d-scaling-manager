@@ -301,6 +301,11 @@ type rankMixtureSwitches struct {
 	// (whatif.RankMixtureSwitches.IdentSpread):
 	// BacktestRequest.RankMixtureIdentSpread.
 	identSpread bool
+	// shareLoadCurve prices v2's share profile at the load asked
+	// (whatif.RankMixtureSwitches.ShareLoadCurve):
+	// BacktestRequest.RankMixtureShareLoadCurve, the planner's default
+	// where absent (whatif.DefaultRankMixtureShareLoadCurve).
+	shareLoadCurve bool
 	// agg fits the aggregated model whatif.QueueRankMixtureAgg
 	// (BacktestRequest.TTFTModel) on the aggregated pods' engine flags
 	// aggEngine (BacktestRequest.AggregatedEngine).
@@ -309,7 +314,18 @@ type rankMixtureSwitches struct {
 	// aggStructural is the aggregated model's structural level
 	// (BacktestRequest.RankMixtureAggStructural), validated already.
 	aggStructural whatif.AggStructuralMode
+	// aggChunked is the aggregated model's chunked-prefill step form
+	// (whatif.RankMixtureSwitches.AggChunked):
+	// BacktestRequest.RankMixtureAggChunked, the planner's default where
+	// absent (whatif.DefaultRankMixtureAggChunked).
+	aggChunked bool
 }
+
+// aggChunkedDefault is the aggregated model's chunked form where no request
+// states it: the planner's default, whatif.DefaultRankMixtureAggChunked. A
+// variable so that a test of the aggregated model's own forms can turn it
+// off for the main view and the day plan, which take no such request.
+var aggChunkedDefault = whatif.DefaultRankMixtureAggChunked
 
 // rankMixtureSwitchesOf is the switches req turns on. The server has set
 // an absent rankMixtureStratified to its own default; the CLI's backtest
@@ -333,9 +349,11 @@ func rankMixtureSwitchesOf(req BacktestRequest) rankMixtureSwitches {
 		structuralLevel:  level,
 		levelByDefault:   byDefault,
 		identSpread:      req.RankMixtureIdentSpread,
+		shareLoadCurve:   stratifiedOf(req.RankMixtureShareLoadCurve, whatif.DefaultRankMixtureShareLoadCurve),
 		agg:              req.TTFTModel == string(whatif.QueueRankMixtureAgg),
 		aggEngine:        aggEngineOf(req.AggregatedEngine),
-		aggStructural:    aggStructuralOf(req.RankMixtureAggStructural)}
+		aggStructural:    aggStructuralOf(req.RankMixtureAggStructural),
+		aggChunked:       stratifiedOf(req.RankMixtureAggChunked, aggChunkedDefault)}
 }
 
 // aggStructuralOf is the structural level s names, off where it names
@@ -381,10 +399,10 @@ func (sw rankMixtureSwitches) options(slots int) whatif.RankMixtureOptions {
 func (sw rankMixtureSwitches) shared() whatif.RankMixtureSwitches {
 	return whatif.RankMixtureSwitches{FitSteps: sw.fitSteps, Stratified: sw.stratified, NLLine: sw.nlLine,
 		KVHold: sw.kvHold, RemainderSpread: sw.remainderSpread, RemainderServer: sw.remainderServer, MinFitWindow: sw.minFitWindow,
-		CoordinatorParts: sw.coordinatorParts && sw.nlLine, Agg: sw.agg, Engine: sw.aggEngine, AggStructural: sw.aggStructural, HeldOutFoldSpread: whatif.DefaultRankMixtureHeldOutFoldSpread,
+		CoordinatorParts: sw.coordinatorParts && sw.nlLine, Agg: sw.agg, Engine: sw.aggEngine, AggStructural: sw.aggStructural, AggChunked: sw.agg && sw.aggChunked, HeldOutFoldSpread: whatif.DefaultRankMixtureHeldOutFoldSpread,
 		MeasuredShape: sw.measuredShape, FitP90Closure: sw.fitP90Closure,
 		KVWaitMean: sw.kvWaitMean, PerRequestSlope: sw.perRequestSlope, SlowestPod: sw.slowestPod, Structural: sw.structural,
-		StructuralLevel: sw.structuralLevel, IdentSpread: sw.identSpread}
+		StructuralLevel: sw.structuralLevel, IdentSpread: sw.identSpread, ShareLoadCurve: sw.shareLoadCurve}
 }
 
 // fallback is sw for the table's fallback model f, fitted in the place of
@@ -586,7 +604,8 @@ func (rq *rankMixtureQ) priceStep(st whatif.MixtureStep, stepSeconds float64, te
 			qs = append(qs, q)
 		}
 	}
-	mean, quant := m.DrawStats(d, qs...)
+	f := m.AggChunkedStats(d, qs...)
+	mean, quant := f.Mean, f.Quantiles
 	if s := aggStructuralOfModel(m); s != nil {
 		level, ok := s.Level(st)
 		switch {

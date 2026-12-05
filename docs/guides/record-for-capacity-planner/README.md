@@ -325,7 +325,7 @@ vllm:request_prompt_tokens_sum
 vllm:request_prompt_tokens_count vllm:request_prompt_tokens_bucket vllm:request_generation_tokens_sum
 vllm:request_generation_tokens_count vllm:request_generation_tokens_bucket vllm:prefix_cache_hits_total
 vllm:prefix_cache_queries_total vllm:external_prefix_cache_hits_total vllm:external_prefix_cache_queries_total
-vllm:prompt_tokens_cached_by_source_total vllm:request_prefill_kv_computed_tokens_sum
+vllm:prompt_tokens_cached_by_source_total vllm:prompt_tokens_by_source_total vllm:request_prefill_kv_computed_tokens_sum
 vllm:request_prefill_kv_computed_tokens_bucket vllm:request_inference_time_seconds_sum
 vllm:request_inference_time_seconds_count vllm:time_to_first_token_seconds_sum
 vllm:time_to_first_token_seconds_count vllm:time_to_first_token_seconds_bucket
@@ -337,7 +337,8 @@ vllm:nixl_xfer_time_seconds_sum vllm:nixl_xfer_time_seconds_count vllm:nixl_byte
 vllm:request_prefill_time_seconds_bucket vllm:request_decode_time_seconds_bucket
 vllm:nixl_xfer_time_seconds_bucket
 vllm:kv_offload_load_bytes_total vllm:kv_offload_load_time_total vllm:kv_offload_tiering_read_bytes_total
-vllm:kv_offload_tiering_read_time_total vllm:num_preemptions_total
+vllm:kv_offload_tiering_read_time_total vllm:kv_offload_store_bytes_total vllm:kv_offload_store_time_total
+vllm:kv_offload_config_info vllm:num_preemptions_total
 vllm:spec_decode_num_accepted_tokens_total vllm:e2e_request_latency_seconds_sum
 vllm:e2e_request_latency_seconds_count http_request_duration_seconds_sum http_request_duration_seconds_count
 sglang:token_usage sglang:max_total_num_tokens sglang:inter_token_latency_seconds_sum
@@ -376,6 +377,9 @@ llm_d_epp_request_output_tokens_bucket llm_d_epp_prefix_predicted_cached_tokens_
 kube_pod_info kube_pod_owner kube_replicaset_owner kube_pod_labels kube_pod_status_phase
 kube_pod_status_ready kube_pod_status_ready_time kube_pod_created kube_pod_start_time
 kube_pod_deletion_timestamp kube_pod_container_resource_requests kube_node_labels
+kube_pod_container_resource_limits container_cpu_usage_seconds_total
+container_cpu_cfs_throttled_periods_total container_cpu_cfs_periods_total
+container_memory_working_set_bytes container_memory_rss
 kube_deployment_spec_replicas kube_pod_container_info kube_deployment_annotations
 kube_horizontalpodautoscaler_info kube_horizontalpodautoscaler_labels
 kube_horizontalpodautoscaler_spec_min_replicas kube_horizontalpodautoscaler_spec_max_replicas
@@ -833,7 +837,7 @@ capacity-planner generate -in run.capture.jsonl.gz -o run.jsonl.gz
 | `--batch-cap` | The engine's batch cap (`--max-num-seqs`, or `--max-running-requests`). Warned about when `--engine-args` sets it too. |
 | `--gpus-per-replica`, `--accelerator` | Stand-ins where kube-state-metrics gives no GPU request or node label. |
 | `--vllm-version`, `--engine-image` | The vLLM release the engines run, as `0.34`, or their image, whose `vllm-openai` tag names it. Stand-ins where kube-state-metrics shows neither; see [The vLLM release](#the-vllm-release). |
-| `--model-config` | The served model's `config.json`, or the checkpoint directory holding it. Its attention kind (full, sliding window, MLA, hybrid) and MoE class (dense, MoE with or without expert parallelism) are recorded with every variant and named beside the engine in the answers. Reported, not priced. The window's variants must all serve that one model. An answer from `--recording` takes the same flag, and reads a `config.json` beside the recording when it is not given. It moves no figure's value, but the `MLAAttention` and `HybridAttention` flags then follow the config, so a figure can read outside the validated region where the name said nothing (or inside, where only an MLA name match put it outside). A sliding window is read as vLLM serves it: on every layer unless `layer_types` or `max_window_layers` say otherwise. |
+| `--model-config` | The served model's `config.json`, or the checkpoint directory holding it. Its attention kind (full, sliding window, MLA, hybrid) and MoE class (dense, MoE with or without expert parallelism) are recorded with every variant and named beside the engine in the answers. Reported, not priced. The window's variants must all serve that one model. An answer from `--recording` takes the same flag, and reads a `config.json` beside the recording when it is not given. It moves no figure's value, but the `MLAAttention` and `HybridAttention` flags are raised only from a config, so a figure can read outside the validated region once it is given. A sliding window is read as vLLM serves it: on every layer unless `layer_types` or `max_window_layers` say otherwise. |
 | `--bearer-token-file` | A file holding a bearer token. Sent over https only, to Prometheus' own host only, never on a redirect elsewhere. Refused with an http URL, or when the file is empty. |
 | `--ca-file` | A PEM file of the CAs that sign an https Prometheus' certificate, trusted in place of the system's. Refused with an http URL. |
 | `--insecure-skip-verify` | Do not verify the certificate. Warned about on stderr. Refused with an http URL. |
@@ -976,7 +980,7 @@ capacity-planner slo-to-rate     --recording run.jsonl.gz --tpot 4ms --ttft 200m
 
 - **Treat every TTFT figure as unvalidated.** Each prints `UNVALIDATED`, and it
   is not a bound. At the assumed prompt `cv` 2, which is what the CLI prints
-  for rows with no computed-token histogram, it read 1.1x to 4.1x the router's
+  for rows with no computed-token histogram, it read 1.2x to 4.1x the router's
   percentile on the validation recordings; at the spread the load generator
   sent (`cv` 0.06) up to 33% under it. Do not size from it yet.
 - **Read the `assumed` row first.** It names each input the recording did not

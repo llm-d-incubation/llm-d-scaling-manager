@@ -207,9 +207,11 @@ type ThroughputSnapshot struct {
 	// HeldSeconds is, for a window put aside, how long the floor has held a
 	// fleet on it in serving time (stashedThroughput.heldFor).
 	HeldSeconds float64 `json:"heldSeconds,omitempty"`
-	// Held is, for the busy-share bound's window only (prefill_busy_share.go),
-	// its held figure. A document written before the field restores the
-	// window alone, and a build before it ignores the field.
+	// Held is, for the busy-share bound's window (prefill_busy_share.go) and
+	// the KV transfer-capacity window (kv_transfer.go, in bytes a second
+	// with no prompt) only, its held figure. A document written before the
+	// field restores the window alone, and a build before it ignores the
+	// field.
 	Held *HeldBoundSnapshot `json:"held,omitempty" learnrec:"omitzero"`
 }
 

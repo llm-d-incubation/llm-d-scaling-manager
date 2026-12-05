@@ -376,8 +376,9 @@ type ReportDecodeUse struct {
 	// KVSpread is how unevenly the window's decode pods were filled
 	// (DecodeKVSpreadOf): a measurement of the fleet that ran, the same on
 	// every shape and every fleet asked. It is reported, not priced: KVFill
-	// is the fill the model predicts at the load (whatif.FillAtRate), not a
-	// measured mean, and nothing reads KVSpread to price it. Nil where no
+	// is the fill the model predicts at the load (whatif.FillAtRate), held
+	// to no less than the mean the fleet judged measured there
+	// (HoldFillToMeasured), and nothing reads KVSpread to price it. Nil where no
 	// cycle read two decode pods filled to MinKVSpreadFill.
 	KVSpread *ReportKVSpread `json:"kvSpread,omitempty"`
 }
@@ -591,6 +592,11 @@ type ReportNeeded struct {
 	Alternatives []FleetCounts `json:"alternatives,omitempty"`
 	Unmet        string        `json:"unmet,omitempty"`
 	MaxReplicas  int           `json:"maxReplicas"`
+	// Flags is FlagSLOUnmetAtMax where no fleet within MaxReplicas holds and
+	// the planner answers every figure (AlwaysAnswerer): the counts are
+	// then MaxReplicas of each role searched, the need above them, and
+	// Unmet still names the role that fell short.
+	Flags []string `json:"flags,omitempty"`
 	// DecodeAtErrorBound is the decode replicas the load needs when the
 	// decode knee reads as high as its validation allows, DecodeKneeError
 	// (a share: the envelope row's upper error, or the 0.6B goldens' upper
@@ -732,6 +738,7 @@ func (s *Server) report(ctx context.Context, req ReportRequest) (*ReportResponse
 	// The source's self-check was read before this report stated anything.
 	out.SelfCheck = e.doc.SelfCheck.RanWithout(&Stated{Assume: q.Assume, ArrivalCV2: q.ArrivalCV2})
 	out.WithholdOverOnMeasured(e.series, e.latency)
+	out.HoldFillToMeasured(e.series)
 	out.AttachKVSpread(e.series)
 	out.JudgeTrust()
 	estimates := s.estimates
@@ -832,6 +839,12 @@ func ReportQueryOf(req ReportRequest) (ReportQuery, error) {
 		q.Headroom = *req.Headroom
 	}
 	if o := req.SLO; o != nil {
+		if o.E2E != nil {
+			// The report judges the streamed TTFT and the TPOT against what
+			// was measured; nothing measured is judged on the non-streamed
+			// requests' end-to-end time.
+			return q, InputErrorf("slo.e2e: the report reads no end-to-end target; plan, size and day plan price it")
+		}
 		var err error
 		if q.TTFT, err = reportTarget("slo.ttft", o.TTFT); err != nil {
 			return q, err

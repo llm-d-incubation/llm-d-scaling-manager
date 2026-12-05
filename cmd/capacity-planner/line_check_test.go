@@ -190,9 +190,12 @@ const goldenDir = "../../internal/engines/analyzers/learnreplay/testdata/goldens
 // the page quotes, not a pass mark. ols-sweep, the worked example, holds its
 // line, at another shape: its synthetic rows hold 8 requests at every fill, so
 // a row reads more KV a request than the window it is priced from. The
-// staircase's B off reads the opposite: its line predicts half the
-// tokens read. It is the line the planner refuses, PinnedDefaultB, so no
-// answer rests on it, and the check prints all the same.
+// staircases' B off and C on hold their lines: on the decode line the
+// planner reads since v0.14.1 (saturation.SwitchITLLineMeanFillSEGate) each
+// forms a line of its own, which reads their rows within 3%. Gated on the
+// fill's spread they were pinned on the default intercept (PinnedDefaultB),
+// a line that predicted half the tokens read (51.8% and 63.0% off, a
+// mismatch), and ols-sweep read 4.6% off, three-pods 2.6%.
 func TestLineCheck_OnTheGoldens(t *testing.T) {
 	fallbackOff(t)
 	cases := []struct {
@@ -201,10 +204,10 @@ func TestLineCheck_OnTheGoldens(t *testing.T) {
 		compared int
 		median   float64
 	}{
-		{"ols-sweep", checkOtherShape, 10, 4.6},
-		{"ttft-three-pods", checkOK, 57, 2.6},
-		{"ttft-staircase-b-off", checkMismatch, 36, 51.8},
-		{"ttft-staircase-c-on", checkMismatch, 26, 63.0},
+		{"ols-sweep", checkOtherShape, 10, 2.2},
+		{"ttft-three-pods", checkOK, 57, 4.3},
+		{"ttft-staircase-b-off", checkOK, 36, 2.6},
+		{"ttft-staircase-c-on", checkOK, 26, 2.4},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

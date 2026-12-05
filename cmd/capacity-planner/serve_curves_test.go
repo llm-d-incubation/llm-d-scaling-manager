@@ -366,9 +366,11 @@ func TestServeListenAllInContainerRefused(t *testing.T) {
 
 // Plans priced at once on one inputs entry share its replayed state: under
 // -race, nothing they price writes it, and each gets its own scenario's
-// answer.
+// answer. The server admits the four plans at once whatever GOMAXPROCS is:
+// at its default of GOMAXPROCS plans, a machine of 2 or 3 CPUs answered
+// one of them 503, which this test is not about.
 func TestServeConcurrentPlans(t *testing.T) {
-	h, _ := servedAPI(t)
+	h, _ := servedAPIPlans(t, 4)
 	in, _ := apiInputs(t, h, "short.jsonl.gz", "")
 	plan := func(rate float64) whatifapi.PlanRequest {
 		return whatifapi.PlanRequest{InputsID: in.InputsID, Assume: &whatifapi.Assume{VP: fp(130000)},

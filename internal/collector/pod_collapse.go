@@ -408,6 +408,20 @@ func mergePodInstances(group []domain.ReplicaMetrics) domain.ReplicaMetrics {
 		})
 	pod.CachedTokenRateBySource = mergeSources(group)
 	pod.KVTransferRates = mergeTransfers(group)
+	pod.KVTierTokens, pod.KVTierBytes = mergeTierSizes(group)
+	// The /dev/shm mount is the Pod's, read beside any rank's tier.
+	for _, m := range group {
+		if m.DevShmKnown {
+			pod.DevShmKnown, pod.DevShmMemory, pod.DevShmSizeLimit = true, m.DevShmMemory, m.DevShmSizeLimit
+			break
+		}
+	}
+	pod.ExternalKVTransferTokenRate, pod.ExternalKVTransferTokenRateKnown = mergeKnownSum(group,
+		func(m domain.ReplicaMetrics) (float64, bool) {
+			return m.ExternalKVTransferTokenRate, m.ExternalKVTransferTokenRateKnown
+		})
+	pod.KVFetchInProgress, pod.KVFetchInProgressKnown = mergeKnownSum(group,
+		func(m domain.ReplicaMetrics) (float64, bool) { return m.KVFetchInProgress, m.KVFetchInProgressKnown })
 	mergeFrontend(&pod, group)
 
 	pod.Metadata = mergeMetadata(group)

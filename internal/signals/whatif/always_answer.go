@@ -1,0 +1,224 @@
+package whatif
+
+import "slices"
+
+// Always answer (slo.SwitchAlwaysAnswer, off by default): a rate question the
+// model refuses is answered anyway, at its band's safe edge, so a sizer
+// reading it asks for more replicas, never fewer. The refusal is not lost:
+// its reason is a flag (RefusedReason), with AnsweredRefusal beside it, and
+// the band is wider than a priced figure's.
+//
+//   - TargetBelowFloor, TargetNearFloor: no rate at this count is known to
+//     meet the target, so the rate is 0, flagged SLOBelowFloor, its band
+//     from 0 to the role's at-least rate. A sizer then reads a larger
+//     count; where none answers above 0 it reads none in its search.
+//   - Any other refusal where the role has an at-least rate (a knee priced
+//     from a lower bound of V_P, the served peak, or a figure already at its
+//     own safe edge): that rate over AlwaysAnswerFactor, flagged
+//     AtLeastFromKnee, its band from that rate over the factor again to the
+//     at-least rate itself.
+//   - Nothing known: 0, flagged NothingKnown, its band [0, 0].
+//
+// An InvalidInput refusal is a usage error, and a TokenGapPercentile one a
+// question shape the model does not ask (a percentile of the token gap),
+// not a model's gap: each stands (Stands).
+//
+// A latency the model refuses at a rate is answered by the same rule turned
+// over, its safe edge the higher latency (AnswerRefusedLatency).
+
+// AlwaysAnswerFactor is the factor a stood-in rate is held under its role's
+// at-least rate by, and its band's lower side under that again: the TTFT
+// fallback's calibrated band (TTFTFallbackBand), the widest a rate figure of
+// this package carries.
+var AlwaysAnswerFactor = TTFTFallbackBand.Factor
+
+const (
+	// AnsweredRefusal is a rate the model refused, answered at the band's
+	// safe edge (AnswerRefused); the refusal's reason is a flag beside it.
+	AnsweredRefusal Flag = "AnsweredRefusal"
+	// SLOBelowFloor is a rate of 0 in place of TargetBelowFloor or
+	// TargetNearFloor: no rate at this count is known to meet the target.
+	SLOBelowFloor Flag = "SLOBelowFloor"
+	// AtLeastFromKnee is a rate held under the role's at-least rate by
+	// AlwaysAnswerFactor, in place of a refusal.
+	AtLeastFromKnee Flag = "AtLeastFromKnee"
+	// NothingKnown is a rate of 0 in place of a refusal with no at-least
+	// rate to stand on.
+	NothingKnown Flag = "NothingKnown"
+	// SLOUnmetAtMax is a replica count a sizer answers where no count it
+	// searched meets the targets at their safe edges: the largest it tried.
+	// The true need is above it.
+	SLOUnmetAtMax Flag = "SLOUnmetAtMax"
+)
+
+// RefusedReason is the flag naming the refusal an answer stands in for.
+func RefusedReason(r Reason) Flag { return Flag("Refused" + string(r)) }
+
+// Stands reports whether a refusal for r stands with always answer on: an
+// input error (InvalidInput) or a question shape the model does not answer
+// (TokenGapPercentile). Every other reason is a model's gap, answered.
+func Stands(r Reason) bool { return r == InvalidInput || r == TokenGapPercentile }
+
+// AnswerRefused is r where r is not a refusal, or one that Stands; any
+// other refusal is answered at its safe edge (see above). atLeast is the
+// highest rate the role is known to carry, in the result's unit, 0 where
+// none is known. The answer's basis carries atLeast as the TTFT knee where
+// ttft is set, so a fleet's operating point reads it.
+func AnswerRefused(r Result, atLeast float64, ttft bool) Result {
+	u, ok := r.(Unanswerable)
+	if !ok || Stands(u.Reason) {
+		return r
+	}
+	if !Finite(atLeast) || atLeast < 0 {
+		atLeast = 0
+	}
+	a := Answer{Flags: addFlags(slices.Clone(u.Flags), AnsweredRefusal, RefusedReason(u.Reason))}
+	if ttft {
+		a.Basis.TTFT = &TTFTBasis{KneeRate: atLeast}
+	}
+	switch {
+	case u.Reason == TargetBelowFloor || u.Reason == TargetNearFloor:
+		a.Flags = addFlags(a.Flags, SLOBelowFloor)
+		a.Band = &Interval{Lo: 0, Hi: atLeast}
+	case atLeast > 0:
+		a.Value = atLeast / AlwaysAnswerFactor
+		a.Flags = addFlags(a.Flags, AtLeastFromKnee)
+		a.Band = &Interval{Lo: a.Value / AlwaysAnswerFactor, Hi: atLeast}
+	default:
+		a.Flags = addFlags(a.Flags, NothingKnown)
+		a.Band = &Interval{}
+	}
+	return a
+}
+
+// UnboundedLatency is the latency, in seconds, an answer stands at where
+// nothing bounds it from above (AnswerRefusedLatency): about eleven days,
+// past every target, and finite, so that it can be written on the wire.
+const UnboundedLatency = 1e6
+
+const (
+	// LatencyAtLeast is a latency answered from the latency the model
+	// prices at a lower rate (AtLeastLatency), a lower bound of the one
+	// refused, since a latency rises with the rate.
+	LatencyAtLeast Flag = "LatencyAtLeast"
+	// LatencyUnbounded is a latency answered at UnboundedLatency: past the
+	// role's capacity, or with nothing known.
+	LatencyUnbounded Flag = "LatencyUnbounded"
+)
+
+// PastCapacity reports whether r is a refusal of a rate past what the role
+// serves: a latency there has no upper bound.
+func PastCapacity(r Reason) bool {
+	switch r {
+	case Saturated, AboveDecodeOnset, PastLowerBoundKnee, NoCapacity, NoBatchCap, TooManySlots, KVBelowContext:
+		return true
+	}
+	return false
+}
+
+// AnswerRefusedLatency is r where r is not a refusal, or an InvalidInput
+// one; any other refusal of a latency is answered at its safe edge, the
+// higher latency, flagged AnsweredRefusal and Refused<Reason>. atLeast is a
+// latency the role is known to reach at the rate (AtLeastLatency), 0 where
+// none is known.
+//
+//   - Past capacity (PastCapacity): UnboundedLatency, flagged
+//     LatencyUnbounded, its band from atLeast to UnboundedLatency.
+//   - Any other refusal with atLeast: atLeast times AlwaysAnswerFactor,
+//     flagged LatencyAtLeast, its band from atLeast to that times the factor
+//     again; the rate rule (AnswerRefused) mirrored.
+//   - Nothing known: UnboundedLatency, flagged NothingKnown and
+//     LatencyUnbounded, its band from 0.
+//
+// With ttft the answer is a TTFT whose Fallback holds the band and the
+// refusal, as the TTFT fallback's figure does; else an Answer with a Band.
+func AnswerRefusedLatency(r Result, atLeast float64, ttft bool) Result {
+	u, ok := r.(Unanswerable)
+	if !ok || Stands(u.Reason) {
+		return r
+	}
+	if !Finite(atLeast) || atLeast < 0 {
+		atLeast = 0
+	}
+	flags := addFlags(slices.Clone(u.Flags), AnsweredRefusal, RefusedReason(u.Reason))
+	var v float64
+	var band Interval
+	switch {
+	case PastCapacity(u.Reason):
+		v, band = UnboundedLatency, Interval{Lo: min(atLeast, UnboundedLatency), Hi: UnboundedLatency}
+		flags = addFlags(flags, LatencyUnbounded)
+		if atLeast > 0 {
+			flags = addFlags(flags, LatencyAtLeast)
+		}
+	case atLeast > 0:
+		v = min(atLeast*AlwaysAnswerFactor, UnboundedLatency)
+		band = Interval{Lo: atLeast, Hi: min(v*AlwaysAnswerFactor, UnboundedLatency)}
+		flags = addFlags(flags, LatencyAtLeast)
+	default:
+		v, band = UnboundedLatency, Interval{Hi: UnboundedLatency}
+		flags = addFlags(flags, NothingKnown, LatencyUnbounded)
+	}
+	if !ttft {
+		return Answer{Value: v, Flags: flags, Band: &band}
+	}
+	hi := 0.0
+	if v > 0 {
+		hi = band.Hi / v
+	}
+	return TTFT{Seconds: v, Independent: v, Flags: flags, Fallback: &TTFTFallbackBasis{Refused: u.Reason, Detail: u.Detail,
+		Lo: band.Lo, Hi: band.Hi, HiFactor: hi, Band: TTFTFallbackBand}}
+}
+
+// atLeastSteps and atLeastStep are AtLeastLatency's descent: at most this
+// many rates, each this share of the one before.
+const (
+	atLeastSteps = 30
+	atLeastStep  = 0.8
+)
+
+// AtLeastLatency is the latency price gives at the highest rate under rate,
+// down by atLeastStep a step, that it answers: a lower bound of the latency
+// at rate, since a latency rises with the rate. 0 where none answers, or
+// rate is not above 0.
+func AtLeastLatency(price func(rate float64) Result, rate float64) float64 {
+	if !(rate > 0) || !Finite(rate) {
+		return 0
+	}
+	x := rate
+	for range atLeastSteps {
+		x *= atLeastStep
+		switch v := price(x).(type) {
+		case Answer:
+			if Finite(v.Value) && v.Value > 0 {
+				return v.Value
+			}
+		case TTFT:
+			if Finite(v.Seconds) && v.Seconds > 0 {
+				return v.Seconds
+			}
+		}
+	}
+	return 0
+}
+
+// AtLeastKneeRate is the prefill role's at-least rate on fl, in requests
+// per second: its pods' V_P (else the fallback's, else the fallback's
+// served peak) over the busiest pod's prompt work, 0 where neither is known.
+func (fl TTFTFleet) AtLeastKneeRate() float64 {
+	p := fl.Prefill
+	vp := p.VP
+	if !(vp > 0) && fl.Fallback != nil {
+		vp = fl.Fallback.From.VP
+		if !(vp > 0) {
+			vp = fl.Fallback.ServedVP
+		}
+	}
+	if !(vp > 0) || p.Replicas < 1 || !(p.PromptTokens > 0) {
+		return 0
+	}
+	r := float64(p.Replicas) * vp / (p.PromptTokens * max(p.Imbalance, 1))
+	if !Finite(r) {
+		return 0
+	}
+	return r
+}

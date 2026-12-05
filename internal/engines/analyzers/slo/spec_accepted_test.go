@@ -40,14 +40,15 @@ func TestSpecAcceptedAtMostK_TheV2LearnerReadsK(t *testing.T) {
 	assert.NotEmpty(t, on.Decode.Output, "on: its output lengths are still read")
 }
 
-// The switch is off from the constructor: the controller's v2 TPOT model
-// reads a row's accepted drafts as it is, as before.
-func TestSpecAcceptedAtMostK_OffFromTheConstructor(t *testing.T) {
+// The switch is on from the constructor (v0.14.1): the controller's v2 TPOT
+// model withholds a row over k, as the planner's does.
+func TestSpecAcceptedAtMostK_OnFromTheConstructor(t *testing.T) {
 	a := New(nil, nil)
 	fields := a.switchFields()
 	require.Contains(t, fields, SwitchSpecAcceptedAtMostK)
-	assert.False(t, *fields[SwitchSpecAcceptedAtMostK])
+	assert.True(t, *fields[SwitchSpecAcceptedAtMostK])
 	assert.Contains(t, ReplaySwitchNames(), SwitchSpecAcceptedAtMostK)
+	require.NoError(t, a.SetSwitchesForReplay(map[string]bool{SwitchSpecAcceptedAtMostK: false}))
 	assert.Nil(t, a.maxAcceptedFor("ns", "m"), "off: nothing is held")
 }
 

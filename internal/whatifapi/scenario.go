@@ -95,6 +95,9 @@ func scenarioOf(in *InputsResponse, req PlanRequest) (Scenario, error) {
 	if err := sc.tpot(in, slo.TPOT); err != nil {
 		return sc, err
 	}
+	if err := sc.e2e(slo.E2E); err != nil {
+		return sc, err
+	}
 	sc.Headroom = in.Policy.Headroom
 	if h := req.Headroom; h != nil {
 		if !(*h > 0 && *h <= 1) {
@@ -273,6 +276,27 @@ func (sc *Scenario) ttft(in *InputsResponse, o *Objective) error {
 	return nil
 }
 
+// e2e sets the end-to-end objective of the requests sent with no stream:
+// the request's alone, p90 where it names no statistic; none without one.
+func (sc *Scenario) e2e(o *Objective) error {
+	if o == nil {
+		return nil
+	}
+	stat := defaultTTFTStatistic
+	if o.Statistic != "" {
+		stat = o.Statistic
+	}
+	q, err := parseStatistic("slo.e2e.statistic", stat)
+	if err != nil {
+		return err
+	}
+	if o.Target == nil || !usable(*o.Target) {
+		return InputErrorf("slo.e2e.target: want a target above 0 in seconds")
+	}
+	sc.E2E = &ResolvedObjective{Statistic: statisticName(q), Target: *o.Target}
+	return nil
+}
+
 // tpot sets the TPOT objective: the request's, else the policy's, which is a
 // mean. With neither, or with the statistic "none", TPOT is not asked, and
 // decode has no limit of its own (as slo-to-rate with --ttft alone).
@@ -448,6 +472,13 @@ func (sc *Scenario) knobs() (Knobs, error) {
 	var err error
 	if k.TTFTPercentile, err = parseStatistic("slo.ttft.statistic", sc.TTFT.Statistic); err != nil {
 		return k, err
+	}
+	if e := sc.E2E; e != nil {
+		q, err := parseStatistic("slo.e2e.statistic", e.Statistic)
+		if err != nil {
+			return k, err
+		}
+		k.E2E = whatif.E2ETarget{Seconds: e.Target, Percentile: q}
 	}
 	if sc.TPOT != nil {
 		if k.TPOTPercentile, err = parseStatistic("slo.tpot.statistic", sc.TPOT.Statistic); err != nil {

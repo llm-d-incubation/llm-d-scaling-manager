@@ -58,6 +58,7 @@ func (c *cycle) attachServiceRates(variants []domain.VariantCapacity, caps []cap
 			sig.ITLAtPricingK = line.ITLAt(kPrice)
 		}
 		sig.Rate, sig.RateSource = variantServiceRate(name, caps)
+		sig.BoundBy = variantBoundBy(name, sig.Rate, caps)
 		// An aggregated variant sizes from its own line only once lifted
 		// (ev-shindin/llm-scaling-manager#275), and says so: its line is priced by shape, not decode's.
 		if sig.RateSource == domain.ServiceRateSourceDerived && sig.Role == domain.RoleBoth {

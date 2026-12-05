@@ -133,6 +133,11 @@ import (
 // state an output reads there; S1b's TTFT pricing reads the estimate it
 // stashes. Its unit tests hold it (heldBy).
 var replaySwitches = withMoves(staircaseSwitchMoves, map[string][]string{
+	// The derived k2 (P3) at its windowed median, on from the constructor
+	// (provisional): every golden replay runs it on, so it is this PR's
+	// switch, and all off is the base, where it was off. Alone it moves the
+	// outputs below: a P3 reading priced at its window's median.
+	saturation.SwitchK2DerivedWindowMedian: k2DerivedWindowMoves,
 	// The decode term of a TTFT on a decode line. It moves no golden, the
 	// four staircase goldens included: those list slo and price each cycle, but
 	// none of their cycles holds an a, so S1 stops at no-fixed-latency before a
@@ -227,6 +232,16 @@ var replaySwitches = withMoves(staircaseSwitchMoves, map[string][]string{
 	slo.SwitchV2Structural: nil,
 	// v2 at the structural TTFT's level: as above. No golden moves.
 	slo.SwitchV2StructuralLevel: nil,
+	// Issue llm-d-incubation/llm-d-scaling-manager#636: the aggregated chunked
+	// TTFT. Only a refit of the v2 TTFT learner on an aggregated window reads
+	// it, the class table holds no aggregated TTFT model, and no golden replay
+	// refits one. No golden moves; its unit tests hold it (heldBy).
+	slo.SwitchV2AggChunked: nil,
+	// Issue llm-d-incubation/llm-d-scaling-manager#482: v2's share profile
+	// at the load asked. Only a refit of the v2 TTFT learner reads it, and
+	// no golden replay refits one. No golden moves; its unit tests hold it
+	// (heldBy).
+	slo.SwitchV2ShareLoadCurve: nil,
 	// The capacity planner's latency estimates beside its figures, and the
 	// band on the controller's report-only v2 figures. Analyze reads it only
 	// to band an SLOPrediction, which only a model observed on the
@@ -377,10 +392,18 @@ var replaySwitches = withMoves(staircaseSwitchMoves, map[string][]string{
 	slo.SwitchTTFTPullWork: nil,
 
 	// llm-d-incubation/llm-d-scaling-manager#302 on the slo price: off from
-	// the constructor, so every golden replay runs it off. On, it moves
-	// nothing either: no committed recording runs a step budget under its
+	// the constructor since v0.14.1, and on in the planner (shared knee,
+	// step 2). On, it moves
+	// nothing: no committed recording runs a step budget under its
 	// cap times 1 + k. Its unit test holds it (heldBy).
 	slo.SwitchCapAtStepBudget: nil,
+	// Shared knee, step 4: the CPU KV tier's hit at the rate priced lowers
+	// the prefill knee. Planner-only, off from the constructor; it moves a
+	// knee only where a prompt window read the computed share rising with
+	// the tier's store rate, and no committed recording states a tier's
+	// size (domain.ReplicaMetrics.KVTierTokens), so no learner golden
+	// moves. Its unit tests hold it (heldBy).
+	slo.SwitchPlannerKVTier: nil,
 
 	// ev-shindin/llm-scaling-manager#276 on the slo line: KVreq with the spread of output lengths. It moves
 	// no golden: of those that list slo, only the four staircases read the
@@ -722,6 +745,16 @@ var replaySwitches = withMoves(staircaseSwitchMoves, map[string][]string{
 	// from the constructor) and not in PlannerSwitches, so it moves no
 	// golden: no replay turns it on. Its unit tests hold it (heldBy).
 	slo.SwitchTTFTPromptSupport: nil,
+	// The prompt body at the step budget, planner-only (off from the
+	// constructor; the analyzer prices no body) and not in PlannerSwitches,
+	// so it moves no golden: no replay turns it on. Its unit tests hold it
+	// (heldBy).
+	slo.SwitchTTFTChunkedTailPS: nil,
+	// The measured prompt sizes' queue, planner-only in the same way: no
+	// replay turns it on, and its unit tests hold it (heldBy).
+	slo.SwitchTTFTPrefillQueueTail: nil,
+	// The v3 parts on top of it, planner-only in the same way (heldBy).
+	slo.SwitchTTFTPrefillV3: nil,
 	// A prefix hit's cost in the planner (issue
 	// llm-d-incubation/llm-d-scaling-manager#311), planner-only and off,
 	// not in PlannerSwitches: the analyzer prices nothing with it, and no
@@ -741,6 +774,12 @@ var replaySwitches = withMoves(staircaseSwitchMoves, map[string][]string{
 	// recording does, so it moves no golden. Its unit tests hold it
 	// (heldBy).
 	slo.SwitchTTFTTierLoad: nil,
+	// The TTFT fallback with a band, on in PlannerSwitches and off from the
+	// analyzer's constructor: it prices only where the TTFT model refuses for
+	// want of V_P or a, or past a lower bound's knee, with the law read from
+	// timed minutes, which no committed recording's refused figure has, so it
+	// moves no golden. Its unit tests hold it (heldBy).
+	slo.SwitchTTFTFallbackBand: nil,
 	// The tier load priced at the engine's measured wait for the KV, with
 	// the tier load on, planner-only: no committed recording reads the
 	// cached tokens by tier, so it moves no golden. Its unit tests hold it.
@@ -1336,7 +1375,7 @@ func switchPackage(name string) string {
 // in the PR, or cleanup PR, that deletes it with zero golden diff. Learner
 // PR 4a's rows are learner4aSeams, 4b-1's learner4b1Seams and 4b-2's
 // learner4b2Seams, merged in.
-var earlierSeams = withMoves(kvAboveContextSeamMoves, withMoves(queueDrainSeamMoves, withMoves(floorVariantsSeamMoves, withMoves(staircaseSeamMoves, withMoves(startSeedSeamMoves, withSeams(learner4b2Seams, withSeams(learner4b1Seams, withSeams(learner4aSeams, map[string][]string{
+var earlierSeams = withMoves(k2DerivedWindowSeamMoves, withMoves(kvAboveContextSeamMoves, withMoves(queueDrainSeamMoves, withMoves(floorVariantsSeamMoves, withMoves(staircaseSeamMoves, withMoves(startSeedSeamMoves, withSeams(learner4b2Seams, withSeams(learner4b1Seams, withSeams(learner4aSeams, map[string][]string{
 	// The capacity planner's switches (learnreplay.PlannerSwitches): off from
 	// the constructor, so every golden replay, the controller's, runs them
 	// off, and off alone from all on moves nothing. Only StateAt turns them
@@ -1415,6 +1454,12 @@ var earlierSeams = withMoves(kvAboveContextSeamMoves, withMoves(queueDrainSeamMo
 	// it reads only the floor SwitchITLBaselineFromFloor keeps. Its unit
 	// tests hold it (heldBy).
 	saturation.SwitchITLFloorCapsLearnedB: nil,
+	// The planner's resident KV scaled by the context of the rows it was
+	// read on, on a speculating decode only. Planner-only, off from the
+	// constructor and on in the planner; read by the planner's answer at a
+	// shape it is asked, not the replay, and no committed recording
+	// speculates, so no golden moves. Its unit tests hold it.
+	saturation.SwitchKVResidentOwnContext: nil,
 	// The planner's V_P on a fleet that never queued (served peak as a
 	// lower bound). Planner-only, off; the controller's replays never run
 	// it, so no learner golden moves. Its unit tests hold it.
@@ -1476,6 +1521,12 @@ var earlierSeams = withMoves(kvAboveContextSeamMoves, withMoves(queueDrainSeamMo
 	// golden replay runs it off and off alone from all on moves nothing. Its
 	// unit tests hold it (heldBy).
 	slo.SwitchTTFTHopWindowMeans: nil,
+	// The non-streamed requests priced apart from the TTFT (whatif.DecodeTerm.
+	// StreamSplit): planner-only, off from the constructor, so every golden
+	// replay runs it off. No committed recording carries the streaming="false"
+	// series or a coordinator's share, so no mix is learned and on alone moves
+	// nothing either. Its unit tests hold it (heldBy).
+	slo.SwitchTTFTStreamSplit: nil,
 	// llm-d-incubation/llm-d-scaling-manager#309: the planner's ITL batch
 	// term past the roofline. No analyzer reads it, so no golden replay
 	// moves; its unit tests hold it (heldBy).
@@ -1514,20 +1565,81 @@ var earlierSeams = withMoves(kvAboveContextSeamMoves, withMoves(queueDrainSeamMo
 	// constructor; read by the planner's answer, not the replay, so no
 	// learner golden moves. Its unit tests hold it.
 	saturation.SwitchDecodeFallbackLine: nil,
+	// The planner's decode line read per group at its minute-mean fill,
+	// its full fit gated on the slope's error: planner-only, off from the
+	// constructor, so the controller's goldens run it off and none moves;
+	// the planner's goldens move with it. Its unit tests hold it.
+	saturation.SwitchITLLineMeanFillSEGate: nil,
+	// Decode charged its mean KV where the planner's fill prices it: off
+	// from the constructor and in the planner, so every golden replay runs
+	// it off, and off alone from all on moves nothing the goldens pin. Its
+	// unit tests hold it. Its sibling, the derived k2 at its windowed
+	// median, is on from the constructor and so a switch of this PR
+	// (replaySwitches).
+	saturation.SwitchDecodeFillMeanKV: nil,
+	// Issue llm-d-incubation/llm-d-scaling-manager#638: the fallback band by
+	// class (planner-only) and the cold-start class prior, both off from the
+	// constructor; the prior prices only a decode with no line of its own and
+	// none to borrow, which no golden's controller replay asks. Their unit
+	// tests hold them.
+	saturation.SwitchDecodeFallbackBandByClass: nil,
+	saturation.SwitchDecodeClassPrior:          nil,
+	// The extrapolation coverage switches, off from the constructors and
+	// off in the planner until scored: the fallback's law from fewer timed
+	// minutes and one prompt size (the controller never reads the law), the
+	// class prior where the fallback line's readings stack at one fill
+	// (planner-only), and the TTFT fallback in place of TargetBelowFloor on a
+	// lower bound of V_P, which the controller's replay prices with the
+	// fallback band off. None moves a golden. Their unit tests hold them.
+	saturation.SwitchPrefillLawShortGate:     nil,
+	saturation.SwitchDecodeClassPriorStacked: nil,
+	slo.SwitchTTFTFallbackBelowFloor:         nil,
+	// A refused figure answered at its band's safe edge: off in the
+	// planner and the controller until a fit passes the safety gate. On,
+	// the controller answers only the TTFT asks (prefillAsk, the online
+	// asks) where no count meets the target. Its unit tests hold it.
+	slo.SwitchAlwaysAnswer: nil,
 	// llm-d-incubation/llm-d-scaling-manager#302 holds the derived mu, and
 	// the planner's batch cap, to the batch the step budget runs: both off
-	// from the constructor, so every golden replay runs them off, and off
+	// from the constructor (the mu on since v0.14.1, after its held-out lab
+	// arm), and both on in the planner; off
 	// alone from all on moves nothing. On, they move nothing either: no
 	// committed recording runs a budget under its cap times 1 + k. Their unit
 	// tests hold them (heldBy).
 	saturation.SwitchMuAtStepBudget:         nil,
 	saturation.SwitchPlannerCapAtStepBudget: nil,
+	// Shared knee, step 3: the planner's decode slots held to the measured
+	// k2. Planner-only, off from the constructor; the analyzer moves no
+	// figure with it alone (its decode fill reads it only beside
+	// SwitchDecodeAtPlannerFill), so no learner golden moves. The planner's
+	// goldens move with it. Its unit tests hold it (heldBy).
+	saturation.SwitchPlannerKVAtSaturation: nil,
+	// Shared knee, step 6: the resource rows' caps. Memory on from the
+	// constructor, CPU and the KV transfer off; no committed recording
+	// carries the container series (domain.ContainerResource) or a transfer
+	// row in the controller, so no row has a knee and no golden moves, on or
+	// off. Their unit tests hold them (heldBy).
+	saturation.SwitchCapAtMemory:     nil,
+	saturation.SwitchCapAtCPU:        nil,
+	saturation.SwitchCapAtKVTransfer: nil,
+	// Shared knee, step 5: the KV transfer bandwidth read per variant.
+	// Planner-only, off from the constructor; it records points and a
+	// window no figure of the analyzer reads, so no learner golden moves.
+	// Its unit tests hold it (heldBy).
+	saturation.SwitchPlannerKVTransfer: nil,
 	// llm-d-incubation/llm-d-scaling-manager#533: the step-budget class read
 	// from the computed prompts too. Planner-only, off from the constructor and on in the
 	// planner; a report the replay reads, no figure, and no committed
 	// recording carries the tokens-per-iteration series, so no learner golden
 	// moves. Its unit tests hold it.
 	saturation.SwitchStepBudgetPromptReading: nil,
+	// llm-d-incubation/llm-d-scaling-manager#533 item 2: a decode pool's
+	// step-budget class read by the tokens its steps scheduled.
+	// Planner-only, off from the constructor and on in the planner; a report
+	// the replay reads, no figure, and no committed recording carries the
+	// tokens-per-iteration series, so no learner golden moves. Its unit tests
+	// hold it.
+	saturation.SwitchStepBudgetDecodeReading: nil,
 	// llm-d-incubation/llm-d-scaling-manager#312 reads a data-parallel MoE
 	// engine's line at its busiest rank: off from the constructor, so every
 	// golden replay runs it off, and off alone from all on moves nothing. On,
@@ -1598,7 +1710,8 @@ var earlierSeams = withMoves(kvAboveContextSeamMoves, withMoves(queueDrainSeamMo
 		"throughput-sweep-restart/composite-roles.csv",
 		"throughput-sweep-restart/composite-variants.csv",
 		"throughput-sweep-restart/results.csv",
-		"throughput-sweep-restart/store-records.csv",
+		// Not its store-records: with the windowed k2 on, the window's median
+		// absorbs the few-parts-in-100-million move.
 		"throughput-sweep-restart/variant-capacities.csv",
 		"throughput-sweep-restart/warm-pool-pressure.csv",
 		"throughput-sweep/composite-release.csv",
@@ -1672,7 +1785,7 @@ var earlierSeams = withMoves(kvAboveContextSeamMoves, withMoves(queueDrainSeamMo
 		"acceptance/learned-state.csv", "acceptance/lines.csv", "acceptance/variant-capacities.csv",
 		"engine/learned-state.csv", "engine/lines.csv", "engine/variant-capacities.csv",
 	},
-}))))))))
+})))))))))
 
 // kvAboveContextSeamMoves is what each earlier seam, off alone from all on,
 // moves since llm-d-incubation/llm-d-scaling-manager#188: its
@@ -1705,6 +1818,30 @@ func kvAboveContextPastHitsResident() []string {
 	}
 	return slices.DeleteFunc(slices.Concat(kvAboveContextMoves, kvAboveContextFloorMoves),
 		func(o string) bool { return slices.Contains(own, o) })
+}
+
+// k2DerivedWindowSeamMoves is what each earlier seam, off alone from all on, moves
+// beyond its own row since the windowed derived k2 is on in every run but all off
+// (SwitchK2DerivedWindowMedian): the k2 key's bucket held changes which P3 readings
+// a window pools, so off it moves every fixture whose decode k2 is derived and
+// priced off the window: under the lower-of rule (b56dea4b) not ols-sweep-slo
+// or throughput-sweep, whose replicas price their own reading throughout.
+var k2DerivedWindowSeamMoves = map[string][]string{
+	saturation.SwitchK2KeyBucketHeld: {
+		"ols-sweep-slo-restart/composite-results.csv", "ols-sweep-slo-restart/composite-roles.csv",
+		"ols-sweep-slo-restart/composite-variants.csv", "ols-sweep-slo-restart/results.csv",
+		"ols-sweep-slo-restart/store-records.csv", "ols-sweep-slo-restart/variant-capacities.csv",
+		"ols-sweep-slo-restart/warm-pool-pressure.csv",
+		"ols-sweep/composite-results.csv", "ols-sweep/composite-roles.csv", "ols-sweep/composite-variants.csv",
+		"ols-sweep/results.csv", "ols-sweep/store-records.csv", "ols-sweep/variant-capacities.csv",
+		"ols-sweep/warm-pool-pressure.csv", "throughput-sweep-restart/composite-results.csv",
+		"throughput-sweep-restart/composite-roles.csv", "throughput-sweep-restart/composite-variants.csv",
+		"throughput-sweep-restart/results.csv", "throughput-sweep-restart/store-records.csv",
+		"throughput-sweep-restart/warm-pool-pressure.csv", "ttft-staircase-b-off/composite-results.csv",
+		"ttft-staircase-b-off/composite-roles.csv", "ttft-staircase-b-off/composite-variants.csv",
+		"ttft-staircase-b-off/results.csv", "ttft-staircase-b-off/store-records.csv",
+		"ttft-staircase-b-off/variant-capacities.csv",
+	},
 }
 
 // queueDrainSeamMoves is what each earlier seam, off alone from all on,
@@ -1901,6 +2038,39 @@ var heldBy = map[string][]heldTest{
 		{"../saturation", "TestStepBudgetCap_OffFromTheConstructor"},
 		{"../saturation", "TestPlannerSwitches_OffFromTheConstructor"},
 		{"../saturation", "TestStepBudgetCap_PlannerCapAtTheBudgetsBatch"},
+		{"../saturation", "TestStepBudgetCap_ControllerAndPlannerReadOneBatch"},
+	},
+	// Shared knee, step 3: the planner's decode slots held to the measured k2.
+	saturation.SwitchPlannerKVAtSaturation: {
+		{"../saturation", "TestPlannerKVAtSaturation_OffFromTheConstructor"},
+		{"../saturation", "TestPlannerKVAtSaturation_MedianOfTheMeasured"},
+		{"../saturation", "TestPlannerSwitches_OffFromTheConstructor"},
+		{"../../../signals/whatif", "TestSlotLimits_MeasuredK2"},
+	},
+	// Shared knee, step 6: the resource rows' caps.
+	saturation.SwitchCapAtMemory: {
+		{"../saturation", "TestResourceKnees_ReadFromTheConstructor"},
+		{"../saturation", "TestResourceKnees_MemoryCapsFromTheConstructor"},
+		{"../saturation", "TestResourceKnees_NeverReachedNeverCaps"},
+	},
+	saturation.SwitchCapAtCPU: {
+		{"../saturation", "TestResourceKnees_ReadFromTheConstructor"},
+		{"../saturation", "TestResourceKnees_CPUOnsetCapsTheRate"},
+		{"../saturation", "TestPlannerSwitches_OffFromTheConstructor"},
+	},
+	saturation.SwitchCapAtKVTransfer: {
+		{"../saturation", "TestResourceKnees_ReadFromTheConstructor"},
+		{"../saturation", "TestPlannerSwitches_OffFromTheConstructor"},
+	},
+	// Shared knee, step 5: the KV transfer bandwidth.
+	saturation.SwitchPlannerKVTransfer: {
+		{"../saturation", "TestPlannerKVTransfer_OffFromTheConstructor"},
+		{"../saturation", "TestPlannerKVTransfer_SaturatingLinkReadsAMeasuredKnee"},
+		{"../saturation", "TestPlannerKVTransfer_WindowRestoresAndOldSnapshotsDoNot"},
+		{"../saturation", "TestPlannerSwitches_OffFromTheConstructor"},
+		{"../../../signals/whatif", "TestKVTransfer_SaturatingLinkSetsTheKnee"},
+		{"../../../signals/whatif", "TestKVTransfer_FastLinkMovesNothing"},
+		{"../../../signals/whatif", "TestKVTransfer_RisingRateNeverRatchetsTheFloor"},
 	},
 	// llm-d-incubation/llm-d-scaling-manager#533: the replay runs it on and
 	// off and asserts both; the reading's own cases are capacity's.
@@ -1910,6 +2080,20 @@ var heldBy = map[string][]heldTest{
 		{".", "TestStateAt_StepBudgetWithoutPromptsIsUnchanged"},
 		{"../../../signals/capacity", "TestStepTokens_PromptsOverTheBudgetBindOnAnAggregatedPod"},
 		{"../../../signals/capacity", "TestStepTokens_PromptsBindPastTheIterationsLastBound"},
+		{"../../../signals/capacity", "TestStepTokens_ConcurrentPromptsUnderTheBudgetReadDoesNotBind"},
+	},
+	// llm-d-incubation/llm-d-scaling-manager#533 item 2: the replay runs it
+	// on and off and asserts both; the reading's own cases are capacity's.
+	saturation.SwitchStepBudgetDecodeReading: {
+		{"../saturation", "TestPlannerSwitches_OffFromTheConstructor"},
+		{".", "TestStateAt_ASpeculatingDecodePoolReadsTheTokensItsStepsScheduled"},
+		{".", "TestPlannerSwitches_TheStepBudgetDecodeReadingIsOn"},
+		{"../../../signals/capacity", "TestStepTokens_ASpeculatingDecodePoolAtItsBudgetBinds"},
+		{"../../../signals/capacity", "TestStepTokens_TheScheduledShareBindsFromNinetyPercent"},
+		{"../../../signals/capacity", "TestStepTokens_TheScheduledTokensCountEverySlot"},
+		{"../../../signals/capacity", "TestStepTokens_AnUnreadAcceptanceIsNoReading"},
+		{"../../../signals/capacity", "TestStepTokens_TheScheduledReadingIsTheDecodePoolsOnly"},
+		{"../../../signals/capacity", "TestStepTokens_TheScheduledReadingPastTheLastBound"},
 		{"../../../signals/capacity", "TestStepTokens_ConcurrentPromptsUnderTheBudgetReadDoesNotBind"},
 	},
 	// Issue llm-d-incubation/llm-d-scaling-manager#169, audit row 3: off
@@ -1924,12 +2108,68 @@ var heldBy = map[string][]heldTest{
 	},
 	// The planner's decode fallback line: off from the constructor, and the
 	// line, its band and the planner's price on it run on and off.
+	saturation.SwitchDecodeFallbackBandByClass: {
+		{"../saturation", "TestPlannerSwitches_OffFromTheConstructor"},
+		{"../../../signals/whatif", "TestDecodeFallbackBandFor_ClassThenPooledThenConstant"},
+		{"../../../signals/whatif", "TestFallbackBand_WideOnFewClusters"},
+		{"../../../whatifapi", "TestFigureOf_AClassBandAndThePrior"},
+		{"../../../../cmd/capacity-planner", "TestDecodeFallback_TheBandIsTheClasses"},
+	},
+	saturation.SwitchDecodeClassPrior: {
+		{"../saturation", "TestPlannerSwitches_OffFromTheConstructor"},
+		{"../saturation", "TestDecodeClassPrior_PricesAColdStartFromItsFirstCycle"},
+		{"../saturation", "TestDecodeClassPrior_MuAtTheBandsSafeEnd"},
+		{"../saturation", "TestDecodeClassPrior_NoRowNoPrior"},
+		{"../../../signals/itl", "TestPriorLine_ThroughTheAnchorAtTheRatio"},
+		{"../../../signals/whatif", "TestDecodeClassPriorFor_ClassThenPooled"},
+		{"../../../../cmd/capacity-planner", "TestDecodeFallback_TheClassPriorWhereTheFallbackRefuses"},
+	},
+	saturation.SwitchPrefillLawShortGate: {
+		{"../saturation", "TestPlannerSwitches_OffFromTheConstructor"},
+		{"../../../signals/prefill", "TestLaw_ShortGateReadsFewerMinutes"},
+		{"../../../signals/prefill", "TestLaw_ShortGateReadsOnePromptSize"},
+		{"../../../signals/whatif", "TestFallbackFromEstimate_WidensAShortLawsBand"},
+		{"../../../../cmd/capacity-planner", "TestExtrapFlags_SetTheirSwitchesOnlyWhereGiven"},
+	},
+	saturation.SwitchDecodeClassPriorStacked: {
+		{"../saturation", "TestPlannerSwitches_OffFromTheConstructor"},
+		{"../../../signals/itl", "TestReadingsSpread_SpansTheUsableReadings"},
+		{"../../../../cmd/capacity-planner", "TestDecodeFallback_ThePriorStandsInForStackedReadings"},
+		{"../../../../cmd/capacity-planner", "TestDecodeFallback_TheStackedPriorAnchorsOnTheFloor"},
+	},
+	slo.SwitchTTFTFallbackBelowFloor: {
+		{"../slo", "TestTTFT_TheFallbackBelowFloorOffFromTheConstructor"},
+		{"../../../signals/whatif", "TestRateForTTFT_FallbackStandsInBelowALowerBoundFloor"},
+		{"../../../../cmd/capacity-planner", "TestExtrapFlags_SetTheirSwitchesOnlyWhereGiven"},
+	},
+	slo.SwitchAlwaysAnswer: {
+		{"../slo", "TestAlwaysAnswer_OffFromTheConstructor"},
+		{"../../../signals/whatif", "TestAnswerRefused_EveryRefusalAtItsSafeEdge"},
+		{"../../../../cmd/capacity-planner", "TestAlwaysAnswer_NoQuestionRefusesWithoutAFigureAndABand"},
+		{"../../../../cmd/capacity-planner", "TestExtrapFlags_SetTheirSwitchesOnlyWhereGiven"},
+	},
 	saturation.SwitchDecodeFallbackLine: {
 		{"../saturation", "TestPlannerSwitches_OffFromTheConstructor"},
 		{"../../../signals/itl", "TestFallbackLine_ThroughTheFloorRecoversTheLine"},
 		{"../../../whatifapi", "TestFigureOf_ADecodeFallbackFigureCarriesItsBand"},
 		{"../../../../cmd/capacity-planner", "TestDecodeFallback_PricesADecodeWithNoFullFit"},
 		{"../../../../cmd/capacity-planner", "TestDecodeFallback_LeavesAFittedOrStatedLineAlone"},
+	},
+	// The decode line per group at its minute-mean fill, gated on the
+	// slope's error: off from the constructor, and the gate, the window,
+	// the floor and the reading unit (a lockstep group, independent engines)
+	// run on and off.
+	saturation.SwitchITLLineMeanFillSEGate: {
+		{"../saturation", "TestPlannerSwitches_OffFromTheConstructor"},
+		{"../saturation", "TestITLLineMeanFillSEGate_ALockstepGroupIsOneReading"},
+		{"../saturation", "TestITLLineMeanFillSEGate_IndependentEnginesAreReadOneByOne"},
+		{"../../../whatifsource", "TestCapture_AnEnginePerPodGroupTeachesTheDecodeLine"},
+		{"../saturation", "TestITLLineMeanFillSEGate_TheFloorIsTheGatesUnlessStated"},
+		{"../../../signals/itl", "TestTracker_SlopeSEGateFitsANarrowFleet"},
+		{"../../../signals/itl", "TestTracker_SlopeSEGateWindowHoldsThirtyMinutes"},
+		{"../../../signals/itl", "TestTracker_SlopeSEGateRefusesAFlatNoisyFleet"},
+		{"../../../signals/itl", "TestSlopeRelSE_CountsAReplicaMinuteOnce"},
+		{"../../../signals/itl", "TestRefit_SlopeSEGateReadsTheKeptGate"},
 	},
 	// Audit row 4: off from the constructor, and the fill and the price run
 	// on and off.
@@ -1939,6 +2179,18 @@ var heldBy = map[string][]heldTest{
 		{"../saturation", "TestDecodeAtPlannerFill_TheFillIsThePlanners"},
 		{"../saturation", "TestDecodeAtPlannerFill_ThroughAnalyze"},
 		{"../saturation", "TestDecodeAtPlannerFill_OnlyDecode"},
+	},
+	// The window on and the charge off from the constructor, and each run
+	// on and off.
+	saturation.SwitchK2DerivedWindowMedian: {
+		{"../saturation", "TestDecodeFillMeanKVAndWindow_ConstructorDefaults"},
+		{"../saturation", "TestK2DerivedWindowMedian_ASwingingReadingIsPricedAtTheWindowsMedian"},
+		{"../saturation", "TestK2DerivedWindowMedian_AReadingPastTheWindowIsDropped"},
+	},
+	saturation.SwitchDecodeFillMeanKV: {
+		{"../saturation", "TestDecodeFillMeanKVAndWindow_ConstructorDefaults"},
+		{"../saturation", "TestDecodeFillMeanKV_ChargedTheMeanWhereTheFillPrices"},
+		{"../saturation", "TestDecodeFillMeanKV_OnlyWhereTheFillPrices"},
 	},
 	// llm-d-incubation/llm-d-scaling-manager#312: off from the constructor,
 	// and the reading, the planner's rows and its price run on and off.
@@ -2124,7 +2376,7 @@ var heldBy = map[string][]heldTest{
 	// off and assert both, in the window, through Analyze and in the
 	// planner's own windows.
 	slo.SwitchTTFTHopUnqueued: {
-		{"../slo", "TestTTFT_TheHopUnqueuedOffFromTheConstructor"},
+		{"../slo", "TestTTFT_TheHopUnqueuedOnFromTheConstructor"},
 		{"../slo", "TestTTFT_TheHopUnqueuedSwitch"},
 		{"../../../signals/prefill", "TestHop_AQueuedPrefillWindowIsNoReading"},
 		{"../../../signals/prefill", "TestHop_ADeferredWaitIsNotAQueue"},
@@ -2152,7 +2404,7 @@ var heldBy = map[string][]heldTest{
 	// at k above 0 (the parity loop), reach the slo v2 learner's cycle, and
 	// hold it on in the planner.
 	slo.SwitchSpecAcceptedAtMostK: {
-		{"../slo", "TestSpecAcceptedAtMostK_OffFromTheConstructor"},
+		{"../slo", "TestSpecAcceptedAtMostK_OnFromTheConstructor"},
 		{"../slo", "TestSpecAcceptedAtMostK_ReadsKFromTheStore"},
 		{"../../../domain", "TestAcceptedOverMax_IsTheITLLinesBound"},
 		{"../../../signals/whatif", "TestDecodeCycleAcceptedAtMost_WithholdsTheDraftsOverK"},
@@ -2177,6 +2429,25 @@ var heldBy = map[string][]heldTest{
 		{"../../../signals/prefill", "TestHop_WindowMeansAgreeOnASteadyFleet"},
 		{".", "TestTerm_TheHopWindowMeansSwitch"},
 		{".", "TestStateAt_TheHopWindowMeansSwitchReachesTheTerm"},
+	},
+	// The first two hold it off from the controller's constructor and on
+	// the term it prices; the pricing tests run the TTFT unmoved by it, the
+	// share left out behind a coordinator, the end-to-end figure, the
+	// target's cap and its refusals; the mix tests read the share and output
+	// length; the last runs it through the planner's own replay.
+	slo.SwitchTTFTStreamSplit: {
+		{"../slo", "TestTTFT_TheStreamSplitOffFromTheConstructor"},
+		{"../slo", "TestTTFT_TheStreamSplitReachesTheTerm"},
+		{"../../../signals/whatif", "TestStreamSplit_TheStreamedTTFTDoesNotMove"},
+		{"../../../signals/whatif", "TestStreamSplit_TheCoordinatorShareLeavesTheTTFT"},
+		{"../../../signals/whatif", "TestStreamSplit_E2EIsTheStreamedTTFTPlusTheGeneration"},
+		{"../../../signals/whatif", "TestStreamSplit_NoTargetAddsNoReplica"},
+		{"../../../signals/whatif", "TestStreamSplit_AnE2ETargetHoldsTheRate"},
+		{"../../../signals/whatif", "TestStreamSplit_AnE2ETargetUnderTheFloorIsRefused"},
+		{"../../../signals/whatif", "TestStreamSplit_ATargetWithNoMixSaysWhy"},
+		{"../../../signals/prefill", "TestStreamMix_FromTheStreamingLabel"},
+		{"../../../signals/prefill", "TestStreamMix_BehindACoordinator"},
+		{".", "TestStateAt_TheStreamSplitSwitchReachesTheTerm"},
 	},
 	saturation.SwitchPrefillALowLoadByRate: {
 		{"../saturation", "TestPlannerSwitches_OffFromTheConstructor"},
@@ -2292,6 +2563,15 @@ var heldBy = map[string][]heldTest{
 		{"../../../signals/itl", "TestSequenceLine_DeflatedRecoversTheDecodeStep"},
 		{"../../../signals/whatif", "TestPrefillShare_StretchesAtTheRateItPrices"},
 		{".", "TestNoteSequences_KeepsThePerTokenITLAndTheAggregatedPrefill"},
+	},
+	saturation.SwitchKVResidentOwnContext: {
+		{"../saturation", "TestPlannerSwitches_OffFromTheConstructor"},
+		{"../../../../cmd/capacity-planner", "TestResidentKV_AStatedShapeScalesByTheReadingsOwnRows"},
+		{"../../../../cmd/capacity-planner", "TestResidentKV_NoOwnContextIsTheParentsPrice"},
+		{".", "TestResidentOf_TheOverheadIsReadOnItsOwnRows"},
+		{".", "TestPlannerSwitches_TheResidentContextIsItsRows"},
+		{".", "TestOwnContextFor_TheSpeculatingClassOnly"},
+		{".", "TestStateFrom_TheResidentFactorReadsTheSpeculatingDecodeOnly"},
 	},
 	saturation.SwitchBacktestStepOutputDispersion: {
 		{"../saturation", "TestPlannerSwitches_OffFromTheConstructor"},
@@ -2409,6 +2689,14 @@ var heldBy = map[string][]heldTest{
 	// llm-d-incubation/llm-d-scaling-manager#302: off from the constructor,
 	// and the price's cap on and off.
 	slo.SwitchCapAtStepBudget: {{"../slo", "TestCapAtStepBudget_TheSwitch"}},
+	// Shared knee, step 4: the tier's limit on the prefill knee.
+	slo.SwitchPlannerKVTier: {
+		{"../slo", "TestPlannerKVTier_TheSwitch"},
+		{"../../../signals/whatif", "TestPrefillKnee_TierWhoseHitFallsLowersIt"},
+		{"../../../signals/whatif", "TestPrefillKnee_TierWhoseHitHoldsMovesNothing"},
+		{"../../../signals/whatif", "TestTierKnee_SmallTierLowersTheKnee"},
+		{"../../../signals/whatif", "TestTierKnee_LargeTierHoldsTheKnee"},
+	},
 	// ev-shindin/llm-scaling-manager#276 on the slo line: it runs the switch on and off through Analyze and
 	// asserts both (the replica's rate halved at D 2 on, as it was off).
 	slo.SwitchKVPerRequestOutputDispersion: {
@@ -2555,6 +2843,11 @@ var heldBy = map[string][]heldTest{
 		{"../../../signals/whatif", "TestStructural_ReadsTheWithinStepCosts"},
 		{"../../../signals/whatif", "TestStructural_GatesEachCostOnItsNEff"},
 	},
+	slo.SwitchV2AggChunked: {
+		{"../slo", "TestModelLearners_TheAggregatedChunkedTTFT"},
+		{"../../../signals/whatif", "TestFitAggChunked_TheWindowsMinimumIsInDataTerms"},
+		{"../../../signals/whatif", "TestAggChunked_KneeIsTheLeastOfItsLimits"},
+	},
 	slo.SwitchV2StructuralLevel: {
 		{"../slo", "TestModelLearners_TheStructuralLevelSwitchReachesTheFit"},
 		{"../../../signals/whatif", "TestStructuralLevel_MeanIsTheStructuralTTFTsTailIsV2s"},
@@ -2567,6 +2860,14 @@ var heldBy = map[string][]heldTest{
 		{"../slo", "TestModelWindowEvidence_ARestartAtEveryCycleRefitsTheSame"},
 		{".", "TestModelWindowEvidence_ARestartAtEveryCycleOfARecording"},
 		{"../../steadystate", "TestModelWindowStore_SurvivesARestart"},
+	},
+	// The first runs the switch off from the constructor and on and asserts
+	// the fit is asked for it; the others fit it on a window whose
+	// imbalance falls with the load, off and on, and hold it to v2.
+	slo.SwitchV2ShareLoadCurve: {
+		{"../slo", "TestModelLearners_TheShareLoadCurveSwitchReachesTheFit"},
+		{"../../../signals/whatif", "TestShareLoadCurve_ALightLoadPricesTheLightRatio"},
+		{"../../../signals/whatif", "TestShareLoadCurve_V2Only"},
 	},
 	slo.SwitchV2HeldOutFoldSpread: {
 		{"../slo", "TestModelLearners_TheFoldSpreadSwitchReachesTheFit"},
@@ -2687,6 +2988,56 @@ var heldBy = map[string][]heldTest{
 	},
 	// The prompt's support: the second runs the switch on and off and
 	// asserts both; the whatif tests hold what the bound prices.
+	// The prompt body at the step budget: off from the constructor, the
+	// body's reading, its price against the two-class queue worked by hand,
+	// and the planner reading it at the engines' budget.
+	slo.SwitchTTFTChunkedTailPS: {
+		{"../slo", "TestTTFTChunkedTailPS_OffFromTheConstructor"},
+		{"../../../signals/whatif", "TestReadPromptBody_SplitsAtTheFirstBoundPastTheCut"},
+		{"../../../signals/whatif", "TestReadPromptBody_NoTailIsNoBody"},
+		{"../../../signals/whatif", "TestChunkedTail_AWholeBodyPricesAsBefore"},
+		{"../../../signals/whatif", "TestChunkedTail_MeanIsTheBodyQueueBehindTheTail"},
+		{"../../../signals/whatif", "TestChunkedTail_PercentilesStretchTheOwnTime"},
+		{"../../../signals/whatif", "TestChunkedTail_ProcessorSharingPriceUnmoved"},
+		{"../../../signals/whatif", "TestChunkedTail_RefusesAnInvalidBody"},
+		{"../../../whatifapi", "TestChunkedTailCut_OnlyWhereThePricerPricesABody"},
+		{"../../../whatifapi", "TestPromptBodyOf_PoolsTheStepOnItsGrids"},
+		{"../../../../cmd/capacity-planner", "TestChunkedTailPS_TheBodyAtTheStepBudget"},
+	},
+	// The measured prompt sizes' queue: off from the constructor, the sizes'
+	// reading, the price against its parts worked by hand and against a
+	// simulation of the pods it models, and the planner reading the sizes
+	// at the engines' budget.
+	// The prefill side's v3 parts: off from the constructor; the joint law
+	// never falls with the load and recovers its terms; each part keeps the
+	// mean and widens the tail; the occupancy at the fitted prefill time.
+	slo.SwitchTTFTPrefillV3: {
+		{"../slo", "TestTTFTPrefillV3_OffFromTheConstructor"},
+		{"../../../signals/whatif", "TestLawV3_TheQueueNeverFallsWithTheLoad"},
+		{"../../../signals/whatif", "TestLawV3_RecoversAJointLaw"},
+		{"../../../signals/whatif", "TestV3_ThePromptTermWidensAndKeepsTheMean"},
+		{"../../../signals/whatif", "TestV3_TheDecodeShapeWidensAndKeepsTheMean"},
+		{"../../../signals/whatif", "TestV3_TheQueueRankWidensAndKeepsTheMean"},
+		{"../../../signals/whatif", "TestFitQueueRank_RecoversTheWeight"},
+		{"../../../signals/whatif", "TestMeasuredTail_ReadsTheOccupancyAtTheFittedPrefillTime"},
+		{"../../../signals/prefill", "TestRestPromptSlope_RatioThenLineHeldToTheRatio"},
+	},
+	slo.SwitchTTFTPrefillQueueTail: {
+		{"../slo", "TestTTFTPrefillQueueTail_OffFromTheConstructor"},
+		{"../../../signals/whatif", "TestReadPromptSizes_HoldsTheMeasuredSharesAndMean"},
+		{"../../../signals/whatif", "TestReadPromptSizes_NoneWithoutAHistogram"},
+		{"../../../signals/whatif", "TestQueueTail_OnePodIsPollaczekKhinchine"},
+		{"../../../signals/whatif", "TestQueueTail_AgainstASimulation"},
+		{"../../../signals/whatif", "TestFrontQueueWindow_FitsTheLaws"},
+		{"../../../signals/whatif", "TestConvolve_KeepsMassAndMean"},
+		{"../../../signals/whatif", "TestQueueTail_FrontAndQueueConvolved"},
+		{"../../../signals/whatif", "TestQueueTail_MixesThePods"},
+		{"../../../signals/whatif", "TestQueueTail_TakesThePlaceOfBothQueues"},
+		{"../../../signals/whatif", "TestQueueTail_RefusesInvalidSizes"},
+		{"../../../whatifapi", "TestPricesQueueTail_OnlyWhereThePricerSaysSo"},
+		{"../../../whatifapi", "TestPromptSizesOf_PoolsTheStepOnItsGrid"},
+		{"../../../../cmd/capacity-planner", "TestQueueTail_TheSizesAtTheEnginesBudget"},
+	},
 	slo.SwitchTTFTPromptSupport: {
 		{"../slo", "TestTTFT_ThePromptSupportOffFromTheConstructor"},
 		{"../slo", "TestTTFT_ThePromptSupportSwitch"},
@@ -2723,6 +3074,14 @@ var heldBy = map[string][]heldTest{
 		{"../../../../cmd/capacity-planner", "TestTTFT_ComputedHitAStatedHitGoverns"},
 		{"../../../../cmd/capacity-planner", "TestTTFT_ComputedHitNeedsAMaterialHit"},
 		{"../../../../cmd/capacity-planner", "TestTTFT_ComputedHitTheLoadShapeMatchesTheMeasured"},
+	},
+	slo.SwitchTTFTFallbackBand: {
+		{"../slo", "TestTTFT_TheFallbackBandOffFromTheConstructor"},
+		{"../slo", "TestTTFT_TheFallbackBandPricesARefusedEstimate"},
+		{".", "TestStateAt_TheFallbackBandSwitchReachesThePrefillState"},
+		{"../../../signals/whatif", "TestTTFTAt_FallbackAnswersWhereTheModelRefuses"},
+		{"../../../signals/whatif", "TestTTFTAt_FallbackForARefusedEstimate"},
+		{"../../../signals/whatif", "TestRateForTTFT_FallbackSizesOnTheSafeSide"},
 	},
 	slo.SwitchTTFTTierLoad: {
 		{"../slo", "TestTTFT_TheTierLoadOffFromTheConstructor"},
@@ -3083,6 +3442,42 @@ func TestGoldens_ASwitchWithTwoRowsPanics(t *testing.T) {
 	require.NotPanics(t, func() { mergedRows() })
 }
 
+// k2DerivedWindowMoves is the outputs SwitchK2DerivedWindowMedian alone
+// moves from all off. Since the lower-of rule (b56dea4b) the window prices
+// below a replica's own reading only while k2 rises past its median, so
+// ols-sweep-slo and throughput-sweep, whose derived k2 the median alone held
+// above a falling reading, move nothing, and ttft-open-loop-long's results
+// do not move (its composite outputs still do).
+var k2DerivedWindowMoves = []string{
+	"ols-sweep-slo-restart/composite-results.csv", "ols-sweep-slo-restart/composite-roles.csv",
+	"ols-sweep-slo-restart/composite-variants.csv", "ols-sweep-slo-restart/results.csv",
+	"ols-sweep-slo-restart/store-records.csv", "ols-sweep-slo-restart/variant-capacities.csv",
+	"ols-sweep-slo-restart/warm-pool-pressure.csv",
+	"ols-sweep/composite-results.csv", "ols-sweep/composite-roles.csv", "ols-sweep/composite-variants.csv",
+	"ols-sweep/results.csv", "ols-sweep/store-records.csv", "ols-sweep/variant-capacities.csv",
+	"ols-sweep/warm-pool-pressure.csv", "pd-restart/composite-results.csv", "pd-restart/composite-roles.csv",
+	"pd-restart/composite-variants.csv", "pd-restart/store-records.csv", "pd-restart/variant-capacities.csv",
+	"pd-restart/warm-pool-pressure.csv", "throughput-sweep-restart/composite-results.csv",
+	"throughput-sweep-restart/composite-roles.csv", "throughput-sweep-restart/composite-variants.csv",
+	"throughput-sweep-restart/results.csv", "throughput-sweep-restart/store-records.csv",
+	"throughput-sweep-restart/variant-capacities.csv", "throughput-sweep-restart/warm-pool-pressure.csv",
+	"ttft-open-loop-long/composite-results.csv", "ttft-open-loop-long/composite-roles.csv",
+	"ttft-open-loop-long/composite-variants.csv",
+	"ttft-open-loop-long/store-records.csv", "ttft-open-loop-long/variant-capacities.csv",
+	"ttft-open-loop-short/composite-results.csv", "ttft-open-loop-short/composite-roles.csv",
+	"ttft-open-loop-short/composite-variants.csv", "ttft-open-loop-short/results.csv",
+	"ttft-open-loop-short/store-records.csv", "ttft-open-loop-short/variant-capacities.csv",
+	"ttft-open-loop-short/warm-pool-pressure.csv", "ttft-saturated/composite-results.csv",
+	"ttft-saturated/composite-roles.csv", "ttft-saturated/composite-variants.csv", "ttft-saturated/results.csv",
+	"ttft-saturated/store-records.csv", "ttft-saturated/variant-capacities.csv", "ttft-saturated/warm-pool-pressure.csv",
+	"ttft-staircase-a-off/composite-results.csv", "ttft-staircase-a-off/composite-roles.csv",
+	"ttft-staircase-a-off/composite-variants.csv", "ttft-staircase-a-off/store-records.csv",
+	"ttft-staircase-a-off/variant-capacities.csv", "ttft-staircase-a-off/warm-pool-pressure.csv",
+	"ttft-staircase-b-off/composite-results.csv", "ttft-staircase-b-off/composite-roles.csv",
+	"ttft-staircase-b-off/composite-variants.csv", "ttft-staircase-b-off/results.csv",
+	"ttft-staircase-b-off/store-records.csv", "ttft-staircase-b-off/variant-capacities.csv",
+}
+
 // switchBase is the sha256 of each output a switch of this PR names, as the
 // base commit's goldens hold it (main at 891c071c4, learner PR 4b-2 merged;
 // the same bytes as at 1c9a34fe8, since 4b-2 moved none). It also holds the
@@ -3095,6 +3490,16 @@ func TestGoldens_ASwitchWithTwoRowsPanics(t *testing.T) {
 // earlier digest's file with that field added to every row, and nothing
 // else.
 var switchBase = withDigests(staircaseBase, map[string]string{
+	// The windowed derived k2's outputs that no other switch names, at the
+	// base: feat/k2-smooth-and-recipe-mean-kv 17ca91a3, where it was off
+	// from the constructor.
+	"ols-sweep-slo-restart/store-records.csv":    "7bdaf751f9de5ecfa1ce3387ddde48e0c1a24b454bd09e3ded468ab11e0d1587",
+	"ols-sweep-slo/store-records.csv":            "4ce217f3ba5cee32e69dfa77de0b9857f430be022cb51614d007d01413591ac6",
+	"ols-sweep/store-records.csv":                "a51a2495c09631dff657fa8bbf5b544c7738d04b4eee96331fbb1a6e29025821",
+	"throughput-sweep-restart/store-records.csv": "45c221f7b5cd1d269740fad5de7b81e3cfd9839ce0e5eafc7b11f368bf510926",
+	"throughput-sweep/store-records.csv":         "9c9eb3a63ef11159a29fb68f0a80343bb4a290ba0b7ae7410079a2c6ffe28eac",
+	"ttft-staircase-a-off/store-records.csv":     "c4f1f8d2f0b9321156b9341d7028a3aa78aec170fb9811f5ee5134144e3495a2",
+	"ttft-staircase-b-off/store-records.csv":     "22acfbb98514297b0c767d036dfddd55bec9ef02c9ecef7480c9315b8ffcfd94",
 	// llm-d-incubation/llm-d-scaling-manager#201's budget switch, at main
 	// 22745c3, where it was off from the constructor.
 	"ttft-open-loop-long/store-records.csv":  "898a6947e053f7f89eeb8a944ea43ecd7ff1d38250763f576efe42c847a076df",

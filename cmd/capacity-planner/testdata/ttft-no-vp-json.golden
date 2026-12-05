@@ -122,6 +122,10 @@
         "decodeTTFTSeconds": 0.07385067939758301,
         "decodeTTFTPromptTokens": 16607.714285714283,
         "flowControl": "off, inferred",
+        "fallbackLaw": {
+          "refused": "TooFewTimedMinutes",
+          "minutes": 22
+        },
         "assumed": [
           "V_P 11338 tokens/s is only the rate a prefill pod was seen to compute: the pods never queued for capacity, so the prefill knee is at least the rate it gives and no TTFT is priced from it; --assume-vp states one",
           "prompt cv 2 (no computed-prompt histogram)",
@@ -155,5 +159,5 @@
     }
   ],
   "exitCode": 3,
-  "note": "estimate from no readings of the line's own of a 105-cycle recording, not a guarantee; see basis (-o json); TTFT is not a bound, and is validated only where its figure says so: at the assumed prompt cv 2 it read 1.1x to 4.1x the router's percentile on the P2 recordings; at the sent spread (cv 0.06) up to 33% under it."
+  "note": "estimate from no readings of the line's own of a 105-cycle recording, not a guarantee; see basis (-o json); TTFT is not a bound, and is validated only where its figure says so: at the assumed prompt cv 2 it read 1.2x to 4.1x the router's percentile on the P2 recordings; at the sent spread (cv 0.06) up to 33% under it."
 }

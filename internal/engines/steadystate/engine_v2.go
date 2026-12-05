@@ -137,10 +137,28 @@ func (e *Engine) buildAnalyzerInput(
 		input.RouterLatency = c.CollectRouterLatency(ctx, modelID, namespace)
 		input.FlowControlPools = c.CollectFlowControlPools(ctx, modelID, namespace)
 	}
+	// The containers' CPU and memory against their limits, for the shared
+	// knee's resource rows: while recording, and where the saturation
+	// analyzer reads them (saturation's resource rows, always); otherwise not
+	// queried.
+	if c := e.ReplicaMetricsCollector; c != nil {
+		reads := false
+		if r, ok := sat.analyzer.(interface{ ReadsContainerResources() bool }); ok {
+			reads = r.ReadsContainerResources()
+		}
+		if want := reads || c.RecordsTTFTInputs(); want {
+			pods := make(map[string]bool, len(replicaMetrics))
+			for _, rm := range replicaMetrics {
+				pods[rm.PodName] = true
+			}
+			input.ContainerResources = c.CollectContainerResources(ctx, modelID, namespace, pods, want)
+		}
+	}
 	// A controller replay has no router to query: it carries what the
 	// recorded controller's collector read.
 	if r := e.recordedRouter; r != nil {
 		input.RouterLatency, input.FlowControlPools = r.RouterLatency, r.FlowControlPools
+		input.ContainerResources = r.ContainerResources
 	}
 	return input
 }
@@ -1122,7 +1140,8 @@ func runRegisteredAnalyzer(
 // threshold overrides. A non-positive scaleUp or scaleDown leaves the
 // corresponding signal unchanged. A role the analyzer holds has no spare,
 // and no required capacity within a rounding residue of zero
-// (settleHeldRoles).
+// (settleHeldRoles). A role the composite priced in replicas has no band: both
+// signals are measured at scaleUp (settleReplicaSizedRoles).
 func applyUniversalThreshold(nr *allocation.NamedAnalyzerResult, scaleUp, scaleDown float64) {
 	if nr == nil || nr.Result == nil {
 		return
@@ -1145,7 +1164,57 @@ func applyUniversalThreshold(nr *allocation.NamedAnalyzerResult, scaleUp, scaleD
 		}
 		nr.RoleCapacities[role] = rc
 	}
+	settleReplicaSizedRoles(nr, scaleUp, scaleDown)
 	settleHeldRoles(nr, scaleUp, scaleDown)
+}
+
+// replicaSizedResidue is the slack, as a fraction of a replica-sized role's
+// demand at the scale-up threshold, by which its required capacity is read
+// low and its spare high: far below a replica on any fleet, far above the
+// rounding of the multiply and divides that turn its count into capacity
+// and back. Without it a role sized at the replicas it runs could read a
+// required capacity of a few ulps, which the optimizer rounds up to a whole
+// replica and orders.
+const replicaSizedResidue = 1e-9
+
+// settleReplicaSizedRoles sets the signals of every role the composite
+// priced in replicas (ReplicaSizedRoles), and the model-level ones when every
+// role is: required and spare capacity both against demand at the scale-up
+// threshold, where the role's demand prices exactly the count its analyzer
+// decided. Measured against the scale-down boundary, the band held the role
+// above the count: an analyzer that sized six replicas left seven running,
+// the release target's ceil(6 x 0.85 / 0.7375).
+func settleReplicaSizedRoles(nr *allocation.NamedAnalyzerResult, scaleUp, scaleDown float64) {
+	sized := nr.ReplicaSizedRoles
+	if len(sized) == 0 || !(scaleUp > 0) {
+		return
+	}
+	settle := func(required, spare *float64, demand, supply, anticipated float64) {
+		need := demand / scaleUp
+		slack := replicaSizedResidue * need
+		*required = atLeastZero(need - slack - anticipated)
+		if scaleDown > 0 {
+			*spare = atLeastZero(supply + slack - need)
+		}
+	}
+	if nr.RoleCapacities == nil {
+		if sized[domain.RoleBoth] {
+			settle(&nr.RequiredCapacity, &nr.SpareCapacity, nr.Result.TotalDemand, nr.TotalSupply, nr.TotalAnticipatedSupply)
+		}
+		return
+	}
+	all := true
+	for role, rc := range nr.RoleCapacities {
+		if !sized[role] {
+			all = false
+			continue
+		}
+		settle(&rc.RequiredCapacity, &rc.SpareCapacity, rc.TotalDemand, rc.TotalSupply, rc.TotalAnticipatedSupply)
+		nr.RoleCapacities[role] = rc
+	}
+	if all {
+		settle(&nr.RequiredCapacity, &nr.SpareCapacity, nr.Result.TotalDemand, nr.TotalSupply, nr.TotalAnticipatedSupply)
+	}
 }
 
 // heldRequiredResidue is the largest RequiredCapacity, as a fraction of

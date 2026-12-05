@@ -28,9 +28,11 @@ func TestVLLMParsesTheWideEPAndPDFlags(t *testing.T) {
 		"--kv-offloading-size", "64",
 		"--kv-offloading-backend", testOffloadBackend,
 		"--no-enable-prefix-caching",
+		"--max-num-inflight-kv-loads", "16",
 	})))
 
 	require.True(t, p.Complete(), "unresolved: %v", p.Unresolved)
+	assert.Equal(t, 16, p.MaxNumInflightKVLoads)
 	assert.False(t, p.ModelUnresolved)
 	assert.Equal(t, 8, p.DataParallelSize)
 	assert.Equal(t, 2, p.PipelineParallelSize)

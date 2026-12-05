@@ -16,6 +16,11 @@ import (
 // line and knee at any count.
 func aggDayEntry(t *testing.T, n int) *inputsEntry {
 	t.Helper()
+	// The synthetic fleet is drawn from the aggregated model's own forms:
+	// its chunked form is off for it (aggChunkedDefault).
+	saved := aggChunkedDefault
+	aggChunkedDefault = false
+	t.Cleanup(func() { aggChunkedDefault = saved })
 	r := &stubResolver{noPrefillRole: true, pinnedLine: true}
 	under := func(k int) (float64, float64) { x := 280 * 0.6 * (0.25 + 0.75*float64(k%11)/10); return x, x }
 	s, l, c := aggCycles(t, n, btT0.Add(-time.Duration(n)*btCycle), under)

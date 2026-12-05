@@ -56,7 +56,7 @@ func TestPinnedDefaultBHint_OffersTheFloorOnlyWhereItWorks(t *testing.T) {
 
 // Where the floor works, the hint still offers it and names the B it gives.
 func TestPinnedDefaultBHint_NamesTheFloorWhereItWorks(t *testing.T) {
-	fallbackOff(t)
+	pinnedLineOff(t)
 	out, _ := runCmd(t, "replicas-to-slo", "--recording", pinnedRecording, "-o", "json")
 	r := role(t, decodeOutput(t, out), roleDecode)
 	require.NotNil(t, r.Results.Knee.Refused)

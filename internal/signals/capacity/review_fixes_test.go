@@ -349,13 +349,13 @@ func TestSelectionIsStillOrderDependentWhenSeveralContainersMatch(t *testing.T) 
 		}
 	}
 
-	ab := two(eng("a", testWeightDtype), eng("b", "float16"))
-	ba := two(eng("b", "float16"), eng("a", testWeightDtype))
+	ab := two(eng("a", testWeightDtype), eng("b", testHalfDtype))
+	ba := two(eng("b", testHalfDtype), eng("a", testWeightDtype))
 
 	// This is the CURRENT behaviour, asserted so a future change to it is a
 	// deliberate one: two containers that both launch an engine are both
 	// selected, and the later wins.
-	if ab.WeightDtype != "float16" || ba.WeightDtype != testWeightDtype {
+	if ab.WeightDtype != testHalfDtype || ba.WeightDtype != testWeightDtype {
 		t.Fatalf("expected last-wins over two launching containers, got %q then %q",
 			ab.WeightDtype, ba.WeightDtype)
 	}

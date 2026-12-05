@@ -229,7 +229,9 @@ func TestOnlineLatency_ReplayCoverage(t *testing.T) {
 // the TTFT cycles of b-on and c-on, have no router window of enough
 // requests yet. Only a-off asks (prefill pods, on an identified model):
 // b-off, b-on and c-on overload, and an anchored queue the delta cannot
-// explain asks nothing (no count's upper bound meets the target).
+// explain asks nothing (no count's upper bound meets the target). With
+// slo-always-answer on they ask the largest count searched (four times the
+// two running prefill pods), flagged SLOUnmetAtMax.
 var onlineStaircase = []struct {
 	fixture            string
 	cycles, ttft, tpot int
@@ -259,9 +261,24 @@ func assertStaircaseAsks(t *testing.T, fixture string, asksPrefill bool, cov onl
 	}
 }
 
+// assertAskedTheMax holds an overloaded staircase's asks with always answer
+// on: some cycles ask, every ask is the largest count searched, and every
+// reason is SLOUnmetAtMax.
+func assertAskedTheMax(t *testing.T, fixture string, cov onlineCoverage) {
+	t.Helper()
+	assert.NotEmpty(t, cov.asks, "%s: overloaded, the largest count searched is asked", fixture)
+	for k := range cov.asks {
+		assert.Equal(t, "ttftAsk=8", k, "%s: four times the two running prefill pods", fixture)
+	}
+	for k := range cov.askReasons {
+		assert.Equal(t, "ttftAsk:SLOUnmetAtMax", k, fixture)
+	}
+}
+
 // On the four staircases the online learner publishes a TTFT and a TPOT on
 // every cycle a router reading of enough requests stands, with the switch
-// on, and nothing with it off; an overloaded staircase asks nothing.
+// on, and nothing with it off; an overloaded staircase asks nothing, and
+// the largest count searched with slo-always-answer on.
 func TestGoldens_OnlineLatencyOnTheStaircases(t *testing.T) {
 	t.Parallel() // reads the goldens, writes nowhere
 	for _, c := range onlineStaircase {
@@ -274,6 +291,11 @@ func TestGoldens_OnlineLatencyOnTheStaircases(t *testing.T) {
 		assert.Equal(t, c.tpot, on.byLearner["online/tpot"], c.fixture)
 		assert.Len(t, on.byLearner, 2, "%s: only the online learner publishes", c.fixture)
 		assertStaircaseAsks(t, c.fixture, c.asksPrefill, on)
+		if !c.asksPrefill {
+			always := replayOnlineWith(t, raw, map[string]map[string]bool{
+				PackageSLO: {slo.SwitchOnlineLatency: true, slo.SwitchAlwaysAnswer: true}})
+			assertAskedTheMax(t, c.fixture, always)
+		}
 	}
 }
 

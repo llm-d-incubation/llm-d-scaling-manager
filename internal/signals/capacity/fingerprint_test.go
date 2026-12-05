@@ -81,6 +81,10 @@ var fingerprintExcluded = []string{
 	// variant at zero replicas runs. Compared for capacity instead, and
 	// hashing it would move every stored digest.
 	"DataParallelSizeLocal",
+	// Not hashed: vLLM's --max-num-inflight-kv-loads, a cap the KV transfer
+	// row reads (whatif.TransferPlateau); hashing it would move every stored
+	// digest.
+	"MaxNumInflightKVLoads",
 	// Not hashed: the vLLM release, and where the memory share and block
 	// size came from. They count only through the GpuMemoryUtilization,
 	// BlockSize and EffectiveMaxBatchedTokens they resolve, which are
@@ -242,6 +246,8 @@ func TestFingerprintIgnoresTheResolvedInputs(t *testing.T) {
 			p.DeclaredBatchCap = 128
 		case "DataParallelSizeLocal":
 			p.DataParallelSizeLocal = 8
+		case "MaxNumInflightKVLoads":
+			p.MaxNumInflightKVLoads = 16
 		case "VLLMVersion":
 			p.VLLMVersion = VLLMVersion{Major: 0, Minor: 34}
 		case "VLLMVersionFrom":
@@ -332,7 +338,7 @@ func TestFingerprintOfNilIsEmpty(t *testing.T) {
 // pretending otherwise is what the previous version did.
 func TestFingerprintResistsBoundaryShifting(t *testing.T) {
 	split := defaultEngineParams()
-	split.WeightDtype = "auto"
+	split.WeightDtype = testAutoDtype
 	split.Quantization = "fp8"
 	resolveEffectiveMaxBatchedTokens(&split)
 

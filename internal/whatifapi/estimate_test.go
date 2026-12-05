@@ -254,28 +254,31 @@ func TestBandOf_SpreadIsAPointsOnly(t *testing.T) {
 	assert.False(t, bandOf(2, math.Log(whatif.EstimateWideFactor), "", EstimateCalibratedClass, 6).Wide, "at the factor itself: not wide")
 }
 
-// With the shipped bands, a TTFT the model priced takes a band whose cell
-// has only whatif.MinCalibrationClusters clusters: it is labelled untested,
-// and its reason says so. A TPOT the model priced reads a tested cell.
-func TestTrendSet_AModelTTFTBandIsUntested(t *testing.T) {
+// With the shipped bands, every band a model figure reads was tested held
+// out: with no MoE class known it reads the pooled row, labelled pooled; with
+// one, its class's row at its statistic, labelled class. Neither reason says
+// it is untested.
+func TestTrendSet_AModelBandWasTestedHeldOut(t *testing.T) {
 	ts := &trendSet{trends: map[trendKey]whatif.Trend{}, why: map[trendKey]string{}, pd: true}
 	f := Figure{Value: ptr(0.4), Unit: unitSeconds}
-	e := ts.estimate(f, whatif.EstimateTTFT, 0.9, 1, true, 2, 0)
-	assert.Equal(t, string(whatif.EstimateModel), e.Source)
+	for _, family := range []string{whatif.EstimateTTFT, whatif.EstimateTPOT} {
+		e := ts.estimate(f, family, 0, 1, true, 2, 0)
+		assert.Equal(t, string(whatif.EstimateModel), e.Source)
+		require.NotNil(t, e.Band, family)
+		assert.Equal(t, EstimateCalibratedPooled, e.Band.Calibration, family)
+		assert.NotContains(t, e.Reason, "not yet tested", family)
+	}
+	ts.moe = "unknown"
+	e := ts.estimate(f, whatif.EstimateTTFT, 0, 1, true, 2, 0)
 	require.NotNil(t, e.Band)
-	assert.Equal(t, EstimateCalibratedUntested, e.Band.Calibration)
-	assert.Contains(t, e.Reason, "not yet tested on held-out recordings")
-
-	tp := ts.estimate(f, whatif.EstimateTPOT, 0.9, 1, true, 2, 0)
-	require.NotNil(t, tp.Band)
-	assert.NotEqual(t, EstimateCalibratedUntested, tp.Band.Calibration)
-	assert.NotContains(t, tp.Reason, "not yet tested")
+	assert.Equal(t, EstimateCalibratedClass, e.Band.Calibration, "its class's row at its statistic")
+	assert.False(t, e.Band.Wide, "six clusters, a factor under 3")
 }
 
-// An aggregated fleet's figure finds no cell of its role among the shipped
-// bands, all calibrated on P/D recordings: it takes the pooled band, and its
-// reason says the band holds no aggregated recording.
-func TestTrendSet_AnAggregatedBandSaysItIsPDOnly(t *testing.T) {
+// The shipped bands name both serving roles among their recordings, so an
+// aggregated fleet's band says nothing of a missing role, as a P/D fleet's
+// does not.
+func TestTrendSet_AnAggregatedBandNamesNoMissingRole(t *testing.T) {
 	tr, _, ok := whatif.FitTrend([]whatif.TrendPoint{{X: 1, Y: 0.01}, {X: 2, Y: 0.02}, {X: 3, Y: 0.03}, {X: 4, Y: 0.044}})
 	require.True(t, ok)
 	agg := &trendSet{trends: map[trendKey]whatif.Trend{{whatif.EstimateTPOT, 0.9}: tr}, why: map[trendKey]string{}}
@@ -283,11 +286,11 @@ func TestTrendSet_AnAggregatedBandSaysItIsPDOnly(t *testing.T) {
 	e := agg.estimate(refused, whatif.EstimateTPOT, 0.9, 2.5, true, 0, 0)
 	assert.Equal(t, string(whatif.EstimateTrend), e.Source)
 	require.NotNil(t, e.Band)
-	assert.Equal(t, EstimateCalibratedPooled, e.Band.Calibration)
-	assert.Contains(t, e.Reason, "band pooled from P/D recordings only: no aggregated recording calibrates one")
+	assert.Equal(t, EstimateCalibratedPooled, e.Band.Calibration, "no MoE class known: the pooled row")
+	assert.NotContains(t, e.Reason, "recordings only")
 
 	pd := &trendSet{trends: agg.trends, why: map[trendKey]string{}, pd: true}
-	assert.NotContains(t, pd.estimate(refused, whatif.EstimateTPOT, 0.9, 2.5, true, 2, 0).Reason, "P/D recordings only")
+	assert.NotContains(t, pd.estimate(refused, whatif.EstimateTPOT, 0.9, 2.5, true, 2, 0).Reason, "recordings only")
 }
 
 // A TPOT's class names no V: V_P is prefill's, and a V cell for a TPOT is
@@ -603,12 +606,17 @@ func TestPlanEstimates_ARefusedLimitStillHasAFigure(t *testing.T) {
 	require.NotNil(t, f, "so does the fleet's")
 	require.NotNil(t, f.Value, f.Reason)
 	require.NotNil(t, lim.Prefill.Value)
-	// The stub's prefill limit is priced with no span, and the decode bound's
-	// band (its low side alone) stays above it: the fleet's carries none,
-	// and says so.
-	assert.GreaterOrEqual(t, d.Band.Lo, *lim.Prefill.Value, d.Reason)
-	assert.Nil(t, f.Band, f.Reason)
+	// The stub's prefill limit is priced with no span, so the fleet's band is
+	// the decode bound's low side where that reaches below the prefill
+	// limit (the band reaches down to it), and none where it does not.
 	assert.Contains(t, f.Reason, "no band calibrated on limits")
+	if d.Band.Lo < *lim.Prefill.Value {
+		require.NotNil(t, f.Band, f.Reason)
+		assert.InDelta(t, d.Band.Lo, f.Band.Lo, 1e-12)
+		assert.Contains(t, f.Reason, "the band reaches down to the decode limit's")
+	} else {
+		assert.Nil(t, f.Band, f.Reason)
+	}
 	assert.Equal(t, min(*lim.Prefill.Value, *d.Value), *f.Value, "the lower of the roles'")
 	assert.Nil(t, lim.Prefill.Estimate, "the priced prefill limit carries none")
 	require.NotNil(t, lim.Chosen.Headroom.Refused, "the headroom stays refused")
@@ -622,7 +630,7 @@ func TestPlanEstimates_ARefusedLimitStillHasAFigure(t *testing.T) {
 	assert.Nil(t, d.Band.Hi, "a bound from below is open above")
 	assert.LessOrEqual(t, d.Band.Lo, *d.Value, "lo is the one side")
 	assert.Empty(t, f.Bound, "the priced prefill limit binds as a point")
-	assert.Nil(t, hr.Band, "the fleet's estimate has no band, so the headroom's has none")
+	assert.Equal(t, f.Band == nil, hr.Band == nil, "the headroom is banded where the fleet's estimate is")
 	t.Logf("decode %s %.3g r/s (%s); fleet %.3g r/s (%s)", d.Source, *d.Value, d.Reason, *f.Value, f.Reason)
 }
 

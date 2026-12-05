@@ -115,6 +115,26 @@ type Pricer interface {
 	Fleet(k Knobs) (Fleet, error)
 }
 
+// AlwaysAnswerer is implemented by a Pricer whose figures are answered at
+// their band's safe edge where the model refuses them (the planner's
+// slo-always-answer switch, whatif.AnswerRefused): its sizers then answer a
+// count where none within the bound meets the targets, the largest they
+// searched, flagged whatif.SLOUnmetAtMax, in place of an unmet refusal.
+type AlwaysAnswerer interface {
+	// AlwaysAnswer reports whether the switch is on.
+	AlwaysAnswer() bool
+}
+
+// alwaysAnswers reports whether pr answers every figure (AlwaysAnswerer).
+func alwaysAnswers(pr Pricer) bool {
+	a, ok := pr.(AlwaysAnswerer)
+	return ok && a.AlwaysAnswer()
+}
+
+// FlagSLOUnmetAtMax is whatif.SLOUnmetAtMax on the wire: a count no count
+// within the bound bettered, the largest searched, the need above it.
+const FlagSLOUnmetAtMax = string(whatif.SLOUnmetAtMax)
+
 // TimedFleet is a Fleet that can charge the pricing of its figures' bands,
 // at the corners of V_P and f, to a request's Timing (StageCorners).
 type TimedFleet interface {
@@ -180,7 +200,10 @@ type Knobs struct {
 	CachedTokenCost *float64
 	// TTFTPercentile and TPOTPercentile are q in (0, 1); 0 is the mean.
 	TTFTPercentile, TPOTPercentile float64
-	Assume                         Assume
+	// E2E is the end-to-end target of the requests sent with no stream
+	// (Scenario.E2E); zero with none.
+	E2E    whatif.E2ETarget
+	Assume Assume
 	// PromptMaxRatio is the longest prompt over the mean that the histogram
 	// Assume.PromptCV was read from bounds (whatif.PromptSpread.MaxRatio),
 	// priced beside it: a backtest states each step's own spread, and the
@@ -188,6 +211,17 @@ type Knobs struct {
 	// Assume.PromptCV, and where the replay did not turn on
 	// slo.SwitchTTFTPromptSupport.
 	PromptMaxRatio float64
+	// PromptBody is the prompt split at the prefill step budget
+	// (whatif.ReadPromptBody) of the same histograms, stated by a backtest
+	// step where the Pricer prices one (ChunkedTailPricer); nil is none, and
+	// the pricer reads its own window's.
+	PromptBody *whatif.PromptBody
+	// PromptSizes is the measured computed-prompt size distribution
+	// (whatif.ReadPromptSizes) of the same histograms, stated by a
+	// backtest step where the Pricer prices one (QueueTailPricer); nil
+	// is none, and the pricer reads its own window's. Its budget and
+	// slots are the pricer's to state.
+	PromptSizes *whatif.PromptSizes
 	// OutputDispersion is the spread of the output lengths, D =
 	// E[O^2]/E[O]^2 (shape.Dispersion), that a backtest step's decode rows
 	// read, priced in place of the fit's where the replay turned

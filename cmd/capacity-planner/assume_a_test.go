@@ -14,15 +14,17 @@ import (
 )
 
 // A fleet of one prompt length gives P1 no fit of a, so it refuses
-// NoFixedLatency: run 2 sent 30k and 37k prompts under load. --assume-a gives
-// it a flagged answer, and the refusal says so.
+// NoFixedLatency: run 2 sent 30k and 37k prompts under load. The TTFT
+// fallback stands in for it, on the per-rank law held through the origin
+// (its intercept read below 0). --assume-a gives the model a flagged answer
+// instead.
 func TestAssumeA_AnswersWhatARefusalLeftOpen(t *testing.T) {
 	q := []string{"replicas-to-slo", "--recording", saturatedRun, "--ttft-percentile", "95"}
 
-	refused, code := runCmd(t, q...)
-	require.Equal(t, 3, code, refused)
-	assert.Contains(t, refused, "refused: NoFixedLatency")
-	assert.Contains(t, refused, "pass --assume-a for a flagged answer")
+	fallback, code := runCmd(t, q...)
+	require.Equal(t, 3, code, fallback)
+	assert.Contains(t, fallback, string(whatif.FallbackForNoFixedLatency))
+	assert.Contains(t, fallback, string(whatif.FallbackInterceptClamped))
 
 	text, _ := runCmd(t, slices.Concat(q, []string{"--assume-a", "11ms"})...)
 	assert.NotContains(t, text, "NoFixedLatency", text)

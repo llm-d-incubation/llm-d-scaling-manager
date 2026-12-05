@@ -7,6 +7,7 @@ import (
 
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/engines/analyzers/learnreplay"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/balance"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/prefill"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/whatifapi"
 )
@@ -203,7 +204,37 @@ type wireTTFT struct {
 	// (learnreplay.State.RouterPolicy); absent where the source holds none
 	// of them. It sets no price: --load-aware-router still does.
 	RouterPolicy *balance.RouterPolicy `json:"routerPolicy,omitempty"`
-	Assumed      []string              `json:"assumed"`
+	// FallbackLaw is the TTFT fallback's law where it refused or was read
+	// off its full gates (fallbackLawOf); absent where the law was read in
+	// full or not read at all.
+	FallbackLaw *wireFallbackLaw `json:"fallbackLaw,omitempty"`
+	Assumed     []string         `json:"assumed"`
+}
+
+// wireFallbackLaw is the TTFT fallback's law (prefill.Law) where it refused,
+// so a refusal the fallback did not stand in for says why, or was read off
+// its full gates: Refused the law's refusal, Minutes the timed minutes it
+// read, S0Clamped an intercept held at 0, ShortOf the minute gate it fell
+// short of, SinglePrompt minutes of one prompt size, Held the last law the
+// key read, held.
+type wireFallbackLaw struct {
+	Refused      string `json:"refused,omitempty"`
+	Minutes      int    `json:"minutes"`
+	S0Clamped    bool   `json:"s0Clamped,omitempty"`
+	ShortOf      int    `json:"shortOf,omitempty"`
+	SinglePrompt bool   `json:"singlePrompt,omitempty"`
+	Held         bool   `json:"held,omitempty"`
+	HeldBecause  string `json:"heldBecause,omitempty"`
+}
+
+// fallbackLawOf is l on the wire where it refused or was read off its full
+// gates, nil otherwise.
+func fallbackLawOf(l *prefill.Law) *wireFallbackLaw {
+	if l == nil || l.Refused == "" && !l.S0Clamped && l.ShortOf == 0 && !l.SinglePrompt {
+		return nil
+	}
+	return &wireFallbackLaw{Refused: string(l.Refused), Minutes: l.Minutes, S0Clamped: l.S0Clamped, ShortOf: l.ShortOf,
+		SinglePrompt: l.SinglePrompt, Held: l.Held, HeldBecause: string(l.HeldBecause)}
 }
 
 // wireInputs is what a variant was priced from.
@@ -229,6 +260,9 @@ type wireInputs struct {
 	TPOT       *wireTPOT `json:"tpot,omitempty"`
 	// Engine is the engine the variant runs, for reference (engineOf).
 	Engine *wireEngine `json:"engine,omitempty"`
+	// Resources is the variant's per-resource rows (resources.go), absent
+	// where the recording holds no container series.
+	Resources []wireResource `json:"resources,omitempty"`
 }
 
 // wireShape is the traffic shape a variant was priced at: each length
@@ -402,6 +436,10 @@ type wireAnswer struct {
 	Sensitivity *wireSensitivity `json:"sensitivity,omitempty"`
 	// Validation is the envelope's verdict on the figure (envelope.go).
 	Validation *whatifapi.Validation `json:"validation,omitempty"`
+	// Saturation is the recording's saturation events by the resource each
+	// names, on the decode answer with --saturation-events only
+	// (saturation_events.go). It moves no figure.
+	Saturation *wireSaturation `json:"saturation,omitempty"`
 }
 
 // wireSensitivity is whatif.Sensitivity on the wire: Refused is a corner's
@@ -429,8 +467,11 @@ type wireTTFTResult struct {
 // wireTTFTAnswer is whatif.TTFT on the wire: the value, its flags, and in
 // Parts what it is made of.
 type wireTTFTAnswer struct {
-	Value float64       `json:"value"`
-	Unit  string        `json:"unit"`
+	Value float64 `json:"value"`
+	Unit  string  `json:"unit"`
+	// Band is the band of a TTFT answered for a refusal, at its safe edge
+	// (always answer, whatif.AnswerRefusedLatency); absent on any other.
+	Band  *wireBand     `json:"band,omitempty"`
 	Basis wireBasis     `json:"basis"`
 	Flags []string      `json:"flags"`
 	Parts wireTTFTParts `json:"parts"`
@@ -438,6 +479,9 @@ type wireTTFTAnswer struct {
 	Sensitivity *wireSensitivity `json:"sensitivity,omitempty"`
 	// Validation is the envelope's verdict on the figure (envelope.go).
 	Validation *whatifapi.Validation `json:"validation,omitempty"`
+	// NonStreamed is the requests sent with no stream, priced apart
+	// (whatif.TTFT.NonStreamed); absent with none.
+	NonStreamed *whatifapi.NonStreamed `json:"nonStreamed,omitempty"`
 }
 
 // wireTTFTParts is the figures beside the union bound, and its parts' means,
@@ -612,8 +656,13 @@ func toWireTTFT(r whatif.Result) *wireTTFTResult {
 		if v.Onsets != (whatif.Onsets{}) {
 			a.Parts.Onsets = &wireOnsets{Prefill: v.Onsets.Prefill, Decode: v.Onsets.Decode}
 		}
+		a.NonStreamed = whatifapi.NonStreamedOf(v.NonStreamed)
 		for _, f := range v.Flags {
 			a.Flags = append(a.Flags, string(f))
+		}
+		if fb := v.Fallback; fb != nil && v.HasFlag(whatif.AnsweredRefusal) {
+			// A TTFT answered for a refusal (always answer): its band.
+			a.Band = &wireBand{Lo: fb.Lo, Hi: fb.Hi}
 		}
 		return &wireTTFTResult{Answer: a}
 	case whatif.Unanswerable:
@@ -681,7 +730,8 @@ func inputsOf(f *answerFlags, pv pricedVariant) *wireInputs {
 			OutputDispersion: pv.outputDispersion},
 		BatchCap: pv.perRank, BatchCapSource: pv.state.BatchCapSource,
 		Ranks: max(pv.state.Ranks, 1), Replicas: pv.decode.Replicas, ReplicasFrom: "recording",
-		Engine: engineOf(&pv.state),
+		Engine:    engineOf(&pv.state),
+		Resources: resourcesOf(pv.state.Resources, pv.state.Replicas, pv.decode.Replicas),
 	}
 	if pv.assumedIL {
 		in.Shape.InputSource = shapeAssumed

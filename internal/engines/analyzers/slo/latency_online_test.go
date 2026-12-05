@@ -188,8 +188,10 @@ func TestOnlineLatency_NeverScalesDownOnAPriorOrAnAnchor(t *testing.T) {
 	sizeOnline(result, &onlineCycle{tpotVariant: "d1", tpotAsk: 3}, 2)
 	assert.Equal(t, reasonOnlineSized, result.VariantCapacities[0].Reason)
 	assert.InDelta(t, 300, result.VariantCapacities[0].PerReplicaCapacity, 1e-9, "its demand over the ask")
+	assert.Equal(t, 3, result.VariantCapacities[0].SizedReplicas, "the ask is a count")
 	sizeOnline(result, &onlineCycle{tpotVariant: "d2", tpotAsk: 3}, 2)
 	assert.Equal(t, 600.0, result.VariantCapacities[1].PerReplicaCapacity, "its own model priced it")
+	assert.Zero(t, result.VariantCapacities[1].SizedReplicas, "a capacity, not a count")
 	none := &domain.AnalyzerResult{VariantCapacities: []domain.VariantCapacity{
 		{VariantName: "d1", Role: domain.RoleDecode, Reason: domain.ReasonNoData, TotalDemand: 900}}}
 	sizeOnline(none, &onlineCycle{tpotVariant: "d1"}, 2)

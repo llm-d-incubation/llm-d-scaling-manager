@@ -230,9 +230,19 @@ var valueRules = map[string]rule{
 	"Controller.Mode": {class: classVocab},
 	// Where a router latency's TTFT was read (domain.RouterLatency.TTFTSource,
 	// domain.TTFTSource*): "" the router's own, else a constant.
-	"TTFTSource":      {class: classVocab},
-	"FlowControl":     {class: classVocab},
-	"FreshnessStatus": {class: classVocab}, "Quantity": {class: classVocab}, "Engine": {class: classVocab},
+	"TTFTSource": {class: classVocab},
+	// The shared knee's resource rows (learnrec.Input.ContainerResources,
+	// domain.ContainerResource): the Pod is the same Pod as its
+	// ReplicaMetrics row, so the same pseudonym; the container's name is the
+	// operator's, renamed; the component is a constant (domain.Component*).
+	// The resource a service rate is bound by
+	// (domain.VariantCapacity.ServiceRate[].BoundBy) is a constant too.
+	"ContainerResources.Pod":       rename("pod"),
+	"ContainerResources.Container": rename("name"),
+	"Component":                    {class: classVocab},
+	"BoundBy":                      {class: classVocab},
+	"FlowControl":                  {class: classVocab},
+	"FreshnessStatus":              {class: classVocab}, "Quantity": {class: classVocab}, "Engine": {class: classVocab},
 	"Scope": {class: classVocab}, "Type": {class: classVocab}, "AnalyzerName": {class: classAnalyzer},
 	"Analyzers.Name": {class: classAnalyzer}, "Analyzers.Type": {class: classAnalyzer},
 	"DefaultPolicy": {class: classVocab}, "Operator": {class: classVocab},
@@ -332,6 +342,7 @@ var keyRules = map[string]rule{
 	"Holds": {class: classVocab}, "HoldReasons": {class: classVocab}, "ReleaseBound": {class: classVocab},
 	"OtherFrames": {class: classVocab}, "RoleCapacities": {class: classVocab}, "RoleSpare": {class: classVocab},
 	"RoleReleasable":                   {class: classVocab},
+	"ReplicaSizedRoles":                {class: classVocab},
 	saturation.KindTakeRestoreOutcomes: {class: classVocab},
 }
 

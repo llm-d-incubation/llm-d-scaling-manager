@@ -1,8 +1,8 @@
-knee            31.34 r/s   decode, batch cap binds at fill 0.645; OUTSIDE VALIDATED REGION (LineNearGate: an input the run did not price)
-operating rate  26.64 r/s   0.85 x knee (scaleUpThreshold)
-mean TPOT       3.27 ms     [2.09 .. 5.75]   line held; OUTSIDE VALIDATED REGION (arrivals not measured (Poisson assumed), measured at Ca^2 0.8 to 1.25)
+knee            30.39 r/s   decode, fit top binds at fill 0.565; OUTSIDE VALIDATED REGION (LineNearGate: an input the run did not price)
+operating rate  25.83 r/s   0.85 x knee (scaleUpThreshold)
+mean TPOT       3.20 ms     [1.96 .. 5.17]   line ols, observed fill up to 0.57; OUTSIDE VALIDATED REGION (arrivals not measured (Poisson assumed), measured at Ca^2 0.8 to 1.25)
 shape           IL 1003 OL 500 (measured, cycles 81-100)
 engine          vLLM release not recorded
-line check      ok at another shape (rows at KV 3002 a request, priced at 1321): median 1.2% off the rate read, line low; 1 of 20 rows past 15%, worst 80.2%, fill 0.49-0.57, cycles 32-95; left out 20 on a ramp, 0 above the band, 0 older than 30m0s
-flags: LineNearGate (81/200); OutputSpreadUnread (no output-length histogram: KVreq is ILeff + OL/2, which over-promises by 7-44% on a real spread); HeldLine; BatchBeyondFit (the decode line was fitted on up to 55 sequences a pod; this load runs about 64, so TPOT may read low and the decode knee high); TierUnstable (81/200 resamples changed tier)
-estimate from no readings of the line's own of a 226-cycle recording read to cycle 100, not a guarantee; see basis (-o json)
+line check      ok at another shape (rows at KV 3002 a request, priced at 1321): median 2.0% off the rate read, line high; 1 of 20 rows past 15%, worst 80.0%, fill 0.49-0.57, cycles 32-95; left out 20 on a ramp, 0 above the band, 0 older than 30m0s
+flags: LineNearGate (199/200); OutputSpreadUnread (no output-length histogram: KVreq is ILeff + OL/2, which over-promises by 7-44% on a real spread); BatchBeyondFit (the decode line was fitted on up to 55 sequences a pod; this load runs about 56, so TPOT may read low and the decode knee high)
+estimate from 57 readings (cycles 13-95) of a 226-cycle recording read to cycle 100, not a guarantee; see basis (-o json)

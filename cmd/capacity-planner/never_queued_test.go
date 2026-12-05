@@ -159,12 +159,16 @@ func kneeRow(t *testing.T, out, row string) (float64, bool) {
 }
 
 // On the never-queued fleet the prefill knee is priced, and as a lower
-// bound: V_P is the served peak (refused before the switch). No TTFT is
-// priced from it, so no TTFT figure can read under what was measured: every
-// TTFT the backtest gives is refused, NoPrefillCapacity below the knee and
-// PastLowerBoundKnee past it, never Saturated. The window does not
-// contradict a lower-bound knee (#297).
+// bound: V_P is the served peak (refused before the switch). The TTFT model
+// prices no TTFT from it, so no TTFT figure can read under what was
+// measured: with the TTFT fallback off every TTFT the backtest gives is
+// refused, NoPrefillCapacity below the knee and PastLowerBoundKnee past it,
+// never Saturated. The window does not contradict a lower-bound knee (#297).
+// With the fallback on (the planner's default) see
+// TestNeverQueued_TheFallbackPricesWhatTheModelRefuses.
 func TestNeverQueued_KneeIsALowerBoundAndNoTTFTIsPriced(t *testing.T) {
+	testReplaySwitches = ttftFallbackOff()
+	defer func() { testReplaySwitches = nil }()
 	rec := neverQueuedRecording(t)
 	atr, _ := runCmd(t, "at-replicas", "--recording", rec)
 	pk, lb := kneeRow(t, atr, "prefill knee")

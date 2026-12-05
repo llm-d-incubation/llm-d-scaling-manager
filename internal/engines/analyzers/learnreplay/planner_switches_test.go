@@ -27,7 +27,11 @@ func TestPlannerSwitches_StateAtTurnsThemOn(t *testing.T) {
 	require.Equal(t, PlannerSwitches(), got)
 	off := map[string]bool{saturation.SwitchITLBaselineFromFloor: true, saturation.SwitchITLFloorBaselineHeld: true,
 		saturation.SwitchITLSequenceAxis: true, saturation.SwitchITLLineRowWeighted: true,
-		saturation.SwitchITLAggregatedPrefillShare: true}
+		saturation.SwitchITLAggregatedPrefillShare: true, saturation.SwitchK2DerivedWindowMedian: true,
+		// The shared knee's unscored switches, off in the planner too in
+		// v0.14.1 (the switch audit): no scored check backs them yet.
+		saturation.SwitchPlannerKVAtSaturation: true, saturation.SwitchCapAtCPU: true,
+		saturation.SwitchCapAtKVTransfer: true, saturation.SwitchPlannerKVTransfer: true}
 	for name, on := range got[PackageSaturation] {
 		assert.Equal(t, !off[name], on, name)
 	}
@@ -39,7 +43,11 @@ func TestPlannerSwitches_StateAtTurnsThemOn(t *testing.T) {
 	offSLO := map[string]bool{slo.SwitchV2MeasuredShape: true, slo.SwitchV2FitP90Closure: true, slo.SwitchV2KVWaitMean: true,
 		slo.SwitchV2CoordinatorParts: true,
 		slo.SwitchV2PerRequestSlope:  true, slo.SwitchV2SlowestPod: true, slo.SwitchV2Structural: true,
-		slo.SwitchV2StructuralLevel: true}
+		slo.SwitchV2StructuralLevel: true,
+		// Failed its pre-registered score (#636): off in the planner too.
+		slo.SwitchV2AggChunked: true,
+		// The KV tier's knee: unscored, off in the planner too (v0.14.1).
+		slo.SwitchPlannerKVTier: true}
 	assert.True(t, whatif.DefaultPlannerStructuralLevel, "on in the planner's backtests")
 	assert.False(t, got[PackageSLO][slo.SwitchV2StructuralLevel], "and off in the replay that prices fleets")
 	for name, on := range got[PackageSLO] {

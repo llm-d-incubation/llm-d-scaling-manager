@@ -50,11 +50,11 @@ func TestResidentOf_TheMedianUnbounded(t *testing.T) {
 		{cycle: 3, tokens: 700_000, running: 10},  // 70,000
 		{cycle: 4, tokens: 900_000, running: 10},  // 90,000
 	}
-	got := residentOf(samples, m)
+	got := residentOf(samples, m, false)
 	assert.True(t, got.Read())
 	assert.Equal(t, ResidentKV{PerRequest: 70_000, Running: 10, Cycles: 3, FromCycle: 1, ToCycle: 4}, got)
 
-	assert.False(t, residentOf(samples[:2], m).Read(), "one cycle of enough requests is no reading")
+	assert.False(t, residentOf(samples[:2], m, false).Read(), "one cycle of enough requests is no reading")
 }
 
 // A line-check row is priced at its own reading where it has one, held at its

@@ -91,6 +91,9 @@ var (
 		// capacity planner's warnings.
 		"CUDAGraphCaptureMax": "affects latency past the capture, not token capacity",
 		"MixedChunk":          "affects latency on SGLang aggregated pods, not token capacity",
+		// The KV loads a consumer keeps in flight: a cap on the transfer,
+		// not on the tokens a replica holds.
+		"MaxNumInflightKVLoads": "caps the KV loads in flight, not token capacity",
 		// The engine's code. It can move capacity across a release, but a tag
 		// changes on every rebuild, and comparing it would refuse every record
 		// across a routine rollout -- for estimateStoredCapacity a refused

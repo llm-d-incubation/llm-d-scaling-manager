@@ -20,6 +20,9 @@ type replayDefaults struct {
 	vpPlateau bool
 	// hitAtCount is serve's --prefill-hit-at-count (hit_at_count.go).
 	hitAtCount bool
+	// alwaysAnswer is serve's --always-answer (slo.SwitchAlwaysAnswer,
+	// extrap_coverage.go), for every source.
+	alwaysAnswer bool
 }
 
 // register registers each switch's flag on serve, by the name and help
@@ -28,10 +31,19 @@ func (d *replayDefaults) register(fs *flag.FlagSet) {
 	const all = "; on serve, for every source it resolves, as if each request asked"
 	fs.BoolVar(&d.vpPlateau, vpPlateauFlag, false, vpPlateauUsage+all)
 	fs.BoolVar(&d.hitAtCount, hitAtCountFlag, false, hitAtCountUsage+all)
+	fs.BoolVar(&d.alwaysAnswer, alwaysAnswerFlag, false, alwaysAnswerUsage+all)
 }
 
 // apply turns on in f, a source's answer flags, each switch serve turns on.
 func (d replayDefaults) apply(f *answerFlags) {
 	f.vpPlateau = f.vpPlateau || d.vpPlateau
 	f.hitAtCount = f.hitAtCount || d.hitAtCount
+	if d.alwaysAnswer {
+		on := true
+		if f.extrap == nil {
+			f.extrap = extrapValues{}
+		}
+		f.extrap[alwaysAnswerFlag] = &on
+		f.set[alwaysAnswerFlag] = true
+	}
 }

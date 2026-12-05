@@ -376,14 +376,16 @@ func TestReport_DecodeAtTheErrorBound(t *testing.T) {
 	assert.Equal(t, 32, out.DecodeAtErrorBound, "a tiny knee does not overflow the count")
 }
 
-// The 0.6B goldens' range the planner says and sizes at is the lowest and
-// the highest of the decode knees that read high in
-// testdata/decode-validation.golden and past its bound (OUT): a knee read
-// within the bound is not a knee that read high. The pinned-B lines of e1,
-// e1-tuned and the staircase B phases price no knee in the planner (the
-// floor's intercept is off in its replay, issue
-// llm-d-incubation/llm-d-scaling-manager#318), so the OUT knees are 43.0%,
-// 67.9% and 99.1%.
+// The 0.6B goldens' range the planner says is the lowest and the highest of
+// the decode knees that read high in testdata/decode-validation.golden and
+// past its bound (OUT): a knee read within the bound is not a knee that read
+// high. With the decode line read per group (saturation.SwitchITLLineMeanFillSEGate)
+// e1, e1-tuned and the staircase B phases price a knee, and the OUT knees
+// read high are 15.3% (B on), 43.0%, 68.5% and 95.8%. The error the planner
+// sizes a knee outside its region at is the larger of that highest and
+// 99.1%, the highest the file read before the switch: a line that prices
+// more goldens should not loosen the bound a figure outside its region is
+// sized at.
 func TestDecodeKneeGoldensMatchTheTable(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join("testdata", "decode-validation.golden"))
 	require.NoError(t, err)
@@ -397,5 +399,7 @@ func TestDecodeKneeGoldensMatchTheTable(t *testing.T) {
 	}
 	require.NotEmpty(t, high, "no decode knee read high in the table")
 	assert.InDelta(t, slices.Min(high), decodeKneeGoldensLow, 1e-9)
-	assert.InDelta(t, slices.Max(high), decodeKneeGoldensHigh, 1e-9)
+	assert.InDelta(t, slices.Max(high), decodeKneeGoldensMax, 1e-9)
+	assert.InDelta(t, max(slices.Max(high), 0.991), decodeKneeGoldensHigh, 1e-9, "the bound keeps its earlier value as a floor")
+	assert.InDelta(t, 0.991, decodeKneeBoundFloor, 1e-9)
 }

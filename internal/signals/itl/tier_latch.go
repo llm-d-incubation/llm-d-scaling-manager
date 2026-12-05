@@ -72,7 +72,7 @@ func (t *Tracker) fullFitReady(key string, set bool, steady []Observation, adm A
 		l.seen = now
 	}
 	t.latches[key] = l
-	return set || (l.tier == TierOLS && clearReady(steady))
+	return set || (l.tier == TierOLS && adm.clearReady(steady))
 }
 
 // unlatch puts a key at the full fit back at the pinned tier, keeping when it

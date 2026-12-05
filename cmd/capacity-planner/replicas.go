@@ -112,7 +112,7 @@ func replicasToSLO(ctx context.Context, args []string, out, warn io.Writer) erro
 	}
 	none := noDecode(st, variants)
 	if none != nil {
-		results = append(results, *none)
+		results = append(results, noDecodeResult(st.AlwaysAnswer, *none))
 	}
 	// With no decode variant the prefill role still answers.
 	var alone *operatingTTFT
@@ -141,7 +141,9 @@ func replicasToSLO(ctx context.Context, args []string, out, warn io.Writer) erro
 				in.TPOT = f.tpotInputs(st, 0, q, a.ratio)
 			}
 			w.Roles = append(w.Roles, wireRole{Role: "decode", Variant: a.pv.state.Variant, Inputs: in, Results: wireResults{
-				Knee: validated(toWire(a.slo.KneeRate, unitRate), decodeKneeValidation(a.class(), a.slo.KneeRate)), OperatingRate: toWire(a.slo.Rate, unitRate),
+				Knee: withSaturationEvents(validated(toWire(a.slo.KneeRate, unitRate), decodeKneeValidation(a.class(), a.slo.KneeRate)),
+					f.saturationEvents, a.pv.state.SaturationEvents),
+				OperatingRate:  toWire(a.slo.Rate, unitRate),
 				MeanTPOT:       validated(toWire(a.slo.MeanTPOT, unitSeconds), a.tpotValidation(0, a.slo.MeanTPOT)),
 				PercentileTPOT: validated(toWire(a.slo.PercentileTPOT, unitSeconds), a.tpotValidation(q, a.slo.PercentileTPOT)),
 			}})
@@ -150,7 +152,7 @@ func replicasToSLO(ctx context.Context, args []string, out, warn io.Writer) erro
 			}
 		}
 		if none != nil {
-			w.Roles = append(w.Roles, wireRole{Role: "decode", Results: wireResults{Knee: toWire(*none, unitRate)}})
+			w.Roles = append(w.Roles, wireRole{Role: "decode", Results: wireResults{Knee: toWire(noDecodeResult(st.AlwaysAnswer, *none), unitRate)}})
 		}
 		if alone != nil {
 			w.Roles = append(w.Roles, alone.wire())
@@ -222,6 +224,16 @@ func replicasAt(pv pricedVariant, fleet *pricedFleet, ttft *ttftQuestion, query 
 		slo.PercentileTPOT = pv.withLoopGain(pv.qualify(onRatio(p, r.ratio, pv.tpotFlags(r, true))), rate)
 		if at != nil {
 			slo.PercentileTPOT = at.onDecode(slo.PercentileTPOT)
+		}
+	}
+	if pv.always {
+		// Every figure the model refused, at its safe edge: decode's knee
+		// and rate under its knee (nothing known where the knee itself is
+		// refused), the TPOTs above what a lower rate prices.
+		slo.KneeRate, slo.Rate = pv.answerRate(slo.KneeRate), pv.answerRate(slo.Rate)
+		slo.MeanTPOT = pv.answerTPOT(slo.MeanTPOT, rate, query, 0)
+		if slo.PercentileTPOT != nil {
+			slo.PercentileTPOT = pv.answerTPOT(slo.PercentileTPOT, rate, query, targetPercentile(query))
 		}
 	}
 	a := replicasAnswer{pv: pv, slo: slo, ratio: r.ratio, query: query, ttft: at, headroom: h}
@@ -319,7 +331,7 @@ func writeReplicasText(out io.Writer, f *answerFlags, st *learnreplay.State, var
 		b.WriteString(kappaNote("", kappaAt{"the operating rate", kappaOf(a.slo.Rate)}, kappaAt{"the knee", kappaOf(a.slo.KneeRate)}))
 	}
 	if none != nil {
-		fmt.Fprintf(&b, "%-16s%s\n", "decode", refusedText(*none))
+		fmt.Fprintf(&b, "%-16s%s\n", "decode", noDecodeText(st.AlwaysAnswer, *none))
 	}
 	if alone != nil {
 		alone.writeRows(&b)
@@ -357,24 +369,12 @@ func tpotRow(b *strings.Builder, label string, r whatif.Result, basis string) {
 	case whatif.Answer:
 		band := ""
 		if v.Band != nil {
-			band = fmt.Sprintf("[%.2f .. %.2f%s]", 1000*v.Band.Lo, 1000*v.Band.Hi, fewBlocksText(*v.Band))
+			band = fmt.Sprintf("[%.2f .. %.2f]", 1000*v.Band.Lo, 1000*v.Band.Hi)
 		}
 		row(b, label, fmt.Sprintf("%.2f ms", 1000*v.Value), band, basis)
 	case whatif.Unanswerable:
 		fmt.Fprintf(b, "%-16s%s\n", label, refusedText(v))
 	}
-}
-
-// fewBlocksText names a band's effective sample size where it is under
-// whatif.FewBlocks: "; 2 blocks", the band widened for it. Empty otherwise.
-func fewBlocksText(b whatif.Interval) string {
-	if b.Blocks < 1 || b.Blocks >= whatif.FewBlocks {
-		return ""
-	}
-	if b.Blocks == 1 {
-		return "; 1 block"
-	}
-	return fmt.Sprintf("; %d blocks", b.Blocks)
 }
 
 // row is one line of question 2's output: the label, the value, and, for a

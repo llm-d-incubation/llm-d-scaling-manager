@@ -687,6 +687,31 @@ it read some TTFT figures under what was measured. Set, every figure reads
 OUTSIDE VALIDATED REGION. The same commands take it, and `POST /v1/inputs`
 takes `prefillVPServiceLine` ([API](api.md)).
 
+**Answering where the recording did not run the load (not validated).**
+Five flags, off by default, let the planner answer questions about a load
+or a pod count its recording did not reach, each with a flag on the figure
+and a wider band. `--ttft-computed-hit` nets a stated whole prompt
+(`--assume-input-tokens`) by the share of the prompt the prefill pods
+actually computed in the recording, not by the GPU prefix-cache hit alone.
+`--ttft-fallback-below-floor` prices a TTFT target that sits under a floor
+read from a lower bound of V_P on the TTFT fallback. `--prefill-law-short-gate`
+lets the fallback read the engine's timing from 10 minutes instead of 30,
+and from one prompt size. `--decode-class-prior-stacked` prices decode on
+its model class's prior where the readings sit at one fill.
+`--always-answer` answers what the model still refuses. A rate is
+answered at the safe edge: 0 where the target is below the floor at that pod
+count, else the role's lower-bound capacity divided by 1.57. A refused
+latency is answered high: 1.57 times what a lower rate prices, or 10^6 s
+(`LatencyUnbounded`) past capacity or with nothing known. A size with no
+fleet within the bound meeting the targets answers the largest fleet it
+searched, flagged `SLOUnmetAtMax`: you need more than that. Every such figure
+carries `AnsweredRefusal` and the reason it stands in for, and its band is
+wider. It is not validated: on held-out days it under-provisioned more often
+than the planner without it, so it is off until a better fit replaces it. The
+switch table is in [advanced configuration](../../reference/configuration-advanced.md).
+Where the fallback's own timing law refused, `-o json` says why
+(`fallbackLaw`).
+
 **f against the load (`--prefill-f-load-curve`, lab-validated only).** The
 busiest prefill pod's extra share is largest at a light load. This flag fits
 f, the imbalance, against the tokens a pod computes a second at each prefill
@@ -708,6 +733,17 @@ TPOT shows its g, and one that a 5% steeper slope moves 1.25x or more (g of
 0.8 or more without a KV pull), or saturates, is flagged `DecodeLoopGain`
 and reads OUTSIDE VALIDATED REGION. No figure changes. The same commands take
 it, and `POST /v1/inputs` takes `decodeLoopGain` ([API](api.md)).
+
+**What the recording saturated on (`--saturation-events`).** A saturation
+event is a replica whose queue reached `queueLengthThreshold`. With this flag,
+`replicas-to-slo`'s decode knee and `slo-to-rate`'s decode rate carry
+`saturation.events` in the JSON: how many events the variant had up to the
+cycle priced, by the resource each one points at. The resource is the batch
+and step budget when the replica ran at its stated `max-num-seqs`; the GPU KV
+when requests waited for capacity with the KV at `kvCacheThreshold` or
+preempting; the router's flow-control onset when the gate was closed; and
+compute and latency otherwise. No figure changes. The controller writes the
+same name per replica in `replica-capacity-summary` (`/sat:<resource>`).
 
 **How far to trust a forward decode figure (`kappa`).** With no flag, every
 decode knee, KV fill, operating rate and TPOT at a rate carries `kappa` in
@@ -823,8 +859,9 @@ In a cluster, add both to the StatefulSet's `args`
   aggregated fleet (pods in the `both` role) the same way, as if every
   request asked for `ttftModel` `rank-mixture-agg`
   ([how it reads](accuracy.md#the-aggregated-model---experimental-ttftv2agg)).
-  It prices the tables only, and it has no score yet. Two `backtest` flags
-  go with it. `--rank-mixture-agg-structural=on|load|spread|tail|cpu`
+  It prices the tables only, and it has no score yet. Its chunked form is off
+  by default (`backtest --rank-mixture-agg-chunked` turns it on): it failed its
+  pre-registered score. Two more `backtest` flags go with it. `--rank-mixture-agg-structural=on|load|spread|tail|cpu`
   prices each step's mean at the structural level; it is off by default and
   needs `=v2agg`. `--agg-tpot-line=fill|seq|select|off` prices the
   aggregated fleet's mean TPOT where the planner refuses it. Unset, it
@@ -846,6 +883,17 @@ In a cluster, add both to the StatefulSet's `args`
   ([accuracy](accuracy.md)), and is refused with
   `--rank-mixture-min-fit-window`; `serve` does not take it, and it is off
   by default because it failed its check on P/D.
+- **The busiest rank at the load asked.** v2 reads the busiest rank's
+  share over the mean against the requests a second a rank on the fit
+  window's steps, fitted as `1 + c u^-k`, and prices the share profile at
+  the load asked, held inside the loads the window read. Where the share
+  does not fall with the load, or the window holds too few steps or too
+  narrow a load range, v2 keeps one profile, the window's mean, and the
+  assumed line says why. On by default, provisional: it passed a
+  cross-validation on production recordings of one P/D fleet at one pod
+  count. `backtest --rank-mixture-share-load-curve=false` prices the mean
+  profile at every load; `serve`, `at-replicas` and `day-plan` follow the
+  default.
 - **All of them at once.** On a production recording of 12 hours or more:
 
   ```bash
@@ -980,6 +1028,25 @@ puts the p90 at about 0.022 s, just past the router's 0.02 s bucket edge,
 while the measured p90 sits under it. The router's buckets there are 0.01
 to 0.02 s and 0.02 to 0.04 s, so a 10 % miss reads as a whole bucket. The
 score is shown as computed.
+
+### Requests sent with no stream
+
+A request sent with `stream: false` gets its first byte only when its whole
+answer is ready. The TTFT the planner prices, and the target it sizes
+against, is the streamed requests' alone. The others are shown beside it,
+under the TTFT target on the page and as a `non-streamed` row in the text
+output: their share of requests, their output length, and their time end to
+end (the streamed TTFT plus their output at the decode TPOT). The planner
+learns the share and the length from the router's `streaming="false"` TTFT
+series, or behind a coordinator from its TTFT and TPOT counts.
+
+They add no replica. Give them a target of their own and it is judged:
+`--e2e 30s@p90` on `slo-to-rate`, `replicas-to-slo`, `at-replicas` and
+`day-plan`, `slo.e2e` in a plan request ([API](api.md)), or `#e2e=30@p90` in
+the page's link. The figure says whether they meet it. Sizing on it is
+experimental and not scored: only with `--e2e-sizing` does the fleet's
+limit stop where they miss it, the binding target then reading
+`non-streamed end-to-end`.
 
 ## Find the fleet a rate needs
 
@@ -1253,7 +1320,7 @@ verdicts
 Read the label under the decode knee in each shape's capacity table: inside
 the region a run measured it reads `validated in-sample: one-sided, error at
 most +3%`; outside it, the `not validated` lines at the end of the report add
-that the knee read 43% to 99% high on the 0.6B goldens. The needed fleet gives
+that the knee read 30% to 91% high on the 0.6B goldens. The needed fleet gives
 the decode count at the label's upper error beside the point answer: +3%
 inside the region, 99% outside it
 ([accuracy](accuracy.md#what-was-measured)). TTFT is not validated.

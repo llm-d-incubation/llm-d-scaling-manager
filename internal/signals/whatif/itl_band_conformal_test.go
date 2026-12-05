@@ -122,7 +122,7 @@ func TestParseEnvelope_RefusesABadITLBandRow(t *testing.T) {
 		"a TTFT ITL band":            `{"source":"itl-band","family":"ttft","logQuantile":0.1,"coverage":0.8,"clusters":5,"figures":9}`,
 		"an ITL band with a side":    `{"source":"itl-band","bound":"atLeast","family":"tpot","logQuantile":0.1,"coverage":0.8,"clusters":5,"figures":9}`,
 		"an ITL band on an axis":     `{"source":"itl-band","family":"tpot","axis":"R","value":"pd","logQuantile":0.1,"coverage":0.8,"clusters":5,"figures":9}`,
-		"a held-out coverage of 1":   `{"source":"itl-band","family":"tpot","logQuantile":0.1,"coverage":0.8,"heldOutCoverage":1,"clusters":5,"figures":9}`,
+		"a held-out coverage past 1": `{"source":"itl-band","family":"tpot","logQuantile":0.1,"coverage":0.8,"heldOutCoverage":1.01,"clusters":5,"figures":9}`,
 	} {
 		if _, err := ParseEnvelope([]byte(`{"rows":[],"estimateBands":[` + row + `]}`)); err == nil || !strings.Contains(err.Error(), "estimate band 0") {
 			t.Errorf("%s: err %v, want the row refused", name, err)
@@ -135,11 +135,11 @@ func TestParseEnvelope_RefusesABadITLBandRow(t *testing.T) {
 
 func nearITL(a, b float64) bool { return math.Abs(a-b) <= 1e-12*math.Max(1, math.Abs(b)) }
 
-// The shipped rows are the pre-registered calibration's, scored once
-// (issue llm-d-incubation/llm-d-scaling-manager#558): the P/D short-window
-// cell (lab recordings) and the pool, each at the mean and over every
-// statistic. The production P/D class (R=pd,L=long) had three recordings,
-// under MinCalibrationClusters, so it reads the pooled row.
+// The shipped rows are the held-out calibration's, scored once per MoE class
+// (release-tools bands/prereg.md): the class cells M=moe-ep (the production
+// P/D days, five clusters, marked wide since each fold held four) and
+// M=unknown (the lab recordings), and the pool, each at the mean and over
+// every statistic; a class with no cell reads the pool.
 func TestDefaultEnvelope_ITLBandRows(t *testing.T) {
 	e := DefaultEnvelope()
 	for _, c := range []struct {
@@ -148,13 +148,13 @@ func TestDefaultEnvelope_ITLBandRows(t *testing.T) {
 		cell  string
 		q     float64
 	}{
-		{ModelClass{ClassAxisRoles: "pd", ClassAxisFitWindow: "short"}, statMean, "R=pd,L=short", 0.4129},
-		{ModelClass{ClassAxisRoles: "pd", ClassAxisFitWindow: "short"}, "p90", "R=pd,L=short", 0.4129},
-		{ModelClass{ClassAxisRoles: "pd", ClassAxisFitWindow: "long"}, statMean, "", 0.2843},
-		{ModelClass{ClassAxisRoles: "agg", ClassAxisFitWindow: "long"}, "p95", "", 0.2843},
+		{ModelClass{ClassAxisRoles: "pd", ClassAxisMoE: "moe-ep", ClassAxisFitWindow: "long"}, statMean, "M=moe-ep", 0.1476},
+		{ModelClass{ClassAxisRoles: "pd", ClassAxisMoE: "moe-ep"}, "p90", "M=moe-ep", 0.1476},
+		{ModelClass{ClassAxisRoles: "pd", ClassAxisMoE: "unknown", ClassAxisFitWindow: "short"}, statMean, "M=unknown", 0.4747},
+		{ModelClass{ClassAxisRoles: "agg", ClassAxisMoE: "dense"}, "p95", "", 0.2745},
 	} {
 		r, ok := e.ITLBandCalibration(c.stat, c.class)
-		if !ok || r.Cell != c.cell || r.Q != c.q || r.Clusters < MinCalibrationClusters || !(r.HeldOutCoverage > 0) {
+		if !ok || r.Cell != c.cell || r.Q != c.q || !(r.HeldOutCoverage > 0) {
 			t.Errorf("%s %s: row %+v (ok %v), want cell %q q %g with a held-out coverage", c.class, c.stat, r, ok, c.cell, c.q)
 		}
 	}

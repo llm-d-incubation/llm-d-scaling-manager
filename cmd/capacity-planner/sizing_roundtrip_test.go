@@ -353,8 +353,11 @@ func roundTrip(t *testing.T, f roundTripFleet) *roundTripResult {
 						// The forward minimum is the planner's provisional
 						// decode fallback line (saturation.decode-fallback-
 						// line, off in the controller): it reads low, so it
-						// sizes more, inside a 2.57x band. A count under it is
-						// reported, not asserted, as an assumed B is.
+						// sizes more, inside its calibrated band; or the
+						// decode class prior where too few readings gave
+						// even that (saturation.decode-class-prior), as
+						// provisional. A count under it is reported, not
+						// asserted, as an assumed B is.
 						t.Logf("%s %s: controller %s asks %s %d, %d under the forward minimum priced on the planner's decode fallback line (%s): reported, not asserted",
 							out.fleet, at.Format(time.TimeOnly), set, role, x.Decode, s.under2At[at], whatif.DecodeFallbackLine)
 						continue
@@ -1109,10 +1112,12 @@ func lineWords(l roundTripLine) string {
 }
 
 // fallbackPricedAt reports whether the plan's bucket that starts at was
-// priced on the planner's decode fallback line (whatif.DecodeFallbackLine).
+// priced on the planner's decode fallback line (whatif.DecodeFallbackLine)
+// or on the decode class prior (whatif.DecodeClassPrior).
 func fallbackPricedAt(plan *whatifapi.DayPlanResponse, at time.Time) bool {
 	return slices.ContainsFunc(plan.Buckets, func(b whatifapi.DayBucket) bool {
-		return b.Start.Equal(at) && slices.Contains(b.Flags, string(whatif.DecodeFallbackLine))
+		return b.Start.Equal(at) && (slices.Contains(b.Flags, string(whatif.DecodeFallbackLine)) ||
+			slices.Contains(b.Flags, string(whatif.DecodeClassPrior)))
 	})
 }
 

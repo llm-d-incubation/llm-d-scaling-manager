@@ -22,8 +22,15 @@ type Sensitivity struct {
 // either way too. f is held to its bounds, at least 1 and at most the pods. One
 // pod has one f, exactly 1, so it has only V_P's two corners; so has an f of 0,
 // which is no reading to sweep.
+//
+// The corners carry no TTFT fallback (TTFTFleet.Fallback): the span is the
+// model's own over V_P and f, so a corner the model refuses stays refused,
+// and a figure the fallback priced says how far it may be off in its band.
+// A fleet the fallback priced whole (its estimate refused) is swept on the
+// fallback's own prefill, which it already holds.
 func SensitivityFleets(fl TTFTFleet) []TTFTFleet {
 	var out []TTFTFleet
+	fl.Fallback = nil
 	p := fl.Prefill
 	for _, vp := range []float64{p.VP * (1 - SensitivityShare), p.VP * (1 + SensitivityShare)} {
 		if p.Replicas < 2 || p.Imbalance < 1 {

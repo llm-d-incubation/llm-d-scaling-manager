@@ -68,9 +68,10 @@ const SwitchPrefillAQuadratic = "prefill-a-quadratic"
 // a read per engine rank (prefill.Cycle.ALowLoadPerRank). On, a row's
 // occupancy is its request rate times its service time over its engine
 // ranks, so a row of an LWS group of four engines, each at low load, is a
-// low-load minute. Off, the row is read whole, as P1 shipped. Planner-only:
-// off from the constructor, so the controller never reads it;
-// learnreplay.StateAt turns it on (learnreplay.PlannerSwitches).
+// low-load minute. Off, the row is read whole, as P1 shipped. On from the
+// constructor (v0.14.1: a unit fix; a is read only by the slo analyzer's
+// TTFT, which the controller publishes and sizes nothing on) and in the
+// planner (learnreplay.PlannerSwitches).
 const SwitchPrefillALowLoadPerRank = "prefill-a-low-load-per-rank"
 
 // SwitchPrefillAEngineTiming is the replay switch for a fitted from the
@@ -79,8 +80,9 @@ const SwitchPrefillALowLoadPerRank = "prefill-a-low-load-per-rank"
 // the intercept of its prefill time against its computed tokens over the
 // quieter half of its minutes, plus the median overhead outside the prefill
 // and the queue, flagged by its source (prefill.ASourceEngineTiming). Off,
-// a is refused TooFewLowLoadMinutes there, as P1 shipped. Planner-only, as
-// SwitchPrefillALowLoadPerRank is.
+// a is refused TooFewLowLoadMinutes there, as P1 shipped. Planner-only:
+// off from the constructor, so the controller never reads it;
+// learnreplay.StateAt turns it on (learnreplay.PlannerSwitches).
 const SwitchPrefillAEngineTiming = "prefill-a-engine-timing"
 
 // SwitchPrefillQueueByCapacity is the replay switch for what V_P counts as a
@@ -91,7 +93,7 @@ const SwitchPrefillAEngineTiming = "prefill-a-engine-timing"
 // that loads long prefixes it waits at almost any load: counted, V_P reads
 // the load the pods served, and the knee priced from it follows the traffic.
 // Off, the whole count, as before this switch. Planner-only, as
-// SwitchPrefillALowLoadPerRank is.
+// SwitchPrefillAEngineTiming is.
 const SwitchPrefillQueueByCapacity = "prefill-queue-by-capacity"
 
 // SwitchPrefillFBusyMinutes is the replay switch for which minutes f is the
@@ -102,7 +104,7 @@ const SwitchPrefillQueueByCapacity = "prefill-queue-by-capacity"
 // fleet that spent much of its window light as more uneven than it is at
 // the knee f prices (issue llm-d-incubation/llm-d-scaling-manager#266).
 // Off, every minute, as before this switch. Planner-only, as
-// SwitchPrefillALowLoadPerRank is.
+// SwitchPrefillAEngineTiming is.
 const SwitchPrefillFBusyMinutes = "prefill-f-busy-minutes"
 
 // SwitchPrefillFPooledMinutes is the replay switch for f on a fleet whose
@@ -113,7 +115,7 @@ const SwitchPrefillFBusyMinutes = "prefill-f-busy-minutes"
 // prompts serves under the threshold at its knee: the Qwen3-32B lab fleet
 // served about 78 requests a pod a minute, learned no f, and was priced at
 // whatif.ImbalanceFloor at every count above one. Off, such minutes give no
-// f, as before this switch. Planner-only, as SwitchPrefillALowLoadPerRank
+// f, as before this switch. Planner-only, as SwitchPrefillAEngineTiming
 // is.
 const SwitchPrefillFPooledMinutes = "prefill-f-pooled-minutes"
 
@@ -127,7 +129,7 @@ const SwitchPrefillFPooledMinutes = "prefill-f-pooled-minutes"
 // and the knee priced from it sat far under the load the fleet served
 // (issue llm-d-incubation/llm-d-scaling-manager#280). Off, the source's own
 // figure, as before this switch. Planner-only, as
-// SwitchPrefillALowLoadPerRank is.
+// SwitchPrefillAEngineTiming is.
 const SwitchPrefillVPFloorServed = "prefill-vp-floor-served"
 
 // SwitchPrefillVPServedUnqueued is the replay switch for V_P on a fleet that
@@ -139,7 +141,7 @@ const SwitchPrefillVPFloorServed = "prefill-vp-floor-served"
 // knee as at least the rate that V_P gives and refuses every TTFT priced from
 // it (whatif.Prefill.VPServedOnly; issue
 // llm-d-incubation/llm-d-scaling-manager#369). Off, NoPrefillCapacity, as
-// before this switch. Planner-only, as SwitchPrefillALowLoadPerRank is.
+// before this switch. Planner-only, as SwitchPrefillAEngineTiming is.
 const SwitchPrefillVPServedUnqueued = "prefill-vp-served-unqueued"
 
 // SwitchPrefillVPWindowBest is the replay switch for the peak under a queue
@@ -149,7 +151,7 @@ const SwitchPrefillVPServedUnqueued = "prefill-vp-served-unqueued"
 // busiest hours keeps that lower bound after them, flagged with its age; the
 // served peak floors it as any lower bound (SwitchPrefillVPFloorServed). Off,
 // the samples kept, as the controller reads them. Planner-only, as
-// SwitchPrefillALowLoadPerRank is: the controller prices the fleet it runs
+// SwitchPrefillAEngineTiming is: the controller prices the fleet it runs
 // now, so a reading hours old should age out there.
 const SwitchPrefillVPWindowBest = "prefill-vp-window-best"
 
@@ -163,7 +165,7 @@ const SwitchPrefillVPWindowBest = "prefill-vp-window-best"
 // raised, and a TTFT priced from the lower V_P reads the prefill pods past
 // their capacity at rates they served, so the TTFT just under the floored
 // knee reads many times what such a fleet measures. Planner-only, as
-// SwitchPrefillALowLoadPerRank is.
+// SwitchPrefillAEngineTiming is.
 const SwitchPrefillVPAtServedWork = "prefill-vp-at-served-work"
 
 // SwitchPrefillVPOccupancyPlateau is the replay switch for V_P read without
@@ -175,7 +177,7 @@ const SwitchPrefillVPAtServedWork = "prefill-vp-at-served-work"
 // single-rank pod, and a lower bound at or above the plateau, stand. Off,
 // the sources that need a queue only, as before this switch (issue
 // llm-d-incubation/llm-d-scaling-manager#368). Planner-only, as
-// SwitchPrefillALowLoadPerRank is.
+// SwitchPrefillAEngineTiming is.
 const SwitchPrefillVPOccupancyPlateau = "prefill-vp-occupancy-plateau"
 
 // SwitchPrefillVPPromptCoverage is the replay switch for the prompts a V_P
@@ -185,7 +187,7 @@ const SwitchPrefillVPOccupancyPlateau = "prefill-vp-occupancy-plateau"
 // outside it is flagged whatif.VPPromptNotCovered, out of the region V_P
 // was learned in, and prices no TTFT. Off, V_P is priced at any prompt, as
 // before this switch (issue llm-d-incubation/llm-d-scaling-manager#405).
-// Planner-only, as SwitchPrefillALowLoadPerRank is.
+// Planner-only, as SwitchPrefillAEngineTiming is.
 const SwitchPrefillVPPromptCoverage = "prefill-vp-prompt-coverage"
 
 // SwitchPrefillVPLoneRate is the replay switch for V_P read from light
@@ -197,7 +199,7 @@ const SwitchPrefillVPPromptCoverage = "prefill-vp-prompt-coverage"
 // served peak is at most prefill.LoneServedTolerance over it, else it is
 // recorded as a lower bound and not taken. Off, as before this switch
 // (issue llm-d-incubation/llm-d-scaling-manager#406). Planner-only, as
-// SwitchPrefillALowLoadPerRank is.
+// SwitchPrefillAEngineTiming is.
 const SwitchPrefillVPLoneRate = "prefill-vp-lone-rate"
 
 // SwitchPrefillVPServiceLine is the replay switch for V_P read from the
@@ -210,8 +212,19 @@ const SwitchPrefillVPLoneRate = "prefill-vp-lone-rate"
 // the capacity, at the minutes' mean computed prompt E[x]. Not a bound. A
 // V_P read under a queue, a lower bound or not, stands. Off, as before this
 // switch (issues llm-d-incubation/llm-d-scaling-manager#368, #416).
-// Planner-only, as SwitchPrefillALowLoadPerRank is.
+// Planner-only, as SwitchPrefillAEngineTiming is.
 const SwitchPrefillVPServiceLine = "prefill-vp-service-line"
+
+// SwitchPrefillLawShortGate is the replay switch for the TTFT fallback's
+// law read from fewer timed minutes (prefill.Cycle.LawShortGate,
+// prefill/law.go): prefill.MinLawMinutesShort in place of
+// prefill.MinTimingMinutes, the fallback's band widened by the shortfall,
+// and minutes of one prompt size read as the line through the origin and
+// their mean, a the pod's overhead alone, a lower bound. Only the law: the
+// service line and a from the engine's timing keep their gates. Off from
+// the constructor; the controller never reads the law (the TTFT fallback
+// is the planner's).
+const SwitchPrefillLawShortGate = "prefill-law-short-gate"
 
 // SwitchPrefillFLoadCurve is the replay switch for f against the load per
 // pod (prefill.Cycle.FLoadCurve, prefill.FLoadCurve). On, each pod count's
@@ -234,7 +247,7 @@ const SwitchPrefillFLoadCurve = "prefill-f-load-curve"
 // tokens a request with it, flagged PrefixHitAtCount, and at more pods the
 // fit's hit held, flagged PrefixHitHeld. Off, as before: the fit's hit at every count. The saturation
 // analyzer reads nothing with it; it holds it for the name. Planner-only, as
-// SwitchPrefillALowLoadPerRank is.
+// SwitchPrefillAEngineTiming is.
 const SwitchPrefillHitAtCount = "prefill-hit-at-count"
 
 // SwitchPrefillALowLoadByRate is the replay switch for which minutes the fit
@@ -244,7 +257,8 @@ const SwitchPrefillHitAtCount = "prefill-hit-at-count"
 // own service time, as P1 shipped: at a given rate a minute whose prefill
 // ran slow is cut, so the fit selects on the response it reads and its
 // intercept reads low (issue llm-d-incubation/llm-d-scaling-manager#306).
-// Planner-only, as SwitchPrefillALowLoadPerRank is.
+// On from the constructor and in the planner, as
+// SwitchPrefillALowLoadPerRank is.
 const SwitchPrefillALowLoadByRate = "prefill-a-low-load-by-rate"
 
 // SwitchPrefillAMedianOverhead is the replay switch for the overhead a adds
@@ -252,8 +266,8 @@ const SwitchPrefillALowLoadByRate = "prefill-a-low-load-by-rate"
 // low-load minutes' AvgTTFT - AvgServiceTime. Off, the least, as P1
 // shipped: the least of ten to thirty noisy minutes sits about two standard
 // deviations under the typical one, and a smaller a prices TTFT lower
-// (issue llm-d-incubation/llm-d-scaling-manager#306). Planner-only, as
-// SwitchPrefillALowLoadPerRank is.
+// (issue llm-d-incubation/llm-d-scaling-manager#306). On from the
+// constructor and in the planner, as SwitchPrefillALowLoadPerRank is.
 const SwitchPrefillAMedianOverhead = "prefill-a-median-overhead"
 
 // prefillKVFull is the pods of rows whose KV cache is full (kvFull at
@@ -469,7 +483,8 @@ func (c *cycle) observePrefill() {
 			QueueByCapacity: a.prefillQueueByCapacity, FBusyMinutes: a.prefillFBusyMinutes, FLoadCurve: a.prefillFLoadCurve,
 			FPooledMinutes: a.prefillFPooledMinutes, VPFloorServed: a.prefillVPFloorServed, VPServedUnqueued: a.prefillVPServedUnqueued, VPWindowBest: a.prefillVPWindowBest,
 			VPOccupancyPlateau: a.prefillVPOccupancyPlateau, VPPromptCoverage: a.prefillVPPromptCoverage, VPLoneRate: a.prefillVPLoneRate,
-			VPServiceLine: a.prefillVPServiceLine, ALowLoadByRate: a.prefillALowLoadByRate, AMedianOverhead: a.prefillAMedianOverhead, Now: now,
+			VPServiceLine: a.prefillVPServiceLine, ALowLoadByRate: a.prefillALowLoadByRate, AMedianOverhead: a.prefillAMedianOverhead,
+			LawShortGate: a.prefillLawShortGate, Now: now,
 		})
 		a.stashPrefillEstimate(c.input.Namespace, c.input.ModelID, variant, est, now)
 		logger := c.logger

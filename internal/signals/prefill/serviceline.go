@@ -95,11 +95,51 @@ type serviceLine struct {
 	minutes, ranks        int
 	whole, hit            float64
 	lo, hi                float64
+	// clamped says the least-squares intercept was below zero and the line
+	// is the one through the origin (lineGates.clampIntercept); single that
+	// the prompts did not spread and the line is the one through the origin
+	// and the minutes' mean (lineGates.singlePrompt).
+	clamped, single bool
+}
+
+// lineGates are the gates fitLine reads the line under. The service line
+// reads it under the rule above: minMinutes MinTimingMinutes, the rest off.
+// The TTFT fallback's law reads it with clampIntercept, and with the law's
+// short gate (Cycle.LawShortGate) at MinLawMinutesShort with singlePrompt.
+type lineGates struct {
+	// minMinutes is the fewest timed minutes (TooFewTimedMinutes).
+	minMinutes int
+	// clampIntercept takes a line whose least-squares intercept is below
+	// zero through the origin, the least-squares line with s0 held at its
+	// bound, in place of refusing NonPositiveIntercept.
+	clampIntercept bool
+	// singlePrompt takes minutes whose prompts do not spread as the line
+	// through the origin and their mean, in place of refusing
+	// NoPromptSpread: at the one prompt they ran, its capacity is the one
+	// they measured, and s0 is not told apart from the tokens' time, so it
+	// is read as 0, a lower bound of a.
+	singlePrompt bool
 }
 
 // fitServiceLine fits the key's service line by the rule above; the refusal
 // is "" when it is read. minutes is how many timed minutes it read.
 func fitServiceLine(ks *keyState) (serviceLine, int, Refusal) {
+	ln, n, refused, se := fitLine(ks, lineGates{minMinutes: MinTimingMinutes})
+	if refused != "" {
+		return serviceLine{}, n, refused
+	}
+	if !(se <= MaxVPLineSlopeRelSE*ln.slope) {
+		return serviceLine{}, n, SlopeUncertain
+	}
+	return ln, n, ""
+}
+
+// fitLine fits the key's service line by the rule above but for the gate on
+// the slope's standard error, which it returns (NaN where it is not read)
+// for the caller to gate: the service line refuses it past
+// MaxVPLineSlopeRelSE of the slope, the TTFT fallback's law marks it
+// (fitLaw).
+func fitLine(ks *keyState, g lineGates) (serviceLine, int, Refusal, float64) {
 	var xs, ys []float64
 	var minutes []sample
 	ranks := 0
@@ -117,29 +157,63 @@ func fitServiceLine(ks *keyState) (serviceLine, int, Refusal) {
 		}
 	}
 	n := len(xs)
-	if n < MinTimingMinutes {
-		return serviceLine{}, n, TooFewTimedMinutes
+	if n < g.minMinutes {
+		return serviceLine{}, n, TooFewTimedMinutes, math.NaN()
 	}
 	sorted := slices.Sorted(slices.Values(xs))
 	lo, hi := percentileSorted(sorted, timingPercentile), percentileSorted(sorted, 1-timingPercentile)
-	if !(hi >= MinPromptSpread*lo) {
-		return serviceLine{}, n, NoPromptSpread
+	var intercept, slope float64
+	var clamped, single bool
+	switch {
+	case !(hi >= MinPromptSpread*lo) && !g.singlePrompt:
+		return serviceLine{}, n, NoPromptSpread, math.NaN()
+	case !(hi >= MinPromptSpread*lo):
+		slope, single = sum(ys)/sum(xs), true
+	default:
+		intercept, slope = ols(xs, ys)
+		if g.clampIntercept && intercept < 0 && isFinite(intercept) {
+			intercept, slope, clamped = 0, throughOrigin(xs, ys), true
+		}
 	}
-	intercept, slope := ols(xs, ys)
 	if !(slope > 0) || !isFinite(slope) {
-		return serviceLine{}, n, NonPositiveSlope
+		return serviceLine{}, n, NonPositiveSlope, math.NaN()
 	}
 	if !(intercept >= 0) || !isFinite(intercept) {
-		return serviceLine{}, n, NonPositiveIntercept
-	}
-	if !(olsSlopeSE(xs, ys, intercept, slope) <= MaxVPLineSlopeRelSE*slope) {
-		return serviceLine{}, n, SlopeUncertain
+		return serviceLine{}, n, NonPositiveIntercept, math.NaN()
 	}
 	prompt := meanPrompt(xs)
-	out := serviceLine{s0: intercept, slope: slope, prompt: prompt, minutes: n, ranks: max(ranks, 1), lo: lo, hi: hi}
+	out := serviceLine{s0: intercept, slope: slope, prompt: prompt, minutes: n, ranks: max(ranks, 1), lo: lo, hi: hi,
+		clamped: clamped, single: single}
 	out.vp = float64(out.ranks) * prompt / (intercept + slope*prompt)
 	out.whole, out.hit = meanWhole(minutes)
-	return out, n, ""
+	if single {
+		// No spread, no slope's error to read: SlopeUncertain marks it.
+		return out, n, "", math.NaN()
+	}
+	return out, n, "", olsSlopeSE(xs, ys, intercept, slope)
+}
+
+// throughOrigin is the least-squares slope of the line through the origin
+// and the points, sum(xy)/sum(xx); NaN with no x above 0.
+func throughOrigin(xs, ys []float64) float64 {
+	var sxy, sxx float64
+	for i, x := range xs {
+		sxy += x * ys[i]
+		sxx += x * x
+	}
+	if !(sxx > 0) {
+		return math.NaN()
+	}
+	return sxy / sxx
+}
+
+// sum is the sum of xs.
+func sum(xs []float64) float64 {
+	var s float64
+	for _, x := range xs {
+		s += x
+	}
+	return s
 }
 
 // lineFill reads the service line, records it on est, and sets V_P from it

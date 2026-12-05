@@ -65,8 +65,38 @@ import (
 // A decode step never counts more than the budget: it schedules at most the
 // budget and emits no more than it scheduled. So the iteration share says
 // nothing of a decode pool's budget, speculating or not, and no reading here
-// claims to (a speculating pool, whose steps emit fewer tokens than they
-// schedule, stays open in llm-d-incubation/llm-d-scaling-manager#533).
+// claims to. A P/D decode pool (BindingOptions.Decode) whose iterations and
+// prompts show no chunked prompt therefore reads StepBudgetUnknown
+// (StepBudgetDecodeSteps), not StepBudgetDoesNotBind: "does not bind" there
+// would say a full decode step is free when the series cannot show one
+// (llm-d-incubation/llm-d-scaling-manager#533). A speculating step makes it
+// worse, not different: it schedules 1 + k tokens a request and the series
+// counts the 1 + alpha it emitted, so a step that fills an 8192-token budget
+// at k = 3 and one accepted counts 4096. Reading near that emitted budget
+// instead lands on a power-of-two bound between half and 0.9 of it, so a
+// pool at half its budget would read binds: no reading of this series tells
+// a full decode step from a half-full one. Where a decode pool's prompts or
+// iterations do show a chunked prompt (a local prefill on a decode pod), it
+// still reads StepBudgetBinds: that is direct evidence on any pool.
+//
+// A second reading reads a decode pool's steps from rates, not from the
+// histogram's bounds (BindingOptions.Scheduled; the capacity planner turns
+// it on by saturation.SwitchStepBudgetDecodeReading): the tokens a step
+// scheduled, on the mean. A decode step schedules 1 + k tokens for each
+// request it runs (k = num_speculative_tokens), one more for a draft model's
+// slot (whatif.DraftSlotsOf), and the prompt tokens the pod computed. The
+// requests a step ran are the tokens it generated over 1 + alpha, the drafts
+// a step accepted (domain.ReplicaMetrics.SpecAcceptedPerStep; with no
+// speculation, one token a request), and every decode step generates, so the
+// histogram's count is every step. ScheduledTokens is then
+// (requests x (1 + k + d) + computed prompt tokens) / steps, pooled over the
+// rows (StepTokens.AddScheduled), and ScheduledShare that over the budget.
+// The pool binds where ScheduledShare reaches
+// StepBudgetScheduledBindsShare and does not bind under it: a mean says how
+// full the steps ran, where the bounds could only say how many passed a
+// power of two. A speculating pool whose acceptance a row did not read, or
+// read over k, is not read (StepBudgetAcceptanceUnread): its requests a step
+// are not known.
 
 // StepBudgetClass is what a pool's iterations say of its step budget.
 type StepBudgetClass string
@@ -107,6 +137,14 @@ const (
 	// budget: an iteration above the budget cannot be told from one under
 	// it.
 	StepBudgetTooCoarse = "no finite histogram bound at or over the budget"
+	// StepBudgetDecodeSteps is a P/D decode pool that showed no chunked
+	// prompt (BindingOptions.Decode): its decode steps never count past the
+	// budget, so a full step cannot be told from a free one.
+	StepBudgetDecodeSteps = "a decode pool's steps never count past the budget"
+	// StepBudgetAcceptanceUnread is a speculating decode pool, read with
+	// BindingOptions.Scheduled, where a row read no accepted drafts per step
+	// or read more than k: the requests its steps ran are not known.
+	StepBudgetAcceptanceUnread = "a speculating decode pool's accepted drafts not read"
 )
 
 const (
@@ -140,6 +178,15 @@ const (
 	// the undiluted one, and 5% of requests chunked puts a chunk term in one
 	// TTFT in twenty: enough to reach a p95.
 	StepBudgetPromptBindsShare = 0.05
+	// StepBudgetScheduledBindsShare is the least mean share of the budget a
+	// decode pool's steps scheduled (StepBudgetBinding.ScheduledShare) that
+	// is read as a binding budget. On a lab staircase of four budgeted arms
+	// (EAGLE at k 1, 2 and 3, a draft model at k 3), every step whose running
+	// requests had reached their plateau scheduled 0.91 to 1.00 of the budget
+	// on the mean, and steps below it at most 0.93; the ITL's bend was at 50%
+	// to 58%. A pool whose steps run at 90% of the budget is at it: the
+	// budget, not the batch cap, holds its batch.
+	StepBudgetScheduledBindsShare = 0.9
 )
 
 // StepTokens is a pool's tokens-per-iteration histogram: its rows' cumulative
@@ -160,6 +207,18 @@ type StepTokens struct {
 	Prompts           []domain.LengthBucket
 	PromptSamples     int
 	PromptMixedBounds bool
+	// Requests is the requests the pooled decode steps ran, all together
+	// (AddScheduled): each row's tokens generated over 1 + its accepted
+	// drafts a step, times the seconds it stands for; Computed the prompt
+	// tokens they computed. ScheduledSamples is how many rows were added,
+	// and ScheduledUnread says a row with iterations read no generation
+	// rate, so Requests undercounts the steps; AcceptanceUnread that a row of
+	// a speculating engine read no acceptance, or one over k. All zero unless
+	// a reader pools them.
+	Requests, Computed float64
+	ScheduledSamples   int
+	ScheduledUnread    bool
+	AcceptanceUnread   bool
 }
 
 // Add pools one row's histogram, domain.ReplicaMetrics.IterationTokensBuckets
@@ -179,6 +238,38 @@ func (s *StepTokens) Add(row []domain.LengthBucket, seconds float64) {
 // each bound), into Prompts, as Add pools the iterations.
 func (s *StepTokens) AddPrompts(row []domain.LengthBucket, seconds float64) {
 	poolCumulative(&s.Prompts, &s.PromptSamples, &s.PromptMixedBounds, row, seconds)
+}
+
+// AddScheduled pools what one decode row's steps scheduled
+// (BindingOptions.Scheduled), as the seconds it stands for: the requests its
+// steps ran, its generation rate over 1 + the accepted drafts a step it read
+// (domain.ReplicaMetrics.AcceptedPerStep, read against k,
+// num_speculative_tokens as the engine's flags state it; 0 with no
+// speculation), and the prompt tokens it computed. A row of a speculating
+// engine (k above 0) with no acceptance read, or one over k by more than the
+// rounding allowance (domain.AcceptedOverMax), marks AcceptanceUnread; a row
+// with no generation rate marks ScheduledUnread. Add the same row's
+// iterations with Add, at the same seconds.
+func (s *StepTokens) AddScheduled(rm domain.ReplicaMetrics, k int, seconds float64) {
+	seconds = max(seconds, 0)
+	s.ScheduledSamples++
+	if !rm.GenerationTokenRateKnown || !(rm.GenerationTokenRate >= 0) || math.IsInf(rm.GenerationTokenRate, 0) {
+		s.ScheduledUnread = true
+		return
+	}
+	accepted := 0.0
+	if k > 0 {
+		a, ok := rm.AcceptedPerStep(0)
+		if !ok || domain.AcceptedOverMax(a, k) {
+			s.AcceptanceUnread = true
+			return
+		}
+		accepted = a
+	}
+	s.Requests += seconds * rm.GenerationTokenRate / (1 + accepted)
+	if rm.PrefillComputedTokenRateKnown && rm.PrefillComputedTokenRate > 0 && !math.IsInf(rm.PrefillComputedTokenRate, 0) {
+		s.Computed += seconds * rm.PrefillComputedTokenRate
+	}
 }
 
 // poolCumulative adds one row's cumulative histogram of rates, made monotone
@@ -276,6 +367,11 @@ type StepBudgetBinding struct {
 	Prompts           float64
 	PromptBoundTokens float64
 	PromptOverShare   float64
+	// ScheduledTokens is the tokens a decode step scheduled on the mean, and
+	// ScheduledShare that over the budget (BindingOptions.Scheduled). Both 0
+	// where not read.
+	ScheduledTokens float64
+	ScheduledShare  float64
 }
 
 // BindingOptions are the readings BindingWith adds to Binding's.
@@ -287,6 +383,21 @@ type BindingOptions struct {
 	// budget over 16384, vLLM's last) is then classified by the prompts where
 	// they bind, and is StepBudgetTooCoarse where they do not.
 	Prompts bool
+	// Decode says the pool is a P/D decode pool (domain.RoleDecode): a pool
+	// whose iterations and prompts show no chunked prompt reads
+	// StepBudgetUnknown (StepBudgetDecodeSteps) in place of
+	// StepBudgetDoesNotBind, because its decode steps never count past the
+	// budget whether they fill it or not. Binds still reads binds.
+	Decode bool
+	// Scheduled reads a decode pool (Decode) by the tokens its steps
+	// scheduled (StepBudgetBinding.ScheduledShare, StepTokens.AddScheduled):
+	// it binds at StepBudgetScheduledBindsShare of the budget, and does not
+	// under it, in place of StepBudgetDecodeSteps. SpecTokens is k
+	// (num_speculative_tokens) and DraftSlots a draft model's extra slot a
+	// request (whatif.DraftSlotsOf), the budget a request takes a step beyond
+	// its one token.
+	Scheduled              bool
+	SpecTokens, DraftSlots int
 }
 
 // StepBudgetBinding is the binding of p's step budget (StepBudget) against
@@ -369,22 +480,54 @@ func (s StepTokens) BindingWith(budget int64, o BindingOptions) StepBudgetBindin
 			break
 		}
 	}
+	scheduled := o.Decode && o.Scheduled && s.readScheduled(&out, b, total, o)
 	switch {
 	case !found && promptsBind:
 		// The iterations cannot be told over the budget from under it, but
 		// the prompts are evidence enough on their own: each was chunked.
 		out.Class = StepBudgetBinds
 		return out
+	case !found && scheduled:
+		// The bounds cannot place a step, but the mean of what the steps
+		// scheduled can.
 	case !found:
 		out.Reason = StepBudgetTooCoarse
 		return out
 	}
-	if out.OverShare >= StepBudgetBindsShare || promptsBind {
+	switch {
+	case out.OverShare >= StepBudgetBindsShare || promptsBind:
 		out.Class = StepBudgetBinds
-	} else {
+	case scheduled && out.ScheduledShare >= StepBudgetScheduledBindsShare:
+		out.Class = StepBudgetBinds
+	case scheduled:
+		out.Class = StepBudgetDoesNotBind
+	case o.Decode && o.Scheduled && o.SpecTokens > 0 && s.AcceptanceUnread:
+		out.Reason = StepBudgetAcceptanceUnread
+	case o.Decode:
+		out.Reason = StepBudgetDecodeSteps
+	default:
 		out.Class = StepBudgetDoesNotBind
 	}
 	return out
+}
+
+// readScheduled sets out's scheduled reading of a decode pool against
+// budget, tokens, over total iterations, and reports whether it read: the
+// requests its steps ran times 1 + k + the draft slots, plus the prompt
+// tokens it computed, over its steps. Not read where no row pooled it, a row
+// read no generation rate, a speculating row no acceptance, or the pool ran
+// no request.
+func (s StepTokens) readScheduled(out *StepBudgetBinding, budget, total float64, o BindingOptions) bool {
+	if s.ScheduledSamples == 0 || s.ScheduledUnread || !(s.Requests > 0) || !(total > 0) {
+		return false
+	}
+	if o.SpecTokens > 0 && s.AcceptanceUnread {
+		return false
+	}
+	perRequest := 1 + float64(max(o.SpecTokens, 0)+max(o.DraftSlots, 0))
+	out.ScheduledTokens = (s.Requests*perRequest + s.Computed) / total
+	out.ScheduledShare = out.ScheduledTokens / budget
+	return true
 }
 
 // readPrompts sets out's prompt reading against budget, tokens: the share of

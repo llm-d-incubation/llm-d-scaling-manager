@@ -30,10 +30,10 @@ func fixtureConfig(t *testing.T, name string) capacity.ModelConfig {
 	return m
 }
 
-// A config read names the attention kind in the engine notes in place of the
-// model's name: a full-attention config clears what the name said, and an
-// MLA or a sliding-window config flags a model whose name says nothing. With
-// no config the name is read, as before (TestEngineNotes_EachUnmodeledConfiguration).
+// A config read names the attention kind in the engine notes, and the
+// model's name is never read: a full-attention config raises nothing under a
+// hybrid or an MLA family's name, and an MLA or a sliding-window config flags
+// a model whose name says nothing (issue #541).
 func TestEngineNotes_TheModelConfigWinsOverTheName(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -43,11 +43,7 @@ func TestEngineNotes_TheModelConfigWinsOverTheName(t *testing.T) {
 		detail string
 	}{
 		{"a full-attention config under an MLA family's name", "deepseek-ai/DeepSeek-V3", "dense-full.json", nil, ""},
-		// A config never clears a hybrid the name says: the note stays, and
-		// says the config reads otherwise.
-		{"a full-attention config under a hybrid family's name", "openai/gpt-oss-120b", "dense-full.json",
-			[]whatif.Flag{hybridAttention}, "gpt-oss by its name, though the model config reads full attention " +
-				"(8 KV heads of 64): KV per request and ITL are not those of full attention"},
+		{"a full-attention config under a hybrid family's name", "openai/gpt-oss-120b", "dense-full.json", nil, ""},
 		// A hybrid the reader now knows, under a plain name.
 		{"a Jamba-style config under a plain name", "org/model", "hybrid-attn-layer-period.json", []whatif.Flag{hybridAttention},
 			"hybrid attention: KV per request and ITL are not those of full attention"},
@@ -199,7 +195,9 @@ func TestModelConfig_WhereAnAnswerReadsIt(t *testing.T) {
 // End to end on a golden recording: the classes are named in the JSON and
 // the text, and no figure moves. The recording's model has an anonymous name,
 // so no engine note is raised either way and the two outputs differ in the
-// engine's model fields alone.
+// engine's model fields and in the bands alone: a band is calibrated per MoE
+// class, so the class the config names reads its own row (dense reads the
+// pool, where unknown reads the unknown class's row).
 func TestModelConfig_NamedAndNoFigureMoves(t *testing.T) {
 	args := []string{"replicas-to-slo", "--recording", olsSweep, "--model", "model-02", "--tpot-percentile", "90",
 		"--assume-tpot-ratio", "1.3", "-o", "json", "--assume-input-tokens", "1000", "--assume-output-tokens", "1000"}
@@ -212,6 +210,7 @@ func TestModelConfig_NamedAndNoFigureMoves(t *testing.T) {
 	assert.Equal(t, []string{"unknown/unknown"}, engineClasses(t, without))
 	assert.Equal(t, []string{"full/dense"}, engineClasses(t, with))
 	assert.Equal(t, strippedModelFields(t, without), strippedModelFields(t, with))
+	assert.NotEqual(t, without, with)
 
 	text, code := runCmd(t, "replicas-to-slo", "--recording", olsSweep, "--model", "model-02",
 		"--"+modelConfigFlag, filepath.Join(modelConfigs, "mla-moe.json"))
@@ -250,7 +249,7 @@ func engineClasses(t *testing.T, out string) []string {
 }
 
 // strippedModelFields is the JSON answer out with every engine's model
-// fields removed, re-encoded.
+// fields and every band removed, re-encoded.
 func strippedModelFields(t *testing.T, out string) string {
 	t.Helper()
 	var v any
@@ -264,6 +263,7 @@ func strippedModelFields(t *testing.T, out string) string {
 					delete(x, k)
 				}
 			}
+			delete(x, "band")
 			for _, e := range x {
 				strip(e)
 			}

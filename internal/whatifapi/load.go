@@ -10,25 +10,35 @@ import "math"
 const LoadP95Modulation = "p95-modulation"
 
 // RateWindowSeconds is the window of the per-cycle arrival rate the
-// collector reads, rate(...[1m]): the counting noise of a steady Poisson
-// stream of rate r read over it is r/60 in variance. Prometheus extrapolates
-// a rate from the samples inside the window, which span less than a minute,
-// so the noise read is somewhat larger. Readings closer together than the
-// window overlap (a 1-minute rate every 15 s cycle), so their sample
-// variance holds less of the counting noise than r/60: about 0.86 of it over
-// 20 readings (CountingShare). ModulationP95Every takes out only that share.
+// collector reads, rate(...[1m]).
 const RateWindowSeconds = 60.0
 
+// ScrapeSeconds is the scrape interval the counting noise is read at: the
+// engines' and the router's default, 15 s.
+const ScrapeSeconds = 15.0
+
+// CountedWindowSeconds is the span a one-minute rate counts over.
+// Prometheus reads rate(...[1m]) from the samples inside the minute, which
+// at a 15 s scrape span 45 s, and extrapolates their increase to the
+// minute: the rate is a count over 45 s divided by 45, so the counting
+// noise of a steady Poisson stream of rate r is r/45 in variance, not r/60
+// (issue llm-d-incubation/llm-d-scaling-manager#295: taking out r/60 left a
+// p95 at 1 r/s about 12% over the rate). Readings closer together than the
+// span overlap (a rate every 15 s cycle), so their sample variance holds
+// less of that noise: about 0.90 of it over 20 readings (CountingShare).
+// ModulationP95Every takes out only that share.
+const CountedWindowSeconds = RateWindowSeconds - ScrapeSeconds
+
 // ModulationP95 is the p95 of rates with the counting noise of a one-minute
-// rate taken out. A steady Poisson stream of rate r read over a minute has
-// variance r/60 by counting alone, and the queueing formulas the planner
+// rate taken out. A steady Poisson stream of rate r read as a one-minute rate has
+// variance r/45 by counting alone (CountedWindowSeconds), and the queueing formulas the planner
 // prices with already hold that variance: a p95 of such rates counts it
 // twice (at 1 r/s, 21% over the rate). The rates' variance less the mean's
 // counting variance is the rate's own movement, its modulation; the p95's
 // excess over the mean is shrunk by the modulation's share of the standard
 // deviation:
 //
-//	p95mod = mean + (p95 - mean) * sqrt(max(0, var - mean/60) / var)
+//	p95mod = mean + (p95 - mean) * sqrt(max(0, var - mean/45) / var)
 //
 // So a steady stream is judged at its mean, and a day of large swings at
 // close to its p95. Rates of one value, or a p95 at or under the mean, give
@@ -56,28 +66,28 @@ func ModulationP95Every(rates []float64, mean, p95, step float64) float64 {
 	if !(v > 0) {
 		return p95
 	}
-	mod := max(0, v-CountingShare(n, step)*mean/RateWindowSeconds)
+	mod := max(0, v-CountingShare(n, step)*mean/CountedWindowSeconds)
 	return mean + (p95-mean)*math.Sqrt(mod/v)
 }
 
 // CountingShare is the share of a one-minute rate's counting variance that
 // the sample variance of n such rates, read every step seconds, holds on
-// average. Two counts of a Poisson stream over windows lag seconds apart
-// share the overlap, a correlation of max(0, 1 - lag/60), and the sample
+// average. Two counts of a Poisson stream over spans lag seconds apart
+// share the overlap, a correlation of max(0, 1 - lag/45) (CountedWindowSeconds), and the sample
 // variance of correlated readings is short of their variance by the mean
 // correlation over pairs:
 //
-//	share = 1 - 2/(n(n-1)) x sum over lags k of (n - k) x max(0, 1 - k step/60)
+//	share = 1 - 2/(n(n-1)) x sum over lags k of (n - k) x max(0, 1 - k step/45)
 //
-// 1 for readings a window or more apart, or a step that is not a figure
-// above 0; about 0.86 for 20 readings 15 s apart.
+// 1 for readings a span or more apart, or a step that is not a figure
+// above 0; about 0.90 for 20 readings 15 s apart.
 func CountingShare(n int, step float64) float64 {
-	if n < 2 || !(step > 0) || step >= RateWindowSeconds || math.IsInf(step, 0) {
+	if n < 2 || !(step > 0) || step >= CountedWindowSeconds || math.IsInf(step, 0) {
 		return 1
 	}
 	var sum float64
 	for k := 1; k < n; k++ {
-		rho := 1 - float64(k)*step/RateWindowSeconds
+		rho := 1 - float64(k)*step/CountedWindowSeconds
 		if rho <= 0 {
 			break
 		}

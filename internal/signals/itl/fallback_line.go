@@ -31,6 +31,40 @@ type FallbackFit struct {
 	SlopeError float64
 }
 
+// FallbackStackedSpread is the fill spread under which a window's readings
+// stack at one fill: a sixth of DefaultMinKSpread. Readings there say
+// nothing for or against a slope, so a fallback line that refuses on them
+// is no evidence against one (the capacity planner's class prior,
+// saturation.SwitchDecodeClassPriorStacked).
+const FallbackStackedSpread = DefaultMinKSpread / 6
+
+// ReadingsSpread is the fill the usable readings (UsableReadings) span,
+// the largest less the least; 0 with fewer than two.
+func ReadingsSpread(readings []Observation) float64 {
+	lo, hi, n := math.Inf(1), math.Inf(-1), 0
+	for _, o := range readings {
+		if finitePositive(o.K) && finitePositive(o.ITLSec) {
+			lo, hi, n = min(lo, o.K), max(hi, o.K), n+1
+		}
+	}
+	if n < 2 {
+		return 0
+	}
+	return hi - lo
+}
+
+// UsableReadings is how many of readings have a fill and an ITL above 0,
+// the readings FallbackLine fits from.
+func UsableReadings(readings []Observation) int {
+	n := 0
+	for _, o := range readings {
+		if finitePositive(o.K) && finitePositive(o.ITLSec) {
+			n++
+		}
+	}
+	return n
+}
+
 // FallbackLine is the line a decode variant with no full fit is priced on
 // (the capacity planner's decode fallback,
 // saturation.SwitchDecodeFallbackLine): the line through floor, the floor

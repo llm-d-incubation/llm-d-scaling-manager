@@ -33,9 +33,14 @@ const (
 	// source names the path that answered (derived, borrowed-line, measured,
 	// neighbour) for the median replica -- with an even count the rate
 	// averages the central pair, and source is the lower one's.
-	// Absent while no own replica has a rate. Labels: namespace, model_name,
-	// variant_name, role, source.
+	// Absent while no own replica has a rate. bound_by names the resource
+	// whose knee set the rate (the shared knee): "compute" where compute and
+	// latency did, else the resource that capped it (cpu, memory, kv tier,
+	// kv transfer). Labels: namespace, model_name, variant_name, role,
+	// source, bound_by.
 	LLMSMServiceRatePerReplica = "llmsm_service_rate_per_replica"
+	// LabelBoundBy is the resource that set a rate (LLMSMServiceRatePerReplica).
+	LabelBoundBy = "bound_by"
 	// LLMSMPricingK is a per-model gauge: the KV utilization the ITL line is
 	// evaluated at, kvCacheThreshold x scaleUpThreshold clamped to the fitted
 	// range -- 0.68 with the shipped defaults, not the 0.85 of k_sat. Labels:

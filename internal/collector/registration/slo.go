@@ -20,6 +20,16 @@ const (
 	// the TTFT model's hop term is read from (prefill.DecodeTermWindow).
 	QuerySLORouterTTFTSum   = "slo_router_ttft_sum"
 	QuerySLORouterTTFTCount = "slo_router_ttft_count"
+	// QuerySLORouterNonStreamedTTFTBuckets, QuerySLORouterNonStreamedTTFTSum
+	// and QuerySLORouterNonStreamedTTFTCount are the same EPP histogram's
+	// streaming="false" series, per model, from the decode-phase EPPs: the
+	// requests sent with no stream, whose TTFT is their whole duration. Kept
+	// apart from the TTFT above, which stays the streamed one; the TTFT
+	// model reads the non-streamed share and output length from them
+	// (prefill.StreamMixFit). Asked with the TTFT _sum and _count.
+	QuerySLORouterNonStreamedTTFTBuckets = "slo_router_nonstreamed_ttft_buckets"
+	QuerySLORouterNonStreamedTTFTSum     = "slo_router_nonstreamed_ttft_sum"
+	QuerySLORouterNonStreamedTTFTCount   = "slo_router_nonstreamed_ttft_count"
 	// QuerySLORouterTPOTSum and QuerySLORouterTPOTCount are the rates of the
 	// router's streaming time-per-output-token histogram's _sum and _count.
 	QuerySLORouterTPOTSum   = "slo_router_tpot_sum"
@@ -157,6 +167,13 @@ var (
 	sloRouterTTFTSum     = routerTTFT("sum", "model_name", "target_model_name")
 	sloRouterTTFTCount   = routerTTFT("count", "model_name", "target_model_name")
 
+	// The same histogram's streaming="false" series, from the decode-phase
+	// EPPs alone: a coordinator's prefill-phase calls are not streamed, and
+	// the EPPs that serve only them are left out.
+	sloRouterNonStreamedTTFTBuckets = routerNonStreamedTTFT("bucket", "model_name", "target_model_name", "le")
+	sloRouterNonStreamedTTFTSum     = routerNonStreamedTTFT("sum", "model_name", "target_model_name")
+	sloRouterNonStreamedTTFTCount   = routerNonStreamedTTFT("count", "model_name", "target_model_name")
+
 	sloRouterProcessingBuckets = `sum by (le) (` +
 		eppDecodePhaseRate("llm_d_epp_request_processing_duration_seconds_bucket", "") + `)`
 	sloRouterProcessingSum = `sum(` +
@@ -199,6 +216,14 @@ func routerTTFT(suffix string, by ...string) string {
 	epp := `sum by (` + strings.Join(by, ", ") + `) (` +
 		eppDecodePhaseRate("llm_d_epp_request_ttft_seconds_"+suffix, `,streaming="true"`) + `)`
 	return preferCoordinator([]string{"model_name", "target_model_name"}, coord, present, epp)
+}
+
+// routerNonStreamedTTFT is the EPPs' TTFT histogram's streaming="false"
+// series suffix (bucket, sum or count) per model, grouped by by, from the
+// decode-phase EPPs.
+func routerNonStreamedTTFT(suffix string, by ...string) string {
+	return `sum by (` + strings.Join(by, ", ") + `) (` +
+		eppDecodePhaseRate("llm_d_epp_request_ttft_seconds_"+suffix, `,streaming="false"`) + `)`
 }
 
 // routerTokenBuckets is a per-request token histogram's bucket rates per
@@ -285,6 +310,27 @@ func RegisterSLOQueries(sourceRegistry *source.SourceRegistry) {
 		Template:    sloRouterTTFTCount,
 		Params:      []string{source.ParamNamespace},
 		Description: "Router (EPP) TTFT histogram _count rate per model, streaming requests only",
+	})
+	registry.MustRegister(source.QueryTemplate{
+		Name:        QuerySLORouterNonStreamedTTFTBuckets,
+		Type:        source.QueryTypePromQL,
+		Template:    sloRouterNonStreamedTTFTBuckets,
+		Params:      []string{source.ParamNamespace},
+		Description: "Router (EPP) TTFT histogram bucket rates per model, non-streaming requests only (their whole duration)",
+	})
+	registry.MustRegister(source.QueryTemplate{
+		Name:        QuerySLORouterNonStreamedTTFTSum,
+		Type:        source.QueryTypePromQL,
+		Template:    sloRouterNonStreamedTTFTSum,
+		Params:      []string{source.ParamNamespace},
+		Description: "Router (EPP) TTFT histogram _sum rate per model, non-streaming requests only",
+	})
+	registry.MustRegister(source.QueryTemplate{
+		Name:        QuerySLORouterNonStreamedTTFTCount,
+		Type:        source.QueryTypePromQL,
+		Template:    sloRouterNonStreamedTTFTCount,
+		Params:      []string{source.ParamNamespace},
+		Description: "Router (EPP) TTFT histogram _count rate per model, non-streaming requests only",
 	})
 	registry.MustRegister(source.QueryTemplate{
 		Name:        QuerySLORouterTPOTSum,

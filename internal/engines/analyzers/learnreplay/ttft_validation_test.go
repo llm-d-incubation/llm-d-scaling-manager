@@ -366,22 +366,22 @@ type ttftCase struct {
 // level; a is P1's own on run 4 (the curve's, 11.58 ms) and the runs 3 and 4
 // pooled curve's on runs 3 and 2 (pr475A, 10.86 ms).
 var ttftFrozen = []ttftCase{
-	{"ttft-open-loop-short", "1k", knownPromptCV, 0.9, 0.046964964693101574, 0.03237928467169051, "", "UNDER"},
-	{"ttft-open-loop-short", "1k", knownPromptCV, 0.95, 0.048502851711026626, 0.03552351313225749, "", "UNDER"},
-	{"ttft-open-loop-short", "1k", s1PromptCV, 0.9, 0.046964964693101574, 0.05155667352013814, "", "pass"},
-	{"ttft-open-loop-short", "1k", s1PromptCV, 0.95, 0.048502851711026626, 0.06804197839674676, "", "over, beyond the bucket"},
-	{"ttft-open-loop-short", "2k", knownPromptCV, 0.9, 0.04788160469667319, 0.04830450819354229, "", "pass"},
-	{"ttft-open-loop-short", "2k", knownPromptCV, 0.95, 0.04915280495759948, 0.05388389641479864, "", "pass"},
-	{"ttft-open-loop-short", "2k", s1PromptCV, 0.9, 0.04788160469667319, 0.0877606470113836, "", "over, beyond the bucket"},
-	{"ttft-open-loop-short", "2k", s1PromptCV, 0.95, 0.04915280495759948, 0.12248856740118555, "", "over, beyond the bucket"},
-	{"ttft-open-loop-short", "4k", knownPromptCV, 0.9, 0.09208928571428572, 0.07967162240299167, "", "UNDER"},
-	{"ttft-open-loop-short", "4k", knownPromptCV, 0.95, 0.09604464285714287, 0.09012027875767858, "", "pass"},
-	{"ttft-open-loop-short", "4k", s1PromptCV, 0.9, 0.09208928571428572, 0.16003100022811548, "", "over, beyond the bucket"},
-	{"ttft-open-loop-short", "4k", s1PromptCV, 0.95, 0.09604464285714287, 0.23089808926129796, "", "over, beyond the bucket"},
-	{"ttft-open-loop-short", "16k", knownPromptCV, 0.9, 0.31625000000000003, 0.21791937815939494, "", "UNDER"},
-	{"ttft-open-loop-short", "16k", knownPromptCV, 0.95, 0.358125, 0.26776069193551416, "", "UNDER"},
-	{"ttft-open-loop-short", "16k", s1PromptCV, 0.9, 0.31625000000000003, 0.5226584800980371, "", "over, beyond the bucket"},
-	{"ttft-open-loop-short", "16k", s1PromptCV, 0.95, 0.358125, 0.7846906014684796, "", "over, beyond the bucket"},
+	{"ttft-open-loop-short", "1k", knownPromptCV, 0.9, 0.046964964693101574, 0.03523246766253474, "", "UNDER"},
+	{"ttft-open-loop-short", "1k", knownPromptCV, 0.95, 0.048502851711026626, 0.03837669612310171, "", "UNDER"},
+	{"ttft-open-loop-short", "1k", s1PromptCV, 0.9, 0.046964964693101574, 0.05440985651098236, "", "pass"},
+	{"ttft-open-loop-short", "1k", s1PromptCV, 0.95, 0.048502851711026626, 0.070895161387591, "", "over, beyond the bucket"},
+	{"ttft-open-loop-short", "2k", knownPromptCV, 0.9, 0.04788160469667319, 0.051157691184386525, "", "pass"},
+	{"ttft-open-loop-short", "2k", knownPromptCV, 0.95, 0.04915280495759948, 0.05673707940564286, "", "pass"},
+	{"ttft-open-loop-short", "2k", s1PromptCV, 0.9, 0.04788160469667319, 0.09061383000222782, "", "over, beyond the bucket"},
+	{"ttft-open-loop-short", "2k", s1PromptCV, 0.95, 0.04915280495759948, 0.12534175039202977, "", "over, beyond the bucket"},
+	{"ttft-open-loop-short", "4k", knownPromptCV, 0.9, 0.09208928571428572, 0.08252480539383589, "", "UNDER"},
+	{"ttft-open-loop-short", "4k", knownPromptCV, 0.95, 0.09604464285714287, 0.0929734617485228, "", "pass"},
+	{"ttft-open-loop-short", "4k", s1PromptCV, 0.9, 0.09208928571428572, 0.1628841832189597, "", "over, beyond the bucket"},
+	{"ttft-open-loop-short", "4k", s1PromptCV, 0.95, 0.09604464285714287, 0.23375127225214218, "", "over, beyond the bucket"},
+	{"ttft-open-loop-short", "16k", knownPromptCV, 0.9, 0.31625000000000003, 0.2207725611502392, "", "UNDER"},
+	{"ttft-open-loop-short", "16k", knownPromptCV, 0.95, 0.358125, 0.2706138749263584, "", "UNDER"},
+	{"ttft-open-loop-short", "16k", s1PromptCV, 0.9, 0.31625000000000003, 0.5255116630888813, "", "over, beyond the bucket"},
+	{"ttft-open-loop-short", "16k", s1PromptCV, 0.95, 0.358125, 0.7875437844593238, "", "over, beyond the bucket"},
 	{"ttft-open-loop-long", "8k", knownPromptCV, 0.9, 0.09763598326359833, 0.14192110833249763, "", "over, beyond the bucket"},
 	{"ttft-open-loop-long", "8k", knownPromptCV, 0.95, 0.10964285714285714, 0.16216150079839972, "", "over"},
 	{"ttft-open-loop-long", "8k", s1PromptCV, 0.9, 0.09763598326359833, 0.3077818743796636, "", "over, beyond the bucket"},
@@ -497,7 +497,10 @@ func TestTTFTValidation_P1OnTheGoldens(t *testing.T) {
 	assert.Equal(t, string(prefill.NoPrefillCapacity), short.VPRefused)
 	assert.Empty(t, short.ARefused)
 	assert.Equal(t, string(prefill.AModelQuadratic), short.AModel)
-	assert.InDelta(t, 0.01158, short.A, 0.00001, "the curve's intercept plus the least overhead")
+	// prefill-a-median-overhead is on from the constructor (v0.14.1): a is
+	// the curve's intercept plus the median low-load overhead, not the
+	// least (0.01158 with the least).
+	assert.InDelta(t, 0.014432, short.A, 0.00001, "the curve's intercept plus the median overhead")
 	assert.InDelta(t, short.AIntercept+short.AOverhead, short.A, 1e-12)
 	assert.Equal(t, 16, short.ASamples)
 

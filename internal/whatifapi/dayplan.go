@@ -1545,6 +1545,14 @@ func (q *dayQuestion) sizeBucket(ctx context.Context, g *dayGroup, db *DayBucket
 		if err != nil {
 			return err
 		}
+		if !ok && alwaysAnswers(q.e.pricer) {
+			// No count within the bound: the largest searched, flagged.
+			d, ok = q.bound.Decode, true
+			db.Flags = appendNew(db.Flags, FlagSLOUnmetAtMax)
+			if _, err := q.decodeLimit(ctx, g, d); err != nil {
+				return err
+			}
+		}
 		if !ok {
 			r, err := q.decodeLimit(ctx, g, q.bound.Decode)
 			if err != nil {
@@ -1596,6 +1604,7 @@ func (q *dayQuestion) sizeBucket(ctx context.Context, g *dayGroup, db *DayBucket
 	}
 	n := res.Answer.Fleet
 	p := n.Prefill
+	db.Flags = appendNew(db.Flags, res.Answer.Flags...)
 	lim := figureOf(z.seen[n].fleet, unitRate, false)
 	// A limit an experimental model set past the highest load served says
 	// so, as a size's step does.

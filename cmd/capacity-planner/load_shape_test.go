@@ -102,6 +102,10 @@ func TestLoadCycles(t *testing.T) {
 	assert.Equal(t, []int{3, 5}, loadCycles(rates, whatifapi.LoadPeak, stats))
 	assert.Equal(t, []int{2, 3, 4, 5, 6}, loadCycles(rates, whatifapi.LoadMean, stats))
 	assert.Nil(t, loadCycles(rates, loadStated, stats))
+	// The p95 less its noise reads its own cycles, those at or above it,
+	// not the raw p95's (#295).
+	stats[whatifapi.LoadP95Modulation] = 2.5
+	assert.Equal(t, []int{3, 5, 6}, loadCycles(rates, whatifapi.LoadP95Modulation, stats))
 	series := []learnreplay.CycleShape{{Cycle: 3, InputTokens: 1000, OutputTokens: 100, RequestRate: 3},
 		{Cycle: 4, InputTokens: 9000}, {Cycle: 5, InputTokens: 2000, OutputTokens: 300, RequestRate: 1}}
 	ls := loadShapeOf(series, []int{3, 5}, whatifapi.LoadP95)

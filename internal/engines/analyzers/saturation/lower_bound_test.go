@@ -90,8 +90,9 @@ func TestASpentBoundReArmsOnlyOnALowerFigure(t *testing.T) {
 // behind. notLearned names the maps that are not learned state, and why.
 func TestEveryAnalyzerMapIsRegistered(t *testing.T) {
 	notLearned := map[string]string{
-		"restoreOutcomes": "counts not yet published, by restore outcome; nothing a forget or flush may take back",
-		"packing":         "the last analysis's decode packing per model, handed to the engine and taken every cycle (TakeDecodePacking); nothing learned",
+		"restoreOutcomes":  "counts not yet published, by restore outcome; nothing a forget or flush may take back",
+		"packing":          "the last analysis's decode packing per model, handed to the engine and taken every cycle (TakeDecodePacking); nothing learned",
+		"classPriorPriced": "the variants the model's last analysis priced on the class prior, replaced every analysis (ClassPriorVariants); nothing learned",
 	}
 	a := NewSaturationAnalyzer(capacity.NewStore())
 	a.mu.Lock()

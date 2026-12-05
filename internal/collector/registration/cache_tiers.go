@@ -39,6 +39,16 @@ const (
 	// (prefill.FitHitModel).
 	QueryKVReuseGapBuckets        = "kv_reuse_gap_buckets"
 	QueryKVIdleBeforeEvictBuckets = "kv_idle_before_evict_buckets"
+
+	// QueryKVOffloadConfigInfo is the KV offload tiers an instance states
+	// (vllm:kv_offload_config_info): one row per tier and stated size, its
+	// tier, cpu_kv_cache_size_tokens and cpu_kv_cache_size_bytes as labels,
+	// the value counting the engine ranks that state it, as
+	// QueryCacheConfigInfo counts them. An info metric like
+	// cache_config_info: it is attached by instance, not cut down to the
+	// model. The tier's size beside the GPU's is the tier mode of the prefix
+	// hit's law (whatif.PromptWindow.TierHit).
+	QueryKVOffloadConfigInfo = "kv_offload_config_info"
 )
 
 // perPodRate is the per-pod rate of a vLLM counter over window: each rank
@@ -86,5 +96,14 @@ func registerCacheTierQueries(registry *source.QueryList) {
 		Template:    perPodBucketsOnce("vllm:kv_block_idle_before_evict_seconds_bucket"),
 		Params:      []string{source.ParamNamespace},
 		Description: "KV block idle-before-evict histogram per pod (1m rate, one series per bucket; --kv-cache-metrics) (vLLM only)",
+	})
+	registry.MustRegister(source.QueryTemplate{
+		Name: QueryKVOffloadConfigInfo,
+		Type: source.QueryTypePromQL,
+		Template: `count by (instance, pod, tier, cpu_kv_cache_size_tokens, cpu_kv_cache_size_bytes) ` +
+			`(max by (instance, pod, tier, cpu_kv_cache_size_tokens, cpu_kv_cache_size_bytes, engine) ` +
+			`(vllm:kv_offload_config_info{namespace="{{.namespace}}"}))`,
+		Params:      []string{source.ParamNamespace},
+		Description: "KV offload tiers per instance as the engine states them (tier and its sizes as labels; the value counts the ranks that state them) (vLLM only)",
 	})
 }

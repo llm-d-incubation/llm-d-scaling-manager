@@ -57,7 +57,7 @@ func inputsDoc(f *answerFlags, st *learnreplay.State, pv *pricedVariant, ps *lea
 		// the prompt window as priceHitAtCount fits it, whether or not this
 		// fleet's TTFT was priced: the main view's model and a backtest's
 		// count cells read it from here.
-		doc.PrefillHitModel = ps.PromptWindow.HitModel(max(ps.Pods, ps.PromptWindow.MaxPods()))
+		doc.PrefillHitModel = hitModelOf(ps, max(ps.Pods, ps.PromptWindow.MaxPods()))
 	}
 	return doc
 }

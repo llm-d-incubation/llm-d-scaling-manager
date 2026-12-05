@@ -7,7 +7,7 @@ SLO             TTFT p95 200.0 ms (policy)
 cell = TTFT p95 ms / TPOT p90 ms @ the rate priced, r/s; - refused (the shape's table says why); m the TPOT mean, where the p90 is refused
 mark = the SLO (TTFT p95 200.0 ms (policy)) at that rate: ok met, MISS missed, MISS* missed past the prefill flow-control onset (the router queues) though the figure is within, SAT saturated, LB at or past a prefill knee priced from a lower bound of V_P (the knee is at least that rate), so not judged saturated, LV a TTFT over its target priced from a lower bound of V_P, which can read it high, so the miss is not known, ? not judged
 summary     50%                 80%                  100%             seen
-  measured  7085/18.4 @2.07 LV  20829/18.4 @3.32 LV  -/18.4 @4.15 LB  -/18.6 @8.00 LB
+  measured  7091/19.1 @2.07 LV  20835/19.2 @3.32 LV  -/19.3 @4.15 LB  -/19.7 @8.00 LB
 verdicts
   measured  NOT JUDGED: at the stated load of 8.0 r/s, 1.9x a prefill knee of at least 4.1 r/s: the prefill knee rests on a lower bound of V_P, and the true knee may be higher, so whether the fleet saturates is not priced; decode holds its operating point; --assume-vp states a V_P to price it.
 
@@ -20,22 +20,22 @@ utilization at the load judged
   verdict       NOT JUDGED: at the stated load of 8.0 r/s, 1.9x a prefill knee of at least 4.1 r/s: the prefill knee rests on a lower bound of V_P, and the true knee may be higher, so whether the fleet saturates is not priced; decode holds its operating point; --assume-vp states a V_P to price it.
 capacity            req/s     out tok/s   in system   bound by
   prefill knee      >=4.15    106         not known   prefill work served: the 33215 computed tokens/s the prefill pods sustained over 5 min, backlog steady / 8007 tokens; at least: V_P is a lower bound
-  decode knee       134.15    3428        unbounded   decode band top at fill 0.798
+  decode knee       144.88    3702        unbounded   decode band top at fill 0.798
                     OUTSIDE VALIDATED REGION (flow control unknown, measured off)
   fleet knee        >=4.15    106         not known   prefill; at least: V_P is a lower bound
   operating (0.85)  >=3.53    90          33          0.85 x fleet knee (scaleUpThreshold); at least: V_P is a lower bound
-  max at SLO        target below the floor                        target 0.2 s at or below the TTFT floor 2.787 s; the floor is priced from a lower bound of V_P, which can read it high, so the target may be reachable
+  max at SLO        target below the floor                        target 0.2 s at or below the TTFT floor 2.793 s; the floor is priced from a lower bound of V_P, which can read it high, so the target may be reachable
 SLO vs load         r/s   TTFT p50/90 ms           TPOT mean/p90 ms  e2e mean (sum)           in system (mean)
-  50% of knee       2.07  872.7/5203.2             10.82/18.38       1.99 s                   4.1
-  80% of knee       3.32  4271.3/15856.3           10.82/18.38       6.56 s                   22
-  100% of knee      4.15  past a lower-bound knee  10.82/18.38       past a lower-bound knee  not known
-  load seen (193%)  8.00  past a lower-bound knee  10.92/18.56       past a lower-bound knee  not known
+  50% of knee       2.07  878.6/5209.2             11.24/19.10       2.00 s                   4.2
+  80% of knee       3.32  4277.2/15862.2           11.32/19.23       6.57 s                   22
+  100% of knee      4.15  past a lower-bound knee  11.36/19.31       past a lower-bound knee  not known
+  load seen (193%)  8.00  past a lower-bound knee  11.59/19.70       past a lower-bound knee  not known
 checks
   2 prefill + 2 decode  not judged: 8.00 r/s is 1.9x a prefill knee of at least 4.15 r/s (V_P is a lower bound): whether the fleet saturates is not priced; TTFT p95 not judged (past a lower-bound knee)
 assumed: prompt cv 2 (no computed-prompt histogram); router hop 20 ms (no fit: NonPositiveHop); --assume-router-hop supplies one; flow control off (no queue series); Poisson arrivals
-flags: UnvalidatedTTFT; VPLowerBound; VPScaledToPrompt; AssumedPromptSpread; KneeAtServedWork; HeldLine; RouterHopAssumed; KVBoundSlots; SpreadBeyondProcessorSharing; FlowControlInferredOff; BelowFittedBand; AssumedPoissonArrivals; TransferHeld; PromptSpreadAbovePeak; CoarseTPOTBucket; MeanBoundedTPOTPercentile
+flags: UnvalidatedTTFT; VPLowerBound; VPScaledToPrompt; AssumedPromptSpread; KneeAtServedWork; HeldLine; RouterHopAssumed; KVBoundSlots; SpreadBeyondProcessorSharing; FlowControlInferredOff; BelowFittedBand; AssumedPoissonArrivals; TransferHeld; PromptSpreadAbovePeak; CoarseTPOTBucket; MeanBoundedTPOTPercentile; TTFTFallback; FallbackForPastLowerBoundKnee
 
 not validated:
-  - decode knee: outside its validated region (see its label); inside the region the q32 staircase measured (1000-token prompts, 1000 out, Ca^2 1) it read at most +3%, and outside it, on the 0.6B goldens, 43% to 99% high (docs/proposals/slo-capacity-planner.md, Measured on the goldens)
-  - TTFT is not a bound, and is validated only where its figure says so: at the assumed prompt cv 2 it read 1.1x to 4.1x the router's percentile on the P2 recordings; at the sent spread (cv 0.06) up to 33% under it.
+  - decode knee: outside its validated region (see its label); inside the region the q32 staircase measured (1000-token prompts, 1000 out, Ca^2 1) it read at most +10%, and outside it, on the 0.6B goldens, 30% to 91% high, sized as 99% high (docs/proposals/slo-capacity-planner.md, Measured on the goldens)
+  - TTFT is not a bound, and is validated only where its figure says so: at the assumed prompt cv 2 it read 1.2x to 4.1x the router's percentile on the P2 recordings; at the sent spread (cv 0.06) up to 33% under it.
   - e2e mean is a sum, TTFT mean + (OL - 1) x TPOT mean, not a percentile; in system is the rate times it (Little's law), the requests in the system on average

@@ -29,8 +29,12 @@ import (
 //  2. The peak under a queue: the highest rate sustained over PeakRun
 //     minutes, each with a queue on some sample, the pod's own or the
 //     router's flow-control queue (Cycle.RouterHeld), where flow control
-//     holds the wait the engine would otherwise queue. A lower bound. A
-//     peak with no queue is the offered load, not capacity, and is not used.
+//     holds the wait the engine would otherwise queue, and none with decode
+//     back-pressuring prefill (Cycle.DownstreamSaturated, the test busy
+//     minutes read too): that queue is decode's, and the rate served under
+//     it is what decode let through, not prefill's capacity. A lower bound.
+//     A peak with no queue is the offered load, not capacity, and is not
+//     used.
 //  3. The back-pressure bound (Cycle.Bound). A lower bound.
 //
 // With Cycle.VPFloorServed a lower bound (2, 3, or busy minutes of a
@@ -312,8 +316,8 @@ func servedPeak(ks *keyState) (busy, bool) {
 }
 
 // peakRun is the highest rate any replica sustained over PeakRun minutes in
-// a row, each queued when queued is set, and the mean prompt length, whole
-// prompt and hit rate of that run's minutes.
+// a row, each queued, and none held by decode, when queued is set, and the
+// mean prompt length, whole prompt and hit rate of that run's minutes.
 func peakRun(ks *keyState, queued bool) (busy, bool) {
 	var best busy
 	found := false
@@ -321,7 +325,7 @@ func peakRun(ks *keyState, queued bool) (busy, bool) {
 		run, prompts, minutes := []float64{}, []float64{}, []sample{}
 		var last time.Time
 		for _, s := range ks.pods[name].samples {
-			if (queued && !s.queued) || !s.rateOK || !(s.rate > 0) {
+			if (queued && (!s.queued || s.decodeHeld)) || !s.rateOK || !(s.rate > 0) {
 				run, prompts, minutes = run[:0], prompts[:0], minutes[:0]
 				continue
 			}

@@ -94,6 +94,13 @@ type AnalyzerInput struct {
 	// when no pool is joined to the model: flow control off, no series yet,
 	// or a pool shared with another model. Read by nothing yet.
 	FlowControlPools []FlowControlPool
+
+	// ContainerResources is the CPU and memory of every container in the
+	// model's namespace against its limits (domain.ContainerResource), for
+	// the shared knee's per-resource rows. Nil when the series are absent,
+	// and unless a learner recording is on or the saturation analyzer's
+	// resource rows read them, every cycle.
+	ContainerResources []ContainerResource
 }
 
 // FlowControlSeries reports whether the router's flow-control queue series
@@ -359,6 +366,14 @@ type VariantCapacity struct {
 	// gets shorter — with one own replica and one bridge the median is their
 	// average. See WarmPoolPerReplicaCapacity for the bridge's own reading.
 	PerReplicaCapacity float64
+
+	// SizedReplicas is the replica count the analyzer sized the variant at,
+	// when it sized it in replicas rather than in capacity; 0 when it did
+	// not. Its demand over PerReplicaCapacity is then that count. The
+	// composite reads such a count as the decision itself: the scale-up
+	// threshold's headroom is not added to it again, and the scale-down
+	// band does not hold the role above it (allocation.Decision).
+	SizedReplicas int `learnrec:"omitzero"`
 
 	// Reason is a free-text string set by the analyzer to describe how the
 	// variant's per-replica capacity was computed. Empty for analyzers that

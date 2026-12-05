@@ -115,6 +115,9 @@ const (
 	onlineReasonModel      = string(whatif.EstimateModel)
 	onlineReasonSlopePrior = "slope-prior"
 	onlineReasonBound      = "bound"
+	// onlineReasonUnmetAtMax is an ask over the target at every count
+	// searched, answered at the largest (SwitchAlwaysAnswer).
+	onlineReasonUnmetAtMax = string(whatif.SLOUnmetAtMax)
 )
 
 // reasonOnlineSized is the Reason of a variant sized by the online learner.
@@ -122,6 +125,9 @@ const reasonOnlineSized = "slo-online"
 
 // onlineModel is one model's online latency state, keyed namespace|model.
 type onlineModel struct {
+	// always is SwitchAlwaysAnswer as the analyzer holds it this cycle: an
+	// ask over the target at every count searched answers the largest.
+	always bool
 	// anchors is each measured figure's anchor, by objective|statistic.
 	anchors map[string]*whatif.OnlineAnchor
 	// itl is the decode batch's ITL line, x the batch per pod; work the
@@ -400,6 +406,7 @@ func (a *Analyzer) observeOnline(input domain.AnalyzerInput, fleet fleetReading,
 		m.seen = now
 	}
 	m.source = out.source
+	m.always = a.alwaysAnswer
 	// A role whose engines changed forgets its parameters and its operating
 	// point; the measured latencies (the anchors) stand.
 	if retag(&m.tpotTag, tpotTag) {
@@ -751,6 +758,11 @@ func (m *onlineModel) ask(objective string, s onlineStat, target float64, n0 int
 				return n, f.reason
 			}
 		}
+		if m.always {
+			// Over the target at every count searched: the largest, never
+			// fewer than running, so the fleet only grows.
+			return onlineMaxAskFactor * n0, onlineReasonUnmetAtMax
+		}
 		return 0, ""
 	}
 	// Met at the running count: a smaller count only on an identified
@@ -772,7 +784,9 @@ func (m *onlineModel) ask(objective string, s onlineStat, target float64, n0 int
 // sizeOnline sets the online asks on the variants the analyzer's own model
 // left no-data: decode (or the serving variant) at its demand over the TPOT
 // ask, prefill at the arrival rate over the TTFT ask, as sizePrefill does;
-// an aggregated variant both objectives ask for takes the larger.
+// an aggregated variant both objectives ask for takes the larger. Each ask is
+// a count (SizedReplicas): the composite scales the variant to it, adding no
+// headroom of its own.
 func sizeOnline(result *domain.AnalyzerResult, c *onlineCycle, arrival float64) {
 	if c == nil {
 		return
@@ -798,12 +812,14 @@ func sizeOnline(result *domain.AnalyzerResult, c *onlineCycle, arrival float64) 
 		case prefillRole && vc.VariantName == c.ttftVariant && c.ttftAsk > 0 && arrival > 0 && whatif.Finite(arrival):
 			vc.TotalDemand = arrival
 			vc.PerReplicaCapacity = arrival / float64(c.ttftAsk)
+			vc.SizedReplicas = c.ttftAsk
 			if result.RoleDemand == nil {
 				result.RoleDemand = map[string]float64{}
 			}
 			result.RoleDemand[domain.RolePrefill] = arrival
 		case !prefillRole && ask > 0 && vc.TotalDemand > 0 && whatif.Finite(vc.TotalDemand):
 			vc.PerReplicaCapacity = vc.TotalDemand / float64(ask)
+			vc.SizedReplicas = ask
 		default:
 			continue
 		}

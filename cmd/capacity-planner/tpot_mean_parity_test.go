@@ -10,6 +10,7 @@ import (
 
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/domain"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/engines/analyzers/learnreplay"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/engines/analyzers/saturation"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/engines/analyzers/slo"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
 )
@@ -44,54 +45,68 @@ func tpotParityRecording(t *testing.T, path string) []byte {
 // controller's publishing path itself (tpotMeansLocked, modelPredictions)
 // is held by the slo package's unit test, not on these recordings.
 //
+// The planner's line is read both ways of saturation.SwitchITLLineMeanFillSEGate
+// (on in the planner, off in the controller's constructor until #169 carries
+// it over): the floor below the band is read off the decode rows' inputs, not
+// off the line, so it is the controller's either way, and parity holds with
+// the planner's line gated on the slope's error and on the fill's spread.
+//
 // Negative controls: with the switch off, as the controller's constructor
 // has it, the analyzer keeps no reading (and so publishes the line at the
-// fill, itl.Model.ITLAt, which on the B-on golden reads under the
-// planner's mean below the band); and with the decode rows' ITL raised
+// fill, itl.Model.ITLAt, which on the B-on golden's line gated on the fill's
+// spread reads under the planner's mean below the band; gated on the slope's
+// error, the line there reads at or over that floor, so the control reads
+// the spread gate's line); and with the decode rows' ITL raised
 // 10% on the controller side alone, the floor it reads differs from the
 // planner's, so the comparison reads the inputs and not only the code.
 func TestTPOTMeanParity_TheControllerReadsThePlannersMean(t *testing.T) {
 	ctx := context.Background()
 	recipe := learnreplay.PlannerSwitches()[learnreplay.PackageSLO]
 	require.True(t, recipe[slo.SwitchTPOTBelowBand], "the planner's replay runs the shared mean")
+	lineGate := func(seGate bool) learnreplay.Options {
+		return learnreplay.Options{Switches: map[string]map[string]bool{
+			learnreplay.PackageSaturation: {saturation.SwitchITLLineMeanFillSEGate: seGate}}}
+	}
 	for name, path := range map[string]string{"ttft-staircase-b-on": stairBOn, "ols-sweep": olsSweep, "q32-warmup": q32Recording} {
-		t.Run(name, func(t *testing.T) {
-			rec := tpotParityRecording(t, path)
-			st, err := learnreplay.StateAt(ctx, rec, learnreplay.Options{}, learnreplay.StateQuery{})
-			require.NoError(t, err)
-			// The controller keeps the readings under its policy's band
-			// bottom, the planner's replay under its line's, which the
-			// adaptive floor may lower (saturation.SwitchITLAdaptiveBandFloor):
-			// on these recordings it adapted none, so both read the policy's.
-			require.Zero(t, st.ITLBandFloor, "no adapted band floor")
-			f := answerFlags{model: st.ModelID, cycle: "last", window: captureFlags{}, set: map[string]bool{}}
-			priced, err := f.decodeVariants(st)
-			require.NoError(t, err)
-			require.NotEmpty(t, priced)
+		for gate, seGate := range map[string]bool{"se-gate": true, "spread-gate": false} {
+			t.Run(name+"/"+gate, func(t *testing.T) {
+				rec := tpotParityRecording(t, path)
+				st, err := learnreplay.StateAt(ctx, rec, lineGate(seGate), learnreplay.StateQuery{})
+				require.NoError(t, err)
+				// The controller keeps the readings under its policy's band
+				// bottom, the planner's replay under its line's, which the
+				// adaptive floor may lower (saturation.SwitchITLAdaptiveBandFloor):
+				// on these recordings it adapted none, so both read the policy's.
+				require.Zero(t, st.ITLBandFloor, "no adapted band floor")
+				f := answerFlags{model: st.ModelID, cycle: "last", window: captureFlags{}, set: map[string]bool{}}
+				priced, err := f.decodeVariants(st)
+				require.NoError(t, err)
+				require.NotEmpty(t, priced)
 
-			got, err := learnreplay.TPOTBelowBandAt(ctx, learnreplay.BytesSource(rec), learnreplay.StateQuery{}, recipe, nil)
-			require.NoError(t, err)
-			for _, pv := range priced {
-				v := pv.state.Variant
-				planner := pv.decode
-				require.Contains(t, got, v, "the controller reads a floor for every generating variant")
-				assert.Equal(t, planner.BelowBand, got[v], "%s: the floor below the band, byte for byte", v)
-				t.Logf("%s: planner %+v, controller %+v", v, planner.BelowBand, got[v])
+				got, err := learnreplay.TPOTBelowBandAt(ctx, learnreplay.BytesSource(rec), learnreplay.StateQuery{}, recipe, nil)
+				require.NoError(t, err)
+				for _, pv := range priced {
+					v := pv.state.Variant
+					planner := pv.decode
+					require.Contains(t, got, v, "the controller reads a floor for every generating variant")
+					assert.Equal(t, planner.BelowBand, got[v], "%s: the floor below the band, byte for byte", v)
+					t.Logf("%s: planner %+v, controller %+v", v, planner.BelowBand, got[v])
 
-				// The reader: the mean the planner's replicas-to-slo answer
-				// prices is MeanTPOT at the fill it answers, the reader the
-				// controller publishes through (tpotMeansLocked).
-				if a, ok := whatif.SLOAtReplicas(planner, whatif.ReplicasQuery{Headroom: 0.7}).MeanTPOT.(whatif.Answer); ok {
-					assert.Equal(t, a.Value, planner.MeanTPOT(a.Basis.Fill), "%s: the planner's answer's mean", v)
-					t.Logf("%s: replicas-to-slo mean %.9g s at fill %.6g", v, a.Value, a.Basis.Fill)
+					// The reader: the mean the planner's replicas-to-slo answer
+					// prices is MeanTPOT at the fill it answers, the reader the
+					// controller publishes through (tpotMeansLocked).
+					if a, ok := whatif.SLOAtReplicas(planner, whatif.ReplicasQuery{Headroom: 0.7}).MeanTPOT.(whatif.Answer); ok {
+						assert.Equal(t, a.Value, planner.MeanTPOT(a.Basis.Fill), "%s: the planner's answer's mean", v)
+						t.Logf("%s: replicas-to-slo mean %.9g s at fill %.6g", v, a.Value, a.Basis.Fill)
+					}
 				}
-			}
-		})
+			})
+		}
 	}
 
 	// The negative control, on the golden that reads a floor below the band.
 	rec := tpotParityRecording(t, stairBOn)
-	st, err := learnreplay.StateAt(ctx, rec, learnreplay.Options{}, learnreplay.StateQuery{})
+	st, err := learnreplay.StateAt(ctx, rec, lineGate(false), learnreplay.StateQuery{})
 	require.NoError(t, err)
 	f := answerFlags{model: st.ModelID, cycle: "last", window: captureFlags{}, set: map[string]bool{}}
 	priced, err := f.decodeVariants(st)
@@ -103,9 +118,12 @@ func TestTPOTMeanParity_TheControllerReadsThePlannersMean(t *testing.T) {
 		}
 	}
 	require.Positive(t, planner.BelowBand.LeastITL, "the golden reads a floor below the band")
-	off, err := learnreplay.TPOTBelowBandAt(ctx, learnreplay.BytesSource(rec), learnreplay.StateQuery{}, nil, nil)
+	// slo-tpot-below-band is on from the constructor (v0.14.1); the control
+	// turns it off.
+	off, err := learnreplay.TPOTBelowBandAt(ctx, learnreplay.BytesSource(rec), learnreplay.StateQuery{},
+		map[string]bool{slo.SwitchTPOTBelowBand: false}, nil)
 	require.NoError(t, err)
-	assert.Nil(t, off, "off from the constructor: no reading kept")
+	assert.Nil(t, off, "off: no reading kept")
 	k := planner.Band.Lo / 4
 	assert.NotEqual(t, planner.MeanTPOT(k), planner.Line.ITLAt(k), "off, the controller's mean is the line at the fill")
 	assert.Less(t, planner.Line.ITLAt(k), planner.MeanTPOT(k), "the line reads under the floor below the band")

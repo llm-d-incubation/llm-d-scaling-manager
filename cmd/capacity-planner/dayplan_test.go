@@ -53,7 +53,8 @@ func resolveKey(f *dayPlanFlags) string {
 		TPOTSteps int
 		Classes   string
 		Test      map[string]map[string]bool
-	}{f.recording, in, ttft, tpotSteps, fmt.Sprintf("%+v", whatif.ModelByClass), testReplaySwitches})
+		Always    bool
+	}{f.recording, in, ttft, tpotSteps, fmt.Sprintf("%+v", whatif.ModelByClass), testReplaySwitches, f.alwaysAnswer})
 	if err != nil {
 		panic(err)
 	}
@@ -168,7 +169,7 @@ func dayJSON(t *testing.T, args ...string) (*whatifapi.DayPlanResponse, int) {
 // bound, with no prefill figure, and a refused decode knee sizes nothing,
 // names why and exits 3.
 func TestDayPlanStaircaseRefusals(t *testing.T) {
-	fallbackOff(t)
+	pinnedLineOff(t)
 	onlyDecode, code := dayJSON(t, "--recording", stair("ttft-staircase-b-on"))
 	assert.Equal(t, 3, code)
 	require.Len(t, onlyDecode.Refused, 1)
@@ -224,7 +225,7 @@ func TestDayPlanStaircaseRefusals(t *testing.T) {
 // every bucket (three-pods: 17 prefill + 1 decode at the busiest). Asked
 // with no TPOT, the same.
 func TestDayPlanUnpricedDecodeSizesNothing(t *testing.T) {
-	fallbackOff(t)
+	pinnedLineOff(t)
 	for name, c := range map[string]struct {
 		recording, tpot string
 		want            []string
@@ -578,7 +579,9 @@ func TestDayPlanStaircaseNeededTotalRises(t *testing.T) {
 // the day the fewest replicas in all are 3 prefill and 2 decode for 17.97
 // r/s; the fleet that ran, 2 prefill and 3 decode, as many in all, serves it
 // too, so the bucket is no SLO risk, though prefill alone (2 against 3) reads
-// short. At 10:15 the fewest in all are 1 prefill and 2 decode, where a
+// short. At 10:15 the fewest in all are 1 prefill and 2 decode (1 + 1 on
+// the slope-error gate's line before its knee was held at the line's top
+// reading, whatif.BoundFitTop), where a
 // search fixing decode at its own floor first found 3 + 1. Every verdict is
 // the had fleet's limit against the rate.
 func TestDayPlanVerdictIsTheFleetItHad(t *testing.T) {

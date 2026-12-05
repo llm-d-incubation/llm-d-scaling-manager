@@ -69,6 +69,32 @@ type DecodeTerm struct {
 	// HopFromWindowMeans is an R learned on its router windows' means
 	// (prefill.HopFit.FromWindowMeans), for the caller to name its source.
 	HopFromWindowMeans bool
+	// HopFromRest is an R that is the router's learned rest
+	// (prefill.RestFit, with slo.SwitchTTFTPrefillQueueTail) where no hop
+	// fit stands: the router's mean less both engines' at its forgetting
+	// level, plus its request processing per prompt token. It is priced as
+	// one constant at the question's prompt, outside every queue, and
+	// flagged RouterRestLearned.
+	HopFromRest bool
+	// RestFit is the rest as learned, with HopFromRest; zero otherwise. Its
+	// Share and OutputTokens price the non-streamed requests: a share s
+	// whose first byte waits for their whole generation, O tokens at the
+	// decode line's ITL at the fill (ttftPlan.priceOne).
+	RestFit prefill.RestFit
+	// StreamSplit prices the requests sent with no stream apart from the
+	// TTFT (ttft_nonstreamed.go, slo.SwitchTTFTStreamSplit): RestFit's share
+	// is never mixed into the TTFT, which is the streamed requests' alone,
+	// and StreamMix prices their end-to-end time beside it
+	// (TTFT.NonStreamed). Off, as before: a coordinator's share is mixed in.
+	StreamSplit bool
+	// StreamMix is the non-streamed share and output length as learned
+	// (prefill.DecodeTermEstimate.StreamMix), read with StreamSplit only.
+	StreamMix prefill.StreamMixFit
+	// PromptSlope is the rest's prompt-linear steps per whole-prompt token
+	// (prefill.RestFit.PromptSlope), read whether or not a rest level
+	// stands: with Prefill.V3 each request's whole prompt prices it apart
+	// from the mean's (ttft_v3.go). 0 with no rest window.
+	PromptSlope float64
 	// EngineRefused and HopRefused are why no fit stands; "" with one.
 	EngineRefused, HopRefused prefill.Refusal
 	// WholePromptTokens is the decode rows' mean whole prompt: well above the
@@ -90,7 +116,7 @@ type DecodeTerm struct {
 // the value that asks for more, and is flagged, as the callers' other inputs do
 // (slo.ttftFleet); each refusal travels with the term, for the caller to name.
 func TermFromEstimate(est prefill.DecodeTermEstimate) DecodeTerm {
-	t := DecodeTerm{WholePromptTokens: est.WholePromptTokens}
+	t := DecodeTerm{WholePromptTokens: est.WholePromptTokens, StreamMix: est.StreamMix}
 	switch f, h := est.Decode, est.Held; {
 	case f.Refused == "" && f.PerStep > 0:
 		t.Engine = PromptLine{Base: f.Base, PerToken: f.PerToken, HeldPromptTokens: f.HeldPromptTokens}
@@ -109,10 +135,14 @@ func TermFromEstimate(est prefill.DecodeTermEstimate) DecodeTerm {
 	if h := est.Hop; h.Refused == "" && h.Windows > 0 {
 		t.Hop = PromptLine{Base: h.Base, PerToken: h.PerToken, HeldPromptTokens: h.HeldPromptTokens}
 		t.HopFromWindowMeans = h.FromWindowMeans
+	} else if r := est.Rest; r.Set() {
+		t.Hop, t.HopFromRest, t.RestFit = PromptLine{Base: r.Level, PerToken: r.PerToken}, true, r
+		t.HopRefused = refusalOf(h.Refused, prefill.NoRouterMean)
 	} else {
 		t.Hop, t.HopAssumed = PromptLine{Base: AssumedRouterHopSeconds}, true
 		t.HopRefused = refusalOf(h.Refused, prefill.NoRouterMean)
 	}
+	t.PromptSlope = est.Rest.PromptSlope
 	return t
 }
 
@@ -187,6 +217,9 @@ type termPlan struct {
 	// oldTransfer is the T_xfer per token of the old sum, which floors the
 	// priced figure.
 	oldTransfer float64
+	// nsShare and nsOut are the non-streamed share and its output tokens
+	// (DecodeTerm.RestFit), 0 with no rest.
+	nsShare, nsOut float64
 }
 
 // termOn fits the term to the plan's prompt, moves the per-token parts to the
@@ -195,7 +228,15 @@ func termOn(t DecodeTerm, pf *prefillPlan) *termPlan {
 	i := pf.p.PromptTokens
 	engine, engineToken := t.EngineAt(i, pf.pull)
 	hop, hopToken := t.Hop.split(i)
+	if t.HopFromRest {
+		// The rest is a constant shift at the question's prompt: no part of
+		// it is a prompt's own work, which a queue would stretch.
+		hop, hopToken = max(hop+hopToken*i, 0), 0
+	}
 	tp := &termPlan{engine: engine, hop: hop, perStep: t.PerStep, fromITL: t.FromITL, omitted: t.EngineOmitted, oldTransfer: pf.xfer}
+	if t.HopFromRest && !t.StreamSplit && t.RestFit.Share > 0 && t.RestFit.OutputTokens > 0 {
+		tp.nsShare, tp.nsOut = min(t.RestFit.Share, 1), t.RestFit.OutputTokens
+	}
 	if t.EngineOmitted {
 		pf.xfer += hopToken
 	} else {
@@ -213,6 +254,9 @@ func termOn(t DecodeTerm, pf *prefillPlan) *termPlan {
 	}
 	if t.HopAssumed {
 		pf.flags = append(pf.flags, RouterHopAssumed)
+	}
+	if t.HopFromRest {
+		pf.flags = append(pf.flags, RouterRestLearned)
 	}
 	if !t.EngineOmitted && i < (1-MaterialPrefixHitShare)*t.WholePromptTokens {
 		pf.flags = append(pf.flags, DecodeTermPrefixHits)
@@ -259,7 +303,7 @@ func (t termPlan) at(itl, oldStep float64) (engine, hop float64) {
 // floorFlags are the flags that say what a floor rests on, the decode term and
 // the prompt's own prefill: a refusal keeps them. Nothing that sets only a wait
 // is here: a floor has none.
-var floorFlags = []Flag{DecodeTermOmitted, DecodeStepSlopeAssumed, RouterHopAssumed, DecodeTermFloored, DecodeTermPrefixHits,
+var floorFlags = []Flag{DecodeTermOmitted, DecodeStepSlopeAssumed, RouterHopAssumed, RouterRestLearned, DecodeTermFloored, DecodeTermPrefixHits,
 	AssumedVP, VPLowerBound, VPAboveSlopeBound, VPFromPlateau, ExperimentalTTFT, VPScaledToPrompt, VPShapeMoved, VPPromptNotCovered,
 	AssumedPromptSpread}
 
@@ -272,6 +316,11 @@ func (pl ttftPlan) belowFloor(fl TTFTFleet, t TTFTTarget, detail string, raised 
 		if slices.Contains(pl.flags, f) || slices.Contains(raised, f) {
 			u.Flags = append(u.Flags, f)
 		}
+	}
+	if d := fl.DecodeTerm; d != nil && d.HopFromRest {
+		// The rest is not load-driven: no replica count buys it down.
+		u.Detail += fmt.Sprintf("; %.4g s of the floor is the router's rest outside both engines, which no replica count changes",
+			max(d.Hop.Base+d.Hop.PerToken*pl.pf.p.PromptTokens, 0))
 	}
 	plain, ok := WithoutAssumedTerms(fl)
 	if !ok {

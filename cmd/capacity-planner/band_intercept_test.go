@@ -19,9 +19,11 @@ func TestBandInterceptSwitch(t *testing.T) {
 		"--model", "model-02", "--tpot-percentile", "90", "--assume-tpot-ratio", "1.3", "-o", "json"}, workedShape)
 	run := func(on bool) (wireOutput, string) {
 		// The calibration off (saturation.SwitchITLBandConformal), so
-		// the band is the bootstrap's alone.
+		// the band is the bootstrap's alone, and the line the one the
+		// band was pinned on, gated on the fill's spread
+		// (saturation.SwitchITLLineMeanFillSEGate off).
 		testReplaySwitches = map[string]map[string]bool{learnreplay.PackageSaturation: {saturation.SwitchITLBandIntercept: on,
-			saturation.SwitchITLBandConformal: false}}
+			saturation.SwitchITLBandConformal: false, saturation.SwitchITLLineMeanFillSEGate: false}}
 		defer func() { testReplaySwitches = nil }()
 		out, code := runCmd(t, args...)
 		if code != 0 {
@@ -37,7 +39,7 @@ func TestBandInterceptSwitch(t *testing.T) {
 	}
 	// The figures from the planner's golden before the switch
 	// (replicas-to-slo-worked-json.golden at the parent of #307's change).
-	if want := (wireBand{Lo: 0.0036463320177845945, Hi: 0.0036982043841233066}); *a.Band != want {
+	if want := (wireBand{Lo: 0.0030771587866877115, Hi: 0.0031251817515946904}); *a.Band != want {
 		t.Errorf("off: band %+v, want the band before the switch %+v", *a.Band, want)
 	}
 	if strings.Contains(offJSON, `"blocks"`) {
@@ -52,14 +54,17 @@ func TestBandInterceptSwitch(t *testing.T) {
 }
 
 // With --assume-itl-b floor, the text says the bands draw B only where they
-// do: off, it keeps the words from before the switch.
+// do: off, it keeps the words from before the switch. The line is gated on
+// the fill's spread (saturation.SwitchITLLineMeanFillSEGate off), which pins
+// pinnedRecording on the default intercept, so B is the floor's.
 func TestBandInterceptSwitch_FloorWords(t *testing.T) {
 	const (
 		held  = "the slope refitted through it on the same readings; the bands hold B fixed"
 		drawn = "the bands draw B from the readings, held under the floor, so mostly below it"
 	)
 	run := func(on bool) string {
-		testReplaySwitches = map[string]map[string]bool{learnreplay.PackageSaturation: {saturation.SwitchITLBandIntercept: on}}
+		testReplaySwitches = map[string]map[string]bool{learnreplay.PackageSaturation: {saturation.SwitchITLBandIntercept: on,
+			saturation.SwitchITLLineMeanFillSEGate: false}}
 		defer func() { testReplaySwitches = nil }()
 		out, code := runCmd(t, "replicas-to-slo", "--recording", pinnedRecording, "--assume-itl-b", "floor")
 		if code != 0 {

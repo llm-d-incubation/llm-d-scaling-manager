@@ -1,6 +1,12 @@
 decode          refused: NoLine (no ITL line learned by cycle 193; the line needs a window in which decode's KV-cache use spans 0.30 or more between 0.15 and 0.80 full: record a busier window)
 shape           IL 36661 OL 16 (measured, cycles 171-190), output spread D 1.000 (measured)
 engine          vLLM release not recorded
-TTFT p95        refused: NoFixedLatency (P1 refused a: TooFewLowLoadMinutes; pass --assume-a for a flagged answer)
+prefill knee    3.46 r/s    [2.94 .. 3.98]   N_p 1 x V_P 134775 x (1 - 0.05 margin) / (f 1 x 36966 tokens); OUTSIDE VALIDATED REGION (the TTFT fallback: judged by its own band, not the model's envelope)
+TTFT p95        14846.0 ms  [7635.7 .. Saturated] end to end; OUTSIDE VALIDATED REGION (the TTFT fallback: judged by its own band, not the model's envelope)
+                (bands: V_P +-15%, a sweep, not a confidence interval)
+                (floor 1761.8 ms, pooled 14397.6 ms, worst pod utilization 0.850)
+ttft inputs     V_P 134775 learned (busy-minutes, at 31816 tokens); a 222.80 ms learned; f 1 (one pod); N_p 1 (recording); prompt 36966 tokens (measured, cycles 170-189); decode engine TTFT 211.2 ms at 36925 tokens, measured
+assumed         prompt cv 2 (no computed-prompt histogram); flow control off (no queue series); Poisson arrivals; TTFT fallback where the model refuses: V_P 134775 tokens/s and a 223 ms from the per-rank request-time law (s0 0 ms + 5.7 us a computed token over 40 timed minutes), within a factor of 1.57 either way (-36% to +57%; it held 90% of 714 held-out streamed TTFT figures on 3 recordings)
+flags: UnvalidatedTTFT; AssumedPromptSpread; TTFTFallback; FallbackForNoFixedLatency; FallbackSlopeUncertain; FallbackLawHeld; FallbackInterceptClamped; DecodeEngineMeasured; SpreadBeyondProcessorSharing; FlowControlInferredOff; AssumedPoissonArrivals
 estimate from no readings of the line's own of a 193-cycle recording, not a guarantee; see basis (-o json)
-TTFT is not a bound, and is validated only where its figure says so: at the assumed prompt cv 2 it read 1.1x to 4.1x the router's percentile on the P2 recordings; at the sent spread (cv 0.06) up to 33% under it.
+TTFT is not a bound, and is validated only where its figure says so: at the assumed prompt cv 2 it read 1.2x to 4.1x the router's percentile on the P2 recordings; at the sent spread (cv 0.06) up to 33% under it.

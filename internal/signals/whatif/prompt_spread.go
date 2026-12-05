@@ -101,6 +101,9 @@ type promptSample struct {
 	// predicted and best-available cached tokens a second this cycle
 	// (NoteRouterPrefix), 0 with none read (HitModel's K).
 	routerPredicted, routerBest float64
+	// kvTier is the counted rows' stated tier sizes and store rates, for
+	// the tier mode of the hit's law (kv_tier.go).
+	kvTier kvTierSample
 }
 
 // PromptWindow is a prefill variant's latest PromptWindowCycles cycles with
@@ -131,6 +134,7 @@ func (w *PromptWindow) Note(rows []domain.ReplicaMetrics, cycle int, at time.Tim
 				s.whole += r * il
 			}
 			s.tiers.noteTiers(rm, r)
+			s.kvTier.note(rm)
 			s.reuseGap = addLatencyBuckets(s.reuseGap, rm.KVReuseGapBuckets)
 			s.idle = addLatencyBuckets(s.idle, rm.KVIdleBeforeEvictBuckets)
 		}
@@ -269,6 +273,17 @@ func (w *PromptWindow) Spread() PromptSpread { return w.SpreadWithin(0) }
 // bound held under contextTokens, the engines' context window
 // (ReadPromptSpreadWithin); 0 is no window known, Spread.
 func (w *PromptWindow) SpreadWithin(contextTokens float64) PromptSpread {
+	pooled, mean, ok := w.pooled()
+	if !ok {
+		return ReadPromptSpread(nil, 0)
+	}
+	return ReadPromptSpreadWithin(pooled, mean, contextTokens)
+}
+
+// pooled is the window's histograms summed and the mean they are read at
+// (SpreadWithin); false below PromptWindowMinCycles or
+// PromptWindowMinRequests.
+func (w *PromptWindow) pooled() (map[float64]float64, float64, bool) {
 	pooled := map[float64]float64{}
 	var computed, requests float64
 	cycles, counted := 0, 0.0
@@ -295,9 +310,9 @@ func (w *PromptWindow) SpreadWithin(contextTokens float64) PromptSpread {
 		}
 	}
 	if cycles < PromptWindowMinCycles || counted < PromptWindowMinRequests {
-		return ReadPromptSpread(nil, 0)
+		return nil, 0, false
 	}
-	return ReadPromptSpreadWithin(pooled, computed/requests, contextTokens)
+	return pooled, computed / requests, true
 }
 
 // promptMeanTolerance is the rounding allowed when a mean sits on the buckets'
@@ -361,32 +376,15 @@ func ReadPromptSpread(pooled map[float64]float64, mean float64) PromptSpread {
 // ReadPromptSpread.
 func ReadPromptSpreadWithin(pooled map[float64]float64, mean, contextTokens float64) PromptSpread {
 	assumed := PromptSpread{CV: AssumedPromptCV, Assumed: true}
-	total, ok := pooled[math.Inf(1)]
-	if !ok || !(total > 0) || !(mean > 0) {
+	if !(mean > 0) {
 		return assumed
 	}
-	bounds := make([]float64, 0, len(pooled))
-	for b := range pooled {
-		if !math.IsInf(b, 1) {
-			bounds = append(bounds, b)
-		}
-	}
-	slices.Sort(bounds)
-	buckets := make([]promptBucket, 0, len(bounds))
-	var below, lower float64
-	for _, u := range bounds {
-		// Rates over a window can dip between bounds; a dip is no mass.
-		buckets = append(buckets, promptBucket{lo: lower, hi: u, n: max(pooled[u]-below, 0)})
-		below = max(below, pooled[u])
-		lower = u
-	}
-	closedAt := 0.0
-	if total > below {
-		if !(contextTokens > lower) || !Finite(contextTokens) {
-			return PromptSpread{CV: PromptCVStop, Clamped: true}
-		}
-		buckets = append(buckets, promptBucket{lo: lower, hi: contextTokens, n: total - below})
-		below, closedAt = total, contextTokens
+	buckets, below, closedAt, read := promptBuckets(pooled, contextTokens)
+	switch read {
+	case bucketsNone:
+		return assumed
+	case bucketsOpen:
+		return PromptSpread{CV: PromptCVStop, Clamped: true}
 	}
 	// The buckets count below requests: the +Inf rate can read under the
 	// last bound's, each series' rate extrapolated on its own. The mean is
@@ -414,6 +412,53 @@ func ReadPromptSpreadWithin(pooled map[float64]float64, mean, contextTokens floa
 
 // promptBucket is one histogram bucket, (lo, hi], and the requests in it.
 type promptBucket struct{ lo, hi, n float64 }
+
+// bucketsRead is what promptBuckets made of a pooled histogram.
+type bucketsRead int
+
+const (
+	// bucketsClosed is every request in a bucket with an upper bound.
+	bucketsClosed bucketsRead = iota
+	// bucketsNone is no histogram, or no request in it.
+	bucketsNone
+	// bucketsOpen is mass past the last finite bound that no context window
+	// above it holds.
+	bucketsOpen
+)
+
+// promptBuckets is the pooled cumulative histogram as buckets (lo, hi] with
+// their requests, the requests they hold, and the context window the mass
+// past the last finite bound was held under (0 where none was past it).
+func promptBuckets(pooled map[float64]float64, contextTokens float64) ([]promptBucket, float64, float64, bucketsRead) {
+	total, ok := pooled[math.Inf(1)]
+	if !ok || !(total > 0) {
+		return nil, 0, 0, bucketsNone
+	}
+	bounds := make([]float64, 0, len(pooled))
+	for b := range pooled {
+		if !math.IsInf(b, 1) {
+			bounds = append(bounds, b)
+		}
+	}
+	slices.Sort(bounds)
+	buckets := make([]promptBucket, 0, len(bounds)+1)
+	var below, lower float64
+	for _, u := range bounds {
+		// Rates over a window can dip between bounds; a dip is no mass.
+		buckets = append(buckets, promptBucket{lo: lower, hi: u, n: max(pooled[u]-below, 0)})
+		below = max(below, pooled[u])
+		lower = u
+	}
+	closedAt := 0.0
+	if total > below {
+		if !(contextTokens > lower) || !Finite(contextTokens) {
+			return nil, 0, 0, bucketsOpen
+		}
+		buckets = append(buckets, promptBucket{lo: lower, hi: contextTokens, n: total - below})
+		below, closedAt = total, contextTokens
+	}
+	return buckets, below, closedAt, bucketsClosed
+}
 
 // promptSecondMoment is the largest sum of squared prompts the buckets can
 // hold at a sum of prompts tokens: the mass on the lower edges, then moved up

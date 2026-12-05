@@ -6,6 +6,7 @@ import (
 
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/engines/analyzers/learnreplay"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/engines/analyzers/saturation"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/engines/analyzers/slo"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/whatifapi"
 )
@@ -53,8 +54,9 @@ func plateauValidation(row *whatifapi.ReportRate, kind whatif.FigureKind, res wh
 // --prefill-hit-at-count the prefix hit at the count priced, with
 // --prefill-vp-service-line V_P from the prefill service line, with
 // --prefill-f-load-curve f against the load, and with
-// --experimental-ttft every switch experimentalTTFT names. With none, they
-// are the zero options, as before the flags.
+// --experimental-ttft every switch experimentalTTFT names, and each
+// extrapolation flag that was set (extrapSwitches) at its value. With none,
+// they are the zero options, as before the flags.
 func (f *answerFlags) replayOptions() learnreplay.Options {
 	sw := map[string]map[string]bool{}
 	for pkg, m := range testReplaySwitches {
@@ -65,6 +67,15 @@ func (f *answerFlags) replayOptions() learnreplay.Options {
 	}
 	if f.hitAtCount {
 		on(sw, learnreplay.PackageSaturation, saturation.SwitchPrefillHitAtCount)
+	}
+	if f.queueTail || f.prefillV3 {
+		on(sw, learnreplay.PackageSLO, slo.SwitchTTFTPrefillQueueTail)
+	}
+	if f.prefillV3 {
+		on(sw, learnreplay.PackageSLO, slo.SwitchTTFTPrefillV3)
+	}
+	if f.chunkedTailPS {
+		on(sw, learnreplay.PackageSLO, slo.SwitchTTFTChunkedTailPS)
 	}
 	if f.vpServiceLine {
 		on(sw, learnreplay.PackageSaturation, saturation.SwitchPrefillVPServiceLine)
@@ -77,6 +88,7 @@ func (f *answerFlags) replayOptions() learnreplay.Options {
 			on(sw, s.pkg, s.name)
 		}
 	}
+	f.extrap.apply(sw, f.set)
 	if len(sw) == 0 {
 		return learnreplay.Options{}
 	}
@@ -85,8 +97,13 @@ func (f *answerFlags) replayOptions() learnreplay.Options {
 
 // on turns the replay switch name of package pkg on in sw.
 func on(sw map[string]map[string]bool, pkg, name string) {
+	setSwitch(sw, pkg, name, true)
+}
+
+// setSwitch sets the replay switch name of package pkg in sw to v.
+func setSwitch(sw map[string]map[string]bool, pkg, name string, v bool) {
 	if sw[pkg] == nil {
 		sw[pkg] = map[string]bool{}
 	}
-	sw[pkg][name] = true
+	sw[pkg][name] = v
 }

@@ -30,7 +30,7 @@ var pinnedRecording = stair("ttft-three-pods")
 // JSON say what was assumed. A B above that floor contradicts the readings and
 // is not used. Before #225 no flag priced it.
 func TestAssumeITLB_PricesALineOnTheDefaultIntercept(t *testing.T) {
-	fallbackOff(t)
+	pinnedLineOff(t)
 	out, code := runCmd(t, "replicas-to-slo", "--recording", pinnedRecording, "-o", "json")
 	before := role(t, decodeOutput(t, out), roleDecode)
 	require.NotNil(t, before.Results.Knee.Refused, "the default intercept is refused")
@@ -113,6 +113,7 @@ func TestAssumeITLB_StatedDefaultIsPriced(t *testing.T) {
 // the readings' mean (itl.FloorIntercept), and says what it read; where the
 // recording has no floor it says why and the line stays refused.
 func TestAssumeITLB_FloorSaysWhatItRead(t *testing.T) {
+	spreadGateLine(t)
 	out, _ := runCmd(t, "replicas-to-slo", "--recording", pinnedRecording, "--assume-itl-b", "floor", "-o", "json")
 	r := role(t, decodeOutput(t, out), roleDecode)
 	a := r.Inputs.Line.AssumedB
@@ -182,7 +183,7 @@ func TestAssumeITLB_LeavesOtherLines(t *testing.T) {
 // at once, or a B past a second, is a 400. The inputs name the B the floor
 // gives where the line is refused.
 func TestAssumeITLB_API(t *testing.T) {
-	fallbackOff(t)
+	pinnedLineOff(t)
 	h := servedOne(t, pinnedRecording)
 	in, _ := apiInputs(t, h, "run.jsonl.gz", "")
 	i := slices.IndexFunc(in.Terms, func(t whatifapi.Term) bool { return t.Name == "itlLine" })

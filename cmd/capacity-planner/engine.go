@@ -92,7 +92,8 @@ func stepBudgetBindingOf(v *learnreplay.VariantState) *whatifapi.StepBudgetBindi
 	b := v.StepBudgetBinding()
 	return &whatifapi.StepBudgetBinding{Class: string(b.Class), Reason: b.Reason, BoundTokens: b.BoundTokens,
 		OverShare: b.OverShare, NearTokens: b.NearTokens, Share: b.Share, TopTokens: b.TopTokens, TopOpen: b.TopOpen,
-		Prompts: b.Prompts, PromptBoundTokens: b.PromptBoundTokens, PromptOverShare: b.PromptOverShare}
+		Prompts: b.Prompts, PromptBoundTokens: b.PromptBoundTokens, PromptOverShare: b.PromptOverShare,
+		ScheduledTokens: b.ScheduledTokens, ScheduledShare: b.ScheduledShare}
 }
 
 // stepBudgetBindingText is b in the report's words, the evidence the class is
@@ -105,7 +106,9 @@ func stepBudgetBindingOf(v *learnreplay.VariantState) *whatifapi.StepBudgetBindi
 // budget over the iterations' last bound that binds on its prompts alone
 // leads with them: "binds (50% of computed prompts above 50000 tokens, the
 // budget's bound: prompts it chunked; no iteration bound at or over the
-// budget)".
+// budget)". A decode pool read by what its steps scheduled leads with that:
+// "binds (decode steps scheduled 97% of the budget on the mean, 7946
+// tokens; 0% of iterations above 8192 tokens, the budget's bound)".
 func stepBudgetBindingText(b *whatifapi.StepBudgetBinding) string {
 	top := ""
 	if b.TopTokens > 0 {
@@ -129,6 +132,14 @@ func stepBudgetBindingText(b *whatifapi.StepBudgetBinding) string {
 	}
 	if b.PromptBoundTokens > 0 {
 		near += fmt.Sprintf("; %s%% of computed prompts above %s tokens", num(100*b.PromptOverShare), num(b.PromptBoundTokens))
+	}
+	if b.ScheduledTokens > 0 {
+		iter := "; no iteration bound at or over the budget"
+		if b.BoundTokens > 0 {
+			iter = fmt.Sprintf("; %s%% of iterations above %s tokens, the budget's bound", num(100*b.OverShare), num(b.BoundTokens))
+		}
+		return fmt.Sprintf("%s (decode steps scheduled %s%% of the budget on the mean, %s tokens%s%s%s)",
+			class, num(100*b.ScheduledShare), num(b.ScheduledTokens), iter, near, top)
 	}
 	if b.BoundTokens == 0 && b.PromptBoundTokens > 0 {
 		return fmt.Sprintf("%s (%s%% of computed prompts above %s tokens, the budget's bound: prompts it chunked; "+

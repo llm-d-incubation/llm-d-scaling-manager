@@ -163,6 +163,12 @@ func sizeAggregatedOf(ctx context.Context, e *inputsEntry, sc Scenario, k Knobs,
 	}
 	a := g.agg
 	out := &SizeResponse{Rate: rate, MaxReplicas: bound, Spare: spare, Minimizes: MinimizesReplicas, Aggregated: agg}
+	if g.refused && alwaysAnswers(e.pricer) {
+		// Nothing bounds the pods: the largest count searched, nothing known.
+		out.Answer = &SizeAnswer{Fleet: FleetCounts{Decode: bound.Decode}, Binding: []string{},
+			Flags: []string{FlagSLOUnmetAtMax, string(whatif.NothingKnown), "Refused" + ReasonAggregatedNothingPriced}}
+		return out, nil
+	}
 	if g.refused {
 		out.Unmet = &SizeUnmet{Refused: Refusal{Reason: ReasonAggregatedNothingPriced, Detail: "neither TTFT nor TPOT is priced, and no knee is read: nothing bounds the pods"},
 			Role: roleDecode, AtBound: SizeStep{Fleet: FleetCounts{Decode: bound.Decode}, Binding: []string{}}}
@@ -179,6 +185,11 @@ func sizeAggregatedOf(ctx context.Context, e *inputsEntry, sc Scenario, k Knobs,
 		return nil, err
 	}
 	defer func() { out.Searched = len(a.limits) }()
+	var flags []string
+	if !ok && alwaysAnswers(e.pricer) {
+		// No pod count within the bound: the largest searched, flagged.
+		n, ok, flags = bound.Decode, true, []string{FlagSLOUnmetAtMax}
+	}
 	if !ok {
 		st, err := q.aggStep(a, bound.Decode, rate)
 		if err != nil {
@@ -197,7 +208,7 @@ func sizeAggregatedOf(ctx context.Context, e *inputsEntry, sc Scenario, k Knobs,
 	if err != nil {
 		return nil, err
 	}
-	ans := &SizeAnswer{Fleet: st.Fleet, Limit: st.Limit, Headroom: st.Headroom, Binding: st.Binding}
+	ans := &SizeAnswer{Fleet: st.Fleet, Limit: st.Limit, Headroom: st.Headroom, Binding: st.Binding, Flags: flags}
 	if n > 1 {
 		f, err := q.aggStep(a, n-1, rate)
 		if err != nil {

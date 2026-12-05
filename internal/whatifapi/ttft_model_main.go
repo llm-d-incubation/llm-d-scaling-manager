@@ -237,11 +237,14 @@ type TTFTModelOptions struct {
 	Fallback string
 }
 
-// switches is the backtest's switches the options turn on.
+// switches is the backtest's switches the options turn on, with the share
+// profile against the load at the planner's default
+// (whatif.DefaultRankMixtureShareLoadCurve).
 func (o TTFTModelOptions) switches() rankMixtureSwitches {
 	return rankMixtureSwitches{stratified: o.Stratified, nlLine: o.Model == string(whatif.QueueRankMixtureNLLine),
 		kvHold: o.KVHold, remainderSpread: o.RemainderSpread, remainderServer: o.RemainderServer, minFitWindow: o.MinFitWindow,
-		coordinatorParts: o.CoordinatorParts, agg: o.Model == string(whatif.QueueRankMixtureAgg)}
+		coordinatorParts: o.CoordinatorParts, agg: o.Model == string(whatif.QueueRankMixtureAgg),
+		shareLoadCurve: whatif.DefaultRankMixtureShareLoadCurve, aggChunked: aggChunkedDefault}
 }
 
 // moved says the options fit the model other than its defaults do, apart

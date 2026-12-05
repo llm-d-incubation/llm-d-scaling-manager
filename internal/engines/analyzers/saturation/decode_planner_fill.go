@@ -310,7 +310,9 @@ func (c *cycle) decodePlannerCapacity(rm domain.ReplicaMetrics, kvReq, outputTok
 	variant := rm.VariantName
 	batchCap := c.a.pricingBatchCapFor(c.input.Namespace, c.input.ModelID, variant, params,
 		c.cfg.EnableBatchCapLearning, false)
-	batchCap = atStepBudget(batchCap, params, true)
+	// The computed prompt is not priced here: a decode pod computes none,
+	// and an aggregated pod's reads its prompt's share at the derived mu.
+	batchCap = atStepBudget(batchCap, params, true, stepMixOf(c.rolesByVariant[variant], 0, outputTokens, rm))
 	if batchCap.perRank <= 0 {
 		return 0
 	}
@@ -335,6 +337,15 @@ func (c *cycle) decodePlannerCapacity(rm domain.ReplicaMetrics, kvReq, outputTok
 	// is refused (whatif.TargetNearFloor), as the planner refuses it on the
 	// same reading: the k1/k2 path stands.
 	d.FloorError = c.itlLineError[variant]
+	// The measured k2 the planner's knee is held to, from the same memo and
+	// in the same unit (SwitchPlannerKVAtSaturation, kv_at_saturation.go):
+	// the last cycle's, as the planner's replay reads it after that cycle.
+	if k2, ok := c.a.MeasuredK2(c.input.Namespace, c.input.ModelID, variant); ok {
+		d.SaturatedKV = k2
+		if r, ok := c.busiestRatio(variant, params); ok {
+			d.SaturatedKV /= r
+		}
+	}
 	fill, scale, refused := plannerFill(d, sloTPOTTarget(c.cfg), headroom)
 	if refused != "" {
 		c.fillRefusal = refused
@@ -459,3 +470,49 @@ func plannerFill(d whatif.Decode, tpot, headroom float64) (fill, scale float64, 
 
 // noFill is plannerFill's refusal of an answer with no fill in (0, 1].
 const noFill whatif.Reason = "NoFill"
+
+// SwitchDecodeFillMeanKV is the replay switch that charges a decode replica
+// priced at the planner's fill (SwitchDecodeAtPlannerFill) the KV it holds on
+// the minute's mean, not at the minute's peak.
+//
+// The fill is a mean: the variant's line is fitted on each minute's mean KV
+// (domain.ReplicaMetrics.KvUsageForITL), and the planner sizes the rate that
+// holds it by Little's law, the mean KV a rate holds at its residence. The
+// replica's demand as shipped is the collector's one-minute peak of its
+// busiest engine rank (TokensInUse), which on a 24-hour P/D day read 1.49
+// times the minute's mean at the median replica-cycle and 1.82 at the 95th
+// percentile. Priced against a mean, a peak asks for about half as many
+// replicas again as the planner sizes.
+//
+// On, a replica the fill prices is charged max(mean, peak /
+// DecodeMeanKVPeakRatio) (decodeMeanKVDemand): its minute's mean KV, the
+// reading residenceScale carries the fill to, and never under its peak over
+// the 95th-percentile ratio, so a peak past the ordinary spread of a minute
+// is still charged. A replica with no mean or instant KV read keeps the
+// charge as shipped, and so does every replica the fill does not price
+// (a recent saturation, no trusted line). The saturation tests, k2 and its
+// admission, and the idle-room guard keep the peak.
+//
+// Off from the constructor and in the planner (learnreplay.PlannerSwitches)
+// until it is validated.
+const SwitchDecodeFillMeanKV = "decode-fill-mean-kv"
+
+// DecodeMeanKVPeakRatio is the peak over mean KV under which
+// SwitchDecodeFillMeanKV charges the mean: the 95th percentile of a decode
+// replica's one-minute peak over its minute's mean, over every Ready
+// replica-cycle of a 24-hour P/D day (63371 readings: 1.30 at the 5th, 1.49
+// at the median, 1.82 at the 95th, 2.03 at the 99th).
+const DecodeMeanKVPeakRatio = 1.8
+
+// decodeMeanKVDemand is the resident KV SwitchDecodeFillMeanKV charges rm:
+// the minute's mean KV (KvUsageForITL, the instant reading where no mean
+// was read), held to at least the peak (TokensInUse) over
+// DecodeMeanKVPeakRatio. charged, the replica's charge as shipped, stands
+// where neither reading was read.
+func decodeMeanKVDemand(rm domain.ReplicaMetrics, charged int64) int64 {
+	if rm.TotalKvCapacityTokens <= 0 || (!rm.KvUsageMeanKnown && !rm.KvUsageInstantKnown) {
+		return charged
+	}
+	mean := int64(math.Round(min(max(rm.KvUsageForITL(), 0), 1) * float64(rm.TotalKvCapacityTokens)))
+	return max(mean, int64(math.Round(float64(rm.TokensInUse)/DecodeMeanKVPeakRatio)))
+}

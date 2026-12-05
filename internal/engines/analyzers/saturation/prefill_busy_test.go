@@ -202,7 +202,9 @@ func TestPrefillBusy_AKVFullMinuteIsNotBusy(t *testing.T) {
 
 // Minutes with a queue minimum while decode is back-pressuring prefill
 // (decode full and queued, the test computeK2 applies) are not busy: the
-// five minutes give none, and V_P is only the peak under a queue.
+// five minutes give none. Nor are they a peak under a queue: that queue is
+// decode's, and the rate served under it is what decode let through, so
+// V_P is refused, not read off them.
 func TestPrefillBusy_DecodeBackPressureIsNotBusy(t *testing.T) {
 	minutes := busyMinutes()
 	for i := range minutes {
@@ -212,7 +214,8 @@ func TestPrefillBusy_DecodeBackPressureIsNotBusy(t *testing.T) {
 	assert.Contains(t, last, `"downstreamSaturated"=true`)
 	assert.Contains(t, last, `"queueMinPods"=1`)
 	assert.Contains(t, last, `"busyMinutes"=0`)
-	assert.Contains(t, last, `"vpSource"="peak-under-queue"`)
+	assert.Contains(t, last, `"vpSource"=""`)
+	assert.Contains(t, last, `"vpRefused"="NoPrefillCapacity"`)
 }
 
 // A data-parallel prefill pod's busy minutes are a lower bound: its queue

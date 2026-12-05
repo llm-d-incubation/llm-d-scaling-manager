@@ -37,6 +37,11 @@ type SaturationAnalyzer struct {
 	// (TakeDecodePacking). Apart from mu, which Analyze holds.
 	packingMu sync.Mutex
 	packing   map[string]map[string]domain.DecodePacking
+	// classPriorMu guards classPriorPriced: the decode variants the model's
+	// last analysis priced on the class prior (SwitchDecodeClassPrior),
+	// keyed namespace/model (ClassPriorVariants). Apart from mu.
+	classPriorMu     sync.Mutex
+	classPriorPriced map[string][]string
 	// paths counts how often each learner path ran, for the replay
 	// (PathCounts).
 	paths pathCounters
@@ -520,6 +525,10 @@ type SaturationAnalyzer struct {
 	// last logged as withheld for (itl_per_token.go), so the line is logged
 	// once per change rather than every cycle.
 	itlWithheldLogged map[string]itlWithheldReasons
+	// kvContextLogged is, per namespace/variant, whether a replica of it was
+	// last logged as unable to hold one request at max_model_len
+	// (kv_context.go), so the line is logged once per change.
+	kvContextLogged map[string]bool
 	// itlReadsEngines is the ITL window keys whose rows were last read a
 	// group's engines one by one (itl_group_engines.go).
 	itlReadsEngines map[string]bool
@@ -558,10 +567,31 @@ type SaturationAnalyzer struct {
 	// SwitchPlannerCapAtStepBudget (step_budget_cap.go): both off from the
 	// constructor; the second is planner-only.
 	muAtStepBudget, plannerCapAtStepBudget bool
+	// plannerKVAtSaturation is SwitchPlannerKVAtSaturation
+	// (kv_at_saturation.go): off from the constructor, planner-only.
+	// measuredK2 is each variant's measured k2 at its last cycle, kept
+	// whatever the switch (noteMeasuredK2), under mu.
+	plannerKVAtSaturation bool
+	measuredK2            map[string]measuredK2
+	// capAtMemory, capAtCPU and capAtKVTransfer are SwitchCapAtMemory (on
+	// from the constructor), SwitchCapAtCPU and SwitchCapAtKVTransfer (off
+	// from it; all three on in the planner), resource_knees.go.
+	// resourceWindows is each pod resource row's readings, under mu.
+	capAtMemory, capAtCPU, capAtKVTransfer bool
+	resourceWindows                        map[string]*resourceWindow
+	// plannerKVTransfer is SwitchPlannerKVTransfer (kv_transfer.go): off
+	// from the constructor, planner-only. kvTransfers is, per
+	// transfer-capacity window key, the points the transfer's onset and
+	// plateau are read from; written only with the switch on.
+	plannerKVTransfer bool
+	kvTransfers       map[string]*kvTransferSeries
 	// stepBudgetPromptReading is SwitchStepBudgetPromptReading: off from the
 	// constructor, on in the planner (learnreplay.PlannerSwitches), and never
 	// read here (the planner reads the step-budget class).
 	stepBudgetPromptReading bool
+	// stepBudgetDecodeReading is SwitchStepBudgetDecodeReading: off from the
+	// constructor, on in the planner, and never read here.
+	stepBudgetDecodeReading bool
 	// roleWiseScaleDown is SwitchRoleWiseScaleDown (rolewise_scale_down.go):
 	// off from the constructor, on in the planner. The analyzer does not
 	// read it; the engine hands it to the optimizer.
@@ -569,6 +599,15 @@ type SaturationAnalyzer struct {
 	// decodeAtPlannerFill is SwitchDecodeAtPlannerFill (decode_planner_fill.go): off
 	// from the constructor, on in the planner.
 	decodeAtPlannerFill bool
+	// k2DerivedWindowMedian is SwitchK2DerivedWindowMedian
+	// (k2_derived_window.go): on from the constructor (provisional), listed
+	// off in the planner. decodeFillMeanKV is SwitchDecodeFillMeanKV
+	// (decode_planner_fill.go): off from the constructor and in the
+	// planner.
+	k2DerivedWindowMedian, decodeFillMeanKV bool
+	// k2DerivedWindow is each k2 key's P3 readings within K2DerivedWindow,
+	// kept only while SwitchK2DerivedWindowMedian is on.
+	k2DerivedWindow map[string]*k2DerivedReadings
 	// prefillFBusyMinutes is SwitchPrefillFBusyMinutes, and
 	// itlHoldSteadySlope SwitchITLHoldSteadySlope: off from the
 	// constructor, planner-only (learnreplay.PlannerSwitches).
@@ -576,6 +615,10 @@ type SaturationAnalyzer struct {
 	// itlLineRowWeighted is SwitchITLLineRowWeighted: off from the
 	// constructor, planner-only (learnreplay.PlannerSwitches).
 	itlLineRowWeighted bool
+	// itlMeanFillSEGate is SwitchITLLineMeanFillSEGate
+	// (itl_line_mean_fill.go): off from the constructor, so the controller
+	// fits as before.
+	itlMeanFillSEGate bool
 	// prefillFPooledMinutes is SwitchPrefillFPooledMinutes: off from the
 	// constructor, planner-only (learnreplay.PlannerSwitches).
 	prefillFPooledMinutes bool
@@ -619,6 +662,16 @@ type SaturationAnalyzer struct {
 	// constructor, on in the planner (learnreplay.PlannerSwitches), and
 	// never read here (the planner prices decode on the fallback line).
 	decodeFallbackLine bool
+	// decodeFallbackBandByClass is SwitchDecodeFallbackBandByClass: off
+	// from the constructor, on in the planner, and never read here.
+	decodeFallbackBandByClass bool
+	// decodeClassPrior is SwitchDecodeClassPrior: off from the
+	// constructor, on in the planner; with it on, a cold start's decode is
+	// priced on its class's prior (decode_class_prior.go).
+	decodeClassPrior bool
+	// decodeClassPriorStacked is SwitchDecodeClassPriorStacked: off from
+	// the constructor, planner-only, and never read here.
+	decodeClassPriorStacked bool
 	// backtestStepOutputDispersion is SwitchBacktestStepOutputDispersion:
 	// off from the constructor, on in the planner
 	// (learnreplay.PlannerSwitches), and never read here (the planner's
@@ -629,6 +682,11 @@ type SaturationAnalyzer struct {
 	// in the planner (learnreplay.PlannerSwitches), and never read here (the planner
 	// fits and prices the line by sequences, itl_sequence_axis.go).
 	itlSequenceAxis, itlAggregatedPrefillShare bool
+	// kvResidentOwnContext is SwitchKVResidentOwnContext: off from the
+	// constructor, on in the planner (learnreplay.PlannerSwitches), and
+	// never read here (the analyzer prices each cycle's reading against the
+	// same cycle's rows and never scales it to an asked shape).
+	kvResidentOwnContext bool
 	// prefillVPFloorServed is SwitchPrefillVPFloorServed: off from the
 	// constructor, planner-only (learnreplay.PlannerSwitches).
 	prefillVPFloorServed bool
@@ -654,6 +712,9 @@ type SaturationAnalyzer struct {
 	// constructor, so the controller and its slo analyzer never read it;
 	// planner-only (learnreplay.PlannerSwitches).
 	prefillVPServiceLine bool
+	// prefillLawShortGate is SwitchPrefillLawShortGate: off from the
+	// constructor, planner-only.
+	prefillLawShortGate bool
 	// prefillFLoadCurve is SwitchPrefillFLoadCurve: off from the
 	// constructor, planner-only (the capacity planner's
 	// --prefill-f-load-curve).
@@ -900,11 +961,18 @@ func NewSaturationAnalyzer(store *capacity.Store) *SaturationAnalyzer {
 		throughputLastRead:     make(map[string]float64),
 		throughputPodReads:     make(map[string]podReads),
 		prefillBoundHeld:       make(map[string]prefillHeldBound),
+		kvTransfers:            make(map[string]*kvTransferSeries),
 		prefillBoundConfident:  true,
 		throughputMuChoice:     make(map[string]*muChoice),
 		capacityStore:          store,
 		decodeSaturatedAt:      make(map[string]time.Time),
 		decodeFillSaturatedAt:  make(map[string]time.Time),
+		k2DerivedWindow:        make(map[string]*k2DerivedReadings),
+		k2DerivedWindowMedian:  true,
+		measuredK2:             make(map[string]measuredK2),
+		resourceWindows:        make(map[string]*resourceWindow),
+		capAtMemory:            true,
+		muAtStepBudget:         true,
 		hotRankHeld:            make(map[string]hotRankMemo),
 		decodeOwing:            make(map[string]*decodeOwingMemo),
 		decodeFillReads:        make(map[string]*decodeFillMemo),
@@ -1001,11 +1069,18 @@ func NewSaturationAnalyzer(store *capacity.Store) *SaturationAnalyzer {
 		itlPerToken:            true,
 		k2AtITLTarget:          true,
 		itlWithheldLogged:      make(map[string]itlWithheldReasons),
+		kvContextLogged:        make(map[string]bool),
 		itlReadsEngines:        make(map[string]bool),
 		k2Pending:              make(map[string]*k2PendingReadings),
 		prefillObserve:         true,
 		prefillBusyMinutes:     true,
 		prefillAQuadratic:      true,
+		// The three estimator fixes of a (v0.14.1 switch audit, BUG rows):
+		// a is read only by the slo analyzer's TTFT, which the controller
+		// publishes and sizes nothing on.
+		prefillALowLoadPerRank: true,
+		prefillALowLoadByRate:  true,
+		prefillAMedianOverhead: true,
 		itlOneSidedAtCap:       true,
 		itlBaselineFromFloor:   true,
 		itlFloorBaselineHeld:   true,
@@ -1591,6 +1666,7 @@ func (a *SaturationAnalyzer) evictStaleHistory() Evicted {
 			evicted.DecodeSaturation++
 		}
 	}
+	a.sweepK2DerivedWindowsLocked(now, variantTimeout)
 	fillHorizon := fillSaturationHorizon(variantTimeout)
 	for key, at := range a.decodeFillSaturatedAt {
 		if now.Sub(at) > fillHorizon {

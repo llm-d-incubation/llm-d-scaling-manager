@@ -139,12 +139,12 @@ const SwitchLowerBoundCapsRouterShare = "saturation-lower-bound-caps-router-shar
 // (prefill_observe.go) and enablePrefillThroughputBound governs.
 const prefillBusyRole = "prefill-busy"
 
-// LowerBoundRoles is the role fields of prefill's lower-bound window keys,
-// the back-pressure bound's and the busy-share bound's: code words a
-// learned-state key holds in place of a variant's role, which the learner
-// export keeps as they are.
+// LowerBoundRoles is the role fields of the lower-bound window keys, the
+// prefill back-pressure bound's, the busy-share bound's and the KV
+// transfer-capacity window's: code words a learned-state key holds in place
+// of a variant's role, which the learner export keeps as they are.
 func LowerBoundRoles() []string {
-	return []string{prefillBoundRole, prefillBusyRole}
+	return []string{prefillBoundRole, prefillBusyRole, kvTransferRole}
 }
 
 // busyShareBucket is the bucket label a replica's throughput carries in the
@@ -251,7 +251,8 @@ func (a *SaturationAnalyzer) notePrefillBusyShare(rm domain.ReplicaMetrics, role
 // HeldBoundSnapshot is the busy-share bound's held figure as exported with
 // its window (ThroughputSnapshot.Held): the max of the lower confidence
 // bounds taken, in computed tokens/s, how many were taken, and the prompt
-// length it was last raised at.
+// length it was last raised at. The KV transfer-capacity window's
+// (kv_transfer.go) is in bytes a second, with no prompt length.
 type HeldBoundSnapshot struct {
 	Tokens float64 `json:"tokens"`
 	Tests  int     `json:"tests"`
@@ -259,10 +260,10 @@ type HeldBoundSnapshot struct {
 }
 
 // busyHeldSnapshotLocked is key's held figure for the snapshot: nil for a
-// key that is not the busy-share bound's, or with no figure held. Callers
-// hold a.mu.
+// key that is not the busy-share bound's or the KV transfer-capacity
+// window's (kv_transfer.go), or with no figure held. Callers hold a.mu.
 func (a *SaturationAnalyzer) busyHeldSnapshotLocked(key string) *HeldBoundSnapshot {
-	if !isPrefillBusyKey(key) {
+	if !isPrefillBusyKey(key) && !isKVTransferKey(key) {
 		return nil
 	}
 	h, ok := a.prefillBoundHeld[key]
@@ -278,7 +279,16 @@ func (a *SaturationAnalyzer) busyHeldSnapshotLocked(key string) *HeldBoundSnapsh
 // fresh samples starts at zero, so the next full window it tests is of
 // samples taken since the restart. Callers hold a.mu.
 func (a *SaturationAnalyzer) restoreBusyHeldLocked(key string, held *HeldBoundSnapshot) {
-	if held == nil || !isPrefillBusyKey(key) || !finitePositive(held.Tokens) {
+	if held == nil || !finitePositive(held.Tokens) {
+		return
+	}
+	// The transfer window's figure is in bytes a second, whatever the
+	// prompt: it holds for any (kv_transfer.go).
+	if isKVTransferKey(key) {
+		a.prefillBoundHeld[key] = prefillHeldBound{tokens: held.Tokens, tests: max(held.Tests, 1)}
+		return
+	}
+	if !isPrefillBusyKey(key) {
 		return
 	}
 	// With no prompt length it would hold for any length; it is dropped,

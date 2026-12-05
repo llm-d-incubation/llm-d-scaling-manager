@@ -120,8 +120,9 @@ func TestCapacity_AGapEndsTheRun(t *testing.T) {
 }
 
 // Busy minutes come first, at their median, and only while decode is not
-// back-pressuring prefill: with decode saturated the same minutes are only a
-// peak under a queue.
+// back-pressuring prefill: with decode saturated the same minutes are not
+// busy minutes, nor a peak under a queue (the queue is decode's), so V_P is
+// refused for want of one.
 func TestCapacity_BusyMinutesAreTheMedianWhenDecodeIsNotFull(t *testing.T) {
 	for _, downstream := range []bool{false, true} {
 		cs := queuedMinutes(30000, 31000, 29000, 30500, 29500)
@@ -131,8 +132,9 @@ func TestCapacity_BusyMinutesAreTheMedianWhenDecodeIsNotFull(t *testing.T) {
 		}
 		est := run(NewObserver(), cs...)
 		if downstream {
-			assert.Equal(t, SourcePeakUnderQueue, est.VPSource, "back-pressured minutes are not busy minutes")
-			assert.Equal(t, 29000.0, est.VP)
+			assert.Empty(t, est.VPSource, "back-pressured minutes are neither busy minutes nor a peak under a queue")
+			assert.Equal(t, NoPrefillCapacity, est.VPRefused)
+			assert.Zero(t, est.VP)
 			continue
 		}
 		assert.Equal(t, SourceBusyMinutes, est.VPSource)

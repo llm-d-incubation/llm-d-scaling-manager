@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"strings"
 	"time"
 
@@ -14,12 +15,14 @@ import (
 // rateAnswer is question 1's answer for one decode variant: with no TPOT
 // asked, result is nil, or decode's knee's refusal (kneeRefusal). fleet is
 // its P/D fleet when a TTFT was asked, ttft the prefill role's rate and
-// fleetRate the fleet's.
+// fleetRate the fleet's. always is slo.SwitchAlwaysAnswer: a rate the
+// model refuses is answered at its band's safe edge (alwaysAnswer).
 type rateAnswer struct {
 	pv              pricedVariant
 	result          whatif.Result
 	fleet           *pricedFleet
 	ttft, fleetRate whatif.Result
+	always          bool
 }
 
 // runSLOToRate answers question 1 (docs/proposals/slo-capacity-planner.md,
@@ -80,9 +83,12 @@ func sloToRate(ctx context.Context, args []string, out, warn io.Writer) error {
 	answers := make([]rateAnswer, 0, len(variants))
 	results := make([]whatif.Result, 0, len(variants)+1)
 	for i, pv := range variants {
-		a := rateAnswer{pv: pv}
+		a := rateAnswer{pv: pv, always: st.AlwaysAnswer}
 		if asksTPOT {
 			a.result = decodeRate(pv, query, r)
+			if a.always {
+				a.result = whatif.AnswerRefused(a.result, decodeAtLeast(pv), false)
+			}
 			results = append(results, a.result)
 		} else {
 			// No TPOT asked: decode's knee alone bounds decode. Refused, it
@@ -98,14 +104,14 @@ func sloToRate(ctx context.Context, args []string, out, warn io.Writer) error {
 	}
 	none := noDecode(st, variants)
 	if none != nil && asksTPOT {
-		results = append(results, *none)
+		results = append(results, noDecodeResult(st.AlwaysAnswer, *none))
 	} else {
 		none = nil
 	}
 	// With no decode variant the prefill role still answers.
 	var alone *rateAnswer
 	if ttft != nil && len(variants) == 0 {
-		alone = &rateAnswer{fleet: fleets[0]}
+		alone = &rateAnswer{fleet: fleets[0], always: st.AlwaysAnswer}
 		alone.priceTTFT(*ttft, query.Headroom)
 		results = append(results, alone.ttft, alone.fleetRate)
 	}
@@ -122,13 +128,14 @@ func sloToRate(ctx context.Context, args []string, out, warn io.Writer) error {
 				in.TPOT = f.tpotInputs(st, target.Seconds, target.Percentile, target.Ratio)
 			}
 			if a.result != nil {
-				w.Roles = append(w.Roles, wireRole{Role: "decode", Variant: a.pv.state.Variant, Inputs: in,
-					Results: wireResults{Rate: validated(toWire(a.result, unitRate), a.pv.rateValidation(a.result))}})
+				w.Roles = append(w.Roles, wireRole{Role: roleDecodeWord, Variant: a.pv.state.Variant, Inputs: in,
+					Results: wireResults{Rate: withSaturationEvents(validated(toWire(a.result, unitRate), a.pv.rateValidation(a.result)),
+						f.saturationEvents, a.pv.state.SaturationEvents)}})
 			}
 			w.Roles = append(w.Roles, a.wireTTFT()...)
 		}
 		if none != nil {
-			w.Roles = append(w.Roles, wireRole{Role: "decode", Results: wireResults{Rate: toWire(*none, unitRate)}})
+			w.Roles = append(w.Roles, wireRole{Role: roleDecodeWord, Results: wireResults{Rate: toWire(noDecodeResult(st.AlwaysAnswer, *none), unitRate)}})
 		}
 		if alone != nil {
 			w.Roles = append(w.Roles, alone.wireTTFT()...)
@@ -186,9 +193,65 @@ func kneeRefusal(pv pricedVariant) whatif.Result {
 // priceTTFT prices the prefill role's rate at the target, and the fleet's.
 func (a *rateAnswer) priceTTFT(t ttftQuestion, headroom float64) {
 	corners := a.priceTTFTRate(t)
+	if a.always {
+		a.ttft = whatif.AnswerRefused(a.ttft, a.fleet.fleet.AtLeastKneeRate(), true)
+	}
 	a.fleetRate = a.fleetAt(t, headroom, a.result, corners)
 	a.fleetRate = settled(a.fleetRate, a.fleet.rateValidation(t.q, a.fleetRate, a.ttft))
 	a.ttft = settled(a.ttft, a.fleet.rateValidation(t.q, a.ttft, a.ttft))
+	if a.always {
+		a.fleetRate = withRefusedBand(whatif.AnswerRefused(a.fleetRate, a.fleetAtLeast(), true), a.ttft, a.result)
+	}
+}
+
+// withRefusedBand is r, a fleet's rate, with a band where it is the smaller
+// of role rates one of which stood in for a refusal (flagged
+// whatif.AnsweredRefusal) and it carries none: from the lowest of r and the
+// roles' lower sides to the lowest of the roles' upper sides, held at or
+// above r.
+func withRefusedBand(r whatif.Result, roles ...whatif.Result) whatif.Result {
+	a, ok := r.(whatif.Answer)
+	if !ok || a.Band != nil || !a.HasFlag(whatif.AnsweredRefusal) {
+		return r
+	}
+	b := whatif.Interval{Lo: a.Value, Hi: math.Inf(1)}
+	for _, x := range roles {
+		if v, ok := x.(whatif.Answer); ok && v.Band != nil {
+			b.Lo, b.Hi = min(b.Lo, v.Band.Lo), min(b.Hi, v.Band.Hi)
+		}
+	}
+	if math.IsInf(b.Hi, 1) || b.Hi < a.Value {
+		b.Hi = a.Value
+	}
+	a.Band = &b
+	return a
+}
+
+// fleetAtLeast is the fleet's at-least rate where its own rate refused: the
+// prefill role's answer, under decode's at-least rate where one is known. A
+// decode with none (its knee refused, no TPOT asked) holds the fleet under
+// the prefill answer by the band's factor (whatif.AnswerRefused).
+func (a *rateAnswer) fleetAtLeast() float64 {
+	p, ok := a.ttft.(whatif.Answer)
+	if !ok {
+		return 0
+	}
+	v := p.Value
+	if a.fleet.pv != nil {
+		if d := decodeAtLeast(*a.fleet.pv); d > 0 {
+			v = min(v, d)
+		}
+	}
+	return v
+}
+
+// decodeAtLeast is decode's at-least rate on pv: its knee where the knee
+// prices, 0 otherwise.
+func decodeAtLeast(pv pricedVariant) float64 {
+	if k, ok := whatif.KneeRate(pv.decode).(whatif.Answer); ok && whatif.Finite(k.Value) && k.Value > 0 {
+		return k.Value
+	}
+	return 0
 }
 
 // priceTTFTRate prices the prefill role's rate at the target, with its span,
@@ -258,7 +321,7 @@ func writeRateText(out io.Writer, st *learnreplay.State, variants []pricedVarian
 	const layout = "%-9s%-19s%-41s%s\n"
 	fmt.Fprintf(&b, layout, "role", "est. rate at SLO", "bound by", "basis")
 	for _, a := range answers {
-		role := "decode"
+		role := roleDecodeWord
 		if len(answers) > 1 {
 			role += "/" + a.pv.state.Variant
 		}
@@ -275,7 +338,7 @@ func writeRateText(out io.Writer, st *learnreplay.State, variants []pricedVarian
 			}
 			basis := r.Basis.Tier
 			if r.Band != nil {
-				basis += fmt.Sprintf(" [%.1f .. %.1f%s]", r.Band.Lo, r.Band.Hi, fewBlocksText(*r.Band))
+				basis += fmt.Sprintf(" [%.1f .. %.1f]", r.Band.Lo, r.Band.Hi)
 			}
 			fmt.Fprintf(&b, layout, role, rateText(r.Value), by, strings.TrimSpace(basis)+"; "+a.pv.rateValidation(r).String())
 		case whatif.Unanswerable:
@@ -293,7 +356,7 @@ func writeRateText(out io.Writer, st *learnreplay.State, variants []pricedVarian
 		flagsLine(&b, a.pv, a.result)
 	}
 	if none != nil {
-		fmt.Fprintf(&b, "%-9s%s\n", "decode", refusedText(*none))
+		fmt.Fprintf(&b, "%-9s%s\n", "decode", noDecodeText(st.AlwaysAnswer, *none))
 	}
 	if alone != nil {
 		writeRateRows(&b, layout, alone.fleet, len(fleets), *ttft, alone.ttft, alone.fleetRate)

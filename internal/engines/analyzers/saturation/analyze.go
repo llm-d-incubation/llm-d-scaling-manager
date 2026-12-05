@@ -41,6 +41,9 @@ func (a *SaturationAnalyzer) analyze(ctx context.Context, input domain.AnalyzerI
 	// Without the engine's settle tracker, the analyzer observes its own,
 	// first, as the engine does before any analyzer runs (settle_view.go).
 	a.observeOwnSettle(input, a.now())
+	// The pod resource rows' readings (resource_knees.go), before any
+	// replica is priced on them.
+	a.noteResources(input, a.now())
 
 	// Learned state restored after a controller restart waits for this: the
 	// engine has just loaded each variant's configuration from its scale
@@ -292,6 +295,10 @@ type cycle struct {
 	// may not be held at it (k2ITLDistrust): "" for the variant's own line
 	// fitted this cycle with a measured intercept.
 	itlDistrust map[string]string
+	// itlPrior is, per decode variant priced on its class's prior this
+	// cycle (SwitchDecodeClassPrior), that prior: its derived mu is priced
+	// at the prior's band's safe end (classPriorMu).
+	itlPrior map[string]*whatif.DecodePrior
 	// itlLineError is, per variant with a line of its own, that line's
 	// error against the readings of its window (itl.LineError): the error a
 	// TPOT target near its floor is refused within (whatif.TargetNearFloor,
@@ -404,6 +411,8 @@ func (a *SaturationAnalyzer) newCycle(
 	c.fillBelowBand = a.noteDecodeBelowBand(input.Namespace, input.ModelID, input.ReplicaMetrics,
 		c.rolesByVariant, cfg)
 	c.busiestRatios = a.noteBusiestRatios(input.Namespace, input.ModelID, input.ReplicaMetrics, cfg)
+	// Flagged, not held (kv_context.go).
+	a.noteKVBelowContext(input.Namespace, input.ModelID, input.ReplicaMetrics, c.logger)
 	c.busyNowRoles = c.tune.rolesBusyNow(input.ReplicaMetrics, c.rolesByVariant)
 
 	return c
@@ -529,6 +538,8 @@ func (c *cycle) fitLines() {
 	c.itlHeld = make(map[string]bool, len(c.gpusByVariant))
 	c.itlTier = make(map[string]string, len(c.gpusByVariant))
 	c.itlDistrust = make(map[string]string, len(c.gpusByVariant))
+	c.itlPrior = make(map[string]*whatif.DecodePrior)
+	defer c.a.noteClassPrior(c.input.Namespace, c.input.ModelID, c.itlPrior)
 	c.itlLineError = make(map[string]float64, len(c.gpusByVariant))
 	c.itlSamples = make(map[string]int, len(c.gpusByVariant))
 	c.agg = make(map[string]*aggCycle)
@@ -609,9 +620,17 @@ func (c *cycle) fitLines() {
 		// and mean ITL hide the spread the line is fitted from. A window that
 		// held the merged rows starts over the first cycle it reads the
 		// engines (itl_group_engines.go).
-		c.a.itlReadsEnginesFirst(variantKey, variant, readsEngines(c.input.ReplicaMetrics, variant),
+		// Under SwitchITLLineMeanFillSEGate a decode group whose engines
+		// step in lockstep is read as the group; independent engines are
+		// read one by one (itl_line_mean_fill.go).
+		seGated, byGroup := c.a.itlSEGated(role), c.a.itlReadsGroups(role, params)
+		c.a.itlReadsEnginesFirst(variantKey, variant, !byGroup && readsEngines(c.input.ReplicaMetrics, variant),
 			c.logger.WithValues("namespace", c.input.Namespace))
-		rows, withheld := c.a.itlRows(engineRows, variant, params)
+		lineRows := engineRows
+		if byGroup {
+			lineRows = c.input.ReplicaMetrics
+		}
+		rows, withheld := c.a.itlRows(lineRows, variant, params)
 		rollingOut := rec.InRollout() || mixed[variant]
 		if rollingOut {
 			rows = nil
@@ -631,6 +650,9 @@ func (c *cycle) fitLines() {
 		// replica at it may teach the line from above the band
 		// (itl.Admission).
 		lo, hi := c.cfg.ITLBand()
+		if seGated {
+			lo = itl.GateFloor(lo, itlFloorStated(c.input.Config))
+		}
 		atCap := c.a.atCapBatchCap(params, c.a.batchCapITLAdmission)
 		// A held slope is bounded by the horizon a finished fit is kept on
 		// (BucketRetention, which ages the shared lines too) and by the
@@ -641,7 +663,7 @@ func (c *cycle) fitLines() {
 			TierHysteresis: c.a.tierHysteresisOn(), BaselineFromFloor: c.a.baselineFromFloorOn(),
 			HoldsFloorBaseline: c.a.floorBaselineHeldOn(), FloorCapsLearnedB: c.a.floorCapsLearnedBOn(),
 			HoldsSteadySlope: c.a.itlHoldSteadySlope,
-			RowWeighted:      c.a.itlLineRowWeighted}
+			RowWeighted:      c.a.itlLineRowWeighted, SlopeSEGate: seGated}
 		// When each replica's settle began: the engine's settle tracker
 		// (itl_settle.go).
 		c.a.itlSettleAdmission(&adm, c.input.Namespace, c.input.ModelID)
@@ -756,6 +778,14 @@ func (c *cycle) fitLines() {
 		// inflated to ~60.
 		borrowed, from, ok := c.a.borrowLine(physicsKey, variantKey, params.SpeculatesPerStep())
 		if !ok {
+			// A cold start's decode, priced from its first cycle with
+			// readings on its class's prior (SwitchDecodeClassPrior).
+			if m, p, ok := c.classPriorLine(variant, role, variantKey, params, itlLogger); ok {
+				c.itlModels[variant] = m
+				c.itlDistrust[variant] = itlBoundClassPrior
+				c.itlPrior[variant] = &p
+				continue
+			}
 			// No line at all: none of its own -- a fresh variant whose
 			// replicas sit below the band offers the window nothing to fit
 			// -- and none to borrow. So no mu is derived, and unless a
@@ -885,7 +915,8 @@ func (c *cycle) priceReplicas(ctx context.Context) ([]capacity.ReplicaCapacity, 
 				batchCap = c.a.pricingBatchCap(c.input.Namespace, c.input.ModelID, rm.VariantName, engineParams,
 					c.cfg.EnableBatchCapLearning)
 			}
-			batchCap = atStepBudget(batchCap, engineParams, c.a.muAtStepBudget)
+			batchCap = atStepBudget(batchCap, engineParams, c.a.muAtStepBudget,
+				stepMixOf(role, muShape.ILeff, muShape.AvgOutputTokens, rm))
 			if batchCap.perRank <= 0 {
 				// No cap at all (the scale target unread): say so, not "".
 				batchCap.source = batchCapNone
@@ -896,7 +927,8 @@ func (c *cycle) priceReplicas(ctx context.Context) ([]capacity.ReplicaCapacity, 
 				// own (capAtMeasured).
 				price = c.priceAggregated(ac, rm, itlModel, engineParams, batchCap.perRank, fleetShape, muShape, kPrice)
 			} else {
-				price.derived = c.deriveMu(itlModel, rm, role, engineParams, batchCap.perRank, muShape, kPrice)
+				price.derived = classPriorMu(c.deriveMu(itlModel, rm, role, engineParams, batchCap.perRank, muShape, kPrice),
+					c.itlPrior[rm.VariantName])
 			}
 			if !price.derived.OK {
 				muMissing[rm.PodName] = price.derived.Why
@@ -939,6 +971,12 @@ func (c *cycle) priceReplicas(ctx context.Context) ([]capacity.ReplicaCapacity, 
 			rc.SaturatedThroughputLineBorrowed =
 				rc.SaturatedThroughputDerived && c.itlBorrowedFrom[rm.VariantName] != ""
 			rc.KvUnread = raw.KvUnread()
+			// The shared resource knee: named always, capped per resource.
+			c.capAtResourceKnee(rc)
+			// The resource a saturation event names, for the summary line
+			// only; the router's gate is the model's, so it is read here.
+			rc.SaturationNamed = string(saturationNamed(*rc, rm, engineParams, rm.Ranks(), c.cfg.KvCacheThreshold,
+				c.input.FlowControlPools))
 			replicaCapacities = append(replicaCapacities, *rc)
 			pricedRows = append(pricedRows, raw)
 		}
@@ -949,6 +987,8 @@ func (c *cycle) priceReplicas(ctx context.Context) ([]capacity.ReplicaCapacity, 
 		c.a.noteAggregatedLift(variant, c.agg[variant], c.shapeChanging, c.logger)
 	}
 	logReplicaCapacitySummary(c.logger, c.input.ModelID, c.input.Namespace, replicaCapacities, muMissing)
+	// The measured k2 the planner's knee reads (kv_at_saturation.go).
+	c.a.noteMeasuredK2(c.input.Namespace, c.input.ModelID, replicaCapacities)
 	// Whether a decode replica is idle against what it can do needs its
 	// effective capacity, so every row priced first (idle_room.go).
 	c.settledIdleDecode = c.a.settledIdleDecode(c.input.Namespace, c.input.ModelID,

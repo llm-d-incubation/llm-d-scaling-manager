@@ -44,6 +44,7 @@ func (c *ReplicaMetricsCollector) CollectRouterLatency(
 	queries = append(queries, ttftPhaseQueries...)
 	if c.RecordsTTFTInputs() || c.readsTTFTInputs(namespace) {
 		queries = append(queries, registration.QuerySLORouterTTFTSum, registration.QuerySLORouterTTFTCount)
+		queries = append(queries, nonStreamedTTFTQueries...)
 	}
 	if c.RecordsTTFTInputs() {
 		queries = append(queries, registration.QuerySLORouterTPOTBuckets, registration.QueryFlowControlWaitBuckets,
@@ -59,6 +60,16 @@ func (c *ReplicaMetricsCollector) CollectRouterLatency(
 		queries = append(queries, routerDetailQueries...)
 	}
 	return c.collectRouterLatency(ctx, modelID, namespace, queries, routerQueryType)
+}
+
+// nonStreamedTTFTQueries are the EPPs' TTFT histogram's streaming="false"
+// series, asked with the TTFT _sum and _count: the requests sent with no
+// stream, kept apart from the streamed TTFT (domain.RouterLatency
+// NonStreamedTTFT*).
+var nonStreamedTTFTQueries = []string{
+	registration.QuerySLORouterNonStreamedTTFTBuckets,
+	registration.QuerySLORouterNonStreamedTTFTSum,
+	registration.QuerySLORouterNonStreamedTTFTCount,
 }
 
 // routerDetailQueries are the router's per-request token histograms that a
@@ -189,6 +200,10 @@ func (c *ReplicaMetricsCollector) collectRouterLatency(
 	// Behind a coordinator with no TTFT of its own, the client's TTFT from
 	// its phases; nothing changes in a single-EPP layout.
 	combineTTFTPhases(out, results, modelID)
+	// The non-streamed requests, apart from the TTFT above.
+	out.NonStreamedTTFTBuckets = routerBuckets(results[registration.QuerySLORouterNonStreamedTTFTBuckets], modelID)
+	out.NonStreamedTTFTSumRate, out.NonStreamedTTFTCountRate = routerMeanRates(
+		results[registration.QuerySLORouterNonStreamedTTFTSum], results[registration.QuerySLORouterNonStreamedTTFTCount], modelID)
 	// The mean is sum over count, so the pair is one reading: with either
 	// query failed it is none. Summing the half that came back published a
 	// mean of 0 -- a met TPOT -- whenever the _sum query alone failed.
@@ -340,7 +355,9 @@ func routerQueryType(query string) string {
 		registration.QuerySLORouterRenderCount, registration.QuerySLORouterPrefixPredicted,
 		registration.QuerySLORouterPrefixBestAvailable:
 		return constants.QueryTypeLearnerRecording
-	case registration.QuerySLORouterTTFTSum, registration.QuerySLORouterTTFTCount:
+	case registration.QuerySLORouterTTFTSum, registration.QuerySLORouterTTFTCount,
+		registration.QuerySLORouterNonStreamedTTFTBuckets, registration.QuerySLORouterNonStreamedTTFTSum,
+		registration.QuerySLORouterNonStreamedTTFTCount:
 		return constants.QueryTypeTTFTInputs
 	}
 	if slices.Contains(routerEndpointQueries, query) || slices.Contains(routerDetailQueries, query) {

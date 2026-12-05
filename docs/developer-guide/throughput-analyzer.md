@@ -512,6 +512,12 @@ the KV fill averaged over the same minute (`KvUsageMean`) when the collector rea
 the instant fill. The band check, the window and the tier-2 fit below all use that one `k`
 (issue ev-shindin/llm-scaling-manager#403).
 
+Each row's `AvgITL` is read per generated token before the line, the tier-2 fit or the GPS
+check takes it (`domain.ReplicaMetrics.ITLPerToken`, `throughput/itl_per_token.go`, issue
+#633): on vLLM with speculative decoding or MTP a step emits 1 + the accepted drafts, so the
+engine's mean is the step time. A row whose flags speculate with no accepted-drafts counter
+offers no ITL reading. A LeaderWorkerSet group is one row, the collector's merge of its engines.
+
 ### Tier 1 — OLS Fit
 
 When `ObservationWindow.Ready()` is true (≥ 10 samples spanning ≥ 30% of the k range),

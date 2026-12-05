@@ -66,7 +66,7 @@ func (pf *pricedFleet) priceHitAtCount(ps *learnreplay.PrefillState) {
 	if !pf.hitAtCountOn {
 		return
 	}
-	pf.hitModel = pf.promptWindow.HitModel(fitCount)
+	pf.hitModel = hitModelOf(ps, fitCount)
 	if pf.stepComputed {
 		return
 	}

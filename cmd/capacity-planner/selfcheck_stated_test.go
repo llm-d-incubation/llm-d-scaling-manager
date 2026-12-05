@@ -79,15 +79,15 @@ func TestSelfCheckReplaysTheStatedPromptCV(t *testing.T) {
 // learnreplay.PlannerSwitches, issue llm-d-incubation/llm-d-scaling-manager#318):
 // only the stated B scores these steps.
 //
-// The phase's last test step (03:30) holds the end of the load at the knee
-// (0 to 43.2 r/s against a decode knee of 43.3 r/s) and is not judged
-// (ExcludedBurst, issue llm-d-incubation/llm-d-scaling-manager#278): priced
-// at its mean rate it read p90 TPOT 0.31 of measured. That leaves 5 scored
-// steps, under the 6 a verdict needs, on every staircase phase that spans
-// an hour, so the check is not run; the steps it scored, and the line's
-// lead, still show the stated B replayed.
+// With the knee held at the line's top reading (whatif.BoundFitTop), the
+// phase's last test step (03:30) is judged as the others are, and the check
+// runs on its 6 steps; before it, that step held the end of the load at a
+// knee read past the readings (43.3 r/s) and was not judged
+// (ExcludedBurst, issue llm-d-incubation/llm-d-scaling-manager#278), which
+// left 5, and the check was not run. Either way the steps it scored, and the
+// line's lead, show the stated B replayed.
 func TestSelfCheckReplaysTheStatedITLB(t *testing.T) {
-	fallbackOff(t)
+	pinnedLineOff(t)
 	withSelfCheck(t)
 	recording := stair("ttft-staircase-b-on")
 	plain := selfCheckOf(t, "at-replicas", "--recording", recording)
@@ -98,7 +98,7 @@ func TestSelfCheckReplaysTheStatedITLB(t *testing.T) {
 
 	sc := selfCheckOf(t, "at-replicas", "--recording", recording, "--assume-itl-b", "floor")
 	assert.Equal(t, []string{"--assume-itl-b floor"}, sc.Stated)
-	assert.True(t, strings.HasPrefix(sc.Line, "Self-check with the stated --assume-itl-b floor (flagged as stated, outside the validated region) not run: too few steps were scored"), sc.Line)
+	assert.True(t, strings.HasPrefix(sc.Line, "Self-check, replayed with the stated --assume-itl-b floor (flagged as stated, outside the validated region): tested on the last "), sc.Line)
 	require.NotNil(t, sc.TPOT, sc.Line)
 	assert.Zero(t, sc.TPOT.Refused["PinnedDefaultB"], "the fits priced through the stated B: %s", sc.Line)
 	assert.Positive(t, sc.TPOT.Steps, sc.Line)

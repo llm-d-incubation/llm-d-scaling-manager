@@ -69,9 +69,9 @@ try {
     v.lines.map(l => l.label).join());
   const line = name => v.lines.find(l => l.label === name) || {text: ""};
   check("decode leads with what it carries", /^6 replicas carry 40 r\/s at the TPOT target, [0-9.]+x the busiest load\.$/.test(line("Decode").text), line("Decode").text);
-  // The busiest load (41.7 r/s) was carried without queuing: prefill's
+  // The busiest load (41.6 r/s) was carried without queuing: prefill's
   // lower bound (20 r/s) is never shown under it.
-  check("prefill is never shown under the load it carried", line("Prefill").text.startsWith("Not measured yet: at least 41.7 r/s (1.0x the busiest load; carried it without queuing). Each pod computed at least 18,000 tokens/s.") &&
+  check("prefill is never shown under the load it carried", line("Prefill").text.startsWith("Not measured yet: at least 41.6 r/s (1.0x the busiest load; carried it without queuing). Each pod computed at least 18,000 tokens/s.") &&
     !/not known/i.test(line("Prefill").text), line("Prefill").text);
   const S = (pk, rate) => JSON.stringify(ctx.prefillAtLeast(pk, {rate: {value: rate}}));
   check("a lower bound under the load is raised to it", S({value: 20, flags: ["VPLowerBound"]}, 41.7) === JSON.stringify({value: 41.7, lb: true, raised: true}));

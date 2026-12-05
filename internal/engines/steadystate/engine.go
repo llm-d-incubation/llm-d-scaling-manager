@@ -492,6 +492,7 @@ func newEngine(client client.Client, apiReader client.Reader, scheme *runtime.Sc
 	// collector does not read the store itself.
 	replicaCollector := collector.NewReplicaMetricsCollector(promSource, client, apiReader, recorder, podLocator)
 	replicaCollector.SetBridgeResolver(decision.DefaultBridges)
+	replicaCollector.SetKVTierNamer(capacity.KVTierNamed)
 	// The slo analyzer keeps its learned state as long as saturation keeps its
 	// own: LEARNED_STATE_VARIANT_TIMEOUT governs both, and
 	// LEARNED_STATE_BUCKET_RETENTION bounds how long both hold a line's slope.
@@ -575,6 +576,9 @@ func newEngine(client client.Client, apiReader client.Reader, scheme *runtime.Sc
 	// analyzer input (buildAnalyzerInput), recorded for the TTFT model.
 	registration.RegisterSLOQueries(metricsRegistry)
 	registration.RegisterFlowControlPoolQueries(metricsRegistry)
+	// The containers' CPU and memory, for the shared knee's resource rows
+	// (buildAnalyzerInput).
+	registration.RegisterContainerResourceQueries(metricsRegistry)
 
 	return &engine
 }

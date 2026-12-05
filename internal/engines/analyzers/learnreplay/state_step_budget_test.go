@@ -32,6 +32,13 @@ func stepBudgetRecording(t *testing.T, steps []domain.LengthBucket) []byte {
 // computed, its computed-prompt histogram (nil: absent).
 func stepBudgetRecordingWith(t *testing.T, steps, computed []domain.LengthBucket) []byte {
 	t.Helper()
+	return stepBudgetRecordingAs(t, domain.RoleBoth, steps, computed)
+}
+
+// stepBudgetRecordingAs is stepBudgetRecordingWith with the variant serving
+// role.
+func stepBudgetRecordingAs(t *testing.T, role string, steps, computed []domain.LengthBucket) []byte {
+	t.Helper()
 	f := newFixture(replayAt)
 	f.buf.Reset()
 	rec := learnrec.New(f.buf, 0)
@@ -41,7 +48,7 @@ func stepBudgetRecordingWith(t *testing.T, steps, computed []domain.LengthBucket
 		ChunkedPrefillEnabled: true, Image: "img:1"}
 	f.store.FileScaleTarget("ns", "m", "v", "H200", 1, params, false, replayAt)
 	states := []domain.VariantReplicaState{
-		{VariantName: "v", Role: domain.RoleBoth, AcceleratorName: "H200", GPUsPerReplica: 1, CurrentReplicas: 2}}
+		{VariantName: "v", Role: role, AcceleratorName: "H200", GPUsPerReplica: 1, CurrentReplicas: 2}}
 	now := replayAt
 	for range 6 {
 		f.clk.SetTime(now)
@@ -200,5 +207,36 @@ func TestStateAt_StepBudgetWithoutPromptsIsUnchanged(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, off.Variants[0].StepBudgetBinding(), on.Variants[0].StepBudgetBinding())
 		assert.Equal(t, off.Variants[0].StepTokens, on.Variants[0].StepTokens)
+	}
+}
+
+// A decode variant whose steps all sit under the budget reads unknown, not
+// does-not-bind: a decode step never counts past the budget, so a full one
+// cannot be told from a free one (issue #533). The same rows on an
+// aggregated variant read does-not-bind, and a decode variant with chunked
+// prompts still binds.
+func TestStateAt_ADecodeVariantUnderTheBudgetIsUnknown(t *testing.T) {
+	under := cumulativeSteps(0, 0, 0, 0, 5, 5, 5, 5, 5, 5, 10, 60)
+	chunked := cumulativeSteps(0, 0, 0, 0, 10, 20, 10, 5, 5, 10, 10, 20, 6, 4)
+	for _, c := range []struct {
+		name   string
+		role   string
+		steps  []domain.LengthBucket
+		class  capacity.StepBudgetClass
+		reason string
+	}{
+		{"decode, every step under the budget", domain.RoleDecode, under, capacity.StepBudgetUnknown, capacity.StepBudgetDecodeSteps},
+		{"aggregated, every step under the budget", domain.RoleBoth, under, capacity.StepBudgetDoesNotBind, ""},
+		{"prefill, every step under the budget", domain.RolePrefill, under, capacity.StepBudgetDoesNotBind, ""},
+		{"decode, prompts chunked", domain.RoleDecode, chunked, capacity.StepBudgetBinds, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			st, err := StateAt(context.Background(), stepBudgetRecordingAs(t, c.role, c.steps, nil), Options{}, StateQuery{})
+			require.NoError(t, err)
+			require.Len(t, st.Variants, 1)
+			got := st.Variants[0].StepBudgetBinding()
+			assert.Equal(t, c.class, got.Class)
+			assert.Equal(t, c.reason, got.Reason)
+		})
 	}
 }

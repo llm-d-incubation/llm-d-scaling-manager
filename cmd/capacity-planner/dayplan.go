@@ -26,9 +26,11 @@ const defaultDayWindow = 24 * time.Hour
 
 // dayPlanFlags are day-plan's flags.
 type dayPlanFlags struct {
+	// alwaysAnswer is --always-answer (serve_replay.go).
+	alwaysAnswer                             bool
 	window                                   captureFlags
 	recording, model, prefillVariant, output string
-	decodeVariant, ttft, tpot, bucket        string
+	decodeVariant, ttft, tpot, bucket, e2e   string
 	sizeFor                                  string
 	lead                                     string
 	minRequests, headroom                    float64
@@ -49,6 +51,14 @@ type dayPlanFlags struct {
 	// vpServiceLine is --prefill-vp-service-line, as answerFlags'
 	// (vp_service_line.go).
 	vpServiceLine bool
+	// chunkedTailPS is --prefill-chunked-tail-ps, as answerFlags'
+	// (chunked_tail.go).
+	chunkedTailPS bool
+	// queueTail is --prefill-queue-tail, as answerFlags'
+	// (queue_tail.go).
+	queueTail bool
+	// prefillV3 is --prefill-v3, as answerFlags'.
+	prefillV3 bool
 	// fLoadCurve is --prefill-f-load-curve, as answerFlags'
 	// (f_load_curve.go).
 	fLoadCurve bool
@@ -104,6 +114,8 @@ func runDayPlan(ctx context.Context, args []string, out, warn io.Writer) error {
 	fs.StringVar(&f.decodeVariant, "variant", "", "the decode variant, when the model has several")
 	fs.StringVar(&f.ttft, "ttft", "", "the TTFT target: a mean (500ms) or a percentile (500ms@p95); default the policy's")
 	fs.StringVar(&f.tpot, "tpot", "", "the TPOT target: a mean (4ms) or a percentile (4ms@p90), or none; default the policy's")
+	fs.StringVar(&f.e2e, "e2e", "", "the end-to-end target of the requests sent with no stream, a mean (20s) or a percentile (20s@p90): "+
+		"they are not in the TTFT, and only this target adds replicas for them")
 	fs.Float64Var(&f.headroom, "headroom", 0, "the operating point as a fraction of the knee; default the policy's")
 	fs.StringVar(&f.bucket, "bucket", whatifapi.DefaultDayPlanStep.String(), "the length of a bucket, each sized on its own")
 	fs.StringVar(&f.sizeFor, "size-for", "", "the rate of a bucket to size for: mean, p95, p95-modulation (the p95 less counting noise) or max of its cycles; "+
@@ -124,8 +136,12 @@ func runDayPlan(ctx context.Context, args []string, out, warn io.Writer) error {
 	fs.BoolVar(&f.vpPlateau, vpPlateauFlag, false, vpPlateauUsage)
 	fs.BoolVar(&f.hitAtCount, hitAtCountFlag, false, hitAtCountUsage)
 	fs.BoolVar(&f.vpServiceLine, vpServiceLineFlag, false, vpServiceLineUsage)
+	fs.BoolVar(&f.chunkedTailPS, chunkedTailPSFlag, false, chunkedTailPSUsage)
+	fs.BoolVar(&f.queueTail, queueTailFlag, false, queueTailUsage)
+	fs.BoolVar(&f.prefillV3, prefillV3Flag, false, prefillV3Usage)
 	fs.BoolVar(&f.fLoadCurve, fLoadCurveFlag, false, fLoadCurveUsage)
 	fs.BoolVar(&f.decodeLoopGain, decodeLoopGainFlag, false, decodeLoopGainUsage)
+	fs.BoolVar(&f.alwaysAnswer, alwaysAnswerFlag, false, alwaysAnswerUsage)
 	fs.Var(experimentalTTFTValue{switches: &f.experimentalTTFT, v2: &f.rankMixtureTTFT, nlLine: &f.rankMixtureNLLine, agg: &f.rankMixtureAgg}, experimentalTTFTFlag, experimentalTTFTUsage+
 		". =v2 instead sizes with the experimental rank-mixture TTFT model fitted on the recording, as at-replicas and serve price with it, "+
 		"each bucket at its own rate and its own request shape read over at least an hour and 16000 requests around it, or at the window's (WindowShape) where that shape is outside the model's fit (ShapeOutsideFit) or the requests too few (ShapeFewRequests): where it prices TTFT the planner refuses, prefill is sized on it; every figure it sets is flagged RankMixtureTTFT and reads OUTSIDE VALIDATED REGION; "+experimentalTTFTNLLineUsage)
@@ -275,7 +291,7 @@ var resolveDay = func(ctx context.Context, f *dayPlanFlags, warn io.Writer) (*wh
 func (f *dayPlanFlags) inputs() whatifapi.InputsRequest {
 	check := defaultSelfCheck && !f.noSelfCheck
 	in := whatifapi.InputsRequest{Model: f.model, PrefillVariant: f.prefillVariant, DecodeVariant: f.decodeVariant, SelfCheck: &check,
-		PrefillVPPlateau: f.vpPlateau, PrefillHitAtCount: f.hitAtCount, PrefillVPServiceLine: f.vpServiceLine, PrefillFLoadCurve: f.fLoadCurve, ExperimentalTTFT: f.experimentalTTFT,
+		PrefillVPPlateau: f.vpPlateau, PrefillHitAtCount: f.hitAtCount, PrefillVPServiceLine: f.vpServiceLine, PrefillChunkedTailPS: f.chunkedTailPS, PrefillQueueTail: f.queueTail || f.prefillV3, PrefillV3: f.prefillV3, PrefillFLoadCurve: f.fLoadCurve, ExperimentalTTFT: f.experimentalTTFT,
 		DecodeLoopGain: f.decodeLoopGain}
 	if f.rankMixtureTTFT {
 		in.TTFTModel = rankMixtureModel(f.rankMixtureNLLine, f.rankMixtureAgg)
@@ -304,7 +320,7 @@ func (f *dayPlanFlags) fits(in whatifapi.InputsRequest) (ttft whatifapi.TTFTMode
 // file, or a Prometheus window, the last day by default.
 func (f *dayPlanFlags) readSource(ctx context.Context, warn io.Writer) (*whatifapi.Resolved, error) {
 	in := f.inputs()
-	src := &servedSources{warn: warn}
+	src := &servedSources{warn: warn, replay: replayDefaults{alwaysAnswer: f.alwaysAnswer}}
 	switch {
 	case f.recording != "" && f.window.prometheus != "":
 		return nil, usagef("--recording and --prometheus both name the source; give one")
@@ -377,7 +393,14 @@ func (f *dayPlanFlags) request() (whatifapi.DayPlanRequest, error) {
 	if slo.TPOT, err = objectiveOf("tpot", f.tpot); err != nil {
 		return req, err
 	}
-	if slo.TTFT != nil || slo.TPOT != nil {
+	if f.e2e != "" {
+		t, err := parseE2E(f.e2e)
+		if err != nil {
+			return req, err
+		}
+		slo.E2E = &whatifapi.Objective{Statistic: whatifapi.ReportStatisticName(t.Percentile), Target: &t.Seconds}
+	}
+	if slo.TTFT != nil || slo.TPOT != nil || slo.E2E != nil {
 		req.SLO = slo
 	}
 	if f.headroom != 0 {

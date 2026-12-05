@@ -718,6 +718,12 @@ func (q *dayQuestion) aggAtLeast(a *aggGroup) bool {
 func (q *dayQuestion) sizeAggBucket(ctx context.Context, g *dayGroup, db *DayBucket, rate float64) error {
 	a := g.agg
 	db.Flags = appendNew(db.Flags, g.flags...)
+	if g.refused && alwaysAnswers(q.e.pricer) {
+		// Nothing bounds the pods: the largest count searched, nothing known.
+		db.Status, db.Needed, db.Verdict = BucketSized, &DayNeeded{Decode: q.bound.Decode, AtLeast: true}, DayVerdictUnder
+		db.Flags = appendNew(db.Flags, FlagSLOUnmetAtMax, string(whatif.NothingKnown))
+		return nil
+	}
 	if g.refused {
 		db.Status, db.Verdict = BucketRefused, DayVerdictRefused
 		return nil
@@ -731,6 +737,11 @@ func (q *dayQuestion) sizeAggBucket(ctx context.Context, g *dayGroup, db *DayBuc
 	})
 	if err != nil {
 		return err
+	}
+	if !ok && alwaysAnswers(q.e.pricer) {
+		// No pod count within the bound: the largest searched, flagged.
+		n, ok = q.bound.Decode, true
+		db.Flags = appendNew(db.Flags, FlagSLOUnmetAtMax)
 	}
 	if !ok {
 		r, err := q.aggLimit(a, q.bound.Decode, q.sc.Headroom)

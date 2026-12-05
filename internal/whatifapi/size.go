@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
 )
@@ -234,13 +235,18 @@ func (s *Server) planAnswer(ctx context.Context, req SizeRequest, rate float64, 
 		return err
 	}
 	l := a.Plan.Limits.Fleet
-	if !figureReaches(l.Figure, rate, low) {
+	if !figureReaches(l.Figure, rate, low) && !unmetAtMaxOf(a) {
 		return fmt.Errorf("%w: the plan at %d prefill and %d decode replicas does not reach %g r/s, though the search found it does: %s",
 			errNotMonotone, a.Fleet.Prefill, a.Fleet.Decode, rate, figurePlain(l.Figure))
 	}
 	// Sized on the low end, the headroom is the low end's, as the one-fewer
 	// steps' shortfalls are: one basis for every figure the size compares
 	// to the rate.
+	if l.Value == nil {
+		// Only an answer past every count searched gets here: its limit
+		// and headroom stand as the search priced them.
+		return nil
+	}
 	x := *l.Value
 	if low && l.Sensitivity != nil && l.Sensitivity.Lo != nil {
 		x = *l.Sensitivity.Lo
@@ -470,6 +476,8 @@ func (z *sizer) search(ctx context.Context) (*SizeResponse, error) {
 	switch {
 	case err != nil:
 		return nil, err
+	case unmet != "" && alwaysAnswers(z.e.pricer):
+		return z.unmetAtMax(ctx, unmet)
 	case unmet != "":
 		return z.unmet(ctx, unmet, z.bound)
 	}
@@ -654,6 +662,24 @@ func (z *sizer) unmet(ctx context.Context, role string, n FleetCounts) (*SizeRes
 		n.Prefill, n.Decode, what, x, z.rate, advice)}
 	return out, nil
 }
+
+// unmetAtMax is the size answered where no fleet within the bound meets the
+// rate, its figures at their safe edges (AlwaysAnswerer): the bound fleet,
+// the largest searched, flagged FlagSLOUnmetAtMax, with the unmet refusal
+// it stands in for as Short. The need is above it.
+func (z *sizer) unmetAtMax(ctx context.Context, role string) (*SizeResponse, error) {
+	u, err := z.unmet(ctx, role, z.bound)
+	if err != nil {
+		return nil, err
+	}
+	st := u.Unmet.AtBound
+	a := &SizeAnswer{Fleet: z.bound, Limit: st.Limit, Headroom: st.Headroom, Binding: st.Binding,
+		Flags: []string{FlagSLOUnmetAtMax}, Short: u.Unmet}
+	return &SizeResponse{Answer: a, Searched: z.searched()}, nil
+}
+
+// unmetAtMaxOf reports whether a is a size answered past every count searched.
+func unmetAtMaxOf(a *SizeAnswer) bool { return a != nil && slices.Contains(a.Flags, FlagSLOUnmetAtMax) }
 
 // floorOf is the TTFT floor a prefill limit rests on, at the learned V_P and
 // f; 0 where it carries none.

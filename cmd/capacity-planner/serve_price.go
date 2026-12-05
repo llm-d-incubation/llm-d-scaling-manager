@@ -102,7 +102,7 @@ func (s *servedSources) resolveAt(ctx context.Context, req whatifapi.InputsReque
 	f := answerFlags{question: "serve", cycle: "last", model: req.Model, variant: req.DecodeVariant, prefillVariant: req.PrefillVariant,
 		serveSelfCheck: req.SelfCheck != nil && *req.SelfCheck,
 		seed:           whatif.DefaultResampling().Seed, vpPlateau: req.PrefillVPPlateau, hitAtCount: req.PrefillHitAtCount,
-		vpServiceLine: req.PrefillVPServiceLine, fLoadCurve: req.PrefillFLoadCurve, decodeLoopGain: req.DecodeLoopGain,
+		vpServiceLine: req.PrefillVPServiceLine, chunkedTailPS: req.PrefillChunkedTailPS, queueTail: req.PrefillQueueTail, prefillV3: req.PrefillV3, fLoadCurve: req.PrefillFLoadCurve, decodeLoopGain: req.DecodeLoopGain,
 		experimentalTTFT: req.ExperimentalTTFT || s.experimentalTTFT, set: map[string]bool{}, warn: s.warn, priceRouterWait: whatif.DefaultPriceRouterWait,
 		routerWaitInPrefill: plannerRouterWaitInPrefill, psOnsets: whatif.DefaultPSOnsets, chargeDecodeGate: whatif.DefaultChargeDecodeGate, imbalanceAcrossCounts: plannerImbalanceAcrossCounts, loadAwareRouter: whatif.DefaultPlannerLoadAwareRouter}
 
@@ -496,7 +496,7 @@ func (s *servedSources) resolved(ctx context.Context, f *answerFlags, st *learnr
 	}
 	pricer := &servedState{st: st, decodeVariant: f.variant, prefillVariant: f.prefillVariant, hint: f.hintSource(),
 		imbalanceAcrossCounts: plannerImbalanceAcrossCounts, loadAwareRouter: whatif.DefaultPlannerLoadAwareRouter,
-		experimentalTTFT: f.experimentalTTFT, vpServiceLine: f.vpServiceLine, fLoadCurve: f.fLoadCurve,
+		experimentalTTFT: f.experimentalTTFT, vpServiceLine: f.vpServiceLine, chunkedTailPS: f.chunkedTailPS, queueTail: f.queueTail, prefillV3: f.prefillV3, fLoadCurve: f.fLoadCurve,
 		decodeLoopGain: f.decodeLoopGain}
 	res := &whatifapi.Resolved{
 		Inputs:  inputsDoc(f, st, &variants[0], ps, fleets[0], info),
@@ -518,10 +518,29 @@ func (s *servedSources) resolved(ctx context.Context, f *answerFlags, st *learnr
 		res.Inputs.PrefillVPPlateau = true
 		res.Content += "\x00" + vpPlateauFlag
 	}
+	if st.AlwaysAnswer {
+		// Always answer on: other figures, so other inputs, never the id
+		// of the default's.
+		res.Content += "\x00" + alwaysAnswerFlag
+	}
 	if f.hitAtCount {
 		// Another replay, so other inputs: never the id of the default's.
 		res.Inputs.PrefillHitAtCount = true
 		res.Content += "\x00" + hitAtCountFlag
+	}
+	if f.queueTail {
+		// Another replay, so other inputs: never the id of the default's.
+		res.Inputs.PrefillQueueTail = true
+		res.Content += "\x00" + queueTailFlag
+	}
+	if f.prefillV3 {
+		res.Inputs.PrefillV3 = true
+		res.Content += "\x00" + prefillV3Flag
+	}
+	if f.chunkedTailPS {
+		// Another replay, so other inputs: never the id of the default's.
+		res.Inputs.PrefillChunkedTailPS = true
+		res.Content += "\x00" + chunkedTailPSFlag
 	}
 	if f.vpServiceLine {
 		// Another replay, so other inputs: never the id of the default's.
@@ -575,6 +594,18 @@ type servedState struct {
 	// prefillVPServiceLine): the state was replayed with it, and every
 	// fleet read states it (statedOutside).
 	vpServiceLine bool
+	// chunkedTailPS is --prefill-chunked-tail-ps (the request's
+	// prefillChunkedTailPS): the state was replayed with it, a backtest
+	// states each step's prompt body (PricesChunkedTail), and every fleet
+	// read states it (statedOutside).
+	chunkedTailPS bool
+	// queueTail is --prefill-queue-tail (the request's
+	// prefillQueueTail): the state was replayed with it, a backtest
+	// states each step's prompt sizes (PricesQueueTail), and every fleet
+	// read states it (statedOutside).
+	queueTail bool
+	// prefillV3 is --prefill-v3 (the request's prefillV3), as queueTail.
+	prefillV3 bool
 	// fLoadCurve is --prefill-f-load-curve (the request's
 	// prefillFLoadCurve): the state was replayed with it, f is priced
 	// against the load, and every fleet read states it (statedOutside).
@@ -597,6 +628,11 @@ func (s *servedState) Fleet(k whatifapi.Knobs) (whatifapi.Fleet, error) {
 	return sf, nil
 }
 
+// AlwaysAnswer is slo.SwitchAlwaysAnswer as the replay read it
+// (whatifapi.AlwaysAnswerer): the API's sizers answer the largest count
+// searched where none meets the targets.
+func (s *servedState) AlwaysAnswer() bool { return s.st != nil && s.st.AlwaysAnswer }
+
 // fleetAt is Fleet as the fleet itself, for the report, which reads the
 // variant and the prefill inputs it was priced from.
 func (s *servedState) fleetAt(k whatifapi.Knobs) (*servedFleet, error) {
@@ -610,7 +646,7 @@ func (s *servedState) fleetAtImbalance(k whatifapi.Knobs, fixedF float64) (*serv
 		seed: whatif.DefaultResampling().Seed, set: map[string]bool{"ttft": true, "headroom": true}, warn: io.Discard,
 		decode: k.Decode, prefill: k.Prefill, headroom: k.Headroom, priceRouterWait: whatif.DefaultPriceRouterWait,
 		routerWaitInPrefill: plannerRouterWaitInPrefill, psOnsets: whatif.DefaultPSOnsets, chargeDecodeGate: whatif.DefaultChargeDecodeGate, imbalanceAcrossCounts: s.imbalanceAcrossCounts, loadAwareRouter: s.loadAwareRouter,
-		experimentalTTFT: s.experimentalTTFT, vpServiceLine: s.vpServiceLine, fLoadCurve: s.fLoadCurve,
+		experimentalTTFT: s.experimentalTTFT, vpServiceLine: s.vpServiceLine, chunkedTailPS: s.chunkedTailPS, queueTail: s.queueTail, prefillV3: s.prefillV3, fLoadCurve: s.fLoadCurve,
 		decodeLoopGain: s.decodeLoopGain}
 	set := func(name string) { f.set[name] = true }
 	if k.PromptTokens > 0 {
@@ -644,6 +680,8 @@ func (s *servedState) fleetAtImbalance(k whatifapi.Knobs, fixedF float64) (*serv
 		f.statedPromptMaxRatio = k.PromptMaxRatio
 		set("assume-prompt-cv")
 	}
+	f.statedPromptBody = k.PromptBody
+	f.statedPromptSizes = k.PromptSizes
 	if a.RouterHop != nil {
 		f.assumeRouterHop = seconds(*a.RouterHop)
 		set("assume-router-hop")
@@ -660,6 +698,7 @@ func (s *servedState) fleetAtImbalance(k whatifapi.Knobs, fixedF float64) (*serv
 		f.assumeITLB = seconds(*a.ITLB).String()
 		set("assume-itl-b")
 	}
+	f.e2eTarget = k.E2E
 	if k.ArrivalCV2 != nil {
 		f.arrivalCV2 = *k.ArrivalCV2
 		set("arrival-cv2")
@@ -771,6 +810,14 @@ func (sf *servedFleet) PrefillKnee() whatif.Result { return sf.pf.knee() }
 
 // DecodeKnee is replicas-to-slo's decode knee.
 func (sf *servedFleet) DecodeKnee() whatif.Result {
+	return sf.pv.answerRate(sf.modelDecodeKnee())
+}
+
+// modelDecodeKnee is the decode knee as the model priced it, a refusal not
+// answered: the report judges a fleet against the knees the model priced
+// (reporter.evaluateAt), since a knee stood in at 0 is no capacity to
+// divide a load by; its needed fleet answers the refusal (reporter.needed).
+func (sf *servedFleet) modelDecodeKnee() whatif.Result {
 	return sf.pv.qualify(sf.pv.band(whatif.KneeRate(sf.pv.decode), whatif.KneeRate))
 }
 
@@ -787,7 +834,7 @@ func (sf *servedFleet) Onsets() whatif.Result {
 // it, less the assumed words it adds.
 func (sf *servedFleet) TTFTAt(rate float64) whatif.Result {
 	price := func(fl whatif.TTFTFleet) whatif.Result { return whatif.TTFTAt(fl, rate, sf.q.q) }
-	return withSpan(sf.pf.priced(price), sf.pf.corners(price))
+	return sf.pf.answerTTFT(withSpan(sf.pf.priced(price), sf.pf.corners(price)), rate, sf.q.q)
 }
 
 // TTFTPoint is replicas-to-slo --rate's TTFT, and the words it adds to the
@@ -824,21 +871,24 @@ func (sf *servedFleet) decodeRate(tpotSeconds, headroom float64) whatif.Result {
 func (sf *servedFleet) Limits(ttftSeconds, tpotSeconds, headroom float64) whatifapi.LimitSet {
 	n := len(sf.pf.in.Assumed)
 	t := ttftQuestion{q: sf.q.q, seconds: ttftSeconds}
-	a := rateAnswer{pv: sf.pv, fleet: sf.pf, result: sf.decodeRate(tpotSeconds, headroom)}
+	a := rateAnswer{pv: sf.pv, fleet: sf.pf, result: sf.pv.answerRate(sf.decodeRate(tpotSeconds, headroom))}
 	corners := a.priceTTFTRate(t)
-	return whatifapi.LimitSet{Decode: a.result, Prefill: a.ttft, Fleet: a.fleetAt(t, headroom, a.result, corners),
-		WithoutHeadroom: a.fleetAt(t, 1, sf.decodeRate(tpotSeconds, 1), corners), Notes: slices.Clone(sf.pf.in.Assumed[n:])}
+	a.ttft = sf.pf.answerRate(a.ttft)
+	return whatifapi.LimitSet{Decode: a.result, Prefill: a.ttft, Fleet: a.answerFleet(a.fleetAt(t, headroom, a.result, corners), a.result),
+		WithoutHeadroom: a.answerFleet(a.fleetAt(t, 1, sf.pv.answerRate(sf.decodeRate(tpotSeconds, 1)), corners), a.result),
+		Notes:           slices.Clone(sf.pf.in.Assumed[n:])}
 }
 
 // PlainLimits is Limits' rates at headroom with no span: the prefill role's
 // rate is RateForTTFT's alone, not swept over V_P and f.
 func (sf *servedFleet) PlainLimits(ttftSeconds, tpotSeconds, headroom float64) (decode, prefill, fleet whatif.Result) {
 	t := ttftQuestion{q: sf.q.q, seconds: ttftSeconds}
-	decode = sf.decodeRate(tpotSeconds, headroom)
-	prefill = sf.pf.priced(func(fl whatif.TTFTFleet) whatif.Result {
+	decode = sf.pv.answerRate(sf.decodeRate(tpotSeconds, headroom))
+	prefill = sf.pf.answerRate(sf.pf.priced(func(fl whatif.TTFTFleet) whatif.Result {
 		return whatif.RateForTTFT(fl, whatif.TTFTTarget{Seconds: t.seconds, Percentile: t.q})
-	})
-	return decode, prefill, fleetRate(t, headroom, decode, prefill)
+	}))
+	a := rateAnswer{pv: sf.pv, fleet: sf.pf, result: decode, ttft: prefill}
+	return decode, prefill, a.answerFleet(fleetRate(t, headroom, decode, prefill), decode)
 }
 
 // TPOTRatio is R_q as the percentile asked resolved it.

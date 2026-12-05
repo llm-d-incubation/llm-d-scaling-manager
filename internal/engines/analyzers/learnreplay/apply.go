@@ -289,6 +289,8 @@ type policyInput struct {
 	// read then as nil.
 	RouterLatency    *domain.RouterLatency
 	FlowControlPools []domain.FlowControlPool
+	// ContainerResources likewise (learnrec.Input).
+	ContainerResources []domain.ContainerResource
 }
 
 // decodeData decodes ev's data into the value v points to. Every event a
@@ -335,6 +337,8 @@ func decodeInput(raw learnrec.Raw) (domain.AnalyzerInput, error) {
 		// event recorded (recordedRouter), as the run served it.
 		RouterLatency:    in.RouterLatency,
 		FlowControlPools: in.FlowControlPools,
+
+		ContainerResources: in.ContainerResources,
 	}
 	if in.Config != nil {
 		out.Config = in.Config
