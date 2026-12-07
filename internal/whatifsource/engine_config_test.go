@@ -150,6 +150,70 @@ func TestCapture_EngineDetailRecordsTimingsAndConfigOncePerChange(t *testing.T) 
 	assert.Contains(t, string(rep.Recording), `"PrefillTimeBuckets":`)
 }
 
+func TestCapture_VLLMCacheConfigCaveats(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		engineArgs    []string
+		prefixCaching string
+		memory        string
+		wantFields    string
+	}{
+		{
+			name: "workload differs from capture defaults", prefixCaching: "False", memory: "0.8",
+			wantFields: "enable_prefix_caching, gpu_memory_utilization",
+		},
+		{
+			name:          "workload differs from explicit flags",
+			engineArgs:    []string{"--no-enable-prefix-caching", "--gpu-memory-utilization=1"},
+			prefixCaching: "True", memory: "0.8", wantFields: "enable_prefix_caching, gpu_memory_utilization",
+		},
+		{
+			name:          "metric formatting differs but values match",
+			engineArgs:    []string{"--no-enable-prefix-caching", "--gpu-memory-utilization=1"},
+			prefixCaching: "False", memory: "1.0",
+		},
+		{
+			name: "invalid metric labels", prefixCaching: "unknown", memory: "NaN",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := engineDetailFleet(t, true, nil, func(time.Time) bool { return true })
+			defer srv.Close()
+			srv.Set(cacheConfigQuery(testNS), promtest.Const(podLabels(testPod,
+				"enable_prefix_caching", tc.prefixCaching, "gpu_memory_utilization", tc.memory), 1))
+			opts := detailOpts(t, srv, true)
+			opts.EngineArgs = tc.engineArgs
+			d, sum := capture(t, opts)
+
+			require.Len(t, d.window.EngineConfigs, 1)
+			require.Len(t, d.window.Variants, 1)
+			params := d.window.Variants[0].Params
+			assert.Equal(t, len(tc.engineArgs) > 0, params.PrefixCachingDisabled)
+			assert.Equal(t, len(tc.engineArgs) > 0, params.GpuMemoryUtilizationSet)
+			if params.GpuMemoryUtilizationSet {
+				assert.Equal(t, 1.0, params.GpuMemoryUtilization)
+			}
+
+			rep, err := learnreplay.Replay(context.Background(), d.raw, learnreplay.Options{Mode: learnreplay.Generate})
+			require.NoError(t, err)
+			read, err := learnrec.Read(rep.Recording)
+			require.NoError(t, err)
+			var start learnrec.Start
+			require.NoError(t, read.Events[0].DecodeData(&start))
+			assert.Equal(t, d.window.Flags, start.Caveats)
+			if tc.wantFields == "" {
+				for _, caveat := range start.Caveats {
+					assert.NotContains(t, caveat, "vllm:cache_config_info")
+				}
+				return
+			}
+			differs := fmt.Sprintf(FlagCacheConfigDiffers, "m-dec", tc.wantFields)
+			assert.Contains(t, sum.Flags, differs)
+			assert.Contains(t, start.Caveats, differs)
+		})
+	}
+}
+
 // Without the option a capture neither asks the detail's queries nor writes
 // any of it: the same window captures to the same bytes whether or not the
 // cluster exports the series, and names no schema.

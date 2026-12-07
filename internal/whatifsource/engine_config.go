@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -232,10 +233,9 @@ var engineConfigCompared = []string{
 	"data_parallel_size", "expert_parallel", "kv_cache_dtype", "kv_connector", "speculative_config", "block_size",
 }
 
-// cacheConfigCompared are the vllm:cache_config_info labels compared the same
-// way: what the engine's own cache configuration states, where no controller
-// published llmsm_engine_config.
-var cacheConfigCompared = []string{"block_size"}
+// cacheConfigCompared are the vllm:cache_config_info labels compared against
+// capture parameters, even where no controller published llmsm_engine_config.
+var cacheConfigCompared = []string{"block_size", "enable_prefix_caching", "gpu_memory_utilization"}
 
 // engineConfigFlags is a FlagEngineConfigDiffers line for each variant whose
 // controller entries state an engineConfigCompared field other than its
@@ -251,6 +251,19 @@ func engineConfigFlags(configs []learnreplay.CaptureEngineConfig, variants []lea
 		for i, name := range capacity.FingerprintFields() {
 			fromFlags[name] = values[i]
 		}
+		differsFromFlags := func(name, observed string) bool {
+			switch name {
+			case "enable_prefix_caching":
+				enabled, err := strconv.ParseBool(observed)
+				wantEnabled := !v.Params.PrefixCachingDisabled
+				return err == nil && enabled != wantEnabled
+			case "gpu_memory_utilization":
+				utilization, err := strconv.ParseFloat(observed, 64)
+				return err == nil && utilization > 0 && utilization <= 1 && utilization != v.Params.GpuMemoryUtilization
+			default:
+				return observed != fromFlags[name]
+			}
+		}
 		differing := func(src string, compared []string) []string {
 			differs := map[string]bool{}
 			for _, c := range configs {
@@ -258,7 +271,7 @@ func engineConfigFlags(configs []learnreplay.CaptureEngineConfig, variants []lea
 					continue
 				}
 				for _, name := range compared {
-					if got, ok := c.Labels[name]; ok && got != fromFlags[name] {
+					if got, ok := c.Labels[name]; ok && differsFromFlags(name, got) {
 						differs[name] = true
 					}
 				}

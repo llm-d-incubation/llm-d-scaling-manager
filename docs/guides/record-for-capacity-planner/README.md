@@ -98,6 +98,10 @@ it with Path 1, or Path 2 and then load it, as below. The replay needs:
 
 `--record-engine-detail` and `--record-router-detail` are not needed: the
 panel reads neither.
+With `--record-engine-detail`, capture reports when vLLM's recorded cache
+configuration disagrees with a variant's block size, prefix caching, or GPU
+memory utilization. The caveat carries into the generated recording. Replay
+uses the capture's engine arguments and defaults.
 
 **Check the capture's controller lines.** Where the scaling manager ran in
 the window, `capture` prints which of its series it found, then one line per
