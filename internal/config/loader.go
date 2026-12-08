@@ -312,6 +312,7 @@ func loadConfig(cfg *Config, flagSet *flag.FlagSet, configFilePath string, setti
 	cfg.prometheus.clientCertPath = v.GetString("PROMETHEUS_CLIENT_CERT_PATH")
 	cfg.prometheus.clientKeyPath = v.GetString("PROMETHEUS_CLIENT_KEY_PATH")
 	cfg.prometheus.serverName = v.GetString("PROMETHEUS_SERVER_NAME")
+	cfg.prometheus.queryNamespace = strings.TrimSpace(v.GetString("PROMETHEUS_QUERY_NAMESPACE"))
 
 	return nil
 }
