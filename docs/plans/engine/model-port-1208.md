@@ -17,7 +17,11 @@ parity test against golden values the Python reference produced on fixed, synthe
 | 1 | Gate hold with KV-pull contention, P20d (`p20/p20_hold.py` `r6p_Z`; MODEL-SPEC G2-G3, D1) | `whatif.GateRow.Hold`, `whatif.GateOnset` in `gate_hold.go`; KVB from `capacity.ModelConfig.KVBytesPerToken` (exists, covers MLA); `tau`, `R`, `C` from the transfer row `whatif.KVTransfer` | bug fix (spec says "no switch") |
 | 2 | Steady decode tail C26 / C30 with C31's replica-sized margin (`dt31/mod/jf_c31.py` `r8_ratio`, `c30_t1`, `c30_floor`) | `whatif.AnalyticTail`, consulted by `TPOTRatio.At` in `decode_tail.go`, so the existing `Decode.fillForTPOT` search solves `T = SLO / (R_q exp(m_q))` | model change: switch `slo-tpot-analytic-tail` |
 | 3 | Never refuse past the ladder (C28) and the answer contract (MODEL-SPEC C1-C2) | `whatif.ContractAnswer`, `whatif.Contract` in `answer_contract.go`; existing flags (`ExtrapolatedFill`, `SLOUnmetAtMax`, `DecodeClassPrior`, `AssumedTPOTRatio`, ...) map onto the four contract flags (`ContractFlagOf`) | answer shape |
-| 4 | C29 measured in-flight state (`dt26/c29/c29.py` `admitted`, `r_model`, `surv_law`) | `whatif.InflightState`, `whatif.InflightTail`, `whatif.SurvivorLaw` in `decode_inflight.go`; inputs already collected: `domain.ReplicaMetrics.RunningRequests`, `.TokensInUse`, `.OutputTokensBuckets` | model change (next-cycle forecast only) |
+| 4 | C29 measured in-flight state (`dt26/c29/c29.py` `admitted`, `r_model`, `surv_law`) | `SLOPolicy.TPOTPercentile`, `slo.tpot.percentile` accepted | the TPOT objective had no percentile; reused the TTFT one's `SLOObjective.Percentile` field |
+| switch `slo-tpot-analytic-tail` (saturation + slo, one name) | model change: gated per the repo rule |
+| `PROMETHEUS_QUERY_NAMESPACE`, `namespaceRoundTripper` | no setting scoped queries to a tenancy endpoint |
+| `VariantState.SpecAccepted`, planner `--tpot-analytic-tail` | the replay state did not keep the measured acceptance |
+| `whatif.InflightState`, `whatif.InflightTail`, `whatif.SurvivorLaw` in `decode_inflight.go`; inputs already collected: `domain.ReplicaMetrics.RunningRequests`, `.TokensInUse`, `.OutputTokensBuckets` | model change (next-cycle forecast only) |
 | 5 | Speculative decode (MTP k) tail, R8-T (`dtt/mod/jf_f3f_spec.py` `_r8_accept_components`, `r8_ratio`) | same `AnalyticTail` with `SpecTokens` (k, from `EngineParams.SpeculativeConfig`, existing) and `Accepted` (from `slo` `spec_accepted.go`, existing) | model change, same switch |
 | 6 | Chunked-prefill config (issue #672): `B`, `L`, `K`, TP, DP from the engine args | `capacity.EngineParams` in `deployment_parser.go`: new `LongPrefillTokenThreshold`, `MaxNumPartialPrefills`; `EngineParams.PrefillChunking()` gives `B`, `L`, `K`, `m = min(K, ceil(B/L))` and the regime | bug fix (the parser dropped the flags) |
 
@@ -120,6 +124,128 @@ Out-of-cluster: supported (`ctrl.GetConfigOrDie`: `--kubeconfig`, `KUBECONFIG`, 
      online warm-up; `namespace=` key). Then build and push the image, render the namespace manifest.
 - **Open questions.** Report the C30 fixed-point cycle to the decode owner. Speculative capacity margin (R8-T's
   posterior-spread sigma) is not ported: the Go decode keeps its own margin.
+
+## 5. Session 2 (2026-12-08, afternoon): steps 1-7 of the coordinator's brief
+
+Coordinator decisions: scaling by two KEDA ScaledObjects (no code); add the `namespace=` key; add a read-only
+learned-state seed key; put rate, mix and degraded pods on `scaling-decision`; build the image locally only.
+
+| Step | State | Where |
+|---|---|---|
+| 1. Analyzer switch `slo-tpot-analytic-tail` | **done** | see below |
+| 2. `GateRow.Hold` into `ttft_gate.go` | **not done: the premise does not hold in Go** | see below |
+| 3. Contract on the sizer, flag on `scaling-decision` | not started; widened by the coordinator (ALWAYS ANSWER, below) | |
+| 4. C29 input from `OutputTokensBuckets` | not started | |
+| 5. `namespace=` key | **done** (`PROMETHEUS_QUERY_NAMESPACE`) | `internal/prometheus/prometheus_transport.go` |
+| 5. seed key, log fields | not started | |
+| 6. CL1 render script | not started | |
+| 7. kind e2e (two ScaledObjects, no cluster-scoped objects; pool-selected supply) | not started | |
+
+**Step 1, as built.** Finding first: the SLO analyzer only observes (`steadystate.eligibleEntries` drops it), so a TPOT
+objective sizes replicas only through the saturation analyzer: the k2 bound at the objective
+(`k2-batch-held-at-itl-target`, on) and the planner fill (`decode-at-planner-fill`, off in the controller). So the
+switch is one name in both packages (`saturation.SwitchTPOTAnalyticTail`, `slo.SwitchTPOTAnalyticTail`, a test holds
+them equal; one `LLMSM_ANALYZER_SWITCHES` entry sets both), off from both constructors, on in `PlannerSwitches`.
+
+- Config: `slo.tpot.percentile` (50-99) is now accepted (was a validation error); `SLOPolicy.TPOTPercentile()`, 0 for
+  the mean. With a percentile the SLO analyzer judges the objective at that percentile of the router's TPOT
+  histogram (statistic `p95`), as TTFT.
+- Controller: with the switch on and a percentile set, each decode replica is sized at
+  `AnalyticTail.MeanFor(target)` (line A/B, the replica's KV capacity over the busiest-rank ratio, the fleet's KVreq and
+  output, k from `EngineParams.SpeculativeTokens`, accepted from `ReplicaMetrics.SpecAcceptedPerStep`). Test: the
+  mean-target fill equals the fill `RateForTPOT` finds with `TPOTRatio.Analytic` at the percentile (1e-6), so the
+  controller and planner size alike. The SLO analyzer's observed price reads the same mean.
+- Planner: `--tpot-analytic-tail` (default off, see below); `--assume-tpot-ratio` still wins.
+  `VariantState.SpecAccepted` added (the step-budget mix's measured acceptance). With the flag on (it is off by default now, so
+  no golden moves on the branch), the moves, all explained by the switch, were: `at-replicas-{staircase,staircase.json,over,decode-only,shapes}`: TPOT p90 was "TPOT bucket too wide"
+  (host-bound coarse bucket), now priced (e.g. 3.93/4.69 ms, 7.55/8.89 ms), flag `CoarseTPOTBucket` replaced by
+  `AnalyticTPOTTail`. New golden `replicas-to-slo-no-histogram-analytic` (answers where the recording has no TPOT
+  histogram); the refusal goldens/exit-code cases pass `--tpot-analytic-tail=false` and the analytic ones `--tpot-analytic-tail`. Not wired: `whatifapi`
+  (API/serve figures through `ModelRatio`) and `freeze.go`'s own replicas query.
+- Docs: `configuration-advanced.md` (switch row, `PROMETHEUS_QUERY_NAMESPACE` row), `scaling-policy.md`,
+  `latency-definitions.md`, `prometheus.md` (statistic label).
+
+**Step 2, not done, why.** The research bug was a flat pull that dropped the link capacity C. Go has no flat pull: the
+PS pull stage (`ttft_ps.go` `psStages`) charges contention at the lone-pull rate (`lam/D * I * xfer`, i.e. C = R),
+the conservative extreme. Swapping in `GateRow.Hold` (C >= R) lowers the pull wait wherever C is identified: a model
+change, not a bug fix, so it needs a switch and a scored check. The onset `GateOnset` is the router v1.0.0 credit
+model, while Go's decode onset is the v0.11 queue-score model (`decodeScoreTail`); v1.0.0 is handled by
+`RouterWaitInPrefill`. Neither path sizes in the controller today (`slo-ttft-sizes-prefill` off), so CL1 is not
+affected. Proposed: a switch `ttft-pull-link-capacity` reading C from `KVTransfer.Full` in `psStages`, scored on the
+TTFT goldens.
+
+**ALWAYS ANSWER (coordinator, user rule, 2026-12-08).** Every Go path returns a number plus a flag: the replica
+sizer, the forward / what-if latency, and the planner; `Contract` wraps all of them, not only the sizer.
+Non-convergence falls back to bisection, then the bracket's safe end. Add a test that sweeps loads to well past
+saturation and asserts no refusal and no NaN on any path. Not started. Where to start: `whatif` already has
+`AlwaysAnswer` / `AnsweredRefusal` (slo `SwitchAlwaysAnswer`, planner-only) and `ContractTriggers` maps
+`AnsweredRefusal` to extrapolated; the controller sizer abstains (`ReasonNoData`, `SLOSourceInfeasible`) and the
+saturation path refuses into k1/k2 (`fillRefusal`). `MeanFor` already bisects; `GateOnset` returns `lamMax` (safe
+end) with no root.
+
+**B6 (dataset-kind audit, `release-tools/sweep1127/review-1209/model/meth/AUDIT-KINDS.md`; keys in
+`model/learn/KEYS-from-meth.md`): first post-CL1 item, not small.** The k2/mu learned-state keys
+(`saturation/keys.go:45-103`) lack engine version, prefix caching, speculative config, DP/EP, chunk cap, connector
+and router gate regime; the compatible-variant max clamp has no completeness gate; the accelerator memo can pool H100
+with H200. Proposed physics key: model, GPU, TP/DP/EP per role, engine version family, speculative config, P/D
+topology + connector, router gate regime; config inputs (budget B, chunk cap, max_num_seqs, caching) read per
+question. **Reuse, do not rewrite:** the user's local branch `feat/engine-config-identity` (main checkout, head
+`f1237b891` "learned-state reuse is opt-in") already has an engine-configuration fingerprint and the key around it
+(`cb8e989cb`), a shared fitted line (`8cd3fcd65`), a reuse opt-out switch (`6b42b17d6`, `f1237b891`), and a reverted
+`Complete()` gate (`a5f06137a`, reverted in `4e6291573`). Start by diffing that branch's key against the physics key
+above. The seed key (step 5) must use the same key; so it waits on B6, or is keyed with the fingerprint from that
+branch if it lands first.
+
+**Entity audit against the user rule (2026-12-08: everything inside the existing learners and analyzers; no new
+packages, components, learner types, analyzer kinds or metric families).** This session added no package, learner,
+analyzer or metric family. Its additions sit on existing entities: the switch goes through the analyzer-switch
+mechanism (`switchFields`, `PlannerSwitches`); the TPOT percentile reuses `SLOObjective.Percentile`; `SpecAccepted`
+is a field of the existing `VariantState`; the planner flag uses the existing flag set; `namespaceRoundTripper` is a
+transport wrapper beside the existing `bearerTokenRoundTripper`, behind one environment key. **Not yet folded (next
+session):** the first session's whatif types (`AnalyticTail`, `SpecDecode`, `GateRow`, `ContractAnswer` /
+`ContractFlag`, `InflightState` / `InflightTail` / `SurvivorLaw` / `DecodeStepLaw`) are new types in the existing
+model package. Proposed folds: `AnalyticTail` into `TPOTRatio` (it already rides on `TPOTRatio.Analytic`; make the
+fields `TPOTRatio`'s and drop the type), `SpecDecode` into `StepBudgetMix` (already carries `Accepted`, add k);
+`GateRow` into `KVTransfer` (tau, R, C are its fields); the contract flags into `Flag` / `Basis` (the existing answer
+and flag fields); the C29 types into the existing decode learner's state. Each fold is a rename with the parity tests
+as the guard; the table below then shrinks to the residue.
+
+**Verified this session** (WSL, GOMAXPROCS 4, on the Windows worktree): config 339/339 specs; prometheus 7 passed;
+slo targeted (TPOTAnalyticTail, Judge, Switch) 39 passed; saturation targeted (TPOTAnalyticTail, PlannerSwitches,
+K2BatchAtITLTarget, DecodeAtPlannerFill) 39 passed; learnreplay switch-row tests 3 passed. The learnreplay `Switch`
+regex as a whole runs past 10 min (heavy goldens): use the narrow regex. Full planner suite: see the commit message.
+
+**Planner CLI default, corrected.** With the CLI's percentile figures on the analytic tail by default, the full planner
+suite moved beyond the goldens: `TestBacktestGolden` (q32-split), `TestBacktestAPIParity` (the API path is not wired),
+`TestEngineTPOT_*`, and `TestStaircaseQ32_TheErrorsAreFrozen` and its siblings (frozen scores). So the replay's
+analyzers run the switch on (`PlannerSwitches`), but the CLI flag `--tpot-analytic-tail` defaults **off** until the
+`whatifapi` path is wired and a scored check passes; the analytic goldens pass the flag explicitly.
+
+## 6. Release path: CL1 runs v0.15.0-rc1 (coordinator, 2026-12-08)
+
+The CL1 controller is a release of llm-d-scaling-manager, `v0.15.0-rc1`, built by the repo's CI from main and pushed
+to the standard registry; not a side image. Path: PRs from `feat/model-port-cl1`, then a batch merge branch, then the
+rc tag. Two review rounds per PR, the PR template, switches off in the controller where the rule requires. No new
+issues: reference #169 (planner fixes into the controller), #540 (shared evidence, closed), #440 (predicted
+TTFT/TPOT), #229 (burst horizon), #551 (closed-loop replay), #587 (mix as input), #672 (chunk parser). PR bodies are
+prepared as files and not pushed until the coordinator confirms.
+
+| PR | Content | Issues |
+|---|---|---|
+| A | whatif model port + parity tests (`412dbdec3`, `f8bde6bbf`) | #169, #440 |
+| B | chunk-cap parser (`5619ab5b4`) | #672 |
+| C | `slo-tpot-analytic-tail` + TPOT percentile objective (this session) | #169, #440 |
+| D | `PROMETHEUS_QUERY_NAMESPACE` (this session) | (none; tenancy port) |
+| E (to do) | always-answer contract on every path + sweep test | #169 |
+| F (to do) | seed key on the snapshot/restore path; log fields | #540, #551, #587 |
+| G (to do) | CL1 render script (`hack/`) + kind e2e with two ScaledObjects | #551 |
+
+**Does it fit Dec 11 12:00Z? Not with everything.** Working back: rc tag needs the batch merge green on CI (about 2 h
+of CI plus a cluster run) by Dec 11 ~08:00Z; two review rounds per PR need about half a day each; so PRs must be open
+by Dec 10 ~08:00Z. A-D are written (C, D need their PR bodies and reviews). E (all paths, sweep test) is about 1 day,
+F (seed key) about 1 day, G about half a day, and B6 (key identity) is post-CL1. A-D + G fit; E and F do not both fit
+unless worked in parallel by two agents from Dec 9 morning. Smallest viable rc: A-D + G, with the line warming online
+(10-15 min estimate, unmeasured) and the contract flag absent from the log.
 
 ## Entities added
 
