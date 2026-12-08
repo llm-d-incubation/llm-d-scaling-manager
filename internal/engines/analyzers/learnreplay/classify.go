@@ -185,8 +185,7 @@ var valueRules = map[string]rule{
 	"BorrowNamespaces": rename("ns"), "ClusterNamespaces": rename("ns"), "Exclude": rename("ns"),
 	// A pooled decode window's model is a model id. Its run is named by a
 	// time (saturation.PriorWindowSnapshot.RunStart), which the export keeps.
-	"PriorWindows.Model": rename("model"),
-	"ModelID": rename("model"), "ModelName": rename("model"), "ModelPath": rename("model"),
+	"ModelID": rename("model"), "ModelName": rename("model"), "ModelPath": rename("model"), "PriorWindows.Model": rename("model"),
 	// Variant and Donor hold a composite key in some events.
 	"VariantName": rename("variant"), "Variants": rename("variant"),
 	"Variant": {classComposite, "variant"}, "Donor": {classComposite, "variant"},

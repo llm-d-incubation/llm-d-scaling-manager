@@ -25,7 +25,7 @@ const longKV = 100_000.0
 // 20 or more, so the window identifies eps (itl.SequenceReadings.SingleStepShare).
 func stepShareRows(variant string, eps float64) []domain.ReplicaMetrics {
 	const b, c = 0.010, 0.0002
-	var rows []domain.ReplicaMetrics
+	rows := make([]domain.ReplicaMetrics, 0, 15)
 	for _, n := range []float64{1.0, 1.1, 1.2, 20, 22, 24, 26, 28, 30, 32, 34, 36, 38, 40, 42} {
 		t := b*(1-eps*itl.SingleStepFraction(n)) + c*n
 		rows = append(rows, domain.ReplicaMetrics{VariantName: variant, AvgITL: t, AvgITLKnown: true,
