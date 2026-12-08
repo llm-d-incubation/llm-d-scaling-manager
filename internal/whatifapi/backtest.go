@@ -2828,7 +2828,9 @@ func scoredPoint(p BacktestPoint, meas *float64, requests, top float64, why stri
 		p.Measured = meas
 	}
 	switch {
-	case pred.Value == nil:
+	case pred.Value == nil, pred.PastKnee():
+		// A figure past the knee is a lower bound standing in for a
+		// Saturated refusal (whatif.PastKnee): scored as the refusal.
 		p.Unscored = UnscoredRefused
 	case slices.Contains(pred.Flags, string(whatif.LatencyUnbounded)):
 		p.Unscored = UnscoredLatencyUnbounded
@@ -3077,9 +3079,9 @@ func scoreOf(q float64, steps []BacktestStep, points func(BacktestStep) []Backte
 			if p.SameBucket && p.MeasuredBucket != nil {
 				sc.noteSameBucket(*p.MeasuredBucket)
 			}
-			if r := p.Predicted.Refused; r != nil {
-				sc.Refused[r.Reason]++
-				if lo, hi, ok := measuredRange(p); r.Reason == string(whatif.Saturated) && ok {
+			if reason, ok := refusedReason(p.Predicted); ok {
+				sc.Refused[reason]++
+				if lo, hi, ok := measuredRange(p); reason == string(whatif.Saturated) && ok {
 					if sc.PastKnee == nil {
 						sc.PastKnee = &Band{Lo: lo, Hi: hi}
 					}
