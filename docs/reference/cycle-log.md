@@ -109,7 +109,8 @@ One line per model, after the optimizer chose each variant's replica target.
 2026-10-14T09:12:03.540Z  INFO  scaling-decision  {"modelID": "my-model", "namespace": "default",
   "decisions": [{"name":"primary","curr":1,"tgt":2,"action":"scale-up"},
                 {"name":"v2","curr":3,"tgt":3,"action":"no-change","atMax":true},
-                {"name":"v3","curr":1,"tgt":1,"action":"no-change","limitedBy":"team-quota"}]}
+                {"name":"v3","curr":1,"tgt":1,"action":"no-change","limitedBy":"team-quota"}],
+  "rate": 12.5, "meanPromptTokens": 2048, "meanOutputTokens": 256, "degradedPods": "unknown"}
 ```
 
 | Field | Description |
@@ -123,6 +124,9 @@ One line per model, after the optimizer chose each variant's replica target.
 | `decisions[].atMax` | `true` when the target is the variant's `maxReplicaCount`; absent otherwise. Same as `llmsm_variant_at_max_replicas` |
 | `decisions[].limitedBy` | what held the variant's scale-up back this cycle: a limiter entry's name, `gpu-limiter` for the physical limiter, `node-fit`, `pd-pair-borrows-whole` or `lender-cannot-reclaim`. Absent when nothing did. The same name as the `ResourceConstrained` Event and the `limiter_name` label of `llmsm_decisions_limited_total` |
 | `decisions[].limitedByAlso` | the other limiters that held it back exactly as tightly, in the `limiters:` order; absent when one did alone. The Event names them too; the metric label carries `limitedBy` alone |
+| `rate` | the model's request rate at the router, requests per second, that the decision was made at. `0` when the router reports none |
+| `meanPromptTokens`, `meanOutputTokens` | the traffic mix: mean prompt and output tokens per request across the model's replicas, weighted by each replica's request rate. Prefill replicas are left out of the output mean. `0` when no replica reports one |
+| `degradedPods` | how many of the model's Pods are degraded (Ready but serving slowly). Always `unknown` in this release: no detector counts them yet |
 
 ### `throughput-demand-floor`
 

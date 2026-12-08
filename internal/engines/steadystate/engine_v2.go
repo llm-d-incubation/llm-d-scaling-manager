@@ -27,6 +27,7 @@ import (
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/logging"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/metrics"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/capacity"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/fleet"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/utils"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/utils/scaletarget"
 	llmdvariant "github.com/llm-d-incubation/llm-d-scaling-manager/internal/variant"
@@ -1575,7 +1576,33 @@ func (e *Engine) collectV2ModelRequest(
 		RoleWiseScaleDown: e.analyzers.saturationCaps().roleWiseScaleDown(),
 		// The policy's bound on that shed, read only with the switch on.
 		RoleWiseShedFraction: config.RoleWiseShedFraction(),
+		// The load, for the scaling-decision line.
+		ArrivalRate:      arrivalRate,
+		MeanPromptTokens: meanPromptTokens(replicaMetrics),
+		MeanOutputTokens: meanOutputTokens(replicaMetrics, variantMetadata),
 	}, nil
+}
+
+// meanPromptTokens is the prompt length the fleet served, request-weighted
+// over the replicas the analyzers read it from (warm-pool bridges left out),
+// as the saturation analyzer reads it (servedPromptLength).
+func meanPromptTokens(replicas []domain.ReplicaMetrics) float64 {
+	return fleet.Mean(replicas,
+		func(rm domain.ReplicaMetrics) float64 { return rm.AvgInputTokens },
+		func(rm domain.ReplicaMetrics) bool { return !rm.FromWarmPool })
+}
+
+// meanOutputTokens is the output length the fleet served, request-weighted
+// over the replicas that generate output: a prefill replica completes each
+// request after one token, which is the role, not the workload
+// (fleetOutputLength in the saturation analyzer).
+func meanOutputTokens(replicas []domain.ReplicaMetrics, variantMetadata []domain.VariantMetadata) float64 {
+	byName := metadataByVariant(variantMetadata)
+	return fleet.Mean(replicas,
+		func(rm domain.ReplicaMetrics) float64 { return rm.AvgOutputTokens },
+		func(rm domain.ReplicaMetrics) bool {
+			return domain.CanonicalRole(byName[rm.VariantName].Role) != domain.RolePrefill
+		})
 }
 
 // eligibleEntries is the entries of namedResults the composite may size
@@ -1979,6 +2006,10 @@ func logAnalyzerResult(ctx context.Context, modelID, namespace string, nr alloca
 	logger.Info("analyzer-result", kv...)
 }
 
+// degradedPodsUnknown is the scaling-decision line's degradedPods while no
+// detector counts them: "unknown", never a 0 that would read as "none".
+const degradedPodsUnknown = "unknown"
+
 // logScalingDecisions emits one INFO "scaling-decision" line per model after
 // the optimizer has produced per-variant decisions. borrowed, non-nil while
 // the cycle counts Kueue borrowing, is per "namespace/model" the GPUs the
@@ -2072,6 +2103,15 @@ func logScalingDecisions(
 			"modelID", req.ModelID,
 			"namespace", req.Namespace,
 			"decisions", entries,
+			// The load the decision was made at: the router's request rate
+			// (req/s) and the fleet's mix, mean prompt and output tokens per
+			// request, 0 where nothing was read.
+			"rate", req.ArrivalRate,
+			"meanPromptTokens", req.MeanPromptTokens,
+			"meanOutputTokens", req.MeanOutputTokens,
+			// No detector tells a degraded Pod (Ready, serving slowly) from a
+			// healthy one yet, so the count is not known.
+			"degradedPods", degradedPodsUnknown,
 		}
 		if borrowed != nil {
 			kv = append(kv, "borrowed", borrowed[req.Namespace+"/"+req.ModelID])
