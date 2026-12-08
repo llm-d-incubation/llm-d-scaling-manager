@@ -262,6 +262,7 @@ func loadConfig(cfg *Config, flagSet *flag.FlagSet, configFilePath string, setti
 		learnedBucketRetention: learnedHorizon(ctrl.Log, "LEARNED_STATE_BUCKET_RETENTION",
 			v.GetString("LEARNED_STATE_BUCKET_RETENTION"), v.GetDuration("LEARNED_STATE_BUCKET_RETENTION")),
 		learnedStateSnapshot: v.GetBool("LEARNED_STATE_SNAPSHOT"),
+		learnedStateSeed:     strings.TrimSpace(v.GetString("LEARNED_STATE_SEED")),
 		kedaHPARepair:        v.GetBool("KEDA_HPA_REPAIR"),
 		dsetRoleWriter:       v.GetBool("DSET_ROLE_WRITER"),
 		kedaNamespace:        v.GetString("LLMSM_KEDA_NAMESPACE"),

@@ -558,7 +558,8 @@ across a restart, are otherwise visible only in the logs.
   - `args`: the arguments matched on another engine image; everything but the ITL baseline was restored;
   - `prior`: the arguments differed; the measured capacity was kept as a lower-only figure (`P2-prior`), and the old saturated throughput holds the throughput floor hold-only -- it may keep the fleet, never grow it -- for at most 30 minutes plus 6 hours of serving;
   - `incomplete`: the configuration could not be read completely; the measured capacity and saturated throughput were kept as the variant's own when it runs the same unread configuration it was saved under, and otherwise as for `prior`; nothing, when the snapshot recorded no engine arguments for the variant;
-  - `differs`: a snapshot from an older release whose configuration differs; only the measured capacity was kept, as a lower-only figure.
+  - `differs`: a snapshot from an older release whose configuration differs; only the measured capacity was kept, as a lower-only figure;
+  - `seed-ignored`: entries from the seed ConfigMap (`LEARNED_STATE_SEED`) whose engine configuration is not the one the variant runs, whole and read completely; nothing was kept. A seed that matches counts as `whole`.
 - **Use Case**: After a restart, `incomplete` or `differs` well above `whole` and `args` means the snapshot was mostly kept as lower-only figures -- flags the controller cannot resolve, or an upgrade that changed how configurations are identified. Many `prior` means many rollouts while the controller was down ([troubleshooting](troubleshooting.md#capacity-priced-high-after-a-restart)).
 
 ### `llmsm_learned_state_snapshot_bytes`, `llmsm_learned_state_snapshot_budget_bytes`, `llmsm_learned_state_snapshot_dropped_entries`

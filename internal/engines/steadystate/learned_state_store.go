@@ -125,6 +125,11 @@ type learnedStateStoreState struct {
 	// "" when it last worked (reportLearnedStateErr).
 	lastReadErr  string
 	lastWriteErr string
+	// seedDone is set once the seed ConfigMap (LEARNED_STATE_SEED) has been
+	// read -- restored, rejected or absent; seedLastTry paces the retries of
+	// a read that failed.
+	seedDone    bool
+	seedLastTry time.Time
 }
 
 // learnedStater is the part of the saturation analyzer the store needs, one
@@ -205,7 +210,13 @@ func (e *Engine) readLearnedState(ctx context.Context) (*corev1.ConfigMap, error
 // at most learnedStateBoundHold, the analyzer's lower bounds are held: a
 // cycle in between would arm one the restore then kept over the stored one.
 func (e *Engine) restoreLearnedState(ctx context.Context, now time.Time) {
-	if e.Config == nil || !e.Config.LearnedStateSnapshotEnabled() {
+	if e.Config == nil {
+		return
+	}
+	if !e.Config.LearnedStateSnapshotEnabled() {
+		// No memory of its own to restore first: the seed, when there is
+		// one, is all there is.
+		e.restoreLearnedStateSeed(ctx, now)
 		return
 	}
 	st := &e.learnedState
@@ -236,6 +247,9 @@ func (e *Engine) restoreLearnedState(ctx context.Context, now time.Time) {
 	// Released before this cycle's analysis, which runs after the restore
 	// below.
 	analyzer.HoldLowerBounds(false)
+	// The seed after the controller's own snapshot, whatever became of it:
+	// a variant the snapshot restored keeps its own entries.
+	defer e.restoreLearnedStateSeed(ctx, now)
 	if cm == nil {
 		logger.Info("Learned state: no snapshot to restore", "configMap", learnedStateConfigMap)
 		return
@@ -280,17 +294,125 @@ func (d learnedStateDoc) rejected() string {
 	return ""
 }
 
+// restoreLearnedStateSeed reads the seed ConfigMap (LEARNED_STATE_SEED) once
+// and restores it through the same path as the snapshot, marked a seed
+// (saturation.LearnedState.Seed): read-only -- nothing is ever written to
+// it -- and per variant only under the whole engine configuration it was
+// fitted under; a variant running any other is ignored and logged by the
+// analyzer on its first cycle (seed-ignored). Online learning continues on
+// top: what the seed installed is learned state like any other from then on,
+// and is kept in the controller's own snapshot when that is on.
+//
+// The document is the snapshot's (learnedStateDoc, under the same data key),
+// so a snapshot ConfigMap from another run serves as a seed, as does one
+// `capacity-planner seed` writes. Its writer is not checked: a seed comes
+// from elsewhere by design. Its digest is logged, so a run names the seed
+// it started from.
+func (e *Engine) restoreLearnedStateSeed(ctx context.Context, now time.Time) {
+	st := &e.learnedState
+	name := e.Config.LearnedStateSeed()
+	if name == "" || st.seedDone {
+		return
+	}
+	analyzer := e.analyzers.saturationCaps().learned
+	if analyzer == nil {
+		return
+	}
+	if !st.seedLastTry.IsZero() && now.Sub(st.seedLastTry) < learnedStateInterval {
+		return
+	}
+	st.seedLastTry = now
+	logger := ctrl.LoggerFrom(ctx).WithName("learned-state").WithValues("seedConfigMap", name, "namespace", config.SystemNamespace())
+	var cm corev1.ConfigMap
+	err := e.learnedStateReader().Get(ctx, client.ObjectKey{Namespace: config.SystemNamespace(), Name: name}, &cm)
+	switch {
+	case apierrors.IsNotFound(err):
+		st.seedDone = true
+		logger.Info("Learned state: the seed ConfigMap does not exist; nothing seeded")
+		return
+	case err != nil:
+		// Retried: a Forbidden or a network error is not an absent seed.
+		e.metricsEmitter.IncLearnedStateSnapshotError(metrics.LearnedStateOpRead)
+		logger.Error(err, "Learned state: could not read the seed; retrying")
+		return
+	}
+	st.seedDone = true
+	raw, ok := cm.Data[learnedStateKey()]
+	if !ok {
+		logger.Info("Learned state: the seed holds no document of this version; nothing seeded",
+			"version", learnedStateVersion)
+		return
+	}
+	sum := sha256.Sum256([]byte(raw))
+	logger = logger.WithValues("seedDigest", hex.EncodeToString(sum[:]))
+	var doc learnedStateDoc
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+		e.metricsEmitter.IncLearnedStateSnapshotError(metrics.LearnedStateOpRead)
+		logger.Error(err, "Learned state: the seed could not be read; nothing seeded")
+		return
+	}
+	if doc.Version != learnedStateVersion {
+		logger.Info("Learned state: seed not restored", "reason",
+			fmt.Sprintf("version %d, this controller reads %d", doc.Version, learnedStateVersion))
+		return
+	}
+	doc.State.Seed = true
+	rep := analyzer.RestoreLearnedState(doc.State)
+	logger.Info("Learned state: seed restored; each variant's entries are installed on its first cycle, only under the engine configuration they were fitted under",
+		"writtenAt", doc.WrittenAt, "writer", doc.Writer.Identity,
+		"pendingVariants", rep.PendingVariants, "itlLines", rep.ITLLines, "seedSkipped", rep.SeedSkipped,
+		"aged", rep.Aged, "unusable", rep.Unusable, "unattributable", rep.Unattributable,
+		"startKeys", rep.StartKeys)
+}
+
+// LearnedStateSeedConfigMap is a seed ConfigMap (LEARNED_STATE_SEED) named
+// name in namespace holding s, as the controller reads one: the snapshot's
+// document, written by identity at at. A document over the snapshot's own
+// bound is an error, not trimmed: a seed is read whole or not at all.
+func LearnedStateSeedConfigMap(name, namespace, identity string, s saturation.LearnedState, at time.Time) (*corev1.ConfigMap, error) {
+	s.Seed = true
+	raw, err := json.Marshal(learnedStateDoc{
+		Version:   learnedStateVersion,
+		WrittenAt: at,
+		Writer:    learnedStateWriter{Namespace: namespace, Identity: identity},
+		State:     s,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > learnedStateMaxBytes {
+		return nil, fmt.Errorf("the seed is %d bytes, over the %d-byte bound a learned-state document is held to", len(raw), learnedStateMaxBytes)
+	}
+	return &corev1.ConfigMap{
+		TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "ConfigMap"},
+		ObjectMeta: metav1.ObjectMeta{
+			Name: name, Namespace: namespace,
+			Labels: map[string]string{"app.kubernetes.io/component": "learned-state-seed",
+				"app.kubernetes.io/part-of": "scaling-manager"},
+		},
+		Data: map[string]string{learnedStateKey(): string(raw)},
+	}, nil
+}
+
 // writeLearnedState writes the learned state, at most once per interval and
 // only when it changed.
 func (e *Engine) writeLearnedState(ctx context.Context, now time.Time) {
-	if e.Config == nil || !e.Config.LearnedStateSnapshotEnabled() {
+	if e.Config == nil {
+		return
+	}
+	snapshot := e.Config.LearnedStateSnapshotEnabled()
+	if !snapshot && e.Config.LearnedStateSeed() == "" {
 		return
 	}
 	st := &e.learnedState
 	// Every cycle, not every interval: the restores the analyzer decided this
-	// cycle are counted in this cycle's scrape.
+	// cycle are counted in this cycle's scrape. A seed's too, with the
+	// snapshot off.
 	if a := e.analyzers.saturationCaps().learned; a != nil {
 		e.metricsEmitter.AddLearnedStateRestores(a.TakeRestoreOutcomes())
+	}
+	if !snapshot {
+		return
 	}
 	if !st.restored || (!st.lastWrite.IsZero() && now.Sub(st.lastWrite) < learnedStateInterval) {
 		return
