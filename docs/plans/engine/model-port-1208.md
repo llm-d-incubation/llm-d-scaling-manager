@@ -137,7 +137,7 @@ learned-state seed key; put rate, mix and degraded pods on `scaling-decision`; b
 | 3. Contract on the sizer, flag on `scaling-decision` | not started; widened by the coordinator (ALWAYS ANSWER, below) | |
 | 4. C29 input from `OutputTokensBuckets` | not started | |
 | 5. `namespace=` key | **done** (`PROMETHEUS_QUERY_NAMESPACE`) | `internal/prometheus/prometheus_transport.go` |
-| 5. seed key, log fields | not started | |
+| 5. seed key, log fields | **done** (PR F, `docs/plans/engine/pr-F-body.md`) | `LEARNED_STATE_SEED`, `learned_state_store.go`; `scaling-decision` fields; `capacity-planner seed` |
 | 6. CL1 render script | not started | |
 | 7. kind e2e (two ScaledObjects, no cluster-scoped objects; pool-selected supply) | not started | |
 
@@ -259,3 +259,7 @@ unless worked in parallel by two agents from Dec 9 morning. Smallest viable rc: 
 | `whatif.ContractAnswer`, `ContractFlag`, `Contract`, `ContractTriggers` | the existing flags qualify a rate; nothing gave a count with one of the four contract flags |
 | `whatif.InflightState`, `InflightRequest`, `DecodeStepLaw`, `InflightTail`, `SurvivorLaw` | no measured-state forecast existed; `DecodeStepLaw` is the per-sequence step law the C29 reference states (the existing `itl.Model` is per fill) |
 | `EngineParams.LongPrefillTokenThreshold`, `MaxNumPartialPrefills`, `PrefillChunking` | the flags were not read at all |
+| PR F: config key `LEARNED_STATE_SEED` | a seed is a second document from another run; the snapshot key is a switch for the controller's own memory and names no ConfigMap |
+| PR F: `LearnedState.Seed`, `RestoreReport.SeedSkipped`, `RestoredVariant.Seed`, outcome `seed-ignored` | fields and a label value on the existing snapshot path; the seed is restored by `RestoreLearnedState`, keyed by the existing `Config` fingerprint, so a replay of a recording reads the mark from the document |
+| PR F: `ModelScalingRequest.ArrivalRate`, `MeanPromptTokens`, `MeanOutputTokens` | the `scaling-decision` line is built from the requests; the load was read for the analyzers and not carried past them |
+| PR F: `capacity-planner seed`, `learnreplay.LearnedStateFrom`, `steadystate.LearnedStateSeedConfigMap` | a subcommand of the existing CLI over the existing replay and the controller's own export (`ExportLearnedState`) and document; no other command writes learned state |
