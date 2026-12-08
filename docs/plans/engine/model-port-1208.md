@@ -249,6 +249,53 @@ F (seed key) about 1 day, G about half a day, and B6 (key identity) is post-CL1.
 unless worked in parallel by two agents from Dec 9 morning. Smallest viable rc: A-D + G, with the line warming online
 (10-15 min estimate, unmeasured) and the contract flag absent from the log.
 
+## 7. C36 in Go (branch `feat/cl1-c36`, PR H)
+
+C36 (adopted 2026-12-08) replaces C31: one decode mean for the forward and the inverse, C26's analytic ratio on
+it, and the margins m90 0.044 / m95 0.0535. Reference `dt36/mod/jf_c36.py`; analyzer split audit in
+`analyzer-split-1208.md`.
+
+**Go equivalents of the reference's mean terms.** The reference's capped window law (`dmodel.Window.tpot`, phi = s =
+rho = 1, c = 0) is the `whatif.Decode` law: `Line.B` = a, `Line.A` = b x capacity, `HeldBefore` = delta x p, the slots =
+min(max_num_seqs, KV / KVreq). So Go already prices one mean: the planner's inverse (`RateForTPOT`,
+`fillForTPOTRead`) is the root of its forward (`SLOAtReplicas`), and the controller's sizer (`MeanFor`) and its
+predicted ITL both read the raw line. The R29-1 fitted delta is `Decode.HeldBefore` (planner-only,
+`decode-residence-pull`; one `Decode` for forward and inverse); MRES10's measured/fitted split has no Go counterpart.
+X30's shape-transfer prior is the line by KV fill (per-token cost in KV units) plus `DecodeClassPrior`.
+
+**Changes, under `slo-tpot-analytic-tail` (no new switch: every move is inside its scope).**
+- Margins 0.044 / 0.0535 (`TailMarginP90/P95`).
+- The forward reads the tail at m = 0 (`AnalyticTail.Centre`): the planner's `replicas-to-slo` (and the API's TPOT at a
+  rate); the inverse (`slo-to-rate`, the controller's mean target) keeps m_q.
+- The planner's tail counts running sequences at the Decode's own KV a request (`pv.decode.KVPerRequest`, the
+  measured resident KV), not the shape's, so R_q reads the sequences the forward's fill holds.
+
+**Bug fixes (a) and (b), no switch.** `SLOAtReplicas` refused a rate at or past the knee, and one no fill carries
+(the closed form's denominator at or under 0: the reference's non-converging fixed point), and with it the TPOTs.
+Now the rate stays refused, and the mean and percentile TPOT are answered at the saturation fill (the batch held at
+the slots, or at a resource knee's fill), flagged `LatencyAtLeast`, `AnsweredRefusal`, `RefusedSaturated`
+(`PastKneeFlags`); `ContractTriggers` reads `RefusedSaturated` as infeasible. `whatif.PastKnee` says a figure is past
+the knee; the planner's report (`tpotMeets`, the SAT mark) and the API's concurrency read it, so a target is never
+judged met there. The prefill-share path answers the same way.
+
+**Goldens from the reference** (`goport/golden_c36.py` -> `internal/signals/whatif/testdata/c36_golden.json`,
+`TestC36Parity`): 4 fleets (1 pod from low load to past the knee, 3 pods batch-cap bound, 2 pods with a pre-decode
+residence, 8 pods long prompt), 40 forward figures (8 past the knee), floor, knee, 8 inverse rates and the mean at
+each: all within 1e-6 relative. **Negative control** on the parent (`c8d714f30`, the two helpers shimmed so it
+compiles): 25 failures (the margins, 6 of 8 inverse rates, all 8 past-knee forwards refused).
+
+**Goldens moved (all fix (a), the 100%-of-knee row):** `at-replicas-{staircase,staircase.json,decode-only,shapes,
+experimental-ttft}`, `lower-bound-knee-at-replicas`, `never-queued-at-replicas`: the TPOT at the knee was "saturated",
+now the saturation TPOT with the three flags; the mark stays SAT and "in system" stays unbounded.
+`replicas-to-slo-no-histogram-analytic`: TPOT p90 3.60 -> 3.51 ms, the forward at m = 0. No learner golden moves (the
+switch is off in the controller and no golden policy states a TPOT percentile).
+
+**C38 (coordinator, later 2026-12-08): not started, needs a decision.** The step term itself fits existing types (a
+field on `itl.Model` or `Decode` for the single-sequence intercept share eps, the pi1(Nbar) fixed point in
+`fillAtReplicaRate`). But eps is learned per window by an OLS on (1, -pi1, B) and pooled as the median over windows of
+other runs with the same hardware and model: a new learned quantity keyed by hardware x model, i.e. a new learner key
+(the B6 engine-configuration key, post-CL1). Per the brief, stopped and reported.
+
 ## Entities added
 
 | Entity | Why no existing one carries it |
@@ -263,3 +310,4 @@ unless worked in parallel by two agents from Dec 9 morning. Smallest viable rc: 
 | PR F: `LearnedState.Seed`, `RestoreReport.SeedSkipped`, `RestoredVariant.Seed`, outcome `seed-ignored` | fields and a label value on the existing snapshot path; the seed is restored by `RestoreLearnedState`, keyed by the existing `Config` fingerprint, so a replay of a recording reads the mark from the document |
 | PR F: `ModelScalingRequest.ArrivalRate`, `MeanPromptTokens`, `MeanOutputTokens` | the `scaling-decision` line is built from the requests; the load was read for the analyzers and not carried past them |
 | PR F: `capacity-planner seed`, `learnreplay.LearnedStateFrom`, `steadystate.LearnedStateSeedConfigMap` | a subcommand of the existing CLI over the existing replay and the controller's own export (`ExportLearnedState`) and document; no other command writes learned state |
+| `whatif.AnalyticTail.Centre`, `PastKneeFlags`, `PastKnee` (C36, PR H) | the tail had no m = 0 reading, and no flag set or predicate said a figure stands in for a Saturated refusal; the flags themselves are existing ones |

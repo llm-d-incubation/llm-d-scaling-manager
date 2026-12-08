@@ -311,7 +311,8 @@ const outputSpreadRun = "../../internal/engines/analyzers/learnreplay/testdata/g
 // A wider spread only ever lowers a rate and raises a TPOT, at every D and
 // wherever the batch cap or the band binds: the planner errs toward more
 // replicas, never fewer. D 1 is the shape as it was priced before ev-shindin/llm-scaling-manager#276. A
-// refusal promises nothing: a rate of 0, a TPOT with no bound.
+// refusal promises nothing: a rate of 0, a TPOT with no bound; so does a TPOT
+// past the knee.
 func TestOutputSpread_OnlyAsksForMoreReplicas(t *testing.T) {
 	price := func(d, outputTokens float64, cap int64) (knee, tpotRate, tpot float64) {
 		st := workedState(t)
@@ -328,8 +329,12 @@ func TestOutputSpread_OnlyAsksForMoreReplicas(t *testing.T) {
 			tpotRate = r.Value
 		}
 		tpot = math.Inf(1)
-		if at, ok := whatif.SLOAtReplicas(dec, whatif.ReplicasQuery{Rate: 1}).MeanTPOT.(whatif.Answer); ok {
-			tpot = at.Value
+		// Past the knee the TPOT is answered at saturation, a lower bound
+		// (whatif.PastKnee): no bound above, as a refusal.
+		if mt := whatif.SLOAtReplicas(dec, whatif.ReplicasQuery{Rate: 1}).MeanTPOT; !whatif.PastKnee(mt) {
+			if at, ok := mt.(whatif.Answer); ok {
+				tpot = at.Value
+			}
 		}
 		return knee, tpotRate, tpot
 	}

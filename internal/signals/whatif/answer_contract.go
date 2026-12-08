@@ -130,6 +130,12 @@ func ContractTriggers(flags []Flag) []ContractFlag {
 		}
 	}
 	for _, f := range flags {
+		// A figure standing in for a Saturated refusal is past what the
+		// replicas carry (PastKneeFlags): no count at that rate meets it.
+		if f == RefusedReason(Saturated) {
+			add(ContractInfeasible)
+			continue
+		}
 		switch f {
 		case ExtrapolatedFill, ExtrapolatedBelowFloor, BelowFittedBand, AnsweredRefusal, AtLeastFromKnee, SLOUnmetAtMax:
 			add(ContractExtrapolated)

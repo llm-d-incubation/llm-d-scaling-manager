@@ -118,8 +118,10 @@ func TestModelPortConstantsMatchReference(t *testing.T) {
 			t.Errorf("decay[%d] %v, reference %v", i, SpecTailDecay[i], d)
 		}
 	}
-	if TailMarginP90 != g.Constants.M90 || TailMarginP95 != g.Constants.M95 {
-		t.Errorf("C31 margins %v %v, reference %v %v", TailMarginP90, TailMarginP95, g.Constants.M90, g.Constants.M95)
+	// The fixture's margins are C31's; C36 replaced them, and
+	// TestC36Parity holds the constants to C36's reference.
+	if g.Constants.M90 != 0.0265 || g.Constants.M95 != 0.065 {
+		t.Errorf("fixture C31 margins %v %v, want 0.0265 0.065", g.Constants.M90, g.Constants.M95)
 	}
 	for name, pair := range map[string][2][]float64{
 		"gx40": {tailGX40[:], g.Quadrature.GX40}, "gw40": {tailGW40[:], g.Quadrature.GW40},

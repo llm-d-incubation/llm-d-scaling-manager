@@ -157,6 +157,9 @@ func TestConcurrencyAt(t *testing.T) {
 	for _, sat := range []struct{ ttft, tpot whatif.Result }{
 		{whatif.Unanswerable{Reason: whatif.Saturated, Detail: "no finite mean TTFT"}, tpot},
 		{ttft, whatif.Unanswerable{Reason: whatif.Saturated, Detail: "no decode fill"}},
+		// The mean TPOT answered past the knee, at saturation
+		// (whatif.PastKneeFlags): a lower bound, the queue still grows.
+		{ttft, whatif.Answer{Value: 0.03, Flags: whatif.PastKneeFlags()}},
 	} {
 		c = ConcurrencyAt(10, sat.ttft, sat.tpot, 101, 2, false)
 		assert.True(t, c.Unbounded)

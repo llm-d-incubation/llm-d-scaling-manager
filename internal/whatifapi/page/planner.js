@@ -89,6 +89,7 @@ const FLAG_WORDS = {
   HeldByDecodeAdmission: ["Decode admission's wait holds the prefill limit down: add a decode replica, not a prefill one.", "one more decode replica"],
   DecodeOnsetUnchecked: ["The decode gate's onset could not be placed: the answer may stand above it.", "price with the decode role"],
   AssumedTPOTRatio: ["The TPOT percentile is the mean times a ratio R_q you assumed.", "the router's per-request TPOT histogram (recorder R1)"],
+  AnalyticTPOTTail: ["The TPOT percentile is the mean times R_q from the decode's own state (its line, its fill and, on a speculating engine, the measured acceptance), not from a TPOT histogram; a replica answer adds a calibrated margin.", "nothing: it needs no histogram"],
   CoarseTPOTBucket: ["R_q was read off a histogram bucket wider than a quarter of the mean: the bucket grid sets it.", "finer TPOT histogram buckets"],
   EngineTPOTHistogram: ["R_q comes from the engine's TPOT histogram, not the router's.", "the router's per-request TPOT histogram"],
   MeanBoundedTPOTPercentile: ["R_q was read below its coarse histogram bucket's edge, at the most the window's mean allows: never below the true percentile, but still wide.", "finer TPOT histogram buckets"],

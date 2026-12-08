@@ -1961,6 +1961,17 @@ func withSeams(more, rows map[string][]string) map[string][]string {
 // test that holds the same on either side is a control, not a hold, and is
 // not listed here.
 var heldBy = map[string][]heldTest{
+	// The analytic TPOT tail (C36), one name in saturation and slo: each
+	// sizes or prices a percentile objective with the switch on and as a
+	// mean with it off; the model's parity with the C36 reference beside
+	// them.
+	saturation.SwitchTPOTAnalyticTail: {
+		{"../saturation", "TestTPOTAnalyticTail_SizesAtTheMeanThatMeetsThePercentile"},
+		{"../saturation", "TestTPOTAnalyticTail_PolicyPercentile"},
+		{"../slo", "TestTPOTAnalyticTail_MeanTarget"},
+		{"../slo", "TestTPOTAnalyticTail_SpeculatingReadsMeasuredAcceptance"},
+		{"../../../signals/whatif", "TestC36Parity"},
+	},
 	// llm-d-incubation/llm-d-scaling-manager#258: each fails with the switch
 	// off.
 	saturation.SwitchK2BatchAtITLTarget: {

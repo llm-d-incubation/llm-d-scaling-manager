@@ -708,7 +708,7 @@ func (r *reporter) sloAtRate(sf *servedFleet, rate float64, words bool) sloAt {
 	s := sloAt{met: true, known: true}
 	fold := func(label string, fig whatif.Result, target float64, met, known, onset bool) bool {
 		s.targetCount++
-		if u, ok := fig.(whatif.Unanswerable); ok && (u.Reason == whatif.Saturated || u.Reason == whatif.AboveDecodeOnset) {
+		if u, ok := fig.(whatif.Unanswerable); (ok && u.Reason == whatif.AboveDecodeOnset) || whatif.PastKnee(fig) {
 			s.saturated = true
 		}
 		missed := false
@@ -870,9 +870,13 @@ func (r *reporter) evaluateAt(np, nd int, rate float64, words bool) (fleetEval, 
 // roleDecodeWord is the decode role as the report names it.
 const roleDecodeWord = "decode"
 
-// tpotMeets reads a TPOT figure against a target: a refusal for saturation
-// is a known miss, any other an unknown.
+// tpotMeets reads a TPOT figure against a target: a refusal for saturation,
+// or a TPOT answered in its place (whatif.PastKnee), is a known miss, any
+// other refusal an unknown.
 func tpotMeets(r whatif.Result, target float64) (met, known bool) {
+	if whatif.PastKnee(r) {
+		return false, true
+	}
 	switch v := r.(type) {
 	case whatif.Answer:
 		return v.Value <= target, true

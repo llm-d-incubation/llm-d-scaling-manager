@@ -689,7 +689,7 @@ type TPOTRatio struct {
 	ByFill []FillRatio
 	// Analytic, when set, prices the percentile on the decode station's own
 	// state (decode_tail.go) in place of Value and ByFill: R_q exp(m_q) at
-	// every fill, the C31 margin included.
+	// every fill, the C36 margin included.
 	Analytic *AnalyticTail
 }
 
@@ -1005,6 +1005,10 @@ type DecodeSLO struct {
 // when asked, times R_q; it never beats the floor, ITL(lowestFill) (times
 // R_q). A fill below the band is flagged BelowFittedBand and read at the fill
 // itself for a measured intercept, at the band's bottom otherwise.
+//
+// At a rate at or past the knee, or one no fill carries, Rate is refused
+// Saturated and the TPOTs are answered at the saturation fill
+// (saturationFill), flagged PastKneeFlags: the forward never refuses.
 func SLOAtReplicas(d Decode, q ReplicasQuery) DecodeSLO {
 	// every refuses each asked-for field with u.
 	every := func(out DecodeSLO, u Unanswerable) DecodeSLO {
@@ -1039,15 +1043,29 @@ func SLOAtReplicas(d Decode, q ReplicasQuery) DecodeSLO {
 		rate, rateBy = q.Headroom*knee, []Bound{BoundOperatingPoint}
 	}
 	res := d.fillAtRate(rate)
-	if u, refused := res.(Unanswerable); refused {
-		return every(out, u)
-	}
-	k := res.(Answer).Value
+	var k float64
+	// past is the flags of a TPOT priced past the knee (PastKneeFlags), nil
+	// under it.
+	var past []Flag
 	// Every figure at the rate carries the loop's condition there, its own
-	// copy; it moves none of them.
+	// copy; it moves none of them. Past the knee there is none.
 	kappa := func() *float64 { return d.kappaAt(rate) }
-	out.Rate = Answer{Value: rate, Basis: Basis{Fill: k, KneeRate: knee, BoundBy: rateBy, Tier: d.Tier, Kappa: kappa()}}
-	mean := d.tpotAt(k, knee, one(), nil)
+	switch v := res.(type) {
+	case Answer:
+		k = v.Value
+		out.Rate = Answer{Value: rate, Basis: Basis{Fill: k, KneeRate: knee, BoundBy: rateBy, Tier: d.Tier, Kappa: kappa()}}
+	case Unanswerable:
+		if v.Reason != Saturated {
+			return every(out, v)
+		}
+		// The forward never refuses (C36, bug fixes (a) and (b)): the rate
+		// is not carried and stays refused, and the TPOTs are the ones the
+		// replica runs at saturation, its batch held at the slots.
+		out.Rate = v
+		k, past = d.saturationFill(), PastKneeFlags()
+		kappa = func() *float64 { return nil }
+	}
+	mean := d.tpotAt(k, knee, one(), slices.Clone(past))
 	mean.Basis.Kappa = kappa()
 	out.MeanTPOT = mean
 	if p := q.PercentileTarget; p != nil {
@@ -1061,12 +1079,51 @@ func SLOAtReplicas(d Decode, q ReplicasQuery) DecodeSLO {
 		if u != nil {
 			out.PercentileTPOT = *u
 		} else {
-			pt := d.tpotAt(k, knee, r, flags)
+			pt := d.tpotAt(k, knee, r, append(slices.Clone(past), flags...))
 			pt.Basis.Kappa = kappa()
 			out.PercentileTPOT = pt
 		}
 	}
 	return out
+}
+
+// PastKneeFlags is the flags of a TPOT question 2 prices at a rate the
+// replicas do not carry (SLOAtReplicas): LatencyAtLeast, since the TPOT at
+// saturation is a lower bound of one that a growing queue only lengthens,
+// and AnsweredRefusal with Refused<Saturated>, the refusal it stands in for,
+// which the answer contract reads as infeasible (ContractTriggers).
+func PastKneeFlags() []Flag {
+	return []Flag{LatencyAtLeast, AnsweredRefusal, RefusedReason(Saturated)}
+}
+
+// PastKnee reports whether r is a figure at a rate the replicas do not
+// carry: refused Saturated, or answered in place of that refusal
+// (PastKneeFlags). A target is never met there, whatever the figure reads:
+// the queue grows without bound.
+func PastKnee(r Result) bool {
+	switch v := r.(type) {
+	case Unanswerable:
+		return v.Reason == Saturated
+	case Answer:
+		return slices.Contains(v.Flags, RefusedReason(Saturated))
+	}
+	return false
+}
+
+// saturationFill is the fill a replica runs at once the fleet's rate is past
+// what it carries: k_full, the fill its slots occupy (the reference's batch
+// capped at min(max_num_seqs, KV / KVreq)), or, where a resource row sets
+// the knee under the slots (kneeBound), the fill that knee's rate holds.
+func (d Decode) saturationFill() float64 {
+	p := d.full()
+	knee, by := d.kneeBound()
+	if len(by) == 1 && by[0] == p.by {
+		return p.fill
+	}
+	if k, ok := d.fillAtReplicaRate(knee / float64(d.Replicas)); ok {
+		return k
+	}
+	return p.fill
 }
 
 // tpotAt is the TPOT at fill k, times R_q at that fill, never below the floor.

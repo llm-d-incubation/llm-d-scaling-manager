@@ -6,8 +6,8 @@ load seen       per cycle (1-minute rates): mean 31.59, p95 41.70, peak 43.24 r/
 SLO             TTFT p90 2000.0 ms (asked), TPOT mean 30.0 ms (asked)
 cell = TTFT p90 ms / TPOT mean ms @ the rate priced, r/s; - refused (the shape's table says why)
 mark = the SLO (TTFT p90 2000.0 ms (asked), TPOT mean 30.0 ms (asked)) at that rate: ok met, MISS missed, MISS* missed past the prefill flow-control onset (the router queues) though the figure is within, SAT saturated, ? not judged
-summary  50%                80%               100%            seen
-  load   737/3.9 @21.32 ok  -/7.5 @34.12 SAT  -/- @42.64 SAT  -/16.4 @41.64 SAT
+summary  50%                80%               100%               seen
+  load   737/3.9 @21.32 ok  -/7.5 @34.12 SAT  -/19.5 @42.64 SAT  -/16.4 @41.64 SAT
 verdicts
   load    UNDER-PROVISIONED: at the p95 less counting noise load of 41.6 r/s, the fleet runs past its operating point of 36.2 r/s (0.85 of its 42.6 r/s knee); needs 3 prefill + 3 decode (has 2 + 2), 5 decode if the decode knee reads 99% high; the same at f 1 to 1.5 (prefill f 1 assumed at 3 pods).
 
@@ -29,13 +29,13 @@ capacity            req/s     out tok/s   in system   bound by
 SLO vs load        r/s    TTFT p50/90 ms  TPOT mean/p90 ms            e2e mean (sum)  in system (mean)
   50% of knee      21.32  131.8/737.1     3.93/TPOT bucket too wide   1.07 s          23
   80% of knee      34.12  saturated       7.55/TPOT bucket too wide   saturated       unbounded
-  100% of knee     42.64  saturated       saturated                   saturated       unbounded
+  100% of knee     42.64  saturated       19.46/TPOT bucket too wide  saturated       unbounded
   load seen (98%)  41.64  saturated       16.42/TPOT bucket too wide  saturated       -
   condition: kappa 7.9 at the decode knee, 6.5 at load seen, past 4: a 1% error in the ITL line's slope moves the fill there about kappa% and the TPOT as much or more, so these figures rest mostly on the slope
 checks
   2 prefill + 2 decode  does not hold: 41.64 r/s is above 0.85 x the fleet knee 42.64 r/s = 36.25 r/s; TTFT p90 saturated misses 2000.0 ms; TPOT mean 16.4 ms meets 30.0 ms
 assumed: V_P 200000 tok/s (--assume-vp); a 20ms (--assume-a); prompt 8001 tokens (--shape); prompt cv 2 (no computed-prompt histogram); router hop 20 ms (no fit: NoRouterMean); --assume-router-hop supplies one; flow-control thresholds 5 and 0.8 (upstream defaults); Poisson arrivals
-flags: UnvalidatedTTFT; AssumedVP; AssumedPromptSpread; LineNearGate; AssumedShape; RouterHopAssumed; SpreadBeyondProcessorSharing; BelowFittedBand; AssumedPoissonArrivals; AssumedA; PromptSpreadAbovePeak; CoarseTPOTBucket; HostBoundTPOTTail; MeasuredFillAbovePriced
+flags: UnvalidatedTTFT; AssumedVP; AssumedPromptSpread; LineNearGate; AssumedShape; RouterHopAssumed; SpreadBeyondProcessorSharing; BelowFittedBand; AssumedPoissonArrivals; AssumedA; PromptSpreadAbovePeak; CoarseTPOTBucket; HostBoundTPOTTail; LatencyAtLeast; AnsweredRefusal; RefusedSaturated; MeasuredFillAbovePriced
 
 not validated:
   - decode knee: outside its validated region (see its label); inside the region the q32 staircase measured (1000-token prompts, 1000 out, Ca^2 1) it read at most +10%, and outside it, on the 0.6B goldens, 30% to 91% high, sized as 99% high (docs/proposals/slo-capacity-planner.md, Measured on the goldens)
