@@ -213,7 +213,9 @@ as the guard; the table below then shrinks to the residue.
 **Verified this session** (WSL, GOMAXPROCS 4, on the Windows worktree): config 339/339 specs; prometheus 7 passed;
 slo targeted (TPOTAnalyticTail, Judge, Switch) 39 passed; saturation targeted (TPOTAnalyticTail, PlannerSwitches,
 K2BatchAtITLTarget, DecodeAtPlannerFill) 39 passed; learnreplay switch-row tests 3 passed. The learnreplay `Switch`
-regex as a whole runs past 10 min (heavy goldens): use the narrow regex. Full planner suite: see the commit message.
+regex as a whole runs past 10 min (heavy goldens): use the narrow regex. On the LF clone at `add330294`: gofmt clean, `make build` ok, the repo-pinned golangci-lint 0 issues over signals, config, prometheus, engines/analyzers and cmd; planner targeted (StaircaseQ32, Envelope, Golden, ExitCodes, AtReplicasGolden) 14 passed / 0 failed. On the CRLF Windows worktree the four `TestStaircaseQ32_*` fail on a spec-file hash (line endings), not on code. The full planner suite with the CLI flag off has not completed a run yet (one was in flight at handoff, log `goport/log/planner-off-162018.log`; it predates the `envelope.go` fix).
+
+**Next, in order:** (1) PR E: always-answer contract on every path + the saturation sweep test; (2) PR F: seed state through the existing snapshot/restore path, keyed as B6 will key it; rate, mix, contract flag on `scaling-decision`; (3) PR G: `hack/` CL1 render (namespace-only, `unauthenticated-metrics`, two ScaledObjects, `PROMETHEUS_QUERY_NAMESPACE`, switches) + kind e2e (`make test-e2e-*`), which also settles whether kit/degraded pods count as supply; (4) PR bodies as files (template, issues above), no push; (5) fold the first session's whatif types per the entity audit.
 
 **Planner CLI default, corrected.** With the CLI's percentile figures on the analytic tail by default, the full planner
 suite moved beyond the goldens: `TestBacktestGolden` (q32-split), `TestBacktestAPIParity` (the API path is not wired),
