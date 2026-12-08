@@ -346,7 +346,7 @@ func (c *cycle) decodePlannerCapacity(rm domain.ReplicaMetrics, kvReq, outputTok
 			d.SaturatedKV /= r
 		}
 	}
-	fill, scale, refused := plannerFill(d, sloTPOTTarget(c.cfg), headroom)
+	fill, scale, refused := plannerFill(d, c.tpotMeanTarget(rm, kvReq, outputTokens, params), headroom)
 	if refused != "" {
 		c.fillRefusal = refused
 		return 0

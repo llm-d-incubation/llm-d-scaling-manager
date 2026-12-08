@@ -92,6 +92,9 @@ var (
 		// The same: every TPOT percentile it prices is flagged
 		// TPOTDistribution, which no envelope row allows.
 		experimentalTPOTFlag,
+		// The same: every TPOT percentile it prices is flagged
+		// AnalyticTPOTTail, and a TPOT percentile is outside on its own.
+		tpotAnalyticTailFlag,
 		// Set, it moves no figure: a TPOT whose loop gain amplifies its
 		// line's slope is flagged DecodeLoopGain, which no envelope row
 		// allows, so it, and it alone, reads outside.

@@ -25,7 +25,11 @@ const DefaultTTFTPercentile = 90
 //
 //   - TPOT is a MEAN, the average time per output token. It is the quantity the
 //     inter-token-latency line ITL(k) = A*k + B is fitted on, so a TPOT target
-//     inverts that line directly.
+//     inverts that line directly. A TPOT percentile may be stated
+//     (tpot.percentile, 50 to 99): the SLO analyzer then prices the mean at
+//     which the per-request percentile meets the target, on the decode's
+//     analytic tail (switch slo-tpot-analytic-tail); with that switch off it
+//     is priced as a mean of its target.
 //   - TTFT is a PERCENTILE. It is dominated by queueing and has a long tail, so a
 //     mean says little about it.
 //
@@ -63,8 +67,8 @@ type SLOObjective struct {
 	// Target is the latency to meet, as a Go duration ("100ms", "3s").
 	Target SLODuration `yaml:"target"`
 	// Percentile is the share of requests, in percent, that must meet Target.
-	// TTFT only: zero means DefaultTTFTPercentile. A TPOT objective is a mean
-	// and must leave it unset.
+	// For TTFT and E2E zero means DefaultTTFTPercentile; for TPOT zero means
+	// the mean (SLOPolicy.TPOTPercentile).
 	Percentile SLOPercentile `yaml:"percentile,omitempty"`
 }
 
@@ -132,6 +136,16 @@ func (s *SLOPolicy) TTFTPercentile() int {
 	return int(s.TTFT.Percentile)
 }
 
+// TPOTPercentile is the TPOT objective's percentile, or 0 for a mean
+// objective or no TPOT objective. A TPOT objective has no default
+// percentile: unset, it is a mean.
+func (s *SLOPolicy) TPOTPercentile() int {
+	if s == nil || s.TPOT == nil {
+		return 0
+	}
+	return int(s.TPOT.Percentile)
+}
+
 // Validate checks every objective that is set. A malformed SLO is an error and,
 // like every ScalingPolicy error, drops the whole entry it is on.
 func (s *SLOPolicy) Validate() error {
@@ -142,8 +156,8 @@ func (s *SLOPolicy) Validate() error {
 		if s.TPOT.Target.Duration <= 0 {
 			return errors.New("tpot.target must be a positive duration")
 		}
-		if s.TPOT.Percentile != 0 {
-			return errors.New("tpot is a mean: tpot.percentile is not supported")
+		if p := s.TPOT.Percentile; p != 0 && (p < 50 || p > 99) {
+			return fmt.Errorf("tpot.percentile must be between 50 and 99, got %d", p)
 		}
 	}
 	if s.TTFT != nil {
@@ -260,7 +274,11 @@ func (c ScalingPolicy) SLOSummary() string {
 	}
 	var parts []string
 	if c.SLO != nil && c.SLO.TPOT != nil {
-		parts = append(parts, "tpot mean<="+c.SLO.TPOT.Target.String())
+		if p := c.SLO.TPOTPercentile(); p != 0 {
+			parts = append(parts, fmt.Sprintf("tpot p%d<=%s", p, c.SLO.TPOT.Target))
+		} else {
+			parts = append(parts, "tpot mean<="+c.SLO.TPOT.Target.String())
+		}
 	}
 	if c.SLO != nil && c.SLO.TTFT != nil {
 		parts = append(parts, fmt.Sprintf("ttft p%d<=%s", c.SLO.TTFTPercentile(), c.SLO.TTFT.Target))

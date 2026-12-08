@@ -63,6 +63,16 @@ var _ = Describe("SLOPolicy", func() {
 		Expect(p.SLO.TTFTPercentile()).To(Equal(DefaultTTFTPercentile))
 	})
 
+	It("reads a TPOT objective with no percentile as the mean", func() {
+		p, err := parse("slo:\n  tpot: {target: 30ms}\n")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(p.SLO.TPOTPercentile()).To(Equal(0))
+		p, err = parse("slo:\n  tpot: {target: 30ms, percentile: 95}\n")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(p.SLO.TPOTPercentile()).To(Equal(95))
+		Expect(p.SLOSummary()).To(ContainSubstring("tpot p95<=30ms"))
+	})
+
 	DescribeTable("Validate",
 		func(s SLOPolicy, wantErr string) {
 			err := s.Validate()
@@ -81,9 +91,10 @@ var _ = Describe("SLOPolicy", func() {
 			`flowControl must be "enabled" or "disabled", got "Enabled"`),
 		Entry("flow control with whitespace", SLOPolicy{FlowControl: " enabled"},
 			`flowControl must be "enabled" or "disabled", got " enabled"`),
-		Entry("a TPOT percentile: TPOT is a mean",
-			SLOPolicy{TPOT: &SLOObjective{Target: SLODuration{100 * time.Millisecond}, Percentile: 90}},
-			"tpot is a mean"),
+		Entry("a TPOT percentile",
+			SLOPolicy{TPOT: &SLOObjective{Target: SLODuration{100 * time.Millisecond}, Percentile: 95}}, ""),
+		Entry("a TPOT percentile of 100",
+			SLOPolicy{TPOT: &SLOObjective{Target: SLODuration{100 * time.Millisecond}, Percentile: 100}}, "between 50 and 99"),
 		Entry("a zero TPOT target", SLOPolicy{TPOT: &SLOObjective{}}, "tpot.target"),
 		Entry("a negative TTFT target", SLOPolicy{TTFT: &SLOObjective{Target: SLODuration{-time.Second}}}, "ttft.target"),
 		Entry("a TTFT percentile below 50",

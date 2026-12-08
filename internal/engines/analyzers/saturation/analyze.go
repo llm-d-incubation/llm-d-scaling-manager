@@ -957,7 +957,8 @@ func (c *cycle) priceReplicas(ctx context.Context) ([]capacity.ReplicaCapacity, 
 			replicaRouting{
 				kvFromInstant: c.tune.kvFromInstant(raw, c.busyNowRoles[domain.CanonicalRole(role)]),
 				ranks:         c.engineRanks(rm, role, engineParams),
-			}, c.shapeChanging, c.k2ITLBound(rm.VariantName), c.decodePlannerPrice(rm, fleetShape.KVreq, fleetShape.AvgOutputTokens, engineParams), c.logger)
+			}, c.shapeChanging, c.k2ITLBoundAt(rm.VariantName, c.tpotMeanTarget(rm, fleetShape.KVreq, fleetShape.AvgOutputTokens, engineParams)),
+			c.decodePlannerPrice(rm, fleetShape.KVreq, fleetShape.AvgOutputTokens, engineParams), c.logger)
 		if rc != nil {
 			// A derived figure inherits the borrowed-ness of the line it came
 			// from. Set here rather than threaded through

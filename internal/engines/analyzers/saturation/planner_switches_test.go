@@ -32,7 +32,7 @@ func TestPlannerSwitches_OffFromTheConstructor(t *testing.T) {
 		SwitchITLBatchTerm, SwitchPrefillVPOccupancyPlateau, SwitchPrefillVPPromptCoverage, SwitchPrefillVPLoneRate, SwitchPrefillVPServiceLine, SwitchPrefillHitAtCount,
 		SwitchPrefillFLoadCurve, SwitchStepBudgetPromptReading, SwitchQueueDrainFluidAfterStart, SwitchITLLineRowWeighted, SwitchITLLineMeanFillSEGate,
 		SwitchFloorTrustOnShrinkingQueue, SwitchShareSplitCappedBacklog, SwitchStartKeepsAdmittedStarts, SwitchITLFloorCapsLearnedB, SwitchRoleWiseScaleDown, SwitchDecodeAtPlannerFill,
-		SwitchDecodeFallbackLine, SwitchDecodeFallbackBandByClass, SwitchDecodeClassPrior,
+		SwitchDecodeFallbackLine, SwitchDecodeFallbackBandByClass, SwitchDecodeClassPrior, SwitchTPOTAnalyticTail,
 		SwitchPrefillLawShortGate, SwitchDecodeClassPriorStacked,
 		SwitchPlannerKVAtSaturation, SwitchCapAtCPU, SwitchCapAtKVTransfer, SwitchPlannerKVTransfer, SwitchKVResidentOwnContext, SwitchStepBudgetDecodeReading} {
 		require.Contains(t, fields, name)

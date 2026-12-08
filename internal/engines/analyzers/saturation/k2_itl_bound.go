@@ -176,10 +176,16 @@ func k2ITLDistrust(r itl.Reading) string {
 // (SwitchK2BatchAtITLTarget): the fill at which its line reaches the TPOT
 // objective, and none with no objective set.
 func (c *cycle) k2ITLBound(variant string) itlBatchBound {
+	return c.k2ITLBoundAt(variant, sloTPOTTarget(c.cfg))
+}
+
+// k2ITLBoundAt is k2ITLBound at a mean TPOT of tpot seconds: the
+// objective's, or the mean that meets a percentile objective
+// (tpotMeanTarget).
+func (c *cycle) k2ITLBoundAt(variant string, tpot float64) itlBatchBound {
 	if !c.a.k2AtITLTarget {
 		return itlBatchBound{}
 	}
-	tpot := sloTPOTTarget(c.cfg)
 	if !(tpot > 0) || math.IsInf(tpot, 0) {
 		return itlBatchBound{on: true, why: itlBoundNoTarget}
 	}

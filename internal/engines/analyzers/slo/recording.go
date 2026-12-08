@@ -112,7 +112,7 @@ func (a *Analyzer) SlopeHoldFor() time.Duration { return a.slopeHoldFor }
 // SwitchTTFTDecodeSpeculatingHeld, SwitchTTFTJointInputs,
 // SwitchTTFTPromptSupport, SwitchTTFTChunkedTailPS, SwitchTTFTPrefillQueueTail,
 // SwitchTTFTPrefillV3,
-// SwitchSpecAcceptedAtMostK,
+// SwitchSpecAcceptedAtMostK, SwitchTPOTAnalyticTail,
 // SwitchKVPerRequestOutputDispersion, SwitchV2Inputs,
 // SwitchV2EmptyGateAbstains, SwitchV2HeldOutFoldSpread, SwitchV2ShareLoadCurve,
 // SwitchLatencyEstimates,
@@ -267,6 +267,9 @@ func (a *Analyzer) switchFields() map[string]*bool {
 		// v2 TPOT model reads it, a row over k withheld, off by default
 		// (spec_accepted.go).
 		SwitchSpecAcceptedAtMostK: &a.specAcceptedAtMostK,
+		// A TPOT percentile objective priced on the analytic decode tail
+		// (tpot_analytic_tail.go). Off from the constructor.
+		SwitchTPOTAnalyticTail: &a.tpotAnalyticTail,
 		// The router hop read on its windows' means, planner-only, off by
 		// default (ttft.go).
 		SwitchTTFTHopWindowMeans: &a.ttftHopWindowMeans,

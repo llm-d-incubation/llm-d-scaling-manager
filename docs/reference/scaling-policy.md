@@ -2280,11 +2280,16 @@ got over a whole run, score their own per-request records.
 
 **Rules**
 
-- **TPOT is a mean** and takes no percentile; setting one is a validation error.
-  It is the mean over requests of the router's per-request TPOT, so a target
-  like "p90 TPOT under 50 ms" cannot be expressed: a mean of 40 ms can hide a
-  tail well above 50. Size a percentile target with the capacity planner and
-  write the mean it reads here
+- **TPOT is a mean** unless a `percentile` (50 to 99) is set. The mean is
+  over requests of the router's per-request TPOT; a mean of 40 ms can hide a
+  tail well above 50. With a percentile (`tpot: {target: 30ms, percentile:
+  95}`) the objective is judged at that percentile of the router's TPOT
+  histogram, and decode is sized at the mean that meets it on the analytic
+  decode tail, with the `slo-tpot-analytic-tail` switch on
+  ([analyzer switches](configuration-advanced.md#analyzer-switches)). With the
+  switch off, the default, a percentile is sized as a mean of its target,
+  which is lenient: size it with the capacity planner and write the mean it
+  reads, or turn the switch on
   ([what each component measures](latency-definitions.md)).
 - **TTFT is a percentile**, a whole number from 50 to 99, default 90. A
   fraction (`0.95`) or a decimal (`99.9`) is refused. Attainment is exact when

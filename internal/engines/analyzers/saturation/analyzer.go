@@ -599,6 +599,9 @@ type SaturationAnalyzer struct {
 	// decodeAtPlannerFill is SwitchDecodeAtPlannerFill (decode_planner_fill.go): off
 	// from the constructor, on in the planner.
 	decodeAtPlannerFill bool
+	// tpotAnalyticTail is SwitchTPOTAnalyticTail (tpot_analytic_tail.go):
+	// off from the constructor, on in the planner.
+	tpotAnalyticTail bool
 	// k2DerivedWindowMedian is SwitchK2DerivedWindowMedian
 	// (k2_derived_window.go): on from the constructor (provisional), listed
 	// off in the planner. decodeFillMeanKV is SwitchDecodeFillMeanKV

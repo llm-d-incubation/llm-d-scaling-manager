@@ -189,6 +189,7 @@ func percentileTarget(q float64, r resolvedRatio) *whatif.TPOTTarget {
 func replicasAt(pv pricedVariant, fleet *pricedFleet, ttft *ttftQuestion, query whatif.ReplicasQuery, given *float64, h float64,
 	r resolvedRatio) (replicasAnswer, []whatif.Result) {
 	var priced []whatif.Result
+	query.PercentileTarget, r = pv.withAnalyticTail(query.PercentileTarget, r)
 	var at *operatingTTFT
 	if ttft != nil {
 		var o operatingTTFT

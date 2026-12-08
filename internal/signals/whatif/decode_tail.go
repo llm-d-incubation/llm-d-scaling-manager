@@ -255,6 +255,10 @@ func (t AnalyticTail) check() *Unanswerable {
 	return nil
 }
 
+// Valid reports whether the tail can price a percentile: q in (0, 1), a
+// finite margin, a positive line and positive sizes.
+func (t AnalyticTail) Valid() bool { return t.check() == nil }
+
 // running is the mean running sequences at fill k.
 func (t AnalyticTail) running(k float64) float64 {
 	return max(k, 0) * t.CapacityTokens / t.TokensPerSeq
