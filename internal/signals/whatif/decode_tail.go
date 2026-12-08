@@ -3,6 +3,8 @@ package whatif
 import (
 	"fmt"
 	"math"
+
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/itl"
 )
 
 // The analytic decode tail (docs/plans/engine/model-port-1208.md, components
@@ -240,6 +242,11 @@ type AnalyticTail struct {
 	OutputTokens float64
 	// Spec is the engine's speculative decode; zero for none.
 	Spec SpecDecode
+	// SingleStepShare is the decode's eps (Decode.SingleStepShare): the
+	// mean step at fill k is LineB (1 - eps pi1(n)) + LineA k, n the running
+	// sequences there. The share u stays on the batched LineB, as the C38
+	// reference reads it.
+	SingleStepShare float64
 }
 
 // NewAnalyticTail is the tail of d's pod for percentile q, at the asked
@@ -250,7 +257,7 @@ func NewAnalyticTail(d Decode, q, tokensPerSeq, outputTokens float64, spec SpecD
 		Q: q, Margin: TailMargin(q),
 		LineA: d.Line.A, LineB: d.Line.B,
 		CapacityTokens: d.CapacityTokens, TokensPerSeq: tokensPerSeq,
-		OutputTokens: outputTokens, Spec: spec,
+		OutputTokens: outputTokens, Spec: spec, SingleStepShare: d.SingleStepShare,
 	}
 }
 
@@ -301,11 +308,7 @@ func (t AnalyticTail) RatioAt(k float64) float64 {
 // agree.
 func (t AnalyticTail) MeanFor(slo float64) float64 {
 	at := func(T float64) float64 {
-		k := 0.0
-		if T > t.LineB {
-			k = (T - t.LineB) / t.LineA
-		}
-		return T * t.RatioAt(k)
+		return T * t.RatioAt(t.fillOf(T))
 	}
 	lo, hi := 0.0, slo/t.RatioAt(0)
 	for range 64 {
@@ -331,5 +334,49 @@ func (t AnalyticTail) MeanFor(slo float64) float64 {
 // Floor is L_floor, the least percentile TPOT any count reaches: the step's
 // fixed cost with no co-resident load, times R_q there and the margin.
 func (t AnalyticTail) Floor() float64 {
-	return t.LineB * t.RatioAt(0)
+	return t.meanAt(0) * t.RatioAt(0)
+}
+
+// meanAt is the mean step at fill k: LineB + LineA k, less the
+// single-sequence share's saving (SingleStepShare) at the sequences there.
+func (t AnalyticTail) meanAt(k float64) float64 {
+	m := t.LineB + t.LineA*k
+	if t.SingleStepShare != 0 {
+		m -= t.LineB * t.SingleStepShare * itl.SingleStepFraction(t.running(k))
+	}
+	return m
+}
+
+// fillOf is the fill the mean step T sits at: (T - LineB)/LineA, 0 under
+// the floor; with a single-sequence share the mean is not linear in the
+// fill, and the fill is bisected (meanAt rises with k: pi1 falls).
+func (t AnalyticTail) fillOf(T float64) float64 {
+	if t.SingleStepShare == 0 {
+		if T > t.LineB {
+			return (T - t.LineB) / t.LineA
+		}
+		return 0
+	}
+	if !(T > t.meanAt(0)) {
+		return 0
+	}
+	lo, hi := 0.0, max((T-t.LineB*(1-t.SingleStepShare))/t.LineA, 0)
+	for range 64 {
+		if t.meanAt(hi) >= T {
+			break
+		}
+		lo, hi = hi, 2*hi+1e-12
+	}
+	for range 200 {
+		mid := 0.5 * (lo + hi)
+		if mid == lo || mid == hi {
+			break
+		}
+		if t.meanAt(mid) < T {
+			lo = mid
+		} else {
+			hi = mid
+		}
+	}
+	return 0.5 * (lo + hi)
 }

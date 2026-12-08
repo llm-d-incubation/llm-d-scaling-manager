@@ -25,7 +25,9 @@ type c36Golden struct {
 		SeqCap             int64
 		D                  int
 		Prompt, Out, SLO   float64
-		Forward            []struct {
+		// Eps is the case's single-sequence share (C38); 0 in C36's.
+		Eps     float64
+		Forward []struct {
 			Metric            string
 			Rate, Value, Mean float64
 			Flag              string
@@ -55,14 +57,29 @@ func c36Decode(a, b, delta, kvcap float64, seqcap int64, d int, p, o float64) De
 }
 
 func TestC36Parity(t *testing.T) {
-	raw, err := os.ReadFile("testdata/c36_golden.json")
+	var g c36Golden
+	readGolden(t, "testdata/c36_golden.json", &g)
+	checkDecodeParity(t, g)
+}
+
+// readGolden reads a parity fixture into v.
+func readGolden(t *testing.T, path string, v any) {
+	t.Helper()
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var g c36Golden
-	if err := json.Unmarshal(raw, &g); err != nil {
+	if err := json.Unmarshal(raw, v); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// checkDecodeParity compares the Go decode answers with a C36-form fixture:
+// the forward TPOT at m = 0, the floor, the saturation latency past the knee,
+// the knee and the inverse at m_q, each case at its own single-sequence
+// share (C38; 0 for C36).
+func checkDecodeParity(t *testing.T, g c36Golden) {
+	t.Helper()
 	if TailMarginP90 != g.Margins["tpot_p90"] || TailMarginP95 != g.Margins["tpot_p95"] {
 		t.Errorf("margins %v %v, C36 reference %v", TailMarginP90, TailMarginP95, g.Margins)
 	}
@@ -74,6 +91,7 @@ func TestC36Parity(t *testing.T) {
 	var forward, infeasible, inverse int
 	for _, c := range g.Cases {
 		d := c36Decode(c.A, c.B, c.Delta, c.KVCap, c.SeqCap, c.D, c.Prompt, c.Out)
+		d.SingleStepShare = c.Eps
 		if u := d.check(); u != nil {
 			t.Fatalf("%s: decode refused: %v", c.Name, *u)
 		}

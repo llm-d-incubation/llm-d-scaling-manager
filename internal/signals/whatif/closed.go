@@ -125,6 +125,14 @@ type Decode struct {
 	// (FloorOf): priced at its own top reading, a fleet held under that top
 	// reads a lower one at each window, and the count ratchets up.
 	FitTop float64
+	// SingleStepShare is eps, the share of the line's intercept B a busy
+	// step running one sequence does not pay (C38, itl.SingleStepFraction):
+	// the step is read B (1 - eps pi1(n)) + A k, n the sequences at fill k,
+	// so a replica at one sequence steps faster than the batched line's
+	// intercept. It is pooled over other runs on the same hardware and model
+	// (PooledStepShare); 0, as with no such runs, prices the line as it
+	// stands, to the last bit.
+	SingleStepShare float64
 }
 
 // BelowBand is how a Decode reads its line at a fill under the band's bottom.
@@ -568,10 +576,15 @@ func (d Decode) kneeBound() (float64, []Bound) {
 //
 // while k + e is under k_full, and lam*(H + S*ITL(k_full))*KVreq/C past it.
 // With a batch term the rate has no closed form, and the fill is found by
-// bisection (fillAtReplicaRateBisected), on the same residence.
+// bisection (fillAtReplicaRateBisected), on the same residence. With a
+// single-sequence share (SingleStepShare) the intercept depends on the fill,
+// and the closed form is iterated to its fixed point (fillAtStepShare).
 func (d Decode) fillAtReplicaRate(lam float64) (k float64, ok bool) {
 	if !d.Batch.IsZero() {
 		return d.fillAtReplicaRateBisected(lam)
+	}
+	if d.SingleStepShare != 0 {
+		return d.fillAtStepShare(lam)
 	}
 	s := d.steps()
 	den := d.CapacityTokens/d.KVPerRequest - lam*s*d.Line.A
@@ -743,7 +756,8 @@ func (d Decode) tpotAtFill(k float64, r TPOTRatio) (float64, bool) {
 
 // fillForTPOT is the fill k* at which ITL(k) times R_q(k) reaches t. With
 // one ratio and no batch term it is the closed form (t/R_q - B)/A; with a
-// batch term or an analytic tail (decode_tail.go) it is bisected
+// batch term, an analytic tail (decode_tail.go) or a single-sequence share
+// (SingleStepShare) it is bisected
 // (fillForTPOTBisected). With R_q by fill the product
 // rises strictly in k (A and B are positive and R_q never falls), so k* is
 // found by bisection on [lo, 1]; past a full cache R_q is flat at its last
@@ -752,7 +766,7 @@ func (d Decode) tpotAtFill(k float64, r TPOTRatio) (float64, bool) {
 // side below t, so the fill answered never prices a TPOT above the target.
 // The flag says the global R_q stood in for a thin bucket at k*.
 func (d Decode) fillForTPOT(t float64, r TPOTRatio, lo float64) (float64, bool) {
-	if !d.Batch.IsZero() || r.Analytic != nil {
+	if !d.Batch.IsZero() || r.Analytic != nil || d.SingleStepShare != 0 {
 		return d.fillForTPOTBisected(t, r, lo)
 	}
 	if len(r.ByFill) == 0 {
