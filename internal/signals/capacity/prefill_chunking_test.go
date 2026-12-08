@@ -18,15 +18,15 @@ func parseVLLMScript(script string) EngineParams {
 
 func TestPrefillChunkingFromEngineArgs(t *testing.T) {
 	cases := []struct {
-		name   string
-		script string
-		want   PrefillChunking
+		name    string
+		script  string
+		want    PrefillChunking
 		partial int64
 	}{
 		{
-			name:   "cap below the budget: LPS over ceil(B/L) slots",
-			script: "vllm serve m --max-num-batched-tokens 8192 --long-prefill-token-threshold 2048 --max-num-seqs 64 --max-num-partial-prefills 4 --tensor-parallel-size 2 --data-parallel-size 4",
-			want:   PrefillChunking{Budget: 8192, Cap: 2048, Seqs: 64, Slots: 4, TensorParallel: 2, DataParallel: 4, Regime: PrefillLPS},
+			name:    "cap below the budget: LPS over ceil(B/L) slots",
+			script:  "vllm serve m --max-num-batched-tokens 8192 --long-prefill-token-threshold 2048 --max-num-seqs 64 --max-num-partial-prefills 4 --tensor-parallel-size 2 --data-parallel-size 4",
+			want:    PrefillChunking{Budget: 8192, Cap: 2048, Seqs: 64, Slots: 4, TensorParallel: 2, DataParallel: 4, Regime: PrefillLPS},
 			partial: 4,
 		},
 		{

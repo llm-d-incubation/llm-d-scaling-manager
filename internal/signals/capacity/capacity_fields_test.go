@@ -89,10 +89,10 @@ var (
 		"ExtensibleKVCache":       "resolved into the compared GpuMemoryUtilization",
 		// Latency, not token capacity, like EnforceEager; read only for the
 		// capacity planner's warnings.
-		"CUDAGraphCaptureMax": "affects latency past the capture, not token capacity",
-		"MixedChunk":          "affects latency on SGLang aggregated pods, not token capacity",
+		"CUDAGraphCaptureMax":       "affects latency past the capture, not token capacity",
+		"MixedChunk":                "affects latency on SGLang aggregated pods, not token capacity",
 		"LongPrefillTokenThreshold": "sets the prefill rank law (chunk cap), not token capacity",
-		"MaxNumPartialPrefills": "sets the prefill rank law (partial prompts a step), not token capacity",
+		"MaxNumPartialPrefills":     "sets the prefill rank law (partial prompts a step), not token capacity",
 		// The KV loads a consumer keeps in flight: a cap on the transfer,
 		// not on the tokens a replica holds.
 		"MaxNumInflightKVLoads": "caps the KV loads in flight, not token capacity",
