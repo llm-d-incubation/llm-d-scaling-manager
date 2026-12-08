@@ -388,8 +388,9 @@ type SelfCheckFigure struct {
 	Within    int      `json:"within"`
 	Bias      *float64 `json:"bias,omitempty"`
 	Low       int      `json:"low"`
-	// Judged is the folds' judged steps; Overloaded those the planner gave
-	// no figure for, calling the fleet overloaded, and PastKnee what the
+	// Judged is the folds' judged steps; Overloaded those the planner called
+	// overloaded (no figure, or a TPOT answered past the knee, unscored
+	// pastKnee), and PastKnee what the
 	// fleet measured there.
 	Judged     int   `json:"judged"`
 	Overloaded int   `json:"overloaded"`
@@ -617,7 +618,7 @@ func selfCheckFigure(scores []BacktestScore, judged int) *SelfCheckFigure {
 	}
 	s := *p
 	f := &SelfCheckFigure{Statistic: s.Statistic, Steps: s.All.Steps, Bias: s.All.Bias, Low: s.All.Low, Judged: judged,
-		Overloaded: s.Refused[string(whatif.Saturated)], PastKnee: s.PastKnee, Refused: map[string]int{}}
+		Overloaded: s.Refused[string(whatif.Saturated)] + s.Unscored[UnscoredPastKnee], PastKnee: s.PastKnee, Refused: map[string]int{}}
 	if a := s.VPLowerBound; a != nil {
 		f.VPLowerBound, f.VPLowerBoundUnder = a.Steps, a.Under
 	}
