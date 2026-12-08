@@ -347,22 +347,22 @@ func (t AnalyticTail) meanAt(k float64) float64 {
 	return m
 }
 
-// fillOf is the fill the mean step T sits at: (T - LineB)/LineA, 0 under
+// fillOf is the fill the mean step sits at: (mean - LineB)/LineA, 0 under
 // the floor; with a single-sequence share the mean is not linear in the
 // fill, and the fill is bisected (meanAt rises with k: pi1 falls).
-func (t AnalyticTail) fillOf(T float64) float64 {
+func (t AnalyticTail) fillOf(mean float64) float64 {
 	if t.SingleStepShare == 0 {
-		if T > t.LineB {
-			return (T - t.LineB) / t.LineA
+		if mean > t.LineB {
+			return (mean - t.LineB) / t.LineA
 		}
 		return 0
 	}
-	if !(T > t.meanAt(0)) {
+	if !(mean > t.meanAt(0)) {
 		return 0
 	}
-	lo, hi := 0.0, max((T-t.LineB*(1-t.SingleStepShare))/t.LineA, 0)
+	lo, hi := 0.0, max((mean-t.LineB*(1-t.SingleStepShare))/t.LineA, 0)
 	for range 64 {
-		if t.meanAt(hi) >= T {
+		if t.meanAt(hi) >= mean {
 			break
 		}
 		lo, hi = hi, 2*hi+1e-12
@@ -372,7 +372,7 @@ func (t AnalyticTail) fillOf(T float64) float64 {
 		if mid == lo || mid == hi {
 			break
 		}
-		if t.meanAt(mid) < T {
+		if t.meanAt(mid) < mean {
 			lo = mid
 		} else {
 			hi = mid
