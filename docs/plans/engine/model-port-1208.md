@@ -290,11 +290,32 @@ now the saturation TPOT with the three flags; the mark stays SAT and "in system"
 `replicas-to-slo-no-histogram-analytic`: TPOT p90 3.60 -> 3.51 ms, the forward at m = 0. No learner golden moves (the
 switch is off in the controller and no golden policy states a TPOT percentile).
 
-**C38 (coordinator, later 2026-12-08): not started, needs a decision.** The step term itself fits existing types (a
-field on `itl.Model` or `Decode` for the single-sequence intercept share eps, the pi1(Nbar) fixed point in
-`fillAtReplicaRate`). But eps is learned per window by an OLS on (1, -pi1, B) and pooled as the median over windows of
-other runs with the same hardware and model: a new learned quantity keyed by hardware x model, i.e. a new learner key
-(the B6 engine-configuration key, post-CL1). Per the brief, stopped and reported.
+**C38 + C39 (coordinator decision, later 2026-12-08; commits `4eb6783a7`, `4e1940c04`).** Reference
+`dmean/mod/jf_c39.py` (= C38 + C39), preregs `dmean-prereg-c38.md` / `-c39.md`, scores `dmean-results.md` §5-6.
+- **Step law, in the existing line and decode model.** `itl.SingleStepFraction` is pi1(n);
+  `itl.SequenceReadings.SingleStepShare` is a window's own eps (OLS of the ITL on (1, -pi1, n) over the line by
+  sequences' readings, the reference's identification gates). `whatif.Decode.SingleStepShare` is the eps priced:
+  `itlAt` subtracts B eps pi1(n) at the fill's sequences, `fillAtReplicaRate` iterates its closed form to the
+  reference's fixed point (`fillAtStepShare`), the TPOT inversion bisects, and `AnalyticTail` carries eps for
+  `MeanFor`'s mean-to-fill map and `Floor` (the share u stays on the batched B, as `_r8_u` reads it).
+- **Pooling, on the existing class prior.** `whatif.PooledStepShare`: the median eps over other runs' identified
+  windows with the same `HardwareKey` (accelerator, GPUs, model), 0 with fewer than 2. `whatif.PooledDecodePrior`:
+  the class prior's Ratio pooled over same-key windows from other runs, else the all-hardware pool, else the class
+  table (C39's hierarchy). Go has no eta priors, so C39 lands on the one prior Go has, the Ratio. The reference keys
+  by bandwidth and FLOPs; Go by the accelerator name (two names of one part pool apart).
+- **No switch, no regression.** eps 0 and no windows is C36 to the bit (`TestSingleStepShareZeroIsTheLine`,
+  `TestC36Parity` unchanged). Nothing outside `whatif` sets eps or reads the pool yet (see §8).
+- **Parity** (`goport/golden_c38c39.py` -> `testdata/c38c39_golden.json`, `TestC38C39Parity`): 11 pi1 values;
+  10 synthetic windows (5 identified, 6 pooled to a nonzero eps, 1 falling back to all hardware); 6 fleets (C36's
+  four at eps 0.056, an H100 1-pod low-load fleet at the pooled eps 0.0537, an H200 fleet at eps 0): 66 forward
+  figures (12 past the knee), 12 floors, knees, inverse rates and means, all within 1e-6 relative.
+- **Negative control** (`goport/wneg38.sh`: parent `844ea8e5f` + the commit's API, with `batch_term.go` and
+  `decode_tail.go` back to the parent and the two routing lines in `closed.go` removed, so no price reads eps):
+  `TestC38C39Parity` FAILS with 106 errors (56 floors, 24 forward TPOTs, 24 means, 2 inverse rates) across the five
+  eps cases; the H200 eps-0 case and `TestC36Parity` pass, as they should.
+- **Backtest follow-up** (`4e1940c04`): `whatifapi.Figure.PastKnee` (whatif.PastKnee on the wire). The backtest
+  scores a TPOT answered past the knee as the Saturated refusal it replaces (unscored, counted, in the past-knee
+  band), and the planner's backtest table prints it "overloaded". No golden moves.
 
 ## Entities added
 
@@ -311,3 +332,31 @@ other runs with the same hardware and model: a new learned quantity keyed by har
 | PR F: `ModelScalingRequest.ArrivalRate`, `MeanPromptTokens`, `MeanOutputTokens` | the `scaling-decision` line is built from the requests; the load was read for the analyzers and not carried past them |
 | PR F: `capacity-planner seed`, `learnreplay.LearnedStateFrom`, `steadystate.LearnedStateSeedConfigMap` | a subcommand of the existing CLI over the existing replay and the controller's own export (`ExportLearnedState`) and document; no other command writes learned state |
 | `whatif.AnalyticTail.Centre`, `PastKneeFlags`, `PastKnee` (C36, PR H) | the tail had no m = 0 reading, and no flag set or predicate said a figure stands in for a Saturated refusal; the flags themselves are existing ones |
+| `itl.SingleStepFraction`, `SequenceReadings.SingleStepShare`, `whatif.Decode.SingleStepShare`, `AnalyticTail.SingleStepShare` (C38) | fields and methods on the existing line learner, decode model and tail: the step's intercept had no single-sequence regime |
+| `whatif.HardwareKey`, `PriorWindow`, `PooledStepShare`, `PooledDecodePrior` (C38, C39) | the class prior was keyed by MoE class only and had no per-window input; these are its pool's key and rows, beside `DecodePrior` |
+| `whatifapi.Figure.PastKnee` | the wire figure had no past-knee predicate; it is `whatif.PastKnee`'s |
+
+## 8. Handoff (C38 + C39 session, 2026-12-08)
+
+Branch `feat/cl1-c36` in worktree `agent-ac929ac3caf63aeef`: `844ea8e5f` (C36) -> `4eb6783a7` (C38 + C39 in whatif)
+-> `4e1940c04` (backtest past-knee) -> the docs commit. Not pushed.
+
+**Verified** (WSL, GOMAXPROCS 4, on the Windows worktree unless said): whatif 877 passed + itl 157 specs, whatifapi
+443 passed (before `figure_past_knee_test.go` existed; that test is run separately below); parity and negative
+control as in §7; gofmt (LF) on the 11 changed Go files. See the PR-H body for the rest of the checks and what did
+not run.
+
+**Not done (next, in order).**
+1. **Wire the pool.** Nothing sets `Decode.SingleStepShare` or calls `PooledStepShare` / `PooledDecodePrior` yet.
+   The windows (`[]whatif.PriorWindow`) belong in the saturation analyzer's learned state, exported by
+   `ExportLearnedState` and installed through PR F's seed (`feat/cl1-f`, `7ab1279f4`; not an ancestor of this
+   branch, so PR F merges first). Per variant: fit `SequenceReadings.SingleStepShare` and the line's Ratio when the
+   line is learned, keyed `HardwareKey{AcceleratorName, GpuCount, ModelID}` (the capacity record's fields) and the
+   run (the seed's fingerprint or recording name); price with `PooledStepShare(seedWindows, key, ownRun)` and,
+   under `decode-class-prior`, `PooledDecodePrior`. The planner reads the same through `capacity-planner seed`.
+2. Online with no seed the result is eps 0 and the class table: C36. Keep it that way (the zero test guards it).
+3. The controller's analytic tails (`saturation/tpot_analytic_tail.go:50`, `slo/tpot_analytic_tail.go:48`) build
+   their `Decode` from the line alone; once eps is wired they must set `SingleStepShare` on it (the planner's goes
+   through `pv.decode` and copies it).
+
+Next command: `git log --oneline 844ea8e5f..HEAD` in the worktree, then step 1 on top of `feat/cl1-f`.
