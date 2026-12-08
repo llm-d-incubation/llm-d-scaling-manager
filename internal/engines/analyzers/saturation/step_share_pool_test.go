@@ -63,7 +63,7 @@ func TestStepSharePool_WindowsToSeedToPricedTPOT(t *testing.T) {
 	require.Len(t, exported.PriorWindows, 2, "one window per key")
 	for _, w := range exported.PriorWindows {
 		assert.True(t, w.StepShareIdentified)
-		assert.NotEmpty(t, w.Run)
+		assert.False(t, w.RunStart.IsZero(), "the window names its run")
 	}
 	assert.InDelta(t, 0.05, exported.PriorWindows[0].StepShare, 1e-9)
 	assert.InDelta(t, 0.07, exported.PriorWindows[1].StepShare, 1e-9)
@@ -118,8 +118,8 @@ func TestStepSharePool_PlannerFillPricesTheEps(t *testing.T) {
 		c.a.capacityStore.Update("ns", "m", "v", capacity.Record{AcceleratorName: hw.Accelerator, GpuCount: hw.GPUs}, stepShareT0)
 		if seed {
 			ws := []PriorWindowSnapshot{
-				{Accelerator: "H100", GPUs: 1, Model: "m", Run: "r1", StepShare: 0.25, StepShareIdentified: true, At: stepShareT0},
-				{Accelerator: "H100", GPUs: 1, Model: "m", Run: "r2", StepShare: 0.35, StepShareIdentified: true, At: stepShareT0},
+				{Accelerator: "H100", GPUs: 1, Model: "m", RunStart: stepShareT0.Add(-3 * time.Hour), StepShare: 0.25, StepShareIdentified: true, At: stepShareT0},
+				{Accelerator: "H100", GPUs: 1, Model: "m", RunStart: stepShareT0.Add(-2 * time.Hour), StepShare: 0.35, StepShareIdentified: true, At: stepShareT0},
 			}
 			require.Equal(t, 2, c.a.restoreLearnedState(LearnedState{PriorWindows: ws, Seed: true}).PriorWindows)
 			require.InDelta(t, 0.3, c.a.StepShare("ns", "m", "v", domain.RoleDecode), 1e-12, "premise: the pooled eps")
@@ -138,9 +138,9 @@ func TestStepSharePool_ClassPriorPooled(t *testing.T) {
 	a := stepShareAt(NewSaturationAnalyzer(capacity.NewStore()), stepShareT0)
 	a.capacityStore.Update("ns", "m", "v", capacity.Record{AcceleratorName: "H100", GpuCount: 1}, stepShareT0)
 	ws := []PriorWindowSnapshot{
-		{Accelerator: "H100", GPUs: 1, Model: "m", Run: "r1", Ratio: 2, At: stepShareT0},
-		{Accelerator: "H100", GPUs: 1, Model: "m", Run: "r2", Ratio: 4, At: stepShareT0},
-		{Accelerator: "H200", GPUs: 1, Model: "m", Run: "r3", Ratio: 40, At: stepShareT0},
+		{Accelerator: "H100", GPUs: 1, Model: "m", RunStart: stepShareT0.Add(-3 * time.Hour), Ratio: 2, At: stepShareT0},
+		{Accelerator: "H100", GPUs: 1, Model: "m", RunStart: stepShareT0.Add(-2 * time.Hour), Ratio: 4, At: stepShareT0},
+		{Accelerator: "H200", GPUs: 1, Model: "m", RunStart: stepShareT0.Add(-time.Hour), Ratio: 40, At: stepShareT0},
 	}
 	p := whatif.DecodePrior{Cell: "dense", Ratio: 10}
 	assert.Equal(t, p, a.PooledClassPrior(p, "ns", "m", "v"), "no seed: the class table")
@@ -154,10 +154,10 @@ func TestStepSharePool_ClassPriorPooled(t *testing.T) {
 func TestStepSharePool_BoundedAndAged(t *testing.T) {
 	a := stepShareAt(NewSaturationAnalyzer(capacity.NewStore()), stepShareT0)
 	horizon := a.horizons.BucketRetention
-	ok := PriorWindowSnapshot{Accelerator: "H100", GPUs: 1, Model: "m", Run: "r", Ratio: 1, At: stepShareT0}
+	ok := PriorWindowSnapshot{Accelerator: "H100", GPUs: 1, Model: "m", RunStart: stepShareT0, Ratio: 1, At: stepShareT0}
 	old, noRun := ok, ok
 	old.At = stepShareT0.Add(-horizon - time.Minute)
-	noRun.Run = ""
+	noRun.RunStart = time.Time{}
 	assert.Equal(t, 1, a.restorePriorWindows([]PriorWindowSnapshot{ok, old, noRun}, true, stepShareT0, horizon))
 
 	many := make([]PriorWindowSnapshot, maxPriorWindows+5)

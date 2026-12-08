@@ -88,7 +88,7 @@ func TestStepShare_SeedCarriesTheWindowsTheControllerPools(t *testing.T) {
 	require.True(t, doc.State.Seed)
 	require.NotEmpty(t, doc.State.PriorWindows, "the seed carries no decode window")
 	w := doc.State.PriorWindows[0]
-	require.NotEmpty(t, w.Run)
+	require.False(t, w.RunStart.IsZero(), "the window names no run")
 	require.NotEmpty(t, w.Accelerator)
 	require.Greater(t, w.Ratio, 0.0, "premise: the window carries a line's ratio")
 

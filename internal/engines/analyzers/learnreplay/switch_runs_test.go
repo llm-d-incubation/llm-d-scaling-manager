@@ -3549,9 +3549,14 @@ var switchBase = withDigests(staircaseBase, map[string]string{
 
 	// Learner PR 5c's outputs (SwitchStartBlendsFirstSamples), at main
 	// 602054e98, 5b merged. e1-tuned/results.csv is ev-shindin/llm-scaling-manager#467's row above, the same digest.
-	"acceptance/learned-state.csv":                "da4251071addee288ecbe495759e2af257fa54b3511bbb93c5eddf4517ecc7a9",
-	"engine/learned-state.csv":                    "d823bbfe7f483ebca87d84224c0ae3faa5daef6546f14ffd5648937dc885dacf",
-	"mu-paths/learned-state.csv":                  "7466e203dd78463c4cfad68d9ead9be90b441a5803a8731c04d52fbc05cac4e6",
+	// The three learned-state digests are the all-off replay's after the
+	// decode windows went into the export with no switch
+	// (LearnedState.PriorWindows, saturation/step_share_pool.go). The same
+	// change adds a PriorWindows row to every export of the committed
+	// goldens and changes no other row.
+	"acceptance/learned-state.csv":                "47e678ffeadef5b54c1dc7851d0d354ce3f8d815c22b7a69ac6becd89e601654",
+	"engine/learned-state.csv":                    "133d4ceda6a337f4c1c2e443b92d4a4693d05126cda0dbcbf0a385677a854f8e",
+	"mu-paths/learned-state.csv":                  "afb7f6df0aef95ef3ceebe72be4fa019ce0f806ec5b7cab3f8176a8c66dab92e",
 	"ols-sweep/composite-results.csv":             "d8a462aaa27a4c08077f8974172dd140d11a5ed2d675b932c632659d752db432",
 	"ols-sweep/results.csv":                       "06edf09352f73434d7a519884cccd872f8a68152d83b7b926b78c937052482a5",
 	"ols-sweep-slo/composite-results.csv":         "e7fbf20c0e73f463cb6c772129a2b97ed5664dc77103abef83a9b550ba660ce1",

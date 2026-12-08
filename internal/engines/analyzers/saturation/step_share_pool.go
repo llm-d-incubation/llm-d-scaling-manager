@@ -38,7 +38,10 @@ type PriorWindowSnapshot struct {
 	Accelerator string `json:"accelerator"`
 	GPUs        int    `json:"gpus"`
 	Model       string `json:"model"`
-	Run         string `json:"run"`
+	// RunStart names the run that recorded the window: when it recorded its
+	// first (runName). A time, not a name, so a recording's export keeps it
+	// and its replay writes it again.
+	RunStart time.Time `json:"runStart"`
 	// Ratio is the line's slope over intercept, 0 where the window fitted
 	// no line.
 	Ratio float64 `json:"ratio,omitempty"`
@@ -50,12 +53,21 @@ type PriorWindowSnapshot struct {
 
 func (s PriorWindowSnapshot) window() whatif.PriorWindow {
 	return whatif.PriorWindow{Key: whatif.HardwareKey{Accelerator: s.Accelerator, GPUs: s.GPUs, Model: s.Model},
-		Run: s.Run, Ratio: s.Ratio, StepShare: s.StepShare, StepShareIdentified: s.StepShareIdentified}
+		Run: runName(s.RunStart), Ratio: s.Ratio, StepShare: s.StepShare, StepShareIdentified: s.StepShareIdentified}
 }
 
-func priorWindowSnapshot(w whatif.PriorWindow, at time.Time) PriorWindowSnapshot {
-	return PriorWindowSnapshot{Accelerator: w.Key.Accelerator, GPUs: w.Key.GPUs, Model: w.Key.Model, Run: w.Run,
+func priorWindowSnapshot(w whatif.PriorWindow, runStart, at time.Time) PriorWindowSnapshot {
+	return PriorWindowSnapshot{Accelerator: w.Key.Accelerator, GPUs: w.Key.GPUs, Model: w.Key.Model, RunStart: runStart,
 		Ratio: w.Ratio, StepShare: w.StepShare, StepShareIdentified: w.StepShareIdentified, At: at}
+}
+
+// runName is the whatif.PriorWindow.Run of the run that started at start,
+// "" for none.
+func runName(start time.Time) string {
+	if start.IsZero() {
+		return ""
+	}
+	return start.UTC().Format(time.RFC3339Nano)
 }
 
 // stepSharePool is the analyzer's windows. Its own lock: the pool is read
@@ -63,8 +75,8 @@ func priorWindowSnapshot(w whatif.PriorWindow, at time.Time) PriorWindowSnapshot
 type stepSharePool struct {
 	mu sync.Mutex
 	// run names this analyzer's windows: the time of its first, so a replay
-	// names them alike every time.
-	run string
+	// names them alike every time (runName).
+	run time.Time
 	// readings is each ITL window key's readings by sequences, and
 	// lastWindow when the key last left a window.
 	readings   map[string]*itl.SequenceReadings
@@ -135,12 +147,12 @@ func (a *SaturationAnalyzer) noteStepShareWindow(key string, hw whatif.HardwareK
 	if !w.StepShareIdentified && !(w.Ratio > 0) {
 		return
 	}
-	if p.run == "" {
-		p.run = "run@" + now.UTC().Format(time.RFC3339)
+	if p.run.IsZero() {
+		p.run = now
 	}
-	w.Run = p.run
+	w.Run = runName(p.run)
 	p.lastWindow[key] = now
-	p.own = boundWindows(append(p.own, priorWindowSnapshot(w, now)))
+	p.own = boundWindows(append(p.own, priorWindowSnapshot(w, p.run, now)))
 }
 
 // boundWindows keeps the newest maxPriorWindows of ws, in order.
@@ -168,7 +180,7 @@ func agedWindows(ws []PriorWindowSnapshot, now time.Time, horizon time.Duration)
 
 // usableWindow says a restored window carries a figure the pool can read.
 func usableWindow(w PriorWindowSnapshot) bool {
-	if w.Run == "" || w.Accelerator == "" || w.Model == "" {
+	if w.RunStart.IsZero() || w.Accelerator == "" || w.Model == "" {
 		return false
 	}
 	if w.StepShareIdentified && !whatif.Finite(w.StepShare) {
@@ -226,7 +238,7 @@ func (a *SaturationAnalyzer) SeededWindows() ([]whatif.PriorWindow, string) {
 	for _, w := range p.seeded {
 		ws = append(ws, w.window())
 	}
-	return ws, p.run
+	return ws, runName(p.run)
 }
 
 // StepShare is the eps a decode variant of role is priced at

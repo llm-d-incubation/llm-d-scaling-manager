@@ -4,7 +4,9 @@ C36, adopted 2026-12-08 for decode, replaces C31: one decode mean for the forwar
 
 C38 and C39, adopted the same day on top of C36, are ported into the same decode model: a two-regime step (one sequence steps faster than the batched line's intercept) and its pooling over other runs on the same hardware. With nothing pooled they price exactly as C36.
 
-**Merge order:** after PR F (`feat/cl1-f`, the learned-state seed). This PR adds the pool's rows and functions; the seed that carries them to the controller and the planner is PR F's, and wiring them in is the next PR.
+The saturation analyzer now records the windows the pool reads and exports them in its learned state, so PR F's seed carries them; the controller's analyzers and the capacity planner price decode on a seed's windows. With no seed nothing is pooled.
+
+**Merge order:** after PR F (`feat/cl1-f`, the learned-state seed), which this branch is based on.
 
 ## Proposed Changes
 
@@ -19,6 +21,12 @@ C38 and C39, adopted the same day on top of C36, are ported into the same decode
   - `itl.SingleStepFraction` (pi1, the share of busy steps running one sequence) and `itl.SequenceReadings.SingleStepShare` (a window's own eps, identified only where the window spans both regimes);
   - `whatif.Decode.SingleStepShare`: the step reads B (1 - eps pi1(n)) + A k; the fill at a rate iterates the closed form to its fixed point, the TPOT inversion bisects, and the analytic tail's mean-to-fill map and floor read eps.
 - :sparkles: C38's and C39's pooling, on the existing decode class prior: `whatif.PooledStepShare` (the median eps over other runs' windows on the same accelerator, GPU count and model; 0 with fewer than two) and `whatif.PooledDecodePrior` (the class prior's ratio pooled within hardware, else over all hardware, else the class table).
+- :sparkles: The pool, wired (no new switch):
+  - the saturation analyzer keeps each decode variant's readings by running sequences over the ITL window and, once a window, records a `whatif.PriorWindow` on its hardware (accelerator, GPUs, model): its own eps where the readings identify one, and its line's slope over intercept where the line is a fresh full fit;
+  - the windows go out in the learned state (`LearnedState.PriorWindows`, `RestoreReport.PriorWindows`), at most 64, aged by `BucketRetention`, and travel in PR F's seed;
+  - only a seed's windows are priced, as the reference prices a run on other runs' windows: `SaturationAnalyzer.StepShare` (eps, `whatif.PooledStepShare`) and `PooledClassPrior` (`whatif.PooledDecodePrior`). The analyzer's own windows, and those its own snapshot restores, are written again and price nothing;
+  - eps reaches the saturation analyzer's analytic tail and planner-fill decode, the slo analyzer's analytic tail and decode (`slo.Analyzer.WithStepShares`, from the engine and the replay), and the capacity planner's decode (`learnreplay.VariantState.StepShare`); the pooled class prior reaches the saturation analyzer's and the planner's fallback line (`VariantState.Hardware`, `PriorWindows`, `PriorRun`).
+- :broom: The slo analyzer's analytic tail takes the cycle's input rather than its rows, so it reads eps itself.
 - :bug: The backtest scored a TPOT answered past the knee against the measured TPOT. It now leaves it unscored, `pastKnee` (`whatifapi.Figure.PastKnee`, a lower bound with no ratio to score), counts the step as answered and adds its measurement to the past-knee band; the self-check counts it as overloaded, and the planner's backtest table prints it so, as before the fix.
 - :broom: `TestTTFT_EveryModelFlagIsListedOrOffThePath` lists the `AnalyticTPOTTail` flag off the TTFT path.
 - :broom: The learner-golden switch table lists the tests that hold `slo-tpot-analytic-tail` (`TestGoldens_ASwitchNoGoldenMovesIsHeldByItsTests`).
@@ -33,6 +41,7 @@ C38 and C39, adopted the same day on top of C36, are ported into the same decode
   - 6 fleets: C36's four at eps 0.056, an H100 one-pod low-load fleet at the pooled eps, and an H200 fleet at eps 0: 66 forward figures (12 past the knee), the floors, knees and 12 inverse rates with the mean at each.
 
   On the parent's pricing (the new fields and functions present, no price reading eps) it fails 106 checks: 56 floors, 24 forward TPOTs, 24 means and 2 inverse rates, all in the five fleets with eps; the eps-0 fleet passes.
+- Wiring tests, each failing with its reader's call zeroed: a seed's windows reach the saturation tail (`TestStepSharePool_WindowsToSeedToPricedTPOT`), the planner-fill decode (`TestStepSharePool_PlannerFillPricesTheEps`) and the class prior (`TestStepSharePool_ClassPriorPooled`); the slo analyzer's tail and decode (`TestStepShare_ReachesTheTailAndTheDecode`); the planner's decode and fallback prior (`TestStepShare_ReachesThePlannersDecode`, `TestStepShare_ThePlannersFallbackPriorIsPooled`); and end to end, a `capacity-planner seed` document pools a controller's class prior when read as a seed and not when read as its own snapshot (`TestStepShare_SeedCarriesTheWindowsTheControllerPools`).
 
 ## goldens:
 
@@ -45,25 +54,34 @@ C38 and C39, adopted the same day on top of C36, are ported into the same decode
 - `never-queued-at-replicas.golden` - same
 - `replicas-to-slo-no-histogram-analytic.golden` - TPOT p90 down from 3.60 to 3.51 ms, the forward read at m = 0
 
-C38/C39 and the backtest fix move no golden: eps is 0 wherever nothing was pooled, which is every golden, and no backtest golden holds a TPOT past the knee.
+C38/C39 and the backtest fix move no planner golden: eps is 0 wherever nothing was pooled, which is every golden, and no backtest golden holds a TPOT past the knee.
+
+Three learner goldens gain rows, and no existing row changes:
+
+- `learnreplay/testdata/goldens/acceptance/learned-state.csv` - +2: each export gains a `PriorWindows` row
+- `learnreplay/testdata/goldens/engine/learned-state.csv` - +2: same
+- `learnreplay/testdata/goldens/mu-paths/learned-state.csv` - +9: same
+
+Each window in them carries a line's ratio only (no recording identifies an eps), from the run's own windows, which price nothing.
 
 ### Replay summary
 
-No learner golden moves: the switch is off in the controller, and no golden policy states a TPOT percentile. Each planner golden above moves in its 100%-of-knee row only, and that row is still marked SAT with an unbounded concurrency. `replicas-to-slo-no-histogram-analytic` moves because the forward now reads the tail without the margin.
+No learner decision moves: the analytic-tail switch is off in the controller, no golden policy states a TPOT percentile, and no golden recording starts from a seed, so nothing is pooled. The learned-state exports gain the windows above. Each planner golden above moves in its 100%-of-knee row only, and that row is still marked SAT with an unbounded concurrency. `replicas-to-slo-no-histogram-analytic` moves because the forward now reads the tail without the margin.
 
 ### Pre-review Checklist
 
-- [ ] **E2E tests** for any new behavior (none: planner and what-if only; covered by unit and golden tests)
+- [ ] **E2E tests** for any new behavior (none: the planner and what-if, and controller readers behind switches off by default; covered by unit and golden tests)
 - [x] **Docs** updated under `docs/` for any user-facing impact
 - [ ] **Proposal** under `docs/proposals/` for any new enhancement or change to existing behavior (not needed: a model update under an existing switch, plus bug fixes)
 
 **Release Note**
 
 ```release-note
-The capacity planner now prices TPOT past the decode knee at saturation, a lower bound flagged LatencyAtLeast and RefusedSaturated, instead of refusing it, and its backtest scores such a figure as overloaded. Under slo-tpot-analytic-tail, the TPOT tail margins are 0.044 (p90) and 0.0535 (p95), and the TPOT the planner predicts at a load reads the tail without the margin.
+The capacity planner now prices TPOT past the decode knee at saturation, a lower bound flagged LatencyAtLeast and RefusedSaturated, instead of refusing it, and its backtest scores such a figure as overloaded. Under slo-tpot-analytic-tail, the TPOT tail margins are 0.044 (p90) and 0.0535 (p95), and the TPOT the planner predicts at a load reads the tail without the margin. A learned-state seed now carries the earlier run's decode windows, and a decode variant on the same hardware prices its single-sequence step and its starting latency line on them.
 ```
 
 
 **Docs**
 
 - docs/reference/configuration-advanced.md (the `slo-tpot-analytic-tail` row)
+- docs/reference/install-options.md (starting from a seed: the decode windows)

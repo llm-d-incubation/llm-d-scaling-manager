@@ -121,6 +121,7 @@ AggregatedAtCompletions
 AggregatedServiceTimeIncludesDecode
 AggregatedTPOTLine
 An
+AnalyticTPOTTail
 Analyze
 Analyzer
 AnsweredRefusal
@@ -322,6 +323,7 @@ LEADER_ELECTION_RENEW_DEADLINE
 LEADER_ELECTION_RETRY_PERIOD
 LEARNED_STATE_BUCKET_RETENTION
 LEARNED_STATE_EPISODE_GAP
+LEARNED_STATE_SEED
 LEARNED_STATE_SNAPSHOT
 LEARNED_STATE_VARIANT_TIMEOUT
 LLMSM_ANALYZER_SWITCHES
@@ -460,6 +462,7 @@ PROMETHEUS_METRICS_CACHE_FRESH_THRESHOLD
 PROMETHEUS_METRICS_CACHE_STALE_THRESHOLD
 PROMETHEUS_METRICS_CACHE_TTL
 PROMETHEUS_METRICS_CACHE_UNAVAILABLE_THRESHOLD
+PROMETHEUS_QUERY_NAMESPACE
 PROMETHEUS_SERVER_NAME
 PROMETHEUS_TLS_INSECURE_SKIP_VERIFY
 PROMETHEUS_TOKEN_PATH
@@ -778,6 +781,7 @@ among
 amount
 an
 analysis
+analytic
 analyzer
 analyzer-in-grace
 analyzer-result
@@ -1011,6 +1015,7 @@ capacityRecords
 capacityTokens
 capitals
 capped
+capped-fcfs
 caps
 capture
 carried
@@ -1281,6 +1286,7 @@ defaults
 defect
 defined
 definition
+degradedPods
 delay
 delete
 deleted
@@ -1852,6 +1858,7 @@ increased
 independent
 index
 inf
+infeasible
 inference
 inference-scheduler
 inference_extension_flow_control_queue_size
@@ -2177,6 +2184,7 @@ leader-election-retry-period
 learn.Learners
 learned
 learned-state
+learned-state-seed
 learner
 learner-start
 learner-write
@@ -2349,6 +2357,7 @@ logged
 lognormal
 lone-rate
 long
+long_prefill_token_threshold
 longer
 longest
 longestQueuedRun
@@ -2369,6 +2378,7 @@ lowered
 lowering
 lowers
 lowest
+lps
 m
 m-prefill
 m_d
@@ -2415,6 +2425,7 @@ max_model_len
 max_num_active_seqs
 max_num_batched_tokens
 max_num_inflight_kv_loads
+max_num_partial_prefills
 max_num_seq
 max_num_seqs
 max_prefill_tokens
@@ -2427,6 +2438,8 @@ mayOrder
 mean
 mean-tpot
 meanNeedGPUs
+meanOutputTokens
+meanPromptTokens
 meanRemaining
 means
 meanwhile
@@ -3055,6 +3068,7 @@ pricedA
 prices
 prior
 prior-live
+prior-only
 priorBeyondReadings
 priorSource
 priority
@@ -3511,6 +3525,11 @@ second
 seconds
 see
 seed
+seed-ignored
+seedConfigMap
+seedDigest
+seedSkipped
+seeded
 seeds
 seen
 seen|
@@ -3655,6 +3674,7 @@ slo-model
 slo-online
 slo-online-latency
 slo-tpot
+slo-tpot-analytic-tail
 slo-tpot-below-band
 slo-transient
 slo-ttft
@@ -3876,7 +3896,6 @@ suggested
 sum
 summing
 supply
-supported
 sustainFor
 swap
 swap-pending
@@ -4000,12 +4019,14 @@ today
 together
 tok/s
 token
+token-fcfs
 tokenSec
 tokenize
 tokenizer
 tokens
 tokens-per-iteration
 tokens/s
+tokens/seq
 tokensInUse
 tolerance
 too
@@ -4159,6 +4180,7 @@ utilizationShare.tolerance
 utilizationShare.weightClasses
 utilizations
 v
+v1
 v100
 v2
 v2-mix
