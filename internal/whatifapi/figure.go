@@ -303,23 +303,11 @@ func shareOf(rate, knee float64) float64 {
 // PastKnee is whatif.PastKnee on the wire: f is a figure at a rate the
 // replicas do not carry, refused Saturated or answered in place of that
 // refusal (whatif.PastKneeFlags). A target is never met there, and a
-// backtest scores no such figure against a measurement.
+// backtest scores no such figure against a measurement (UnscoredPastKnee),
+// though it counts as answered.
 func (f Figure) PastKnee() bool {
 	if f.Refused != nil {
 		return f.Refused.Reason == string(whatif.Saturated)
 	}
 	return slices.Contains(f.Flags, string(whatif.RefusedReason(whatif.Saturated)))
-}
-
-// refusedReason is the refusal f stands for: its own, or Saturated for a
-// figure answered past the knee (PastKnee). ok is false for a figure that
-// stands for none.
-func refusedReason(f Figure) (reason string, ok bool) {
-	switch {
-	case f.Refused != nil:
-		return f.Refused.Reason, true
-	case f.PastKnee():
-		return string(whatif.Saturated), true
-	}
-	return "", false
 }

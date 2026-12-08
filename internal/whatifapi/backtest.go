@@ -165,6 +165,11 @@ const (
 	// or nothing known): a safe edge, not an estimate, so it has no ratio
 	// to score. Its refusal is a flag on the figure.
 	UnscoredLatencyUnbounded = "latencyUnbounded"
+	// UnscoredPastKnee is a TPOT answered past the knee, at the saturation
+	// TPOT (whatif.PastKnee): a lower bound a growing queue only lengthens,
+	// not an estimate, so it has no ratio to score. The step counts as
+	// answered, and its measurement joins the past-knee band.
+	UnscoredPastKnee = "pastKnee"
 )
 
 // MeasuredBucketWidth is the widest bucket, as a share of its own lower
@@ -2828,12 +2833,12 @@ func scoredPoint(p BacktestPoint, meas *float64, requests, top float64, why stri
 		p.Measured = meas
 	}
 	switch {
-	case pred.Value == nil, pred.PastKnee():
-		// A figure past the knee is a lower bound standing in for a
-		// Saturated refusal (whatif.PastKnee): scored as the refusal.
+	case pred.Value == nil:
 		p.Unscored = UnscoredRefused
 	case slices.Contains(pred.Flags, string(whatif.LatencyUnbounded)):
 		p.Unscored = UnscoredLatencyUnbounded
+	case pred.PastKnee():
+		p.Unscored = UnscoredPastKnee
 	case math.IsInf(*meas, 1) && top > 0 && *pred.Value > 0 && *pred.Value < top:
 		p.Ratio, p.AboveHistogram = ptr(*pred.Value/top), true
 	case math.IsInf(*meas, 1):
@@ -3079,14 +3084,14 @@ func scoreOf(q float64, steps []BacktestStep, points func(BacktestStep) []Backte
 			if p.SameBucket && p.MeasuredBucket != nil {
 				sc.noteSameBucket(*p.MeasuredBucket)
 			}
-			if reason, ok := refusedReason(p.Predicted); ok {
-				sc.Refused[reason]++
-				if lo, hi, ok := measuredRange(p); reason == string(whatif.Saturated) && ok {
-					if sc.PastKnee == nil {
-						sc.PastKnee = &Band{Lo: lo, Hi: hi}
-					}
-					sc.PastKnee.Lo, sc.PastKnee.Hi = min(sc.PastKnee.Lo, lo), max(sc.PastKnee.Hi, hi)
+			if r := p.Predicted.Refused; r != nil {
+				sc.Refused[r.Reason]++
+			}
+			if lo, hi, ok := measuredRange(p); p.Predicted.PastKnee() && ok {
+				if sc.PastKnee == nil {
+					sc.PastKnee = &Band{Lo: lo, Hi: hi}
 				}
+				sc.PastKnee.Lo, sc.PastKnee.Hi = min(sc.PastKnee.Lo, lo), max(sc.PastKnee.Hi, hi)
 			}
 			continue
 		}
