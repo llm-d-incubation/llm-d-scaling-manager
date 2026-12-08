@@ -106,8 +106,33 @@ func TestStepSharePool_WindowsToSeedToPricedTPOT(t *testing.T) {
 	assert.Len(t, own.a.exportLearnedState().PriorWindows, 2, "and are written again for a later seed")
 }
 
+// The planner-fill decode prices the pooled eps too: on a long-context
+// decode, where a replica holds a few sequences at the target, a shorter
+// single-sequence step meets the TPOT at a higher fill, so the replica
+// carries more KV. With no seed it is the fill at eps 0.
+func TestStepSharePool_PlannerFillPricesTheEps(t *testing.T) {
+	hw := whatif.HardwareKey{Accelerator: "H100", GPUs: 1, Model: "m"}
+	capacityAt := func(seed bool) int64 {
+		c := fillGateCycle(t, map[string]bool{SwitchDecodeAtPlannerFill: true}, domain.RoleDecode, "", true)
+		stepShareAt(c.a, stepShareT0)
+		c.a.capacityStore.Update("ns", "m", "v", capacity.Record{AcceleratorName: hw.Accelerator, GpuCount: hw.GPUs}, stepShareT0)
+		if seed {
+			ws := []PriorWindowSnapshot{
+				{Accelerator: "H100", GPUs: 1, Model: "m", Run: "r1", StepShare: 0.25, StepShareIdentified: true, At: stepShareT0},
+				{Accelerator: "H100", GPUs: 1, Model: "m", Run: "r2", StepShare: 0.35, StepShareIdentified: true, At: stepShareT0},
+			}
+			require.Equal(t, 2, c.a.restoreLearnedState(LearnedState{PriorWindows: ws, Seed: true}).PriorWindows)
+			require.InDelta(t, 0.3, c.a.StepShare("ns", "m", "v", domain.RoleDecode), 1e-12, "premise: the pooled eps")
+		}
+		return c.decodePlannerCapacity(fillGateRowAt(0.6), longKV, 500, deploymentParams())
+	}
+	none, pooled := capacityAt(false), capacityAt(true)
+	require.Positive(t, none, "premise: the fill prices the decode")
+	assert.Greater(t, pooled, none, "the pooled eps raises the fill the target allows")
+}
+
 // The class prior reads the same pool (C39): its Ratio is the median of
-// the seed.s windows within the variant.s hardware, and the class table.s
+// the seed's windows within the variant's hardware, and the class table's
 // with no seed.
 func TestStepSharePool_ClassPriorPooled(t *testing.T) {
 	a := stepShareAt(NewSaturationAnalyzer(capacity.NewStore()), stepShareT0)
