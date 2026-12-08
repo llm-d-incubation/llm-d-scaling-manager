@@ -152,6 +152,15 @@ type EngineParams struct {
 	// fill does not model. Read and kept as MixedChunk is.
 	MixedChunk bool `learnrec:"omitzero"`
 
+	// LongPrefillTokenThreshold is vLLM's --long-prefill-token-threshold,
+	// L: the most tokens of one prompt a step schedules. 0 is unset (no
+	// cap). MaxNumPartialPrefills is --max-num-partial-prefills, the prompts
+	// a step may hold partly computed (0 unset: vLLM's 1). Both set the
+	// prefill rank law (PrefillChunking); read, not hashed, and left out of
+	// a recording while 0, so one made before them reads back byte for byte.
+	LongPrefillTokenThreshold int64 `learnrec:"omitzero"`
+	MaxNumPartialPrefills     int64 `learnrec:"omitzero"`
+
 	// MaxNumSeqsSet is true when MaxNumSeqs was read from the engine's flag
 	// (directly or through a resolved variable reference), false when it is
 	// the default. The default is a guess: vLLM V1 picks 1024 on large
@@ -800,6 +809,8 @@ var mappedValueKeys = map[string]struct{}{
 	"tensor_parallel_size":      {},
 	"num_gpu_blocks_override":   {},
 	"max_num_batched_tokens":    {},
+	longPrefillThresholdKey:     {},
+	maxNumPartialPrefillsKey:    {},
 	"max_num_seq":               {},
 	"max_num_seqs":              {},
 	"max_model_len":             {},
@@ -1198,6 +1209,20 @@ func applyParam(key, value string, params *EngineParams) applyResult {
 			return applyUnusable
 		}
 		params.MaxNumBatchedTokens = v
+	case longPrefillThresholdKey:
+		v, err := strconv.ParseInt(value, 10, 64)
+		if err != nil || v < 0 {
+			params.LongPrefillTokenThreshold = 0
+			return applyUnusable
+		}
+		params.LongPrefillTokenThreshold = v
+	case maxNumPartialPrefillsKey:
+		v, err := strconv.ParseInt(value, 10, 64)
+		if err != nil || v < 1 {
+			params.MaxNumPartialPrefills = 0
+			return applyUnusable
+		}
+		params.MaxNumPartialPrefills = v
 	case "max_num_seq", "max_num_seqs":
 		// vLLM accepts both --max-num-seq and --max-num-seqs (confirmed live:
 		// this repo's own scenarios invoke the singular form, and vLLM starts
