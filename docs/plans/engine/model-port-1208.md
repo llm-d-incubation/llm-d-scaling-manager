@@ -23,7 +23,7 @@ parity test against golden values the Python reference produced on fixed, synthe
 
 **Not ported (still moving): extension points only.**
 
-- Prefill sojourn `mbar(lam)` (P1-P4, P20b/e/f packing, CB lockstep P5): `GateOnset` takes it as a
+- Prefill sojourn `mbar(lam)` (P1-P4, P20b/e/f packing, the lockstep pod P5): `GateOnset` takes it as a
   function argument, so P20e/P20f plug in without touching the gate.
 - L1 (learning hierarchy): `AnalyticTail` takes the step-law constants (`A`, `B` of the ITL line) as
   inputs; the margin `m_q` is a field, so a learned margin replaces the constant.
