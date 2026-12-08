@@ -313,9 +313,15 @@ switch is off in the controller and no golden policy states a TPOT percentile).
   `decode_tail.go` back to the parent and the two routing lines in `closed.go` removed, so no price reads eps):
   `TestC38C39Parity` FAILS with 106 errors (56 floors, 24 forward TPOTs, 24 means, 2 inverse rates) across the five
   eps cases; the H200 eps-0 case and `TestC36Parity` pass, as they should.
-- **Backtest follow-up** (`4e1940c04`): `whatifapi.Figure.PastKnee` (whatif.PastKnee on the wire). The backtest
-  scores a TPOT answered past the knee as the Saturated refusal it replaces (unscored, counted, in the past-knee
-  band), and the planner's backtest table prints it "overloaded". No golden moves.
+- **Backtest follow-up** (`4e1940c04`, reworked in `a2bb80884`): `whatifapi.Figure.PastKnee` (whatif.PastKnee on the
+  wire). The backtest never scores a TPOT answered past the knee against a measurement: it is unscored
+  `pastKnee` (`UnscoredPastKnee`, a lower bound), counts as answered, and its measurement joins the past-knee band;
+  the planner's backtest table prints it "overloaded". The first version counted it as a Saturated refusal, which
+  with always answer on is every answered Saturated refusal: `TestAlwaysAnswer_BacktestRefusesNoStep` failed (4
+  steps left refused) and now passes. The self-check counts such a step as overloaded (`9e67f14ef`;
+  `TestSelfCheckReplaysTheStatedITLB` failed without it on the LF full planner run). No golden moves.
+- **slo test** (`56774cadb`): `TestTTFT_EveryModelFlagIsListedOrOffThePath` failed since PR A added the
+  `AnalyticTPOTTail` flag (seen on this branch's full slo run); the flag is now listed off the TTFT path.
 
 ## Entities added
 
@@ -339,12 +345,20 @@ switch is off in the controller and no golden policy states a TPOT percentile).
 ## 8. Handoff (C38 + C39 session, 2026-12-08)
 
 Branch `feat/cl1-c36` in worktree `agent-ac929ac3caf63aeef`: `844ea8e5f` (C36) -> `4eb6783a7` (C38 + C39 in whatif)
--> `4e1940c04` (backtest past-knee) -> the docs commit. Not pushed.
+-> `4e1940c04` (backtest past-knee) -> `f4785cca4` (docs) -> `56774cadb` (slo flag list) -> `ff8580254` (lint) ->
+`a2bb80884` (backtest rework) -> `9e67f14ef` (self-check) -> this docs commit. Not pushed.
 
-**Verified** (WSL, GOMAXPROCS 4, on the Windows worktree unless said): whatif 877 passed + itl 157 specs, whatifapi
-443 passed (before `figure_past_knee_test.go` existed; that test is run separately below); parity and negative
-control as in §7; gofmt (LF) on the 11 changed Go files. See the PR-H body for the rest of the checks and what did
-not run.
+**Verified** (WSL, GOMAXPROCS 4; logs in `goport/log/`):
+- LF clone at `a2bb80884`: gofmt 0 files, `make build` ok, repo-pinned golangci-lint 2.9.0 0 issues (itl, whatif,
+  whatifapi, cmd/capacity-planner), `make learner-goldens-check` rc 0; whatifapi 444 passed; planner 624 passed, 1
+  failed (`TestSelfCheckReplaysTheStatedITLB`, fixed in `9e67f14ef`); C36/C38 parity and tail tests 124 passed.
+- Windows worktree: whatif 877 + itl 157 specs (at `4eb6783a7`'s code); saturation 479 specs + slo, slo 283 passed
+  after `56774cadb`; at `9e67f14ef`'s code the self-check, backtest and always-answer tests 116 passed.
+- Negative control as in §7 (106 failures on the parent's pricing).
+
+**Did not run:** the full planner suite after `9e67f14ef` (only its self-check/backtest/always-answer tests; the
+change is one count), lint after `9e67f14ef`, the saturation suite after the C38 commit on LF (it ran on the
+worktree), the learnreplay suite, envtest and e2e.
 
 **Not done (next, in order).**
 1. **Wire the pool.** Nothing sets `Decode.SingleStepShare` or calls `PooledStepShare` / `PooledDecodePrior` yet.

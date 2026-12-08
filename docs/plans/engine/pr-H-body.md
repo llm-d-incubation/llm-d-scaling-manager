@@ -19,7 +19,8 @@ C38 and C39, adopted the same day on top of C36, are ported into the same decode
   - `itl.SingleStepFraction` (pi1, the share of busy steps running one sequence) and `itl.SequenceReadings.SingleStepShare` (a window's own eps, identified only where the window spans both regimes);
   - `whatif.Decode.SingleStepShare`: the step reads B (1 - eps pi1(n)) + A k; the fill at a rate iterates the closed form to its fixed point, the TPOT inversion bisects, and the analytic tail's mean-to-fill map and floor read eps.
 - :sparkles: C38's and C39's pooling, on the existing decode class prior: `whatif.PooledStepShare` (the median eps over other runs' windows on the same accelerator, GPU count and model; 0 with fewer than two) and `whatif.PooledDecodePrior` (the class prior's ratio pooled within hardware, else over all hardware, else the class table).
-- :bug: The backtest scored a TPOT answered past the knee against the measured TPOT. It now scores it as the Saturated refusal it replaces (`whatifapi.Figure.PastKnee`), and the planner's backtest table prints it as overloaded, as before the fix.
+- :bug: The backtest scored a TPOT answered past the knee against the measured TPOT. It now leaves it unscored, `pastKnee` (`whatifapi.Figure.PastKnee`, a lower bound with no ratio to score), counts the step as answered and adds its measurement to the past-knee band; the self-check counts it as overloaded, and the planner's backtest table prints it so, as before the fix.
+- :broom: `TestTTFT_EveryModelFlagIsListedOrOffThePath` lists the `AnalyticTPOTTail` flag off the TTFT path.
 - :broom: The learner-golden switch table lists the tests that hold `slo-tpot-analytic-tail` (`TestGoldens_ASwitchNoGoldenMovesIsHeldByItsTests`).
 - Parity: `TestC36Parity` compares Go with the C36 reference on 4 fleets, within 1e-6 relative:
   - 40 forward figures, 8 of them past the knee;
