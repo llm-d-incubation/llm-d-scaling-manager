@@ -74,6 +74,8 @@ func (c *cycle) classPriorLine(variant, role, key string, params *capacity.Engin
 	if !ok {
 		return itl.Model{}, whatif.DecodePrior{}, false
 	}
+	// Its Ratio pooled over the windows a seed carried (C39).
+	p = c.a.PooledClassPrior(p, c.input.Namespace, c.input.ModelID, variant)
 	m, anchor, ok := whatif.DecodeClassPriorLine(p, c.a.ITLReadings(key).All)
 	if !ok {
 		return itl.Model{}, whatif.DecodePrior{}, false

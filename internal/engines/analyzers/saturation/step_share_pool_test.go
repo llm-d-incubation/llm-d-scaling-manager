@@ -1,0 +1,145 @@
+package saturation
+
+import (
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/domain"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/capacity"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/itl"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
+)
+
+var stepShareT0 = time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+
+// longKV is a long-context request's KV: a replica runs a few sequences
+// at the TPOT target, where the single-sequence step is priced.
+const longKV = 100_000.0
+
+// stepShareRows is one decode window of variant whose busy step is
+// b (1 - eps pi1(n)) + c n: three readings near one sequence and twelve at
+// 20 or more, so the window identifies eps (itl.SequenceReadings.SingleStepShare).
+func stepShareRows(variant string, eps float64) []domain.ReplicaMetrics {
+	const b, c = 0.010, 0.0002
+	var rows []domain.ReplicaMetrics
+	for _, n := range []float64{1.0, 1.1, 1.2, 20, 22, 24, 26, 28, 30, 32, 34, 36, 38, 40, 42} {
+		t := b*(1-eps*itl.SingleStepFraction(n)) + c*n
+		rows = append(rows, domain.ReplicaMetrics{VariantName: variant, AvgITL: t, AvgITLKnown: true,
+			GenerationTokenRate: n / t, GenerationTokenRateKnown: true, KvCacheUsage: 0.5})
+	}
+	return rows
+}
+
+// recordWindow feeds rows to a one row a cycle, a second apart from t0.
+func recordWindow(a *SaturationAnalyzer, key string, hw whatif.HardwareKey, rows []domain.ReplicaMetrics) {
+	for i, rm := range rows {
+		a.noteStepShareWindow(key, hw, []domain.ReplicaMetrics{rm}, rm.VariantName, 0, itl.Model{}, false,
+			stepShareT0.Add(time.Duration(i)*time.Second))
+	}
+}
+
+// stepShareAt sets a's clock to t.
+func stepShareAt(a *SaturationAnalyzer, t time.Time) *SaturationAnalyzer {
+	a.now = func() time.Time { return t }
+	return a
+}
+
+// The C38 wiring end to end: one run's decode windows go out in its learned
+// state, a seed made from it carries them, and a controller on the same
+// hardware prices its decode at their pooled eps: the analytic tail's mean
+// for a p95 TPOT is the tail's at that eps, not at 0. The run's own
+// snapshot carries the windows too, and prices nothing.
+func TestStepSharePool_WindowsToSeedToPricedTPOT(t *testing.T) {
+	hw := whatif.HardwareKey{Accelerator: "H100", GPUs: 1, Model: "m"}
+	producer := stepShareAt(NewSaturationAnalyzer(capacity.NewStore()), stepShareT0.Add(time.Minute))
+	recordWindow(producer, "k1", hw, stepShareRows("a", 0.05))
+	recordWindow(producer, "k2", hw, stepShareRows("b", 0.07))
+
+	exported := producer.exportLearnedState()
+	require.Len(t, exported.PriorWindows, 2, "one window per key")
+	for _, w := range exported.PriorWindows {
+		assert.True(t, w.StepShareIdentified)
+		assert.NotEmpty(t, w.Run)
+	}
+	assert.InDelta(t, 0.05, exported.PriorWindows[0].StepShare, 1e-9)
+	assert.InDelta(t, 0.07, exported.PriorWindows[1].StepShare, 1e-9)
+
+	raw, err := json.Marshal(exported)
+	require.NoError(t, err)
+	var doc LearnedState
+	require.NoError(t, json.Unmarshal(raw, &doc))
+
+	consumer := func(seed bool) *cycle {
+		c := fillGateCycle(t, map[string]bool{SwitchTPOTAnalyticTail: true}, domain.RoleDecode, "", true)
+		stepShareAt(c.a, stepShareT0.Add(2*time.Minute))
+		c.a.capacityStore.Update("ns", "m", "v", capacity.Record{AcceleratorName: "H100", GpuCount: 1}, stepShareT0)
+		d := doc
+		d.Seed = seed
+		rep := c.a.restoreLearnedState(d)
+		assert.Equal(t, 2, rep.PriorWindows)
+		c.cfg.SLO.TPOT.Percentile = 95
+		return c
+	}
+
+	seeded := consumer(true)
+	eps := seeded.a.StepShare("ns", "m", "v", domain.RoleDecode)
+	assert.InDelta(t, 0.06, eps, 1e-9, "the median of the seed's two windows")
+	assert.Zero(t, seeded.a.StepShare("ns", "m", "v", domain.RolePrefill), "a prefill variant is not priced on eps")
+
+	rm := fillGateRow()
+	line := seeded.itlModels["v"]
+	tail := func(eps float64) float64 {
+		return whatif.NewAnalyticTail(whatif.Decode{Line: line, CapacityTokens: float64(rm.TotalKvCapacityTokens),
+			SingleStepShare: eps}, 0.95, longKV, 500, whatif.SpecDecode{}).MeanFor(0.032)
+	}
+	got := seeded.tpotMeanTarget(rm, longKV, 500, nil)
+	assert.InDelta(t, tail(eps), got, 1e-15, "the tail prices the pooled eps")
+	require.NotEqual(t, tail(0), tail(eps), "premise: eps moves the mean")
+
+	own := consumer(false)
+	assert.Zero(t, own.a.StepShare("ns", "m", "v", domain.RoleDecode), "a run's own windows price nothing")
+	assert.InDelta(t, tail(0), own.tpotMeanTarget(rm, longKV, 500, nil), 1e-15, "with no seed the tail is C36's")
+	assert.Len(t, own.a.exportLearnedState().PriorWindows, 2, "and are written again for a later seed")
+}
+
+// The class prior reads the same pool (C39): its Ratio is the median of
+// the seed.s windows within the variant.s hardware, and the class table.s
+// with no seed.
+func TestStepSharePool_ClassPriorPooled(t *testing.T) {
+	a := stepShareAt(NewSaturationAnalyzer(capacity.NewStore()), stepShareT0)
+	a.capacityStore.Update("ns", "m", "v", capacity.Record{AcceleratorName: "H100", GpuCount: 1}, stepShareT0)
+	ws := []PriorWindowSnapshot{
+		{Accelerator: "H100", GPUs: 1, Model: "m", Run: "r1", Ratio: 2, At: stepShareT0},
+		{Accelerator: "H100", GPUs: 1, Model: "m", Run: "r2", Ratio: 4, At: stepShareT0},
+		{Accelerator: "H200", GPUs: 1, Model: "m", Run: "r3", Ratio: 40, At: stepShareT0},
+	}
+	p := whatif.DecodePrior{Cell: "dense", Ratio: 10}
+	assert.Equal(t, p, a.PooledClassPrior(p, "ns", "m", "v"), "no seed: the class table")
+	require.Equal(t, 3, a.restoreLearnedState(LearnedState{PriorWindows: ws, Seed: true}).PriorWindows)
+	assert.InDelta(t, 3, a.PooledClassPrior(p, "ns", "m", "v").Ratio, 1e-12, "within the hardware")
+}
+
+// The pool is bounded and aged: a seed's window past BucketRetention, or
+// one naming no run or hardware, is not installed, and no more than
+// maxPriorWindows are kept.
+func TestStepSharePool_BoundedAndAged(t *testing.T) {
+	a := stepShareAt(NewSaturationAnalyzer(capacity.NewStore()), stepShareT0)
+	horizon := a.horizons.BucketRetention
+	ok := PriorWindowSnapshot{Accelerator: "H100", GPUs: 1, Model: "m", Run: "r", Ratio: 1, At: stepShareT0}
+	old, noRun := ok, ok
+	old.At = stepShareT0.Add(-horizon - time.Minute)
+	noRun.Run = ""
+	assert.Equal(t, 1, a.restorePriorWindows([]PriorWindowSnapshot{ok, old, noRun}, true, stepShareT0, horizon))
+
+	many := make([]PriorWindowSnapshot, maxPriorWindows+5)
+	for i := range many {
+		many[i] = ok
+	}
+	a.restorePriorWindows(many, true, stepShareT0, horizon)
+	ws, _ := a.SeededWindows()
+	assert.Len(t, ws, maxPriorWindows)
+}

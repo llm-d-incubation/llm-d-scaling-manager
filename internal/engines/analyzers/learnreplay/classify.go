@@ -183,6 +183,10 @@ func rename(category string) rule { return rule{classRename, category} }
 var valueRules = map[string]rule{
 	"Namespace": rename("ns"), "DonorNamespace": rename("ns"), "ControllerNamespace": rename("ns"),
 	"BorrowNamespaces": rename("ns"), "ClusterNamespaces": rename("ns"), "Exclude": rename("ns"),
+	// A pooled decode window's model is a model id, and its run names the
+	// analyzer that recorded it: renamed alike everywhere, so the windows
+	// of one run still pool as one (saturation.PriorWindowSnapshot).
+	"PriorWindows.Model": rename("model"), "PriorWindows.Run": rename("name"),
 	"ModelID": rename("model"), "ModelName": rename("model"), "ModelPath": rename("model"),
 	// Variant and Donor hold a composite key in some events.
 	"VariantName": rename("variant"), "Variants": rename("variant"),

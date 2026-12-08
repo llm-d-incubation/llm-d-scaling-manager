@@ -67,6 +67,9 @@ func (pv *pricedVariant) applyFallbackLine(fallback, byClass, classPrior, stacke
 	if !ok {
 		return
 	}
+	// Its Ratio pooled over the windows a seed carried (C39), as the
+	// controller's (saturation.SaturationAnalyzer.PooledClassPrior).
+	p, _ = whatif.PooledDecodePrior(p, vs.PriorWindows, vs.Hardware, vs.PriorRun)
 	m, anchor, ok := whatif.DecodeClassPriorLine(p, vs.Readings.All)
 	if !ok && stacked {
 		m, anchor, ok = whatif.DecodeClassPriorLineOr(p, vs.Readings.All, itl.Observation{K: vs.BelowBandFill, ITLSec: vs.BelowBandITL})

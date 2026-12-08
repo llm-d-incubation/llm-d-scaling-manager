@@ -709,6 +709,12 @@ func (c *cycle) fitLines() {
 		}
 		reading := c.a.noteITL(variantKey, rows, variant, adm, c.a.now(), itlLogger)
 		c.a.noteITLOneSided(variantKey, reading)
+		// The decode window C38 and C39 pool (step_share_pool.go).
+		if domain.CanonicalRole(role) == domain.RoleDecode && rec != nil && rec.AcceleratorName != "" {
+			c.a.noteStepShareWindow(variantKey, whatif.HardwareKey{Accelerator: rec.AcceleratorName, GPUs: rec.GpuCount, Model: c.input.ModelID},
+				rows, variant, params.SpeculativeTokens(), reading.Model,
+				!reading.SlopeHeld && !reading.PinnedAtBPrior && !reading.Resting(), c.a.now())
+		}
 		// The line as a learner: its report and learner-write (itl_learner.go).
 		c.a.noteITLLearner(c.input.Namespace, c.input.ModelID, variant, role, variantKey, reading, c.a.now(), c.logger)
 		own := reading.Model

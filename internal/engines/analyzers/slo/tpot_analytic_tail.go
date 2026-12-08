@@ -34,8 +34,9 @@ const SwitchTPOTAnalyticTail = "slo-tpot-analytic-tail"
 // the policy's TPOT objective of target seconds: target itself for a mean
 // objective, with the switch off, or where the tail cannot be read (no line,
 // no capacity, no output length); otherwise the analytic tail's mean for the
-// percentile (SwitchTPOTAnalyticTail). analytic says the tail set it.
-func (a *Analyzer) tpotMeanTarget(cfg *config.ScalingPolicy, rows []domain.ReplicaMetrics, vs domain.VariantReplicaState,
+// percentile (SwitchTPOTAnalyticTail), at the decode's eps (StepShares)
+// and the accepted drafts input's rows read. analytic says the tail set it.
+func (a *Analyzer) tpotMeanTarget(cfg *config.ScalingPolicy, input domain.AnalyzerInput, vs domain.VariantReplicaState,
 	fleet fleetReading, line itl.Model, capTokens float64, params *capacity.EngineParams, target float64) (mean float64, analytic bool) {
 	if !a.tpotAnalyticTail || cfg == nil || !(target > 0) {
 		return target, false
@@ -44,8 +45,9 @@ func (a *Analyzer) tpotMeanTarget(cfg *config.ScalingPolicy, rows []domain.Repli
 	if p == 0 {
 		return target, false
 	}
-	spec := whatif.SpecDecode{Tokens: params.SpeculativeTokens(), Accepted: acceptedPerStep(rows, vs.VariantName)}
-	tail := whatif.NewAnalyticTail(whatif.Decode{Line: line, CapacityTokens: capTokens}, float64(p)/100,
+	spec := whatif.SpecDecode{Tokens: params.SpeculativeTokens(), Accepted: acceptedPerStep(input.ReplicaMetrics, vs.VariantName)}
+	decode := whatif.Decode{Line: line, CapacityTokens: capTokens, SingleStepShare: a.stepShare(input, vs.VariantName)}
+	tail := whatif.NewAnalyticTail(decode, float64(p)/100,
 		fleet.shape.KVreq, fleet.shape.AvgOutputTokens, spec)
 	if !tail.Valid() {
 		return target, false

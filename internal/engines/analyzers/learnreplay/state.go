@@ -214,6 +214,17 @@ type VariantState struct {
 	// Accelerator is the variant's accelerator as the cycle's input named
 	// it, "" where it named none.
 	Accelerator string
+	// StepShare is the eps the analyzer prices the variant's decode at
+	// (saturation.SaturationAnalyzer.StepShare, whatif.Decode.SingleStepShare):
+	// 0 with no seed's windows on its hardware.
+	StepShare float64
+	// Hardware, PriorWindows and PriorRun are what the analyzer pools the
+	// class prior over (whatif.PooledDecodePrior): the variant's hardware,
+	// the windows a seed carried and the run they are priced for
+	// (saturation.SaturationAnalyzer.SeededWindows).
+	Hardware     whatif.HardwareKey
+	PriorWindows []whatif.PriorWindow
+	PriorRun     string
 	// GPUsPerReplica is the GPUs a replica requests, and TensorParallel the
 	// engine's tensor parallelism as its arguments set it; 0 where the cycle
 	// named none.
@@ -1718,6 +1729,11 @@ func (r *replayer) stateOf(in domain.AnalyzerInput, cycle int, now time.Time, sh
 	onPrior := r.sat.ClassPriorVariants(in.Namespace, in.ModelID)
 	for _, vc := range res.VariantCapacities {
 		vs := VariantState{Variant: vc.VariantName, Role: vc.Role, Replicas: vc.ReplicaCount, MinSettled: minSettled}
+		// The decode eps and the class prior's pool, as the controller
+		// prices them (step_share_pool.go).
+		vs.StepShare = r.sat.StepShare(in.Namespace, in.ModelID, vc.VariantName, vc.Role)
+		vs.Hardware, _ = r.sat.HardwareKey(in.Namespace, in.ModelID, vc.VariantName)
+		vs.PriorWindows, vs.PriorRun = r.sat.SeededWindows()
 		for _, rs := range in.VariantStates {
 			if rs.VariantName == vc.VariantName {
 				vs.Accelerator, vs.GPUsPerReplica = rs.AcceleratorName, rs.GPUsPerReplica

@@ -42,6 +42,9 @@ type SaturationAnalyzer struct {
 	// keyed namespace/model (ClassPriorVariants). Apart from mu.
 	classPriorMu     sync.Mutex
 	classPriorPriced map[string][]string
+	// stepPool is the decode windows C38 and C39 pool, under its own
+	// lock (step_share_pool.go).
+	stepPool stepSharePool
 	// paths counts how often each learner path ran, for the replay
 	// (PathCounts).
 	paths pathCounters
