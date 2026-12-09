@@ -1047,6 +1047,11 @@ var replaySwitches = withMoves(staircaseSwitchMoves, map[string][]string{
 	//     it was 3).
 	//
 	// Up is the cost side; c-on's runaway cycles are the SLO side.
+	//
+	// With the prefill TTFT hold (prefill_ttft_hold.go, no switch), b-off's
+	// and b-on's prefill counts move with it too: the hold reads the demand
+	// this bound lowers, so their composite-variants and warm-pool-pressure
+	// move (92 and 123 of 578 rows), as c-on's already did.
 	saturation.SwitchPrefillBusyShareBound: {
 		"acceptance/learned-state.csv", "acceptance/results.csv", "acceptance/variant-capacities.csv",
 		"engine/composite-results.csv", "engine/composite-roles.csv", "engine/learned-state.csv",
@@ -1069,10 +1074,12 @@ var replaySwitches = withMoves(staircaseSwitchMoves, map[string][]string{
 		"ttft-saturated/variant-capacities.csv", "ttft-staircase-a-off/composite-results.csv",
 		"ttft-staircase-a-off/composite-roles.csv", "ttft-staircase-a-off/results.csv",
 		"ttft-staircase-a-off/variant-capacities.csv", "ttft-staircase-b-off/composite-results.csv",
-		"ttft-staircase-b-off/composite-roles.csv", "ttft-staircase-b-off/results.csv",
-		"ttft-staircase-b-off/variant-capacities.csv", "ttft-staircase-b-on/composite-results.csv",
-		"ttft-staircase-b-on/composite-roles.csv", "ttft-staircase-b-on/results.csv",
-		"ttft-staircase-b-on/variant-capacities.csv", "ttft-staircase-c-on/composite-results.csv",
+		"ttft-staircase-b-off/composite-roles.csv", "ttft-staircase-b-off/composite-variants.csv", "ttft-staircase-b-off/results.csv",
+		"ttft-staircase-b-off/variant-capacities.csv", "ttft-staircase-b-off/warm-pool-pressure.csv",
+		"ttft-staircase-b-on/composite-results.csv", "ttft-staircase-b-on/composite-roles.csv",
+		"ttft-staircase-b-on/composite-variants.csv", "ttft-staircase-b-on/results.csv",
+		"ttft-staircase-b-on/variant-capacities.csv", "ttft-staircase-b-on/warm-pool-pressure.csv",
+		"ttft-staircase-c-on/composite-results.csv",
 		"ttft-staircase-c-on/composite-roles.csv", "ttft-staircase-c-on/composite-variants.csv",
 		"ttft-staircase-c-on/results.csv", "ttft-staircase-c-on/variant-capacities.csv",
 		"ttft-staircase-c-on/warm-pool-pressure.csv", "ttft-three-pods/composite-results.csv",
