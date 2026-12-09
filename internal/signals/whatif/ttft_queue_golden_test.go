@@ -2,6 +2,7 @@ package whatif
 
 import (
 	"fmt"
+	"math"
 	"testing"
 )
 
@@ -34,16 +35,17 @@ func queueGoldens() []queueGolden {
 	return out
 }
 
-// The finite path of tailQuantile and split is the parent's to the last bit:
-// the knee-rounding fix changes only a +Inf mean and a grid with no finite
-// point.
+// The finite path of tailQuantile and split is the parent's but for its last
+// bits: the knee-rounding fix changes only a +Inf mean and a grid with no
+// finite point, and the quantile's search, which narrows where it halved,
+// stops within its tolerance of the same edge (samePinned's pinTolerance).
 func TestQueueQuantilesUnchanged(t *testing.T) {
 	gs := queueGoldens()
 	if len(queueGoldenValues) != len(gs) {
 		t.Fatalf("%d golden values for %d cases", len(queueGoldenValues), len(gs))
 	}
 	for i, g := range gs {
-		if got, want := g.got(), queueGoldenValues[i]; got != want {
+		if got, want := g.got(), queueGoldenValues[i]; !(math.Abs(got-want) <= pinTolerance*math.Abs(want)) {
 			t.Errorf("%s: %.17g, want %.17g", g.name, got, want)
 		}
 	}

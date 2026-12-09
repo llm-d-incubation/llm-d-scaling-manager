@@ -321,6 +321,12 @@ func (f *dayPlanFlags) fits(in whatifapi.InputsRequest) (ttft whatifapi.TTFTMode
 func (f *dayPlanFlags) readSource(ctx context.Context, warn io.Writer) (*whatifapi.Resolved, error) {
 	in := f.inputs()
 	src := &servedSources{warn: warn, replay: replayDefaults{alwaysAnswer: f.alwaysAnswer}}
+	if f.recording != "" && f.window.grafana != "" {
+		return nil, usagef("--recording and --grafana both name the source; give one")
+	}
+	if err := f.window.resolveGrafana(ctx, warn); err != nil {
+		return nil, err
+	}
 	switch {
 	case f.recording != "" && f.window.prometheus != "":
 		return nil, usagef("--recording and --prometheus both name the source; give one")
@@ -735,8 +741,8 @@ func dayTrustText(p *whatifapi.DayPlanResponse) string {
 		n[f]++
 	}
 	for _, f := range figures {
-		fmt.Fprintf(&b, "self-check: %d bucket(s) %s: their verdicts rest on the %s figures, which the self-check found inconsistent with this recording.\n",
-			n[f], whatifapi.TrustNot, f)
+		fmt.Fprintf(&b, "self-check: %d bucket(s) %s: their verdicts rest on the %s figures, which the self-check found inconsistent with this %s.\n",
+			n[f], whatifapi.TrustNot, f, p.SelfCheck.SourceNoun())
 	}
 	if c := p.Summary.Counts.NotCovered; c > 0 {
 		tested := "the recorded traffic"

@@ -238,9 +238,12 @@ func TestProperty_TTFTMonotoneInPromptSpread(t *testing.T) {
 // decode wait probability or 1 - q.
 func TestUnionSplitShare(t *testing.T) {
 	b1 := block{wait: expWait(0.5, 20), own: newOwnTime(0.03, 1)}
-	v, beta := split(b1, waitTail{}, 0.9)
-	if beta != 0 || v != b1.quantile(0.1) {
-		t.Errorf("no decode wait: %g at beta %g, want %g at 0", v, beta, b1.quantile(0.1))
+	// split asks block 1 at 1 - q worked out at run time, which is not 0.1
+	// to the bit.
+	q := 0.9
+	v, beta := split(b1, waitTail{}, q)
+	if beta != 0 || v != b1.quantile(1-q) {
+		t.Errorf("no decode wait: %g at beta %g, want %g at 0", v, beta, b1.quantile(1-q))
 	}
 	for _, pd := range []float64{1e-14, 0.01, 0.05, 0.3, 0.9} {
 		for _, q := range []float64{0.5, 0.9, 0.99} {

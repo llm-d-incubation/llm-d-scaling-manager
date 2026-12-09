@@ -106,10 +106,12 @@ func TestServeNamespaces(t *testing.T) {
 	}
 	code, body = ask("")
 	assert.Equal(t, http.StatusForbidden, code, body)
-	assert.Equal(t, []string{"llm"}, asked, "the server's namespace, checked for the user")
+	// Checked before a held window is looked up (SourceVersion) and again
+	// by the read: the reviews are cached, so the second is a lookup.
+	assert.Equal(t, []string{"llm"}, slices.Compact(slices.Clone(asked)), "the server's namespace, checked for the user")
 	code, _ = ask("llm-b")
 	assert.Equal(t, http.StatusForbidden, code)
-	assert.Equal(t, []string{"llm", "llm-b"}, asked)
+	assert.Equal(t, []string{"llm", "llm-b"}, slices.Compact(slices.Clone(asked)))
 }
 
 // serve refuses a Prometheus with no namespace to confine it to, and a

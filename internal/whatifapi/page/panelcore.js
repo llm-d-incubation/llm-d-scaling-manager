@@ -196,7 +196,15 @@ function panelLimit(lim) {
   else if (b && b.spread != null) band = "±" + panelPct(b.spread);
   const rel = bound === "atLeast" ? "≥" : bound === "atMost" ? "≤" : "≈";
   return {value: e.value, fallback: true, bound, rel, text: rel + " " + panelNum(e.value, "r/s"), band, source: e.source + " (fallback)",
-    note: "the model refused: " + (e.reason || why)};
+    note: panelRefusedWords(e.reason || why)};
+}
+
+// panelRefusedWords is why a figure is a fallback, said once: a reason the
+// server already words as the model's refusal ("the model refused it
+// (TargetBelowFloor); ...") is not prefixed again.
+function panelRefusedWords(reason) {
+  const r = String(reason || "");
+  return /^the model refused/.test(r) ? r : "the model refused: " + r;
 }
 
 // panelLimitBinding is what binds the fleet's limit lim as L
@@ -254,13 +262,13 @@ function panelFigureText(p) {
     const band = p.nearKnee ? "(" + PANEL_NEAR_KNEE_WORDS + (reach ? "; " + reach : "") + ")" : reach ? "(" + reach + ")" : "(a bound: no band)";
     const value = (p.bound === "atLeast" ? "≥ " : "≤ ") + panelSec(p.value);
     const source = p.fallback ? p.source + " (fallback)" : p.model + " via " + p.source;
-    const note = p.fallback ? "the model refused: " + p.reason : p.reason;
+    const note = p.fallback ? panelRefusedWords(p.reason) : p.reason;
     return {value, band, source, chip, why: p.why, note};
   }
   const band = p.band != null ? "±" + panelPct(p.band) : "band " + PANEL_NOT_YET;
   const value = (p.fallback ? "≈ " : "") + panelSec(p.value);
   const source = p.fallback ? p.source + " (fallback)" : p.source === p.model ? p.model : p.model + " via " + p.source;
-  const note = p.fallback ? "the model refused: " + p.reason : "";
+  const note = p.fallback ? panelRefusedWords(p.reason) : "";
   return {value, band, source, chip, why: p.why, note};
 }
 
@@ -331,11 +339,11 @@ function panelLive(day, bt, win) {
     // (controllerReplayed), which has no predicted latency of its own.
     const own = b.controller || null, rep = anyOwn ? null : b.controllerReplayed || null;
     const c = own || rep || {}, l = own || {};
-    const row = {t: dayTime(b.start), lambda: lam, I, h, O, shape: sh.source || "", status: b.status || "",
+    const row = {t: dayTime(b.start), lambda: lam, I, h, O, shape: sh.source || "", status: b.status || "", samples: b.samples != null ? b.samples : null,
       provided: b.actual || null, controller: c.planned || null, ctlNeeded: c.needed || null, short: c.short || null,
       ctlFrom: own ? "own" : rep ? "replayed" : "", warmUp: !!(rep && b.controllerReplayedWarmUp),
       ctlLat: {ttft: l.ttft || null, tpot: l.tpot || null}, planner: b.needed || null, verdict: b.verdict || "",
-      sizedBy: c.sizedBy || null, paths: c.paths || null};
+      sizedBy: c.sizedBy || null, paths: c.paths || null, measuredTTFT: b.measuredTTFT != null ? b.measuredTTFT : null};
     const ok = x => x != null && isFinite(x);
     row.lI = ok(lam) && ok(I) ? lam * I : null;
     row.C = ok(row.lI) && ok(h) ? row.lI * h : null;
@@ -543,10 +551,24 @@ function panelSaveControllerSet(store, set) {
 }
 
 // panelWantsReplay says whether a day plan of inputs asks for the
-// replayed controller: on a recording, unless a day plan of it already
-// carried the controller's own figures (own).
+// replayed controller: on a recording or a live Prometheus window, unless a
+// day plan of it already carried the controller's own figures (own).
 function panelWantsReplay(inputs, own) {
-  return !!(inputs && inputs.source && inputs.source.kind === "recording") && !own;
+  const kind = inputs && inputs.source && inputs.source.kind;
+  return (kind === "recording" || kind === "prometheus") && !own;
+}
+
+// panelSourceKey names the source of inputs for what the panel remembers of
+// it: a recording by its name, a live window by its namespace.
+function panelSourceKey(inputs) {
+  const s = (inputs && inputs.source) || {};
+  return s.kind === "prometheus" ? "prometheus:" + ((inputs && inputs.namespace) || s.namespace || "") : s.name || "";
+}
+
+// panelReplayedOver is what the controller was replayed over, in words: the
+// live window, or the recording.
+function panelReplayedOver(live) {
+  return live && live.sourceKind === "prometheus" ? "window" : "recording";
 }
 
 // panelDayOwnController says a day plan carries the controller's own
@@ -578,6 +600,62 @@ function panelWarmUps(live) {
   }
   if (cur) out.push(cur);
   return out;
+}
+
+// PANEL_PASSIVE says what the per-cycle chart draws: the replayed
+// controller's recommendation, which nothing applies.
+const PANEL_PASSIVE = "passive: the controller's recommendation, not applied";
+
+// panelCycleRows is one role's replayed controller, cycle by cycle (dayplan
+// controllerCycles[]): each cycle's time, the count it recommended (Y) and
+// asked for (X), what was running, its warm-up, and why, as it said at
+// that cycle (the reasons Y is short of X, then the decision paths). A
+// cycle that decided nothing has no count. Where a bucket's
+// controllerReplayed is a median over five minutes, these keep the swing
+// from one cycle to the next.
+function panelCycleRows(day, role) {
+  return ((day && day.controllerCycles) || []).map(c => ({t: dayTime(c.at), cycle: c.cycle,
+    rec: c.recommended && c.recommended[role] != null ? c.recommended[role] : null,
+    needed: c.needed && c.needed[role] != null ? c.needed[role] : null,
+    run: c.running && c.running[role] != null ? c.running[role] : null,
+    warmUp: !!c.warmUp, failed: c.failed || "",
+    why: [].concat((c.short && c.short[role]) || [], (c.paths && c.paths[role]) || [])}));
+}
+
+// panelCycleSummary is how a role's recommendation moved over the cycles
+// past the warm-up that recommended a count: the share of them at the
+// running count (over those with one), the moves (a cycle whose count is
+// not the one before's), the reversals (a move against the last move's
+// direction) and the least and most recommended; null with no such cycle.
+function panelCycleSummary(rows) {
+  const rs = rows.filter(r => !r.warmUp && r.rec != null);
+  if (!rs.length) return null;
+  let moves = 0, reversals = 0, last = 0, at = 0, withRun = 0;
+  for (let i = 0; i < rs.length; i++) {
+    if (rs[i].run != null) {
+      withRun++;
+      if (rs[i].rec === rs[i].run) at++;
+    }
+    if (i === 0) continue;
+    const d = rs[i].rec - rs[i - 1].rec;
+    if (d === 0) continue;
+    moves++;
+    if (last && Math.sign(d) !== Math.sign(last)) reversals++;
+    last = d;
+  }
+  const recs = rs.map(r => r.rec);
+  return {cycles: rs.length, warmUp: rows.filter(r => r.warmUp).length, withRun, atRunning: withRun ? at / withRun : null,
+    moves, reversals, min: Math.min(...recs), max: Math.max(...recs)};
+}
+
+// panelCycleText is the summary in words.
+function panelCycleText(s) {
+  if (!s) return "no cycle past the warm-up recommended a count";
+  const n = (k, w) => k + " " + w + (k === 1 ? "" : "s");
+  return (s.atRunning != null ? "at running on " + Math.round(s.atRunning * 100) + " % of " + n(s.withRun, "cycle") : n(s.cycles, "cycle") + ", running not known") +
+    " · " + n(s.moves, "move") + " · " + n(s.reversals, "reversal") +
+    " · recommended " + (s.min === s.max ? String(s.min) : s.min + "–" + s.max) +
+    (s.warmUp ? " · " + n(s.warmUp, "warm-up cycle") + " left out" : "");
 }
 
 // panelLineLabel is a chip's label: the controller's lines name their
@@ -827,17 +905,31 @@ function panelAtCountRequest(base, job) {
 // once, and returns the figures by bucket time: at[t][which] = {ttft,
 // tpot}, the plan's figures at its rate. A plan that fails leaves its
 // buckets without a figure. It stops where o.current() turns false and
-// then returns null; o.progress(at) draws as plans land.
+// then returns null; o.progress(at) draws as plans land. o.cache (a Map by
+// job key, the caller's to drop when the SLO or the inputs move) holds each
+// job's plan, priced or still on the wire: a later reading that asks the
+// same fleet, rate and shape waits on it and posts nothing. o.signal, where
+// given, goes with every ask: the caller aborts it with the cache, so plans
+// no reading will use are cut off. A failed plan is not kept.
 async function panelAtCountRead(o) {
   const at = {};
+  const cache = o.cache || null;
+  const toFig = plan => ({ttft: plan.ttft && plan.ttft.line ? plan.ttft.line.atRate.figure : null, tpot: plan.tpot ? plan.tpot.atRate.figure : null});
   let next = 0;
   const run = async () => {
     while (next < o.jobs.length) {
       const job = o.jobs[next++];
+      let p = cache ? cache.get(job.key) : null;
+      if (!p) {
+        p = Promise.resolve().then(() => o.ask("POST", "v1/plan", panelAtCountRequest(o.base, job), o.signal)).then(toFig);
+        if (cache) {
+          cache.set(job.key, p);
+          p.catch(() => { if (cache.get(job.key) === p) cache.delete(job.key); });
+        }
+      }
       let fig = null;
       try {
-        const plan = await o.ask("POST", "v1/plan", panelAtCountRequest(o.base, job));
-        fig = {ttft: plan.ttft && plan.ttft.line ? plan.ttft.line.atRate.figure : null, tpot: plan.tpot ? plan.tpot.atRate.figure : null};
+        fig = await p;
       } catch (e) {
         fig = {ttft: null, tpot: null, error: e.message};
       }
@@ -1308,8 +1400,8 @@ const PANEL_CONTROLLER_NOTE = panelControllerLatencyNote(null);
 // replicas (llmsm_replicas_suggested and _provided) on live's source.
 function panelControllerReplicasNote(live) {
   if (live && live.controller && live.replayed) {
-    return (live.pending ? panelRepricingNote(live.replay) : "") +
-      "Needed and Planned: the controller replayed over this recording, " + panelControllerSetLabel(live.replay) +
+    return (live.pending ? panelRepricingNote(live.replay, panelReplayedOver(live), live.firstReplay) : "") +
+      "Needed and Planned: the controller replayed over this " + panelReplayedOver(live) + ", " + panelControllerSetLabel(live.replay) +
       panelReplaySLONote(live.replay, live.policy) +
       " (X before the share and limits, Y after); it has no quota, node inventory, scale targets or router source, and uses the default variant cost." +
       " Needed keeps the controller's release hysteresis: a replica goes only once demand falls under the scale-down boundary, so on a flat or falling load Needed can sit above the planner's demand-sized line." +
@@ -1366,11 +1458,14 @@ function panelReplaySLONote(replay, policy) {
 
 // panelRepricingNote is what the replica note opens with while the
 // controller is replayed at a new SLO toward the cursor: how far it has
-// got, and that the buckets past it fill in as it reaches them.
-function panelRepricingNote(replay) {
+// got, and that the buckets past it fill in as it reaches them. first is
+// the first replay over the window, before any SLO change: it is replaying,
+// not re-pricing.
+function panelRepricingNote(replay, over, first) {
   const through = replay && replay.through ? " through " + new Date(replay.through).toISOString().slice(11, 16) + " UTC" : "";
-  return "Re-pricing at the new SLO: the controller is replayed again from the recording's first cycle, " + ((replay && replay.cycles) || 0) +
-    " cycles so far" + through + "; Needed and Planned fill in as it reaches each bucket. ";
+  const head = first ? "Replaying the controller over the " + (over || "recording") + " from its first cycle, " :
+    "Re-pricing at the new SLO: the controller is replayed again from the " + (over || "recording") + "'s first cycle, ";
+  return head + ((replay && replay.cycles) || 0) + " cycles so far" + through + "; Needed and Planned fill in as it reaches each bucket. ";
 }
 
 // panelReplayDetail is what the server says of a replay that runs or ran
@@ -1400,6 +1495,16 @@ function panelGridRequest(base, cand, rate, hasPrefill) {
     traffic: Object.assign({}, base.traffic || {}, {classes: {critical: {rate}}})});
 }
 
+// panelLatestRequest is the day plan request req scoped to the window's
+// latest complete bucket (DayPlanRequest.latest), the bucket
+// panelLastComplete reads: no controller replay, which only the whole
+// window's plan carries.
+function panelLatestRequest(req) {
+  const out = Object.assign({}, req, {latest: true});
+  delete out.controllerReplay;
+  return out;
+}
+
 // panelReadLive reads the Live window from the API: the day plan, then the
 // check of the planner, then each candidate fleet's plan at the latest
 // bucket's rate. o holds ask (the page's api), the requests dayReq, btReq
@@ -1408,8 +1513,21 @@ function panelGridRequest(base, cand, rate, hasPrefill) {
 // inputs moved on: the reading stops there), and day(d), bt(b, err) and
 // grid(g), which draw each answer as it lands. A check that fails is no
 // stop: bt gets its error, and the grid is still priced. Each grid row keeps
-// its plan. It returns false where it stopped.
+// its plan. Where o.latest(d) is given, the latest complete bucket alone
+// (panelLatestRequest) is asked first and drawn by it, so the figures of
+// now land within seconds; a failure of it is no stop, the whole window's
+// plan is asked all the same. It returns false where it stopped.
 async function panelReadLive(o) {
+  if (o.latest) {
+    let first = null;
+    try {
+      first = await o.ask("POST", "v1/dayplan", panelLatestRequest(o.dayReq));
+    } catch (e) {
+      if (e && e.name === "AbortError") throw e;
+    }
+    if (!o.current()) return false;
+    if (first) o.latest(first);
+  }
   const day = await o.ask("POST", "v1/dayplan", o.dayReq);
   if (!o.current()) return false;
   o.day(day);
@@ -1428,23 +1546,72 @@ async function panelReadLive(o) {
     if (!o.current()) return false;
     o.bt(bt, err);
   }
-  let live = panelLive(day, bt, o.win);
+  // The grid is priced at the newest day plan the page holds (o.dayNow): the
+  // controller replay may have reached the latest bucket while the check
+  // ran, and the first plan's suggested fleet was then the provided one.
+  let live = panelLive((o.dayNow && o.dayNow()) || day, bt, o.win);
   if (o.clip) live = o.clip(live);
-  const last = [...live.traffic].reverse().find(r => r.lambda > 0 && r.provided);
+  return panelReadGrid(o, live);
+}
+
+// panelLastComplete is the live point, the one bucket every "now" figure
+// of the panel is read from (the Live cards, the candidate fleets, the
+// What-if start and its live point): the latest bucket that served traffic,
+// was sized and is complete, its cycles at least 0.8 of the window's usual
+// bucket (the median), so a newest bucket only partly read is never the
+// point; the latest with traffic where no bucket says how many cycles it
+// holds. Null where none served traffic.
+function panelLastComplete(live) {
+  const rows = ((live && live.traffic) || []).filter(r => r.lambda > 0 && r.provided);
+  const n = rows.map(r => r.samples).filter(x => x > 0).sort((a, b) => a - b);
+  if (!n.length) return rows.length ? rows[rows.length - 1] : null;
+  const med = n[Math.floor(n.length / 2)];
+  for (let i = rows.length - 1; i >= 0; i--) if (rows[i].samples >= 0.8 * med) return rows[i];
+  return rows.length ? rows[rows.length - 1] : null;
+}
+
+// panelGridLast is the bucket the candidate fleets are priced at: the live
+// point (panelLastComplete), or null.
+function panelGridLast(live) {
+  return panelLastComplete(live);
+}
+
+// panelGridKey names the candidate fleets live prices and the rate they
+// are priced at: a newer day plan whose key differs (the replayed
+// controller reached the latest bucket, or a new bucket landed) asks for
+// the grid again, since its suggested row was the provided fleet's until
+// then.
+function panelGridKey(live, hasPrefill) {
+  const last = live ? panelGridLast(live) : null;
+  if (!last) return "none";
+  return panelGridFleets(last.provided, last.suggested, hasPrefill, live.controller ? last.planner : null)
+    .map(c => c.key + "=" + c.labels.join("+")).join(";") + "@" + last.lambda;
+}
+
+// panelReadGrid prices each candidate fleet of live at its latest
+// bucket's rate (o as panelReadLive's), drawing each row as it lands;
+// the grid it hands o.grid says its key (panelGridKey) and, once every
+// row is priced, done. It returns false where it stopped.
+async function panelReadGrid(o, live) {
+  const key = panelGridKey(live, o.hasPrefill);
+  const last = panelGridLast(live);
   if (!last) {
-    o.grid({rate: null, rows: []});
+    o.grid({rate: null, rows: [], key, done: true});
     return true;
   }
   const rows = [];
-  for (const cand of panelGridFleets(last.provided, last.suggested, o.hasPrefill, live.controller ? last.planner : null)) {
+  const cands = panelGridFleets(last.provided, last.suggested, o.hasPrefill, live.controller ? last.planner : null);
+  for (let i = 0; i < cands.length; i++) {
+    const cand = cands[i];
     try {
       const p = await o.ask("POST", "v1/plan", panelGridRequest(o.planBase, cand, last.lambda, o.hasPrefill));
       if (!o.current()) return false;
       rows.push(Object.assign(panelGridRow(cand, p, last.lambda, o.ctx), {plan: p}));
     } catch (e) {
+      if (!o.current()) return false;
       rows.push({cand, error: e.message});
     }
-    o.grid({rate: last.lambda, rows, at: last});
+    o.grid({rate: last.lambda, rows, at: last, key, done: i === cands.length - 1});
   }
   return true;
 }

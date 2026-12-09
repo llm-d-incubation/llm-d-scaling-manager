@@ -321,6 +321,23 @@ controller's beside them; see [The capacity panel](#the-capacity-panel).
 Open `/panel` on the same server. Its Live tab puts the controller and the
 planner on the same charts.
 
+The header says when the window was read: `read 40 s ago · read in full,
+60 min`, or `read 5 s ago · from cache, 10 min old + 2 min fetched` when the
+server held most of it. A reload within a minute of a read answers at once.
+**Refresh** asks the window again; the server reads only the cycles since
+its last read. **auto-refresh every 5 min**, off by default, does the same
+on a timer. On a Prometheus window only. Where the window is kept, and how
+to clear it: [The live window](api.md#the-live-window).
+
+Next to it, the header says which learned state the window was read from:
+`learned state: warm from 2026-01-05 06:00 UTC, 1200 cycles` when it was
+carried from an earlier read, or `learned state: cold` when it was learned
+from the start in this read. **Load learned state** loads a file saved with
+`GET /v1/state/export`, so the next read starts warm. The server checks the
+file first. A file refused says why, and the window is learned cold. The
+file holds the cluster's metrics: see
+[The learned state](api.md#the-learned-state).
+
 **Replicas, per role:**
 
 | Line | Style | What it is |
@@ -379,10 +396,41 @@ arrow keys, Home and End.
 
 **Where the figures come from.** Each controller line names its source:
 `controller` on a live Prometheus, `controller (recorded)` from a
-recording, `controller (replayed, no quota/inventory)` in replay mode on a
-recording without them ([the controller, replayed](#replay-a-recording-as-if-it-were-live)).
-A source with no controller draws the planner's figure for
-Needed and Planned and labels it `planner (controller not on this source)`.
+recording, `controller (replayed, no quota/inventory)` on a live
+Prometheus or a recording without them ([on a live window](#the-controller-replayed-on-a-live-window),
+[in replay mode](#replay-a-recording-as-if-it-were-live)).
+A source with controller series always uses them: the panel never mixes
+the controller's own lines with replayed ones. Where the replay cannot run,
+the panel draws the planner's figure for Needed and Planned, labels it
+`planner (controller not on this source)`, and the note under the chart
+says why.
+
+#### The controller, replayed on a live window
+
+Your Prometheus may not keep the controller's series, for example on a
+cluster where the controller does not run. The Live tab then runs the
+controller over the window it shows (the last hour, or the window you
+asked for), at the SLO on the page, and draws its X and Y as Needed and
+Planned. The label reads `controller (replayed, no quota/inventory)`, then
+the switch set, as in [replay mode](#replay-a-recording-as-if-it-were-live),
+and the same switch-set buttons show above the charts.
+
+- The replay runs in the background. Until it reaches the window's end the
+  replica charts say "re-pricing", and the page asks again each second.
+- Change the SLO or the switch set and the controller is replayed again at
+  the new one. The server keeps the last 8 replays, so going back is a
+  lookup.
+- It starts with nothing learned at the window's start: the first cycles
+  are a warm-up, shaded grey. A longer window leaves more of it warm.
+- It reads the recording the page's own read of the window made, so
+  Prometheus is not queried again. The server keeps the last two windows.
+- Cost: about half a second of CPU for an hour of 15 s cycles, once per
+  window, switch set and SLO. A page poll reads the replay kept, and never
+  runs it again.
+- Where it cannot run (Prometheus fails, the window has no cycle of the
+  model, or the controller decided nothing in it), the page falls back to
+  `planner (controller not on this source)` and says why. A replay that
+  runs past the plan budget (`--plan-budget`) fails the same way.
 The predictions at Planned and at Needed are `POST /v1/plan` at those
 counts; an SLO change re-prices them in place.
 

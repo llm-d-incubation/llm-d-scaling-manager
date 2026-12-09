@@ -2,6 +2,7 @@ package whatif
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/itl"
 )
@@ -142,11 +143,12 @@ func (d Decode) shareSLOAtReplicas(q ReplicasQuery) DecodeSLO {
 		rate, rateBy = q.Headroom*knee, []Bound{BoundOperatingPoint}
 	}
 	if rate >= knee {
+		// The forward never refuses (SLOAtReplicas): the TPOTs at
+		// saturation on the line stretched at the knee's share, the rate
+		// refused.
 		u := refuse(Saturated, fmt.Sprintf("rate %.4g r/s at or above the knee %.4g r/s, with the prefill share", rate, knee))
-		out := DecodeSLO{KneeRate: kneeAnswer, Rate: u, MeanTPOT: u}
-		if q.PercentileTarget != nil {
-			out.PercentileTPOT = u
-		}
+		out := SLOAtReplicas(d.atRate(knee), ReplicasQuery{Rate: math.MaxFloat64, PercentileTarget: q.PercentileTarget})
+		out.KneeRate, out.Rate = kneeAnswer, u
 		return out
 	}
 	out := SLOAtReplicas(d.atRate(rate), ReplicasQuery{Rate: rate, PercentileTarget: q.PercentileTarget})

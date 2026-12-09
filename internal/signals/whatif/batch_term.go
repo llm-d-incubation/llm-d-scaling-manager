@@ -86,6 +86,9 @@ func (t BatchTerm) usable(line itl.Model) bool {
 // no term it is the line's, to the bit.
 func (d Decode) itlAt(k float64) float64 {
 	itlSec := d.Line.ITLAt(k)
+	if d.SingleStepShare != 0 {
+		itlSec -= d.singleStepCut(k)
+	}
 	if d.Batch.IsZero() {
 		return itlSec
 	}

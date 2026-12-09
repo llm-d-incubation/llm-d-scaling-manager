@@ -374,7 +374,7 @@ func InitMetrics(registry prometheus.Registerer) error {
 	learnedStateRestores = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
 			Name: constants.LLMSMLearnedStateRestoresTotal,
-			Help: "Variants whose restored learned state was checked against their engine configuration after a controller restart (LEARNED_STATE_SNAPSHOT), by outcome: whole (the configuration matched; everything installed), args (the arguments matched on another engine image; everything but the ITL baseline installed), prior (the arguments differed; only the k2 and throughput windows installed, as lower-only figures and a hold-only service rate), incomplete (the configuration could not be read completely; only the k2 and throughput windows installed, as the variant's own under the same unread configuration, and otherwise as lower-only figures and a hold-only service rate; nothing when the document recorded no arguments) or differs (a document from before the arguments were recorded, whose configuration differs; only the k2 windows installed, as lower-only figures).",
+			Help: "Variants whose restored learned state was checked against their engine configuration after a controller restart (LEARNED_STATE_SNAPSHOT), by outcome: whole (the configuration matched; everything installed), args (the arguments matched on another engine image; everything but the ITL baseline installed), prior (the arguments differed; only the k2 and throughput windows installed, as lower-only figures and a hold-only service rate), incomplete (the configuration could not be read completely; only the k2 and throughput windows installed, as the variant's own under the same unread configuration, and otherwise as lower-only figures and a hold-only service rate; nothing when the document recorded no arguments), differs (a document from before the arguments were recorded, whose configuration differs; only the k2 windows installed, as lower-only figures) or seed-ignored (entries from the LEARNED_STATE_SEED ConfigMap whose engine configuration is not the one the variant runs, whole and read completely; nothing installed). A seed installed under its configuration counts as whole.",
 		},
 		[]string{constants.LabelOutcome},
 	)
@@ -2328,7 +2328,7 @@ const (
 
 // LearnedStateRestoreOutcomes are the outcomes a restore is counted under,
 // as the analyzer names them (saturation.RestoreOutcome).
-var LearnedStateRestoreOutcomes = []string{"whole", "args", "prior", "incomplete", "differs"}
+var LearnedStateRestoreOutcomes = []string{"whole", "args", "prior", "incomplete", "differs", "seed-ignored"}
 
 // RecordLearnedStateBorrows publishes what a variant borrowed this cycle, and
 // removes whatever it published before that is not borrowed now -- a borrow

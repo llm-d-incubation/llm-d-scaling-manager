@@ -221,7 +221,7 @@ func TestCapture_HelpIsNotAnError(t *testing.T) {
 	text, err := runCLI("capture", "-h")
 	require.NoError(t, err)
 	for _, flag := range []string{"-prometheus", "-namespace", "-kube-state-metrics", "-role-of", "-from", "-to", "-step",
-		"-policy", "-bearer-token-file", "-ca-file", "-insecure-skip-verify", "-batch-cap", "-engine-args", "-timeout", "-force"} {
+		"-policy", "-bearer-token-file", "-grafana-cookie-file", "-ca-file", "-insecure-skip-verify", "-batch-cap", "-engine-args", "-timeout", "-force"} {
 		assert.True(t, strings.Contains(text, flag), "help lists %s", flag)
 	}
 }

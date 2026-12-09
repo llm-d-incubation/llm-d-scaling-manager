@@ -44,7 +44,7 @@ var (
 	flagsInside = []string{"recording", "cycle", "model", "namespace", "variant", "decode", "prefill", "prefill-variant",
 		"assume-input-tokens", "assume-output-tokens", "assume-prompt-cv", "arrival-cv2", "flow-control", "headroom", "rate",
 		"seed", "o", "output", "ttft", "ttft-percentile", "tpot", "tpot-percentile", "e2e",
-		"prometheus", "bearer-token-file", "ca-file", "insecure-skip-verify", "timeout", "kube-state-metrics", "role-of",
+		"prometheus", "grafana", "grafana-datasource", "bearer-token-file", "grafana-cookie-file", "ca-file", "insecure-skip-verify", "timeout", "kube-state-metrics", "role-of",
 		"from", "to", "step", "force", "no-self-check",
 		// It moves no figure's value, and it can move a figure's verdict. The
 		// HybridAttention and MLAAttention engine flags are raised from the
@@ -92,6 +92,9 @@ var (
 		// The same: every TPOT percentile it prices is flagged
 		// TPOTDistribution, which no envelope row allows.
 		experimentalTPOTFlag,
+		// The same: every TPOT percentile it prices is flagged
+		// AnalyticTPOTTail, and a TPOT percentile is outside on its own.
+		tpotAnalyticTailFlag,
 		// Set, it moves no figure: a TPOT whose loop gain amplifies its
 		// line's slope is flagged DecodeLoopGain, which no envelope row
 		// allows, so it, and it alone, reads outside.

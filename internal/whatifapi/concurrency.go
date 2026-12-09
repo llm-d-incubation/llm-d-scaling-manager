@@ -92,6 +92,12 @@ func ConcurrencyAt(rate float64, ttftMean, tpotMean whatif.Result, ol float64, d
 			return &Concurrency{Fleet: refusedRequests(string(whatif.Saturated),
 				m.what+" is refused as saturated ("+u.Detail+"): requests queue without bound, so no mean concurrency holds"), Unbounded: true}
 		}
+		// A mean answered past the knee (whatif.PastKneeFlags) is the
+		// latency at saturation, a lower bound: the queue still grows.
+		if _, ok := m.r.(whatif.Answer); ok && whatif.PastKnee(m.r) {
+			return &Concurrency{Fleet: refusedRequests(string(whatif.Saturated),
+				m.what+" is past the knee (priced at saturation, a lower bound): requests queue without bound, so no mean concurrency holds"), Unbounded: true}
+		}
 	}
 	if !(ol > 0) {
 		return &Concurrency{Fleet: refusedRequests(string(whatif.InvalidInput), "no output length to price the time in the system at")}

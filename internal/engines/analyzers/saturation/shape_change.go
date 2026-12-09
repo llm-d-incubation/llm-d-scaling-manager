@@ -117,6 +117,10 @@ type shapeMemo struct {
 	// and the crossing of its bucket's boundary it is waiting out
 	// (keyLengths).
 	k2Key k2KeyMemo
+	// resident is the resident KV reading last taken for the model, per
+	// engine arguments (windowArgs), that a cycle with no reading of its own
+	// is priced from (withHeldResidentKV, prefix_cache_kv.go).
+	resident map[string]heldResident
 }
 
 // arrivingPromptLength is the prompt length, in tokens, of what is

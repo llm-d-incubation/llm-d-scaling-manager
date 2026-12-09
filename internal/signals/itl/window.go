@@ -88,6 +88,10 @@ type Observation struct {
 	// as its ITL is a mean over that many tokens. 0 where unknown, and
 	// always 0 without that admission.
 	tokens float64
+	// Sequences is n, the sequences the replica ran over the reading's
+	// window (RowSequences), 0 where not read. Only the single-sequence
+	// share's refit reads it (FitMoments): the line is fitted on K.
+	Sequences float64
 }
 
 // Window is a rolling window of (k, ITL_obs) pairs for one variant.

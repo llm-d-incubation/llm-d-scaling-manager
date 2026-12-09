@@ -267,10 +267,11 @@ func (a *Authenticator) Wrap(next http.Handler) http.Handler {
 	})
 }
 
-// authVerb is the verb a request is authorized as: post for an upload, which
-// writes to the server, and get for every other request, which reads.
+// authVerb is the verb a request is authorized as: post for an upload and a
+// learned state imported, which write to the server, and get for every
+// other request, which reads.
 func authVerb(r *http.Request) string {
-	if r.Method == http.MethodPost && r.URL.Path == UploadPath {
+	if r.Method == http.MethodPost && (r.URL.Path == UploadPath || r.URL.Path == StateImportPath) {
 		return "post"
 	}
 	return verbGet

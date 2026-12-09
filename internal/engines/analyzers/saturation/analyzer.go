@@ -42,6 +42,9 @@ type SaturationAnalyzer struct {
 	// keyed namespace/model (ClassPriorVariants). Apart from mu.
 	classPriorMu     sync.Mutex
 	classPriorPriced map[string][]string
+	// stepPool is the decode windows C38 and C39 pool, under its own
+	// lock (step_share_pool.go).
+	stepPool stepSharePool
 	// paths counts how often each learner path ran, for the replay
 	// (PathCounts).
 	paths pathCounters
@@ -599,6 +602,9 @@ type SaturationAnalyzer struct {
 	// decodeAtPlannerFill is SwitchDecodeAtPlannerFill (decode_planner_fill.go): off
 	// from the constructor, on in the planner.
 	decodeAtPlannerFill bool
+	// tpotAnalyticTail is SwitchTPOTAnalyticTail (tpot_analytic_tail.go):
+	// on from the constructor and in the planner.
+	tpotAnalyticTail bool
 	// k2DerivedWindowMedian is SwitchK2DerivedWindowMedian
 	// (k2_derived_window.go): on from the constructor (provisional), listed
 	// off in the planner. decodeFillMeanKV is SwitchDecodeFillMeanKV
@@ -1068,13 +1074,16 @@ func NewSaturationAnalyzer(store *capacity.Store) *SaturationAnalyzer {
 		joinedFromFirstServed:  true,
 		itlPerToken:            true,
 		k2AtITLTarget:          true,
-		itlWithheldLogged:      make(map[string]itlWithheldReasons),
-		kvContextLogged:        make(map[string]bool),
-		itlReadsEngines:        make(map[string]bool),
-		k2Pending:              make(map[string]*k2PendingReadings),
-		prefillObserve:         true,
-		prefillBusyMinutes:     true,
-		prefillAQuadratic:      true,
+		// The analytic TPOT tail, on since decode C39 was made final
+		// (2026-12-09). The planner's fill and the class prior stay off.
+		tpotAnalyticTail:   true,
+		itlWithheldLogged:  make(map[string]itlWithheldReasons),
+		kvContextLogged:    make(map[string]bool),
+		itlReadsEngines:    make(map[string]bool),
+		k2Pending:          make(map[string]*k2PendingReadings),
+		prefillObserve:     true,
+		prefillBusyMinutes: true,
+		prefillAQuadratic:  true,
 		// The three estimator fixes of a (v0.14.1 switch audit, BUG rows):
 		// a is read only by the slo analyzer's TTFT, which the controller
 		// publishes and sizes nothing on.

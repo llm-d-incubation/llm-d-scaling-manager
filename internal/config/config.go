@@ -89,6 +89,10 @@ type infrastructureConfig struct {
 	// a controller restart, in a ConfigMap (LEARNED_STATE_SNAPSHOT). Off by
 	// default; see docs/proposals/learned-state-snapshot.md.
 	learnedStateSnapshot bool
+	// learnedStateSeed names a ConfigMap in the controller's namespace
+	// holding fitted learned state to start from (LEARNED_STATE_SEED).
+	// Read once, read-only; "" for none.
+	learnedStateSeed string
 	// kedaHPARepair annotates an HPA KEDA built for one of this scaler's
 	// ScaledObjects without the scaler's External metric, so KEDA derives it
 	// again (KEDA_HPA_REPAIR). Off by default: only KEDA 2.19 and older leave
@@ -420,6 +424,15 @@ func (c *Config) LearnedStateSnapshotEnabled() bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.infrastructure.learnedStateSnapshot
+}
+
+// LearnedStateSeed is the name of the ConfigMap, in the controller's
+// namespace, holding the learned state the saturation analyzer starts from
+// (LEARNED_STATE_SEED), or "" for none. Thread-safe.
+func (c *Config) LearnedStateSeed() string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.infrastructure.learnedStateSeed
 }
 
 // KEDAHPARepairEnabled reports whether the controller repairs HPAs KEDA left
@@ -879,6 +892,14 @@ func SetLearnedStateSnapshotForTest(c *Config, on bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.infrastructure.learnedStateSnapshot = on
+}
+
+// SetLearnedStateSeedForTest sets the learned-state seed ConfigMap name on a
+// test Config. Not for production use.
+func SetLearnedStateSeedForTest(c *Config, name string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.infrastructure.learnedStateSeed = name
 }
 
 // --- Bootstrap State Management ---

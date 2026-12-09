@@ -21,6 +21,8 @@ import (
 
 // TestPlannerSwitches_OffFromTheConstructor holds the planner-only
 // switches off in a new analyzer: the controller's behaviour is P1's.
+// SwitchTPOTAnalyticTail left the list when decode C39 was made final
+// (TestDecodeC39Readers_OnFromTheConstructor).
 func TestPlannerSwitches_OffFromTheConstructor(t *testing.T) {
 	a := NewSaturationAnalyzer(capacity.NewStore())
 	fields := a.switchFields()

@@ -504,7 +504,10 @@ func newEngine(client client.Client, apiReader client.Reader, scheme *runtime.Sc
 		WithSlopeHoldFor(satV2.Horizons().BucketRetention).
 		// P1's prefill estimates, from the observer saturation runs first
 		// each cycle, on the same cycle clock.
-		WithPrefillEstimates(satV2)
+		WithPrefillEstimates(satV2).
+		// The decode eps the saturation analyzer pools over a seed's
+		// windows (C38).
+		WithStepShares(satV2)
 	// LLMSM_ANALYZER_SWITCHES: the analyzer switches set once, here,
 	// before either analyzer sees a cycle (analyzer_switches.go). Unset, no
 	// hook is called.

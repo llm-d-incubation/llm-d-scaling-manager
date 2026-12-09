@@ -214,7 +214,7 @@ xdg-open 'http://127.0.0.1:8080/#recording=ols-sweep.jsonl.gz&vp=30000&priceAs=1
 ```
 <!-- guide:sample.open end -->
 
-The page opens on the last hour of Prometheus, ending now; with recordings
+The page opens on the last hour of Prometheus, ending 30 s ago; with recordings
 alone, on the first recording. To read another window or recording, open
 **Source** at the top, pick it and press **Load**. If the source holds more
 than one model, type the model's name; if the model has more than one prefill

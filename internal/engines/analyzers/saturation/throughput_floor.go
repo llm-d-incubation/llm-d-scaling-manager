@@ -874,6 +874,7 @@ func (a *SaturationAnalyzer) applyThroughputFloorSplit(
 	// a cap drawn at the policy-level figure while the engine divides by a
 	// per-analyzer override would leave a gap that orders a replica.
 	scaleUp, _ := cfg.AnalyzerThresholds(domain.SaturationAnalyzerName)
+	replicas = a.classPriorAtFirstRead(input, replicas, variants, roleOf)
 	estimateAt := func(reps []capacity.ReplicaCapacity, startSeconds map[string]float64) floor.Floor {
 		return floor.Estimate(offeredArrivalRate(input), reps, variants, backlogFor(reps, startSeconds),
 			floor.BacklogDrainSeconds, scaleUp, staleShape, eppQueued, startSeconds)
@@ -1016,6 +1017,14 @@ func (a *SaturationAnalyzer) applyThroughputFloorSplit(
 			now = a.now()
 		}
 		drainCtx = newDrainContext(offeredArrivalRate(input), startSeconds, variants, grew, now, tune.MuChoice.MinMeasuredOfDerived)
+		for _, rc := range replicas {
+			if rc.SaturatedThroughputClassPrior {
+				if drainCtx.classPrior == nil {
+					drainCtx.classPrior = map[string]bool{}
+				}
+				drainCtx.classPrior[roleOf[rc.VariantName]] = true
+			}
+		}
 	}
 	modelTotalBefore := totalDemand
 	// The swap's drain price under SwitchFloorTrustReadsCompletions: the

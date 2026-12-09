@@ -610,32 +610,33 @@ func (a *SaturationAnalyzer) computeReplicaCapacity(
 	}
 
 	return &capacity.ReplicaCapacity{
-		PodName:                     rm.PodName,
-		VariantName:                 rm.VariantName,
-		AcceleratorName:             accelerator,
-		TokensInUse:                 rm.TokensInUse,
-		QueueLength:                 rm.QueueLength,
-		LocalQueueDemand:            localQueueDemand,
-		TotalKvCapacityTokens:       rm.TotalKvCapacityTokens,
-		MemoryBoundCapacity:         k1,
-		ComputeBoundCapacity:        k2,
-		K2Priority:                  k2Priority,
-		K2BorrowedFrom:              k2Borrowed.donor,
-		K2BorrowRelaxed:             k2Borrowed.relaxed,
-		K2WriteAge:                  k2Age,
-		K2WriteAgeKnown:             k2AgeKnown,
-		K2NotRecorded:               d.refused,
-		K2Unbounded:                 d.unbounded,
-		PackingBound:                d.packingBound,
-		PackingReason:               d.packingReason,
-		EffectiveCapacity:           effectiveCapacity,
-		PlannerFill:                 pricedAtFill,
-		ReplicaDemand:               replicaDemand,
-		FromWarmPool:                rm.FromWarmPool,
-		SaturatedThroughput:         saturatedThroughput,
-		SaturatedThroughputSamples:  throughputSamples,
-		SaturatedThroughputBorrowed: reading.borrowed,
-		SaturatedThroughputDerived:  throughputBucket == derivedBucket,
+		PodName:                       rm.PodName,
+		VariantName:                   rm.VariantName,
+		AcceleratorName:               accelerator,
+		TokensInUse:                   rm.TokensInUse,
+		QueueLength:                   rm.QueueLength,
+		LocalQueueDemand:              localQueueDemand,
+		TotalKvCapacityTokens:         rm.TotalKvCapacityTokens,
+		MemoryBoundCapacity:           k1,
+		ComputeBoundCapacity:          k2,
+		K2Priority:                    k2Priority,
+		K2BorrowedFrom:                k2Borrowed.donor,
+		K2BorrowRelaxed:               k2Borrowed.relaxed,
+		K2WriteAge:                    k2Age,
+		K2WriteAgeKnown:               k2AgeKnown,
+		K2NotRecorded:                 d.refused,
+		K2Unbounded:                   d.unbounded,
+		PackingBound:                  d.packingBound,
+		PackingReason:                 d.packingReason,
+		EffectiveCapacity:             effectiveCapacity,
+		PlannerFill:                   pricedAtFill,
+		ReplicaDemand:                 replicaDemand,
+		FromWarmPool:                  rm.FromWarmPool,
+		SaturatedThroughput:           saturatedThroughput,
+		SaturatedThroughputSamples:    throughputSamples,
+		SaturatedThroughputBorrowed:   reading.borrowed,
+		SaturatedThroughputDerived:    throughputBucket == derivedBucket,
+		SaturatedThroughputClassPrior: throughputBucket == derivedBucket && derived.FloorAtMeasured,
 		// Set only where the bound priced the replica, so a measured or
 		// derived figure is never read as one.
 		SaturatedThroughputLowerBound: lowerBound,
@@ -823,9 +824,16 @@ func useDerived(derivedOK bool, reading throughputReading) bool {
 // that are estimates, so the lower prices it, as a stale pair that
 // disagrees does (measuredYieldsToDerived). A reading borrowed from another
 // bucket is not the variant's own.
+//
+// A figure that may not price below one (whatif.DerivedMu.FloorAtMeasured,
+// the decode class prior's) prices at the higher of the two where the
+// variant has one, however thin.
 func pricedDerivedRate(derived whatif.DerivedMu, reading throughputReading) float64 {
 	if derived.CapAtMeasured && !reading.borrowed && reading.rate > 0 {
 		return min(derived.Rate, reading.rate)
+	}
+	if derived.FloorAtMeasured && !reading.borrowed && reading.rate > 0 {
+		return max(derived.Rate, reading.rate)
 	}
 	return derived.Rate
 }

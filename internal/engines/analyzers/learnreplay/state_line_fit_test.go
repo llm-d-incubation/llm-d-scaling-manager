@@ -130,3 +130,24 @@ func TestFitRows_AHoldKeepsItsFitsRows(t *testing.T) {
 	gone.note(fitRowInput(0.6, 210), 13, late, nil, nil)
 	assert.Equal(t, []int{13}, cyclesOf(gone.fit["v"]), "no own fit: the rows past the window are dropped")
 }
+
+// The planner reads the recording's rows as the engine reported them, never
+// per accepted token (the analyzer's itlRows is its own): a speculating vLLM
+// row's ITL is its step's, and the sequence axis divides it, and the
+// sequences, by the tokens a step emits once. An MTP decode window read so
+// identifies the eps it was made at, as the analyzer's does under either
+// SwitchITLPerToken (saturation TestStepSharePool_SpeculatingRowsAreCountedOnce).
+func TestNoteSequences_SpeculatingRowsAreCountedOnce(t *testing.T) {
+	const eps, accepted, b, c = 0.05, 1.5, 0.010, 0.0002
+	l := newLineSamples()
+	for i, n := range []float64{1.0, 1.1, 1.2, 20, 22, 24, 26, 28, 30, 32, 34, 36, 38, 40, 42} {
+		perToken := b*(1-eps*itl.SingleStepFraction(n)) + c*n
+		rm := domain.ReplicaMetrics{VariantName: "v", AvgITL: perToken * (1 + accepted), AvgITLKnown: true,
+			GenerationTokenRate: n / perToken, GenerationTokenRateKnown: true,
+			SpecAcceptedPerStep: accepted, SpecAcceptedPerStepKnown: true}
+		l.noteSequences(rm, "decode", 0.5, 3, lineT0.Add(time.Duration(i)*time.Second))
+	}
+	got, ok := l.sequences["v"].SingleStepShare()
+	require.True(t, ok, "the window identifies eps")
+	assert.InDelta(t, eps, got, 1e-9)
+}

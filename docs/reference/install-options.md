@@ -1130,6 +1130,67 @@ reports it as an optional prerequisite. See
 [troubleshooting](troubleshooting.md#capacity-priced-high-after-a-restart) for
 what the log lines mean when it does not work, and how to flush the store.
 
+#### Starting from a seed
+
+A seed lets a new controller start from what an earlier run learned, instead of
+from cold. Set `LEARNED_STATE_SEED` on the controller to the name of a
+ConfigMap in its namespace. The controller reads it once, on its first cycle,
+and never writes to it. It works with `LEARNED_STATE_SNAPSHOT` on or off.
+
+Make the seed from a learner recording of the earlier run:
+
+```bash
+capacity-planner seed --recording run.jsonl.gz \
+  --name cl1-seed --namespace "$LLMSM_NS" \
+  --switches "$LLMSM_ANALYZER_SWITCHES" -o cl1-seed.yaml
+kubectl apply -f cl1-seed.yaml
+```
+
+`--switches` should be what the controller runs, so the seed holds what that
+controller would have learned. The command prints the seed's digest. The
+controller logs the same digest as `seedDigest` on its `seed restored` line.
+A snapshot ConfigMap (`scaling-manager-learned-state`) copied from another
+controller also works as a seed: it is the same document.
+
+What happens to each variant in the seed:
+
+- **The variant runs the engine configuration the seed was fitted under**, the
+  whole of it and read completely: its capacity, throughput, latency line and
+  start time are installed (`learned state seeded`). From then on they are
+  learned state like any other, and online learning updates them.
+- **Any other configuration**, even the same arguments on a new image: nothing
+  is installed (`learned-state seed ignored`, counted as `seed-ignored` in
+  `llmsm_learned_state_restores_total`).
+- **The controller's own snapshot already has the variant**: its own entries
+  are kept, and the seed's are not read (`seedSkipped` on the `seed restored`
+  line).
+
+The seed also carries the earlier run's decode windows (`priorWindows`). They
+are keyed by accelerator, GPU count and model, not by engine configuration,
+so they are installed whatever the variant runs. A decode variant on the same
+hardware prices two things on them: how much faster a step running one
+sequence is than the batched step, and the latency line it starts from
+before it has fitted its own. Each takes the median of at least two windows:
+the step on the same hardware only, the starting line on the same hardware
+or else on any. With no seed, neither changes. The controller and the
+capacity planner read them under three switches, all on in the planner:
+`slo-tpot-analytic-tail`, on in the controller too, and
+`decode-at-planner-fill` and `decode-class-prior`, off in the controller.
+The planner reads them from a recording of a seeded controller. A
+controller's own windows, which its snapshot keeps, never price that
+controller: only another run's do.
+
+`slo-tpot-analytic-tail` is on even with no seed: with no seed the
+single-sequence step is 0, but a TPOT objective at a percentile is still
+sized on the analytic tail. To turn it off, set
+`slo-tpot-analytic-tail=false` in `LLMSM_ANALYZER_SWITCHES`
+([analyzer switches](configuration-advanced.md#analyzer-switches)).
+
+A seed holds fitted figures only. It never carries lower bounds, forget
+marks, or windows put aside for a rollback. Its entries age like the
+snapshot's, from the clocks they were written with: make the seed shortly
+before the run, or entries past their horizons are dropped (`aged`).
+
 #### The slo analyzer's v2 windows
 
 **Not on in this release.** The slo analyzer's v2 TTFT and TPOT models fit

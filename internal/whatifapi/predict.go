@@ -489,7 +489,7 @@ func (s *Server) handlePredict(w http.ResponseWriter, r *http.Request) {
 	p, err := predictEntries(bctx, fit, window, req, PredictInfo{PlannerVersion: s.plannerVersion, WhatifSchema: s.whatifSchema})
 	if err != nil {
 		if errors.Is(context.Cause(bctx), errPlanBudget) && r.Context().Err() == nil {
-			err = BudgetError{Budget: s.planBudget}
+			err = BudgetError{Budget: s.planBudget, Advice: budgetWindowAdvice}
 		}
 		writeErr(w, err)
 		return

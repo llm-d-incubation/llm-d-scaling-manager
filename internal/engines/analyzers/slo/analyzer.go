@@ -168,6 +168,9 @@ type Analyzer struct {
 	// prefillEstimates is where P1's prefill estimates are read
 	// (WithPrefillEstimates, prefill_estimates.go); nil when none was given.
 	prefillEstimates PrefillEstimates
+	// stepShares is where each decode variant's eps is read (WithStepShares,
+	// step_share.go); nil when none was given.
+	stepShares StepShares
 
 	// ttftPrice is SwitchTTFTPrice (ttft.go): on from the constructor; a
 	// replay turns it off (SetSwitchesForReplay).
@@ -259,6 +262,9 @@ type Analyzer struct {
 	// specAcceptedAtMostK is SwitchSpecAcceptedAtMostK (spec_accepted.go):
 	// off from the constructor; only a replay turns it on.
 	specAcceptedAtMostK bool
+	// tpotAnalyticTail is SwitchTPOTAnalyticTail (tpot_analytic_tail.go):
+	// on from the constructor, and in the planner.
+	tpotAnalyticTail bool
 	// ttftHopWindowMeans is SwitchTTFTHopWindowMeans (ttft.go): off from the
 	// constructor, planner-only; only a replay turns it on.
 	ttftHopWindowMeans bool
@@ -443,6 +449,9 @@ func New(router RouterLatencySource, store *capacity.Store) *Analyzer {
 		batchCapPerRank:   true,
 		// The step budget's batch (SwitchCapAtStepBudget): on since v0.14.1.
 		capAtStepBudget: true,
+		// The analytic TPOT tail (SwitchTPOTAnalyticTail): on since decode
+		// C39 was made final (2026-12-09).
+		tpotAnalyticTail: true,
 
 		ownSettle:            settle.NewTracker(),
 		ownSettled:           make(map[string]time.Time),
@@ -779,6 +788,11 @@ type pricingDetail struct {
 	// nothing is declared.
 	lineBatchCap       int64
 	lineBatchCapSource string
+	// tpotMeanTarget is the mean TPOT the variant was priced at, and
+	// tpotAnalytic says the analytic tail set it from a percentile
+	// objective (tpot_analytic_tail.go); 0 where no TPOT was priced.
+	tpotMeanTarget float64
+	tpotAnalytic   bool
 	// rolloutHeld is the line held on the old pods: the variant rolls out and
 	// no new pod serves (itl.RolloutSight.Held).
 	rolloutHeld bool
@@ -864,7 +878,12 @@ func (a *Analyzer) priceVariant(input domain.AnalyzerInput, vs domain.VariantRep
 	if source == constants.SLOSourceNoLine || source == constants.SLOSourceDeclined {
 		return vc, reading, d
 	}
-	p := whatif.PriceTPOT(band, line, tpotTarget)
+	// A percentile objective priced at the mean that meets it
+	// (tpot_analytic_tail.go); the target itself otherwise.
+	meanTarget, analytic := a.tpotMeanTarget(cfg, input, vs, fleet, r, line,
+		fleet.capacityTokens(vs.VariantName, params), params, tpotTarget)
+	d.tpotMeanTarget, d.tpotAnalytic = meanTarget, analytic
+	p := whatif.PriceTPOT(band, line, meanTarget)
 	d.targetFill = p.Target
 	switch {
 	case !p.OK:
@@ -948,8 +967,9 @@ func admission(cfg *config.ScalingPolicy, params *capacity.EngineParams, readsDe
 	if batchCap == 0 {
 		source = batchCapNone
 	}
+	// The line's rows are read per accepted token (perTokenRows).
 	return itl.Admission{MinK: lo, MaxK: hi, MaxNumSeqs: batchCap, MaxNumSeqsSource: source,
-		CapMaxPreemptionRate: cfg.ITLCapPreemptionRate(), Steady: cfg.ITLSteadiness()}
+		CapMaxPreemptionRate: cfg.ITLCapPreemptionRate(), Steady: cfg.ITLSteadiness(), PerTokenRows: true}
 }
 
 // newVariantReading is a variant's reading with every figure unknown: NaN,
@@ -1032,7 +1052,23 @@ func (a *Analyzer) judge(ctx context.Context, input domain.AnalyzerInput, slo *c
 			TargetSeconds: slo.TPOT.Target.Seconds(), Observed: math.NaN(), Attainment: math.NaN(),
 			Requests: math.NaN(),
 		}
-		if rl != nil {
+		p := slo.TPOTPercentile()
+		switch {
+		case rl != nil && p != 0:
+			// A percentile objective is judged at its percentile, on the
+			// router's per-request TPOT histogram, as TTFT is.
+			r.Statistic, r.ObjectiveRatio = "p"+strconv.Itoa(p), float64(p)/100
+			r.WindowSeconds = rl.WindowSeconds
+			if h, ok := newHistogram(rl.TPOTBuckets); ok {
+				r.Requests = h.total * rl.WindowSeconds
+				if r.Requests >= minSamples(p) {
+					r.Observed = h.quantile(float64(p) / 100)
+					r.Attainment, _ = h.fractionWithin(r.TargetSeconds)
+				}
+			}
+		case p != 0:
+			r.Statistic, r.ObjectiveRatio = "p"+strconv.Itoa(p), float64(p)/100
+		case rl != nil:
 			r.WindowSeconds = rl.WindowSeconds
 			r.Requests = rl.TPOTCountRate * rl.WindowSeconds
 			// A mean of 0 is no reading: it would count as met.

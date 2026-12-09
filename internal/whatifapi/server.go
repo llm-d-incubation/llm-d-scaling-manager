@@ -31,6 +31,9 @@ const (
 	// defaultOpens is the inputs requests answered that are kept for a
 	// reopen; each is answered again only while its inputs entry is held.
 	defaultOpens = 4 * defaultInputs
+	// defaultLiveChecks is the live windows' self-checks kept, one per
+	// anchor span.
+	defaultLiveChecks = 16
 )
 
 // defaultResponseBytes bounds the plan and the size responses kept, each
@@ -165,13 +168,29 @@ var errPlanBudget = errors.New("plan budget reached")
 type BudgetError struct {
 	// Budget is the server's plan budget.
 	Budget time.Duration
+	// Advice is what to ask instead on the route that ran out, ahead of the
+	// server-side remedy every route shares; empty is a plan's
+	// (budgetPlanAdvice).
+	Advice string
 }
+
+// Advice of a BudgetError on each route: a plan's names the planner page's
+// per-bucket view, which only a plan carries; the others name what their
+// own requests can trim.
+const (
+	budgetPlanAdvice    = `ask without the per-bucket view (on the planner page, untick "Show if all traffic were bucket b") or with fewer bucket edges`
+	budgetDayPlanAdvice = "ask with a longer step or over a shorter window, or run capacity-planner day-plan, which has no budget"
+	budgetWindowAdvice  = "ask over a shorter window"
+)
 
 // Error says what ran out and what to do.
 func (e BudgetError) Error() string {
+	advice := e.Advice
+	if advice == "" {
+		advice = budgetPlanAdvice
+	}
 	return fmt.Sprintf("the plan was not priced within the server's plan budget of %s, and was stopped: "+
-		`ask without the per-bucket view (on the page, untick "Show if all traffic were bucket b") or with fewer bucket edges, `+
-		"or start the server with a larger --plan-budget", e.Budget)
+		"%s, or start the server with a larger --plan-budget", e.Budget, advice)
 }
 
 // Server serves the API. Its state is caches only: an inputs entry per
@@ -241,6 +260,12 @@ type Server struct {
 	tpotMinFitSteps int
 	// playback is replay mode's state, nil out of it (Config.Playback).
 	playback *playback
+	// liveCtl is the controller replayed over live windows
+	// (controller_replay_live.go).
+	liveCtl *lru[*liveReplay]
+	// checks is the self-checks of live windows by their span's key
+	// (CheckSpan.Key).
+	checks *lru[*SelfCheck]
 }
 
 // inputsEntry is a source resolved: its id, the inputs a plan reads its
@@ -327,6 +352,8 @@ func New(c Config) *Server {
 		remainderServer: c.RankMixtureRemainderServer,
 		tpotMinFitSteps: c.TPOTDistMinFitSteps, estimates: c.Estimates}
 	s.playback = s.newPlayback(c.Playback)
+	s.liveCtl = newLiveReplays()
+	s.checks = newLRU[*SelfCheck](defaultLiveChecks)
 	return s
 }
 
@@ -365,6 +392,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/predict", s.handlePredict)
 	mux.HandleFunc("POST /v1/compare", s.handleCompare)
 	mux.HandleFunc("GET /v1/sources", s.handleSources)
+	mux.HandleFunc("GET /v1/state/export", s.handleStateExport)
+	mux.HandleFunc("POST "+StateImportPath, s.handleStateImport)
 	mux.HandleFunc("GET /v1/replay", s.handlePlayback)
 	mux.HandleFunc("POST /v1/replay", s.handlePlayback)
 	mux.HandleFunc("POST "+UploadPath, s.handleUpload)
@@ -693,14 +722,28 @@ func (s *Server) admitInputs(ctx context.Context, p preparedInputs, res *Resolve
 	if check && (doc.Source.Kind == SourceRecording || doc.Source.Kind == SourcePrometheus) {
 		// The self-check is bounded as a plan is; out of time it is not run,
 		// and the inputs are still answered.
-		sctx, cancel := context.WithTimeoutCause(ctx, s.planBudget, errPlanBudget)
-		endCheck := StageOf(ctx, StageSelfCheck)
-		doc.SelfCheck = SelfCheckOf(sctx, res, SelfCheckInfo{PlannerVersion: s.plannerVersion, TPOTModel: tpotModel})
-		endCheck()
-		// A self-check cut short by the budget or the request's end is this
-		// answer's, not the source's: it is not answered again.
-		cut = sctx.Err() != nil
-		cancel()
+		// A live window's self-check is scored on its anchor's span
+		// (Resolved.Check): the same span, folds and terms are the same
+		// self-check, answered again until the anchor moves.
+		ckey := ""
+		if c := res.Check; c != nil && c.Key != "" {
+			ckey = contentID("selfcheck", struct{ Key, Version, TPOTModel string }{c.Key, s.plannerVersion, tpotModel})
+		}
+		if sc, ok := s.checks.get(ckey); ok && ckey != "" {
+			doc.SelfCheck = sc
+		} else {
+			sctx, cancel := context.WithTimeoutCause(ctx, s.planBudget, errPlanBudget)
+			endCheck := StageOf(ctx, StageSelfCheck)
+			doc.SelfCheck = SelfCheckOf(sctx, res, SelfCheckInfo{PlannerVersion: s.plannerVersion, TPOTModel: tpotModel})
+			endCheck()
+			// A self-check cut short by the budget or the request's end is this
+			// answer's, not the source's: it is not answered again.
+			cut = sctx.Err() != nil
+			cancel()
+			if ckey != "" && !cut {
+				s.checks.put(ckey, doc.SelfCheck)
+			}
+		}
 	}
 	// The entry kept is the first caller's, but each caller is answered with
 	// its own source: two recordings of the same bytes share an id, not a

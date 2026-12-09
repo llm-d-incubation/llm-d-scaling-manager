@@ -76,6 +76,24 @@ type servedSources struct {
 	sloTTFT, sloTPOT *whatifapi.PolicyObjective
 	// states is the replays kept (serve_states.go).
 	states stateCache
+	// windows is the Prometheus windows last captured, which the
+	// controller is replayed over (serve_controller.go).
+	windows windowCache
+	// lives is the live windows and what was read of each Prometheus
+	// window (serve_live_window.go); cacheDir is where that is kept on
+	// disk, "" for memory only (--cache-dir, --no-cache).
+	lives    liveWindows
+	cacheDir string
+	// learned is the live windows' learned states (serve_learned.go);
+	// learnCap and shownSpan, when set, are the longest span one learns
+	// over and the span the page shows, in place of
+	// whatifapi.LearnedAnchorCap and defaultWindow: a test's.
+	learned             learnedStates
+	learnCap, shownSpan time.Duration
+	// stateFile is --state-file as read and checked at start, and
+	// stateFilePath its path; nil with none, or one refused (warmStart).
+	stateFile     *learnedFile
+	stateFilePath string
 }
 
 // apiError is a CLI error as the API's: a usage or input error is the
@@ -92,6 +110,19 @@ func apiError(err error) error {
 // the recorded counts as the CLI would, the TTFT at the policy's statistic.
 func (s *servedSources) Resolve(ctx context.Context, req whatifapi.InputsRequest) (*whatifapi.Resolved, error) {
 	res, _, err := s.resolveAt(ctx, req, nil)
+	if src := req.Source; src != nil && src.Kind == whatifapi.SourcePrometheus && src.From == "" {
+		// The live window's read ended: answered again for a while, or,
+		// failed, dropped (liveDone).
+		ns := s.window.namespace
+		if src.Namespace != "" {
+			ns = src.Namespace
+		}
+		if err == nil && res.Inputs.Source.From != nil && res.Inputs.Source.To != nil {
+			s.liveDone(ns, *res.Inputs.Source.From, *res.Inputs.Source.To, true)
+		} else {
+			s.liveDone(ns, time.Time{}, time.Time{}, false)
+		}
+	}
 	return res, err
 }
 
@@ -99,7 +130,7 @@ func (s *servedSources) Resolve(ctx context.Context, req whatifapi.InputsRequest
 // picks given req's, each of them resolved as Resolve resolves req at that
 // cycle, from the same replay (servedSources.ResolveCycles).
 func (s *servedSources) resolveAt(ctx context.Context, req whatifapi.InputsRequest, also func(cycle int) []int) (*whatifapi.Resolved, map[int]*whatifapi.Resolved, error) {
-	f := answerFlags{question: "serve", cycle: "last", model: req.Model, variant: req.DecodeVariant, prefillVariant: req.PrefillVariant,
+	f := answerFlags{tpotAnalyticTail: plannerTPOTAnalyticTail, question: "serve", cycle: "last", model: req.Model, variant: req.DecodeVariant, prefillVariant: req.PrefillVariant,
 		serveSelfCheck: req.SelfCheck != nil && *req.SelfCheck,
 		seed:           whatif.DefaultResampling().Seed, vpPlateau: req.PrefillVPPlateau, hitAtCount: req.PrefillHitAtCount,
 		vpServiceLine: req.PrefillVPServiceLine, chunkedTailPS: req.PrefillChunkedTailPS, queueTail: req.PrefillQueueTail, prefillV3: req.PrefillV3, fLoadCurve: req.PrefillFLoadCurve, decodeLoopGain: req.DecodeLoopGain,
@@ -169,13 +200,28 @@ func (s *servedSources) resolveAt(ctx context.Context, req whatifapi.InputsReque
 		want := seriesWantAll
 		f.readSeries = &want
 	}
-	st, err := s.statesOf(ctx, key, name, &f, data)
+	var st *learnreplay.State
+	if f.chartFrom.IsZero() {
+		st, err = s.statesOf(ctx, key, name, &f, data)
+	} else {
+		st, err = s.learnedStateOf(ctx, name, &f, data)
+	}
 	if err != nil {
 		return nil, nil, hidePath(apiError(err), hide, info.Name)
 	}
 	if o := f.captured; o != nil {
+		s.windows.keep(f.window.namespace, o.from, o.to, data.data)
 		info.Prometheus = redactedURL(f.window.prometheus)
-		info.From, info.To = &o.from, &o.to
+		from, to := o.from, o.to
+		if !f.chartFrom.IsZero() {
+			// The window shown; the state learned from o.from.
+			from = f.chartFrom
+		}
+		info.From, info.To = &from, &to
+		if f.read != nil {
+			info.Read = f.read.windowRead(from, to, s.clock(), s.liveFreshness())
+		}
+		info.Learned = f.learned
 	}
 	// one is the source resolved at a state read: the fleet, then the
 	// experimental models' cycles.
@@ -416,13 +462,14 @@ func (s *servedSources) windowOf(ctx context.Context, f *answerFlags, src whatif
 		return err
 	}
 	f.window.from, f.window.to = src.From, src.To
+	f.held, f.rangeSlots = s.heldFor(f.window.prometheus, f.window.namespace), s.rangeSlots()
 	if src.From == "" {
-		now := time.Now
-		if s.now != nil {
-			now = s.now
-		}
-		to := now().UTC().Truncate(time.Second)
-		f.window.from, f.window.to = to.Add(-defaultWindow).Format(time.RFC3339), to.Format(time.RFC3339)
+		// The live window: the last hour is shown, and the capture reads
+		// from its anchor (serve_learned.go).
+		from, to := s.liveEnds(f.window.namespace, true)
+		anchor := s.anchorFor(f.held, f.window.prometheus, f.window.namespace, from, to)
+		f.chartFrom = from
+		f.window.from, f.window.to = anchor.Format(time.RFC3339Nano), to.Format(time.RFC3339Nano)
 	}
 	f.batchCap = int64(s.window.batchCap)
 	return nil
@@ -492,14 +539,19 @@ func (s *servedSources) resolved(ctx context.Context, f *answerFlags, st *learnr
 	if why := whatifapi.EngineRowsShort(series); why != "" {
 		// Every per-replica rate and knee would read low by the ranks the
 		// rows leave out (issue llm-d-incubation/llm-d-scaling-manager#331).
-		return nil, whatifapi.InputErrorf("%s; the planner reads a replica as its engine rows, so it prices nothing from this recording; %s", why, engineRowsFix)
+		return nil, whatifapi.InputErrorf("%s; the planner reads a replica as its engine rows, so it prices nothing from this %s; %s", why, whatifapi.SourceNoun(info.Kind), engineRowsFix)
+	}
+	if !f.chartFrom.IsZero() && len(series) > 0 {
+		// A live window: its cycles are the window shown's, of a state
+		// learned from the anchor (serve_learned.go).
+		info.Cycle, info.TotalCycles, info.FirstAt = len(series), len(series), series[0].At
 	}
 	pricer := &servedState{st: st, decodeVariant: f.variant, prefillVariant: f.prefillVariant, hint: f.hintSource(),
 		imbalanceAcrossCounts: plannerImbalanceAcrossCounts, loadAwareRouter: whatif.DefaultPlannerLoadAwareRouter,
 		experimentalTTFT: f.experimentalTTFT, vpServiceLine: f.vpServiceLine, chunkedTailPS: f.chunkedTailPS, queueTail: f.queueTail, prefillV3: f.prefillV3, fLoadCurve: f.fLoadCurve,
 		decodeLoopGain: f.decodeLoopGain}
 	res := &whatifapi.Resolved{
-		Inputs:  inputsDoc(f, st, &variants[0], ps, fleets[0], info),
+		Inputs:  inputsDoc(f, st, &variants[0], ps, fleets[0], info, series),
 		Content: content,
 		Pricer:  pricer,
 		Series:  series,
@@ -562,6 +614,9 @@ func (s *servedSources) resolved(ctx context.Context, f *answerFlags, st *learnr
 		// Another replay, so other inputs: never the id of the default's.
 		res.Inputs.ExperimentalTTFT = true
 		res.Content += "\x00" + experimentalTTFTFlag
+	}
+	if f.checkSpan != nil && f.selfCheckOn() {
+		res.Check = checkSpanOf(f, res.Content, learnreplay.SeriesVariants{Prefill: prefill, Decode: variants[0].state.Variant})
 	}
 	endCosts := whatifapi.StageOf(ctx, whatifapi.StageCosts)
 	f.fitCachedCosts(ctx, ps, res, pricer)
@@ -642,7 +697,7 @@ func (s *servedState) fleetAt(k whatifapi.Knobs) (*servedFleet, error) {
 // fleetAtImbalance is fleetAt with f, above zero, at every prefill count
 // above one (answerFlags.fixedImbalance): the report's sensitivity to f.
 func (s *servedState) fleetAtImbalance(k whatifapi.Knobs, fixedF float64) (*servedFleet, error) {
-	f := answerFlags{fixedImbalance: fixedF, question: rateQuestion, cycle: "last", variant: s.decodeVariant, prefillVariant: s.prefillVariant, hint: s.hint, hintSet: true,
+	f := answerFlags{tpotAnalyticTail: plannerTPOTAnalyticTail, fixedImbalance: fixedF, question: rateQuestion, cycle: "last", variant: s.decodeVariant, prefillVariant: s.prefillVariant, hint: s.hint, hintSet: true,
 		seed: whatif.DefaultResampling().Seed, set: map[string]bool{"ttft": true, "headroom": true}, warn: io.Discard,
 		decode: k.Decode, prefill: k.Prefill, headroom: k.Headroom, priceRouterWait: whatif.DefaultPriceRouterWait,
 		routerWaitInPrefill: plannerRouterWaitInPrefill, psOnsets: whatif.DefaultPSOnsets, chargeDecodeGate: whatif.DefaultChargeDecodeGate, imbalanceAcrossCounts: s.imbalanceAcrossCounts, loadAwareRouter: s.loadAwareRouter,

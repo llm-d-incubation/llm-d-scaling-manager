@@ -217,6 +217,8 @@ type answerFlags struct {
 	// loop gain, and one that amplifies its line's slope is flagged
 	// (decode_loop_gain.go); off by default.
 	decodeLoopGain bool
+	// tpotAnalyticTail is --tpot-analytic-tail (tpot_analytic_tail.go).
+	tpotAnalyticTail bool
 	// saturationEvents is --saturation-events: the decode answer carries
 	// the recording's saturation events by resource (saturation_events.go);
 	// off by default.
@@ -267,6 +269,22 @@ type answerFlags struct {
 	captured *capturedWindow
 	question string
 	warn     io.Writer
+	// held, set by serve, is what the server read of the window's
+	// Prometheus and namespace: the capture asks only for what it does not
+	// hold (heldWindow), at most cap(rangeSlots) range queries at once,
+	// and read is how it read it. Nil reads the whole window.
+	held       *heldWindow
+	rangeSlots chan struct{}
+	read       *readStats
+	// chartFrom, set by serve on a live window, is where the window the
+	// page shows begins: the capture reads from the window's anchor, which
+	// may be earlier (serve_learned.go), and the inputs' series are those
+	// from chartFrom on. checkSpan is the series the folds are scored on,
+	// and learned what the response says of the learned state.
+	chartFrom time.Time
+	checkSpan *learnreplay.SeriesSet
+	checkKey  string
+	learned   *whatifapi.LearnedInfo
 }
 
 // capturedWindow is what the output says of the window a --prometheus
@@ -329,6 +347,7 @@ func (f *answerFlags) register(fs *flag.FlagSet) {
 	fs.BoolVar(&f.prefillV3, prefillV3Flag, false, prefillV3Usage)
 	fs.BoolVar(&f.fLoadCurve, fLoadCurveFlag, false, fLoadCurveUsage)
 	fs.BoolVar(&f.decodeLoopGain, decodeLoopGainFlag, false, decodeLoopGainUsage)
+	fs.BoolVar(&f.tpotAnalyticTail, tpotAnalyticTailFlag, plannerTPOTAnalyticTail, tpotAnalyticTailUsage)
 	fs.BoolVar(&f.saturationEvents, saturationEventsFlag, false, saturationEventsUsage)
 	fs.Var(experimentalTTFTValue{switches: &f.experimentalTTFT, v2: &f.rankMixtureTTFT, nlLine: &f.rankMixtureNLLine, agg: &f.rankMixtureAgg}, experimentalTTFTFlag,
 		experimentalTTFTUsage+". On at-replicas, =v2 instead prices the tables' TTFT with the experimental rank-mixture model, fitted on "+
@@ -352,6 +371,12 @@ func (f *answerFlags) check(fs *flag.FlagSet) error {
 	f.set = map[string]bool{}
 	fs.Visit(func(fl *flag.Flag) { f.set[fl.Name] = true })
 	routerWaitGivesWay(f.set, f.priceRouterWait, &f.routerWaitInPrefill)
+	if f.recording != "" && f.window.grafana != "" {
+		return usagef("--recording and --grafana both name where to answer from; give one")
+	}
+	if err := f.window.resolveGrafana(context.Background(), f.warn); err != nil {
+		return err
+	}
 	if err := f.checkSource(); err != nil {
 		return err
 	}
@@ -502,7 +527,7 @@ func (f *answerFlags) readState(ctx context.Context) (*learnreplay.State, error)
 	if why := whatifapi.EngineRowsShort(series); why != "" {
 		// Every per-replica rate and knee would read low by the ranks the
 		// rows leave out (issue llm-d-incubation/llm-d-scaling-manager#331).
-		return nil, usagef("%s: %s; the planner reads a replica as its engine rows, so it answers nothing from this recording; %s", name, why, engineRowsFix)
+		return nil, usagef("%s: %s; the planner reads a replica as its engine rows, so it answers nothing from this %s; %s", name, why, whatifapi.SourceNoun(f.sourceKind()), engineRowsFix)
 	}
 	f.checkRecording(ctx, st, src)
 	return st, nil
@@ -606,9 +631,22 @@ func (f *answerFlags) captureAndGenerate(ctx context.Context) ([]byte, error) {
 		return nil, err
 	}
 	f.captured = &capturedWindow{from: opts.From, to: opts.To, step: opts.Step, kubeStateMetrics: opts.KubeStateMetrics}
+	var reader *rangeReader
+	if f.held != nil {
+		f.held.load(f.window.prometheus, opts.Namespace, f.warn)
+		reader = f.held.reader(opts.Prometheus, f.rangeSlots)
+		reader.prefetch(ctx, opts.From, opts.To, opts.Step)
+		opts.Prometheus = reader
+	}
 	var capture bytes.Buffer
 	if _, err := whatifsource.Capture(ctx, opts, &capture); err != nil {
 		return nil, captureError(err)
+	}
+	if reader != nil {
+		reader.keep(opts.From, opts.To)
+		st := reader.stats()
+		f.read = &st
+		f.held.save(f.window.prometheus, opts.Namespace, f.warn)
 	}
 	raw, err := gunzipped(capture.Bytes())
 	if err != nil {
@@ -648,6 +686,15 @@ func (f *answerFlags) sourceLine(st *learnreplay.State) string {
 // prometheus reports whether the flags ask to answer from Prometheus
 // rather than from a recording.
 func (f *answerFlags) prometheus() bool { return f.window.prometheus != "" }
+
+// sourceKind is the kind of the source the flags read: a Prometheus window
+// with --prometheus, else a recording.
+func (f *answerFlags) sourceKind() string {
+	if f.prometheus() {
+		return whatifapi.SourcePrometheus
+	}
+	return whatifapi.SourceRecording
+}
 
 // hintSource is the words a calm cycle is named in: the caller's, when set,
 // else the CLI's flag for the source it read.
@@ -718,6 +765,9 @@ type pricedVariant struct {
 	// loopGain is --decode-loop-gain: each TPOT priced at a rate carries its
 	// loop gain (withLoopGain).
 	loopGain bool
+	// analytic is --tpot-analytic-tail: a TPOT percentile priced on the
+	// decode's analytic tail (analyticTail).
+	analytic bool
 	// fallback is the decode fallback line the variant is priced on
 	// (applyFallbackLine), nil where it is priced on its own.
 	fallback *itl.FallbackFit
@@ -906,7 +956,7 @@ func (f *answerFlags) decodeVariants(st *learnreplay.State) ([]pricedVariant, er
 		}
 		perRank := pv.perRank
 		pv.decode = whatif.Decode{
-			Line: vs.Line, Band: band, CapacityTokens: busiestRankCapacity(vs), SaturatedKV: busiestRankSaturatedKV(vs),
+			Line: pv.stepShareLine(), Band: band, CapacityTokens: busiestRankCapacity(vs), SaturatedKV: busiestRankSaturatedKV(vs),
 			Resources:    vs.Resources,
 			KVPerRequest: pv.residentKV(), OutputTokens: pv.shape.AvgOutputTokens,
 			ReplicaCap: perRank * int64(max(vs.Ranks, 1)), Replicas: replicas, Tier: vs.Tier,
@@ -919,6 +969,8 @@ func (f *answerFlags) decodeVariants(st *learnreplay.State) ([]pricedVariant, er
 			// within it of the floor is refused (TargetNearFloor), as the
 			// controller refuses it on the same reading.
 			FloorError: itl.LineError(vs.Readings.All, vs.Line),
+			// The eps the analyzer pools over a seed's windows (C38).
+			SingleStepShare: vs.StepShare,
 		}
 		pv.decode.Context = pv.contextFit()
 		if st.DecodeResidencePull && domain.CanonicalRole(vs.Role) == domain.RoleDecode && slices.ContainsFunc(st.Variants, func(v learnreplay.VariantState) bool {
@@ -996,6 +1048,7 @@ func (f *answerFlags) decodeVariants(st *learnreplay.State) ([]pricedVariant, er
 			}
 		}
 		pv.loopGain = f.decodeLoopGain
+		pv.analytic = f.tpotAnalyticTail
 		pv.notes = pv.engineNotes()
 		for _, n := range pv.notes {
 			pv.flags = append(pv.flags, n.flag)
@@ -1403,6 +1456,13 @@ func onRatio(r whatif.Result, ratio whatif.TPOTRatio, flags []whatif.Flag) whati
 // ratioNote says where R_q came from, for the human output.
 func (f *answerFlags) ratioNote(st *learnreplay.State, r whatif.TPOTRatio) string {
 	switch {
+	case r.Analytic != nil:
+		t := r.Analytic
+		note := fmt.Sprintf("R_q analytic (decode tail at the fill, margin %s)", num(t.Margin))
+		if t.Spec.Speculating() {
+			note += fmt.Sprintf(", k %d, %s accepted a step", t.Spec.Tokens, num(t.Spec.Accepted))
+		}
+		return note
 	case f.engineTPOT:
 		return fmt.Sprintf("R_q %s from %d engine TPOT windows, not the router's", num(r.Value), f.tpotWindowCount(st)) + worstNote(st.EngineTPOTWindows) + byFillNote(r)
 	case r.Assumed && len(st.TPOTWindows) == 0:

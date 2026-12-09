@@ -190,6 +190,36 @@ type LearnedState struct {
 	// from such a build's document, each is installed as a lower bound
 	// holding that figure, where LowerBounds has none for the key.
 	PriorK2 map[string]PriorK2Snapshot `json:"priorK2,omitempty"`
+	// Seed marks a document that is not this controller's own memory but
+	// fitted state to start from (LEARNED_STATE_SEED, seedable): only its
+	// fitted figures are read, a variant this process already holds entries
+	// for keeps its own, and a variant's entries are installed only under
+	// the whole engine configuration they were fitted under, complete; any
+	// other configuration ignores them (RestoredSeedIgnored). The engine
+	// sets it on what it reads from the seed ConfigMap; an export never
+	// does.
+	Seed bool `json:"seed,omitempty" learnrec:"omitzero"`
+	// PriorWindows is the decode windows C38 and C39 pool (step_share_pool.go):
+	// the analyzer's own, aged by BucketRetention and bounded. They are not
+	// per variant: a window is keyed by its hardware and run, and pools
+	// across configurations, so it is installed with no configuration check.
+	// From a seed they are the windows priced; from the analyzer's own
+	// snapshot they are its own, written again and never priced.
+	PriorWindows []PriorWindowSnapshot `json:"priorWindows,omitempty" learnrec:"omitzero"`
+}
+
+// seedable is s with only what a seed may carry: the fitted figures, their
+// clocks and the configuration they were fitted under. What is a
+// controller's own history rather than a fit -- forget marks, lower bounds
+// and their clocks, previous figures, windows and baselines put aside for a
+// rollback, the Pods a start estimate counted -- is left out: installed from
+// a seed it would act as if this controller had lived it.
+func seedable(s LearnedState) LearnedState {
+	s.Forgotten = nil
+	s.LowerBounds, s.K2BorrowedSince, s.PriorK2 = nil, nil, nil
+	s.K2Stash, s.ThroughputStash, s.ITLBaselineStash = nil, nil, nil
+	s.StartCounted = nil
+	return s
 }
 
 // PriorK2Snapshot is one previous figure as a PR ev-shindin/llm-scaling-manager#151 build exported it.
@@ -357,6 +387,8 @@ func restoredLineShape(s LineShapeSnapshot, now time.Time) lineShape {
 type RestoreReport struct {
 	// Installed now: the shared ITL lines, whose key is the configuration.
 	ITLLines int
+	// PriorWindows is the decode windows installed (LearnedState.PriorWindows).
+	PriorWindows int `learnrec:"omitzero"`
 	// Pending: per-variant entries waiting for their variant's first cycle.
 	PendingVariants int
 	// Not restored: past their horizon, unusable values -- a clock in the
@@ -380,6 +412,11 @@ type RestoreReport struct {
 	// StartKeys is how many start estimates the document held for variants
 	// it can name, pending with their variant's other entries.
 	StartKeys int
+	// SeedSkipped is how many variants a seed (LearnedState.Seed) named that
+	// this process already held restored entries for: their own entries
+	// stand, and the seed's are not read. Left out of a recorded report
+	// when 0, so recordings made before it replay byte for byte.
+	SeedSkipped int `learnrec:"omitzero"`
 }
 
 // SwitchITLBaselineStamped is the replay switch for the ITL baseline's
@@ -451,6 +488,12 @@ const (
 	// previous figure on its first read: dropping them priced every variant
 	// in the cluster at derived or k1 at once.
 	RestoredDiffers RestoreOutcome = "differs"
+	// RestoredSeedIgnored: entries from a seed (LearnedState.Seed) whose
+	// engine configuration is not the one the variant runs, whole and read
+	// completely. Nothing is installed, not even as lower-only figures: a
+	// seed is a fit of some other run, and only the configuration it was
+	// fitted under makes it this variant's.
+	RestoredSeedIgnored RestoreOutcome = "seed-ignored"
 )
 
 // legacyArgsPrefix tags the windows of a document that recorded no arguments
@@ -499,6 +542,9 @@ type RestoredVariant struct {
 	// decoding and its ITL baseline and slopes were learned in the other ITL
 	// unit (per step, or per token: itl_per_token.go), so they were left out.
 	ITLOtherUnit bool
+	// Seed is true when the entries came from a seed (LearnedState.Seed),
+	// not from this controller's own snapshot.
+	Seed bool
 }
 
 // priorKeyRuns says whether a k2 key can be read by the variant on the
@@ -532,6 +578,10 @@ type pendingVariant struct {
 	// first cycle prunes windows past retention from state, and a window
 	// that aged out is not one the variant never had.
 	stored int
+	// seed is set for entries from a seed (LearnedState.Seed): installed
+	// only under the whole configuration, and never exported as pending,
+	// so a restart reads them from the seed again rather than as its own.
+	seed bool
 }
 
 // alive says whether any of the entries could still be installed: one within
@@ -780,6 +830,11 @@ func (a *SaturationAnalyzer) exportLearnedState() LearnedState {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	for v, p := range a.pendingRestore {
+		if p.seed {
+			// Not this controller's memory: a restart reads it from the
+			// seed again, and checks it as a seed.
+			continue
+		}
 		cfg, ok := s.Config[v]
 		if ok && cfg != p.expect {
 			continue
@@ -935,6 +990,7 @@ func (a *SaturationAnalyzer) exportLearnedState() LearnedState {
 		}
 		s.PriorK2[k] = PriorK2Snapshot{K2: lb.Prior, InstalledAt: at}
 	}
+	s.PriorWindows = a.exportPriorWindows(a.now(), a.horizons.BucketRetention)
 	return s
 }
 
@@ -1007,6 +1063,9 @@ func mergeAbsent[V any](dst, src map[string]V) {
 // overwritten.
 func (a *SaturationAnalyzer) restoreLearnedState(s LearnedState) RestoreReport {
 	var rep RestoreReport
+	if s.Seed {
+		s = seedable(s)
+	}
 	now := a.now()
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -1045,6 +1104,10 @@ func (a *SaturationAnalyzer) restoreLearnedState(s LearnedState) RestoreReport {
 		}
 	}
 
+	// The decode windows are installed now: keyed by hardware, not by a
+	// variant's configuration (step_share_pool.go).
+	rep.PriorWindows = a.restorePriorWindows(s.PriorWindows, s.Seed, now, bucketRetention)
+
 	// Forget marks are installed now: a mark is not a figure, has nothing to
 	// check against a configuration, and must be in place before the
 	// engine's first cycle reads the annotation it answers.
@@ -1060,6 +1123,9 @@ func (a *SaturationAnalyzer) restoreLearnedState(s LearnedState) RestoreReport {
 	if a.pendingRestore == nil {
 		a.pendingRestore = map[string]*pendingVariant{}
 	}
+	// seedSkipped is each variant a seed names that already has its own
+	// restored entries, counted once.
+	seedSkipped := map[string]bool{}
 	pendingFor := func(v string) *pendingVariant {
 		if forgottenHere(v) {
 			rep.Forgotten++
@@ -1071,8 +1137,17 @@ func (a *SaturationAnalyzer) restoreLearnedState(s LearnedState) RestoreReport {
 			return nil
 		}
 		p := a.pendingRestore[v]
+		if s.Seed && p != nil && !p.seed {
+			// The variant's own snapshot entries stand; a seed only fills
+			// in for a variant this controller has nothing restored for.
+			if !seedSkipped[v] {
+				seedSkipped[v] = true
+				rep.SeedSkipped++
+			}
+			return nil
+		}
 		if p == nil {
-			p = &pendingVariant{expect: expect, expectArgs: s.Args[v], perToken: s.ITLPerToken[v]}
+			p = &pendingVariant{expect: expect, expectArgs: s.Args[v], perToken: s.ITLPerToken[v], seed: s.Seed}
 			a.pendingRestore[v] = p
 		}
 		return p
@@ -1360,8 +1435,14 @@ func (a *SaturationAnalyzer) installRestored(namespace, modelID, variant string)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	delete(a.pendingRestore, key)
+	if p.seed && !whole {
+		// A seed is keyed by the configuration it was fitted under: any
+		// other, or one not read completely, is not the run it describes.
+		return RestoredVariant{Namespace: namespace, Variant: variant, Outcome: RestoredSeedIgnored,
+			Entries: p.size(), Stored: p.stored, Seed: true}, true
+	}
 	out := RestoredVariant{Namespace: namespace, Variant: variant, Entries: p.size(), Stored: p.stored,
-		BoundPriors: a.boundPriorsLocked(namespace, modelID, variant, rec)}
+		BoundPriors: a.boundPriorsLocked(namespace, modelID, variant, rec), Seed: p.seed}
 	// ITL entries learned in the other unit than this analyzer reads, on an
 	// engine where the two differ, are not latency figures of it: neither its
 	// baseline and slopes nor its put-aside baselines are installed.

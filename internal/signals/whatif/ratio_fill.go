@@ -49,6 +49,9 @@ type FillRatio struct {
 // reads below the ratio its own bucket priced. Since the buckets never fall,
 // neither does At.
 func (r TPOTRatio) At(k float64) (float64, bool) {
+	if r.Analytic != nil {
+		return r.Analytic.RatioAt(k), false
+	}
 	b := r.ByFill
 	if len(b) == 0 {
 		return r.Value, false

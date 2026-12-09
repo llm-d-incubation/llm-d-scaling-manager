@@ -193,16 +193,27 @@ start:
         --engine vllm --engine-args "${ENGINE_ARGS}"
   grafana:
     note: |
-      Through a Grafana data source. GRAFANA is Grafana's address, https only; DS_UID is the Prometheus data source's UID.
+      Through Grafana. GRAFANA is Grafana's address, https only; the planner finds the Prometheus data source.
       The token file holds the service-account token alone and is created readable by you alone (umask 077); read -s
       keeps the token off the screen and out of the shell history.
     run: |
       export GRAFANA=https://<grafana host>
-      export DS_UID=<data source UID>
       export NAMESPACE=<model namespace>
       export ENGINE_ARGS="<the decode Deployment's engine arguments, space-separated>"
       read -rs -p "Grafana token: " TOKEN && (umask 077 && printf '%s' "${TOKEN}" > grafana-token); unset TOKEN
-      bin/capacity-planner serve --prometheus ${GRAFANA}/api/datasources/proxy/uid/${DS_UID} --bearer-token-file grafana-token \
+      bin/capacity-planner serve --grafana ${GRAFANA} --bearer-token-file grafana-token \
+        --namespace ${NAMESPACE} --kube-state-metrics --engine vllm --engine-args "${ENGINE_ARGS}"
+  grafana-cookie:
+    note: |
+      Through Grafana with your browser session instead of a token. The cookie file holds the
+      grafana_session value and is created readable by you alone (umask 077); the planner rewrites it as Grafana
+      rotates the session.
+    run: |
+      export GRAFANA=https://<grafana host>
+      export NAMESPACE=<model namespace>
+      export ENGINE_ARGS="<the decode Deployment's engine arguments, space-separated>"
+      read -rs -p "grafana_session value: " COOKIE && (umask 077 && printf '%s' "${COOKIE}" > grafana-cookie); unset COOKIE
+      bin/capacity-planner serve --grafana ${GRAFANA} --grafana-cookie-file grafana-cookie \
         --namespace ${NAMESPACE} --kube-state-metrics --engine vllm --engine-args "${ENGINE_ARGS}"
   recordings:
     note: |

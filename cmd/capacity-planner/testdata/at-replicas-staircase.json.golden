@@ -246,11 +246,11 @@
           }
         },
         "maxAtSLO": {
-          "value": 29.723229682180964,
+          "value": 29.72322968218624,
           "unit": "r/s",
           "sensitivity": {
-            "lo": 29.094045246787857,
-            "hi": 29.910421840147556
+            "lo": 29.09404524677979,
+            "hi": 29.910421840142295
           },
           "boundBy": [
             "TTFT p90, end to end"
@@ -267,23 +267,23 @@
             "AssumedA",
             "LineNearGate"
           ],
-          "outputTokensPerSecond": 5944.279691677441,
+          "outputTokensPerSecond": 5944.279691678497,
           "binds": "TTFT p90, end to end",
           "concurrency": {
             "fleet": {
-              "value": 55.765932787907154,
+              "value": 55.76593278795417,
               "unit": "requests"
             },
             "prefill": {
-              "value": 2.933078029723824,
+              "value": 2.9330780297251082,
               "unit": "requests"
             },
             "decode": {
-              "value": 34.09780713534215,
+              "value": 34.09780713535804,
               "unit": "requests"
             },
             "decodePerPod": {
-              "value": 17.048903567671076,
+              "value": 17.04890356767902,
               "unit": "requests"
             }
           }
@@ -300,11 +300,11 @@
           "ttft": [
             {
               "statistic": "p50",
-              "value": 0.131781364848712,
+              "value": 0.131781364848707,
               "unit": "s",
               "sensitivity": {
-                "lo": 0.11109805128818835,
-                "hi": 0.207482700856982
+                "lo": 0.1110980512881862,
+                "hi": 0.20748270085697598
               },
               "floor": 0.05751910677833362,
               "flags": [
@@ -322,11 +322,11 @@
             },
             {
               "statistic": "p90",
-              "value": 0.7370986335876467,
+              "value": 0.7370986335876382,
               "unit": "s",
               "sensitivity": {
-                "lo": 0.6945774346966572,
-                "hi": 0.8235316297938916
+                "lo": 0.6945774346966368,
+                "hi": 0.8235316297938734
               },
               "floor": 0.3410091209416446,
               "flags": [
@@ -404,11 +404,11 @@
           "cell": {
             "ttft": {
               "statistic": "p90",
-              "value": 0.7370986335876467,
+              "value": 0.7370986335876382,
               "unit": "s",
               "sensitivity": {
-                "lo": 0.6945774346966572,
-                "hi": 0.8235316297938916
+                "lo": 0.6945774346966368,
+                "hi": 0.8235316297938734
               },
               "floor": 0.3410091209416446,
               "flags": [
@@ -584,16 +584,37 @@
             }
           ],
           "tpotMean": {
-            "refused": {
-              "reason": "Saturated",
-              "detail": "rate 42.64 r/s at or above the knee 42.64 r/s, bound by fit top"
-            }
+            "value": 0.01946463917056629,
+            "unit": "s",
+            "band": {
+              "lo": 0.009596716305275704,
+              "hi": 0.031659877640290324,
+              "blocks": 31,
+              "calibration": {
+                "cell": "M=unknown",
+                "statistic": "mean",
+                "logQuantile": 0.4747,
+                "coverage": 0.8,
+                "heldOutCoverage": 0.801,
+                "clusters": 16,
+                "figures": 610,
+                "calibration": "class"
+              }
+            },
+            "floor": 0.003072972705812775,
+            "flags": [
+              "LatencyAtLeast",
+              "AnsweredRefusal",
+              "RefusedSaturated",
+              "LineNearGate",
+              "AssumedShape"
+            ]
           },
           "tpotPercentile": {
             "statistic": "p90",
             "refused": {
-              "reason": "Saturated",
-              "detail": "rate 42.64 r/s at or above the knee 42.64 r/s, bound by fit top",
+              "reason": "TPOTBucketTooWide",
+              "detail": "the decode step is host-bound (the line's intercept and floor at most 3.07 ms, under 5 ms) and the router's TPOT histogram's q bucket is coarse: its tail is host jitter the line does not model, and the bucket grid would set the percentile; pass --assume-tpot-ratio for a flagged answer, or ask for the mean",
               "flags": [
                 "CoarseTPOTBucket",
                 "HostBoundTPOTTail"
@@ -625,10 +646,31 @@
             },
             "tpot": {
               "statistic": "mean",
-              "refused": {
-                "reason": "Saturated",
-                "detail": "rate 42.64 r/s at or above the knee 42.64 r/s, bound by fit top"
-              }
+              "value": 0.01946463917056629,
+              "unit": "s",
+              "band": {
+                "lo": 0.009596716305275704,
+                "hi": 0.031659877640290324,
+                "blocks": 31,
+                "calibration": {
+                  "cell": "M=unknown",
+                  "statistic": "mean",
+                  "logQuantile": 0.4747,
+                  "coverage": 0.8,
+                  "heldOutCoverage": 0.801,
+                  "clusters": 16,
+                  "figures": 610,
+                  "calibration": "class"
+                }
+              },
+              "floor": 0.003072972705812775,
+              "flags": [
+                "LatencyAtLeast",
+                "AnsweredRefusal",
+                "RefusedSaturated",
+                "LineNearGate",
+                "AssumedShape"
+              ]
             },
             "mark": "saturated"
           }
@@ -811,6 +853,9 @@
         "PromptSpreadAbovePeak",
         "CoarseTPOTBucket",
         "HostBoundTPOTTail",
+        "LatencyAtLeast",
+        "AnsweredRefusal",
+        "RefusedSaturated",
         "MeasuredFillAbovePriced"
       ],
       "assumed": [

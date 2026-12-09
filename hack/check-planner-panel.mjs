@@ -31,6 +31,8 @@ const {panelLive, panelTrafficCharts, panelLatencyChart, panelLatencyNow, panelP
   pvSLO, pvModels, pvWiStart, pvWiMix, pvKpis} = ctx;
 // panelLimit is read apart, so a page without it fails its checks, not the run.
 const panelLimit = typeof ctx.panelLimit === "function" ? ctx.panelLimit : () => ({});
+// panelSourceKey too: a page without it fails the live-window checks.
+const panelSourceKey = typeof ctx.panelSourceKey === "function" ? ctx.panelSourceKey : () => "";
 const [PANEL_REPLAYED, PANEL_WARMUP_NOTE, PANEL_CONTROLLER_SET_KEY] = ["PANEL_REPLAYED", "PANEL_WARMUP_NOTE", "PANEL_CONTROLLER_SET_KEY"].map(k => vm.runInContext(k, ctx));
 const pvState = vm.runInContext("pv", ctx);
 const PANEL_PRESETS = vm.runInContext("PANEL_PRESETS", ctx);
@@ -519,14 +521,28 @@ try {
   // in the day plan; remembered where the store works.
   const recIn = {inputsId: "i1", source: {kind: "recording", name: "r.jsonl.gz"}, fleet: {decode: {}}};
   const promIn = {inputsId: "i2", source: {kind: "prometheus", namespace: "ns"}, fleet: {decode: {}}};
-  check("chooser: a recording asks for the replay", panelWantsReplay(recIn, false) && !panelWantsReplay(promIn, false) && !panelWantsReplay(recIn, true));
+  check("chooser: a recording and a live window ask for the replay, unless they carry the controller's own", panelWantsReplay(recIn, false) && panelWantsReplay(promIn, false) &&
+    !panelWantsReplay(recIn, true) && !panelWantsReplay(promIn, true));
   check("chooser: the day plan carries the set", pvDayRequest(recIn, {ttftStat: "p90", ttftT: 1, tpotStat: "p90", tpotT: 0.05}, "planner").controllerReplay === "planner" &&
     !("controllerReplay" in pvDayRequest(recIn, {ttftStat: "p90", ttftT: 1, tpotStat: "p90", tpotT: 0.05}, "")));
   pvState.ctlSet = "planner";
   const askedSet = pvCtlSet(recIn);
   pvState.ctlOwn["r.jsonl.gz"] = panelDayOwnController(both);
-  check("chooser: the panel asks the set chosen, and stops where the recording has its own", askedSet === "planner" && pvCtlSet(recIn) === "" && pvCtlSet(promIn) === "",
-    `${askedSet} ${pvCtlSet(recIn)}`);
+  check("chooser: the panel asks the set chosen, and stops where the recording has its own", askedSet === "planner" && pvCtlSet(recIn) === "" && pvCtlSet(promIn) === "planner",
+    `${askedSet} ${pvCtlSet(recIn)} ${pvCtlSet(promIn)}`);
+  pvState.ctlOwn[panelSourceKey(promIn)] = true;
+  check("chooser: a live window with the controller's own stops asking", pvCtlSet(promIn) === "" && panelSourceKey(promIn) === "prometheus:ns", panelSourceKey(promIn));
+  // The live window replayed: the same label as a recording's, the note
+  // names the window, and a failed replay falls back to the planner's
+  // figure with the reason.
+  const liveRl = Object.assign({}, rl, {sourceKind: "prometheus"});
+  check("live replay: labelled as replayed, the note names the window", panelControllerSource(liveRl, "prometheus") === PANEL_REPLAYED + " · controller with the planner's recipe" &&
+    /replayed over this window/.test(panelControllerReplicasNote(liveRl)), panelControllerReplicasNote(liveRl));
+  const liveFail = JSON.parse(JSON.stringify(hit));
+  liveFail.controllerReplay = {label: "controller (replayed, no quota/inventory)", set: "shipped", status: "failed", detail: "the controller decided nothing at any of the window's 4 cycles", cycles: 4, warmUpCycles: 0, caughtUp: true};
+  const lf = Object.assign(panelLive(liveFail, bt, {}), {sourceKind: "prometheus"});
+  check("live replay: a failed replay keeps the planner's figure and says why", !lf.controller && panelControllerSource(lf, "prometheus") === "planner (controller not on this source)" &&
+    /The controller replay: the controller decided nothing/.test(panelControllerReplicasNote(lf)), panelControllerReplicasNote(lf));
   check("chooser: a day plan with none of the controller's own is told apart", !panelDayOwnController(repDay) && panelDayOwnController(both));
   const chooser = pvCtlChooser(rl);
   check("chooser: both sets offered, the one asked pressed", /data-ctlset="shipped" aria-pressed="false">controller as shipped</.test(chooser) &&
@@ -674,8 +690,9 @@ try {
   // The starting SLO: the policy's, else the server's (serve --ttft-target),
   // else the page's, and the note says which.
   const srv = pvSLO({policy: {ttft: {statistic: "p90", seconds: 8, from: "server"}, tpot: {statistic: "mean", seconds: 0.05, from: "server"}}});
-  check("the server's SLO is the start where the policy sets none", srv.ttftT === 8 && srv.ttftStat === "p90" && srv.tpotT === 0.05 && srv.from === "the server", JSON.stringify(srv));
-  check("the page's SLO without either", pvSLO({policy: {}}).ttftT === 1 && pvSLO({policy: {}}).from === "the page (the policy sets none)");
+  check("the server's SLO is the start where the policy sets none", srv.ttftT === 8 && srv.ttftStat === "p90" && srv.tpotT === 0.05 && /^from the server/.test(srv.from), JSON.stringify(srv));
+  check("the page's SLO without either", pvSLO({policy: {}}).ttftT === 1 && /^the page's default \(the policy sets none and the window measured none\)$/.test(pvSLO({policy: {}}).from),
+    pvSLO({policy: {}}).from);
   const notCfg = vm.runInContext("typeof panelSLONotConfigured === \"function\" ? panelSLONotConfigured : () => undefined", ctx);
   check("the policy's SLO, not set by the viewer, is the controller's", notCfg({ttft: {seconds: 2}, tpot: {seconds: 0.05}}, false) === false);
   check("a server's or the page's objective is not the controller's", notCfg({ttft: {seconds: 2}, tpot: {seconds: 0.05, from: "server"}}, false) === true &&
@@ -724,6 +741,707 @@ try {
   // planner's refusal, as a P/D plan's row does.
   const noAgg = panelGridRow(aggFleets[0], Object.assign({}, aggPlan, {aggregated: undefined}), 15, {});
   check("aggregated: without the block, the planner's refusal stands", noAgg.max == null && !noAgg.meets, JSON.stringify({max: noAgg.max, v: noAgg.verdict}));
+// ---- The review's findings: each section on its own, so a page without a
+// function fails that section's checks, not the run. ----
+
+// fn is a page function by name, or one that returns undefined.
+const fn = (c, name) => typeof c[name] === "function" ? c[name] : () => undefined;
+async function section(name, body) {
+  try {
+    await body();
+  } catch (e) {
+    failures.push(name + " threw: " + (e.stack || e).toString().split("\n").slice(0, 3).join(" | "));
+  }
+}
+
+// fakeDocument is enough of a DOM for the page's drawing functions to run
+// under node: every element by id, kept so a check can read what was drawn.
+function fakeDocument() {
+  const els = {};
+  const mk = id => {
+    const cls = new Set();
+    return {id, innerHTML: "", textContent: "", value: "", title: "", hidden: false, disabled: false, dataset: {}, style: {}, options: [], className: "", tabIndex: 0,
+      classList: {add: c => cls.add(c), remove: c => cls.delete(c), contains: c => cls.has(c),
+        toggle: (c, on) => { if (on === undefined ? !cls.has(c) : on) cls.add(c); else cls.delete(c); }},
+      setAttribute(k, v) { this["attr:" + k] = String(v); }, getAttribute(k) { return this["attr:" + k]; },
+      querySelector: () => null, querySelectorAll: () => [], closest: () => null, insertAdjacentHTML() {}, addEventListener() {}, focus() {}};
+  };
+  return {els, getElementById: id => els[id] || (els[id] = mk(id)), querySelector: () => null, querySelectorAll: () => [], activeElement: null};
+}
+
+// domContext is the page's scripts loaded over a fake document, with the
+// timers held (never fired unless a check runs them) and the API asked
+// through ask.
+function domContext(ask) {
+  const timers = [];
+  const doc = fakeDocument();
+  const c = vm.createContext({URLSearchParams, AbortController, DOMException, console, document: doc, location: {search: "", hash: ""},
+    performance: {now: () => Date.now()}, setTimeout: (f, ms) => { timers.push({f, ms}); return timers.length; }, clearTimeout: () => {},
+    setInterval: () => 0, clearInterval: () => {}});
+  for (const f of [scen, day, pan, view]) vm.runInContext(fs.readFileSync(f, "utf8"), c, {filename: f});
+  c.__ask = ask || (async () => { throw new Error("no API in this check"); });
+  vm.runInContext("api = (m, p, b, s) => __ask(m, p, b, s);", c);
+  return {c, doc, timers, pv: vm.runInContext("pv", c)};
+}
+
+// A synthetic source: a live window of an hour with the router's TTFT and
+// TPOT measured over its busiest hour, no policy SLO.
+const measuredIn = {inputsId: "in-measured", model: "m", namespace: "ns", source: {kind: "prometheus", namespace: "ns"},
+  fleet: {prefill: {replicas: 2}, decode: {replicas: 4}}, policy: {headroom: 0.85},
+  measured: {from: "2026-01-05T10:00:00Z", to: "2026-01-05T11:00:00Z", rate: 3, requests: 10000,
+    ttft: [{statistic: "mean", value: 0.91}, {statistic: "p90", value: 2.3831}, {statistic: "p95", value: 3.1}],
+    tpot: [{statistic: "mean", value: 0.01361}, {statistic: "p90", bucket: {lo: 0.01, hi: 0.02}}, {statistic: "p95", why: "too few requests"}]}};
+
+// 1. While the first inputs are read the page is never blank: the status
+// ticks the time, says a read can take minutes, and every card waits.
+await section("loading", async () => {
+  const t = fn(ctx, "pvLoadingText")("prometheus", 125);
+  check("loading: the status says a read can take a few minutes, and ticks m:ss", /few minutes/.test(t || "") && /2:05 elapsed/.test(t || ""), t);
+  check("loading: a recording says recording", /^Reading the recording · 0:07 elapsed$/.test(fn(ctx, "pvLoadingText")("recording", 7.9) || ""));
+  const d = domContext();
+  check("loading: before any inputs the SLO is the page's p90 and mean, not blank", d.pv.slo && d.pv.slo.ttftStat === "p90" && d.pv.slo.tpotStat === "mean" &&
+    d.pv.slo.ttftT === 1 && d.pv.slo.tpotT === 0.05, JSON.stringify(d.pv.slo));
+  vm.runInContext("pvRenderSLO(); pvRenderWaiting();", d.c);
+  check("loading: the TTFT statistic shows p90 while loading", /<option value="p90" selected>/.test(d.doc.els.pvttftstat.innerHTML), d.doc.els.pvttftstat.innerHTML);
+  check("loading: the SLO bar is filled from the page's defaults", d.doc.els.pvttft.value === "1000" && d.doc.els.pvtpot.value === "50" &&
+    /until the source loads/.test(d.doc.els.pvslonote.textContent), d.doc.els.pvslonote.textContent);
+  check("loading: every card says it waits for the window", (d.doc.els.pvkpis.innerHTML.match(/waiting for the window/g) || []).length === 5, d.doc.els.pvkpis.innerHTML);
+  check("loading: each traffic and latency chart waits too", (d.doc.els.pvtraffic.innerHTML.match(/waiting for the window/g) || []).length === 4 &&
+    ["pvlat-ttft", "pvlat-tpot", "pvrep-prefill", "pvrep-decode", "pvgrid"].every(id => /waiting for the window/.test(d.doc.els[id].innerHTML)));
+});
+
+// The starting SLO: the policy's always; else the measured window's at
+// the page's statistic, rounded up; else the page's default, with why.
+await section("measured SLO seed", async () => {
+  const seedUp = fn(ctx, "pvSeedUp");
+  check("seed: 2.3831 s reads 2.4 s, never below it", seedUp("ttft", 2.3831) === 2.4 && seedUp("ttft", 2.4) === 2.4, seedUp("ttft", 2.3831));
+  check("seed: 13.61 ms reads 14 ms", seedUp("tpot", 0.01361) === 0.014, seedUp("tpot", 0.01361));
+  check("seed: a figure at the resolution is kept", seedUp("tpot", 0.0094) === 0.0094 && seedUp("ttft", 0.123) === 0.13, seedUp("tpot", 0.0094));
+  const m = fn(ctx, "pvSLO")(measuredIn) || {};
+  check("seed: no policy, measured: the TTFT target is the measured p90, rounded up", m.ttftStat === "p90" && m.ttftT === 2.4 && m.src && m.src.ttft === "measured", JSON.stringify(m));
+  check("seed: and the TPOT target the measured mean", m.tpotStat === "mean" && m.tpotT === 0.014 && m.src.tpot === "measured", JSON.stringify(m));
+  check("seed: labelled from the measured window", m.from === "from the measured window (the policy sets none)", m.from);
+  const pol = fn(ctx, "pvSLO")(Object.assign({}, measuredIn, {policy: {ttft: {statistic: "p95", seconds: 5}, tpot: {statistic: "mean", seconds: 0.03}}})) || {};
+  check("seed: a policy SLO wins over the measured one", pol.ttftT === 5 && pol.ttftStat === "p95" && pol.tpotT === 0.03 && pol.from === "from the policy", JSON.stringify(pol));
+  const half = fn(ctx, "pvSLO")(Object.assign({}, measuredIn, {policy: {tpot: {statistic: "mean", seconds: 0.03}}})) || {};
+  check("seed: objective by objective", half.ttftT === 2.4 && half.tpotT === 0.03 && /TTFT from the measured window.*TPOT from the policy/.test(half.from), half.from);
+  const none = fn(ctx, "pvSLO")({policy: {}}) || {};
+  check("seed: no measurement: the page's default, and the note says why", none.ttftT === 1 && none.tpotT === 0.05 && none.src && none.src.ttft === "page" &&
+    (none.notes || []).some(n => /page's default, not the policy's: the policy sets none and the source has no router histogram/.test(n)), JSON.stringify(none));
+  const p50 = fn(ctx, "pvMeasuredSeed")(measuredIn, "ttft", "p50") || {};
+  check("seed: a statistic not measured is said so", p50.seed === null && /measures no TTFT p50/.test(p50.why), JSON.stringify(p50));
+  const br = fn(ctx, "pvMeasuredSeed")(measuredIn, "tpot", "p90") || {};
+  check("seed: a bracketed statistic is set just above its bucket's top edge (20 ms -> 21 ms)", br.seed === 0.021 && br.bracket && br.measured === 0.02, JSON.stringify(br));
+  // An edit on the page survives new inputs and every day-plan update.
+  const d = domContext();
+  vm.runInContext("pvSetInputs(__in);", Object.assign(d.c, {__in: measuredIn}));
+  check("seed: the page takes the measured seed", d.pv.slo.ttftT === 2.4 && /measured window/.test(d.doc.els.pvslonote.textContent), d.doc.els.pvslonote.textContent);
+  vm.runInContext("pvSetSLO({ttftT: 3.5});", d.c);
+  check("seed: an edit is labelled edited on the page", /edited on the page/.test(d.doc.els.pvslonote.textContent), d.doc.els.pvslonote.textContent);
+  d.c.__day = JSON.parse(JSON.stringify(dayPlan));
+  vm.runInContext("pvTakeDay(__day, __in); pvTakeDay(__day, __in); pvSetInputs(__in);", d.c);
+  check("seed: the edit survives a day-plan refresh and new inputs", d.pv.slo.ttftT === 3.5 && d.pv.slo.tpotT === 0.014 && /edited on the page/.test(d.doc.els.pvslonote.textContent),
+    JSON.stringify({ttft: d.pv.slo.ttftT, note: d.doc.els.pvslonote.textContent}));
+});
+
+// 2. The day plan's refusals are on screen with their hint and effect, and
+// a target that is the page's default says it is not the policy's.
+await section("refusal banner", async () => {
+  const refusedDay = {refused: [{role: "prefill", term: "ttft", reason: "TargetBelowFloor", detail: "target 0.5 s at or below the TTFT floor 1.2 s",
+    hint: "Raise the TTFT target above the floor in the detail.", effect: "Prefill is not sized: decode is sized alone.", buckets: 12}]};
+  const items = fn(ctx, "pvBanner")(refusedDay, fn(ctx, "pvSLO")({policy: {}})) || [];
+  const r = items.find(i => i.kind === "refused");
+  check("banner: a refusal reads its role, buckets and reason", r && r.head === "Prefill not sized in 12 buckets (TargetBelowFloor)", JSON.stringify(r));
+  check("banner: with its hint and its effect", r && /Raise the TTFT target/.test(r.hint) && /decode is sized alone/.test(r.effect), JSON.stringify(r));
+  check("banner: the page's default SLO is said not to be the policy's", items.some(i => i.kind === "slo" && i.tone === "warn" && /page's default, not the policy's/.test(i.head)),
+    JSON.stringify(items));
+  check("banner: a policy SLO and no refusal say nothing", (fn(ctx, "pvBanner")({refused: []}, fn(ctx, "pvSLO")({policy: {ttft: {statistic: "p90", seconds: 2}, tpot: {statistic: "mean", seconds: 0.05}}})) || [1]).length === 0);
+  const d = domContext();
+  d.c.__in = measuredIn;
+  d.c.__day = Object.assign(JSON.parse(JSON.stringify(dayPlan)), refusedDay);
+  vm.runInContext("pvSetInputs(__in); pvTakeDay(__day, __in);", d.c);
+  const b = d.doc.els.pvbanner;
+  check("banner: drawn on the page, hint and effect escaped in", !b.hidden && /Raise the TTFT target above the floor/.test(b.innerHTML) && /data-banner="refused"/.test(b.innerHTML) &&
+    /measured window|measured/.test(b.innerHTML), b.innerHTML.slice(0, 300));
+  const x = fn(ctx, "pvBannerHTML")([{tone: "bad", kind: "refused", head: "<b>x</b>", hint: "<script>", effect: "", detail: ""}]) || "";
+  check("banner: escaped", !/<script>/.test(x) && /&lt;script&gt;/.test(x), x);
+});
+
+// 3. The candidate fleets are priced at the newest day plan: the replayed
+// controller's suggestion once it reached the latest bucket, not the
+// provided fleet it fell back to at 0 cycles.
+await section("grid rebuild", async () => {
+  const doneDay = JSON.parse(JSON.stringify(repDay));
+  for (const b of doneDay.buckets) if (b.actual && !b.controllerReplayed) b.controllerReplayed = {planned: {prefill: b.actual.prefill, decode: b.actual.decode + 1}, needed: {prefill: b.actual.prefill, decode: b.actual.decode + 1}};
+  Object.assign(doneDay.controllerReplay, {status: "done", caughtUp: true});
+  const pendDay = JSON.parse(JSON.stringify(pend));
+  const lp = panelLive(pendDay, bt, {}), ld = panelLive(doneDay, bt, {});
+  const key = fn(ctx, "panelGridKey");
+  check("grid: a replay at 0 cycles and one done name other fleets", key(lp, true) && key(ld, true) && key(lp, true) !== key(ld, true), key(lp, true) + " vs " + key(ld, true));
+  const stale = fn(ctx, "pvGridStale");
+  const g = {done: true, key: key(lp, true)};
+  check("grid: a done grid of the 0-cycle plan is stale once the replay is done", stale(g, ld, true, false) === true);
+  check("grid: not while the replay runs, nor before the grid is done", stale(g, ld, true, true) === false && stale({key: g.key}, ld, true, false) === false);
+  check("grid: not where the fleets are the same", stale({done: true, key: key(ld, true)}, ld, true, false) === false);
+  const asks = [];
+  const ask = async (m, path, body) => {
+    asks.push(path);
+    if (path === "v1/dayplan") return pendDay;
+    if (path === "v1/backtest") return bt;
+    return {ttft: {statistic: "p90", line: {atRate: {figure: {value: 0.5}}}}, tpot: {statistic: "mean", atRate: {figure: {value: 0.02}}}, limits: {fleet: {value: 99}}};
+  };
+  const last = ld.traffic.filter(r => r.lambda > 0 && r.provided).pop();
+  const run = async dayNow => {
+    let grid = null;
+    await fn(ctx, "panelReadLive")({ask, dayReq: {}, btReq: {}, planBase: {}, hasPrefill: true, win: {}, ctx: {}, clip: null, current: () => true,
+      day: () => {}, bt: () => {}, grid: x => { grid = x; }, dayNow});
+    return grid;
+  };
+  const withNow = await run(() => doneDay);
+  const sug = withNow && withNow.rows.find(r => r.cand.labels.includes("suggested"));
+  check("grid: priced at the newest day plan, its suggested row the replayed controller's", sug && sug.cand.fleet.decode === last.planned.decode &&
+    !sug.cand.labels.includes("provided") && withNow.done, JSON.stringify(sug && sug.cand));
+  const without = await run(undefined);
+  check("grid: (control) at the first plan the suggested row is the provided fleet", without && without.rows[0].cand.labels.join(",") === "provided,suggested",
+    JSON.stringify(without && without.rows[0].cand));
+});
+
+// 4. The models line names the model that prices: classic where the
+// experimental one abstained.
+await section("models line", async () => {
+  const abst = {models: {ttft: {model: "", reason: "classic: v2nl-line abstained"}, tpot: {model: ""}}, ttftModel: {model: "rank-mixture-nl-line", abstained: "the window is short"}};
+  check("models: an abstained v2nl-line reads classic", pvModels(abst) === "TTFT classic · TPOT classic", pvModels(abst));
+  check("models: abstained with no selection reads classic", pvModels({ttftModel: {model: "rank-mixture-nl-line", abstained: "short"}}) === "TTFT classic · TPOT classic",
+    pvModels({ttftModel: {model: "rank-mixture-nl-line", abstained: "short"}}));
+  check("models: fitted and not abstained names it", pvModels({ttftModel: {model: "rank-mixture-nl-line"}}) === "TTFT v2nl-line · TPOT classic",
+    pvModels({ttftModel: {model: "rank-mixture-nl-line"}}));
+});
+
+// 6. The latency chart's scale follows the measured values and the target,
+// not a wide band or a prediction far over them; what is over the scale is
+// marked off scale, never drawn as a flat line along the top edge.
+await section("latency scale", async () => {
+  const lat = JSON.parse(JSON.stringify(live));
+  lat.latency = lat.latency.map((r, i) => Object.assign({}, r, {excluded: "", ttft: {p90: {measured: 0.8 + 0.01 * i,
+    predicted: {value: i === 3 ? 40 : 1.2, estimate: {value: i === 3 ? 40 : 1.2, source: "model", band: {spread: 9, calibration: "pooled"}}}}}}));
+  const pvLat = fn(ctx, "pvLatChart");
+  const st = panelLineState(panelChoosePreset("all"));
+  const c = pvLat(lat, "ttft", {ttftStat: "p90", ttftT: 1, tpotStat: "mean", tpotT: 0.05}, {}, null, st, {}) || {};
+  const maxMeasured = Math.max(...lat.latency.map(r => r.ttft.p90.measured));
+  check("scale: capped near the measured and the target, not the 40 s prediction or the band", c.yMax > 0 && c.yMax <= Math.max(maxMeasured * 1.5, 3) * 1.5, c.yMax);
+  check("scale: the target and the measured line stay on it", c.yMax >= 1.25 && c.yMax >= maxMeasured, c.yMax);
+  check("scale: the 40 s point is marked off scale", c.offScale >= 1 && /data-offscale="ttft-atRunning"/.test(c.markup || "") && /40\.00 s, off this scale/.test(c.markup || ""),
+    JSON.stringify({off: c.offScale}));
+  const yTop = 20;
+  const pathOf = key => ((c.markup || "").match(new RegExp(`data-series="ttft-${key}" d="([^"]*)"`)) || [])[1] || "";
+  const flat = [...pathOf("atRunning").matchAll(/[ML][0-9.]+,([0-9.]+)/g)].filter(m => Math.abs(+m[1] - yTop) < 0.05).length;
+  check("scale: no point of a line is drawn on the top edge", flat === 0, pathOf("atRunning").slice(0, 200));
+  const plain = pvLat(live, "ttft", {ttftStat: "p90", ttftT: 0.5, tpotStat: "mean", tpotT: 0.05}, {}, null, st, {}) || {};
+  check("scale: a window within the scale marks nothing", plain.offScale === 0, plain.offScale);
+});
+
+// 7. The latency card says whose prediction it shows: the check of the
+// planner, fitted on the window's first half, not the full-window plan the
+// grid reads.
+await section("latency card", async () => {
+  const one = {traffic: [{t: 0, lambda: 2, provided: {prefill: 1, decode: 2}, suggested: {prefill: 1, decode: 2}}],
+    latency: [{t: 0, excluded: "", ttft: {p90: {measured: 0.8, predicted: {value: 1.2}}}, tpot: {}}]};
+  const cards = pvKpis(one, {ttftStat: "p90", ttftT: 1, tpotStat: "mean", tpotT: 0.05}, {}, null, true);
+  const t = cards.find(x => /^TTFT/.test(x.label)) || {};
+  check("card: labelled measured", /TTFT p90 · measured/.test(t.label || ""), t.label);
+  check("card: the prediction is named as the planner's check fitted on the first half", /the planner(&#39;|')s check \(fitted on the window(&#39;|')s first half\) predicted/.test(t.noteHTML || ""),
+    t.noteHTML);
+});
+
+// 11. The latency at Planned and at Needed: a job asked once, however many
+// day plans ask it, and the plans of a superseded SLO cut off on the wire.
+await section("at-count reads", async () => {
+  const seen = [];
+  let asked2 = 0;
+  const ask = async (m, path, body, signal) => { asked2++; seen.push(signal); return {ttft: {line: {atRate: {figure: {value: 0.4}}}}, tpot: {atRate: {figure: {value: 0.02}}}}; };
+  const cache = new Map();
+  const js = jobs.slice(0, 3);
+  const sig = typeof AbortController === "function" ? new AbortController().signal : undefined;
+  await panelAtCountRead({ask, base: {}, jobs: js, width: 2, current: () => true, cache, signal: sig});
+  const first = asked2;
+  const again = await panelAtCountRead({ask, base: {}, jobs: jobs.slice(0, 4), width: 2, current: () => true, cache, signal: sig});
+  check("at-count: a second reading posts only the job it adds", first === js.length && asked2 === Math.min(4, jobs.length), `${first} then ${asked2}`);
+  check("at-count: and still gives every bucket its figure", again && Object.keys(again).length > 0);
+  check("at-count: each ask carries the reading's signal", seen.length > 0 && seen.every(s => s === sig));
+  // Two readings at once share the plan on the wire.
+  let n3 = 0, release;
+  const gate = new Promise(r => { release = r; });
+  const slow = async () => { n3++; await gate; return {ttft: {line: {atRate: {figure: {value: 0.3}}}}}; };
+  const c3 = new Map();
+  const a = panelAtCountRead({ask: slow, base: {}, jobs: js, width: 4, current: () => true, cache: c3});
+  const b = panelAtCountRead({ask: slow, base: {}, jobs: js, width: 4, current: () => true, cache: c3});
+  await new Promise(r => setTimeout(r, 0));
+  release();
+  await Promise.all([a, b]);
+  check("at-count: a reading that overtakes one in flight posts nothing again", n3 === js.length, n3);
+  // On the page: a new SLO aborts the plans on the wire of the old one.
+  const d = domContext(async (m, path, body, signal) => new Promise(() => {}));
+  d.c.__in = {inputsId: "x", fleet: {prefill: {replicas: 1}, decode: {replicas: 1}}, policy: {}};
+  d.c.__day = JSON.parse(JSON.stringify(ctl));
+  vm.runInContext("pv.inputs = __in; pv.day = __day; pvReadAtCounts();", d.c);
+  const old = d.pv.atCache && d.pv.atCache.signal;
+  vm.runInContext("pv.slo.ttftT = 7; pvReadAtCounts();", d.c);
+  check("at-count: a new SLO cuts the old SLO's plans off on the wire", old && old.aborted === true && d.pv.atCache.signal && !d.pv.atCache.signal.aborted);
+});
+
+// 13. The first replay over a window says it is replaying the controller,
+// not re-pricing at a new SLO; an SLO change says re-pricing.
+await section("replaying, not re-pricing", async () => {
+  const cls = fn(ctx, "pvPendingClass");
+  check("pending: the first replay reads replaying", cls(true, false) === "replaying" && cls(true, true) === "repricing" && cls(false, true) === "");
+  const first = Object.assign(panelLive(pend, bt, {}), {firstReplay: true});
+  const n = panelControllerReplicasNote(first);
+  check("pending: the note says replaying the controller, not re-pricing", /^Replaying the controller over the recording from its first cycle, 0 cycles so far/.test(n) && !/Re-pricing/.test(n), n);
+  const css = fs.readFileSync(view.replace(/panelview\.js$/, "panelview.css"), "utf8");
+  check("pending: the chart's heading says replaying the controller", /\.replaying h2::after \{ content: " · replaying the controller…"/.test(css));
+});
+
+// 14. The caveats the figures rest on are on the page, in a strip under
+// the title: the unvalidated model, the self-check, the engines' defaults,
+// a replay with no KEDA bounds, and every input assumed.
+await section("caveats strip", async () => {
+  const inputs = {selfCheck: {status: "weak", line: "Self-check: tested on the last 30 min"}, assumed: ["Poisson arrivals"],
+    fleet: {decode: {engine: {summary: "vLLM release unknown", stepBudgetSource: "default", gpuMemoryUtilizationSource: "flag", blockSizeSource: "default"}}}};
+  const dayC = {banner: "TTFT model UNVALIDATED. Not a bound.", controllerReplay: {detail: "it ran with no ScaledObject floor or ceiling at 4 of the 4 cycles replayed"}};
+  const list = fn(ctx, "pvCaveats")(inputs, dayC) || [];
+  const kinds = list.map(c => c.kind).join(",");
+  check("caveats: the banner, the self-check, the engine, KEDA and the assumed inputs", kinds === "model,selfcheck,engine,engine,keda,assumed", kinds);
+  check("caveats: the unvalidated model and a weak self-check are to read first", list.filter(c => c.warn).map(c => c.kind).join(",") === "model,selfcheck");
+  check("caveats: the defaulted engine parameters are named", list.some(c => /step budget, block size defaulted/.test(c.text)), JSON.stringify(list));
+  check("caveats: the summary counts them", fn(ctx, "pvCaveatsSummary")(list) === "6 caveats on these figures · 2 to read first (show)", fn(ctx, "pvCaveatsSummary")(list));
+  const d = domContext();
+  d.c.__in = Object.assign({}, measuredIn, inputs);
+  d.c.__day = Object.assign(JSON.parse(JSON.stringify(dayPlan)), dayC);
+  vm.runInContext("pvSetInputs(__in); pvTakeDay(__day, __in);", d.c);
+  check("caveats: drawn under the title, collapsed", !d.doc.els.pvcaveats.hidden && /TTFT model UNVALIDATED/.test(d.doc.els.pvcavlist.innerHTML) &&
+    /data-caveat="keda"/.test(d.doc.els.pvcavlist.innerHTML), d.doc.els.pvcavlist.innerHTML.slice(0, 200));
+  const html = fs.readFileSync(view.replace(/panelview\.js$/, "panelview.html"), "utf8");
+  check("caveats: a collapsible strip in the page", /<details class="caveats" id="pvcaveats" hidden>/.test(html));
+});
+
+// 9. A refusal says what to do: no Headroom figure under a target below
+// the floor names the floor and the fix, not a bare dash; "the model
+// refused" is said once; a grid verdict is one word, its sentence on hover.
+await section("refusal wording", async () => {
+  const noH = fn(ctx, "pvNoHeadroom");
+  const below = noH && noH({limits: {fleet: {refused: {reason: "TargetBelowFloor", detail: "the TTFT target 0.5 s is under the floor 1.2 s at zero load"}}}}, {});
+  check("wording: Headroom under a target below the floor names the floor", /below the zero-load floor \(1\.2/.test(below || ""), below);
+  check("wording: and says how to get a figure", /Raise the TTFT target above the floor/.test(below || ""), below);
+  const bound = noH && noH({limits: {fleet: {refused: {reason: "Unidentifiable"}}}}, {bound: true, text: "≥ 4.0"});
+  check("wording: a refused limit with only a bound says so", /Unidentifiable/.test(bound || "") && /only a bound, ≥ 4\.0 r\/s/.test(bound || ""), bound);
+  check("wording: a priced limit gives no such note", noH && noH({limits: {fleet: {value: 9}}}, {}) === "");
+  const rw = fn(ctx, "panelRefusedWords");
+  check("wording: \"the model refused\" is said once", rw && rw("the model refused: too few cycles") === "the model refused: too few cycles" &&
+    rw("TargetBelowFloor") === "the model refused: TargetBelowFloor");
+  const grid = {rate: 10, rows: [
+    {cand: {fleet: {prefill: 2, decode: 4}, labels: []}, meets: false, max: 8, verdict: "misses: 8.0 r/s is under the 10 r/s offered (fallback)",
+      ttft: {value: 3}, tpot: null, limit: {value: 8, text: "8.0", fallback: true, band: "±40 %", source: "model (fallback)"}},
+    {cand: {fleet: {prefill: 3, decode: 6}, labels: []}, meets: true, max: 20, verdict: "meets with room: 20 r/s against 10",
+      ttft: {value: 1}, tpot: null, limit: {value: 20, text: "20", fallback: false}}]};
+  const rows = fn(ctx, "pvGridRows")(grid, {ttftT: 2, tpotT: 0.05}, {}) || [];
+  check("wording: a grid verdict is a word", rows.length === 2 && rows[0].verdict === "misses (fallback)" && rows[1].verdict === "meets, spare",
+    JSON.stringify(rows.map(r => r.verdict)));
+  check("wording: its sentence is the hover, the band the max cell's", rows[0] && /under the 10 r\/s offered/.test(rows[0].title || "") &&
+    /±40 %/.test(rows[0].maxTitle || ""), JSON.stringify(rows[0]));
+});
+
+// 10. The charts sit two by two, the grid has a row of its own, and the
+// chart text is readable.
+await section("layout", async () => {
+  const html = fs.readFileSync(view.replace(/panelview\.js$/, "panelview.html"), "utf8").replace(/\r/g, "");
+  const css = fs.readFileSync(view.replace(/panelview\.js$/, "panelview.css"), "utf8").replace(/\r/g, "");
+  check("layout: the charts are a two-column grid", /class="grid2 charts" id="pvcharts"/.test(html) &&
+    /\.grid2\.charts \{ grid-template-columns: repeat\(2, minmax\(0, 1fr\)\); \}/.test(css));
+  check("layout: one column on a narrow screen", /@media \(max-width: 760px\) \{ \.grid2\.charts \{ grid-template-columns: minmax\(0, 1fr\); \} \}/.test(css));
+  check("layout: the candidate grid is full width, ahead of capacity and why",
+    /<\/div>\s*<section class="card scroll" aria-labelledby="pvgridtitle">[\s\S]*?<\/section>\s*<div class="grid2">\s*<section class="card scroll" aria-labelledby="pvcaptitle">/.test(html));
+  const ax = /svg \.ax \{[^}]*font-size: (\d+)px/.exec(css);
+  check("layout: axis text is at least 13px", ax && +ax[1] >= 13, ax && ax[0]);
+});
+
+// 12. The What-if tab starts from one complete bucket: its rate and shape
+// together, and it says which; the chip and the header name the same
+// window.
+await section("what-if start", async () => {
+  const wiIn = {fleet: {decode: {replicas: 4}}, observed: {promptTokens: {value: 1000}, prefixHitRate: {value: 0.5}, outputTokens: {value: 200}}};
+  const t0 = Date.parse("2026-01-05T10:00:00Z") / 1000;
+  const row = (i, lambda, I, n) => ({t: t0 + i * 300, lambda, I, h: 0.4, O: 300, samples: n, provided: {decode: 4}});
+  const wl = {step: 300, t0, t1: t0 + 3 * 300, traffic: [row(0, 5, 2000, 10), row(1, 6, 2100, 10), row(2, 0.4, 900, 2)]};
+  const s = fn(ctx, "pvWiStart")(wl, wiIn);
+  check("what-if: a partial newest bucket is skipped", s && s.v.lambda === 6, s && JSON.stringify(s.v));
+  check("what-if: rate and shape from the same bucket", s && s.v.I === 2100 && s.v.h === 0.4 && s.v.O === 300, s && JSON.stringify(s.v));
+  check("what-if: it says which bucket", s && /10:05–10:10 UTC, the last complete one/.test(s.from || ""), s && s.from);
+  const full = fn(ctx, "pvWiStart")({step: 300, t0, t1: t0 + 600, traffic: [row(0, 5, 2000, 10), row(1, 6, 2100, 10)]}, wiIn);
+  check("what-if: a complete newest bucket is the window's last", full && full.v.lambda === 6 && /the window's last/.test(full.from || ""), full && full.from);
+  const noShape = fn(ctx, "pvWiStart")({step: 300, t0, t1: t0 + 300, traffic: [{t: t0, lambda: 3, I: null, h: null, O: null, samples: 10, provided: {decode: 4}}]}, wiIn);
+  check("what-if: a bucket with no shape takes the window's", noShape && noShape.v.I === 1000 && noShape.v.h === 0.5 && noShape.v.O === 200, noShape && JSON.stringify(noShape.v));
+  const d = domContext();
+  d.c.__in = measuredIn;
+  d.c.__live = Object.assign({}, wl, {t1: t0 + 13 * 300});
+  vm.runInContext("pv.inputs = __in; pv.live = __live; pv.tab = 'live'; pvRenderHead();", d.c);
+  const chip = d.doc.els.pvchip.textContent, head = d.doc.els.pvwindow.textContent;
+  check("what-if: chip and header name the same window", /Prometheus, the last 1\.1 h$/.test(chip) && head === "Last 1.1 h", chip + " | " + head);
+});
+
+// 8. The replayed controller is replayed over what the source is: the
+// window on Prometheus, the recording on a recording.
+await section("replay wording", async () => {
+  const why = fn(ctx, "pvWhy");
+  const base = {traffic: [], replayed: true, replay: {set: ""}, controller: null};
+  const mode = live => (why(live, {fleet: {decode: {replicas: 1}}}).find(r => r.k === "Mode") || {}).v || "";
+  check("replay: on Prometheus it is the window", /^replayed offline over this window, /.test(mode(Object.assign({}, base, {sourceKind: "prometheus"}))),
+    mode(Object.assign({}, base, {sourceKind: "prometheus"})));
+  check("replay: on a recording it is the recording", /^replayed offline over this recording, /.test(mode(Object.assign({}, base, {sourceKind: "recording"}))));
+});
+
+// The replayed controller cycle by cycle: in passive mode the running
+// replicas never move, so the panel draws each cycle's recommendation
+// against them, and says how often it sat at running, how often it moved
+// and turned back, and its range. A synthetic swing: decode recommended
+// 11, 13, 11, 13... over 11 running, prefill a flat 5, two warm-up cycles
+// and one failed cycle.
+await section("passive recommendations", async () => {
+  const t0 = Date.parse(dayPlan.buckets[0].start) / 1000;
+  const iso = t => new Date(t * 1000).toISOString();
+  const cyc = [];
+  for (let i = 1; i <= 24; i++) {
+    const c = {at: iso(t0 + 30 * (i - 1)), cycle: i, running: {prefill: 5, decode: 11}};
+    if (i <= 2) c.warmUp = true;
+    if (i === 9) c.failed = "the analysis broke";
+    else {
+      const d = i <= 2 ? 16 : i % 2 ? 11 : 13;
+      c.recommended = {prefill: 5, decode: d};
+      c.needed = {prefill: 5, decode: d === 13 ? 14 : d};
+      if (d === 13) c.short = {decode: ["max-replicas"]};
+      c.paths = {decode: ["C1-single"]};
+    }
+    cyc.push(c);
+  }
+  const dayP = Object.assign(JSON.parse(JSON.stringify(dayPlan)), {controllerCycles: cyc});
+  const rowsOf = fn(ctx, "panelCycleRows"), sumOf = fn(ctx, "panelCycleSummary"), textOf = fn(ctx, "panelCycleText");
+  const rows = rowsOf(dayP, "decode") || [];
+  check("passive: one row per cycle, its recommendation and running", rows.length === 24 && rows[3].rec === 13 && rows[3].run === 11 &&
+    rows[3].needed === 14 && rows[8].rec === null && rows[0].warmUp, JSON.stringify(rows.slice(0, 4)));
+  check("passive: each cycle's reasons for the role", rows[3] && rows[3].why.join(",") === "max-replicas,C1-single", rows[3] && JSON.stringify(rows[3].why));
+  const s = sumOf(rows) || null;
+  // Past the warm-up: cycles 3..24 less the failed 9 = 21, the 10 odd ones at running.
+  check("passive: the summary leaves the warm-up and the failed cycle out", s && s.cycles === 21 && s.warmUp === 2, JSON.stringify(s));
+  check("passive: the share of cycles at running", s && s.withRun === 21 && Math.abs(s.atRunning - 10 / 21) < 1e-9, JSON.stringify(s));
+  // 3..8 swing 5 times; 8 (13) to 10 (13) over the failed 9 is no move;
+  // 10..24 swing 14 times: 19 moves, each but the first a reversal.
+  check("passive: moves and reversals", s && s.moves === 19 && s.reversals === 18, JSON.stringify(s));
+  check("passive: the least and most recommended", s && s.min === 11 && s.max === 13, JSON.stringify(s));
+  const txt = textOf(s) || "";
+  check("passive: the summary in words", txt === "at running on 48 % of 21 cycles · 19 moves · 18 reversals · recommended 11–13 · 2 warm-up cycles left out", txt);
+  const flat = sumOf(rowsOf(dayP, "prefill") || []) || null;
+  check("passive: a flat role never moves and sits at running", flat && flat.moves === 0 && flat.reversals === 0 && flat.atRunning === 1 &&
+    textOf(flat).includes("recommended 5 "), flat && textOf(flat));
+  check("passive: no cycle past the warm-up is said", /no cycle past the warm-up/.test(textOf(null) || ""));
+
+  const d = domContext();
+  d.c.__in = measuredIn;
+  d.c.__day = dayP;
+  vm.runInContext("pvSetInputs(__in); pvTakeDay(__day, __in);", d.c);
+  const box = d.doc.els["pvcyc-decode"] ? d.doc.els["pvcyc-decode"].innerHTML : "";
+  check("passive: drawn on the Live tab, per role", d.doc.els.pvcycles && !d.doc.els.pvcycles.hidden && /data-chart="cyc" data-role="decode"/.test(box) &&
+    /data-chart="cyc" data-role="prefill"/.test((d.doc.els["pvcyc-prefill"] || {}).innerHTML || ""), box.slice(0, 160));
+  check("passive: labelled as not applied", box.includes("passive: the controller&#39;s recommendation, not applied") ||
+    box.includes("passive: the controller's recommendation, not applied"), box.slice(0, 300));
+  const pathOf = k => ((new RegExp(`data-series="cyc-decode-${k}" d="([^"]*)"`)).exec(box) || [])[1] || "";
+  const ys = dd => new Set((dd.match(/,[0-9.]+/g) || []).map(x => x.slice(1)));
+  check("passive: recommended is a step line that swings", ys(pathOf("recommended")).size >= 2, pathOf("recommended").slice(0, 120));
+  check("passive: running is the flat reference", ys(pathOf("running")).size === 1, pathOf("running").slice(0, 120));
+  check("passive: each move is marked, its reasons on hover", (box.match(/class="cycmove"/g) || []).length === 20 &&
+    /recommended 11 → 13 \(asked 14\), running 11 · max-replicas, C1-single/.test(box), (box.match(/class="cycmove"/g) || []).length);
+  check("passive: the summary under the chart", /data-cycles="decode">at running on 48 %/.test(box));
+  check("passive: the bucket medians are still drawn", /data-chart="rep" data-role="decode"/.test(d.doc.els["pvrep-decode"].innerHTML));
+  const d2 = domContext();
+  d2.c.__in = measuredIn;
+  d2.c.__day = JSON.parse(JSON.stringify(dayPlan));
+  vm.runInContext("pvSetInputs(__in); pvTakeDay(__day, __in);", d2.c);
+  check("passive: hidden where the day plan has no cycles", d2.doc.els.pvcycles && d2.doc.els.pvcycles.hidden === true);
+  const html = fs.readFileSync(view.replace(/panelview\.js$/, "panelview.html"), "utf8");
+  check("passive: the page has the cycle charts, hidden until there are cycles", /<div class="grid2 charts" id="pvcycles" hidden>/.test(html) &&
+    /id="pvcyc-prefill"/.test(html) && /id="pvcyc-decode"/.test(html));
+});
+// ---- The second re-review: each item on its own section. ----
+
+// tick lets the page's pending promises run.
+const tick = () => new Promise(r => setTimeout(r, 0));
+
+// N1. The latest complete bucket is asked first and drawn while the whole
+// window's plan is still being priced.
+await section("latest bucket first", async () => {
+  const fullDay = JSON.parse(JSON.stringify(dayPlan));
+  const lastB = fullDay.buckets.filter(b => b.actual && b.rate && b.rate.mean > 0).pop();
+  const latestDay = Object.assign(JSON.parse(JSON.stringify(dayPlan)), {buckets: [JSON.parse(JSON.stringify(lastB))]});
+  let releaseFull, fullBack = false;
+  const fullGate = new Promise(r => { releaseFull = r; });
+  const asks = [];
+  const d = domContext(async (m, path, body) => {
+    asks.push({path, latest: !!(body && body.latest), ctl: body ? body.controllerReplay : undefined});
+    if (path === "v1/dayplan" && body && body.latest) return latestDay;
+    if (path === "v1/dayplan") { await fullGate; fullBack = true; return fullDay; }
+    if (path === "v1/backtest") return bt;
+    return new Promise(() => {});
+  });
+  d.c.__in = measuredIn;
+  vm.runInContext("pvSetInputs(__in); __read = pvReadLive();", d.c);
+  for (let i = 0; i < 5; i++) await tick();
+  const kp = (d.doc.els.pvkpis || {}).innerHTML || "";
+  check("latest: the first day plan asked is the latest bucket alone", asks.length > 0 && asks[0].path === "v1/dayplan" && asks[0].latest === true, JSON.stringify(asks));
+  check("latest: the Live cards are drawn before the whole window's plan returns", !fullBack && /Request rate/.test(kp) && !/waiting for the window/.test(kp) &&
+    kp.includes(ctx.panelNum(lastB.rate.mean, "r/s")), kp.slice(0, 300));
+  check("latest: the whole window's plan is asked after it, without latest", asks.some(a => a.path === "v1/dayplan" && !a.latest), JSON.stringify(asks));
+  releaseFull();
+  for (let i = 0; i < 5; i++) await tick();
+  check("latest: the whole window's plan replaces it once it lands", fullBack && d.pv.day === fullDay, String(d.pv.day && d.pv.day.buckets && d.pv.day.buckets.length));
+  const lr = fn(ctx, "panelLatestRequest")({inputsId: "x", step: "5m", controllerReplay: "planner"}) || {};
+  check("latest: the latest request carries latest and no controller replay", lr.latest === true && lr.controllerReplay === undefined && lr.step === "5m", JSON.stringify(lr));
+});
+
+// N2. An SLO change aborts the day plan in flight.
+await section("SLO change aborts the day plan", async () => {
+  const sigs = [];
+  const d = domContext(async (m, path, body, signal) => { if (path === "v1/dayplan") sigs.push(signal); return new Promise(() => {}); });
+  d.c.__in = measuredIn;
+  vm.runInContext("pvSetInputs(__in); pvReadLive();", d.c);
+  await tick();
+  vm.runInContext("pvReadLive(true);", d.c);
+  await tick();
+  check("abort: each day plan is asked with a signal", sigs.length >= 2 && sigs.every(s => s && typeof s.aborted === "boolean"), String(sigs.length));
+  check("abort: the SLO change aborts the old day plan, not its own", sigs[0] && sigs[0].aborted === true && !sigs[sigs.length - 1].aborted);
+});
+
+// N4. A failed load says so with a Retry, and the What-if tab draws no
+// sliders without values.
+await section("failed load", async () => {
+  const d = domContext(async () => { throw new Error("POST v1/inputs: 502: connection refused"); });
+  vm.runInContext("pv.tab = 'live'; __p = pvLoad({source: {kind: 'prometheus', namespace: 'ns'}});", d.c);
+  await d.c.__p;
+  const st = d.doc.els.pvstatus.innerHTML;
+  check("failed: the status says what could not be read, with a Retry button", /Could not read the inputs: POST v1\/inputs: 502: connection refused/.test(st) && /data-retry="1">Retry<\/button>/.test(st), st);
+  check("failed: every card says it could not read the window", (d.doc.els.pvkpis.innerHTML.match(/could not read the window/g) || []).length === 5 &&
+    !/waiting for the window/.test(d.doc.els.pvkpis.innerHTML), d.doc.els.pvkpis.innerHTML.slice(0, 200));
+  check("failed: the charts too", /could not read the window/.test(d.doc.els["pvlat-ttft"].innerHTML) && /could not read the window/.test(d.doc.els.pvtraffic.innerHTML));
+  vm.runInContext("pv.tab = 'whatif'; pvRenderWhatIf();", d.c);
+  const flex = d.doc.els.pvwiflex || {}, wait = d.doc.els.pvwiwait || {};
+  check("failed: the What-if sliders are hidden, a could-not-read note shown", flex.hidden === true && wait.hidden === false &&
+    /could not read the window/.test(wait.textContent || ""), wait.textContent);
+  const html = fs.readFileSync(view.replace(/panelview\.js$/, "panelview.html"), "utf8");
+  check("failed: the sliders start hidden in the page", /id="pvwiflex" hidden/.test(html) && /id="pvwiwait"/.test(html));
+});
+
+// N5. A Grafana 401 is one short line, the error behind a click, and the
+// measured TTFT card reads the day plan where the check failed.
+await section("grafana session", async () => {
+  const msg = "POST v1/inputs: 502: grafana query: 401 Unauthorized: {\"message\":\"Unauthorized\",\"traceID\":\"\"} (session cookie refused)";
+  const w = fn(ctx, "pvErrWords")(new Error(msg)) || {};
+  check("grafana: a 401 reads as an expired session", w.head === "Grafana session expired - paste a fresh cookie" && w.detail === msg, JSON.stringify(w));
+  const d = domContext(async () => { throw new Error(msg); });
+  vm.runInContext("pv.tab = 'live'; __p = pvLoad({source: {kind: 'prometheus', namespace: 'ns'}});", d.c);
+  await d.c.__p;
+  const st = d.doc.els.pvstatus.innerHTML;
+  const outside = st.replace(/<details[\s\S]*?<\/details>/g, "");
+  check("grafana: the status says it once, the 401 only behind details", (st.match(/Grafana session expired/g) || []).length === 1 && !/401/.test(outside) &&
+    /<details class="errdetail"><summary>details<\/summary>[^<]*401 Unauthorized/.test(st), st);
+  const md = JSON.parse(JSON.stringify(dayPlan));
+  const i = md.buckets.findIndex(b => b.actual && b.rate && b.rate.mean > 0);
+  md.buckets[i].measuredTTFT = 1.234;
+  const row = panelLive(md, null, {}).traffic.find(r => r.measuredTTFT != null);
+  check("grafana: the day plan's measured TTFT reaches the live rows", row && row.measuredTTFT === 1.234, JSON.stringify(row && row.measuredTTFT));
+  const one = {traffic: [{t: 0, lambda: 2, samples: 20, provided: {prefill: 1, decode: 2}, suggested: {prefill: 1, decode: 2}, measuredTTFT: 1.8}], latency: [], checkFailed: true};
+  const cards = pvKpis(one, {ttftStat: "p90", ttftT: 2, tpotStat: "mean", tpotT: 0.05}, {}, null, true);
+  const t = cards.find(c => /^TTFT/.test(c.label)) || {}, p = cards.find(c => /^TPOT/.test(c.label)) || {};
+  check("grafana: with the check failed the TTFT card reads the day plan's measured TTFT", t.label === "TTFT p90 · measured" && t.value === "1.80" &&
+    /router's reading in the day plan/.test(t.note || "") && /could not run/.test(t.note || ""), JSON.stringify(t));
+  check("grafana: the TPOT card says the check could not run", p.value === "-" && /could not run/.test(p.note || ""), JSON.stringify(p));
+});
+
+// N6. A bracketed seed is a bucket edge, read over the drawn window, and
+// the target is set just above it.
+await section("seed from a bucket edge", async () => {
+  const up = fn(ctx, "pvAboveEdge");
+  check("edge: 5 s -> 5.1 s, 20 ms -> 21 ms, 0.5 s -> 0.51 s", up("ttft", 5) === 5.1 && up("tpot", 0.02) === 0.021 && up("ttft", 0.5) === 0.51,
+    [up("ttft", 5), up("tpot", 0.02), up("ttft", 0.5)].join(","));
+  const inB = Object.assign(JSON.parse(JSON.stringify(measuredIn)), {source: {kind: "prometheus", namespace: "ns", firstAt: "2026-01-05T10:20:00Z", lastAt: "2026-01-05T10:50:00Z"}});
+  inB.measured.ttft = [{statistic: "p90", bucket: {lo: 2.5, hi: 5}}];
+  const s = fn(ctx, "pvSLO")(inB) || {};
+  const n = (s.notes || []).find(x => /^TTFT/.test(x)) || "";
+  check("edge: the target is 5.1 s, above the 5 s edge", s.ttftT === 5.1, JSON.stringify(s.ttftT));
+  check("edge: the note calls it a bucket edge, not a measured value, and states the rule", /a bucket edge, not a measured value/.test(n) && /5 s becomes 5\.1 s/.test(n) &&
+    !/at most 5\.00 s/.test(n), n);
+  check("edge: it names the drawn window, not the hour bucket", /over 10:20–10:50 UTC/.test(n) && !/10:00–11:00/.test(n), n);
+});
+
+// N7. A size refused by a TTFT target under the floor says the floor, not
+// a replica bound.
+await section("size refused below the floor", async () => {
+  const sn = fn(ctx, "pvSizeNote");
+  const below = sn({unmet: {role: "prefill", refused: {reason: "TargetBelowFloor", detail: "the TTFT target 1 s is under the floor 1.49 s at zero load"}}}) || "";
+  check("size: below the floor names the floor and no bound", /^no fleet meets the TTFT target: it is below prefill's TTFT at zero load \(1\.49 s\)/.test(below) && !/within the bound/.test(below), below);
+  check("size: another refusal names the bound and its reason", /^no fleet within the replica bound \(decode: Unidentifiable\)$/.test(sn({unmet: {role: "decode", refused: {reason: "Unidentifiable"}}}) || ""));
+  check("size: an answer has no note", sn({answer: {fleet: {decode: 2}}}) === "");
+  const lg = fn(ctx, "pvSizeLegend");
+  check("size: the chart legend says it short", lg(below) === "none (TTFT target below the floor)" && lg("sizing") === "sizing" && lg("") === "sizing", lg(below));
+});
+
+// N8. The banner and Headroom name one floor: the provided fleet's plan at
+// the live point.
+await section("one floor", async () => {
+  const plan = {limits: {fleet: {refused: {reason: "TargetBelowFloor", detail: "the TTFT target 1 s is under the floor 1.49 s at zero load"}}, prefill: {refused: {reason: "TargetBelowFloor"}}}};
+  const dayR = {refused: [{role: "prefill", term: "ttft", reason: "TargetBelowFloor", detail: "target 1 s at or below the TTFT floor 1.522 s", buckets: 12}]};
+  const items = fn(ctx, "pvBanner")(dayR, null, plan) || [];
+  const r = items.find(x => x.kind === "refused") || {};
+  const head = fn(ctx, "pvNoHeadroom")(plan, {}) || "";
+  check("floor: the banner names the live point's floor", /floor 1\.49 s/.test(r.detail || "") && !/1\.522/.test(r.detail || ""), r.detail);
+  check("floor: Headroom names the same", /\(1\.49 s\)/.test(head), head);
+  const noPlan = (fn(ctx, "pvBanner")(dayR, null, null) || []).find(x => x.kind === "refused") || {};
+  check("floor: before the plan is priced the day plan's detail stands", /1\.522 s/.test(noPlan.detail || ""), noPlan.detail);
+});
+
+// Leftover 6. The What-if chart caps its scale as the Live chart does and
+// marks what is over it, never a flat line along the top.
+await section("what-if scale", async () => {
+  const curve = [1, 4, 7, 10, 13, 16].map((rate, i) => ({rate, figure: {value: [0.4, 0.6, 0.9, 2, 8, 20][i]}}));
+  const plan = {ttft: {statistic: "p90", line: {curve, atRate: {figure: {value: 2}}, atTarget: {rate: {value: 8}}}}, tpot: null, limits: {fleet: {value: 8}}};
+  const v = {lambda: 10, I: 1000, h: 0.5, O: 200};
+  const wi = {v, live: v, fleet: {prefill: 1, decode: 1}, liveFleet: {prefill: 1, decode: 1}, ttftAxis: "U", tpotAxis: "G"};
+  const c = fn(ctx, "pvWiChart")({kind: "ttft", wi, slo: {ttftStat: "p90", ttftT: 1, tpotStat: "mean", tpotT: 0.05}, plan, sugPlan: null, livePlan: plan, mode: "requests",
+    sizeFleet: null, yFrozen: null}) || {};
+  check("wi scale: capped at 3x the target, not the 20 s point", c.yMax > 0 && c.yMax <= 3, c.yMax);
+  check("wi scale: the points over it are marked off scale", c.offScale >= 1 && /off this scale/.test(c.markup || ""), JSON.stringify({off: c.offScale}));
+  const d = ((c.markup || "").match(/data-series="ttft-set" d="([^"]*)"/) || [])[1] || "";
+  const flat = [...d.matchAll(/[ML][0-9.-]+,([0-9.]+)/g)].filter(m => Math.abs(+m[1] - 14) < 0.05).length;
+  check("wi scale: no point of the curve is drawn on the top edge", d.length > 0 && flat === 0, d.slice(0, 200));
+});
+
+// Leftover 9. The What-if Max requests note is plain words; the server's
+// reasoning is its hover.
+await section("max requests note", async () => {
+  const lim = {refused: {reason: "TargetBelowFloor"}, binding: ["prefill"], estimate: {value: 15.4, bound: "atMost", source: "bound", band: {wide: true},
+    reason: "the model refused it (TargetBelowFloor); the lower of the roles' limits: the prefill limit binds; no operating-point cap: a refused knee leaves none"}};
+  const plan = {ttft: {statistic: "p90", line: {curve: [], atRate: {figure: {value: 2}}}}, tpot: null, limits: {fleet: lim}};
+  const v = {lambda: 10, I: 1000, h: 0.5, O: 200};
+  const cards = fn(ctx, "pvWiKpis")(plan, {ttftStat: "p90", ttftT: 1, tpotStat: "mean", tpotT: 0.05}, {v, fleet: {prefill: 1, decode: 1}}, null, {}) || [];
+  const m = cards.find(c => c.label === "Max requests at SLO") || {};
+  const seen = String(m.noteHTML != null ? m.noteHTML : m.note || "").replace(/<[^>]*>/g, "");
+  check("max note: no developer prose on the card", seen.length > 0 && !/lower of the roles|operating-point|refused knee|\(fallback\)|TargetBelowFloor/.test(seen), seen);
+  check("max note: says it is an estimate, why, and what sets it", /^at most, an estimate: the TTFT target is below the TTFT at zero load/.test(seen) && /too uncertain to plan on/.test(seen) &&
+    /prefill sets this limit/.test(seen), seen);
+  check("max note: the server's reasoning is the hover", /title="[^"]*lower of the roles/.test(m.noteHTML || ""), m.noteHTML);
+});
+
+// Leftover 10. At about 1265 px the four traffic charts are one row, the
+// window's span and a legend's entries do not wrap.
+await section("layout at 1265 px", async () => {
+  const css = fs.readFileSync(view.replace(/panelview\.js$/, "panelview.css"), "utf8").replace(/\r/g, "");
+  check("1265: four traffic charts a row, two by two under 1180 px", /\.tgrid \{ display: grid; grid-template-columns: repeat\(4, minmax\(0, 1fr\)\);/.test(css) &&
+    /@media \(max-width: 1180px\) \{ \.tgrid \{ grid-template-columns: repeat\(2, minmax\(0, 1fr\)\); \} \}/.test(css));
+  check("1265: the window's span does not wrap", /\.pmtabs > \.muted \{[^}]*white-space: nowrap/.test(css));
+  check("1265: a legend entry does not wrap inside itself", /\.legend > span \{[^}]*white-space: nowrap/.test(css));
+});
+
+// Leftover 12. One live-point rule, lengths sent untouched are the start
+// bucket's, and the self-check is said once.
+await section("one live point, plain assumptions", async () => {
+  const t0 = Date.parse("2026-01-05T10:00:00Z") / 1000;
+  const row = (i, lambda, n) => ({t: t0 + i * 300, lambda, I: 1000, h: 0.4, O: 300, samples: n, provided: {decode: 4}, suggested: {decode: 4}});
+  const wl = {step: 300, t0, t1: t0 + 900, traffic: [row(0, 5, 20), row(1, 6, 20), row(2, 0.4, 3)], latency: []};
+  const pts = ["pvLivePoint", "pvLastComplete", "panelGridLast", "panelLastComplete"].map(f => fn(ctx, f)(wl));
+  check("live point: every reader takes the last complete bucket", pts.every(p => p && p.lambda === 6), pts.map(p => p && p.lambda).join(","));
+  const as = fn(ctx, "pvAssume")({touched: {}}, {traffic: {mix: {outputTokens: 784}, classes: {critical: {rate: 3}}}, fleet: {decode: 2},
+    slo: {ttft: {statistic: "p90", target: 1}, tpot: {statistic: "mean", target: 0.05}}}) || {};
+  check("assume: lengths sent untouched are the start bucket's, not stated", /lengths from the start bucket \(input as measured, output 784 tok\/req\)/.test(as.assume || "") &&
+    !/lengths stated/.test(as.assume || ""), as.assume);
+  const moved = fn(ctx, "pvAssume")({touched: {O: true}}, {traffic: {mix: {outputTokens: 900}, classes: {critical: {rate: 3}}}, fleet: {decode: 2},
+    slo: {ttft: {statistic: "p90", target: 1}, tpot: {statistic: "mean", target: 0.05}}}) || {};
+  check("assume: a moved slider is stated", /lengths stated \(input as measured, output 900 tok\/req\)/.test(moved.assume || ""), moved.assume);
+  const cav = (fn(ctx, "pvCaveats")({selfCheck: {status: "weak", line: "Self-check: tested on the last 30 min"}}, null) || []).find(c => c.kind === "selfcheck") || {};
+  check("caveats: the self-check is said once", cav.text === "Self-check weak: tested on the last 30 min", cav.text);
+});
+// 11. The header says when the window was read and how much of it was
+// held; Refresh asks the window again, and a same answer moves only the
+// label; auto-refresh is offered, off.
+await section("window read and refresh", async () => {
+  const text = fn(ctx, "pvReadText");
+  const at = Date.parse("2026-01-05T11:00:00Z");
+  const full = {at: "2026-01-05T11:00:00Z", fetchedSeconds: 3600, cachedSeconds: 0};
+  const held = {at: "2026-01-05T11:00:00Z", fetchedSeconds: 120, cachedSeconds: 3480, cacheAgeSeconds: 600};
+  check("read: a full read says so, and when", text(full, at + 42000) === "read 42 s ago · read in full, 60 min", text(full, at + 42000));
+  check("read: a held window says from cache, how old, how much fetched", text(held, at + 5000) === "read 5 s ago · from cache, 10 min old + 2 min fetched",
+    text(held, at + 5000));
+  check("read: from the disk cache says so", /^read 5 s ago · from cache on disk, 10 min old/.test(text(Object.assign({fromDisk: true}, held), at + 5000) || ""));
+  check("read: a recording has no read", text(undefined, at) === "");
+
+  let asked = 0;
+  const answers = [];
+  const d = domContext(async (m, p) => { asked++; return answers.shift(); });
+  const prom = Object.assign({}, measuredIn, {inputsId: "in-1", source: {kind: "prometheus", namespace: "ns", read: full}});
+  d.c.__in = prom;
+  vm.runInContext("pv.sources = {prometheus: true, namespace: 'ns', namespaces: ['ns'], recordings: []}; pvSetInputs(__in);", d.c);
+  check("refresh: shown on a Prometheus window", d.doc.els.pvrefresh.hidden === false && d.doc.els.pvautolabel.hidden === false);
+  check("refresh: the read is in the header", /^read .* ago · read in full, 60 min$/.test(d.doc.els.pvread.textContent), d.doc.els.pvread.textContent);
+  answers.push(Object.assign({}, prom, {source: {kind: "prometheus", namespace: "ns", read: held}}));
+  await vm.runInContext("pvRefresh()", d.c);
+  check("refresh: asks the window again", asked === 1, asked);
+  check("refresh: the same inputs move only the label", /from cache, 10 min old \+ 2 min fetched/.test(d.doc.els.pvread.textContent) &&
+    /nothing new to read yet/.test(d.doc.els.pvstatus.textContent), d.doc.els.pvread.textContent + " | " + d.doc.els.pvstatus.textContent);
+  d.c.__rec = Object.assign({}, measuredIn, {source: {kind: "recording", name: "r.jsonl.gz"}});
+  vm.runInContext("pvSetInputs(__rec);", d.c);
+  check("refresh: not on a recording", d.doc.els.pvrefresh.hidden === true && d.doc.els.pvread.textContent === "");
+  const html = fs.readFileSync(view.replace(/panelview\.js$/, "panelview.html"), "utf8").replace(/\r/g, "");
+  check("refresh: the page has the button, the read label and auto-refresh, unchecked", /<button type="button" class="btn" id="pvrefresh"[^>]*>Refresh<\/button>/.test(html) &&
+    /id="pvread"/.test(html) && /<input type="checkbox" id="pvauto">/.test(html) && !/id="pvauto"[^>]*checked/.test(html));
+  check("refresh: auto-refresh is every 5 minutes", vm.runInContext("typeof PV_AUTO_REFRESH_MS === 'number' ? PV_AUTO_REFRESH_MS : 0", d.c) === 300000);
+});
+
+// 12. The header says which learned state the window was read from, warm
+// (from when, how many cycles) or cold; Load learned state posts a saved
+// state for the window's model, and says what was loaded or why it was
+// refused.
+await section("learned state", async () => {
+  const text = typeof ctx.pvLearnedText === "function" ? ctx.pvLearnedText : () => "";
+  const warm = {warm: true, from: "2026-01-05T06:00:00Z", cycles: 1200, origin: "disk", foldsAt: 240};
+  check("learned: a warm state says from when and how many cycles", text(warm) === "learned state: warm from 2026-01-05 06:00 UTC, 1200 cycles", text(warm));
+  check("learned: a cold state says cold", text({warm: false, from: "2026-01-05T10:00:00Z", cycles: 240}) === "learned state: cold",
+    text({warm: false, from: "2026-01-05T10:00:00Z", cycles: 240}));
+  check("learned: a source with none says nothing", text(undefined) === "");
+
+  const d = domContext();
+  d.c.__in = Object.assign({}, measuredIn, {source: {kind: "prometheus", namespace: "ns", learned: warm}});
+  vm.runInContext("pv.sources = {prometheus: true, namespace: 'ns', namespaces: ['ns'], recordings: []}; pvSetInputs(__in);", d.c);
+  check("learned: the header names the warm state", d.doc.getElementById("pvlearned").textContent === "learned state: warm from 2026-01-05 06:00 UTC, 1200 cycles",
+    d.doc.getElementById("pvlearned").textContent);
+  check("learned: Load learned state is shown on a Prometheus window", d.doc.getElementById("pvloadstate").hidden === false);
+  d.c.__rec = Object.assign({}, measuredIn, {source: {kind: "recording", name: "r.jsonl.gz"}});
+  vm.runInContext("pvSetInputs(__rec);", d.c);
+  check("learned: not on a recording", d.doc.getElementById("pvloadstate").hidden === true && d.doc.getElementById("pvlearned").textContent === "");
+
+  const posted = [];
+  d.c.__post = async (path, body) => { posted.push({path, bytes: body.byteLength}); return warm; };
+  d.c.__file = {name: "learned-state-ns.json.gz", arrayBuffer: async () => new Uint8Array([31, 139, 8]).buffer};
+  vm.runInContext("pvPostState = (p, b) => __post(p, b); pvSetInputs(__in);", d.c);
+  check("learned: shown again on a Prometheus window after a recording", d.doc.getElementById("pvloadstate").hidden === false);
+  await vm.runInContext("pvLoadState(__file)", d.c);
+  check("learned: the file is posted as read, for the window's model", posted.length === 1 && posted[0].path === "v1/state/import?model=m" && posted[0].bytes === 3,
+    JSON.stringify(posted));
+  check("learned: the status says what was loaded", /^Learned state loaded: warm from 2026-01-05 06:00 UTC, 1200 cycles; the next read/.test(d.doc.els.pvstatus.textContent) &&
+    !d.doc.els.pvstatus.classList.contains("error"), d.doc.els.pvstatus.textContent);
+  d.c.__post = async () => { throw new Error("400: the learned state is refused: learned from https://other.example, not this server's Prometheus"); };
+  await vm.runInContext("pvLoadState(__file)", d.c);
+  check("learned: a refused file says why, as an error", /refused, and the window learns cold: 400: .*not this server's Prometheus/.test(d.doc.els.pvstatus.textContent) &&
+    d.doc.els.pvstatus.classList.contains("error"), d.doc.els.pvstatus.textContent);
+  const html = fs.readFileSync(view.replace(/panelview\.js$/, "panelview.html"), "utf8").replace(/\r/g, "");
+  check("learned: the page has the label, the button and a gzip file input", /id="pvlearned"/.test(html) &&
+    /<button type="button" class="btn" id="pvloadstate"[^>]*>Load learned state<\/button>/.test(html) &&
+    /<input type="file" id="pvstatefile" accept="[^"]*application\/gzip[^"]*" hidden>/.test(html));
+});
 } catch (e) {
   failures.push("threw: " + (e.stack || e));
 }

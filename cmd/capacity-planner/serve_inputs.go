@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/domain"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/engines/analyzers/learnreplay"
@@ -36,7 +37,7 @@ const termITLBFloor = "itlBFloor"
 // term the fleet did not reach before a refusal is absent; the refusal names
 // the term it stopped at.
 func inputsDoc(f *answerFlags, st *learnreplay.State, pv *pricedVariant, ps *learnreplay.PrefillState, pf *pricedFleet,
-	info whatifapi.SourceInfo) whatifapi.InputsResponse {
+	info whatifapi.SourceInfo, series []whatifapi.SeriesSample) whatifapi.InputsResponse {
 	doc := whatifapi.InputsResponse{Model: st.ModelID, Namespace: st.Namespace, Source: info,
 		Fleet: whatifapi.FleetInfo{Decode: whatifapi.RoleInfo{Variant: pv.state.Variant, Replicas: pv.decode.Replicas,
 			GPUsPerReplica: pv.state.GPUsPerReplica, Engine: engineInfo(&pv.state)}},
@@ -50,6 +51,7 @@ func inputsDoc(f *answerFlags, st *learnreplay.State, pv *pricedVariant, ps *lea
 	doc.Fleet.Decode.StartSeconds, doc.Fleet.Decode.StartSeeded = roleStart(st, domain.RoleDecode)
 	doc.Fleet.Decode.StartLead = roleStartLead(st, domain.RoleDecode)
 	doc.Observed = observedOf(pv, pf)
+	doc.Observed.Rate = observedRate(series, st.At, info.Kind)
 	doc.Policy = policyOf(f, st, pf)
 	doc.Terms = termsOf(f, st, pv, pf)
 	if ps != nil && ps.HitAtCount {
@@ -120,8 +122,44 @@ func refusedBy(u whatif.Unanswerable) whatifapi.Figure {
 		AssumedTermDecides: u.AssumedTermDecides}}
 }
 
+// observedRate is the request rate the source measured, r/s: the mean over
+// series' cycles up to at (the cycle the inputs are read at) of each
+// cycle's arrival rate, as a day plan's bucket reads it (rate.mean). The
+// rate is the router's, the coordinator's where it is split
+// (learnreplay.CycleSample.ArrivalRate); a cycle whose input carried none
+// reads the decode rows' rates summed and flags the figure
+// RateFromDecodeRows, as a bucket is, even where no cycle carried the
+// router's rate. A cycle with neither is idle, a known 0 (whatif.ArrivalOf).
+// It is refused, in the source's words (whatifapi.SourceNoun of kind), only
+// where no cycle is read: a plan's rate then defaults to the operating
+// point.
+func observedRate(series []whatifapi.SeriesSample, at time.Time, kind string) whatifapi.Figure {
+	var sum float64
+	n, known := 0, 0
+	for _, x := range series {
+		if !at.IsZero() && x.At.After(at) {
+			continue
+		}
+		sum += x.Rate
+		n++
+		if x.RateKnown {
+			known++
+		}
+	}
+	if n == 0 {
+		return refused(reasonNotRecorded, fmt.Sprintf("the %s holds no cycle to read a request rate from; "+
+			"a plan's rate defaults to the operating point, headroom times the lower knee", whatifapi.SourceNoun(kind)))
+	}
+	rate := figure(sum/float64(n), "r/s")
+	if known < n {
+		rate.Flags = []string{whatifapi.FlagRateFromDecodeRows}
+	}
+	return rate
+}
+
 // observedOf is the traffic the source saw: the whole prompt, the hit it
-// was served at, the output, and the prompt's spread.
+// was served at, the output, and the prompt's spread. The rate is
+// observedRate's, set beside it.
 //
 // The prompt is the whole one, as a plan's stated prompt is
 // (whatifapi.Mix.PromptTokens, netted by the hit once) and as the day
@@ -132,8 +170,6 @@ func refusedBy(u whatif.Unanswerable) whatifapi.Figure {
 // one.
 func observedOf(pv *pricedVariant, pf *pricedFleet) whatifapi.Observed {
 	o := whatifapi.Observed{
-		Rate: refused(reasonNotRecorded, "the replayed state carries no request rate per model; "+
-			"a plan's rate defaults to the operating point, headroom times the lower knee"),
 		OutputTokens: figure(pv.shape.AvgOutputTokens, "tokens"),
 		Buckets:      whatifapi.Buckets(),
 		Mix: whatifapi.ObservedMix{Refused: &whatifapi.Refusal{Reason: reasonNoPerRequestLengths,

@@ -1,0 +1,395 @@
+package main
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/whatifsource"
+)
+
+// grafanaSessionCookie is the cookie Grafana keeps a browser's session in
+// (its login_cookie_name, by default).
+const grafanaSessionCookie = "grafana_session"
+
+// grafanaRotatePath is Grafana's endpoint that rotates a session, relative
+// to Grafana's root.
+const grafanaRotatePath = "/api/user/auth-tokens/rotate"
+
+// grafanaNeedsRotation is the messageId of the 401 a Grafana answers when
+// the session is valid but due for rotation: the browser then rotates it
+// and asks again, and so does grafanaSession.
+const grafanaNeedsRotation = "session.token.rotate"
+
+// readGrafanaSession reads --grafana-cookie-file: the grafana_session value
+// alone, grafana_session=<value>, or a "Cookie: ..." line that holds it. No
+// error quotes the file's contents.
+func readGrafanaSession(path string) (string, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", usageError{err}
+	}
+	v := parseGrafanaSession(string(b))
+	if v == "" {
+		return "", usagef("--grafana-cookie-file %s holds no %s value: paste the cookie's value, "+
+			"%s=<value>, or the browser's Cookie header", path, grafanaSessionCookie, grafanaSessionCookie)
+	}
+	return v, nil
+}
+
+// parseGrafanaSession is the grafana_session value in s ("" when there is
+// none, or it is not a valid cookie value).
+func parseGrafanaSession(s string) string {
+	s = strings.TrimSpace(s)
+	if name, rest, ok := strings.Cut(s, ":"); ok && strings.EqualFold(strings.TrimSpace(name), "cookie") {
+		s = rest
+	}
+	v := s
+	// A bare value may itself hold "=" (base64 padding): pairs only when
+	// the cookie is named, or there are several.
+	if strings.Contains(s, grafanaSessionCookie+"=") || strings.Contains(s, ";") {
+		v = ""
+		for _, part := range strings.Split(s, ";") {
+			if name, value, ok := strings.Cut(strings.TrimSpace(part), "="); ok && name == grafanaSessionCookie {
+				v = value
+			}
+		}
+	}
+	v = strings.Trim(strings.TrimSpace(v), `"`)
+	for _, c := range []byte(v) {
+		// RFC 6265 cookie-octet.
+		if c <= ' ' || c >= 0x7f || c == '"' || c == ',' || c == ';' || c == '\\' {
+			return ""
+		}
+	}
+	return v
+}
+
+// grafanaSession sends the grafana_session cookie on https requests to
+// Grafana's own host only, as bearer sends a token, and keeps the session
+// alive as Grafana rotates it: it takes each rotated value Grafana sets on a
+// response, and on a 401 that asks for rotation it rotates the session
+// itself and asks again, once. Each new value is used from the next request
+// on and written back to the file, so a restart keeps the session.
+type grafanaSession struct {
+	base http.RoundTripper
+	host string
+	// rotateURL is Grafana's rotate endpoint; "" when the Prometheus URL is
+	// not under Grafana's /api/datasources/, and no rotation is asked.
+	rotateURL string
+	file      string
+	warn      io.Writer
+
+	// mu guards value and wroteFailed, and is held across the file's
+	// rewrite, so the file always ends with the newest value.
+	mu          sync.Mutex
+	value       string
+	wroteFailed bool
+	// rotating lets one request at a time rotate the session: the others
+	// wait, then ask with the value it got.
+	rotating sync.Mutex
+}
+
+// newGrafanaSession is a grafanaSession for the Prometheus URL u, holding
+// value, read from file.
+func newGrafanaSession(base http.RoundTripper, u *url.URL, file, value string, warn io.Writer) *grafanaSession {
+	s := &grafanaSession{base: base, host: u.Host, file: file, value: value, warn: warn}
+	if i := strings.Index(u.Path, "/api/datasources/"); i >= 0 {
+		s.rotateURL = (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path[:i] + grafanaRotatePath}).String()
+	}
+	return s
+}
+
+// current is the session's value now.
+func (s *grafanaSession) current() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.value
+}
+
+// RoundTrip implements http.RoundTripper.
+func (s *grafanaSession) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Scheme != schemeHTTPS || !strings.EqualFold(req.URL.Host, s.host) {
+		return s.base.RoundTrip(req)
+	}
+	sent := s.current()
+	resp, err := s.send(req, sent)
+	if err != nil || resp.StatusCode != http.StatusUnauthorized || s.rotateURL == "" {
+		return resp, err
+	}
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	_ = resp.Body.Close()
+	resp.Body = io.NopCloser(bytes.NewReader(b))
+	var body struct {
+		MessageID string `json:"messageId"`
+	}
+	if json.Unmarshal(b, &body) != nil || body.MessageID != grafanaNeedsRotation {
+		return resp, nil
+	}
+	if req.Body != nil && req.Body != http.NoBody && req.GetBody == nil {
+		return resp, nil // cannot be asked again
+	}
+	if !s.rotate(req, sent) {
+		return resp, nil
+	}
+	retry := req.Clone(req.Context())
+	if req.GetBody != nil {
+		if retry.Body, err = req.GetBody(); err != nil {
+			return resp, nil
+		}
+	}
+	return s.send(retry, s.current())
+}
+
+// send sends req with the cookie value, and takes the value a response
+// sets.
+func (s *grafanaSession) send(req *http.Request, value string) (*http.Response, error) {
+	req = req.Clone(req.Context())
+	req.Header.Del("Cookie")
+	req.AddCookie(&http.Cookie{Name: grafanaSessionCookie, Value: value})
+	resp, err := s.base.RoundTrip(req)
+	if err == nil {
+		s.take(resp)
+	}
+	return resp, err
+}
+
+// rotate asks Grafana to rotate the session sent, unless another request
+// already has; it reports whether there is a value to ask again with.
+func (s *grafanaSession) rotate(req *http.Request, sent string) bool {
+	s.rotating.Lock()
+	defer s.rotating.Unlock()
+	if s.current() != sent {
+		return true
+	}
+	r, err := http.NewRequestWithContext(req.Context(), http.MethodPost, s.rotateURL, http.NoBody)
+	if err != nil {
+		return false
+	}
+	resp, err := s.send(r, sent)
+	if err != nil {
+		return false
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	_ = resp.Body.Close()
+	return resp.StatusCode == http.StatusOK
+}
+
+// take keeps the grafana_session value resp sets, if it sets a live one:
+// an empty or expired cookie is Grafana deleting the session, not a new
+// value, and is left to the 401 that follows.
+func (s *grafanaSession) take(resp *http.Response) {
+	for _, c := range resp.Cookies() {
+		if c.Name != grafanaSessionCookie || c.Value == "" || c.MaxAge < 0 ||
+			(!c.Expires.IsZero() && c.Expires.Before(time.Now())) || parseGrafanaSession(c.Value) != c.Value {
+			continue
+		}
+		s.update(c.Value)
+	}
+}
+
+// update makes v the session's value and writes it to the file, under mu:
+// no request sends the old value once update returns. A file that cannot
+// be written is warned about once, without the value, and the session
+// goes on in memory.
+func (s *grafanaSession) update(v string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if v == s.value {
+		return
+	}
+	s.value = v
+	err := writeFileAtomic(s.file, func(w io.Writer) error {
+		_, err := io.WriteString(w, v+"\n")
+		return err
+	})
+	if err != nil && !s.wroteFailed {
+		s.wroteFailed = true
+		fmt.Fprintf(s.warn, "capacity-planner: warning: --grafana-cookie-file %s: Grafana rotated the session, "+
+			"and the new value could not be written back (%v); a restart will need a fresh cookie\n", s.file, err)
+	}
+}
+
+// grafanaPrometheusType is the type Grafana gives a Prometheus data source.
+const grafanaPrometheusType = "prometheus"
+
+// grafanaProxyPath is the path, under Grafana's root, of the data-source
+// proxy by UID: the Prometheus API lives under it.
+const grafanaProxyPath = "/api/datasources/proxy/uid/"
+
+// maxGrafanaListing bounds the data-source listing read.
+const maxGrafanaListing = 8 << 20
+
+// grafanaDataSource is a data source as Grafana lists it.
+type grafanaDataSource struct {
+	UID       string `json:"uid"`
+	Name      string `json:"name"`
+	Type      string `json:"type"`
+	IsDefault bool   `json:"isDefault"`
+}
+
+// resolveGrafana turns --grafana into --prometheus: the proxy URL of the
+// Prometheus data source Grafana lists (pickGrafanaDataSource), with the
+// client that listed it, so the listing and every query share one session
+// and its rotations. It writes the data source it picked to warn. Without
+// --grafana it changes nothing.
+func (f *captureFlags) resolveGrafana(ctx context.Context, warn io.Writer) error {
+	switch {
+	case f.grafanaClient != nil:
+		return nil // resolved already
+	case f.grafana == "" && f.grafanaDataSource != "":
+		return usagef("--grafana-datasource is for --grafana")
+	case f.grafana == "":
+		return nil
+	case f.prometheus != "":
+		return usagef("--grafana and --prometheus both name where to read from; give one (--grafana finds the Prometheus data source itself)")
+	}
+	u, err := url.Parse(f.grafana)
+	if err != nil || u.Scheme != schemeHTTPS || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return usagef("--grafana %s is not an https URL: give Grafana's https base URL, such as https://grafana.example.com", redactedURL(f.grafana))
+	}
+	root := (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: strings.TrimRight(u.Path, "/")}).String()
+	// A path under /api/datasources/ tells the session where Grafana's
+	// rotate endpoint is.
+	hc, err := f.httpClient(root+"/api/datasources/", warn)
+	if err != nil {
+		return err
+	}
+	sources, err := grafanaDataSources(ctx, hc, root)
+	if err != nil {
+		return err
+	}
+	ds, err := pickGrafanaDataSource(sources, f.grafanaDataSource, u.Host)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(warn, "capacity-planner: reading Prometheus through Grafana's data source %q (uid %s)\n", ds.Name, ds.UID)
+	f.prometheus = root + grafanaProxyPath + url.PathEscape(ds.UID)
+	f.grafanaClient = hc
+	return nil
+}
+
+// grafanaDataSources is the data sources Grafana at root lists, from
+// /api/datasources; where Grafana refuses that list to the user (403: a
+// Viewer may query a data source and not list them), from
+// /api/frontend/settings, which Grafana's own pages start from and every
+// signed-in user reads. A refusal is an access error, as a query's is.
+func grafanaDataSources(ctx context.Context, hc *http.Client, root string) ([]grafanaDataSource, error) {
+	check, ok := hc.Transport.(accessCheck)
+	if !ok {
+		return nil, errors.New("the Grafana client has no access check")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, root+"/api/datasources", http.NoBody)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	// Sent without the access check, which would turn the 403 into an error.
+	resp, err := (&http.Client{Transport: check.base, Timeout: hc.Timeout}).Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusForbidden {
+		if err := check.refusal(req, resp); err != nil {
+			return nil, err
+		}
+		var list []grafanaDataSource
+		return list, decodeGrafanaListing(resp, &list)
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	_ = resp.Body.Close()
+	req, err = http.NewRequestWithContext(ctx, http.MethodGet, root+"/api/frontend/settings", http.NoBody)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	if resp, err = hc.Do(req); err != nil {
+		var ue *url.Error
+		if errors.As(err, &ue) && errors.Is(ue.Err, whatifsource.ErrPrometheusAccess) {
+			return nil, ue.Err // the refusal, without the request the client wraps it in
+		}
+		return nil, err
+	}
+	var settings struct {
+		DataSources map[string]grafanaDataSource `json:"datasources"`
+		Default     string                       `json:"defaultDatasource"`
+	}
+	if err := decodeGrafanaListing(resp, &settings); err != nil {
+		return nil, err
+	}
+	list := make([]grafanaDataSource, 0, len(settings.DataSources))
+	for _, ds := range settings.DataSources {
+		ds.IsDefault = ds.IsDefault || (settings.Default != "" && ds.Name == settings.Default)
+		list = append(list, ds)
+	}
+	return list, nil
+}
+
+// decodeGrafanaListing reads resp's JSON into v, and closes its body.
+func decodeGrafanaListing(resp *http.Response, v any) error {
+	defer func() { _ = resp.Body.Close() }()
+	where := resp.Request.URL.Host + resp.Request.URL.Path
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("listing Grafana's data sources: %s answered %s; is --grafana Grafana's base URL?", where, resp.Status)
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxGrafanaListing)).Decode(v); err != nil {
+		return fmt.Errorf("listing Grafana's data sources: %s answered no data-source list (%v); is --grafana Grafana's base URL?", where, err)
+	}
+	return nil
+}
+
+// pickGrafanaDataSource is the Prometheus data source to read among
+// sources: the one want names, by UID or name, when given; else the only
+// one; else the default one. Several and no default, or a want that names
+// none, is a usage error that lists them; none at all is an error.
+func pickGrafanaDataSource(sources []grafanaDataSource, want, host string) (grafanaDataSource, error) {
+	var proms []grafanaDataSource
+	for _, ds := range sources {
+		if ds.Type == grafanaPrometheusType && ds.UID != "" {
+			proms = append(proms, ds)
+		}
+	}
+	slices.SortFunc(proms, func(a, b grafanaDataSource) int {
+		return cmp.Or(strings.Compare(a.Name, b.Name), strings.Compare(a.UID, b.UID))
+	})
+	names := make([]string, len(proms))
+	for i, ds := range proms {
+		names[i] = fmt.Sprintf("%q (uid %s)", ds.Name, ds.UID)
+	}
+	if want != "" {
+		for _, match := range []func(grafanaDataSource) bool{
+			func(ds grafanaDataSource) bool { return ds.UID == want },
+			func(ds grafanaDataSource) bool { return ds.Name == want },
+		} {
+			if i := slices.IndexFunc(proms, match); i >= 0 {
+				return proms[i], nil
+			}
+		}
+	}
+	switch {
+	case len(proms) == 0:
+		return grafanaDataSource{}, fmt.Errorf("--grafana: Grafana at %s lists no Prometheus data source your user can see "+
+			"(%d data sources of other types)", host, len(sources))
+	case want != "":
+		return grafanaDataSource{}, usagef("--grafana-datasource %q names no Prometheus data source at %s; give one of: %s",
+			want, host, strings.Join(names, ", "))
+	case len(proms) == 1:
+		return proms[0], nil
+	}
+	if i := slices.IndexFunc(proms, func(ds grafanaDataSource) bool { return ds.IsDefault }); i >= 0 {
+		return proms[i], nil
+	}
+	return grafanaDataSource{}, usagef("--grafana: Grafana at %s has %d Prometheus data sources and none is the default; "+
+		"pick one with --grafana-datasource <name or UID>: %s", host, len(proms), strings.Join(names, ", "))
+}

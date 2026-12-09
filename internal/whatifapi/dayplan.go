@@ -3,6 +3,7 @@ package whatifapi
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -174,6 +175,11 @@ const (
 	// at least RollingWindow long, borders it while it is the busiest sized
 	// bucket (Refused, term window; refuseGapAtPeak).
 	FlagWindowGapAtPeak = "WindowGapAtPeak"
+	// FlagBucketBudgetExceeded is a bucket whose pricing ran past its share
+	// of the plan budget (Refused, term budget; budgetSpent): it is not
+	// sized, or, where its need was found before its verdict, has no
+	// verdict, and the other buckets are answered.
+	FlagBucketBudgetExceeded = "BucketBudgetExceeded"
 	// FlagOtherVariantsServed is a bucket in which a prefill or decode
 	// variant other than the priced ones served: the rate is the model's,
 	// and part of it went to pods Actual does not count.
@@ -233,6 +239,12 @@ type DayPlanRequest struct {
 	// replica count can be priced again at the bucket with the group that
 	// sized it (DayPlanResponse.PriceAt). Never on the wire.
 	KeepSizing bool `json:"-"`
+	// Latest sizes the window's latest complete bucket alone: the latest
+	// that served traffic with at least 0.8 of the window's median cycles a
+	// bucket (latestComplete), priced as the whole window's plan prices it.
+	// A page asks it first, to draw the figures of now before the whole
+	// window's plan lands.
+	Latest bool `json:"latest,omitempty"`
 }
 
 // DayLead is each role's scale-up lead time, seconds; a role left out takes
@@ -341,6 +353,12 @@ type DayPlanResponse struct {
 	// ControllerReplay is the replayed controller's state, given where the
 	// request asked for a switch set (DayPlanRequest.ControllerReplay).
 	ControllerReplay *DayControllerReplay `json:"controllerReplay,omitempty"`
+	// ControllerCycles is the replayed controller's every cycle inside the
+	// plan's buckets, in order: what it recommended at each, where a
+	// bucket's ControllerReplayed is the median over them. In passive mode
+	// the recommendation is never applied, and only these show how it
+	// moved from one cycle to the next. Absent where no replay ran.
+	ControllerCycles []DayControllerCycle `json:"controllerCycles,omitempty"`
 	// Aggregated is how a fleet with no prefill role was priced: its
 	// buckets' needs are the pods' count (DayNeeded.Decode), Prefill
 	// absent, and provisional (dayplan_agg.go). Absent on a P/D fleet.
@@ -348,6 +366,10 @@ type DayPlanResponse struct {
 	// sizing is each bucket's group, kept where the request asked
 	// (DayPlanRequest.KeepSizing); nil otherwise.
 	sizing *daySizing
+	// partial says a part of the plan ran past its share of the plan
+	// budget and was flagged (budgetSpent): the answer is kept from the
+	// cache, so that the same plan asked again prices it again.
+	partial bool
 }
 
 // DayRefusal is a term the source cannot price at any rate: the role it
@@ -645,7 +667,7 @@ func (s *Server) handleDayPlan(w http.ResponseWriter, r *http.Request) {
 		// After the cache: the plan is the same as the replay advances,
 		// what the replayed controller has reached is not.
 		if e, ok := s.inputs.get(req.InputsID); ok {
-			body, err = s.withReplayedController(body, e, req.ControllerReplay)
+			body, err = s.withReplayedController(r.Context(), body, e, req.ControllerReplay)
 		}
 	}
 	if err != nil {
@@ -682,7 +704,7 @@ func (s *Server) dayPlan(ctx context.Context, req DayPlanRequest) ([]byte, error
 		out, err := q.plan(bctx)
 		if err != nil {
 			if context.Cause(bctx) == errPlanBudget && ctx.Err() == nil {
-				return nil, BudgetError{Budget: s.planBudget}
+				return nil, BudgetError{Budget: s.planBudget, Advice: budgetDayPlanAdvice}
 			}
 			return nil, err
 		}
@@ -691,8 +713,8 @@ func (s *Server) dayPlan(ctx context.Context, req DayPlanRequest) ([]byte, error
 		out.SelfCheck = e.doc.SelfCheck.RanWithout(q.stated(false))
 		out.JudgeTrust()
 		body, err := marshal(out)
-		if err != nil {
-			return nil, err
+		if err != nil || out.partial {
+			return body, err
 		}
 		return s.sizes.add(id, body), nil
 	})
@@ -839,6 +861,8 @@ type dayQuestion struct {
 	lead DayLeads
 	// keep is DayPlanRequest.KeepSizing.
 	keep bool
+	// latest is DayPlanRequest.Latest.
+	latest bool
 	// agg is the aggregated models a fleet with no prefill role is sized
 	// on (dayplan_agg.go); nil on a P/D fleet.
 	agg *aggModels
@@ -855,15 +879,24 @@ func (q *dayQuestion) key() any {
 		NoTTFT      bool
 		Lead        DayLeads
 	}{q.sc, q.step, q.sizeFor, q.minRequests, q.bound, q.noTTFT, q.lead}
-	if q.models == nil {
-		return plain
+	var key any = plain
+	if q.models != nil {
+		// A plan priced with the experimental models is another plan; the
+		// planner's own keeps the id it had.
+		key = struct {
+			Plain  any
+			Models bool
+		}{plain, true}
 	}
-	// A plan priced with the experimental models is another plan; the
-	// planner's own keeps the id it had.
-	return struct {
-		Plain  any
-		Models bool
-	}{plain, true}
+	if q.latest {
+		// The latest bucket alone is another answer; the whole window's
+		// keeps its id.
+		key = struct {
+			Key    any
+			Latest bool
+		}{key, true}
+	}
+	return key
 }
 
 // stated is what the plan states in place of what its source gave, named
@@ -899,7 +932,8 @@ func dayQuestionOfRequest(req DayPlanRequest) (*dayQuestion, error) {
 	if t := req.Traffic; t != nil && t.Mix != nil && t.Mix.PrefixHitRate != nil {
 		return nil, InputErrorf("traffic.mix.prefixHitRate: a day plan prices each bucket's prompt as its own cycles read it; state a hit on a plan or a size")
 	}
-	q := &dayQuestion{step: DefaultDayPlanStep, minRequests: DefaultMinRequests, sizeFor: SizeForP95Modulation, keep: req.KeepSizing}
+	q := &dayQuestion{step: DefaultDayPlanStep, minRequests: DefaultMinRequests, sizeFor: SizeForP95Modulation, keep: req.KeepSizing,
+		latest: req.Latest}
 	if req.Step != "" {
 		d, err := time.ParseDuration(req.Step)
 		if err != nil || d < minDayPlanStep || d > maxDayPlanStep {
@@ -1091,6 +1125,35 @@ func bucketize(series []SeriesSample, step time.Duration) []dayBucket {
 		out[i].samples = append(out[i].samples, x)
 	}
 	return out
+}
+
+// latestComplete is the index of buckets' latest complete bucket, the one
+// the panel reads its figures of now from (panelLastComplete): the latest
+// that served traffic with at least 0.8 of the median cycles of the buckets
+// that did, so a newest bucket only partly read is not it; else the latest
+// that holds a cycle, else the last.
+func latestComplete(buckets []dayBucket) int {
+	var n []int
+	last := len(buckets) - 1
+	for i, b := range buckets {
+		if len(b.samples) > 0 && rateOf(b.samples).Mean > 0 {
+			n = append(n, len(b.samples))
+		}
+		if len(b.samples) > 0 {
+			last = i
+		}
+	}
+	if len(n) == 0 {
+		return last
+	}
+	slices.Sort(n)
+	med := float64(n[len(n)/2])
+	for i := len(buckets) - 1; i >= 0; i-- {
+		if b := buckets[i]; len(b.samples) > 0 && rateOf(b.samples).Mean > 0 && float64(len(b.samples)) >= 0.8*med {
+			return i
+		}
+	}
+	return last
 }
 
 // sampleStep is the series' cycle: the median gap between cycles, the step
@@ -1294,7 +1357,53 @@ const (
 	// termWindow is the busiest bucket, refused beside a gap in the window
 	// (refuseGapAtPeak).
 	termWindow = "window"
+	// termBudget is a bucket whose pricing ran past its share of the plan
+	// budget (budgetSpent).
+	termBudget = "budget"
 )
+
+// errBucketBudget is the cause a bucket's share of the plan budget ends
+// with (budgetShare).
+var errBucketBudget = errors.New("the bucket's share of the plan budget ran out")
+
+// budgetShare is ctx with its share of the time ctx has left, split evenly
+// among left parts, ending with errBucketBudget: a bucket that runs past it
+// is flagged and the plan goes on to the next (budgetSpent), so that one
+// costly bucket does not cost the plan every other. A share a part leaves
+// unused falls to the parts after it. ctx with no deadline (the CLI's day
+// plan) is not shared.
+func budgetShare(ctx context.Context, left int) (context.Context, context.CancelFunc) {
+	d, ok := ctx.Deadline()
+	if !ok || left < 1 {
+		return ctx, func() {}
+	}
+	// A twentieth is kept back, so that the plan's own budget never ends
+	// first.
+	return context.WithTimeoutCause(ctx, time.Until(d)*19/20/time.Duration(left), errBucketBudget)
+}
+
+// shareSpent reports whether err is share's own end: its share of the
+// budget ran out while ctx, the plan's, had not.
+func shareSpent(err error, share, ctx context.Context) bool {
+	return err != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) && context.Cause(share) == errBucketBudget
+}
+
+// budgetSpent flags db, whose pricing ran past its share of the plan budget,
+// and refuses it once in refused: a bucket whose need was found keeps it
+// and has no verdict; one whose need was not is refused.
+func budgetSpent(db *DayBucket, refused *[]DayRefusal) {
+	db.Flags = appendNew(db.Flags, FlagBucketBudgetExceeded)
+	if db.Needed != nil {
+		db.Verdict = ""
+	} else {
+		db.Status, db.Verdict, db.Limit, db.HadLimit, db.Unmet, db.UnmetRole = BucketRefused, DayVerdictRefused, nil, nil, nil, ""
+	}
+	addRefusal(refused, DayRefusal{Role: roleFleet, Term: termBudget, Reason: ReasonPlanBudgetExceeded,
+		Detail: "Pricing these buckets ran past their share of the server's plan budget, so they were stopped and the rest were answered.",
+		Hint: "Ask again with a longer bucket step or a shorter window, or start the server with a larger --plan-budget; " +
+			"docs/guides/capacity-planner/troubleshooting.md lists every reason.",
+		Effect: "These buckets are not sized (or, where the need was found first, have no verdict); every other bucket is."})
+}
 
 // addRefusal adds r to refused, once per role, term and reason.
 func addRefusal(refused *[]DayRefusal, r DayRefusal) {
@@ -1730,6 +1839,13 @@ func (q *dayQuestion) plan(ctx context.Context) (*DayPlanResponse, error) {
 	if q.sizeFromReq {
 		out.SizeForSource = "request"
 	}
+	// only is the one bucket a plan of the latest sizes, else -1.
+	only := -1
+	if q.latest {
+		only = latestComplete(buckets)
+		out.From, out.To = buckets[only].start, buckets[only].start.Add(q.step)
+		out.Notes = append(out.Notes, "LATEST: only the window's latest complete bucket is sized; the whole window's plan, asked without latest, sizes the rest.")
+	}
 	if !q.noTTFT {
 		t := q.sc.TTFT
 		out.TTFT = &t
@@ -1766,7 +1882,7 @@ func (q *dayQuestion) plan(ctx context.Context) (*DayPlanResponse, error) {
 	groups := map[groupKey]*dayGroup{}
 	// aggGroups is each aggregated bucket's sizing, one a bucket.
 	var aggGroups []*aggGroup
-	groupFor := func(k Knobs, models *experimentalModels, model [2]float64) (*dayGroup, error) {
+	groupFor := func(ctx context.Context, k Knobs, models *experimentalModels, model [2]float64) (*dayGroup, error) {
 		key := groupKey{[2]float64{k.PromptTokens, k.OutputTokens}, k.PrefillComputedTokens, model}
 		if g := groups[key]; g != nil {
 			return g, nil
@@ -1802,6 +1918,9 @@ func (q *dayQuestion) plan(ctx context.Context) (*DayPlanResponse, error) {
 		}
 	}
 	for bi, b := range buckets {
+		if only >= 0 && bi != only {
+			continue
+		}
 		db := DayBucket{Start: b.start, Samples: len(b.samples), Shape: DayShape{Source: "window"}}
 		if len(b.samples) == 0 {
 			db.Status = BucketNoData
@@ -1891,18 +2010,30 @@ func (q *dayQuestion) plan(ctx context.Context) (*DayPlanResponse, error) {
 		}
 		var g *dayGroup
 		var err error
+		// The bucket is priced on its share of the budget left: this one,
+		// every one after it, and the hours' confirmation.
+		left := len(buckets) - bi + 1
+		if only >= 0 {
+			left = 2
+		}
+		share, done := budgetShare(ctx, left)
 		if q.agg != nil {
 			// Each aggregated bucket is priced at its own step.
 			if g, err = q.aggGroup(b.start.Add(-time.Nanosecond), b.start.Add(q.step-time.Nanosecond), k, a.Decode, rate, &out.Refused); err == nil {
 				aggGroups = append(aggGroups, g.agg)
 			}
 		} else {
-			g, err = groupFor(k, models, model)
+			g, err = groupFor(share, k, models, model)
+		}
+		if err == nil {
+			err = q.sizeBucket(share, g, &db, rate, &out.Refused)
+		}
+		done()
+		if shareSpent(err, share, ctx) {
+			budgetSpent(&db, &out.Refused)
+			out.partial, err = true, nil
 		}
 		if err != nil {
-			return nil, err
-		}
-		if err := q.sizeBucket(ctx, g, &db, rate, &out.Refused); err != nil {
 			return nil, err
 		}
 		if db.Needed != nil {
@@ -1977,7 +2108,25 @@ func (q *dayQuestion) plan(ctx context.Context) (*DayPlanResponse, error) {
 	if q.lead.any() {
 		heldOf(out, q.step, gpus)
 	}
-	if err := q.confirmHolding(ctx, out, sized); err != nil {
+	share, done := budgetShare(ctx, 1)
+	err := q.confirmHolding(share, out, sized)
+	done()
+	if shareSpent(err, share, ctx) {
+		// The hours keep each role's most over their buckets, not
+		// confirmed: an answer, flagged, rather than none.
+		out.partial, err = true, nil
+		for i := range out.Hours {
+			if out.Hours[i].Needed != nil {
+				out.Hours[i].NotConfirmed = true
+			}
+		}
+		if out.Summary.PeakNeeded != nil {
+			out.Summary.PeakNotConfirmed = true
+		}
+		out.Notes = append(out.Notes, "Not every hour's need, nor the peak, was priced again within the plan budget: each is flagged "+
+			"notConfirmed, and one not priced again is each role's most over its buckets.")
+	}
+	if err != nil {
 		return nil, err
 	}
 	for _, g := range groups {
@@ -2243,12 +2392,13 @@ func (q *dayQuestion) countRefused(out *DayPlanResponse) {
 	for i := range out.Refused {
 		r := &out.Refused[i]
 		flag := map[string]string{termTPOT: FlagTPOTNotPriced, termTTFT: FlagPrefillNotPriced, termFleet: FlagFleetRefused,
-			termWindow: FlagWindowGapAtPeak}[r.Term]
+			termWindow: FlagWindowGapAtPeak, termBudget: FlagBucketBudgetExceeded}[r.Term]
 		if q.agg != nil && r.Term == termTTFT {
 			flag = FlagTTFTNotPriced
 		}
 		for _, b := range out.Buckets {
-			if (flag != "" && slices.Contains(b.Flags, flag)) || (r.Term == termDecodeKnee && b.Status == BucketRefused && !slices.Contains(b.Flags, FlagWindowGapAtPeak)) {
+			if (flag != "" && slices.Contains(b.Flags, flag)) || (r.Term == termDecodeKnee && b.Status == BucketRefused && !slices.Contains(b.Flags, FlagWindowGapAtPeak) &&
+				!slices.Contains(b.Flags, FlagBucketBudgetExceeded)) {
 				r.Buckets++
 			}
 		}

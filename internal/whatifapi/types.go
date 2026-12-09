@@ -128,6 +128,17 @@ const (
 	SourceRecording  = "recording"
 )
 
+// SourceNoun is how a line names a source of kind: "Prometheus window" for
+// a Prometheus source, "recording" for any other. A window is captured and
+// replayed as a recording is, but the user asked for a window, so the words
+// say window.
+func SourceNoun(kind string) string {
+	if kind == SourcePrometheus {
+		return "Prometheus window"
+	}
+	return "recording"
+}
+
 // SourceRequest names a source. A Prometheus window gives its namespace and
 // its from and to (RFC 3339; both absent is the last hour, ending now); the
 // Prometheus URL and the role map are the server's flags. A recording gives
@@ -237,6 +248,34 @@ type SourceInfo struct {
 	TotalCycles int        `json:"totalCycles"`
 	FirstAt     time.Time  `json:"firstAt"`
 	LastAt      time.Time  `json:"lastAt"`
+	// Read is how a Prometheus window was read; absent for a recording.
+	Read *WindowRead `json:"read,omitempty"`
+	// Learned is the learned state a live window was answered from; absent
+	// for a recording or a window that names its ends.
+	Learned *LearnedInfo `json:"learned,omitempty"`
+}
+
+// WindowRead is how a Prometheus window was read: when, how much of it the
+// server already held and how much it asked Prometheus for, and how long
+// the server answers the same window again without reading it.
+type WindowRead struct {
+	// At is when the read ended.
+	At time.Time `json:"at"`
+	// FreshSeconds is how long after At the server answers the window
+	// again as read; a later ask reads the cycles since.
+	FreshSeconds float64 `json:"freshSeconds"`
+	// CachedSeconds is the span of the window the server held before the
+	// read, 0 for a read in full; CacheAgeSeconds how long before At it
+	// was read; FromDisk that it was held in the window cache on disk.
+	CachedSeconds   float64 `json:"cachedSeconds"`
+	CacheAgeSeconds float64 `json:"cacheAgeSeconds"`
+	FromDisk        bool    `json:"fromDisk,omitempty"`
+	// FetchedSeconds is the span asked of Prometheus.
+	FetchedSeconds float64 `json:"fetchedSeconds"`
+	// RangeQueries is the range queries asked of Prometheus, and
+	// HeldQueries those answered from what the server held alone.
+	RangeQueries int `json:"rangeQueries"`
+	HeldQueries  int `json:"heldQueries"`
 }
 
 // FleetInfo is the fleet as the source read it. Prefill is absent with no
@@ -381,8 +420,11 @@ type StepBudgetBinding struct {
 
 // Observed is the traffic the source saw.
 type Observed struct {
-	// Rate is the observed request rate; refused where the source does not
-	// carry it, and a plan then defaults to the operating point.
+	// Rate is the observed request rate, the mean over the source's cycles
+	// up to the one read, flagged FlagRateFromDecodeRows where a cycle
+	// carried no router rate and its decode rows' rates are summed in its
+	// place; refused only where no cycle is read. A plan with no
+	// stated rate defaults to the operating point either way.
 	Rate         Figure `json:"rate"`
 	PromptTokens Figure `json:"promptTokens"`
 	OutputTokens Figure `json:"outputTokens"`

@@ -404,11 +404,13 @@ func (p *playback) controllerCycles(e *inputsEntry, set string, slo ControllerSL
 }
 
 // withReplayedController is body, a day plan of e, with what set's
-// controller, replayed at the plan's SLO (controllerSLOOf), ordered on each
+// controller, replayed at the plan's SLO (controllerSLOOf) over the
+// recording played back or, on a live source, over its window
+// (liveControllerCycles), ordered on each
 // bucket it has reached (DayBucket.ControllerReplayed) and its state
 // (DayPlanResponse.ControllerReplay). A plan asked for no set is body
 // unchanged.
-func (s *Server) withReplayedController(body []byte, e *inputsEntry, set string) ([]byte, error) {
+func (s *Server) withReplayedController(ctx context.Context, body []byte, e *inputsEntry, set string) ([]byte, error) {
 	if set == "" {
 		return body, nil
 	}
@@ -416,9 +418,19 @@ func (s *Server) withReplayedController(body []byte, e *inputsEntry, set string)
 	if err := json.Unmarshal(body, &out); err != nil {
 		return nil, err
 	}
-	cycles, st := s.playback.controllerCycles(e, set, controllerSLOOf(out.TTFT, out.TPOT))
+	slo := controllerSLOOf(out.TTFT, out.TPOT)
+	var cycles []ReplayedCycle
+	var st DayControllerReplay
+	if e.doc.Source.Kind == SourcePrometheus {
+		cycles, st = s.liveControllerCycles(ctx, e, set, slo)
+	} else {
+		cycles, st = s.playback.controllerCycles(e, set, slo)
+	}
 	out.ControllerReplay = &st
 	step := time.Duration(out.Step * float64(time.Second))
+	if n := len(out.Buckets); n > 0 {
+		out.ControllerCycles = controllerCyclesOf(cycles, e.series, out.Buckets[0].Start, out.Buckets[n-1].Start.Add(step))
+	}
 	for i := range out.Buckets {
 		b := &out.Buckets[i]
 		var samples []SeriesSample

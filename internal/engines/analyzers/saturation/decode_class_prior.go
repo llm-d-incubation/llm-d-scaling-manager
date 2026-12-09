@@ -74,6 +74,8 @@ func (c *cycle) classPriorLine(variant, role, key string, params *capacity.Engin
 	if !ok {
 		return itl.Model{}, whatif.DecodePrior{}, false
 	}
+	// Its Ratio pooled over the windows a seed carried (C39).
+	p = c.a.PooledClassPrior(p, c.input.Namespace, c.input.ModelID, variant)
 	m, anchor, ok := whatif.DecodeClassPriorLine(p, c.a.ITLReadings(key).All)
 	if !ok {
 		return itl.Model{}, whatif.DecodePrior{}, false
@@ -87,14 +89,55 @@ func (c *cycle) classPriorLine(variant, role, key string, params *capacity.Engin
 
 // classPriorMu is mu priced on the class prior, at its band's safe end:
 // the derived rate over the prior's mu band factor (at least 1). A figure
-// not priced, or a variant not on the prior, comes back unchanged.
+// not priced, or a variant not on the prior, comes back unchanged. The
+// figure is floored at a measured rate of the variant's own
+// (whatif.DerivedMu.FloorAtMeasured): the band is for a decode nothing has
+// measured, and a controller restarted under load measures within a cycle.
+// Without the floor a restart before a load step ordered 31 to 44 replicas
+// for a need of 17 (TestClosedLoopProbe_AClassPriorRestartBeforeALoadStepStaysUnderTheCeiling).
 func classPriorMu(d whatif.DerivedMu, p *whatif.DecodePrior) whatif.DerivedMu {
-	if p == nil || !d.OK || !(p.Mu.Factor > 1) {
+	if p == nil || !d.OK {
+		return d
+	}
+	d.FloorAtMeasured = true
+	if !(p.Mu.Factor > 1) {
 		return d
 	}
 	d.Rate /= p.Mu.Factor
 	d.TokenSec /= p.Mu.Factor
 	return d
+}
+
+// classPriorAtFirstRead is replicas with each figure priced on the class
+// prior (capacity.ReplicaCapacity.SaturatedThroughputClassPrior) raised to
+// its role's first read at the batch cap, haircut as the drain price takes
+// it before two readings (drainRead.mu0, SaturationAnalyzer.drainHaircut),
+// where that is higher: the first read is a measurement, and the prior's
+// band is for a decode nothing has measured. A restarted controller has
+// no reading of its own on the cycle a load step saturates its replicas,
+// and the band alone ordered the step at 1.711 times its need. The slice
+// is copied only where a figure is raised.
+func (a *SaturationAnalyzer) classPriorAtFirstRead(input domain.AnalyzerInput, replicas []capacity.ReplicaCapacity,
+	variants []domain.VariantCapacity, roleOf map[string]string) []capacity.ReplicaCapacity {
+	if !slices.ContainsFunc(replicas, func(rc capacity.ReplicaCapacity) bool { return rc.SaturatedThroughputClassPrior }) {
+		return replicas
+	}
+	reads := a.drainReads(input, replicas, variants, roleOf)
+	out := replicas
+	for i, rc := range replicas {
+		if !rc.SaturatedThroughputClassPrior {
+			continue
+		}
+		first := a.drainHaircut * reads[roleOf[rc.VariantName]].mu0
+		if !(first > rc.SaturatedThroughput) {
+			continue
+		}
+		if &out[0] == &replicas[0] {
+			out = slices.Clone(replicas)
+		}
+		out[i].SaturatedThroughput = first
+	}
+	return out
 }
 
 // noteClassPrior keeps the variants the model's analysis priced on the

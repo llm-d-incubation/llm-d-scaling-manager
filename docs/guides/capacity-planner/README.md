@@ -230,7 +230,12 @@ bin/capacity-planner serve --prometheus http://localhost:9090 --namespace ${NAME
 
 Use this when your metrics are reachable only through Grafana, not as a
 Prometheus endpoint. The planner reads the same queries through Grafana's
-data-source proxy, with a service-account token.
+data-source proxy, with a service-account token. If you cannot get a token,
+use your browser session instead: see
+[Without a token: your browser session](#without-a-token-your-browser-session).
+For the whole task on a Mac or Linux laptop, from building the planner to
+the panel, see
+[Run the capacity panel on a laptop through Grafana](grafana-laptop.md).
 
 **Before you start:**
 
@@ -239,29 +244,33 @@ data-source proxy, with a service-account token.
   adds a token to it. Viewer is enough: the planner only reads. Where your
   Grafana sets permissions per data source, the account needs query access
   to the Prometheus data source.
-- **The data source's UID.** Open the Prometheus data source in Grafana
-  (Connections, Data sources). The UID is the last part of the page's
-  address: `.../connections/datasources/edit/<uid>`.
 - **https.** The planner sends a token only over https, and only to that
   host. An `http://` Grafana address with a token is refused.
 
 <!-- guide:start.grafana start -->
 ```bash
-# Through a Grafana data source. GRAFANA is Grafana's address, https only; DS_UID is the Prometheus data source's UID.
+# Through Grafana. GRAFANA is Grafana's address, https only; the planner finds the Prometheus data source.
 # The token file holds the service-account token alone and is created readable by you alone (umask 077); read -s
 # keeps the token off the screen and out of the shell history.
 export GRAFANA=https://<grafana host>
-export DS_UID=<data source UID>
 export NAMESPACE=<model namespace>
 export ENGINE_ARGS="<the decode Deployment's engine arguments, space-separated>"
 read -rs -p "Grafana token: " TOKEN && (umask 077 && printf '%s' "${TOKEN}" > grafana-token); unset TOKEN
-bin/capacity-planner serve --prometheus ${GRAFANA}/api/datasources/proxy/uid/${DS_UID} --bearer-token-file grafana-token \
+bin/capacity-planner serve --grafana ${GRAFANA} --bearer-token-file grafana-token \
   --namespace ${NAMESPACE} --kube-state-metrics --engine vllm --engine-args "${ENGINE_ARGS}"
 ```
 <!-- guide:start.grafana end -->
 
 The token file holds the token alone, on one line. Keep it readable by you
 alone (`chmod 600`), and give the planner the file, never the token itself.
+
+**The data source.** `--grafana` takes Grafana's address alone. The planner
+lists Grafana's data sources, takes the Prometheus one, and prints its name
+and UID on start. With several, it takes the default one. With several and
+no default, it stops and lists them: add `--grafana-datasource <name or UID>`.
+`--grafana` and `--prometheus` are exclusive; `--prometheus
+${GRAFANA}/api/datasources/proxy/uid/<uid>` still works. Every command that
+takes `--prometheus` takes `--grafana`.
 
 **Long windows.** The Live tab reads the source's window: the last hour by
 default, or the From and To you set under **Source**. A longer window means
@@ -277,9 +286,50 @@ data source. A command such as `capture` stops there. `serve` keeps
 running, and answers the Live tab's request with HTTP 500 and that
 message. It never reads a refused query as missing data.
 
-**Browser session cookies are not supported.** The planner takes a bearer
-token from a file. It does not accept a Grafana session cookie copied from
-a browser, and it does not log in.
+#### Without a token: your browser session
+
+If you can open the data source in Grafana but cannot get a token, give the
+planner your browser's Grafana session cookie instead. A token is still
+better for long runs: the session ends when you log out of Grafana, or when
+it expires.
+
+1. Sign in to Grafana in your browser.
+2. Open the developer tools (Chrome and Edge: **F12**, or **Cmd+Option+I**
+   on a Mac; Safari: enable **Show features for web developers** in
+   Settings, Advanced, first).
+3. Find the cookies for your Grafana address: **Application**, Cookies in
+   Chrome and Edge, **Storage**, Cookies in Firefox and Safari.
+4. Copy the **Value** of the cookie named `grafana_session`.
+5. Paste it when the command below asks for it:
+
+<!-- guide:start.grafana-cookie start -->
+```bash
+# Through Grafana with your browser session instead of a token. The cookie file holds the
+# grafana_session value and is created readable by you alone (umask 077); the planner rewrites it as Grafana
+# rotates the session.
+export GRAFANA=https://<grafana host>
+export NAMESPACE=<model namespace>
+export ENGINE_ARGS="<the decode Deployment's engine arguments, space-separated>"
+read -rs -p "grafana_session value: " COOKIE && (umask 077 && printf '%s' "${COOKIE}" > grafana-cookie); unset COOKIE
+bin/capacity-planner serve --grafana ${GRAFANA} --grafana-cookie-file grafana-cookie \
+  --namespace ${NAMESPACE} --kube-state-metrics --engine vllm --engine-args "${ENGINE_ARGS}"
+```
+<!-- guide:start.grafana-cookie end -->
+
+The file may hold the value alone, `grafana_session=<value>`, or a whole
+`Cookie:` header copied from a request. Give `--grafana-cookie-file` or
+`--bearer-token-file`, not both. Every command that takes
+`--bearer-token-file` takes `--grafana-cookie-file`.
+
+The cookie follows the token's rules: sent over https only, only to
+Grafana's host, and never printed. Grafana replaces the session value about
+every 10 minutes. The planner picks up each new value and writes it back to
+the file (readable by you alone), so a restart keeps working.
+
+**If the session is refused**, the planner reports
+`access to Prometheus refused`, `401`, and that the Grafana session expired
+or was logged out. Sign in to Grafana again, copy the new `grafana_session`
+value, and paste it into the file. The planner does not log in by itself.
 
 **From a recording.** Save a window of your fleet with
 [Record a window](../record-for-capacity-planner/), put the `run.jsonl.gz`
@@ -301,6 +351,7 @@ and what to pass ([refused figures](troubleshooting.md#refused-figures)).
 | [Read the planner's answer](read-the-answer.md) | the sample's answer, line by line: knees, verdicts, "at least", the self-check, OUTSIDE VALIDATED REGION |
 | [The page and the commands](page-and-commands.md) | every panel of the page; sizing a rate, a day plan, spares and quota, scenarios |
 | [Replay a recorded day](replay-a-recording.md) | the capacity panel on a recorded day, played back as if live, with the controller beside the planner |
+| [Run the capacity panel on a laptop through Grafana](grafana-laptop.md) | a laptop that reaches only Grafana: build the planner, sign in with a token or your browser session, open the panel |
 | [Every way to get and run it](install-options.md) | the container image, signatures, Git Bash, a build from source, Prometheus from a container, a planner on another host |
 | [Run it in a cluster](in-cluster.md) | one planner in a namespace for a team: port-forward on Kubernetes, a Route with login on OpenShift |
 | [Record a window](../record-for-capacity-planner/) | saving a window of Prometheus as a recording: with `capacity-planner`, or with only curl and jq; [what a replay needs](../record-for-capacity-planner/#record-a-day-for-the-replay) |

@@ -223,111 +223,38 @@ func replayFrom(ctx context.Context, src Source, opts Options) (*Report, error) 
 		}
 		return nil, errors.New("learnreplay: the recording has no start line; a replay cannot build its analyzers without one")
 	}
-	first := s.Event()
-	var start learnrec.Start
-	if opts.start != nil {
-		start = *opts.start
-	} else if err := decodeData(first, &start); err != nil {
-		return nil, fmt.Errorf("learnreplay: start: %w", err)
-	}
-	// A replay read for its state writes no recording of its own: with no
-	// recorder, the analyzers do not encode each input, records and result
-	// only to discard them (a fifth of a production day's replay). Nothing
-	// the replay reads depends on its recorder.
-	var buf bytes.Buffer
-	var rec *learnrec.Recorder
-	if !opts.discardRecording {
-		rec = learnrec.New(&buf, 0)
-	}
-	r, err := build(start, first.Now, opts, rec)
+	f, err := startFeed(s.Event(), opts)
 	if err != nil {
 		return nil, err
 	}
-	rec.Record(learnrec.KindStart, first.Now, start)
-	r.rep.Events = 1
-
-	// kept is the driven events, for a Fidelity replay's comparison.
-	fidelity := opts.Mode == Fidelity
-	var kept []learnrec.RawEvent
-	if fidelity {
-		kept = append(kept, first)
+	for !f.stopped && s.Scan() {
+		if err := f.push(ctx, s.Event()); err != nil {
+			return nil, err
+		}
 	}
-	// Check events are written inside the Analyze they belong to, before it.
-	// At the end of a recording, with no Analyze after them, a cap or a crash
-	// cut that Analyze off; the replay cannot make them, so they go: pending
-	// holds them until an event that is no check follows.
-	var pending []learnrec.RawEvent
-	stopped := false
-	applyOne := func(ev learnrec.RawEvent) error {
-		if err := ctx.Err(); err != nil {
-			return fmt.Errorf("learnreplay: %w", err)
-		}
-		if opts.series != nil && ev.Kind == saturation.KindAnalyze {
-			// The series read the input as recorded, before the replay
-			// applies it; an input that does not decode is the apply's error.
-			if _, in, err := r.analyzedOf(ev); err == nil {
-				opts.series.observe(in, ev.Now)
-			}
-		}
-		if err := r.apply(ctx, ev); err != nil {
-			return fmt.Errorf("learnreplay: seq %d %s: %w", ev.Seq, ev.Kind, err)
-		}
-		stopped = opts.stop != nil && opts.stop(r, ev)
-		return nil
-	}
-	for !stopped && s.Scan() {
-		ev := s.Event()
-		r.rep.Events++
-		if !r.driven(ev.Kind) {
-			r.rep.Ignored[ev.Kind]++
-			continue
-		}
-		if fidelity {
-			kept = append(kept, ev)
-		}
-		if checkKinds[ev.Kind] {
-			pending = append(pending, ev)
-			continue
-		}
-		pending = append(pending, ev)
-		for i, p := range pending {
-			if err := applyOne(p); err != nil {
-				return nil, err
-			}
-			if stopped {
-				// The series read what the replay leaves (seriesPast).
-				for _, q := range pending[i+1:] {
-					if !r.seriesPast(q) {
-						break
-					}
-				}
-				break
-			}
-		}
-		pending = pending[:0]
-	}
-	if !stopped {
+	r := f.r
+	if !f.stopped {
 		if err := s.Err(); err != nil {
 			return nil, err
 		}
-		r.rep.TrimmedChecks = len(pending)
-		if fidelity {
-			kept = kept[:len(kept)-len(pending)]
+		r.rep.TrimmedChecks = len(f.pending)
+		if f.fidelity {
+			f.kept = f.kept[:len(f.kept)-len(f.pending)]
 		}
 	}
 	r.rep.TornTail = s.TornTail()
-	if stopped && opts.series != nil {
+	if f.stopped && opts.series != nil {
 		for s.Scan() && r.seriesPast(s.Event()) {
 		}
 		if err := s.Err(); err != nil {
 			opts.series.fail(err)
 		}
 	}
-	if err := rec.Err(); err != nil {
+	if err := f.rec.Err(); err != nil {
 		return nil, fmt.Errorf("learnreplay: the replay's own recording failed: %w", err)
 	}
 	if !opts.discardRecording {
-		r.rep.Recording = buf.Bytes()
+		r.rep.Recording = f.buf.Bytes()
 	}
 	r.rep.Paths = r.sat.PathCounts()
 	maps.Copy(r.rep.Paths, r.settle.pathCounts())
@@ -340,8 +267,101 @@ func replayFrom(ctx context.Context, src Source, opts Options) (*Report, error) 
 	if r.engine != nil {
 		maps.Copy(r.rep.Paths, r.engine.PathCounts())
 	}
-	if fidelity {
-		r.rep.Mismatches = append(r.rep.Mismatches, compareEvents(kept, r.rep.Recording)...)
+	if f.fidelity {
+		r.rep.Mismatches = append(r.rep.Mismatches, compareEvents(f.kept, r.rep.Recording)...)
 	}
 	return r.rep, nil
+}
+
+// feed is a replay under way, given its events one at a time (push): the
+// analyzers the start line built, and what the replay holds between events.
+type feed struct {
+	opts Options
+	r    *replayer
+	rec  *learnrec.Recorder
+	buf  *bytes.Buffer
+	// kept is the driven events, for a Fidelity replay's comparison.
+	fidelity bool
+	kept     []learnrec.RawEvent
+	// Check events are written inside the Analyze they belong to, before it.
+	// At the end of a recording, with no Analyze after them, a cap or a crash
+	// cut that Analyze off; the replay cannot make them, so they go: pending
+	// holds them until an event that is no check follows.
+	pending []learnrec.RawEvent
+	// stopped is set once opts.stop ended the replay.
+	stopped bool
+}
+
+// startFeed builds the replay the start line first describes.
+func startFeed(first learnrec.RawEvent, opts Options) (*feed, error) {
+	var start learnrec.Start
+	if opts.start != nil {
+		start = *opts.start
+	} else if err := decodeData(first, &start); err != nil {
+		return nil, fmt.Errorf("learnreplay: start: %w", err)
+	}
+	// A replay read for its state writes no recording of its own: with no
+	// recorder, the analyzers do not encode each input, records and result
+	// only to discard them (a fifth of a production day's replay). Nothing
+	// the replay reads depends on its recorder.
+	f := &feed{opts: opts, buf: &bytes.Buffer{}, fidelity: opts.Mode == Fidelity}
+	if !opts.discardRecording {
+		f.rec = learnrec.New(f.buf, 0)
+	}
+	r, err := build(start, first.Now, opts, f.rec)
+	if err != nil {
+		return nil, err
+	}
+	f.r = r
+	f.rec.Record(learnrec.KindStart, first.Now, start)
+	r.rep.Events = 1
+	if f.fidelity {
+		f.kept = append(f.kept, first)
+	}
+	return f, nil
+}
+
+// push gives the replay the recording's next event. Once opts.stop ends
+// the replay (stopped), the series read what is left (seriesPast).
+func (f *feed) push(ctx context.Context, ev learnrec.RawEvent) error {
+	r, opts := f.r, f.opts
+	r.rep.Events++
+	if !r.driven(ev.Kind) {
+		r.rep.Ignored[ev.Kind]++
+		return nil
+	}
+	if f.fidelity {
+		f.kept = append(f.kept, ev)
+	}
+	f.pending = append(f.pending, ev)
+	if checkKinds[ev.Kind] {
+		return nil
+	}
+	for i, p := range f.pending {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("learnreplay: %w", err)
+		}
+		if opts.series != nil && p.Kind == saturation.KindAnalyze {
+			// The series read the input as recorded, before the replay
+			// applies it; an input that does not decode is the apply's error.
+			if _, in, err := r.analyzedOf(p); err == nil {
+				opts.series.observe(in, p.Now)
+			}
+		}
+		if err := r.apply(ctx, p); err != nil {
+			return fmt.Errorf("learnreplay: seq %d %s: %w", p.Seq, p.Kind, err)
+		}
+		f.stopped = opts.stop != nil && opts.stop(r, p)
+		if f.stopped {
+			// The series read what the replay leaves (seriesPast).
+			for _, q := range f.pending[i+1:] {
+				if !r.seriesPast(q) {
+					break
+				}
+			}
+			break
+		}
+	}
+	f.pending = f.pending[:0]
+	return nil
 }

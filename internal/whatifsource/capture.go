@@ -252,6 +252,10 @@ var (
 	// allowed to read the data source), as a Grafana data-source proxy
 	// answers. It is an access error, never a series that is absent.
 	ErrPrometheusAccess = errors.New("access to Prometheus refused")
+	// ErrGrafanaSession marks an ErrPrometheusAccess refused to a Grafana
+	// session cookie rather than a token: its message says what to do, and
+	// the token's advice does not apply.
+	ErrGrafanaSession = errors.New("the Grafana session was refused")
 )
 
 // IsInputError reports whether err is the caller's input at fault (the
@@ -691,6 +695,8 @@ func captureErr(api *windowAPI, err error) error {
 		return err
 	case errors.Is(failed, ErrWindowTooLarge):
 		return failed
+	case errors.Is(failed, ErrGrafanaSession):
+		return fmt.Errorf("%w: %w", ErrQueryFailed, failed)
 	case errors.Is(failed, ErrPrometheusAccess):
 		return fmt.Errorf("%w: %w (the bearer token is missing, expired or not allowed to read this data source: "+
 			"a Grafana data source needs a service-account token with the Viewer role on it)", ErrQueryFailed, failed)

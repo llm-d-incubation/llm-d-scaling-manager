@@ -239,6 +239,7 @@ the block below ([settings](#the-settings-configmap)).
 | Name | Where set | Default | What it changes | Applies |
 | --- | --- | --- | --- | --- |
 | **`LEARNED_STATE_SNAPSHOT`** | Controller environment or manager ConfigMap | `false` | Keep what the learners measured (capacity, throughput, latency line, start time) across a restart or leader change, in the ConfigMap `scaling-manager-learned-state`. Off, a restart relearns from cold ([what is kept](install-options.md#learned-state-across-a-restart)) | restart |
+| `LEARNED_STATE_SEED` | Controller environment | unset: none | The name of a ConfigMap in the controller's namespace holding learned state to start from. Read once, never written. Each variant takes it only under the engine configuration it was fitted under ([starting from a seed](install-options.md#starting-from-a-seed)) | restart |
 
 ### KEDA
 

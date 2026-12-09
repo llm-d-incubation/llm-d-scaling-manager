@@ -812,13 +812,13 @@ Every Pod then reads as Ready, and the capture says so.
 ## Capture flags
 
 ```
-capacity-planner capture  --prometheus URL --namespace NS (--kube-state-metrics | --role-of ROLE=SELECTOR ...)
+capacity-planner capture  (--prometheus URL | --grafana URL [--grafana-datasource NAME]) --namespace NS (--kube-state-metrics | --role-of ROLE=SELECTOR ...)
                           --from T0 --to T1 -o run.capture.jsonl.gz
                           [--step 15s] [--policy FILE]
                           [--engine vllm|sglang] [--engine-args "ARGS"] [--batch-cap N]
                           [--gpus-per-replica 1] [--accelerator NAME]
                           [--vllm-version 0.34] [--engine-image IMAGE] [--model-config config.json]
-                          [--bearer-token-file FILE] [--ca-file FILE] [--insecure-skip-verify]
+                          [--bearer-token-file FILE | --grafana-cookie-file FILE] [--ca-file FILE] [--insecure-skip-verify]
                           [--timeout 2m30s] [--force] [--lmcache-namespace NS]
 capacity-planner generate -in run.capture.jsonl.gz -o run.jsonl.gz
 ```
@@ -826,6 +826,8 @@ capacity-planner generate -in run.capture.jsonl.gz -o run.jsonl.gz
 | Flag | What it does |
 | --- | --- |
 | `--prometheus` | The Prometheus base URL, http or https. Required. An error message never quotes its userinfo, path, query or fragment: they read `REDACTED`. |
+| `--grafana` | In place of `--prometheus`: Grafana's https address. The planner lists Grafana's data sources, reads the Prometheus one through Grafana's data-source proxy, and prints its name and UID. With several, it takes the default one. Sign in with `--bearer-token-file` or `--grafana-cookie-file`. |
+| `--grafana-datasource` | With `--grafana`, the Prometheus data source's name or UID. Needed only where Grafana has several and none is the default; the error lists them. |
 | `--namespace` | The namespace whose models to capture. Required. |
 | `--kube-state-metrics` | Read Pods, owners, readiness, GPUs and nodes from kube-state-metrics in the same Prometheus. |
 | `--role-of ROLE=SELECTOR` | The Pods a label selector picks serve ROLE (`prefill`, `decode`, `both`), as one variant. Repeat per variant. Two selectors that pick the same Pod, or whose name prefixes nest, are refused. The ROLE stated here wins over what the Pods' engines do, also when the selector matched Pod names; a `flag:` line says where the engine signals read another role. |
@@ -839,6 +841,7 @@ capacity-planner generate -in run.capture.jsonl.gz -o run.jsonl.gz
 | `--vllm-version`, `--engine-image` | The vLLM release the engines run, as `0.34`, or their image, whose `vllm-openai` tag names it. Stand-ins where kube-state-metrics shows neither; see [The vLLM release](#the-vllm-release). |
 | `--model-config` | The served model's `config.json`, or the checkpoint directory holding it. Its attention kind (full, sliding window, MLA, hybrid) and MoE class (dense, MoE with or without expert parallelism) are recorded with every variant and named beside the engine in the answers. Reported, not priced. The window's variants must all serve that one model. An answer from `--recording` takes the same flag, and reads a `config.json` beside the recording when it is not given. It moves no figure's value, but the `MLAAttention` and `HybridAttention` flags are raised only from a config, so a figure can read outside the validated region once it is given. A sliding window is read as vLLM serves it: on every layer unless `layer_types` or `max_window_layers` say otherwise. |
 | `--bearer-token-file` | A file holding a bearer token. Sent over https only, to Prometheus' own host only, never on a redirect elsewhere. Refused with an http URL, or when the file is empty. |
+| `--grafana-cookie-file` | In place of `--bearer-token-file`, a file holding a Grafana browser session's `grafana_session` cookie, for a Prometheus read through Grafana's data-source proxy. Sent under the same rules as the token. Grafana's rotations of the session are written back to the file. See [Without a token: your browser session](../capacity-planner/README.md#without-a-token-your-browser-session). |
 | `--ca-file` | A PEM file of the CAs that sign an https Prometheus' certificate, trusted in place of the system's. Refused with an http URL. |
 | `--insecure-skip-verify` | Do not verify the certificate. Warned about on stderr. Refused with an http URL. |
 | `--timeout` | How long one HTTP request may take. Default 2m30s, a little over Prometheus' own 2-minute query timeout. |

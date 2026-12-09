@@ -17,6 +17,9 @@ type prometheusConfig struct {
 	clientCertPath     string
 	clientKeyPath      string
 	serverName         string
+	// queryNamespace is PROMETHEUS_QUERY_NAMESPACE: the namespace= parameter
+	// every query carries, for a tenancy endpoint; empty sends none.
+	queryNamespace string
 
 	// Mutable (can change at runtime)
 	cache *CacheConfig
@@ -79,6 +82,16 @@ func (c *Config) PrometheusBearerToken() string {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.prometheus.bearerToken
+}
+
+// PrometheusQueryNamespace returns the namespace every Prometheus query is
+// scoped to with a namespace= parameter (PROMETHEUS_QUERY_NAMESPACE), as a
+// tenancy endpoint (Thanos Querier's tenancy port, prom-label-proxy)
+// requires; empty for none. Thread-safe.
+func (c *Config) PrometheusQueryNamespace() string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.prometheus.queryNamespace
 }
 
 // PrometheusTokenPath returns the Prometheus token path.

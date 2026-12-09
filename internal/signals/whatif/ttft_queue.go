@@ -388,8 +388,8 @@ type quantiler interface {
 	quantile(alpha float64) float64
 }
 
-// tailQuantile is the least t with exceeds(t) <= alpha, alpha in (0, 1), by
-// bisection from mean: exceeds is non-increasing in t.
+// tailQuantile is the least t with exceeds(t) <= alpha, alpha in (0, 1),
+// searched from mean: exceeds is non-increasing in t.
 //
 // A mean of +Inf is a quantile of +Inf at once: within rounding of a pod's
 // knee its utilization reads exactly 1 and the stretch overflows. Searched,
@@ -399,6 +399,12 @@ type quantiler interface {
 // stop), and the bracket was doubled 201 times, still at +Inf, before the
 // search gave +Inf all the same. split asked for some 49 such quantiles a
 // figure, plus its out-of-domain probes (see split).
+//
+// Inside the bracket it narrows on log(exceeds/alpha) (narrow): a tail falls
+// about exponentially, so that log is nearly straight and a handful of
+// evaluations reach the tolerance where halving took some 45, each a sum over
+// every part of a mixture. The answer is bisection's within that tolerance,
+// 1e-13 of t: a price figure differs from it only in its last bits.
 func tailQuantile(exceeds func(float64) float64, mean, alpha float64) float64 {
 	if math.IsInf(mean, 1) {
 		return mean
@@ -407,24 +413,75 @@ func tailQuantile(exceeds func(float64) float64, mean, alpha float64) float64 {
 	if !(hi > 0) {
 		hi = 1
 	}
-	for i := 0; exceeds(hi) > alpha; i++ {
+	pLo, pHi := math.NaN(), exceeds(hi)
+	for i := 0; pHi > alpha; i++ {
 		if i > 200 {
 			return math.Inf(1)
 		}
-		lo, hi = hi, 2*hi
+		lo, pLo = hi, pHi
+		hi *= 2
+		pHi = exceeds(hi)
 	}
+	_, hi = narrow(lo, hi, logRatio(pLo, alpha), logRatio(pHi, alpha), 1e-13, func(t float64) (bool, float64) {
+		p := exceeds(t)
+		return p > alpha, logRatio(p, alpha)
+	})
+	return hi
+}
+
+// logRatio is log(x/ref), NaN where x is not positive and finite: what
+// narrow interpolates on.
+func logRatio(x, ref float64) float64 {
+	if !(x > 0) || !Finite(x) || !(ref > 0) {
+		return math.NaN()
+	}
+	return math.Log(x / ref)
+}
+
+// narrow shrinks a bracket [lo, hi] of a monotone test's edge until
+// hi-lo <= rel*hi, or 200 steps: test says whether x is on lo's side, and
+// gives y, a reading that crosses zero at the edge (NaN where it has none);
+// yLo and yHi are the ends' (NaN where not read). It steps by regula falsi on
+// y with the Illinois halving, clamped half the tolerance inside the bracket,
+// and halves instead where a step cannot be taken (an end with no reading,
+// ends whose readings do not straddle zero) or where the bracket did not halve
+// over the two steps before, so it is never much slower than bisection. It
+// returns the bracket: lo the last x found on lo's side, hi the last on hi's,
+// as bisection's would be within the same tolerance.
+func narrow(lo, hi, yLo, yHi, rel float64, test func(float64) (low bool, y float64)) (float64, float64) {
+	// moved is the end the last step moved, -1 lo and +1 hi; w2 and w1 the
+	// bracket's width two steps and one step ago.
+	moved, halve := 0, false
+	w2, w1 := math.Inf(1), hi-lo
 	for range 200 {
-		mid := lo + (hi-lo)/2
-		if exceeds(mid) > alpha {
-			lo = mid
-		} else {
-			hi = mid
+		x := lo + (hi-lo)/2
+		if !halve && yLo*yHi <= 0 && yLo != yHi {
+			tol := rel / 2 * hi
+			if s := min(max(hi-yHi*(hi-lo)/(yHi-yLo), lo+tol), hi-tol); s > lo && s < hi {
+				x = s
+			}
 		}
-		if hi-lo <= 1e-13*hi {
+		low, y := test(x)
+		if low {
+			lo, yLo = x, y
+			if moved == -1 {
+				yHi /= 2
+			}
+			moved = -1
+		} else {
+			hi, yHi = x, y
+			if moved == 1 {
+				yLo /= 2
+			}
+			moved = 1
+		}
+		if hi-lo <= rel*hi {
 			break
 		}
+		halve = hi-lo > w2/2
+		w2, w1 = w1, hi-lo
 	}
-	return hi
+	return lo, hi
 }
 
 // split is the optimised union bound (docs/proposals/slo-capacity-planner-ttft.md,

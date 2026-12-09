@@ -68,6 +68,10 @@ func (a *SaturationAnalyzer) analyze(ctx context.Context, input domain.AnalyzerI
 			msg = "learned state restored as lower-only figures: the document recorded no engine arguments and its configuration differs, so its k2 windows become previous figures (P2-prior)"
 		}
 		switch {
+		case r.Outcome == RestoredSeedIgnored:
+			msg = "learned-state seed ignored: the variant's engine configuration is not the one the seed was fitted under, or could not be read completely"
+		case r.Seed && r.Outcome == RestoredWhole:
+			msg = "learned state seeded: the variant runs the engine configuration the seed was fitted under"
 		case r.Outcome == RestoredIncomplete && r.Installed:
 			msg = "learned state restored under the unread configuration: the variant's engine configuration could not be read completely, and it runs the same unread configuration it was exported under, so its windows are its own"
 		case r.Outcome == RestoredIncomplete && r.NoArgs:
@@ -92,7 +96,7 @@ func (a *SaturationAnalyzer) analyze(ctx context.Context, input domain.AnalyzerI
 		a.mu.Unlock()
 		ctrl.LoggerFrom(ctx).Info(msg, "namespace", r.Namespace, "variant", r.Variant, "outcome", r.Outcome,
 			"entries", r.Entries, "priors", r.Priors, "throughput", r.Throughput, "stored", r.Stored,
-			"boundPriors", r.BoundPriors,
+			"boundPriors", r.BoundPriors, "seed", r.Seed,
 			// A speculating vLLM variant's ITL baseline and slopes, learned
 			// in the other ITL unit (per step or per token), left out
 			// (itl_per_token.go).
@@ -304,6 +308,11 @@ type cycle struct {
 	// TPOT target near its floor is refused within (whatif.TargetNearFloor,
 	// SwitchDecodeAtPlannerFill), as the planner reads it of the same line.
 	itlLineError map[string]float64
+	// itlStepMoments is, per variant whose own line is a full fit this
+	// cycle, what that fit read (itl.Reading.StepMoments): its line is
+	// fitted again at the single-sequence share it is priced at
+	// (stepShareLine). Absent for a held, borrowed or prior line.
+	itlStepMoments map[string]itl.StepMoments
 	// fillRefusal is the reason the planner's reader refused the last
 	// replica decodePlannerCapacity priced, "" where it did not refuse.
 	fillRefusal whatif.Reason
@@ -541,6 +550,7 @@ func (c *cycle) fitLines() {
 	c.itlPrior = make(map[string]*whatif.DecodePrior)
 	defer c.a.noteClassPrior(c.input.Namespace, c.input.ModelID, c.itlPrior)
 	c.itlLineError = make(map[string]float64, len(c.gpusByVariant))
+	c.itlStepMoments = make(map[string]itl.StepMoments, len(c.gpusByVariant))
 	c.itlSamples = make(map[string]int, len(c.gpusByVariant))
 	c.agg = make(map[string]*aggCycle)
 	variants := make([]string, 0, len(c.gpusByVariant))
@@ -660,6 +670,7 @@ func (c *cycle) fitLines() {
 		adm := itl.Admission{MinK: lo, MaxK: hi, MaxNumSeqs: atCap.perRank, MaxNumSeqsSource: atCap.source,
 			CapMaxPreemptionRate: c.cfg.ITLCapPreemptionRate(), Steady: c.tune.steadiness(),
 			SlopeHoldFor: c.a.Horizons().BucketRetention, Args: windowArgs(params),
+			Drafts: params.SpeculativeTokens(), PerTokenRows: c.a.itlPerToken || itlStepOf(params).PerToken,
 			TierHysteresis: c.a.tierHysteresisOn(), BaselineFromFloor: c.a.baselineFromFloorOn(),
 			HoldsFloorBaseline: c.a.floorBaselineHeldOn(), FloorCapsLearnedB: c.a.floorCapsLearnedBOn(),
 			HoldsSteadySlope: c.a.itlHoldSteadySlope,
@@ -705,6 +716,12 @@ func (c *cycle) fitLines() {
 		}
 		reading := c.a.noteITL(variantKey, rows, variant, adm, c.a.now(), itlLogger)
 		c.a.noteITLOneSided(variantKey, reading)
+		// The decode window C38 and C39 pool (step_share_pool.go).
+		if domain.CanonicalRole(role) == domain.RoleDecode && rec != nil && rec.AcceleratorName != "" {
+			c.a.noteStepShareWindow(variantKey, whatif.HardwareKey{Accelerator: rec.AcceleratorName, GPUs: rec.GpuCount, Model: c.input.ModelID},
+				rows, variant, adm, reading.Model,
+				!reading.SlopeHeld && !reading.PinnedAtBPrior && !reading.Resting(), c.a.now())
+		}
 		// The line as a learner: its report and learner-write (itl_learner.go).
 		c.a.noteITLLearner(c.input.Namespace, c.input.ModelID, variant, role, variantKey, reading, c.a.now(), c.logger)
 		own := reading.Model
@@ -756,6 +773,9 @@ func (c *cycle) fitLines() {
 				}
 			}
 			c.itlModels[variant] = own
+			if reading.Tier == itl.TierOLS && !reading.SlopeHeld {
+				c.itlStepMoments[variant] = reading.StepMoments
+			}
 			c.itlHeld[variant] = reading.SlopeHeld
 			c.itlTier[variant] = ITLTier(itlSource(reading), false)
 			c.itlDistrust[variant] = k2ITLDistrust(reading)
@@ -957,7 +977,8 @@ func (c *cycle) priceReplicas(ctx context.Context) ([]capacity.ReplicaCapacity, 
 			replicaRouting{
 				kvFromInstant: c.tune.kvFromInstant(raw, c.busyNowRoles[domain.CanonicalRole(role)]),
 				ranks:         c.engineRanks(rm, role, engineParams),
-			}, c.shapeChanging, c.k2ITLBound(rm.VariantName), c.decodePlannerPrice(rm, fleetShape.KVreq, fleetShape.AvgOutputTokens, engineParams), c.logger)
+			}, c.shapeChanging, c.k2ITLBoundAt(rm.VariantName, c.tpotMeanTarget(rm, fleetShape.KVreq, fleetShape.AvgOutputTokens, engineParams)),
+			c.decodePlannerPrice(rm, fleetShape.KVreq, fleetShape.AvgOutputTokens, engineParams), c.logger)
 		if rc != nil {
 			// A derived figure inherits the borrowed-ness of the line it came
 			// from. Set here rather than threaded through
@@ -1030,12 +1051,14 @@ func (c *cycle) pricingShapes(hitRate float64, params *capacity.EngineParams) (f
 	// holds the block too (issue ev-shindin/llm-scaling-manager#277): where there is a reading, both
 	// shapes price a resident request at the KV the running requests are
 	// measured to hold, each bounded by its own discount and by none
-	// (prefix_cache_kv.go). With none, as before.
+	// (prefix_cache_kv.go). With none, at the reading last taken under the
+	// same engine arguments while it holds (withHeldResidentKV), else as
+	// before.
 	residentBound, residentBoundFleet = residentBoundOff, residentBoundOff
 	if c.a.kvHitsResident {
-		rule := c.a.residentRuleFor(params)
-		fleetShape, residentBoundFleet = withResidentKV(fleetShape, c.resident, rule)
-		muShape, residentBound = withResidentKV(muShape, c.resident, rule)
+		rule, args := c.a.residentRuleFor(params), windowArgs(params)
+		fleetShape, residentBoundFleet = c.withHeldResidentKV(fleetShape, rule, args)
+		muShape, residentBound = c.withHeldResidentKV(muShape, rule, args)
 	}
 	return fleetShape, muShape, residentBoundFleet, residentBound
 }

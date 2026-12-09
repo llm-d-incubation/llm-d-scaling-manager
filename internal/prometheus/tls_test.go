@@ -32,6 +32,7 @@ func testConfigFromEnv(t *testing.T, env map[string]string) *config.Config {
 		"PROMETHEUS_CLIENT_CERT_PATH",
 		"PROMETHEUS_CLIENT_KEY_PATH",
 		"PROMETHEUS_SERVER_NAME",
+		"PROMETHEUS_QUERY_NAMESPACE",
 	}
 
 	originalValues := make(map[string]string, len(keys))

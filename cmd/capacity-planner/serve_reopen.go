@@ -34,11 +34,15 @@ type versionSlots chan struct{}
 // looked up. A file rewritten in place with the same size and time is then
 // not seen; a reopen hashes it again and sees it.
 //
-// A Prometheus source has no version (its window moves with the clock), and
-// a source this cannot name, a file that changed while it was hashed, or a
+// A Prometheus source's version is the window it reads (prometheusVersion):
+// the live window holds still while it is read and for a while after. A
+// source this cannot name, a file that changed while it was hashed, or a
 // request that ended, is none either: the request is then resolved, and
 // refused, as before.
 func (s *servedSources) SourceVersion(ctx context.Context, req whatifapi.InputsRequest, previous string) (string, bool) {
+	if req.Source != nil && req.Source.Kind == whatifapi.SourcePrometheus {
+		return s.prometheusVersion(ctx, *req.Source, previous)
+	}
 	if req.Source == nil || req.Source.Kind != whatifapi.SourceRecording {
 		return "", false
 	}

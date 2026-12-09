@@ -172,7 +172,7 @@ func TestControllerReplay_OnTheDayPlanBuckets(t *testing.T) {
 	require.NoError(t, err)
 	e := &inputsEntry{doc: InputsResponse{Source: SourceInfo{Kind: SourceRecording, Name: "day.jsonl.gz"}}}
 
-	same, err := s.withReplayedController(body, e, "")
+	same, err := s.withReplayedController(context.Background(), body, e, "")
 	require.NoError(t, err)
 	assert.Equal(t, string(body), string(same), "a plan asked for no switch set is unchanged")
 
@@ -206,7 +206,7 @@ func TestControllerReplay_OnTheDayPlanBuckets(t *testing.T) {
 // patchedPlan is body with set's replayed controller, decoded.
 func patchedPlan(t *testing.T, s *Server, body []byte, e *inputsEntry, set string) DayPlanResponse {
 	t.Helper()
-	b, err := s.withReplayedController(body, e, set)
+	b, err := s.withReplayedController(context.Background(), body, e, set)
 	require.NoError(t, err)
 	var out DayPlanResponse
 	require.NoError(t, json.Unmarshal(b, &out))
