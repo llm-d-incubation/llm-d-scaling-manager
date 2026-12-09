@@ -1098,6 +1098,42 @@ await section("replay wording", async () => {
     mode(Object.assign({}, base, {sourceKind: "prometheus"})));
   check("replay: on a recording it is the recording", /^replayed offline over this recording, /.test(mode(Object.assign({}, base, {sourceKind: "recording"}))));
 });
+
+// 11. The header says when the window was read and how much of it was
+// held; Refresh asks the window again, and a same answer moves only the
+// label; auto-refresh is offered, off.
+await section("window read and refresh", async () => {
+  const text = fn(ctx, "pvReadText");
+  const at = Date.parse("2026-01-05T11:00:00Z");
+  const full = {at: "2026-01-05T11:00:00Z", fetchedSeconds: 3600, cachedSeconds: 0};
+  const held = {at: "2026-01-05T11:00:00Z", fetchedSeconds: 120, cachedSeconds: 3480, cacheAgeSeconds: 600};
+  check("read: a full read says so, and when", text(full, at + 42000) === "read 42 s ago · read in full, 60 min", text(full, at + 42000));
+  check("read: a held window says from cache, how old, how much fetched", text(held, at + 5000) === "read 5 s ago · from cache, 10 min old + 2 min fetched",
+    text(held, at + 5000));
+  check("read: from the disk cache says so", /^read 5 s ago · from cache on disk, 10 min old/.test(text(Object.assign({fromDisk: true}, held), at + 5000) || ""));
+  check("read: a recording has no read", text(undefined, at) === "");
+
+  let asked = 0;
+  const answers = [];
+  const d = domContext(async (m, p) => { asked++; return answers.shift(); });
+  const prom = Object.assign({}, measuredIn, {inputsId: "in-1", source: {kind: "prometheus", namespace: "ns", read: full}});
+  d.c.__in = prom;
+  vm.runInContext("pv.sources = {prometheus: true, namespace: 'ns', namespaces: ['ns'], recordings: []}; pvSetInputs(__in);", d.c);
+  check("refresh: shown on a Prometheus window", d.doc.els.pvrefresh.hidden === false && d.doc.els.pvautolabel.hidden === false);
+  check("refresh: the read is in the header", /^read .* ago · read in full, 60 min$/.test(d.doc.els.pvread.textContent), d.doc.els.pvread.textContent);
+  answers.push(Object.assign({}, prom, {source: {kind: "prometheus", namespace: "ns", read: held}}));
+  await vm.runInContext("pvRefresh()", d.c);
+  check("refresh: asks the window again", asked === 1, asked);
+  check("refresh: the same inputs move only the label", /from cache, 10 min old \+ 2 min fetched/.test(d.doc.els.pvread.textContent) &&
+    /nothing new to read yet/.test(d.doc.els.pvstatus.textContent), d.doc.els.pvread.textContent + " | " + d.doc.els.pvstatus.textContent);
+  d.c.__rec = Object.assign({}, measuredIn, {source: {kind: "recording", name: "r.jsonl.gz"}});
+  vm.runInContext("pvSetInputs(__rec);", d.c);
+  check("refresh: not on a recording", d.doc.els.pvrefresh.hidden === true && d.doc.els.pvread.textContent === "");
+  const html = fs.readFileSync(view.replace(/panelview\.js$/, "panelview.html"), "utf8").replace(/\r/g, "");
+  check("refresh: the page has the button, the read label and auto-refresh, unchecked", /<button type="button" class="btn" id="pvrefresh"[^>]*>Refresh<\/button>/.test(html) &&
+    /id="pvread"/.test(html) && /<input type="checkbox" id="pvauto">/.test(html) && !/id="pvauto"[^>]*checked/.test(html));
+  check("refresh: auto-refresh is every 5 minutes", vm.runInContext("typeof PV_AUTO_REFRESH_MS === 'number' ? PV_AUTO_REFRESH_MS : 0", d.c) === 300000);
+});
 } catch (e) {
   failures.push("threw: " + (e.stack || e));
 }
