@@ -483,3 +483,41 @@ bit.
 
 **Did not run:** envtest, e2e, the cluster. Not done: the planner sequence axis and planner decode have no wiring
 test of their own with a nonzero eps (covered by `LineAt`'s tests and the shared `StepMoments`).
+
+## 11. The eps window counted a speculating row's tokens twice (2026-12-09)
+
+Branch `feat/cl1-c36`: `165ee773d` (the fix, no switch) -> this docs commit. Not pushed.
+
+**The bug (confirmed).** The saturation analyzer's decode window (`step_share_pool.go` `sequenceReadingOf`) reads
+the ITL line's rows (`itlRows`), which under `SwitchITLPerToken` (on by default) are already per accepted token, and
+divided their sequences (`itl.RowSequences` at the drafts) and their ITL by 1 + accepted a second time. On an MTP
+window accepting 1.5 drafts a step every reading sat at 1/2.5 of both: n 1 read 0.4, n 20 read 8, ITL 0.0097 read
+0.00388. The readings near one sequence fell under one and no reading reached the batched threshold, so the window
+identified no eps and recorded nothing. With the switch off (rows in step time) it was right. SGLang rows, per token
+as read, had the same fault wherever a counter was read beside them (a fixture case; the collector reads the
+counter on vLLM only).
+
+**The fix.** The window reads rows by the admission the ITL line read them by, the mechanism of `5e1097878`:
+`noteStepShareWindow` takes the cycle's `itl.Admission`, `sequenceReadingOf` counts sequences with
+`itl.Admission.RowSequences` (the tracker's `rowSequences`, exported) and divides the ITL only for a row read per
+step (`PerTokenRows` false).
+
+**learnreplay (refuted).** The planner's sequence axis (`noteSequences`) and line rows read the recording's rows as
+the engine reported them, never converted by `itlRows`, so a vLLM step-time row is divided once: right.
+`TestNoteSequences_SpeculatingRowsAreCountedOnce` pins it (eps 0.05 identified from an MTP window). No change.
+
+**Verified** (WSL LF clone `~/work-d1209`, GOMAXPROCS 4, GOMEMLIMIT 6GiB, `-p=2`, logs `~/d1209-logs`; the clone
+is reset to `165ee773d`, empty diff):
+- `TestStepSharePool_SpeculatingRowsAreCountedOnce`: vLLM MTP with the switch off and on, SGLang with it off and on;
+  each row's sequences and ITL per token, and the window's eps 0.05. Negative control at `d28b07535` (the same check
+  on its signature): the switch-off case passes, the switch-on case fails (sequences 0.4 against 1, ITL 0.00388
+  against 0.0097, no window recorded). Mutation on the fixed tree (`sequenceReadingOf` reading `itl.RowSequences` at
+  the drafts again): fails 3 of 4 cases, everything but vLLM switch off.
+- Suites: itl 157 specs + 145 ok; saturation 489 specs + 1043 ok (1042 + 1); slo 113 specs + 285 ok; learnreplay
+  343 ok (342 + 1), 1 skip (`TestOnlineLatency_ReplayCoverage`, as before); cmd/capacity-planner 630 ok. No failure.
+- gofmt lists 0 of 2911 files; `make build` rc 0, tree unchanged; golangci-lint 2.9.0 `run ./...` 0 issues;
+  `make learner-goldens-check` rc 0, 23 fixtures replayed, 58149 golden rows compared, no golden moved (no fixture
+  speculates).
+
+**Did not run:** envtest, e2e, the cluster, whatif and whatifapi (not touched). Not done: no test drives the
+window through `Analyze`; the test builds the admission as `analyze.go` does.
