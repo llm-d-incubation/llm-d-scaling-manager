@@ -607,6 +607,7 @@ source with no prefill variant is sized too, its pods counted in
 | `minRequests` | 30 | A bucket with fewer requests is `tooLittleData`, not sized. |
 | `experimentalModels` | false | Require the experimental TTFT and TPOT models the inputs were resolved with (`ttftModel`, `tpotModel` in `POST /v1/inputs`, the class table's choice, or a server started with `--experimental-ttft=v2` or `--experimental-tpot=v2`): inputs resolved with no model are refused (400). Left false, the plan is priced with whatever models the inputs carry all the same, as a plan and a size on those inputs are, so the day plan, the fleets table and the What-if agree; with none, the planner's own. `classicModels: true` prices it with the planner's own whatever the inputs carry; asked with `experimentalModels`, it is refused (400). Where the TTFT model prices a TTFT the planner refuses, prefill is sized on it, each such bucket's `limit` flagged `RankMixtureTTFT`. Where a model prices a target the plan asks, each bucket is sized at its own rate and at its own request shape, read over a window around it of at least 16000 requests and an hour (at most 2 hours; `shape.model` gives the window and its mean prompt and computed tokens and computed-token p90, and `shape.promptTokens` and `outputTokens` are then the window's): the TTFT model draws from that window's prompt and computed-token histograms, so a bucket's own prefix hit is priced; the TPOT model keeps its ratio at the window's output lengths, around the planner's mean at the bucket's own. A bucket whose shape lies outside what the TTFT model's fit steps served (mean prompt or computed tokens outside their rate-weighted 5th to 95th percentile, or a computed-token p90 above the largest step's) is sized at the window's shape, flagged `WindowShape` and `ShapeOutsideFit` (`shape.model.outsideFit` says which and the range); one whose window cannot reach 16000 requests is too, flagged `WindowShape` and `ShapeFewRequests`; a note counts each. A bucket at a stated shape or term is the planner's own, and the TPOT model prices a p90 or p95 target, not the mean; a note says, per model, why each bucket it did not price is the planner's. |
 | `controllerReplay` | none | Replay mode, or a Prometheus source: also return what the controller, replayed over the recording played back or over the Prometheus window, ordered. `shipped` runs it with its defaults; `planner` with the planner's switches. Anything else is a 400. See [the replayed controller](#the-replayed-controller). |
+| `latest` | false | Size only the latest complete bucket: the latest with traffic and at least 0.8 of the median cycles a bucket. It is sized as the whole window's plan sizes it, and `from` and `to` are that bucket's. A note starting `LATEST:` says so. The panel asks for it first. |
 
 A term the source cannot price at any rate is not a bucket's refusal. The plan
 probes each shape once at one replica a role: a TPOT it cannot price
@@ -952,11 +953,23 @@ A plan still being priced when `--plan-budget` (default 5 minutes) runs out
 stops at its next figure and is a 503, with no `Retry-After`:
 
 ```json
-{"schemaVersion": 1, "error": "the plan was not priced within the server's plan budget of 5m0s, and was stopped: ask without the per-bucket view (on the page, untick \"Show if all traffic were bucket b\") or with fewer bucket edges, or start the server with a larger --plan-budget", "reason": "PlanBudgetExceeded"}
+{"schemaVersion": 1, "error": "the plan was not priced within the server's plan budget of 5m0s, and was stopped: ask without the per-bucket view (on the planner page, untick \"Show if all traffic were bucket b\") or with fewer bucket edges, or start the server with a larger --plan-budget", "reason": "PlanBudgetExceeded"}
 ```
 
 - Nothing of the stopped plan is kept: asking again prices it again from the
   start. The page does not ask again on its own.
+- The advice fits the route. A day plan says to ask with a longer `step` or
+  over a shorter window, or to run `capacity-planner day-plan`. A backtest,
+  a prediction or a report says to ask over a shorter window. Every route
+  names `--plan-budget`.
+- A day plan rarely ends this way. Each bucket gets an equal share of the
+  budget left. A bucket that runs past its share is flagged
+  `BucketBudgetExceeded` and refused with term `budget`, and the other
+  buckets are answered. Such a plan is not cached.
+- `"latest": true` on a day plan sizes only the latest complete bucket
+  (the latest with traffic and at least 0.8 of the median cycles a bucket),
+  as the whole window's plan sizes it. The panel asks for it first, so its
+  figures for now appear before the full plan lands.
 - The budget is checked between figures, so a plan can run past it by one
   figure, normally milliseconds.
 - A size's search is not under the budget; only the plan it answers with is.

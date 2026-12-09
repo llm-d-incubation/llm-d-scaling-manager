@@ -715,7 +715,7 @@ func (s *Server) report(ctx context.Context, req ReportRequest) (*ReportResponse
 	defer cancel()
 	out, err := rep.Report(bctx, q)
 	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil && errors.Is(context.Cause(bctx), errPlanBudget) {
-		return nil, BudgetError{Budget: s.planBudget}
+		return nil, BudgetError{Budget: s.planBudget, Advice: budgetWindowAdvice}
 	}
 	if err != nil {
 		return nil, err

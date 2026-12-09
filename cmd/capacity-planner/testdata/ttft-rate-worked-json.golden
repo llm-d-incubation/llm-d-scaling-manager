@@ -192,10 +192,10 @@
       "results": {
         "rate": {
           "answer": {
-            "value": 0.14630487635645562,
+            "value": 0.1463048763565973,
             "unit": "r/s",
             "basis": {
-              "fill": 0.0028490149765435435,
+              "fill": 0.0028490149765463203,
               "kneeRate": 12.965103139599472,
               "floor": 0.19685177889786526,
               "uncapped": 0,
@@ -203,7 +203,7 @@
                 "TTFT"
               ],
               "tier": "ols",
-              "prefillOnlyRate": 0.14630487635645562
+              "prefillOnlyRate": 0.1463048763565973
             },
             "flags": [
               "UnvalidatedTTFT",
@@ -220,8 +220,8 @@
               "AssumedPoissonArrivals"
             ],
             "sensitivity": {
-              "lo": 0.14630487635645562,
-              "hi": 1.4981188724920629,
+              "lo": 0.1463048763565973,
+              "hi": 1.4981188724931889,
               "refused": "TargetBelowFloor"
             },
             "validation": {
@@ -239,7 +239,7 @@
       "results": {
         "rate": {
           "answer": {
-            "value": 0.14630487635645562,
+            "value": 0.1463048763565973,
             "unit": "r/s",
             "basis": {
               "fill": 0,
@@ -268,8 +268,8 @@
               "BatchBeyondFit"
             ],
             "sensitivity": {
-              "lo": 0.14630487635645562,
-              "hi": 1.4981188724920629,
+              "lo": 0.1463048763565973,
+              "hi": 1.4981188724931889,
               "refused": "TargetBelowFloor"
             },
             "validation": {

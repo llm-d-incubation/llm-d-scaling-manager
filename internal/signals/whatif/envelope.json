@@ -438,8 +438,8 @@
         "minKneeShare": 0.825,
         "maxKneeShare": 0.875
       },
-      "errorLo": 0.0033614330780102897,
-      "errorHi": 0.06236491769769503,
+      "errorLo": 0.003361433077649023,
+      "errorHi": 0.06236491769782315,
       "spread": "bracket",
       "readings": 1
     },
@@ -498,8 +498,8 @@
         "minKneeShare": 0.825,
         "maxKneeShare": 0.875
       },
-      "errorLo": 0.0033614330780102897,
-      "errorHi": 0.06236491769769503,
+      "errorLo": 0.0033614330779885293,
+      "errorHi": 0.06236491769780872,
       "spread": "bracket",
       "readings": 1
     },
@@ -558,7 +558,7 @@
         "minKneeShare": 0.825,
         "maxKneeShare": 0.875
       },
-      "errorHi": -0.05558774186800042,
+      "errorHi": -0.05558774186826365,
       "spread": "one-sided",
       "readings": 1
     },
@@ -617,7 +617,7 @@
         "minKneeShare": 0.825,
         "maxKneeShare": 0.875
       },
-      "errorHi": -0.05558774186800042,
+      "errorHi": -0.055587741868196594,
       "spread": "one-sided",
       "readings": 1
     },
@@ -676,7 +676,7 @@
         "minKneeShare": 0.74,
         "maxKneeShare": 0.875
       },
-      "errorHi": 0.00014356289967265567,
+      "errorHi": 0.00014356289953232348,
       "spread": "one-sided",
       "readings": 2
     },
@@ -857,10 +857,10 @@
         "minKneeShare": 0.377,
         "maxKneeShare": 0.847
       },
-      "errorLo": -0.09432550999897249,
-      "errorHi": 0.047642552612422895,
-      "errorMin": -0.09432550999897249,
-      "errorMax": 0.047642552612422895,
+      "errorLo": -0.0943255099989534,
+      "errorHi": 0.04764255261244177,
+      "errorMin": -0.0943255099989534,
+      "errorMax": 0.04764255261244177,
       "spread": "min-max",
       "readings": 12,
       "levels": 6
@@ -920,10 +920,10 @@
         "minKneeShare": 0.377,
         "maxKneeShare": 0.847
       },
-      "errorLo": -0.10074667449334829,
-      "errorHi": 0.043623431239583565,
-      "errorMin": -0.10074667449334829,
-      "errorMax": 0.043623431239583565,
+      "errorLo": -0.10074667449335539,
+      "errorHi": 0.04362343123956802,
+      "errorMin": -0.10074667449335539,
+      "errorMax": 0.04362343123956802,
       "spread": "min-max",
       "readings": 12,
       "levels": 6
@@ -1046,10 +1046,10 @@
         "minKneeShare": 0.4,
         "maxKneeShare": 0.9
       },
-      "errorLo": 0.04058570781535531,
-      "errorHi": 1.5204299442366174,
-      "errorMin": 0.04058570781535531,
-      "errorMax": 1.5204299442366174,
+      "errorLo": 0.04058570781538662,
+      "errorHi": 1.5204299442366995,
+      "errorMin": 0.04058570781538662,
+      "errorMax": 1.5204299442366995,
       "spread": "min-max",
       "readings": 12,
       "levels": 6
@@ -1109,10 +1109,10 @@
         "minKneeShare": 0.4,
         "maxKneeShare": 0.9
       },
-      "errorLo": -0.0324760509558123,
-      "errorHi": 1.7110341820241435,
-      "errorMin": -0.0324760509558123,
-      "errorMax": 1.7110341820241435,
+      "errorLo": -0.03247605095581607,
+      "errorHi": 1.7110341820241706,
+      "errorMin": -0.03247605095581607,
+      "errorMax": 1.7110341820241706,
       "spread": "min-max",
       "readings": 12,
       "levels": 6
@@ -1235,10 +1235,10 @@
         "minKneeShare": 0.4,
         "maxKneeShare": 0.85
       },
-      "errorLo": 0.2565728234697011,
-      "errorHi": 1.6424474406586205,
-      "errorMin": 0.2565728234697011,
-      "errorMax": 1.6424474406586205,
+      "errorLo": 0.2565728234697151,
+      "errorHi": 1.6424474406586862,
+      "errorMin": 0.2565728234697151,
+      "errorMax": 1.6424474406586862,
       "spread": "min-max",
       "readings": 9,
       "levels": 6
@@ -1298,10 +1298,10 @@
         "minKneeShare": 0.4,
         "maxKneeShare": 0.85
       },
-      "errorLo": 0.3141968348559303,
-      "errorHi": 1.8416827402379954,
-      "errorMin": 0.3141968348559303,
-      "errorMax": 1.8416827402379954,
+      "errorLo": 0.314196834855913,
+      "errorHi": 1.841682740237975,
+      "errorMin": 0.314196834855913,
+      "errorMax": 1.841682740237975,
       "spread": "min-max",
       "readings": 9,
       "levels": 6
@@ -1592,7 +1592,7 @@
       "figures": 136,
       "cell": "M=moe-ep",
       "wide": true,
-      "heldOutCoverage": 1.0
+      "heldOutCoverage": 1
     },
     {
       "source": "trend",
@@ -1604,7 +1604,7 @@
       "statistic": "mean",
       "cell": "M=moe-ep",
       "wide": true,
-      "heldOutCoverage": 1.0
+      "heldOutCoverage": 1
     },
     {
       "source": "trend",
@@ -1616,7 +1616,7 @@
       "statistic": "p50",
       "cell": "M=moe-ep",
       "wide": true,
-      "heldOutCoverage": 1.0
+      "heldOutCoverage": 1
     },
     {
       "source": "trend",
@@ -1628,7 +1628,7 @@
       "statistic": "p90",
       "cell": "M=moe-ep",
       "wide": true,
-      "heldOutCoverage": 1.0
+      "heldOutCoverage": 1
     },
     {
       "source": "trend",
@@ -1640,7 +1640,7 @@
       "statistic": "p95",
       "cell": "M=moe-ep",
       "wide": true,
-      "heldOutCoverage": 1.0
+      "heldOutCoverage": 1
     },
     {
       "source": "trend",
@@ -1755,7 +1755,7 @@
       "figures": 912,
       "cell": "M=moe-ep",
       "wide": true,
-      "heldOutCoverage": 1.0
+      "heldOutCoverage": 1
     },
     {
       "source": "trend",
@@ -1767,7 +1767,7 @@
       "statistic": "mean",
       "cell": "M=moe-ep",
       "wide": true,
-      "heldOutCoverage": 1.0
+      "heldOutCoverage": 1
     },
     {
       "source": "trend",
@@ -1779,7 +1779,7 @@
       "statistic": "p50",
       "cell": "M=moe-ep",
       "wide": true,
-      "heldOutCoverage": 1.0
+      "heldOutCoverage": 1
     },
     {
       "source": "trend",
@@ -1791,7 +1791,7 @@
       "statistic": "p90",
       "cell": "M=moe-ep",
       "wide": true,
-      "heldOutCoverage": 1.0
+      "heldOutCoverage": 1
     },
     {
       "source": "trend",
@@ -1803,7 +1803,7 @@
       "statistic": "p95",
       "cell": "M=moe-ep",
       "wide": true,
-      "heldOutCoverage": 1.0
+      "heldOutCoverage": 1
     },
     {
       "source": "trend",
@@ -1985,7 +1985,7 @@
     {
       "source": "bound",
       "family": "ttft",
-      "logQuantile": 0.0,
+      "logQuantile": 0,
       "coverage": 0.8,
       "clusters": 16,
       "figures": 572,
@@ -1996,7 +1996,7 @@
     {
       "source": "bound",
       "family": "ttft",
-      "logQuantile": 0.0,
+      "logQuantile": 0,
       "coverage": 0.8,
       "clusters": 17,
       "figures": 586,
@@ -2007,7 +2007,7 @@
     {
       "source": "bound",
       "family": "ttft",
-      "logQuantile": 0.0,
+      "logQuantile": 0,
       "coverage": 0.8,
       "clusters": 17,
       "figures": 586,
@@ -2054,7 +2054,7 @@
     {
       "source": "bound",
       "family": "ttft",
-      "logQuantile": 0.0,
+      "logQuantile": 0,
       "coverage": 0.8,
       "clusters": 2,
       "figures": 263,
@@ -2093,7 +2093,7 @@
     {
       "source": "bound",
       "family": "ttft",
-      "logQuantile": 0.0,
+      "logQuantile": 0,
       "coverage": 0.8,
       "clusters": 15,
       "figures": 1245,
@@ -2104,7 +2104,7 @@
     {
       "source": "bound",
       "family": "ttft",
-      "logQuantile": 0.0,
+      "logQuantile": 0,
       "coverage": 0.8,
       "clusters": 14,
       "figures": 309,
@@ -2116,7 +2116,7 @@
     {
       "source": "bound",
       "family": "ttft",
-      "logQuantile": 0.0,
+      "logQuantile": 0,
       "coverage": 0.8,
       "clusters": 15,
       "figures": 323,
@@ -2128,7 +2128,7 @@
     {
       "source": "bound",
       "family": "ttft",
-      "logQuantile": 0.0,
+      "logQuantile": 0,
       "coverage": 0.8,
       "clusters": 15,
       "figures": 323,
@@ -2349,7 +2349,7 @@
       "statistic": "mean",
       "cell": "M=unknown",
       "wide": true,
-      "heldOutCoverage": 1.0
+      "heldOutCoverage": 1
     },
     {
       "source": "bound",

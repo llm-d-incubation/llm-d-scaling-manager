@@ -343,7 +343,7 @@ function panelLive(day, bt, win) {
       provided: b.actual || null, controller: c.planned || null, ctlNeeded: c.needed || null, short: c.short || null,
       ctlFrom: own ? "own" : rep ? "replayed" : "", warmUp: !!(rep && b.controllerReplayedWarmUp),
       ctlLat: {ttft: l.ttft || null, tpot: l.tpot || null}, planner: b.needed || null, verdict: b.verdict || "",
-      sizedBy: c.sizedBy || null, paths: c.paths || null};
+      sizedBy: c.sizedBy || null, paths: c.paths || null, measuredTTFT: b.measuredTTFT != null ? b.measuredTTFT : null};
     const ok = x => x != null && isFinite(x);
     row.lI = ok(lam) && ok(I) ? lam * I : null;
     row.C = ok(row.lI) && ok(h) ? row.lI * h : null;
@@ -1495,6 +1495,16 @@ function panelGridRequest(base, cand, rate, hasPrefill) {
     traffic: Object.assign({}, base.traffic || {}, {classes: {critical: {rate}}})});
 }
 
+// panelLatestRequest is the day plan request req scoped to the window's
+// latest complete bucket (DayPlanRequest.latest), the bucket
+// panelLastComplete reads: no controller replay, which only the whole
+// window's plan carries.
+function panelLatestRequest(req) {
+  const out = Object.assign({}, req, {latest: true});
+  delete out.controllerReplay;
+  return out;
+}
+
 // panelReadLive reads the Live window from the API: the day plan, then the
 // check of the planner, then each candidate fleet's plan at the latest
 // bucket's rate. o holds ask (the page's api), the requests dayReq, btReq
@@ -1503,8 +1513,21 @@ function panelGridRequest(base, cand, rate, hasPrefill) {
 // inputs moved on: the reading stops there), and day(d), bt(b, err) and
 // grid(g), which draw each answer as it lands. A check that fails is no
 // stop: bt gets its error, and the grid is still priced. Each grid row keeps
-// its plan. It returns false where it stopped.
+// its plan. Where o.latest(d) is given, the latest complete bucket alone
+// (panelLatestRequest) is asked first and drawn by it, so the figures of
+// now land within seconds; a failure of it is no stop, the whole window's
+// plan is asked all the same. It returns false where it stopped.
 async function panelReadLive(o) {
+  if (o.latest) {
+    let first = null;
+    try {
+      first = await o.ask("POST", "v1/dayplan", panelLatestRequest(o.dayReq));
+    } catch (e) {
+      if (e && e.name === "AbortError") throw e;
+    }
+    if (!o.current()) return false;
+    if (first) o.latest(first);
+  }
   const day = await o.ask("POST", "v1/dayplan", o.dayReq);
   if (!o.current()) return false;
   o.day(day);
@@ -1531,10 +1554,26 @@ async function panelReadLive(o) {
   return panelReadGrid(o, live);
 }
 
-// panelGridLast is the bucket the candidate fleets are priced at: the
-// latest that served traffic and was sized, or null.
+// panelLastComplete is the live point, the one bucket every "now" figure
+// of the panel is read from (the Live cards, the candidate fleets, the
+// What-if start and its live point): the latest bucket that served traffic,
+// was sized and is complete, its cycles at least 0.8 of the window's usual
+// bucket (the median), so a newest bucket only partly read is never the
+// point; the latest with traffic where no bucket says how many cycles it
+// holds. Null where none served traffic.
+function panelLastComplete(live) {
+  const rows = ((live && live.traffic) || []).filter(r => r.lambda > 0 && r.provided);
+  const n = rows.map(r => r.samples).filter(x => x > 0).sort((a, b) => a - b);
+  if (!n.length) return rows.length ? rows[rows.length - 1] : null;
+  const med = n[Math.floor(n.length / 2)];
+  for (let i = rows.length - 1; i >= 0; i--) if (rows[i].samples >= 0.8 * med) return rows[i];
+  return rows.length ? rows[rows.length - 1] : null;
+}
+
+// panelGridLast is the bucket the candidate fleets are priced at: the live
+// point (panelLastComplete), or null.
 function panelGridLast(live) {
-  return [...live.traffic].reverse().find(r => r.lambda > 0 && r.provided) || null;
+  return panelLastComplete(live);
 }
 
 // panelGridKey names the candidate fleets live prices and the rate they

@@ -297,7 +297,7 @@
         },
         "ttft": {
           "answer": {
-            "value": 0.5782152421714026,
+            "value": 0.5782152421714005,
             "unit": "s",
             "basis": {
               "fill": 0,
@@ -321,9 +321,9 @@
               "OutputSpreadUnread"
             ],
             "parts": {
-              "independent": 0.4011397469122059,
-              "pooled": 0.5099756446488857,
-              "decodeShare": 0.07611507361925796,
+              "independent": 0.4011397469121922,
+              "pooled": 0.5099756446489068,
+              "decodeShare": 0.07611507423025217,
               "engineWait": 0.04838660753578518,
               "kvPullWait": 0,
               "kvPullUtilization": 0,
@@ -341,8 +341,8 @@
               "decodeKnee": 12.965103139599472
             },
             "sensitivity": {
-              "lo": 0.4781695954673098,
-              "hi": 0.7318054390471049
+              "lo": 0.47816959546730203,
+              "hi": 0.7318054390471376
             },
             "validation": {
               "validated": false,

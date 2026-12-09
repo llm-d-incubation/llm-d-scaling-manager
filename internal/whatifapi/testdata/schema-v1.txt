@@ -1864,6 +1864,7 @@ dayPlanRequest.controllerReplay string
 dayPlanRequest.experimentalModels boolean
 dayPlanRequest.headroom number
 dayPlanRequest.inputsId string
+dayPlanRequest.latest boolean
 dayPlanRequest.lead object
 dayPlanRequest.lead.decode number
 dayPlanRequest.lead.prefill number
