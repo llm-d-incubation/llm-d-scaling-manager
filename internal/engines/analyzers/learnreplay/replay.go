@@ -146,6 +146,8 @@ func build(start learnrec.Start, now time.Time, opts Options, rec *learnrec.Reco
 			// P1's prefill estimates from the replay's saturation analyzer,
 			// on the replay's clock, as the engine hands it its own.
 			WithPrefillEstimates(r.sat).
+			// The decode eps the saturation analyzer pools (C38).
+			WithStepShares(r.sat).
 			// The v2 learners refit at the controller's cadence, in the
 			// foreground: a background refit would land on whichever cycle
 			// it finished by, and a foreground one is not timed against

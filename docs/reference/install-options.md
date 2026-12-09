@@ -1165,6 +1165,19 @@ What happens to each variant in the seed:
   are kept, and the seed's are not read (`seedSkipped` on the `seed restored`
   line).
 
+The seed also carries the earlier run's decode windows (`priorWindows`). They
+are keyed by accelerator, GPU count and model, not by engine configuration,
+so they are installed whatever the variant runs. A decode variant on the same
+hardware prices two things on them: how much faster a step running one
+sequence is than the batched step, and the latency line it starts from
+before it has fitted its own. Each takes the median of at least two windows:
+the step on the same hardware only, the starting line on the same hardware
+or else on any. With no seed, neither changes. In the controller both are
+read only under switches that are off by default (`slo-tpot-analytic-tail`,
+`decode-at-planner-fill`, `decode-class-prior`); the capacity planner, which
+runs them on, reads them from a recording of a seeded controller. A controller's own windows, which its
+snapshot keeps, never price that controller: only another run's do.
+
 A seed holds fitted figures only. It never carries lower bounds, forget
 marks, or windows put aside for a rollback. Its entries age like the
 snapshot's, from the clocks they were written with: make the seed shortly

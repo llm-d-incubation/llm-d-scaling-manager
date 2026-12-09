@@ -584,16 +584,37 @@
             }
           ],
           "tpotMean": {
-            "refused": {
-              "reason": "Saturated",
-              "detail": "rate 42.64 r/s at or above the knee 42.64 r/s, bound by fit top"
-            }
+            "value": 0.01946463917056629,
+            "unit": "s",
+            "band": {
+              "lo": 0.009596716305275704,
+              "hi": 0.031659877640290324,
+              "blocks": 31,
+              "calibration": {
+                "cell": "M=unknown",
+                "statistic": "mean",
+                "logQuantile": 0.4747,
+                "coverage": 0.8,
+                "heldOutCoverage": 0.801,
+                "clusters": 16,
+                "figures": 610,
+                "calibration": "class"
+              }
+            },
+            "floor": 0.003072972705812775,
+            "flags": [
+              "LatencyAtLeast",
+              "AnsweredRefusal",
+              "RefusedSaturated",
+              "LineNearGate",
+              "AssumedShape"
+            ]
           },
           "tpotPercentile": {
             "statistic": "p90",
             "refused": {
-              "reason": "Saturated",
-              "detail": "rate 42.64 r/s at or above the knee 42.64 r/s, bound by fit top",
+              "reason": "TPOTBucketTooWide",
+              "detail": "the decode step is host-bound (the line's intercept and floor at most 3.07 ms, under 5 ms) and the router's TPOT histogram's q bucket is coarse: its tail is host jitter the line does not model, and the bucket grid would set the percentile; pass --assume-tpot-ratio for a flagged answer, or ask for the mean",
               "flags": [
                 "CoarseTPOTBucket",
                 "HostBoundTPOTTail"
@@ -625,10 +646,31 @@
             },
             "tpot": {
               "statistic": "mean",
-              "refused": {
-                "reason": "Saturated",
-                "detail": "rate 42.64 r/s at or above the knee 42.64 r/s, bound by fit top"
-              }
+              "value": 0.01946463917056629,
+              "unit": "s",
+              "band": {
+                "lo": 0.009596716305275704,
+                "hi": 0.031659877640290324,
+                "blocks": 31,
+                "calibration": {
+                  "cell": "M=unknown",
+                  "statistic": "mean",
+                  "logQuantile": 0.4747,
+                  "coverage": 0.8,
+                  "heldOutCoverage": 0.801,
+                  "clusters": 16,
+                  "figures": 610,
+                  "calibration": "class"
+                }
+              },
+              "floor": 0.003072972705812775,
+              "flags": [
+                "LatencyAtLeast",
+                "AnsweredRefusal",
+                "RefusedSaturated",
+                "LineNearGate",
+                "AssumedShape"
+              ]
             },
             "mark": "saturated"
           }
@@ -811,6 +853,9 @@
         "PromptSpreadAbovePeak",
         "CoarseTPOTBucket",
         "HostBoundTPOTTail",
+        "LatencyAtLeast",
+        "AnsweredRefusal",
+        "RefusedSaturated",
         "MeasuredFillAbovePriced"
       ],
       "assumed": [

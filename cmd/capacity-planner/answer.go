@@ -912,7 +912,7 @@ func (f *answerFlags) decodeVariants(st *learnreplay.State) ([]pricedVariant, er
 		}
 		perRank := pv.perRank
 		pv.decode = whatif.Decode{
-			Line: vs.Line, Band: band, CapacityTokens: busiestRankCapacity(vs), SaturatedKV: busiestRankSaturatedKV(vs),
+			Line: pv.stepShareLine(), Band: band, CapacityTokens: busiestRankCapacity(vs), SaturatedKV: busiestRankSaturatedKV(vs),
 			Resources:    vs.Resources,
 			KVPerRequest: pv.residentKV(), OutputTokens: pv.shape.AvgOutputTokens,
 			ReplicaCap: perRank * int64(max(vs.Ranks, 1)), Replicas: replicas, Tier: vs.Tier,
@@ -925,6 +925,8 @@ func (f *answerFlags) decodeVariants(st *learnreplay.State) ([]pricedVariant, er
 			// within it of the floor is refused (TargetNearFloor), as the
 			// controller refuses it on the same reading.
 			FloorError: itl.LineError(vs.Readings.All, vs.Line),
+			// The eps the analyzer pools over a seed's windows (C38).
+			SingleStepShare: vs.StepShare,
 		}
 		pv.decode.Context = pv.contextFit()
 		if st.DecodeResidencePull && domain.CanonicalRole(vs.Role) == domain.RoleDecode && slices.ContainsFunc(st.Variants, func(v learnreplay.VariantState) bool {

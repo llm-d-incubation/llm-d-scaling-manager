@@ -130,6 +130,7 @@ var notOnTheTTFTPath = map[string]string{
 	"FallbackLawShort":              "planner only: prefill-law-short-gate is off from the analyzer's constructor",
 	"FallbackSinglePrompt":          "planner only: prefill-law-short-gate is off from the analyzer's constructor",
 	"AssumedShape":                  "decode question: the shape assumed",
+	"AnalyticTPOTTail":              "TPOT: a percentile priced on the analytic tail (slo-tpot-analytic-tail)",
 	"AssumedTPOTRatio":              "TPOT",
 	"BorrowedLine":                  "decode line",
 	"CoarseTPOTBucket":              "TPOT",

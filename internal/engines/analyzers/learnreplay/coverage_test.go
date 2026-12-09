@@ -117,7 +117,12 @@ var reviewed = map[reflect.Type]buckets{
 			// engine asks for their series (resource_knees.go), and the KV
 			// transfer's row and floor (kv_transfer.go).
 			"MeasuredK2", "PricingBatchCapAt", "ResourceModels", "ReadsContainerResources",
-			"KVTransfer", "KVTransferRow", "KVTransferFloor", "ReadsKVTransfer"},
+			"KVTransfer", "KVTransferRow", "KVTransferFloor", "ReadsKVTransfer",
+			// The decode windows' pool (step_share_pool.go): the eps and the
+			// class prior priced on a seed's windows, the variant's hardware
+			// and the windows themselves. Each copies under the pool's lock
+			// and changes nothing.
+			"StepShare", "PooledClassPrior", "HardwareKey", "SeededWindows"},
 		// WithSettleView hands k2 the engine's settle tracker; the replay hands
 		// it its own, observed from the settle events (settle.go).
 		builders: []string{"WithHorizons", "WithOptimizationInterval", "WithClock", "WithRecorder", "WithSettleView"},
@@ -153,13 +158,15 @@ var reviewed = map[reflect.Type]buckets{
 		// replay hands it its own, as it does k2's (settle.go).
 		// WithPrefillEstimates hands it the saturation analyzer's prefill
 		// estimates; the replay hands it its own saturation analyzer.
+		// WithStepShares hands it the saturation analyzer's decode eps, as
+		// WithPrefillEstimates does its estimates.
 		// WithModelRefits sets the v2 learners' refit cadence: the replay
 		// refits in the foreground, on the recording's clock; ModelV2At sets
 		// its own. WithRouter swaps the router's latency source; the
 		// controller replay serves it the recorded latency
 		// (ControllerReplay.ServeRouter).
 		builders: []string{"WithClock", "WithStateTimeout", "WithSlopeHoldFor", "WithRecorder", "WithSettleView",
-			"WithOptimizationInterval", "WithPrefillEstimates", "WithModelRefits", "WithRouter"},
+			"WithOptimizationInterval", "WithPrefillEstimates", "WithStepShares", "WithModelRefits", "WithRouter"},
 		seams: []string{"SetSwitchesForReplay"},
 	},
 	reflect.TypeFor[*throughput.ThroughputAnalyzer](): {

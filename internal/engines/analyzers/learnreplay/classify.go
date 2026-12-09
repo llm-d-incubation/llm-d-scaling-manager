@@ -183,7 +183,9 @@ func rename(category string) rule { return rule{classRename, category} }
 var valueRules = map[string]rule{
 	"Namespace": rename("ns"), "DonorNamespace": rename("ns"), "ControllerNamespace": rename("ns"),
 	"BorrowNamespaces": rename("ns"), "ClusterNamespaces": rename("ns"), "Exclude": rename("ns"),
-	"ModelID": rename("model"), "ModelName": rename("model"), "ModelPath": rename("model"),
+	// A pooled decode window's model is a model id. Its run is named by a
+	// time (saturation.PriorWindowSnapshot.RunStart), which the export keeps.
+	"ModelID": rename("model"), "ModelName": rename("model"), "ModelPath": rename("model"), "PriorWindows.Model": rename("model"),
 	// Variant and Donor hold a composite key in some events.
 	"VariantName": rename("variant"), "Variants": rename("variant"),
 	"Variant": {classComposite, "variant"}, "Donor": {classComposite, "variant"},

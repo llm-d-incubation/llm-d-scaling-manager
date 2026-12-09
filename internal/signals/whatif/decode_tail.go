@@ -3,6 +3,8 @@ package whatif
 import (
 	"fmt"
 	"math"
+
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/itl"
 )
 
 // The analytic decode tail (docs/plans/engine/model-port-1208.md, components
@@ -29,10 +31,19 @@ import (
 // per-request logit spread) solved so its mean is Accepted, and a request's
 // own acceptance has the binomial spread of its out / (1 + Accepted) steps.
 //
-// The margin m_q (C31) is sized to the replica decision: the least margin for
+// The margin m_q is sized to the replica decision: the least margin for
 // which a residual flips at most 2 % of replica questions to too few.
 // RatioAt applies it, so the existing fill search solves
 // T = SLO / (R_q exp(m_q)) at the target.
+//
+// C36 (adopted 2026-12-08, replacing C31): one mean for the forward and the
+// inverse. The tail at fleet rate lam is M(lam) R_q exp(m), M the Decode's
+// own mean at the fill the rate sets (its line, held-before residence and
+// slot cap), R_q read at the sequences that fill holds. The forward (the
+// TPOT at a load) prices it at m = 0 (Centre); the inverse (the rate, or
+// the replicas, that meet an SLO) at m_q, so a replica answer is the root
+// of the forward prediction with the margin. Past the slots the forward is
+// the saturation latency, flagged (SLOAtReplicas).
 
 // Constants of the speculative tail (R8-T, calibrated on the lab MTP runs).
 const (
@@ -47,10 +58,11 @@ const (
 // first position's is 0); a position past the last takes the last.
 var SpecTailDecay = [...]float64{0.0, -5.430295577890616, -2.282208319030815}
 
-// The C31 tail margins, ln units, by percentile.
+// The C36 tail margins, ln units, by percentile (dt36 calibration on the
+// K-A runs; C31's were 0.0265 and 0.065).
 const (
-	TailMarginP90 = 0.0265
-	TailMarginP95 = 0.065
+	TailMarginP90 = 0.044
+	TailMarginP95 = 0.0535
 )
 
 // AnalyticTPOTTail marks a TPOT percentile priced on the analytic tail
@@ -209,7 +221,7 @@ func acceptComponents(k int, accepted, outputTokens float64) (centres, weights [
 	return centres, weights
 }
 
-// AnalyticTail is R_q of a decode pod, read at its KV fill, with the C31
+// AnalyticTail is R_q of a decode pod, read at its KV fill, with the C36
 // margin. A TPOTRatio carrying one prices its percentile on it (TPOTRatio.At),
 // so the fill search of the existing decode model solves
 // ITL(k) R_q(k) exp(m_q) = SLO.
@@ -230,17 +242,22 @@ type AnalyticTail struct {
 	OutputTokens float64
 	// Spec is the engine's speculative decode; zero for none.
 	Spec SpecDecode
+	// SingleStepShare is the decode's eps (Decode.SingleStepShare): the
+	// mean step at fill k is LineB (1 - eps pi1(n)) + LineA k, n the running
+	// sequences there. The share u stays on the batched LineB, as the C38
+	// reference reads it.
+	SingleStepShare float64
 }
 
 // NewAnalyticTail is the tail of d's pod for percentile q, at the asked
-// running-sequence size tokensPerSeq and output outputTokens, with the C31
+// running-sequence size tokensPerSeq and output outputTokens, with the C36
 // margin.
 func NewAnalyticTail(d Decode, q, tokensPerSeq, outputTokens float64, spec SpecDecode) AnalyticTail {
 	return AnalyticTail{
 		Q: q, Margin: TailMargin(q),
 		LineA: d.Line.A, LineB: d.Line.B,
 		CapacityTokens: d.CapacityTokens, TokensPerSeq: tokensPerSeq,
-		OutputTokens: outputTokens, Spec: spec,
+		OutputTokens: outputTokens, Spec: spec, SingleStepShare: d.SingleStepShare,
 	}
 }
 
@@ -253,6 +270,13 @@ func (t AnalyticTail) check() *Unanswerable {
 		return &u
 	}
 	return nil
+}
+
+// Centre is t at m = 0: the forward's tail (C36), where the margin belongs
+// to the replica answer, not to the latency predicted at a load.
+func (t AnalyticTail) Centre() AnalyticTail {
+	t.Margin = 0
+	return t
 }
 
 // Valid reports whether the tail can price a percentile: q in (0, 1), a
@@ -284,11 +308,7 @@ func (t AnalyticTail) RatioAt(k float64) float64 {
 // agree.
 func (t AnalyticTail) MeanFor(slo float64) float64 {
 	at := func(T float64) float64 {
-		k := 0.0
-		if T > t.LineB {
-			k = (T - t.LineB) / t.LineA
-		}
-		return T * t.RatioAt(k)
+		return T * t.RatioAt(t.fillOf(T))
 	}
 	lo, hi := 0.0, slo/t.RatioAt(0)
 	for range 64 {
@@ -314,5 +334,49 @@ func (t AnalyticTail) MeanFor(slo float64) float64 {
 // Floor is L_floor, the least percentile TPOT any count reaches: the step's
 // fixed cost with no co-resident load, times R_q there and the margin.
 func (t AnalyticTail) Floor() float64 {
-	return t.LineB * t.RatioAt(0)
+	return t.meanAt(0) * t.RatioAt(0)
+}
+
+// meanAt is the mean step at fill k: LineB + LineA k, less the
+// single-sequence share's saving (SingleStepShare) at the sequences there.
+func (t AnalyticTail) meanAt(k float64) float64 {
+	m := t.LineB + t.LineA*k
+	if t.SingleStepShare != 0 {
+		m -= t.LineB * t.SingleStepShare * itl.SingleStepFraction(t.running(k))
+	}
+	return m
+}
+
+// fillOf is the fill the mean step sits at: (mean - LineB)/LineA, 0 under
+// the floor; with a single-sequence share the mean is not linear in the
+// fill, and the fill is bisected (meanAt rises with k: pi1 falls).
+func (t AnalyticTail) fillOf(mean float64) float64 {
+	if t.SingleStepShare == 0 {
+		if mean > t.LineB {
+			return (mean - t.LineB) / t.LineA
+		}
+		return 0
+	}
+	if !(mean > t.meanAt(0)) {
+		return 0
+	}
+	lo, hi := 0.0, max((mean-t.LineB*(1-t.SingleStepShare))/t.LineA, 0)
+	for range 64 {
+		if t.meanAt(hi) >= mean {
+			break
+		}
+		lo, hi = hi, 2*hi+1e-12
+	}
+	for range 200 {
+		mid := 0.5 * (lo + hi)
+		if mid == lo || mid == hi {
+			break
+		}
+		if t.meanAt(mid) < mean {
+			lo = mid
+		} else {
+			hi = mid
+		}
+	}
+	return 0.5 * (lo + hi)
 }

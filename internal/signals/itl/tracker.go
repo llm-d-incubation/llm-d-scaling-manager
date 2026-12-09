@@ -162,6 +162,10 @@ type Reading struct {
 	// was read from a floor: this cycle when it was, zero when unknown.
 	FloorBHeld bool
 	FloorBAt   time.Time
+	// StepMoments is what a full fit (TierOLS) read, for the fit again at
+	// a known single-sequence share (StepMoments.LineAt); zero for any
+	// other line, or where a reading it read did not read its sequences.
+	StepMoments StepMoments
 
 	// What the window was offered this cycle, by why a row was turned away.
 	// Offered counts the readings the window kept; BelowBand those it dropped
@@ -424,8 +428,8 @@ func (t *Tracker) Observe(key, variant string, rows []domain.ReplicaMetrics, adm
 					st = &Evidence{}
 					t.belowBand[key] = st
 				}
-				// The tracker does not read a reading's sequences yet: 0 is
-				// "not read" (BelowBandByCount).
+				// The floor is not kept by its sequences here: 0 is "not
+				// read" (BelowBandByCount).
 				st.KeepBelowBand(Observation{K: k, ITLSec: rm.AvgITL, Timestamp: now, pod: rm.PodName}, 0)
 			}
 		case k > hi && !adm.atSequenceCap(rm):
@@ -447,7 +451,11 @@ func (t *Tracker) Observe(key, variant string, rows []domain.ReplicaMetrics, adm
 			// Add drops nothing the cases above let through but a k above a
 			// full cache, which the collector never reports; counted as
 			// above the band all the same.
-			if w.add(Observation{K: k, ITLSec: rm.AvgITL, Timestamp: now, settling: settling, pod: rm.PodName, tokens: adm.readingTokens(rm)}) {
+			// Each reading carries the sequences its replica ran
+			// (RowSequences), for the single-sequence share's refit.
+			seqs := adm.RowSequences(rm)
+			if w.add(Observation{K: k, ITLSec: rm.AvgITL, Timestamp: now, settling: settling, pod: rm.PodName, tokens: adm.readingTokens(rm),
+				Sequences: seqs}) {
 				r.AboveBand++
 			} else {
 				r.Offered++
@@ -457,7 +465,7 @@ func (t *Tracker) Observe(key, variant string, rows []domain.ReplicaMetrics, adm
 				}
 				switch {
 				case steady:
-					sw.add(Observation{K: k, ITLSec: rm.AvgITL, Timestamp: now, pod: rm.PodName, tokens: adm.readingTokens(rm)})
+					sw.add(Observation{K: k, ITLSec: rm.AvgITL, Timestamp: now, pod: rm.PodName, tokens: adm.readingTokens(rm), Sequences: seqs})
 				case settling:
 					r.Unsteady++
 					r.Settling++
@@ -573,6 +581,7 @@ func (t *Tracker) Observe(key, variant string, rows []domain.ReplicaMetrics, adm
 			t.mu.Unlock()
 		}
 		r.Model, r.Tier = c.model, TierOLS
+		r.StepMoments = FitMoments(c.read)
 		r.FitRows, r.FitPods = len(c.read), fitPods(c.read)
 		return r
 	}
@@ -638,6 +647,21 @@ func (t *Tracker) Observe(key, variant string, rows []domain.ReplicaMetrics, adm
 	r.FloorBAt = floorBAt
 	r.FitRows, r.FitPods = len(c.read), fitPods(c.read)
 	return r
+}
+
+// RowSequences is the sequences rm's replica ran: the package's
+// RowSequences at the admission's drafts for a row read per step; for a
+// row read per accepted token (PerTokenRows) its ITL is already the step
+// over the tokens it accepts, so the token rate times it is the count,
+// with no draft division again. The saturation analyzer's sequence axis
+// reads its rows by it too, so the line by fill and the eps window count
+// a row's sequences alike.
+func (adm Admission) RowSequences(rm domain.ReplicaMetrics) float64 {
+	if adm.PerTokenRows {
+		rm.SpecAcceptedPerStepKnown = false
+		return RowSequences(rm, 0)
+	}
+	return RowSequences(rm, adm.Drafts)
 }
 
 // heldFloorB is the B key's last pinned fit was pinned through when that was
@@ -959,6 +983,9 @@ type Refitted struct {
 	// Reading.PinnedAtBPrior), and PriorBeyondReadings its
 	// Reading.PriorBeyondReadings.
 	PinnedAtLeastITL, PinnedAtBPrior, PriorBeyondReadings bool
+	// StepMoments is Reading.StepMoments of the refit: a full fit's (TierOLS)
+	// moments, zero for any other line.
+	StepMoments StepMoments
 }
 
 // Refit reruns Observe's choice of fit (chooseFit) on readings a key's
@@ -988,6 +1015,9 @@ func Refit(obs, steady []Observation, baseline float64, minSettled int, oneSided
 	fullFit := oneSided.setReady(steady) || (oneSided.OLSLatched && oneSided.clearReady(steady))
 	c := chooseFit(obs, steady, fullFit, baseline, minSettled)
 	out := Refitted{Model: c.model, Tier: c.tier, Hold: c.hold, Read: c.read}
+	if c.tier == TierOLS {
+		out.StepMoments = FitMoments(c.read)
+	}
 	if oneSided.OneSidedAboveKSat && c.tier == TierPinnedB {
 		var raised, beyond bool
 		out.Model, _, raised, beyond = oneSidedLine(c, baseline, oneSided)

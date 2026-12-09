@@ -199,6 +199,13 @@ type LearnedState struct {
 	// sets it on what it reads from the seed ConfigMap; an export never
 	// does.
 	Seed bool `json:"seed,omitempty" learnrec:"omitzero"`
+	// PriorWindows is the decode windows C38 and C39 pool (step_share_pool.go):
+	// the analyzer's own, aged by BucketRetention and bounded. They are not
+	// per variant: a window is keyed by its hardware and run, and pools
+	// across configurations, so it is installed with no configuration check.
+	// From a seed they are the windows priced; from the analyzer's own
+	// snapshot they are its own, written again and never priced.
+	PriorWindows []PriorWindowSnapshot `json:"priorWindows,omitempty" learnrec:"omitzero"`
 }
 
 // seedable is s with only what a seed may carry: the fitted figures, their
@@ -380,6 +387,8 @@ func restoredLineShape(s LineShapeSnapshot, now time.Time) lineShape {
 type RestoreReport struct {
 	// Installed now: the shared ITL lines, whose key is the configuration.
 	ITLLines int
+	// PriorWindows is the decode windows installed (LearnedState.PriorWindows).
+	PriorWindows int `learnrec:"omitzero"`
 	// Pending: per-variant entries waiting for their variant's first cycle.
 	PendingVariants int
 	// Not restored: past their horizon, unusable values -- a clock in the
@@ -981,6 +990,7 @@ func (a *SaturationAnalyzer) exportLearnedState() LearnedState {
 		}
 		s.PriorK2[k] = PriorK2Snapshot{K2: lb.Prior, InstalledAt: at}
 	}
+	s.PriorWindows = a.exportPriorWindows(a.now(), a.horizons.BucketRetention)
 	return s
 }
 
@@ -1093,6 +1103,10 @@ func (a *SaturationAnalyzer) restoreLearnedState(s LearnedState) RestoreReport {
 			rep.ITLLines++
 		}
 	}
+
+	// The decode windows are installed now: keyed by hardware, not by a
+	// variant's configuration (step_share_pool.go).
+	rep.PriorWindows = a.restorePriorWindows(s.PriorWindows, s.Seed, now, bucketRetention)
 
 	// Forget marks are installed now: a mark is not a figure, has nothing to
 	// check against a configuration, and must be in place before the

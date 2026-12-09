@@ -43,8 +43,16 @@ func TestKneeRate_HeldAtTheFitTop(t *testing.T) {
 	if _, ok := DecodeAdmission(held, between).(Unanswerable); !ok {
 		t.Errorf("DecodeAdmission at %.4g r/s, past the held knee: want refused", between)
 	}
-	if _, ok := SLOAtReplicas(held, ReplicasQuery{Rate: between}).MeanTPOT.(Unanswerable); !ok {
-		t.Errorf("the mean TPOT at %.4g r/s, past the held knee: want refused", between)
+	// The forward never refuses: the rate is refused, and the mean TPOT is
+	// the one at the held knee's fill, flagged past the knee.
+	past := SLOAtReplicas(held, ReplicasQuery{Rate: between})
+	if _, ok := past.Rate.(Unanswerable); !ok {
+		t.Errorf("the rate %.4g r/s, past the held knee: want refused", between)
+	}
+	mean := mustAnswer(t, past.MeanTPOT)
+	near(t, "the mean TPOT past the held knee", mean.Value, held.Line.ITLAt(fill), 1e-12)
+	if !slices.Contains(mean.Flags, RefusedReason(Saturated)) {
+		t.Errorf("the mean TPOT past the held knee: flags %v, want %s", mean.Flags, RefusedReason(Saturated))
 	}
 	under := 0.5 * knee.Value
 	near(t, "the fill under the held knee", mustAnswer(t, FillAtRate(held, under)).Value,

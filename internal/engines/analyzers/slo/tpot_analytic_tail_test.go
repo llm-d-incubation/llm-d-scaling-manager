@@ -40,16 +40,16 @@ func TestTPOTAnalyticTail_MeanTarget(t *testing.T) {
 	vs := domain.VariantReplicaState{VariantName: "decode"}
 
 	a := New(nil, nil)
-	got, analytic := a.tpotMeanTarget(tpotPolicy(95), nil, vs, fleet, line, capTokens, nil, 0.030)
+	got, analytic := a.tpotMeanTarget(tpotPolicy(95), domain.AnalyzerInput{}, vs, fleet, itl.Reading{}, line, capTokens, nil, 0.030)
 	assert.False(t, analytic, "off: the percentile is priced as a mean")
 	assert.Equal(t, 0.030, got)
 
 	require.NoError(t, a.SetSwitchesForReplay(map[string]bool{SwitchTPOTAnalyticTail: true}))
-	got, analytic = a.tpotMeanTarget(tpotPolicy(0), nil, vs, fleet, line, capTokens, nil, 0.030)
+	got, analytic = a.tpotMeanTarget(tpotPolicy(0), domain.AnalyzerInput{}, vs, fleet, itl.Reading{}, line, capTokens, nil, 0.030)
 	assert.False(t, analytic, "a mean objective is priced as it is")
 	assert.Equal(t, 0.030, got)
 
-	got, analytic = a.tpotMeanTarget(tpotPolicy(95), nil, vs, fleet, line, capTokens, nil, 0.030)
+	got, analytic = a.tpotMeanTarget(tpotPolicy(95), domain.AnalyzerInput{}, vs, fleet, itl.Reading{}, line, capTokens, nil, 0.030)
 	require.True(t, analytic)
 	want := whatif.NewAnalyticTail(whatif.Decode{Line: line, CapacityTokens: capTokens}, 0.95, fleet.shape.KVreq,
 		fleet.shape.AvgOutputTokens, whatif.SpecDecode{}).MeanFor(0.030)
@@ -57,7 +57,7 @@ func TestTPOTAnalyticTail_MeanTarget(t *testing.T) {
 	assert.Less(t, got, 0.030, "the mean that meets a p95 sits below it")
 
 	// No line: the tail cannot price, the target stands.
-	got, analytic = a.tpotMeanTarget(tpotPolicy(95), nil, vs, fleet, itl.Model{}, capTokens, nil, 0.030)
+	got, analytic = a.tpotMeanTarget(tpotPolicy(95), domain.AnalyzerInput{}, vs, fleet, itl.Reading{}, itl.Model{}, capTokens, nil, 0.030)
 	assert.False(t, analytic)
 	assert.Equal(t, 0.030, got)
 }
@@ -79,12 +79,12 @@ func TestTPOTAnalyticTail_SpeculatingReadsMeasuredAcceptance(t *testing.T) {
 
 	a := New(nil, nil)
 	require.NoError(t, a.SetSwitchesForReplay(map[string]bool{SwitchTPOTAnalyticTail: true}))
-	got, analytic := a.tpotMeanTarget(tpotPolicy(95), rows, vs, fleet, line, 400000, params, 0.030)
+	got, analytic := a.tpotMeanTarget(tpotPolicy(95), domain.AnalyzerInput{ReplicaMetrics: rows}, vs, fleet, itl.Reading{}, line, 400000, params, 0.030)
 	require.True(t, analytic)
 	want := whatif.NewAnalyticTail(whatif.Decode{Line: line, CapacityTokens: 400000}, 0.95, fleet.shape.KVreq,
 		fleet.shape.AvgOutputTokens, whatif.SpecDecode{Tokens: 3, Accepted: 2.0}).MeanFor(0.030)
 	assert.InDelta(t, want, got, 1e-15)
-	steady, _ := a.tpotMeanTarget(tpotPolicy(95), nil, vs, fleet, line, 400000, nil, 0.030)
+	steady, _ := a.tpotMeanTarget(tpotPolicy(95), domain.AnalyzerInput{}, vs, fleet, itl.Reading{}, line, 400000, nil, 0.030)
 	assert.NotEqual(t, steady, got)
 }
 

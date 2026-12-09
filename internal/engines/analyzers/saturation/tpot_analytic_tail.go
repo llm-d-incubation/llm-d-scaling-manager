@@ -47,7 +47,8 @@ func (c *cycle) tpotMeanTarget(rm domain.ReplicaMetrics, kvReq, outputTokens flo
 	if rm.SpecAcceptedPerStepKnown && whatif.Finite(rm.SpecAcceptedPerStep) {
 		spec.Accepted = rm.SpecAcceptedPerStep
 	}
-	tail := whatif.NewAnalyticTail(whatif.Decode{Line: c.itlModels[rm.VariantName], CapacityTokens: capacityTokens},
+	eps := c.a.StepShare(c.input.Namespace, c.input.ModelID, rm.VariantName, c.rolesByVariant[rm.VariantName])
+	tail := whatif.NewAnalyticTail(whatif.Decode{Line: c.stepShareLine(rm.VariantName, eps), CapacityTokens: capacityTokens, SingleStepShare: eps},
 		float64(p)/100, kvReq, outputTokens, spec)
 	if !tail.Valid() {
 		return tpot

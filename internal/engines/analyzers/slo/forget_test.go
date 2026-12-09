@@ -204,7 +204,7 @@ func TestForget_EveryFieldIsClassified(t *testing.T) {
 	forgotten := []string{"lines", "seen", "args", "lineLogged", "accelerators", "imbalance", "decodeTTFT", "decodeTerms", "prompts", "joint", "models",
 		"online"}
 	kept := []string{"transients", "ownSettle", "ownSettled", "paths", "learnerReports", "forgottenReports"}
-	plumbing := []string{"router", "store", "now", "mu", "rec", "settle", "prefillEstimates", "fitMixtureWindow", "fitTPOTWindow", "classModels"}
+	plumbing := []string{"router", "store", "now", "mu", "rec", "settle", "prefillEstimates", "stepShares", "fitMixtureWindow", "fitTPOTWindow", "classModels"}
 	plain := func(k reflect.Kind) bool {
 		switch k {
 		case reflect.Bool, reflect.String,

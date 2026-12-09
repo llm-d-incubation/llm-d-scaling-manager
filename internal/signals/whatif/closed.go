@@ -125,6 +125,14 @@ type Decode struct {
 	// (FloorOf): priced at its own top reading, a fleet held under that top
 	// reads a lower one at each window, and the count ratchets up.
 	FitTop float64
+	// SingleStepShare is eps, the share of the line's intercept B a busy
+	// step running one sequence does not pay (C38, itl.SingleStepFraction):
+	// the step is read B (1 - eps pi1(n)) + A k, n the sequences at fill k,
+	// so a replica at one sequence steps faster than the batched line's
+	// intercept. It is pooled over other runs on the same hardware and model
+	// (PooledStepShare); 0, as with no such runs, prices the line as it
+	// stands, to the last bit.
+	SingleStepShare float64
 }
 
 // BelowBand is how a Decode reads its line at a fill under the band's bottom.
@@ -568,10 +576,15 @@ func (d Decode) kneeBound() (float64, []Bound) {
 //
 // while k + e is under k_full, and lam*(H + S*ITL(k_full))*KVreq/C past it.
 // With a batch term the rate has no closed form, and the fill is found by
-// bisection (fillAtReplicaRateBisected), on the same residence.
+// bisection (fillAtReplicaRateBisected), on the same residence. With a
+// single-sequence share (SingleStepShare) the intercept depends on the fill,
+// and the closed form is iterated to its fixed point (fillAtStepShare).
 func (d Decode) fillAtReplicaRate(lam float64) (k float64, ok bool) {
 	if !d.Batch.IsZero() {
 		return d.fillAtReplicaRateBisected(lam)
+	}
+	if d.SingleStepShare != 0 {
+		return d.fillAtStepShare(lam)
 	}
 	s := d.steps()
 	den := d.CapacityTokens/d.KVPerRequest - lam*s*d.Line.A
@@ -689,7 +702,7 @@ type TPOTRatio struct {
 	ByFill []FillRatio
 	// Analytic, when set, prices the percentile on the decode station's own
 	// state (decode_tail.go) in place of Value and ByFill: R_q exp(m_q) at
-	// every fill, the C31 margin included.
+	// every fill, the C36 margin included.
 	Analytic *AnalyticTail
 }
 
@@ -743,7 +756,8 @@ func (d Decode) tpotAtFill(k float64, r TPOTRatio) (float64, bool) {
 
 // fillForTPOT is the fill k* at which ITL(k) times R_q(k) reaches t. With
 // one ratio and no batch term it is the closed form (t/R_q - B)/A; with a
-// batch term or an analytic tail (decode_tail.go) it is bisected
+// batch term, an analytic tail (decode_tail.go) or a single-sequence share
+// (SingleStepShare) it is bisected
 // (fillForTPOTBisected). With R_q by fill the product
 // rises strictly in k (A and B are positive and R_q never falls), so k* is
 // found by bisection on [lo, 1]; past a full cache R_q is flat at its last
@@ -752,7 +766,7 @@ func (d Decode) tpotAtFill(k float64, r TPOTRatio) (float64, bool) {
 // side below t, so the fill answered never prices a TPOT above the target.
 // The flag says the global R_q stood in for a thin bucket at k*.
 func (d Decode) fillForTPOT(t float64, r TPOTRatio, lo float64) (float64, bool) {
-	if !d.Batch.IsZero() || r.Analytic != nil {
+	if !d.Batch.IsZero() || r.Analytic != nil || d.SingleStepShare != 0 {
 		return d.fillForTPOTBisected(t, r, lo)
 	}
 	if len(r.ByFill) == 0 {
@@ -1005,6 +1019,10 @@ type DecodeSLO struct {
 // when asked, times R_q; it never beats the floor, ITL(lowestFill) (times
 // R_q). A fill below the band is flagged BelowFittedBand and read at the fill
 // itself for a measured intercept, at the band's bottom otherwise.
+//
+// At a rate at or past the knee, or one no fill carries, Rate is refused
+// Saturated and the TPOTs are answered at the saturation fill
+// (saturationFill), flagged PastKneeFlags: the forward never refuses.
 func SLOAtReplicas(d Decode, q ReplicasQuery) DecodeSLO {
 	// every refuses each asked-for field with u.
 	every := func(out DecodeSLO, u Unanswerable) DecodeSLO {
@@ -1039,15 +1057,29 @@ func SLOAtReplicas(d Decode, q ReplicasQuery) DecodeSLO {
 		rate, rateBy = q.Headroom*knee, []Bound{BoundOperatingPoint}
 	}
 	res := d.fillAtRate(rate)
-	if u, refused := res.(Unanswerable); refused {
-		return every(out, u)
-	}
-	k := res.(Answer).Value
+	var k float64
+	// past is the flags of a TPOT priced past the knee (PastKneeFlags), nil
+	// under it.
+	var past []Flag
 	// Every figure at the rate carries the loop's condition there, its own
-	// copy; it moves none of them.
+	// copy; it moves none of them. Past the knee there is none.
 	kappa := func() *float64 { return d.kappaAt(rate) }
-	out.Rate = Answer{Value: rate, Basis: Basis{Fill: k, KneeRate: knee, BoundBy: rateBy, Tier: d.Tier, Kappa: kappa()}}
-	mean := d.tpotAt(k, knee, one(), nil)
+	switch v := res.(type) {
+	case Answer:
+		k = v.Value
+		out.Rate = Answer{Value: rate, Basis: Basis{Fill: k, KneeRate: knee, BoundBy: rateBy, Tier: d.Tier, Kappa: kappa()}}
+	case Unanswerable:
+		if v.Reason != Saturated {
+			return every(out, v)
+		}
+		// The forward never refuses (C36, bug fixes (a) and (b)): the rate
+		// is not carried and stays refused, and the TPOTs are the ones the
+		// replica runs at saturation, its batch held at the slots.
+		out.Rate = v
+		k, past = d.saturationFill(), PastKneeFlags()
+		kappa = func() *float64 { return nil }
+	}
+	mean := d.tpotAt(k, knee, one(), slices.Clone(past))
 	mean.Basis.Kappa = kappa()
 	out.MeanTPOT = mean
 	if p := q.PercentileTarget; p != nil {
@@ -1061,12 +1093,51 @@ func SLOAtReplicas(d Decode, q ReplicasQuery) DecodeSLO {
 		if u != nil {
 			out.PercentileTPOT = *u
 		} else {
-			pt := d.tpotAt(k, knee, r, flags)
+			pt := d.tpotAt(k, knee, r, append(slices.Clone(past), flags...))
 			pt.Basis.Kappa = kappa()
 			out.PercentileTPOT = pt
 		}
 	}
 	return out
+}
+
+// PastKneeFlags is the flags of a TPOT question 2 prices at a rate the
+// replicas do not carry (SLOAtReplicas): LatencyAtLeast, since the TPOT at
+// saturation is a lower bound of one that a growing queue only lengthens,
+// and AnsweredRefusal with Refused<Saturated>, the refusal it stands in for,
+// which the answer contract reads as infeasible (ContractTriggers).
+func PastKneeFlags() []Flag {
+	return []Flag{LatencyAtLeast, AnsweredRefusal, RefusedReason(Saturated)}
+}
+
+// PastKnee reports whether r is a figure at a rate the replicas do not
+// carry: refused Saturated, or answered in place of that refusal
+// (PastKneeFlags). A target is never met there, whatever the figure reads:
+// the queue grows without bound.
+func PastKnee(r Result) bool {
+	switch v := r.(type) {
+	case Unanswerable:
+		return v.Reason == Saturated
+	case Answer:
+		return slices.Contains(v.Flags, RefusedReason(Saturated))
+	}
+	return false
+}
+
+// saturationFill is the fill a replica runs at once the fleet's rate is past
+// what it carries: k_full, the fill its slots occupy (the reference's batch
+// capped at min(max_num_seqs, KV / KVreq)), or, where a resource row sets
+// the knee under the slots (kneeBound), the fill that knee's rate holds.
+func (d Decode) saturationFill() float64 {
+	p := d.full()
+	knee, by := d.kneeBound()
+	if len(by) == 1 && by[0] == p.by {
+		return p.fill
+	}
+	if k, ok := d.fillAtReplicaRate(knee / float64(d.Replicas)); ok {
+		return k
+	}
+	return p.fill
 }
 
 // tpotAt is the TPOT at fill k, times R_q at that fill, never below the floor.

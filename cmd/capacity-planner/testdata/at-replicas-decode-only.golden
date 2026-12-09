@@ -6,8 +6,8 @@ load seen       per cycle (1-minute rates): mean 6.91, p95 26.90, peak 30.04 r/s
 SLO             TPOT mean 5.0 ms (asked)
 cell = TTFT p90 ms / TPOT mean ms @ the rate priced, r/s; - refused (the shape's table says why)
 mark = the SLO (TPOT mean 5.0 ms (asked)) at that rate: ok met, MISS missed, MISS* missed past the prefill flow-control onset (the router queues) though the figure is within, SAT saturated, ? not judged
-summary  50%              80%              100%            seen
-  load   -/2.5 @15.94 ok  -/3.0 @25.51 ok  -/- @31.88 SAT  -/3.1 @26.88 ok
+summary  50%              80%              100%              seen
+  load   -/2.5 @15.94 ok  -/3.0 @25.51 ok  -/3.6 @31.88 SAT  -/3.1 @26.88 ok
 verdicts
   load    NOT JUDGED: decode only: decode alone holds every target at the p95 less counting noise load of 26.9 r/s; no fewer than its 1 decode would hold it; prefill was not sized (the recording learned no fixed prefill latency; --assume-a states one), so this is not a fleet recommendation.
 
@@ -24,14 +24,14 @@ capacity            req/s     out tok/s   in system   bound by
   fleet knee        31.88     15927       unbounded   decode (prefill not priced)
   operating (0.85)  27.10     13538       -           0.85 x fleet knee (scaleUpThreshold)
   max at SLO        no fixed prefill latency learned                        no fleet rate: the prefill side is not priced, and decode alone does not bound the fleet (slo-to-rate gives none either): P1 refused a: NoPromptSpread; pass --assume-a for a flagged answer
-SLO vs load        r/s    TTFT p50/90 ms                    TPOT mean/p90 ms                e2e mean (sum)                    in system (mean)
-  50% of knee      15.94  no fixed prefill latency learned  2.45/TPOT bucket too wide       no fixed prefill latency learned  -
-  80% of knee      25.51  no fixed prefill latency learned  3.02/TPOT bucket too wide       no fixed prefill latency learned  -
-  100% of knee     31.88  no fixed prefill latency learned  saturated/TPOT bucket too wide  no fixed prefill latency learned  unbounded
-  load seen (84%)  26.88  no fixed prefill latency learned  3.13/TPOT bucket too wide       no fixed prefill latency learned  -
+SLO vs load        r/s    TTFT p50/90 ms                    TPOT mean/p90 ms           e2e mean (sum)                    in system (mean)
+  50% of knee      15.94  no fixed prefill latency learned  2.45/TPOT bucket too wide  no fixed prefill latency learned  -
+  80% of knee      25.51  no fixed prefill latency learned  3.02/TPOT bucket too wide  no fixed prefill latency learned  -
+  100% of knee     31.88  no fixed prefill latency learned  3.58/TPOT bucket too wide  no fixed prefill latency learned  unbounded
+  load seen (84%)  26.88  no fixed prefill latency learned  3.13/TPOT bucket too wide  no fixed prefill latency learned  -
 checks
   1 prefill + 1 decode  holds: 26.88 r/s within 0.85 x the fleet knee 31.88 r/s = 27.10 r/s; prefill not priced (no fixed prefill latency learned); TPOT mean 3.1 ms meets 5.0 ms
-flags: DecodeOnly; LineNearGate; AssumedShape; BatchBeyondFit; CoarseTPOTBucket; EngineTPOTHistogram; MeasuredFillAbovePriced
+flags: DecodeOnly; LineNearGate; AssumedShape; BatchBeyondFit; CoarseTPOTBucket; EngineTPOTHistogram; LatencyAtLeast; AnsweredRefusal; RefusedSaturated; MeasuredFillAbovePriced
 
 not validated:
   - decode knee: outside its validated region (see its label); inside the region the q32 staircase measured (1000-token prompts, 1000 out, Ca^2 1) it read at most +10%, and outside it, on the 0.6B goldens, 30% to 91% high, sized as 99% high (docs/proposals/slo-capacity-planner.md, Measured on the goldens)

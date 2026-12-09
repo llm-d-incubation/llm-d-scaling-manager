@@ -107,8 +107,14 @@ func TestPrefillShare_StretchesAtTheRateItPrices(t *testing.T) {
 	knee := mustAnswer(t, KneeRate(d)).Value
 	near(t, "the knee is its own fixed point", d.atRate(knee).kneeRate(), knee, 1e-6*knee)
 	assert.Less(t, knee, mustAnswer(t, KneeRate(base)).Value)
-	_, refused := SLOAtReplicas(d, ReplicasQuery{Rate: knee * 1.01}).MeanTPOT.(Unanswerable)
+	// Past the share's knee the rate is refused and the mean TPOT is the one
+	// at saturation, on the line stretched at the knee's share.
+	past := SLOAtReplicas(d, ReplicasQuery{Rate: knee * 1.01})
+	_, refused := past.Rate.(Unanswerable)
 	assert.True(t, refused, "past the share's knee")
+	sat := mustAnswer(t, past.MeanTPOT)
+	assert.Contains(t, sat.Flags, RefusedReason(Saturated), "past the share's knee")
+	assert.GreaterOrEqual(t, sat.Value, mean.Value, "the saturation TPOT is above the one under the knee")
 
 	// RateForTPOT inverts the stretched mean: at the rate it answers, the
 	// mean TPOT is the target.

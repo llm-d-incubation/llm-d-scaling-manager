@@ -723,9 +723,9 @@ func pointText(ps []whatifapi.BacktestPoint, stat string) string {
 		pred := btMs(p.Predicted.Value)
 		if r := p.Predicted.Refused; r != nil {
 			pred = "no figure"
-			if r.Reason == string(whatif.Saturated) {
-				pred = "overloaded"
-			}
+		}
+		if p.Predicted.PastKnee() {
+			pred = "overloaded"
 		}
 		mark := ""
 		if p.InRegion {
