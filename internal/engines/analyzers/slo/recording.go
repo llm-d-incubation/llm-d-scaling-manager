@@ -280,6 +280,9 @@ func (a *Analyzer) switchFields() map[string]*bool {
 		// off by default (ttft_prefill_ask.go,
 		// llm-d-incubation/llm-d-scaling-manager#131).
 		SwitchTTFTSizesPrefill: &a.ttftSizesPrefill,
+		// The analyzer sizes beside saturation, on from the constructor
+		// (sizes.go).
+		SwitchSLOSizes: &a.sloSizes,
 		// J1: the joint prefill and decode model's inputs, in shadow
 		// (ttft_joint.go).
 		SwitchTTFTJointInputs: &a.ttftJointInputs,

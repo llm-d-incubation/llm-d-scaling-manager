@@ -151,6 +151,8 @@ func (s *sloKeeperSpy) ForgetVariant(_ context.Context, namespace, modelID, vari
 
 func (s *sloKeeperSpy) BeginCycle() { s.cycles++ }
 
+func (s *sloKeeperSpy) Sizes() bool { return false }
+
 func (s *sloKeeperSpy) NoteVariantsPresent(namespace, modelID string, names []string) {
 	if s.present == nil {
 		s.present = map[string][]string{}

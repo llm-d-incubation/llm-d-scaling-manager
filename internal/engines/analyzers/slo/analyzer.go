@@ -274,6 +274,9 @@ type Analyzer struct {
 	// ttftSizesPrefill is SwitchTTFTSizesPrefill (ttft_prefill_ask.go): off
 	// from the constructor; only a replay turns it on.
 	ttftSizesPrefill bool
+	// sloSizes is SwitchSLOSizes (sizes.go): on from the constructor and in
+	// the planner.
+	sloSizes bool
 	// ttftJointInputs is SwitchTTFTJointInputs (ttft_joint.go): on from the
 	// constructor; a replay turns it off (SetSwitchesForReplay).
 	ttftJointInputs bool
@@ -493,6 +496,7 @@ func New(router RouterLatencySource, store *capacity.Store) *Analyzer {
 		ttftPSOnsets:         whatif.DefaultPSOnsets,
 		ttftDecodeGateCharge: whatif.DefaultChargeDecodeGate,
 		ttftJointInputs:      true,
+		sloSizes:             true,
 		kvOutputDispersion:   true,
 		imbalance:            make(map[string]*imbalanceWindow),
 		prompts:              make(map[string]*promptSpreadWindow),
@@ -691,7 +695,7 @@ func (a *Analyzer) analyze(ctx context.Context, input domain.AnalyzerInput) (*do
 	// the router's mean it collected.
 	var asks map[string]int
 	snap.TTFT, asks = a.priceTTFTVariants(logger, input, cfg, fleet, decodeLines, j.Latency, now)
-	if a.ttftSizesPrefill {
+	if a.sizesPrefill() {
 		sizePrefill(result, asks, fleet, modelArrival(input, fleet))
 	}
 	if lines != nil {

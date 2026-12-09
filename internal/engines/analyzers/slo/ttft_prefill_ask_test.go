@@ -30,7 +30,7 @@ func shortPromptEstimate() prefill.Estimate {
 func shortPromptRun(t *testing.T, on bool) (metrics.SLOTTFTReading, *domain.AnalyzerResult, ttftInputs) {
 	t.Helper()
 	r := jointRun(t, shortPromptEstimate(), true)
-	require.NoError(t, r.a.SetSwitchesForReplay(map[string]bool{SwitchTTFTSizesPrefill: on}))
+	require.NoError(t, r.a.SetSwitchesForReplay(map[string]bool{SwitchTTFTSizesPrefill: on, SwitchSLOSizes: on}))
 	r.in.ArrivalRate = 30
 	r.in.Config = policy(0, 300*time.Millisecond)
 	var last ttftInputs

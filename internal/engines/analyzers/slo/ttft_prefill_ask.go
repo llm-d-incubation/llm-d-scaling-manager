@@ -28,9 +28,11 @@ import (
 // requests per second against the model's arrival rate as the prefill role's
 // demand. Off, as before, a stays refused and a prefill variant is no-data;
 // the slo-ttft-variant line carries aSource either way. Off from the
-// constructor; only SetSwitchesForReplay turns it on. The analyzer only
-// observes, so on it moves no replica count either: it moves this analyzer's
-// prefill demand and target series and its TTFT readings.
+// constructor; only SetSwitchesForReplay turns it on. SwitchSLOSizes (on by
+// default) sizes prefill the same way and lets the composite read the ask;
+// with it off the analyzer only observes, so this switch moves no replica
+// count either: it moves this analyzer's prefill demand and target series and
+// its TTFT readings.
 //
 // a₀ comes from the joint window, which is kept only for a model of one
 // prefill and one decode variant and with SwitchTTFTJointInputs on

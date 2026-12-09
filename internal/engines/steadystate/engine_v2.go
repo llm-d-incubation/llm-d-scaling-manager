@@ -268,7 +268,7 @@ func (e *Engine) runAnalyzers(
 	e.updateLivenessAndSetLive(ctx, namespace, modelID, namedResults)
 
 	for _, nr := range namedResults {
-		logAnalyzerResult(ctx, modelID, namespace, nr)
+		logSizerResult(ctx, modelID, namespace, nr, e.sloSizes())
 	}
 	return namedResults, nil
 }
@@ -524,6 +524,9 @@ type sloStateKeeper interface {
 	EvictStale(now time.Time) slo.Evicted
 	BeginCycle()
 	ForgetVariant(ctx context.Context, namespace, modelID, variant string) int
+	// Sizes is slo.SwitchSLOSizes: whether the composite reads the slo
+	// analyzer's result as a sizer.
+	Sizes() bool
 }
 
 var _ sloStateKeeper = (*slo.Analyzer)(nil)
@@ -1523,16 +1526,17 @@ func (e *Engine) collectV2ModelRequest(
 	// The optimizer's input is the composite of every analyzer that ran,
 	// never saturation's own entry, even when it runs alone (buildComposite).
 	// Saturation contributes only when the policy lists it; it is the
-	// composite's identity and unit either way. The slo analyzer never
-	// contributes: it only observes, so its series are published and its
-	// result sizes nothing. The thresholds are saturation's own, a
+	// composite's identity and unit either way. The slo analyzer contributes
+	// under slo.SwitchSLOSizes (on by default), where the composite takes
+	// the larger of its need and the others'; off, it only observes, so its
+	// series are published and its result sizes nothing. The thresholds are saturation's own, a
 	// per-analyzer override included: the composite's demand is saturation's,
 	// and the warm pool's pressure reads the same pair.
 	grace := e.listedInGrace(namespace, modelID, config, namedResults)
-	eligibleAnalyzers := append(eligibleEntries(namedResults, config), grace...)
+	eligibleAnalyzers := append(eligibleEntries(namedResults, config, e.sloSizes()), grace...)
 	satUp, satDown := compositeThresholds(config)
 	composite, holdReasons := composeSignal(ctx, namedResults, eligibleAnalyzers, satUp, satDown)
-	e.reportCompositeContributors(ctx, namespace, modelID, config, eligibleAnalyzers, composite)
+	e.reportCompositeContributors(ctx, namespace, modelID, config, eligibleAnalyzers, composite, e.sloSizes())
 	if e.learnRec.Active() {
 		e.recordComposite(compositeInputs{namespace: namespace, modelID: modelID, named: namedResults,
 			grace: grace, metadata: variantMetadata}, composite, holdReasons, satUp)
@@ -1606,11 +1610,14 @@ func meanOutputTokens(replicas []domain.ReplicaMetrics, variantMetadata []domain
 }
 
 // eligibleEntries is the entries of namedResults the composite may size
-// from: every one less the slo analyzer, which only observes, and less
-// saturation when the policy does not list it. The grace entries are the
-// caller's to add.
-func eligibleEntries(namedResults []allocation.NamedAnalyzerResult, config config.ScalingPolicy) []allocation.NamedAnalyzerResult {
-	eligible := excludeByName(namedResults, domain.SLOAnalyzerName)
+// from: every one less the slo analyzer unless sloSizes
+// (slo.SwitchSLOSizes), and less saturation when the policy does not list
+// it. The grace entries are the caller's to add.
+func eligibleEntries(namedResults []allocation.NamedAnalyzerResult, config config.ScalingPolicy, sloSizes bool) []allocation.NamedAnalyzerResult {
+	eligible := slices.Clone(namedResults)
+	if !sloSizes {
+		eligible = excludeByName(eligible, domain.SLOAnalyzerName)
+	}
 	if !config.SaturationListed() {
 		eligible = excludeByName(eligible, domain.SaturationAnalyzerName)
 	}
@@ -1902,10 +1909,17 @@ func rolesOf(totals map[string]aggregation.ScopeTotals) []string {
 	return roles
 }
 
-// logAnalyzerResult emits one INFO "analyzer-result" line for a single named
-// analyzer result. Called for every analyzer that ran in a model's reconcile
-// cycle, after the universal threshold post-step has been applied.
+// logAnalyzerResult is logSizerResult with the slo analyzer observing only
+// (slo.SwitchSLOSizes off).
 func logAnalyzerResult(ctx context.Context, modelID, namespace string, nr allocation.NamedAnalyzerResult) {
+	logSizerResult(ctx, modelID, namespace, nr, false)
+}
+
+// logSizerResult emits one INFO "analyzer-result" line for a single named
+// analyzer result. Called for every analyzer that ran in a model's reconcile
+// cycle, after the universal threshold post-step has been applied. sloSizes
+// is slo.SwitchSLOSizes: off, the slo analyzer's line says observeOnly.
+func logSizerResult(ctx context.Context, modelID, namespace string, nr allocation.NamedAnalyzerResult, sloSizes bool) {
 	if nr.Result == nil {
 		return
 	}
@@ -1959,12 +1973,13 @@ func logAnalyzerResult(ctx context.Context, modelID, namespace string, nr alloca
 		// still real values (this line has no Live guard, deliberately, so
 		// a reader can see exactly what a non-live analyzer WOULD have
 		// contributed). Emitted for every entry, live or not, informative or
-		// not. Live is not contribution: the slo analyzer is live and never
-		// sizes anything (eligibleEntries), which observeOnly says, and
+		// not. Live is not contribution: the slo analyzer is live and sizes
+		// nothing with slo.SwitchSLOSizes off (eligibleEntries), which
+		// observeOnly says, and
 		// which analyzers the composite chose from is
 		// llmsm_composite_contributor.
 		"live", nr.Live,
-		"observeOnly", nr.Name == domain.SLOAnalyzerName,
+		"observeOnly", nr.Name == domain.SLOAnalyzerName && !sloSizes,
 		"supply", nr.TotalSupply,
 		"demand", nr.Result.TotalDemand,
 		"util", nr.Utilization,

@@ -32,16 +32,17 @@ type compositeContributorState struct {
 }
 
 // listedSizers is the analyzers the policy lists to size the model, sorted:
-// every enabled entry's effective type but the observe-only slo analyzer,
-// and saturation only where it is listed (config.ScalingPolicy.SaturationListed).
-func listedSizers(policy config.ScalingPolicy) []string {
+// every enabled entry's effective type, the slo analyzer only where it sizes
+// (sloSizes, slo.SwitchSLOSizes), and saturation only where it is listed
+// (config.ScalingPolicy.SaturationListed).
+func listedSizers(policy config.ScalingPolicy, sloSizes bool) []string {
 	set := map[string]bool{}
 	if policy.SaturationListed() {
 		set[domain.SaturationAnalyzerName] = true
 	}
 	for _, a := range policy.Analyzers {
 		name := a.EffectiveType()
-		if name == domain.SaturationAnalyzerName || name == domain.SLOAnalyzerName || !policy.AnalyzerEnabled(name) {
+		if name == domain.SaturationAnalyzerName || name == domain.SLOAnalyzerName && !sloSizes || !policy.AnalyzerEnabled(name) {
 			continue
 		}
 		set[name] = true
@@ -72,9 +73,10 @@ func notSizingReason(name string, eligible []allocation.NamedAnalyzerResult) str
 // from (domain.VariantCapacity.Contributors), and deletes the series of a
 // variant or analyzer no longer there. A listed analyzer that sized the model
 // last cycle and sizes no variant of it now is logged at Info, with why, and
-// so is one that sizes it again.
+// so is one that sizes it again. sloSizes is slo.SwitchSLOSizes: on, the
+// slo analyzer is one of the listed sizers where the policy lists it.
 func (e *Engine) reportCompositeContributors(ctx context.Context, namespace, modelID string, policy config.ScalingPolicy,
-	eligible []allocation.NamedAnalyzerResult, composite allocation.NamedAnalyzerResult) {
+	eligible []allocation.NamedAnalyzerResult, composite allocation.NamedAnalyzerResult, sloSizes bool) {
 	if e.compositeContributors == nil {
 		e.compositeContributors = map[string]*compositeContributorState{}
 	}
@@ -85,7 +87,7 @@ func (e *Engine) reportCompositeContributors(ctx context.Context, namespace, mod
 		state = &compositeContributorState{sizing: map[string]bool{}, published: map[[2]string]struct{}{}}
 		e.compositeContributors[key] = state
 	}
-	listed := listedSizers(policy)
+	listed := listedSizers(policy, sloSizes)
 	sizing := map[string]bool{}
 	published := map[[2]string]struct{}{}
 	if composite.Result != nil {
