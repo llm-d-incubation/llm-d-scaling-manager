@@ -336,7 +336,8 @@ again. The answer is the one a full replay from the anchor gives.
 - **An import never silently goes back.** A file older than the state the
   window holds (its span ends earlier, or as late with fewer cycles) is a
   409 with `reason` `NewerStateHeld`, and the window keeps its own state.
-  Import again with `replaceNewer=true` to replace it. A loaded import's
+  Its message says the file is older. Import again with `confirm=1` to
+  replace it. A loaded import's
   answer carries `replaced` (`to`, `cycles`, `newer`) when the window held
   a state before.
 

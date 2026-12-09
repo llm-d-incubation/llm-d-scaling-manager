@@ -59,7 +59,8 @@ func TestServeLearned_ExportByTheModelTheInputsName(t *testing.T) {
 }
 
 // A state file older than the state the window holds is refused, 409
-// NewerStateHeld, and the window keeps its own; with replaceNewer=true it
+// NewerStateHeld, saying the file is older, and the window keeps its own;
+// with confirm=1 it
 // replaces it, and the answer says it replaced a newer one.
 func TestServeLearned_ImportRefusesAnOlderState(t *testing.T) {
 	p := newSlowProm(t, 0, "", false)
@@ -82,7 +83,8 @@ func TestServeLearned_ImportRefusesAnOlderState(t *testing.T) {
 	var refusal whatifapi.ErrorResponse
 	require.NoError(t, json.Unmarshal(body, &refusal))
 	assert.Equal(t, whatifapi.ReasonNewerState, refusal.Reason)
-	assert.Contains(t, refusal.Error, whatifapi.StateReplaceNewerParam+"=true")
+	assert.Contains(t, refusal.Error, "older")
+	assert.Contains(t, refusal.Error, whatifapi.StateReplaceNewerParam+"=1")
 	code, kept := exportStateAt(t, h, nil)
 	require.Equal(t, http.StatusOK, code, string(kept))
 	assert.True(t, bytes.Equal(newer, kept), "the newer state is kept")
@@ -95,7 +97,7 @@ func TestServeLearned_ImportRefusesAnOlderState(t *testing.T) {
 	require.NotNil(t, same.Replaced)
 	assert.False(t, same.Replaced.Newer)
 
-	code, body = importStateAt(t, h, older, url.Values{whatifapi.StateReplaceNewerParam: {"true"}})
+	code, body = importStateAt(t, h, older, url.Values{"model": {next.Model}, whatifapi.StateReplaceNewerParam: {"1"}})
 	require.Equal(t, http.StatusOK, code, string(body))
 	var info whatifapi.LearnedInfo
 	require.NoError(t, json.Unmarshal(body, &info))

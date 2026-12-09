@@ -634,7 +634,7 @@ func (s *servedSources) ImportState(ctx context.Context, file []byte, model stri
 			fmt.Fprintf(s.warn, "capacity-planner: learned state of %s/%s loaded: %d cycles from %s\n", lf.Namespace, lf.ModelID, lf.Cycles,
 				lf.Anchor.Format(time.RFC3339))
 			if replaced != nil && replaced.Newer {
-				fmt.Fprintf(s.warn, "capacity-planner: it replaced a newer state (%d cycles to %s), as asked (%s=true)\n",
+				fmt.Fprintf(s.warn, "capacity-planner: it replaced a newer state (%d cycles to %s), as asked (%s=1)\n",
 					replaced.Cycles, replaced.To.Format(time.RFC3339), whatifapi.StateReplaceNewerParam)
 			}
 			info := learnedInfoOf(e)

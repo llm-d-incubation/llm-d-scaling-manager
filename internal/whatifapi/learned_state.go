@@ -82,13 +82,13 @@ type LearnedReplaced struct {
 }
 
 // ReasonNewerState is the reason of a 409 on POST /v1/state/import: the
-// window holds a newer state than the file; StateReplaceNewerParam=true
+// window holds a newer state than the file; StateReplaceNewerParam=1
 // replaces it all the same.
 const ReasonNewerState = "NewerStateHeld"
 
 // StateReplaceNewerParam is the query parameter of POST /v1/state/import
 // that confirms replacing a newer state with the older file.
-const StateReplaceNewerParam = "replaceNewer"
+const StateReplaceNewerParam = "confirm"
 
 // NewerStateError refuses a state file older than the state the window
 // holds: answered 409 with ReasonNewerState. Held and File are the two
@@ -98,9 +98,9 @@ type NewerStateError struct {
 }
 
 func (e NewerStateError) Error() string {
-	return fmt.Sprintf("the window holds a newer learned state (%d cycles to %s) than this file (%d cycles to %s): "+
-		"not replaced; import again with %s=true to replace it",
-		e.Held.Cycles, e.Held.To.UTC().Format(time.RFC3339), e.File.Cycles, e.File.To.UTC().Format(time.RFC3339), StateReplaceNewerParam)
+	return fmt.Sprintf("this learned state is older (%d cycles to %s) than the one the window holds (%d cycles to %s): "+
+		"not replaced; import again with %s=1 to replace it",
+		e.File.Cycles, e.File.To.UTC().Format(time.RFC3339), e.Held.Cycles, e.Held.To.UTC().Format(time.RFC3339), StateReplaceNewerParam)
 }
 
 // StateImportPath is the path a learned state is imported at. With
@@ -157,7 +157,7 @@ func (s *Server) handleStateImport(w http.ResponseWriter, r *http.Request) {
 	replace := false
 	if v := r.URL.Query().Get(StateReplaceNewerParam); v != "" {
 		if replace, err = strconv.ParseBool(v); err != nil {
-			writeError(w, http.StatusBadRequest, fmt.Errorf("%s=%q, want true or false", StateReplaceNewerParam, v))
+			writeError(w, http.StatusBadRequest, fmt.Errorf("%s=%q, want 1 or 0", StateReplaceNewerParam, v))
 			return
 		}
 	}
