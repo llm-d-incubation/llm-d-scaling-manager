@@ -217,6 +217,8 @@ type answerFlags struct {
 	// loop gain, and one that amplifies its line's slope is flagged
 	// (decode_loop_gain.go); off by default.
 	decodeLoopGain bool
+	// tpotAnalyticTail is --tpot-analytic-tail (tpot_analytic_tail.go).
+	tpotAnalyticTail bool
 	// saturationEvents is --saturation-events: the decode answer carries
 	// the recording's saturation events by resource (saturation_events.go);
 	// off by default.
@@ -329,6 +331,7 @@ func (f *answerFlags) register(fs *flag.FlagSet) {
 	fs.BoolVar(&f.prefillV3, prefillV3Flag, false, prefillV3Usage)
 	fs.BoolVar(&f.fLoadCurve, fLoadCurveFlag, false, fLoadCurveUsage)
 	fs.BoolVar(&f.decodeLoopGain, decodeLoopGainFlag, false, decodeLoopGainUsage)
+	fs.BoolVar(&f.tpotAnalyticTail, tpotAnalyticTailFlag, plannerTPOTAnalyticTail, tpotAnalyticTailUsage)
 	fs.BoolVar(&f.saturationEvents, saturationEventsFlag, false, saturationEventsUsage)
 	fs.Var(experimentalTTFTValue{switches: &f.experimentalTTFT, v2: &f.rankMixtureTTFT, nlLine: &f.rankMixtureNLLine, agg: &f.rankMixtureAgg}, experimentalTTFTFlag,
 		experimentalTTFTUsage+". On at-replicas, =v2 instead prices the tables' TTFT with the experimental rank-mixture model, fitted on "+
@@ -718,6 +721,9 @@ type pricedVariant struct {
 	// loopGain is --decode-loop-gain: each TPOT priced at a rate carries its
 	// loop gain (withLoopGain).
 	loopGain bool
+	// analytic is --tpot-analytic-tail: a TPOT percentile priced on the
+	// decode's analytic tail (analyticTail).
+	analytic bool
 	// fallback is the decode fallback line the variant is priced on
 	// (applyFallbackLine), nil where it is priced on its own.
 	fallback *itl.FallbackFit
@@ -996,6 +1002,7 @@ func (f *answerFlags) decodeVariants(st *learnreplay.State) ([]pricedVariant, er
 			}
 		}
 		pv.loopGain = f.decodeLoopGain
+		pv.analytic = f.tpotAnalyticTail
 		pv.notes = pv.engineNotes()
 		for _, n := range pv.notes {
 			pv.flags = append(pv.flags, n.flag)
@@ -1403,6 +1410,13 @@ func onRatio(r whatif.Result, ratio whatif.TPOTRatio, flags []whatif.Flag) whati
 // ratioNote says where R_q came from, for the human output.
 func (f *answerFlags) ratioNote(st *learnreplay.State, r whatif.TPOTRatio) string {
 	switch {
+	case r.Analytic != nil:
+		t := r.Analytic
+		note := fmt.Sprintf("R_q analytic (decode tail at the fill, margin %s)", num(t.Margin))
+		if t.Spec.Speculating() {
+			note += fmt.Sprintf(", k %d, %s accepted a step", t.Spec.Tokens, num(t.Spec.Accepted))
+		}
+		return note
 	case f.engineTPOT:
 		return fmt.Sprintf("R_q %s from %d engine TPOT windows, not the router's", num(r.Value), f.tpotWindowCount(st)) + worstNote(st.EngineTPOTWindows) + byFillNote(r)
 	case r.Assumed && len(st.TPOTWindows) == 0:

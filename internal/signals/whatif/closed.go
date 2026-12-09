@@ -687,6 +687,10 @@ type TPOTRatio struct {
 	// at every fill. A percentile is priced at the R_q of the fill it is read
 	// at (At).
 	ByFill []FillRatio
+	// Analytic, when set, prices the percentile on the decode station's own
+	// state (decode_tail.go) in place of Value and ByFill: R_q exp(m_q) at
+	// every fill, the C31 margin included.
+	Analytic *AnalyticTail
 }
 
 // one is the multiplier of the mean: R_q = 1 at every fill.
@@ -704,6 +708,16 @@ func (t TPOTTarget) ratio() (TPOTRatio, []Flag, *Unanswerable) {
 		return one(), nil, nil
 	case !(t.Percentile > 0 && t.Percentile < 1):
 		u = refuse(InvalidInput, fmt.Sprintf("TPOT percentile %g, want 0 < q < 1", t.Percentile))
+	case t.Ratio.Analytic != nil:
+		if bad := t.Ratio.Analytic.check(); bad != nil {
+			u = *bad
+			break
+		}
+		if t.Ratio.Analytic.Q != t.Percentile {
+			u = refuse(InvalidInput, fmt.Sprintf("analytic tail for q %g asked for q %g", t.Ratio.Analytic.Q, t.Percentile))
+			break
+		}
+		return t.Ratio, []Flag{AnalyticTPOTTail}, nil
 	case t.Ratio.Value == 0:
 		u = refuse(NoTPOTHistogram, fmt.Sprintf("no R_q for the p%g TPOT: no histogram and none assumed", 100*t.Percentile))
 	case !Finite(t.Ratio.Value) || !(t.Ratio.Value >= 1):
@@ -729,7 +743,8 @@ func (d Decode) tpotAtFill(k float64, r TPOTRatio) (float64, bool) {
 
 // fillForTPOT is the fill k* at which ITL(k) times R_q(k) reaches t. With
 // one ratio and no batch term it is the closed form (t/R_q - B)/A; with a
-// batch term it is bisected (fillForTPOTBisected). With R_q by fill the product
+// batch term or an analytic tail (decode_tail.go) it is bisected
+// (fillForTPOTBisected). With R_q by fill the product
 // rises strictly in k (A and B are positive and R_q never falls), so k* is
 // found by bisection on [lo, 1]; past a full cache R_q is flat at its last
 // bucket, and the closed form at that ratio is exact there. R_q steps up at a
@@ -737,7 +752,7 @@ func (d Decode) tpotAtFill(k float64, r TPOTRatio) (float64, bool) {
 // side below t, so the fill answered never prices a TPOT above the target.
 // The flag says the global R_q stood in for a thin bucket at k*.
 func (d Decode) fillForTPOT(t float64, r TPOTRatio, lo float64) (float64, bool) {
-	if !d.Batch.IsZero() {
+	if !d.Batch.IsZero() || r.Analytic != nil {
 		return d.fillForTPOTBisected(t, r, lo)
 	}
 	if len(r.ByFill) == 0 {

@@ -99,7 +99,7 @@ func (s *servedSources) Resolve(ctx context.Context, req whatifapi.InputsRequest
 // picks given req's, each of them resolved as Resolve resolves req at that
 // cycle, from the same replay (servedSources.ResolveCycles).
 func (s *servedSources) resolveAt(ctx context.Context, req whatifapi.InputsRequest, also func(cycle int) []int) (*whatifapi.Resolved, map[int]*whatifapi.Resolved, error) {
-	f := answerFlags{question: "serve", cycle: "last", model: req.Model, variant: req.DecodeVariant, prefillVariant: req.PrefillVariant,
+	f := answerFlags{tpotAnalyticTail: plannerTPOTAnalyticTail, question: "serve", cycle: "last", model: req.Model, variant: req.DecodeVariant, prefillVariant: req.PrefillVariant,
 		serveSelfCheck: req.SelfCheck != nil && *req.SelfCheck,
 		seed:           whatif.DefaultResampling().Seed, vpPlateau: req.PrefillVPPlateau, hitAtCount: req.PrefillHitAtCount,
 		vpServiceLine: req.PrefillVPServiceLine, chunkedTailPS: req.PrefillChunkedTailPS, queueTail: req.PrefillQueueTail, prefillV3: req.PrefillV3, fLoadCurve: req.PrefillFLoadCurve, decodeLoopGain: req.DecodeLoopGain,
@@ -642,7 +642,7 @@ func (s *servedState) fleetAt(k whatifapi.Knobs) (*servedFleet, error) {
 // fleetAtImbalance is fleetAt with f, above zero, at every prefill count
 // above one (answerFlags.fixedImbalance): the report's sensitivity to f.
 func (s *servedState) fleetAtImbalance(k whatifapi.Knobs, fixedF float64) (*servedFleet, error) {
-	f := answerFlags{fixedImbalance: fixedF, question: rateQuestion, cycle: "last", variant: s.decodeVariant, prefillVariant: s.prefillVariant, hint: s.hint, hintSet: true,
+	f := answerFlags{tpotAnalyticTail: plannerTPOTAnalyticTail, fixedImbalance: fixedF, question: rateQuestion, cycle: "last", variant: s.decodeVariant, prefillVariant: s.prefillVariant, hint: s.hint, hintSet: true,
 		seed: whatif.DefaultResampling().Seed, set: map[string]bool{"ttft": true, "headroom": true}, warn: io.Discard,
 		decode: k.Decode, prefill: k.Prefill, headroom: k.Headroom, priceRouterWait: whatif.DefaultPriceRouterWait,
 		routerWaitInPrefill: plannerRouterWaitInPrefill, psOnsets: whatif.DefaultPSOnsets, chargeDecodeGate: whatif.DefaultChargeDecodeGate, imbalanceAcrossCounts: s.imbalanceAcrossCounts, loadAwareRouter: s.loadAwareRouter,

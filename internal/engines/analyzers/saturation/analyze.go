@@ -68,6 +68,10 @@ func (a *SaturationAnalyzer) analyze(ctx context.Context, input domain.AnalyzerI
 			msg = "learned state restored as lower-only figures: the document recorded no engine arguments and its configuration differs, so its k2 windows become previous figures (P2-prior)"
 		}
 		switch {
+		case r.Outcome == RestoredSeedIgnored:
+			msg = "learned-state seed ignored: the variant's engine configuration is not the one the seed was fitted under, or could not be read completely"
+		case r.Seed && r.Outcome == RestoredWhole:
+			msg = "learned state seeded: the variant runs the engine configuration the seed was fitted under"
 		case r.Outcome == RestoredIncomplete && r.Installed:
 			msg = "learned state restored under the unread configuration: the variant's engine configuration could not be read completely, and it runs the same unread configuration it was exported under, so its windows are its own"
 		case r.Outcome == RestoredIncomplete && r.NoArgs:
@@ -92,7 +96,7 @@ func (a *SaturationAnalyzer) analyze(ctx context.Context, input domain.AnalyzerI
 		a.mu.Unlock()
 		ctrl.LoggerFrom(ctx).Info(msg, "namespace", r.Namespace, "variant", r.Variant, "outcome", r.Outcome,
 			"entries", r.Entries, "priors", r.Priors, "throughput", r.Throughput, "stored", r.Stored,
-			"boundPriors", r.BoundPriors,
+			"boundPriors", r.BoundPriors, "seed", r.Seed,
 			// A speculating vLLM variant's ITL baseline and slopes, learned
 			// in the other ITL unit (per step or per token), left out
 			// (itl_per_token.go).
@@ -957,7 +961,8 @@ func (c *cycle) priceReplicas(ctx context.Context) ([]capacity.ReplicaCapacity, 
 			replicaRouting{
 				kvFromInstant: c.tune.kvFromInstant(raw, c.busyNowRoles[domain.CanonicalRole(role)]),
 				ranks:         c.engineRanks(rm, role, engineParams),
-			}, c.shapeChanging, c.k2ITLBound(rm.VariantName), c.decodePlannerPrice(rm, fleetShape.KVreq, fleetShape.AvgOutputTokens, engineParams), c.logger)
+			}, c.shapeChanging, c.k2ITLBoundAt(rm.VariantName, c.tpotMeanTarget(rm, fleetShape.KVreq, fleetShape.AvgOutputTokens, engineParams)),
+			c.decodePlannerPrice(rm, fleetShape.KVreq, fleetShape.AvgOutputTokens, engineParams), c.logger)
 		if rc != nil {
 			// A derived figure inherits the borrowed-ness of the line it came
 			// from. Set here rather than threaded through

@@ -21,6 +21,7 @@ name on the controller Deployment. All of these need a restart.
 | `PROMETHEUS_ALLOW_HTTP`; setting `prometheusAllowHTTP` | Environment or settings | `false` | your Prometheus serves plain HTTP only. `PROMETHEUS_TOKEN_PATH` must then be unset: the controller sends no token over HTTP (`smt install --allow-http` does both). The token path has no setting; an environment variable beats `config.yaml`, and a setting beats both. An empty variable counts as unset, so `config.yaml` must not set a token either |
 | `PROMETHEUS_CLIENT_CERT_PATH`, `PROMETHEUS_CLIENT_KEY_PATH` | Environment | empty | your Prometheus requires a client certificate |
 | `PROMETHEUS_SERVER_NAME`; setting `prometheusServerName` | Environment or settings | empty | Prometheus' certificate names a different host than its URL |
+| `PROMETHEUS_QUERY_NAMESPACE` | Environment | empty (no parameter) | your Prometheus endpoint is a tenancy endpoint (Thanos Querier's tenancy port, `prom-label-proxy`) that answers only queries naming one namespace. Every query then carries `namespace=<value>`, on the URL and in its POST form, and sees only that namespace's series: set it to the namespace the controller watches, and give its ServiceAccount `view` there |
 | `PROMETHEUS_METRICS_CACHE_TTL`, `_CLEANUP_INTERVAL`, `_FETCH_INTERVAL` | Manager ConfigMap | `30s`, `1m`, `30s` | your scrape interval is longer than 30 s |
 | `PROMETHEUS_METRICS_CACHE_FRESH_THRESHOLD`, `_STALE_THRESHOLD`, `_UNAVAILABLE_THRESHOLD` | Manager ConfigMap | `1m`, `2m`, `5m` | the same |
 | `LLMSM_POOL_SELECTED_SUPPLY` | Environment or settings (same name), read at start | `true` | you need the counting from before v0.12.0: every replica of a variant counts as supply, and nothing is held, whether or not an InferencePool selects it. Off, a canary served outside the pool autoscales again ([what it does](../concepts/steady-state-engine.md#3-the-scaling-signal)) |
@@ -169,6 +170,12 @@ backs them.
 | `saturation-decode-owes-router-backlog` | saturation | off | not listed (off) | On a P/D fleet, charges decode its share of the router queue at the rate prefill hands it on. Not validated; off until a P/D run checks it. |
 | `slo-ttft-hop-unqueued` | slo | **on** (v0.14.1; reports only) (was off) | on | The router hop counts only from windows whose prefill pods held no queue, so queue time is not read as hop. |
 | `prefill-a-low-load-per-rank`, `prefill-a-low-load-by-rate`, `prefill-a-median-overhead` | saturation | **on** (v0.14.1; reports only) (was off) | on | The fixed latency `a` of the prefill TTFT: the low-load test per engine rank, by the cluster's service time rather than the minute's own, and the median overhead rather than the least. Each fixes an estimator bias. `a` feeds only the TTFT, which the controller publishes. |
+
+#### Switches added after v0.14.1
+
+| Switch | Analyzer | Controller | Capacity planner | What it does on |
+| --- | --- | --- | --- | --- |
+| `slo-tpot-analytic-tail` | saturation and slo (one entry sets both) | off | on in the replay; the CLI's `--tpot-analytic-tail` is off by default | A TPOT objective stated at a percentile (`slo.tpot.percentile`) is sized at the mean TPOT that meets it on the decode's analytic tail: R_q from the line, the fill, and on a speculating engine k and the measured acceptance, with a calibrated margin (0.0265 at p90, 0.065 at p95). The saturation analyzer's k2 bound at the objective and the planner's fill read that mean. Off, a percentile objective is sized as a mean of its target, which is lenient. With `--tpot-analytic-tail` the planner prices a TPOT percentile on the same tail (flag `AnalyticTPOTTail`), so it answers where no TPOT histogram was recorded. Off in the controller until a live GPU run. |
 
 Experimental, for shadow runs: run the controller with `passive: "true"` until
 the switches have been validated. A switch can change the replica counts the

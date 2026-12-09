@@ -168,6 +168,9 @@ func rateQuery(target whatif.TPOTTarget, headroom float64, r resolvedRatio) what
 // decodeRate is question 1's decode rate on one variant: the rate at the
 // target, banded, qualified, and saying where R_q came from.
 func decodeRate(pv pricedVariant, query whatif.RateQuery, r resolvedRatio) whatif.Result {
+	if t, ar := pv.withAnalyticTail(&query.Target, r); ar.ratio.Analytic != nil {
+		query.Target, r = *t, ar
+	}
 	res := withRatioRefusal(whatif.RateForTPOT(pv.decode, query), r.refused)
 	res = pv.band(res, func(d whatif.Decode) whatif.Result { return whatif.RateForTPOT(d, query) })
 	res = onHostBound(res, pv, r)

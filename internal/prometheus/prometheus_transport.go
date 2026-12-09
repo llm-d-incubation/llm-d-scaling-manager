@@ -2,7 +2,9 @@ package prometheus
 
 import (
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 
@@ -67,9 +69,52 @@ func CreatePrometheusClientConfig(cfg *config.Config) (*api.Config, error) {
 		}
 	}
 
+	if ns := cfg.PrometheusQueryNamespace(); ns != "" {
+		transport = &namespaceRoundTripper{base: transport, namespace: ns}
+		ctrl.Log.Info("Prometheus queries scoped to a namespace", "namespace", ns)
+	}
+
 	clientConfig.RoundTripper = transport
 
 	return clientConfig, nil
+}
+
+// namespaceRoundTripper adds namespace=<namespace> to every request
+// (PROMETHEUS_QUERY_NAMESPACE): a tenancy endpoint answers only queries
+// that name the namespace, and enforces it on every selector. The parameter
+// goes on the URL, and on a form-encoded POST body as well, since the
+// client sends queries as POST forms first: a proxy that reads either finds
+// it. A parameter already set is replaced, so a query cannot name another
+// namespace.
+type namespaceRoundTripper struct {
+	base      http.RoundTripper
+	namespace string
+}
+
+// RoundTrip sets the namespace parameter, then sends the request.
+func (n *namespaceRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	out := req.Clone(req.Context())
+	q := out.URL.Query()
+	q.Set("namespace", n.namespace)
+	out.URL.RawQuery = q.Encode()
+	if req.Method == http.MethodPost && req.Body != nil &&
+		strings.HasPrefix(req.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
+		body, err := io.ReadAll(req.Body)
+		_ = req.Body.Close()
+		if err != nil {
+			return nil, fmt.Errorf("reading the query form: %w", err)
+		}
+		form, err := url.ParseQuery(string(body))
+		if err != nil {
+			return nil, fmt.Errorf("parsing the query form: %w", err)
+		}
+		form.Set("namespace", n.namespace)
+		enc := form.Encode()
+		out.Body = io.NopCloser(strings.NewReader(enc))
+		out.ContentLength = int64(len(enc))
+		out.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(enc)), nil }
+	}
+	return n.base.RoundTrip(out)
 }
 
 // bearerTokenRoundTripper adds bearer token authentication to HTTPS requests.

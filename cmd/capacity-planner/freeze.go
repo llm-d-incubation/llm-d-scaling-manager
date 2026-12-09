@@ -224,7 +224,7 @@ func runFreeze(ctx context.Context, args []string, out, warn io.Writer) error {
 	if err != nil {
 		return err
 	}
-	a := answerFlags{question: "freeze", recording: f.recording, cycle: "last", warn: warn,
+	a := answerFlags{tpotAnalyticTail: plannerTPOTAnalyticTail, question: "freeze", recording: f.recording, cycle: "last", warn: warn,
 		imbalanceAcrossCounts: plannerImbalanceAcrossCounts, loadAwareRouter: whatif.DefaultPlannerLoadAwareRouter}
 	name, src, err := a.recordingSource(ctx)
 	if err != nil {
@@ -423,7 +423,7 @@ func gateOf(st *learnreplay.State) frozenGate {
 			ps.Estimate.VPSource != prefill.SourceServedPeak
 		g.A = g.A || ps.EstimateRead && ps.Estimate.ARefused == ""
 	}
-	f := answerFlags{question: "freeze", cycle: "last", imbalanceAcrossCounts: plannerImbalanceAcrossCounts, loadAwareRouter: whatif.DefaultPlannerLoadAwareRouter}
+	f := answerFlags{tpotAnalyticTail: plannerTPOTAnalyticTail, question: "freeze", cycle: "last", imbalanceAcrossCounts: plannerImbalanceAcrossCounts, loadAwareRouter: whatif.DefaultPlannerLoadAwareRouter}
 	if variants, err := f.decodeVariants(st); err == nil {
 		g.DecodeLine = slices.ContainsFunc(variants, func(pv pricedVariant) bool {
 			_, ok := whatif.KneeRate(pv.decode).(whatif.Answer)
@@ -496,7 +496,7 @@ func (f *freezeFlags) bucketFleet(st *learnreplay.State, spec *freezeSpec, b fre
 	if v, ok := f.ca2[b.Name]; ok {
 		out.Ca2 = v
 	}
-	a := answerFlags{question: "freeze", cycle: "last", decode: b.Decode, prefill: b.Prefill,
+	a := answerFlags{tpotAnalyticTail: plannerTPOTAnalyticTail, question: "freeze", cycle: "last", decode: b.Decode, prefill: b.Prefill,
 		inputTokens: b.Prompt, outputTokens: b.Output, assumeVP: f.assumeVP, seed: 1,
 		imbalanceAcrossCounts: plannerImbalanceAcrossCounts, loadAwareRouter: whatif.DefaultPlannerLoadAwareRouter, set: map[string]bool{"assume-input-tokens": true, "assume-output-tokens": true}}
 	if f.assumeVP > 0 {

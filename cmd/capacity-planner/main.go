@@ -263,7 +263,7 @@ func exitCode(err error) int {
 	return 1
 }
 
-const usage = "usage: capacity-planner at-replicas|backtest|capture|compare|day-plan|freeze|generate|joint-ttft|predict|replicas-to-slo|serve|slo-to-rate|strip-latency|version [flags]; -h after a command lists its flags"
+const usage = "usage: capacity-planner at-replicas|backtest|capture|compare|day-plan|freeze|generate|joint-ttft|predict|replicas-to-slo|seed|serve|slo-to-rate|strip-latency|version [flags]; -h after a command lists its flags"
 
 // commandHelp is what each command answers or does, in the order help lists
 // them: the questions first, then the checks, then the tools.
@@ -282,6 +282,7 @@ var commandHelp = []struct{ name, what string }{
 	{"capture", "read a past window from Prometheus into a capture file"},
 	{"generate", "turn a capture into a recording, replayed through the analyzers"},
 	{"freeze", "write the prediction a TTFT staircase run is scored against, before the run"},
+	{"seed", "write what the controller's analyzers learn from a recording as a learned-state seed ConfigMap (LEARNED_STATE_SEED)"},
 	{"serve", "serve the planner's HTTP API and page"},
 	{"version", "print the release and commit"},
 }
@@ -324,6 +325,7 @@ var commands = map[string]command{
 	"generate":        runGenerate,
 	"joint-ttft":      runJointTTFT,
 	"replicas-to-slo": runReplicasToSLO,
+	"seed":            runSeed,
 	"serve":           runServe,
 	"slo-to-rate":     runSLOToRate,
 	"version":         runVersion,

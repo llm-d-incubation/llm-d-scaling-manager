@@ -99,6 +99,10 @@ var fingerprintExcluded = []string{
 	// every stored digest for a flag nothing prices.
 	"CUDAGraphCaptureMax",
 	"MixedChunk",
+	// Not hashed: the prefill chunk cap and partial prompts (prefill_chunking.go),
+	// read for the prefill rank law. Hashing them would move every stored digest.
+	"LongPrefillTokenThreshold",
+	"MaxNumPartialPrefills",
 	// Not hashed: the model's config.json, which the hashed checkpoint
 	// (ModelPath, ModelRevision) decides, read for the report only. Hashing
 	// it would move every stored digest.
@@ -262,6 +266,10 @@ func TestFingerprintIgnoresTheResolvedInputs(t *testing.T) {
 			p.CUDAGraphCaptureMax = 64
 		case "MixedChunk":
 			p.MixedChunk = true
+		case "LongPrefillTokenThreshold":
+			p.LongPrefillTokenThreshold = 2048
+		case "MaxNumPartialPrefills":
+			p.MaxNumPartialPrefills = 4
 		case "ModelConfig":
 			p.ModelConfig = ModelConfig{Source: "config.json", Attention: AttentionMLA, KVLoraRank: 512, NumExperts: 256}
 		default:

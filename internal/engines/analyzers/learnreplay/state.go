@@ -285,6 +285,11 @@ type VariantState struct {
 	// release's defaults resolve to where the arguments set none. Nil where
 	// the store holds none.
 	Params *capacity.EngineParams
+	// SpecAccepted is the accepted draft tokens a step the variant's rows
+	// read live this cycle, their mean; 0 where none read it (a
+	// non-speculating engine). The analytic TPOT tail reads it
+	// (slo.SwitchTPOTAnalyticTail).
+	SpecAccepted float64
 	// StepTokens is the variant's tokens-per-iteration histogram, pooled over
 	// its rows of every cycle up to the one asked
 	// (capacity.StepTokens.Add of domain.ReplicaMetrics.IterationTokensBuckets):
@@ -970,6 +975,7 @@ func PlannerSwitches() map[string]map[string]bool {
 		saturation.SwitchITLFloorBaselineHeld:         false,
 		saturation.SwitchRoleWiseScaleDown:            true,
 		saturation.SwitchDecodeAtPlannerFill:          true,
+		saturation.SwitchTPOTAnalyticTail:             true,
 		saturation.SwitchDecodeFallbackLine:           true,
 		// The derived k2 at its windowed median: on from the constructor
 		// (provisional), off here. Its pre-registration passed it as shipped
@@ -983,6 +989,7 @@ func PlannerSwitches() map[string]map[string]bool {
 		slo.SwitchTTFTStreamSplit:           true,
 		slo.SwitchTTFTDecodeSpeculatingHeld: true,
 		slo.SwitchSpecAcceptedAtMostK:       true,
+		slo.SwitchTPOTAnalyticTail:          true,
 		slo.SwitchCapAtStepBudget:           true,
 		slo.SwitchPlannerKVTier:             false,
 		slo.SwitchTTFTRouterWaitInPrefill:   whatif.DefaultRouterWaitInPrefill,
@@ -1771,8 +1778,9 @@ func (r *replayer) stateOf(in domain.AnalyzerInput, cycle int, now time.Time, sh
 			vs.MaxModelLenUnresolved = slices.Contains(params.Unresolved, "max_model_len") || slices.Contains(params.Unresolved, "context_length")
 		}
 		vs.BusiestRankFill = r.sat.BusiestRankFillFor(params)
-		vs.BatchCap, vs.BatchCapSource = r.sat.PricingBatchCapAt(in.Namespace, in.ModelID, vc.VariantName, params, learning,
-			stepMixOf(vs, in.ReplicaMetrics))
+		mix := stepMixOf(vs, in.ReplicaMetrics)
+		vs.SpecAccepted = mix.Accepted
+		vs.BatchCap, vs.BatchCapSource = r.sat.PricingBatchCapAt(in.Namespace, in.ModelID, vc.VariantName, params, learning, mix)
 		vs.SaturatedKV, _ = r.sat.MeasuredK2(in.Namespace, in.ModelID, vc.VariantName)
 		vs.Resources = r.sat.ResourceModels(in.Namespace, in.ModelID, vc.VariantName)
 		st.Variants = append(st.Variants, vs)

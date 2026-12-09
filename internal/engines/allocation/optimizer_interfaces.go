@@ -218,6 +218,16 @@ type ModelScalingRequest struct {
 	// (roleWiseShedLimit; config.ScalingPolicy.RoleWiseShedFraction). 0 takes
 	// config.DefaultRoleWiseShedFraction. Read only with RoleWiseScaleDown.
 	RoleWiseShedFraction float64
+
+	// ArrivalRate, MeanPromptTokens and MeanOutputTokens are the load the
+	// model's decision was made at: the router's request rate
+	// (AnalyzerInput.ArrivalRate, req/s, 0 when there is none) and the
+	// fleet's request-weighted prompt and output lengths (fleet.Mean, 0 with
+	// no reading). The optimizer does not read them; the scaling-decision
+	// line carries them.
+	ArrivalRate      float64
+	MeanPromptTokens float64
+	MeanOutputTokens float64
 }
 
 // roleWiseShedFraction is r's RoleWiseShedFraction, or the default where it

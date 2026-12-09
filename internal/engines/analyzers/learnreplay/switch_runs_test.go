@@ -1584,6 +1584,12 @@ var earlierSeams = withMoves(k2DerivedWindowSeamMoves, withMoves(kvAboveContextS
 	// tests hold them.
 	saturation.SwitchDecodeFallbackBandByClass: nil,
 	saturation.SwitchDecodeClassPrior:          nil,
+	// The analytic TPOT tail (docs/plans/engine/model-port-1208.md), one
+	// name in the saturation and slo analyzers: off from the constructors
+	// until a live GPU run, on in the planner. It reads only a TPOT
+	// objective stated at a percentile, which no golden's policy states.
+	// Its unit tests hold it.
+	saturation.SwitchTPOTAnalyticTail: nil,
 	// The extrapolation coverage switches, off from the constructors and
 	// off in the planner until scored: the fallback's law from fewer timed
 	// minutes and one prompt size (the controller never reads the law), the

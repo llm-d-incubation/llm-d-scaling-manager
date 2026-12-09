@@ -522,6 +522,10 @@ func (a *SaturationAnalyzer) switchFields() map[string]*bool {
 		// planner's reader answers, at the TPOT objective or the knee
 		// (decode_planner_fill.go). Off from the constructor, on in the planner.
 		SwitchDecodeAtPlannerFill: &a.decodeAtPlannerFill,
+		// A TPOT percentile objective sized at the mean that meets it on
+		// the analytic decode tail (tpot_analytic_tail.go). Off from the
+		// constructor, on in the planner.
+		SwitchTPOTAnalyticTail: &a.tpotAnalyticTail,
 		// The derived k2 (P3) priced at its windowed median
 		// (k2_derived_window.go): on from the constructor (provisional),
 		// off in the planner. Decode charged its mean KV where the planner's
