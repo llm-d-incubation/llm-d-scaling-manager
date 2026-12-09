@@ -23,8 +23,8 @@ func rateSeries(t0 time.Time, n int, rate func(int) float64, known func(int) boo
 // The observed rate is the source's measured request rate where it has
 // one: the mean over the cycles up to the one read, as a day plan's
 // bucket reads it, flagged where a cycle carried only the decode rows'
-// rates; and a refusal in the source's own words where no cycle carried
-// the router's rate.
+// rates, even where none carried the router's; and a refusal in the
+// source's own words only where no cycle is read.
 func TestObservedRate(t *testing.T) {
 	t0 := time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC)
 	always := func(int) bool { return true }
@@ -59,31 +59,40 @@ func TestObservedRate(t *testing.T) {
 		require.NotNil(t, r.Value)
 		assert.InDelta(t, 1.5, *r.Value, 1e-12)
 	})
-	for name, c := range map[string]struct {
-		kind, words string
-	}{
-		"a recording without the router's rate is refused":         {whatifapi.SourceRecording, "the recording carries no router request rate"},
-		"a Prometheus window without the router's rate is refused": {whatifapi.SourcePrometheus, "the Prometheus window carries no router request rate"},
+	// With no router rate in any cycle the planner still answers, from the
+	// decode rows' rates summed, flagged, as a day plan's bucket does.
+	for name, kind := range map[string]string{
+		"a recording without the router's rate is answered from the decode rows, flagged":         whatifapi.SourceRecording,
+		"a Prometheus window without the router's rate is answered from the decode rows, flagged": whatifapi.SourcePrometheus,
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := rateSeries(t0, 3, step, never)
-			r := observedRate(s, s[2].At, c.kind)
+			r := observedRate(s, s[2].At, kind)
+			require.Nil(t, r.Refused, "%+v", r.Refused)
+			require.NotNil(t, r.Value)
+			assert.InDelta(t, 2.0, *r.Value, 1e-12, "mean of 1, 2, 3")
+			assert.Equal(t, []string{whatifapi.FlagRateFromDecodeRows}, r.Flags)
+		})
+	}
+	// No rate of any kind, no cycle read: refused, in the source's words.
+	for name, c := range map[string]struct {
+		kind, words, other string
+	}{
+		"no cycle in a Prometheus window is refused in the window's words": {whatifapi.SourcePrometheus, "the Prometheus window holds no cycle", "recording"},
+		"no cycle in a recording is refused in the recording's words":      {whatifapi.SourceRecording, "the recording holds no cycle", "window"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := rateSeries(t0.Add(time.Hour), 2, step, always)
+			r := observedRate(s, t0, c.kind) // every cycle is after the one read
 			require.NotNil(t, r.Refused)
 			assert.Nil(t, r.Value)
 			assert.Equal(t, reasonNotRecorded, r.Refused.Reason)
 			assert.Contains(t, r.Refused.Detail, c.words)
-			assert.Contains(t, r.Refused.Detail, "in any of its 3 cycles")
 			assert.Contains(t, r.Refused.Detail, "defaults to the operating point")
+			assert.NotContains(t, r.Refused.Detail, c.other)
 			assert.NotContains(t, r.Refused.Detail, "replayed state")
 		})
 	}
-	t.Run("no cycle read is refused in the window's words", func(t *testing.T) {
-		r := observedRate(nil, t0, whatifapi.SourcePrometheus)
-		require.NotNil(t, r.Refused)
-		assert.Equal(t, reasonNotRecorded, r.Refused.Reason)
-		assert.Contains(t, r.Refused.Detail, "the Prometheus window holds no cycle")
-		assert.NotContains(t, r.Refused.Detail, "recording")
-	})
 }
 
 // The CLI names its source by the flags: a Prometheus window with

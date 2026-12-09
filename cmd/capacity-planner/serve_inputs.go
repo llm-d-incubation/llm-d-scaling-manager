@@ -128,12 +128,12 @@ func refusedBy(u whatif.Unanswerable) whatifapi.Figure {
 // rate is the router's, the coordinator's where it is split
 // (learnreplay.CycleSample.ArrivalRate); a cycle whose input carried none
 // reads the decode rows' rates summed and flags the figure
-// RateFromDecodeRows, as a bucket is. It is refused, in the source's words
-// (whatifapi.SourceNoun of kind), where no cycle is read or none carried
-// the router's rate: a plan's rate then defaults to the operating point.
+// RateFromDecodeRows, as a bucket is, even where no cycle carried the
+// router's rate. A cycle with neither is idle, a known 0 (whatif.ArrivalOf).
+// It is refused, in the source's words (whatifapi.SourceNoun of kind), only
+// where no cycle is read: a plan's rate then defaults to the operating
+// point.
 func observedRate(series []whatifapi.SeriesSample, at time.Time, kind string) whatifapi.Figure {
-	const fallback = "a plan's rate defaults to the operating point, headroom times the lower knee"
-	noun := whatifapi.SourceNoun(kind)
 	var sum float64
 	n, known := 0, 0
 	for _, x := range series {
@@ -146,12 +146,9 @@ func observedRate(series []whatifapi.SeriesSample, at time.Time, kind string) wh
 			known++
 		}
 	}
-	switch {
-	case n == 0:
-		return refused(reasonNotRecorded, fmt.Sprintf("the %s holds no cycle to read a request rate from; %s", noun, fallback))
-	case known == 0:
-		return refused(reasonNotRecorded, fmt.Sprintf("the %s carries no router request rate for the model in any of its %d cycles, "+
-			"only the decode rows' own; %s", noun, n, fallback))
+	if n == 0 {
+		return refused(reasonNotRecorded, fmt.Sprintf("the %s holds no cycle to read a request rate from; "+
+			"a plan's rate defaults to the operating point, headroom times the lower knee", whatifapi.SourceNoun(kind)))
 	}
 	rate := figure(sum/float64(n), "r/s")
 	if known < n {

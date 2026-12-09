@@ -803,8 +803,8 @@ points, bounds, flags and refusals.
 - **The observed rate is the window's mean.** `observed.rate` is the mean
   of each cycle's router request rate up to the cycle read, as a day plan's
   `buckets[].rate.mean` reads it, flagged `RateFromDecodeRows` where a cycle
-  carried only the decode rows' rates. It is refused only where no cycle
-  carried the router's rate. A plan with no stated rate is still priced at
+  carried only the decode rows' rates, even where none carried the
+  router's. It is refused only where no cycle is read. A plan with no stated rate is still priced at
   the operating point (headroom times the lower knee), as `replicas-to-slo`
   is.
 - **No shares per bucket.** The recording carries the mean prompt and its

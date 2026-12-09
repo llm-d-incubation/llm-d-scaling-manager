@@ -394,7 +394,8 @@ type StepBudgetBinding struct {
 type Observed struct {
 	// Rate is the observed request rate, the mean over the source's cycles
 	// up to the one read, flagged FlagRateFromDecodeRows where a cycle
-	// carried no router rate; refused where none did. A plan with no
+	// carried no router rate and its decode rows' rates are summed in its
+	// place; refused only where no cycle is read. A plan with no
 	// stated rate defaults to the operating point either way.
 	Rate         Figure `json:"rate"`
 	PromptTokens Figure `json:"promptTokens"`
