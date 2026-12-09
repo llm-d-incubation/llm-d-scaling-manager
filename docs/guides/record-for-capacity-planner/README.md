@@ -812,7 +812,7 @@ Every Pod then reads as Ready, and the capture says so.
 ## Capture flags
 
 ```
-capacity-planner capture  --prometheus URL --namespace NS (--kube-state-metrics | --role-of ROLE=SELECTOR ...)
+capacity-planner capture  (--prometheus URL | --grafana URL [--grafana-datasource NAME]) --namespace NS (--kube-state-metrics | --role-of ROLE=SELECTOR ...)
                           --from T0 --to T1 -o run.capture.jsonl.gz
                           [--step 15s] [--policy FILE]
                           [--engine vllm|sglang] [--engine-args "ARGS"] [--batch-cap N]
@@ -826,6 +826,8 @@ capacity-planner generate -in run.capture.jsonl.gz -o run.jsonl.gz
 | Flag | What it does |
 | --- | --- |
 | `--prometheus` | The Prometheus base URL, http or https. Required. An error message never quotes its userinfo, path, query or fragment: they read `REDACTED`. |
+| `--grafana` | In place of `--prometheus`: Grafana's https address. The planner lists Grafana's data sources, reads the Prometheus one through Grafana's data-source proxy, and prints its name and UID. With several, it takes the default one. Sign in with `--bearer-token-file` or `--grafana-cookie-file`. |
+| `--grafana-datasource` | With `--grafana`, the Prometheus data source's name or UID. Needed only where Grafana has several and none is the default; the error lists them. |
 | `--namespace` | The namespace whose models to capture. Required. |
 | `--kube-state-metrics` | Read Pods, owners, readiness, GPUs and nodes from kube-state-metrics in the same Prometheus. |
 | `--role-of ROLE=SELECTOR` | The Pods a label selector picks serve ROLE (`prefill`, `decode`, `both`), as one variant. Repeat per variant. Two selectors that pick the same Pod, or whose name prefixes nest, are refused. The ROLE stated here wins over what the Pods' engines do, also when the selector matched Pod names; a `flag:` line says where the engine signals read another role. |

@@ -144,6 +144,9 @@ func runServe(ctx context.Context, args []string, out, warn io.Writer) error {
 		return err
 	}
 	f.inPod = inKubernetesPod()
+	if err := f.window.resolveGrafana(ctx, warn); err != nil {
+		return err
+	}
 	handler, err := f.handler(fs, warn)
 	if err != nil {
 		return err

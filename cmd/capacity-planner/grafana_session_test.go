@@ -29,7 +29,8 @@ import (
 // request that sends a stale value is refused. It rotates in Grafana's two ways:
 // setOnNext sets the next value on the next answer (Set-Cookie), and
 // askRotation answers 401 session.token.rotate until the client POSTs the
-// rotate endpoint.
+// rotate endpoint. It lists one data source, its proxy's, at
+// /api/datasources, under the same rules.
 type cookieGrafana struct {
 	*httptest.Server
 	mu          sync.Mutex
@@ -73,8 +74,9 @@ func newCookieGrafana(t *testing.T, prom http.Handler, value string) *cookieGraf
 		}
 		g.seen = append(g.seen, got)
 		rest, ok := strings.CutPrefix(r.URL.Path, grafanaPrefix)
+		listing := r.URL.Path == "/api/datasources"
 		switch {
-		case !ok:
+		case !ok && !listing:
 			g.mu.Unlock()
 			http.NotFound(w, r)
 			return
@@ -93,6 +95,10 @@ func newCookieGrafana(t *testing.T, prom http.Handler, value string) *cookieGraf
 			g.next(w)
 		}
 		g.mu.Unlock()
+		if listing {
+			_, _ = w.Write([]byte(`[{"uid":"` + grafanaUID + `","name":"Prometheus","type":"prometheus","isDefault":true}]`))
+			return
+		}
 		r2 := r.Clone(r.Context())
 		r2.URL.Path = rest
 		prom.ServeHTTP(w, r2)

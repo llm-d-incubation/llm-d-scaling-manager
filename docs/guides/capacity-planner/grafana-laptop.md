@@ -59,20 +59,13 @@ replaces the value about every 10 minutes; the planner writes each new
 value back to the file, so a restart keeps working while the session
 lives. More in [Without a token: your browser session](README.md#without-a-token-your-browser-session).
 
-## 3. Find the data source's UID
-
-In Grafana, open Connections, Data sources, and your Prometheus data
-source. The UID is the last part of the address:
-`.../connections/datasources/edit/<uid>`.
-
-## 4. Start the planner
+## 3. Start the planner
 
 ```bash
 export GRAFANA=https://<grafana host>
-export DS_UID=<data source UID>
 export NAMESPACE=<model namespace>
 export ENGINE_ARGS="<the decode Deployment's engine arguments, space-separated>"
-bin/capacity-planner serve --prometheus ${GRAFANA}/api/datasources/proxy/uid/${DS_UID} \
+bin/capacity-planner serve --grafana ${GRAFANA} \
   --bearer-token-file grafana-token \
   --namespace ${NAMESPACE} --kube-state-metrics --engine vllm --engine-args "${ENGINE_ARGS}"
 ```
@@ -80,18 +73,23 @@ bin/capacity-planner serve --prometheus ${GRAFANA}/api/datasources/proxy/uid/${D
 With a browser session, replace `--bearer-token-file grafana-token` with
 `--grafana-cookie-file grafana-cookie`. Give one of the two, not both.
 
+The planner finds the Prometheus data source itself and prints its name
+and UID on start. If Grafana has several and none is the default, it
+stops and lists them: add `--grafana-datasource <name or UID>` with one
+of those.
+
 The panel prices with the validated model. `serve` has no
 `--prefill-queue-tail`: that opt-in, unvalidated TTFT model is a flag of
 `replicas-to-slo`, `slo-to-rate`, `at-replicas`, `backtest` and `day-plan`,
 and an API request turns it on with `"prefillQueueTail": true`.
 
-## 5. Open the panel
+## 4. Open the panel
 
 Open <http://127.0.0.1:8080/panel>. The server listens on your laptop's
 loopback only. Read the page with
 [The capacity panel](page-and-commands.md#the-capacity-panel).
 
-## 6. The controller's lines
+## 5. The controller's lines
 
 Where your Prometheus keeps the controller's series, the panel draws them,
 labelled `controller`. Where it does not, the Live tab draws a controller
@@ -104,7 +102,7 @@ The route that replays the controller in every release: capture the
 window, turn it into a recording, and serve it with `--replay`.
 
 ```bash
-bin/capacity-planner capture --prometheus ${GRAFANA}/api/datasources/proxy/uid/${DS_UID} \
+bin/capacity-planner capture --grafana ${GRAFANA} \
   --bearer-token-file grafana-token \
   --namespace ${NAMESPACE} --kube-state-metrics --engine vllm --engine-args "${ENGINE_ARGS}" \
   --from <start, RFC 3339> --to <end, RFC 3339> -o run.capture.jsonl.gz
@@ -113,7 +111,7 @@ mkdir -p recordings && mv run.jsonl.gz recordings/
 bin/capacity-planner serve --recordings ./recordings --replay run.jsonl.gz --inputs-cache-size 2Gi
 ```
 
-Then open `/panel` as in step 5. See
+Then open `/panel` as in step 4. See
 [Replay a recording as if it were live](page-and-commands.md#replay-a-recording-as-if-it-were-live).
 
 ## If it does not work
@@ -123,7 +121,9 @@ Then open `/panel` as in step 5. See
 | `access to Prometheus refused`, `401`, with a token | The token expired, was revoked or is mistyped. | Ask for a new token and write it to the file again. |
 | `access to Prometheus refused`, `401`, saying the Grafana session expired or was logged out | You logged out of Grafana, or the session expired. | Sign in again, copy the new `grafana_session` value, and write it to the file. |
 | `access to Prometheus refused`, `403` | The account or your user may not query this data source. | Ask a Grafana admin for query access to the data source. |
-| `is sent to an https ... only` | The Grafana address is `http://`. | Use the `https://` address. The planner never sends a credential over http. |
+| `--grafana ... is not an https URL` | The Grafana address is `http://`. | Use the `https://` address. The planner never sends a credential over http. |
+| `several Prometheus data sources and none is the default` | Grafana has more than one, and the planner will not guess. | Add `--grafana-datasource` with a name or UID from the list it prints. |
+| `lists no Prometheus data source your user can see` | Your user sees no Prometheus data source in Grafana. | Ask a Grafana admin for access to one. |
 | `--bearer-token-file and --grafana-cookie-file both sign in` | Both flags are set. | Keep one. |
 | Queries time out on a long window | Grafana's `[dataproxy] timeout` (30 s by default) limits every request. | Read a shorter window, or ask your admin to raise that timeout. |
 | `address already in use` on start | Something else listens on port 8080. | Add `--listen 127.0.0.1:8081` and open that port. |
