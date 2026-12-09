@@ -38,9 +38,9 @@ type sloReplayed struct {
 
 // replaySLO replays the golden's model at target (nil: the recorded
 // policy's), with switches, serving each cycle the router latency it
-// carries when serve is set, and reads back what the slo analyzer did from
+// carries, and reads back what the slo analyzer did from
 // its recorder.
-func replaySLO(t *testing.T, golden string, switches map[string]map[string]bool, target *config.SLOPolicy, serve bool) sloReplayed {
+func replaySLO(t *testing.T, golden string, switches map[string]map[string]bool, target *config.SLOPolicy) sloReplayed {
 	t.Helper()
 	rec := readRecording(t, filepath.Join(fidelityGoldens, golden, learnreplay.RecordingName))
 	in, err := learnreplay.OpenControllerInputs(learnreplay.BytesSource(rec), learnreplay.StateQuery{})
@@ -70,9 +70,7 @@ func replaySLO(t *testing.T, golden string, switches map[string]map[string]bool,
 		for _, d := range c.Filed {
 			r.FileScaleTarget(c.At, d)
 		}
-		if serve {
-			r.ServeRouter(c.Router)
-		}
+		r.ServeRouter(c.Router)
 		got, err := r.Step(context.Background(), c.At, c.Input)
 		if err != nil {
 			t.Fatal(err)
@@ -156,7 +154,7 @@ func TestControllerReplay_TheSLOAnalyzerJudgesWhatTheRecordedOneJudged(t *testin
 			if len(want) == 0 {
 				t.Fatalf("premise: the recorded slo analyzer of %s judged nothing", golden)
 			}
-			got := replaySLO(t, golden, nil, nil, true)
+			got := replaySLO(t, golden, nil, nil)
 			t.Logf("%s: %d cycles, judged %v, the recorded analyzer %v", golden, got.cycles, got.judged, want)
 			for objective, n := range want {
 				if got.judged[objective] != n {
@@ -179,8 +177,8 @@ func TestControllerReplay_TheSLOAnalyzerReadsTheTTFTTarget(t *testing.T) {
 		return &config.SLOPolicy{TTFT: &config.SLOObjective{Target: config.SLODuration{Duration: d}, Percentile: 90}}
 	}
 	planner := learnreplay.PlannerSwitches()
-	tight := replaySLO(t, "ttft-three-pods", planner, ttft(100*time.Millisecond), true)
-	loose := replaySLO(t, "ttft-three-pods", planner, ttft(10*time.Second), true)
+	tight := replaySLO(t, "ttft-three-pods", planner, ttft(100*time.Millisecond))
+	loose := replaySLO(t, "ttft-three-pods", planner, ttft(10*time.Second))
 	t.Logf("TTFT 100ms: live on %d of %d cycles, prefill asked %d, prefill X %d, judged %v",
 		tight.live, tight.cycles, tight.prefillAsk, tight.prefillX, tight.judged)
 	t.Logf("TTFT 10s: live on %d of %d cycles, prefill asked %d, prefill X %d, judged %v",
