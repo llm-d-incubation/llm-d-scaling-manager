@@ -9,6 +9,7 @@ import (
 	"hash"
 	"maps"
 	"slices"
+	"sort"
 	"time"
 
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/learnrec"
@@ -56,7 +57,23 @@ type Follower struct {
 	spent bool
 	// target is the cycle whose state the reader keeps (early).
 	target int
+	// also picks the earlier cycles the first feed that reads a cycle of
+	// the model reads the state at (Also); at is those cycles while that
+	// feed runs, and early the states read there.
+	also  func(cycle int) []int
+	at    map[int]bool
+	early map[int]*State
 }
+
+// Also has the first feed that reads a cycle of the model read, beside the
+// state at its last cycle, the state at each earlier cycle also picks given
+// that cycle, as StatesRead's also does (Early). A later feed reads none:
+// the follower's analyzers have passed them. Call it before that feed.
+func (f *Follower) Also(also func(cycle int) []int) { f.also = also }
+
+// Early is the states Also picked, read in the first feed that read a cycle
+// of the model, by cycle; nil without Also or before that feed.
+func (f *Follower) Early() map[int]*State { return f.early }
 
 // NewFollower is a follower of the model q names (q.Cycle is not read: a
 // follower answers at the recording's last cycle), with opts as StatesRead
@@ -98,6 +115,16 @@ func (f *Follower) Feed(ctx context.Context, src Source, models *ModelCounter) (
 		return fmt.Errorf("%w: %d cycles of %s/%s, fewer than the %d read", ErrNotExtended, total, ns, model, f.cycles)
 	}
 	f.target = total
+	if f.also != nil && f.cycles == 0 && total > 0 {
+		// No cycle of the model was applied before: every one also picks
+		// is still ahead.
+		f.at = map[int]bool{}
+		for _, c := range f.also(total) {
+			if c >= 1 && c < total {
+				f.at[c] = true
+			}
+		}
+	}
 	rc, err := src()
 	if err != nil {
 		return err
@@ -155,6 +182,15 @@ func (f *Follower) Feed(ctx context.Context, src Source, models *ModelCounter) (
 		}
 		f.state, f.cycles = st, total
 	}
+	if f.at != nil {
+		f.early = make(map[int]*State, len(f.at))
+		for c := range f.at {
+			if st, ok := f.reader.snapshot(c, total); ok {
+				f.early[c] = st
+			}
+		}
+		f.at, f.also = nil, nil
+	}
 	return nil
 }
 
@@ -166,7 +202,7 @@ func (f *Follower) begin(first learnrec.RawEvent, ns, model string) error {
 		f.set = newSeriesSet(ns, model, *f.want)
 		opts.series = f.set
 	}
-	f.reader = newStatesReader(&opts, ns, model, 0, func(n int) bool { return n == f.target })
+	f.reader = newStatesReader(&opts, ns, model, 0, func(n int) bool { return n == f.target || f.at[n] })
 	fd, err := startFeed(first, opts)
 	if err != nil {
 		return err
@@ -246,4 +282,58 @@ func (s *SeriesSet) snapshot() *SeriesSet {
 	}
 	out.drafts = maps.Clone(s.drafts)
 	return &out
+}
+
+// Span is the set's cycles from the first read at or after from (zero for
+// the first), up to its n-th cycle (0 for its last): what the set of a
+// recording of those cycles holds, but that each cycle was read by
+// analyzers that saw the cycles before it. Every series of the set holds
+// one entry per cycle of the model, so one cut serves them all. The set is
+// not changed.
+func (s *SeriesSet) Span(from time.Time, n int) *SeriesSet {
+	if s == nil {
+		return nil
+	}
+	out := s.snapshot()
+	total := 0
+	var at func(i int) time.Time
+	for _, p := range out.pairs {
+		total, at = len(p.samples), func(i int) time.Time { return p.samples[i].At }
+		break
+	}
+	if at == nil {
+		for _, d := range out.decodes {
+			total, at = len(d), func(i int) time.Time { return d[i].At }
+			break
+		}
+	}
+	if at == nil {
+		return out
+	}
+	hi := total
+	if n > 0 && n < total {
+		hi = n
+	}
+	lo := 0
+	if !from.IsZero() {
+		lo = sort.Search(hi, func(i int) bool { return !at(i).Before(from) })
+	}
+	cut := func(n int) (int, int) { return min(lo, n), min(hi, n) }
+	for k, p := range out.pairs {
+		q := &pairSeries{}
+		a, b := cut(len(p.samples))
+		q.samples = p.samples[a:b:b]
+		if a, b := cut(len(p.latency)); b > a {
+			q.latency = p.latency[a:b:b]
+		}
+		if a, b := cut(len(p.mixture)); b > a {
+			q.mixture = p.mixture[a:b:b]
+		}
+		out.pairs[k] = q
+	}
+	for k, d := range out.decodes {
+		a, b := cut(len(d))
+		out.decodes[k] = d[a:b:b]
+	}
+	return out
 }
