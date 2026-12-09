@@ -233,6 +233,9 @@ Prometheus endpoint. The planner reads the same queries through Grafana's
 data-source proxy, with a service-account token. If you cannot get a token,
 use your browser session instead: see
 [Without a token: your browser session](#without-a-token-your-browser-session).
+For the whole task on a Mac or Linux laptop, from building the planner to
+the panel, see
+[Run the capacity panel on a laptop through Grafana](grafana-laptop.md).
 
 **Before you start:**
 
@@ -345,6 +348,7 @@ and what to pass ([refused figures](troubleshooting.md#refused-figures)).
 | [Read the planner's answer](read-the-answer.md) | the sample's answer, line by line: knees, verdicts, "at least", the self-check, OUTSIDE VALIDATED REGION |
 | [The page and the commands](page-and-commands.md) | every panel of the page; sizing a rate, a day plan, spares and quota, scenarios |
 | [Replay a recorded day](replay-a-recording.md) | the capacity panel on a recorded day, played back as if live, with the controller beside the planner |
+| [Run the capacity panel on a laptop through Grafana](grafana-laptop.md) | a laptop that reaches only Grafana: build the planner, sign in with a token or your browser session, open the panel |
 | [Every way to get and run it](install-options.md) | the container image, signatures, Git Bash, a build from source, Prometheus from a container, a planner on another host |
 | [Run it in a cluster](in-cluster.md) | one planner in a namespace for a team: port-forward on Kubernetes, a Route with login on OpenShift |
 | [Record a window](../record-for-capacity-planner/) | saving a window of Prometheus as a recording: with `capacity-planner`, or with only curl and jq; [what a replay needs](../record-for-capacity-planner/#record-a-day-for-the-replay) |

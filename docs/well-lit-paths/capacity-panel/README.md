@@ -47,6 +47,9 @@ holds its series and the model servers'.
 4. Open `/panel`, and read it with
    [The capacity panel](../../guides/capacity-planner/page-and-commands.md#the-capacity-panel).
 
+Reach your metrics only through Grafana, from a laptop? Follow
+[Run the capacity panel on a laptop through Grafana](../../guides/capacity-planner/grafana-laptop.md).
+
 ## The option: replay a recorded day
 
 1. [Record a day](../../guides/record-for-capacity-planner/) of the fleet.
