@@ -65,6 +65,7 @@ func (e *Engine) beginCollectorCycle(
 ) {
 	e.ReplicaMetricsCollector.BeginRecordingCycleWith(e.learnRec.Active(), e.LearnerRecording.Timings)
 	e.ReplicaMetricsCollector.RecordRouterDetail(e.LearnerRecording.RouterDetail)
+	e.ReplicaMetricsCollector.RecordRouterGate(e.LearnerRecording.RouterGate)
 	e.ReplicaMetricsCollector.ReadTTFTInputsIn(e.ttftNamespaces(modelGroups))
 	e.ReplicaMetricsCollector.ReadPredictionInputsIn(e.predictionNamespaces(modelGroups))
 	e.ReplicaMetricsCollector.ReadKVTransferInputsIn(e.kvTransferNamespaces(modelGroups))

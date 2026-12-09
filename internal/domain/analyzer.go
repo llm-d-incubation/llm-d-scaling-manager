@@ -101,6 +101,13 @@ type AnalyzerInput struct {
 	// and unless a learner recording is on or the saturation analyzer's
 	// resource rows read them, every cycle.
 	ContainerResources []ContainerResource
+
+	// RouterGate is the router's gate for this model as its metrics and its
+	// configuration in the cluster read it, without defaults (RouterGate).
+	// Nil unless a learner recording reads it (learnrec.Options.RouterGate),
+	// and in a recording made before it existed. Read by the slo analyzer
+	// only with SwitchRouterConfig on.
+	RouterGate *RouterGate
 }
 
 // FlowControlSeries reports whether the router's flow-control queue series

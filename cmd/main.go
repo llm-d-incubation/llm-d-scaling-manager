@@ -543,6 +543,13 @@ func main() {
 		"Add the router's per-request prompt, cached-prompt, output and predicted-cached token histograms "+
 			"to every recorded router latency: four more queries per namespace a cycle, while recording only. "+
 			"Off (the default) records as before. Defaults to $LEARNER_RECORDING_ROUTER_DETAIL (\"true\" turns it on).")
+	learnerRecordingRouterGate := flag.Bool("learner-recording-router-gate",
+		os.Getenv("LEARNER_RECORDING_ROUTER_GATE") == "true",
+		"Add the router's gate to every recorded input: its EPPs per role, their builds, detectors and caps from "+
+			"the router's series, and the TTL and thresholds from its EndpointPickerConfig read through the API "+
+			"(no Secret is read): eight more queries per namespace a cycle and one configuration read per pool every "+
+			"five minutes, while recording only. Off (the default) records as before. "+
+			"Defaults to $LEARNER_RECORDING_ROUTER_GATE (\"true\" turns it on).")
 
 	// Leader election timeout configuration flags
 	// These can be overridden in manager.yaml to tune for different environments
@@ -579,7 +586,7 @@ func main() {
 	// are logged, and the controller runs without one.
 	learnerRecording := learnrec.Options{Dir: *learnerRecordingDir, CapBytes: *learnerRecordingCap,
 		DirBytes: *learnerRecordingDirBytes, Timings: *learnerRecordingTimings,
-		RouterDetail: *learnerRecordingRouterDetail}
+		RouterDetail: *learnerRecordingRouterDetail, RouterGate: *learnerRecordingRouterGate}
 	if err := learnerRecording.Check(); err != nil {
 		setupLog.Error(err, "Learner recording is off: its options are invalid", "dir", *learnerRecordingDir,
 			"capBytes", *learnerRecordingCap, "dirBytes", *learnerRecordingDirBytes)

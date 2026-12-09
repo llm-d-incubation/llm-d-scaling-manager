@@ -14,6 +14,7 @@ import (
 
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/accelerator"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/annotations"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/collector"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/config"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/constants"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/decision"
@@ -137,6 +138,17 @@ func (e *Engine) buildAnalyzerInput(
 	if c := e.ReplicaMetricsCollector; c != nil && c.RecordsTTFTInputs() {
 		input.RouterLatency = c.CollectRouterLatency(ctx, modelID, namespace)
 		input.FlowControlPools = c.CollectFlowControlPools(ctx, modelID, namespace)
+		// Nil unless the recording reads the router's gate
+		// (learnrec.Options.RouterGate).
+		input.RouterGate = c.CollectRouterGate(ctx, modelID, namespace, collector.ServingPodsByRole(replicaMetrics,
+			func(v string) string {
+				for _, m := range variantMetadata {
+					if m.VariantName == v {
+						return m.Role
+					}
+				}
+				return ""
+			}))
 	}
 	// The containers' CPU and memory against their limits, for the shared
 	// knee's resource rows: while recording, and where the saturation
@@ -159,7 +171,7 @@ func (e *Engine) buildAnalyzerInput(
 	// recorded controller's collector read.
 	if r := e.recordedRouter; r != nil {
 		input.RouterLatency, input.FlowControlPools = r.RouterLatency, r.FlowControlPools
-		input.ContainerResources = r.ContainerResources
+		input.ContainerResources, input.RouterGate = r.ContainerResources, r.RouterGate
 	}
 	return input
 }

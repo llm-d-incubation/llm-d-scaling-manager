@@ -40,6 +40,9 @@ type Input struct {
 	// ContainerResources likewise: absent from a recording made before
 	// they were collected.
 	ContainerResources []domain.ContainerResource `learnrec:"omitzero"`
+	// RouterGate likewise: absent unless the recording reads the router's
+	// gate (Options.RouterGate, SchemaRouterGate).
+	RouterGate *domain.RouterGate `learnrec:"omitzero"`
 }
 
 // InputOf is the recorded form of in.
@@ -55,6 +58,7 @@ func InputOf(in domain.AnalyzerInput) Input {
 		FlowControlPools: in.FlowControlPools,
 
 		ContainerResources: in.ContainerResources,
+		RouterGate:         in.RouterGate,
 	}
 	if in.Config != nil {
 		out.Config, out.ConfigType = in.Config, fmt.Sprintf("%T", in.Config)
@@ -160,8 +164,13 @@ const (
 	// recording with them names it whether or not it carries SchemaTimings'
 	// content too: a schema is the oldest reader that reads the recording.
 	SchemaRouterDetail = 3
+	// SchemaRouterGate adds the router's gate to the input
+	// (Input.RouterGate, domain.RouterGate): what the router's metrics and
+	// its configuration in the cluster say of each model's gate. A
+	// recording with it names it whatever older content it carries.
+	SchemaRouterGate = 4
 	// SchemaCurrent is the newest schema this build reads and writes.
-	SchemaCurrent = SchemaRouterDetail
+	SchemaCurrent = SchemaRouterGate
 )
 
 // SchemaVersion is the schema s's recording was written under: SchemaBase

@@ -126,6 +126,19 @@ type ReplicaMetricsCollector struct {
 	// RecordRouterDetail). Never set without cycleRecord, and cleared by
 	// BeginRecordingCycleWith and EndCycle.
 	cycleRouterDetail bool
+	// cycleRouterGate is whether this recording cycle reads the router's
+	// gate (RecordRouterGate, CollectRouterGate). Never set without
+	// cycleRecord, and cleared by BeginRecordingCycleWith and EndCycle.
+	cycleRouterGate bool
+	// gateReader is how the router's configuration is read through the
+	// Kubernetes API (SetRouterGateReader): uncached, so a read starts no
+	// informer and a Forbidden is the API's answer. Nil reads none: the
+	// gate is the metrics' alone (a capture has no API).
+	gateReader client.Reader
+	// gateReads caches each read of the router's configuration for
+	// routerGateRefresh, by namespace and pool (or namespace alone for the
+	// coordinator). Guarded by cycleMu.
+	gateReads map[string]gateRead
 	// cycleTTFTNamespaces is the namespaces this cycle reads the TTFT
 	// pricing's inputs for (ReadTTFTInputsIn). Part of the cycle, like
 	// cycleRecord.
@@ -334,6 +347,7 @@ func (c *ReplicaMetricsCollector) BeginRecordingCycleWith(record, timings bool) 
 	c.cycleRecord = record
 	c.cycleTimings = record && timings
 	c.cycleRouterDetail = false
+	c.cycleRouterGate = false
 	c.cycleTTFTNamespaces = nil
 	c.cyclePredictNamespaces = nil
 	c.cycleKVTransferNamespaces = nil
@@ -348,6 +362,7 @@ func (c *ReplicaMetricsCollector) EndCycle() {
 	c.cycleRecord = false
 	c.cycleTimings = false
 	c.cycleRouterDetail = false
+	c.cycleRouterGate = false
 	c.cycleTTFTNamespaces = nil
 	c.cyclePredictNamespaces = nil
 	c.cycleKVTransferNamespaces = nil

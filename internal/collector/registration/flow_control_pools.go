@@ -84,7 +84,7 @@ func RegisterFlowControlPoolQueries(sourceRegistry *source.SourceRegistry) {
 		return
 	}
 	registry := metricsSource.QueryList()
-	for _, q := range []struct{ name, template, description string }{
+	for _, q := range append([]struct{ name, template, description string }{
 		{QueryFlowControlPoolModels, flowControlPoolModels,
 			"Models each InferencePool's flow-control queue serves, to join the per-pool series to a model"},
 		{QueryFlowControlWaitBuckets, flowControlWaitBuckets,
@@ -93,7 +93,7 @@ func RegisterFlowControlPoolQueries(sourceRegistry *source.SourceRegistry) {
 			"Router (EPP) flow-control saturation per InferencePool and stage, averaged over the window"},
 		{QueryFlowControlOutcomes, flowControlOutcomes,
 			"Router (EPP) flow-control requests leaving the queue per second, per InferencePool and outcome"},
-	} {
+	}, routerGateTemplates()...) {
 		registry.MustRegister(source.QueryTemplate{
 			Name:        q.name,
 			Type:        source.QueryTypePromQL,

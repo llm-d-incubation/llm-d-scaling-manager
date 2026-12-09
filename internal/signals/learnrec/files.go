@@ -63,13 +63,22 @@ type Options struct {
 	// router latency (SchemaRouterDetail): four more queries per namespace
 	// a cycle. Off by default; off, a recording is written as before.
 	RouterDetail bool
+	// RouterGate adds the router's gate to every input (SchemaRouterGate):
+	// eight more queries per namespace a cycle and, with the controller's
+	// API, a read of each pool's router configuration every
+	// collector routerGateRefresh. Off by default; off, a recording is
+	// written as before.
+	RouterGate bool
 }
 
 // SchemaFor is the schema a recording made with o is written under: the
 // newest schema whose content an option adds, or 0, so the start line names
-// none and reads as SchemaBase, with neither Timings nor RouterDetail.
+// none and reads as SchemaBase, with none of Timings, RouterDetail and
+// RouterGate.
 func (o Options) SchemaFor() int {
 	switch {
+	case o.RouterGate:
+		return SchemaRouterGate
 	case o.RouterDetail:
 		return SchemaRouterDetail
 	case o.Timings:

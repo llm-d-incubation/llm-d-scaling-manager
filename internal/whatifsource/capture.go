@@ -210,6 +210,13 @@ type Options struct {
 	// queries, all in Namespace. Off, a capture is written byte for byte as
 	// before.
 	RecordRouterDetail bool
+	// RecordRouterGate adds the router's gate to every step's input
+	// (learnrec.SchemaRouterGate, domain.RouterGate): what the router's
+	// series say of each model's EPPs, their builds and detectors
+	// (collector.RouterGateQueries). A capture has no Kubernetes API, so
+	// the router's configuration is not read. Eight more range queries,
+	// all in Namespace. Off, a capture is written byte for byte as before.
+	RecordRouterGate bool
 	// Force captures a window of more than MaxStepQueries steps times
 	// queries, or more than MaxSamples samples.
 	Force bool
@@ -528,6 +535,10 @@ func Capture(ctx context.Context, opts Options, w io.Writer) (*Summary, error) {
 	if !opts.RecordRouterDetail {
 		// Registered, and not asked without the option.
 		queries -= len(collector.RouterDetailQueries())
+	}
+	if !opts.RecordRouterGate {
+		// Registered, and not asked without the option.
+		queries -= len(collector.RouterGateQueries())
 	}
 	if opts.KubeStateMetrics {
 		queries += reflect.TypeFor[KSM]().NumField()
@@ -1253,7 +1264,8 @@ func captureStart(opts Options) (learnrec.Start, error) {
 	}}
 	// Each option that adds content names the schema that reads it; neither
 	// names none.
-	start.Schema = learnrec.Options{Timings: opts.RecordEngineDetail, RouterDetail: opts.RecordRouterDetail}.SchemaFor()
+	start.Schema = learnrec.Options{Timings: opts.RecordEngineDetail, RouterDetail: opts.RecordRouterDetail,
+		RouterGate: opts.RecordRouterGate}.SchemaFor()
 	s := slo.New(routerSource{}, store).WithOptimizationInterval(opts.Step).
 		WithStateTimeout(h.VariantTimeout).WithSlopeHoldFor(h.BucketRetention)
 	start.SLO = &learnrec.SLOStart{StateTimeout: s.StateTimeout(), SlopeHoldFor: s.SlopeHoldFor(), Judging: s.Judging()}
@@ -1295,6 +1307,7 @@ func captureStep(ctx context.Context, api *windowAPI, src source.MetricsSource, 
 	// controller recording its learners collects them.
 	c.BeginRecordingCycleWith(true, opts.RecordEngineDetail)
 	c.RecordRouterDetail(opts.RecordRouterDetail)
+	c.RecordRouterGate(opts.RecordRouterGate)
 	defer c.EndCycle()
 
 	live := scan.live[clk.at]
@@ -1369,6 +1382,8 @@ func collectModel(ctx context.Context, c *collector.ReplicaMetricsCollector, f *
 		in.ArrivalRate = c.CollectModelArrivalRate(ctx, modelID, opts.Namespace)
 		in.RouterLatency = c.CollectRouterLatency(ctx, modelID, opts.Namespace)
 		in.FlowControlPools = c.CollectFlowControlPools(ctx, modelID, opts.Namespace)
+		in.RouterGate = c.CollectRouterGate(ctx, modelID, opts.Namespace, collector.ServingPodsByRole(rows,
+			func(v string) string { return variants[v].Role }))
 	}
 	return nil
 }

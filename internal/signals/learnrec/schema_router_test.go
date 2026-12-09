@@ -17,7 +17,7 @@ func TestSchema_RouterDetail(t *testing.T) {
 	assert.Equal(t, SchemaRouterDetail, Options{Dir: "/rec", RouterDetail: true, Timings: true}.SchemaFor())
 	assert.Equal(t, SchemaTimings, Options{Dir: "/rec", Timings: true}.SchemaFor())
 	assert.Zero(t, Options{Dir: "/rec"}.SchemaFor())
-	assert.Equal(t, SchemaRouterDetail, SchemaCurrent)
+	assert.Equal(t, SchemaRouterGate, SchemaCurrent)
 	require.NoError(t, Start{Schema: SchemaRouterDetail}.CheckSchema())
 	require.NoError(t, Start{Schema: SchemaTimings}.CheckSchema(), "a schema-2 recording still reads")
 }
