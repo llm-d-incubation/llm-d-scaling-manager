@@ -2,9 +2,38 @@ package whatif
 
 import (
 	"fmt"
+	"math"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
+
+// pinTolerance is how far a pinned figure may move, relatively, and still
+// read as unmoved: the rate and quantile searches stop within 1e-12 and
+// 1e-13 of their edges (narrow), so a figure read off them is the pin's but
+// for its last bits, and a change of the model moves it far more.
+const pinTolerance = 1e-11
+
+// pinNumber is a number as describe and the pins print it.
+var pinNumber = regexp.MustCompile(`-?[0-9]+(\.[0-9]+)?(e[-+]?[0-9]+)?`)
+
+// samePinned reports whether got reads as the pin want: the same words, and
+// each number within pinTolerance of the pin's.
+func samePinned(got, want string) bool {
+	gn, wn := pinNumber.FindAllString(got, -1), pinNumber.FindAllString(want, -1)
+	if len(gn) != len(wn) || pinNumber.ReplaceAllString(got, "#") != pinNumber.ReplaceAllString(want, "#") {
+		return false
+	}
+	for i := range gn {
+		g, err1 := strconv.ParseFloat(gn[i], 64)
+		w, err2 := strconv.ParseFloat(wn[i], 64)
+		if err1 != nil || err2 != nil || math.Abs(g-w) > pinTolerance*math.Max(math.Abs(w), 1e-300) {
+			return false
+		}
+	}
+	return true
+}
 
 // noTermCase is a fleet priced with no decode term (pl.term nil): no decode
 // line, or the legacy sum. Those are the prices whose old-sum floor is never
@@ -94,7 +123,8 @@ func followed[T any](p *T) string {
 
 // noTermFigures pins every no-term figure as the price gave it while it still
 // worked out the old-sum floor it then threw away (llm-scaler/main e4d247645):
-// skipping that floor must move no figure, at any bit.
+// skipping that floor must move no figure, beyond the searches' last bits
+// (samePinned).
 var noTermFigures = map[string][2]string{
 	"prefill only, cv 1, p90": {
 		`answer 3.654632803270488 flags [UnvalidatedTTFT AssumedVP AssumedPromptSpread TransferOmitted DecodeTTFTUnmeasured DecodeSideOmitted] band nil basis {Fill:0 KneeRate:0 Floor:0 Uncapped:0 BoundBy:[TTFT] Tier: TTFT:<nil>} ttft {Floor:0.0893528364331349 KneeRate:30 PrefillOnlyRate:3.654632803270488} sensitivity nil`,
@@ -119,8 +149,9 @@ var noTermFigures = map[string][2]string{
 }
 
 // With no decode term, the price reads no old-sum floor, so skipping it moves
-// nothing: RateForTTFT and TTFTAt answer, to the bit, what they answered while
-// the floor was still worked out and thrown away.
+// nothing: RateForTTFT and TTFTAt answer, but for the searches' last bits
+// (samePinned), what they answered while the floor was still worked out and
+// thrown away.
 func TestTTFT_NoTermFiguresUnmovedBySkippedFloor(t *testing.T) {
 	for _, c := range noTermCases() {
 		got := [2]string{describe(rateForTTFT(t, c.fleet(), c.target)), describe(ttftAt(t, c.fleet(), c.rate, c.target.Percentile))}
@@ -130,7 +161,7 @@ func TestTTFT_NoTermFiguresUnmovedBySkippedFloor(t *testing.T) {
 			continue
 		}
 		for i, what := range []string{"RateForTTFT", "TTFTAt"} {
-			if got[i] != want[i] {
+			if !samePinned(got[i], want[i]) {
 				t.Errorf("%s, %s:\n got %s\nwant %s", c.name, what, got[i], want[i])
 			}
 		}
@@ -234,7 +265,7 @@ func TestTTFT_TermOldFloorPinned(t *testing.T) {
 				}
 				if want, ok := termFloorFigures[key]; !ok {
 					t.Errorf("no pin: %q: %q,", key, got)
-				} else if got != want {
+				} else if !samePinned(got, want) {
 					t.Errorf("%s:\n got %s\nwant %s", key, got, want)
 				}
 			}

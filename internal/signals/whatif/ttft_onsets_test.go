@@ -412,7 +412,10 @@ func TestOnsetSwitches_TheAnswerMeetsItsOwnVerdict(t *testing.T) {
 					if met, known := TTFTMeets(TTFTAt(fl, a.Value, q), target); !met || !known {
 						t.Errorf("%s cap %d, %g s at q %g: rate %g r/s (bound %v) misses its own verdict", name, k, secs, q, a.Value, a.Basis.BoundBy)
 					}
-					if u, ok := RateForTTFT(onFleet(base, true, false, k), target).(Answer); ok && a.Value > u.Value {
+					// The two searches each stop within 1e-12 of their edge: where
+					// the charge moves no rate, the two edges are one, and either
+					// may read a few last bits above the other.
+					if u, ok := RateForTTFT(onFleet(base, true, false, k), target).(Answer); ok && a.Value > u.Value*(1+1e-12) {
 						t.Errorf("%s cap %d, %g s at q %g: charged %g r/s above uncharged %g", name, k, secs, q, a.Value, u.Value)
 					}
 					for _, by := range a.Basis.BoundBy {

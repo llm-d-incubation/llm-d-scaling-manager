@@ -2663,18 +2663,33 @@ type bisectOpts struct {
 // bisect is the largest rate below limit whose TTFT meets the target, or
 // limit itself when the TTFT just under it still does (only an onset: at a
 // knee the TTFT is unbounded).
+//
+// It is bisectRate's edge, searched by narrow on log(TTFT/target): each step
+// is a whole price, and a TTFT rises smoothly with the rate, so a handful of
+// prices reach the tolerance where halving took some 40. A rate refused, or
+// past the closed gate's share, is over the target with no reading, and the
+// step after it halves.
 func (pl ttftPlan) bisect(t TTFTTarget, limit float64, o bisectOpts) float64 {
-	lo, _ := bisectRate(limit, func(rate float64) bool {
+	test := func(rate float64) (bool, float64) {
 		q := t.Percentile
 		if o.chargeGate {
 			q += pl.gateClosed(rate)
 			if !(q < 1) {
-				return false
+				return false, math.NaN()
 			}
 		}
 		p := pl.price(rate, q, o.withDecodeWait, false)
-		return p.u == nil && p.out.Seconds <= t.Seconds
-	})
+		if p.u != nil {
+			return false, math.NaN()
+		}
+		return p.out.Seconds <= t.Seconds, logRatio(p.out.Seconds, t.Seconds)
+	}
+	top := limit * (1 - 1e-12)
+	held, yTop := test(top)
+	if held {
+		return limit
+	}
+	lo, _ := narrow(0, top, math.NaN(), yTop, 1e-12, test)
 	return lo
 }
 
