@@ -75,9 +75,10 @@ func aboveContextRows() []domain.ReplicaMetrics {
 // prices 10,000, and the bound says the reading is above the context.
 func TestKVResidentHeld_AFloorThatCrossesTheFillDoesNotFlipThePrice(t *testing.T) {
 	r := newHeldRig(t)
-	var kv []float64
-	var rates []float64
-	for c := range 12 {
+	const cycles = 12
+	kv := make([]float64, 0, cycles)
+	rates := make([]float64, 0, cycles)
+	for c := range cycles {
 		minK := 0.05
 		if c%2 == 1 {
 			minK = 0.15

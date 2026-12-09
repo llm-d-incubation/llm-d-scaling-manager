@@ -292,7 +292,7 @@ func TestControllerReplay_ALoadStepIsFollowed(t *testing.T) {
 			Accelerator: slAccel, GpuCount: 8, Params: slParams()})
 	}
 	before, after := slLoad{arrivals: slArrivals}, slLoad{arrivals: slFloorArrivals}
-	var xs []int
+	xs := make([]int, 0, slStepAt+20)
 	for c := range slStepAt + 20 {
 		in := before.inputAt(c)
 		if c >= slStepAt {
