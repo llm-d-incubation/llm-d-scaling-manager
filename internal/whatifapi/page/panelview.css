@@ -86,6 +86,17 @@ body.light { background: #f6f7f9; }
 .pmtabs > .muted { margin-left: 6px; }
 .status { margin: 0; font-size: 12px; color: var(--muted); min-height: 16px; }
 .status.error { color: var(--bad); }
+.banner { display: flex; flex-direction: column; gap: 6px; }
+.banner[hidden] { display: none; }
+.bitem { font-size: 12px; line-height: 1.5; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--muted); border-radius: 4px; padding: 8px 12px; }
+.bitem.bad { border-left-color: var(--bad); }
+.bitem.warn { border-left-color: var(--amber); }
+.bitem.info { border-left-color: var(--series); }
+.bitem b { color: var(--strong); font-weight: 600; }
+.bitem .beff { color: var(--text2); }
+.bitem details { margin-top: 2px; color: var(--muted); font-size: 11px; }
+.bitem summary { cursor: pointer; }
+.waiting { display: flex; align-items: center; justify-content: center; min-height: 120px; font-size: 12px; color: var(--muted); border: 1px dashed var(--line); border-radius: 4px; margin-top: 8px; }
 .pmview { display: flex; flex-direction: column; gap: 14px; }
 .pmview[hidden] { display: none; }
 .stale { opacity: 0.6; }

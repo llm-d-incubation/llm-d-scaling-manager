@@ -690,8 +690,9 @@ try {
   // The starting SLO: the policy's, else the server's (serve --ttft-target),
   // else the page's, and the note says which.
   const srv = pvSLO({policy: {ttft: {statistic: "p90", seconds: 8, from: "server"}, tpot: {statistic: "mean", seconds: 0.05, from: "server"}}});
-  check("the server's SLO is the start where the policy sets none", srv.ttftT === 8 && srv.ttftStat === "p90" && srv.tpotT === 0.05 && srv.from === "the server", JSON.stringify(srv));
-  check("the page's SLO without either", pvSLO({policy: {}}).ttftT === 1 && pvSLO({policy: {}}).from === "the page (the policy sets none)");
+  check("the server's SLO is the start where the policy sets none", srv.ttftT === 8 && srv.ttftStat === "p90" && srv.tpotT === 0.05 && /^from the server/.test(srv.from), JSON.stringify(srv));
+  check("the page's SLO without either", pvSLO({policy: {}}).ttftT === 1 && /^the page's default \(the policy sets none and the window measured none\)$/.test(pvSLO({policy: {}}).from),
+    pvSLO({policy: {}}).from);
   const notCfg = vm.runInContext("typeof panelSLONotConfigured === \"function\" ? panelSLONotConfigured : () => undefined", ctx);
   check("the policy's SLO, not set by the viewer, is the controller's", notCfg({ttft: {seconds: 2}, tpot: {seconds: 0.05}}, false) === false);
   check("a server's or the page's objective is not the controller's", notCfg({ttft: {seconds: 2}, tpot: {seconds: 0.05, from: "server"}}, false) === true &&
@@ -740,6 +741,132 @@ try {
   // planner's refusal, as a P/D plan's row does.
   const noAgg = panelGridRow(aggFleets[0], Object.assign({}, aggPlan, {aggregated: undefined}), 15, {});
   check("aggregated: without the block, the planner's refusal stands", noAgg.max == null && !noAgg.meets, JSON.stringify({max: noAgg.max, v: noAgg.verdict}));
+// ---- The review's findings: each section on its own, so a page without a
+// function fails that section's checks, not the run. ----
+
+// fn is a page function by name, or one that returns undefined.
+const fn = (c, name) => typeof c[name] === "function" ? c[name] : () => undefined;
+async function section(name, body) {
+  try {
+    await body();
+  } catch (e) {
+    failures.push(name + " threw: " + (e.stack || e).toString().split("\n").slice(0, 3).join(" | "));
+  }
+}
+
+// fakeDocument is enough of a DOM for the page's drawing functions to run
+// under node: every element by id, kept so a check can read what was drawn.
+function fakeDocument() {
+  const els = {};
+  const mk = id => {
+    const cls = new Set();
+    return {id, innerHTML: "", textContent: "", value: "", title: "", hidden: false, disabled: false, dataset: {}, style: {}, options: [], className: "", tabIndex: 0,
+      classList: {add: c => cls.add(c), remove: c => cls.delete(c), contains: c => cls.has(c),
+        toggle: (c, on) => { if (on === undefined ? !cls.has(c) : on) cls.add(c); else cls.delete(c); }},
+      setAttribute(k, v) { this["attr:" + k] = String(v); }, getAttribute(k) { return this["attr:" + k]; },
+      querySelector: () => null, querySelectorAll: () => [], closest: () => null, insertAdjacentHTML() {}, addEventListener() {}, focus() {}};
+  };
+  return {els, getElementById: id => els[id] || (els[id] = mk(id)), querySelector: () => null, querySelectorAll: () => [], activeElement: null};
+}
+
+// domContext is the page's scripts loaded over a fake document, with the
+// timers held (never fired unless a check runs them) and the API asked
+// through ask.
+function domContext(ask) {
+  const timers = [];
+  const doc = fakeDocument();
+  const c = vm.createContext({URLSearchParams, AbortController, DOMException, console, document: doc, location: {search: "", hash: ""},
+    performance: {now: () => Date.now()}, setTimeout: (f, ms) => { timers.push({f, ms}); return timers.length; }, clearTimeout: () => {},
+    setInterval: () => 0, clearInterval: () => {}});
+  for (const f of [scen, day, pan, view]) vm.runInContext(fs.readFileSync(f, "utf8"), c, {filename: f});
+  c.__ask = ask || (async () => { throw new Error("no API in this check"); });
+  vm.runInContext("api = (m, p, b, s) => __ask(m, p, b, s);", c);
+  return {c, doc, timers, pv: vm.runInContext("pv", c)};
+}
+
+// A synthetic source: a live window of an hour with the router's TTFT and
+// TPOT measured over its busiest hour, no policy SLO.
+const measuredIn = {inputsId: "in-measured", model: "m", namespace: "ns", source: {kind: "prometheus", namespace: "ns"},
+  fleet: {prefill: {replicas: 2}, decode: {replicas: 4}}, policy: {headroom: 0.85},
+  measured: {from: "2026-01-05T10:00:00Z", to: "2026-01-05T11:00:00Z", rate: 3, requests: 10000,
+    ttft: [{statistic: "mean", value: 0.91}, {statistic: "p90", value: 2.3831}, {statistic: "p95", value: 3.1}],
+    tpot: [{statistic: "mean", value: 0.01361}, {statistic: "p90", bucket: {lo: 0.01, hi: 0.02}}, {statistic: "p95", why: "too few requests"}]}};
+
+// 1. While the first inputs are read the page is never blank: the status
+// ticks the time, says a read can take minutes, and every card waits.
+await section("loading", async () => {
+  const t = fn(ctx, "pvLoadingText")("prometheus", 125);
+  check("loading: the status says a read can take a few minutes, and ticks m:ss", /few minutes/.test(t || "") && /2:05 elapsed/.test(t || ""), t);
+  check("loading: a recording says recording", /^Reading the recording · 0:07 elapsed$/.test(fn(ctx, "pvLoadingText")("recording", 7.9) || ""));
+  const d = domContext();
+  check("loading: before any inputs the SLO is the page's p90 and mean, not blank", d.pv.slo && d.pv.slo.ttftStat === "p90" && d.pv.slo.tpotStat === "mean" &&
+    d.pv.slo.ttftT === 1 && d.pv.slo.tpotT === 0.05, JSON.stringify(d.pv.slo));
+  vm.runInContext("pvRenderSLO(); pvRenderWaiting();", d.c);
+  check("loading: the TTFT statistic shows p90 while loading", /<option value="p90" selected>/.test(d.doc.els.pvttftstat.innerHTML), d.doc.els.pvttftstat.innerHTML);
+  check("loading: the SLO bar is filled from the page's defaults", d.doc.els.pvttft.value === "1000" && d.doc.els.pvtpot.value === "50" &&
+    /until the source loads/.test(d.doc.els.pvslonote.textContent), d.doc.els.pvslonote.textContent);
+  check("loading: every card says it waits for the window", (d.doc.els.pvkpis.innerHTML.match(/waiting for the window/g) || []).length === 5, d.doc.els.pvkpis.innerHTML);
+  check("loading: each traffic and latency chart waits too", (d.doc.els.pvtraffic.innerHTML.match(/waiting for the window/g) || []).length === 4 &&
+    ["pvlat-ttft", "pvlat-tpot", "pvrep-prefill", "pvrep-decode", "pvgrid"].every(id => /waiting for the window/.test(d.doc.els[id].innerHTML)));
+});
+
+// The starting SLO: the policy's always; else the measured window's at
+// the page's statistic, rounded up; else the page's default, with why.
+await section("measured SLO seed", async () => {
+  const seedUp = fn(ctx, "pvSeedUp");
+  check("seed: 2.3831 s reads 2.4 s, never below it", seedUp("ttft", 2.3831) === 2.4 && seedUp("ttft", 2.4) === 2.4, seedUp("ttft", 2.3831));
+  check("seed: 13.61 ms reads 14 ms", seedUp("tpot", 0.01361) === 0.014, seedUp("tpot", 0.01361));
+  check("seed: a figure at the resolution is kept", seedUp("tpot", 0.0094) === 0.0094 && seedUp("ttft", 0.123) === 0.13, seedUp("tpot", 0.0094));
+  const m = fn(ctx, "pvSLO")(measuredIn) || {};
+  check("seed: no policy, measured: the TTFT target is the measured p90, rounded up", m.ttftStat === "p90" && m.ttftT === 2.4 && m.src && m.src.ttft === "measured", JSON.stringify(m));
+  check("seed: and the TPOT target the measured mean", m.tpotStat === "mean" && m.tpotT === 0.014 && m.src.tpot === "measured", JSON.stringify(m));
+  check("seed: labelled from the measured window", m.from === "from the measured window (the policy sets none)", m.from);
+  const pol = fn(ctx, "pvSLO")(Object.assign({}, measuredIn, {policy: {ttft: {statistic: "p95", seconds: 5}, tpot: {statistic: "mean", seconds: 0.03}}})) || {};
+  check("seed: a policy SLO wins over the measured one", pol.ttftT === 5 && pol.ttftStat === "p95" && pol.tpotT === 0.03 && pol.from === "from the policy", JSON.stringify(pol));
+  const half = fn(ctx, "pvSLO")(Object.assign({}, measuredIn, {policy: {tpot: {statistic: "mean", seconds: 0.03}}})) || {};
+  check("seed: objective by objective", half.ttftT === 2.4 && half.tpotT === 0.03 && /TTFT from the measured window.*TPOT from the policy/.test(half.from), half.from);
+  const none = fn(ctx, "pvSLO")({policy: {}}) || {};
+  check("seed: no measurement: the page's default, and the note says why", none.ttftT === 1 && none.tpotT === 0.05 && none.src && none.src.ttft === "page" &&
+    (none.notes || []).some(n => /page's default, not the policy's: the policy sets none and the source has no router histogram/.test(n)), JSON.stringify(none));
+  const p50 = fn(ctx, "pvMeasuredSeed")(measuredIn, "ttft", "p50") || {};
+  check("seed: a statistic not measured is said so", p50.seed === null && /measures no TTFT p50/.test(p50.why), JSON.stringify(p50));
+  const br = fn(ctx, "pvMeasuredSeed")(measuredIn, "tpot", "p90") || {};
+  check("seed: a bracketed statistic takes its bucket's top, never less", br.seed === 0.02 && br.bracket, JSON.stringify(br));
+  // An edit on the page survives new inputs and every day-plan update.
+  const d = domContext();
+  vm.runInContext("pvSetInputs(__in);", Object.assign(d.c, {__in: measuredIn}));
+  check("seed: the page takes the measured seed", d.pv.slo.ttftT === 2.4 && /measured window/.test(d.doc.els.pvslonote.textContent), d.doc.els.pvslonote.textContent);
+  vm.runInContext("pvSetSLO({ttftT: 3.5});", d.c);
+  check("seed: an edit is labelled edited on the page", /edited on the page/.test(d.doc.els.pvslonote.textContent), d.doc.els.pvslonote.textContent);
+  d.c.__day = JSON.parse(JSON.stringify(dayPlan));
+  vm.runInContext("pvTakeDay(__day, __in); pvTakeDay(__day, __in); pvSetInputs(__in);", d.c);
+  check("seed: the edit survives a day-plan refresh and new inputs", d.pv.slo.ttftT === 3.5 && d.pv.slo.tpotT === 0.014 && /edited on the page/.test(d.doc.els.pvslonote.textContent),
+    JSON.stringify({ttft: d.pv.slo.ttftT, note: d.doc.els.pvslonote.textContent}));
+});
+
+// 2. The day plan's refusals are on screen with their hint and effect, and
+// a target that is the page's default says it is not the policy's.
+await section("refusal banner", async () => {
+  const refusedDay = {refused: [{role: "prefill", term: "ttft", reason: "TargetBelowFloor", detail: "target 0.5 s at or below the TTFT floor 1.2 s",
+    hint: "Raise the TTFT target above the floor in the detail.", effect: "Prefill is not sized: decode is sized alone.", buckets: 12}]};
+  const items = fn(ctx, "pvBanner")(refusedDay, fn(ctx, "pvSLO")({policy: {}})) || [];
+  const r = items.find(i => i.kind === "refused");
+  check("banner: a refusal reads its role, buckets and reason", r && r.head === "Prefill not sized in 12 buckets (TargetBelowFloor)", JSON.stringify(r));
+  check("banner: with its hint and its effect", r && /Raise the TTFT target/.test(r.hint) && /decode is sized alone/.test(r.effect), JSON.stringify(r));
+  check("banner: the page's default SLO is said not to be the policy's", items.some(i => i.kind === "slo" && i.tone === "warn" && /page's default, not the policy's/.test(i.head)),
+    JSON.stringify(items));
+  check("banner: a policy SLO and no refusal say nothing", (fn(ctx, "pvBanner")({refused: []}, fn(ctx, "pvSLO")({policy: {ttft: {statistic: "p90", seconds: 2}, tpot: {statistic: "mean", seconds: 0.05}}})) || [1]).length === 0);
+  const d = domContext();
+  d.c.__in = measuredIn;
+  d.c.__day = Object.assign(JSON.parse(JSON.stringify(dayPlan)), refusedDay);
+  vm.runInContext("pvSetInputs(__in); pvTakeDay(__day, __in);", d.c);
+  const b = d.doc.els.pvbanner;
+  check("banner: drawn on the page, hint and effect escaped in", !b.hidden && /Raise the TTFT target above the floor/.test(b.innerHTML) && /data-banner="refused"/.test(b.innerHTML) &&
+    /measured window|measured/.test(b.innerHTML), b.innerHTML.slice(0, 300));
+  const x = fn(ctx, "pvBannerHTML")([{tone: "bad", kind: "refused", head: "<b>x</b>", hint: "<script>", effect: "", detail: ""}]) || "";
+  check("banner: escaped", !/<script>/.test(x) && /&lt;script&gt;/.test(x), x);
+});
+
 } catch (e) {
   failures.push("threw: " + (e.stack || e));
 }

@@ -125,5 +125,6 @@ Then open `/panel` as in step 4. See
 | `several Prometheus data sources and none is the default` | Grafana has more than one, and the planner will not guess. | Add `--grafana-datasource` with a name or UID from the list it prints. |
 | `lists no Prometheus data source your user can see` | Your user sees no Prometheus data source in Grafana. | Ask a Grafana admin for access to one. |
 | `--bearer-token-file and --grafana-cookie-file both sign in` | Both flags are set. | Keep one. |
+| The panel shows "waiting for the window" for a minute or more | The first read of a window runs many queries through Grafana, one after another. Two minutes is normal. The status line counts the time. | Wait. If it ends in an error, see the other rows. |
 | Queries time out on a long window | Grafana's `[dataproxy] timeout` (30 s by default) limits every request. | Read a shorter window, or ask your admin to raise that timeout. |
 | `address already in use` on start | Something else listens on port 8080. | Add `--listen 127.0.0.1:8081` and open that port. |

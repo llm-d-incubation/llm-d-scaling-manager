@@ -57,13 +57,81 @@ function pvDef(key) {
   return PANEL_TIE_DEFS[key];
 }
 
-// pvSLO is the SLO a source starts from: its policy's, else the server's
-// (serve --ttft-target, --tpot-target; from "server"), else the page's
-// (PAGE_TTFT, PAGE_TPOT), as the planner's page sets it. from says which.
+// pvSeedUp is a measured latency as a target: two significant figures,
+// rounded up and never below the measured value (a fleet that met it is
+// not drawn missing it by the rounding), then up to the SLO bar's
+// resolution, 1 ms for TTFT, 0.1 ms for TPOT.
+function pvSeedUp(kind, v) {
+  if (!(v > 0) || !isFinite(v)) return null;
+  const e = Math.pow(10, Math.floor(Math.log10(v)) - 1);
+  let t = Math.ceil(v / e - 1e-9) * e;
+  const res = kind === "ttft" ? 1e-3 : 1e-4;
+  t = Math.ceil(t / res - 1e-9) * res;
+  if (t < v) t += res;
+  return +t.toPrecision(12);
+}
+
+// pvMeasuredSeed is the target the measured window gives kind at stat:
+// the router's figure over the source's busiest hour (inputs.measured,
+// which on a live window of an hour or so is the window), rounded up
+// (pvSeedUp); a statistic its histogram brackets but cannot place takes
+// its bucket's top, never less. Null, with why, where it measured none.
+function pvMeasuredSeed(inputs, kind, stat) {
+  const m = inputs && inputs.measured;
+  if (!m) return {seed: null, why: "the source has no router histogram to measure it from"};
+  const s = (m[kind] || []).find(x => x.statistic === stat);
+  if (!s) return {seed: null, why: "the window measures no " + kind.toUpperCase() + " " + stat};
+  const v = s.value != null ? s.value : s.bucket && s.bucket.hi != null && isFinite(s.bucket.hi) ? s.bucket.hi : null;
+  if (v == null) return {seed: null, why: kind.toUpperCase() + " " + stat + " not measured" + (s.why ? " (" + s.why + ")" : "")};
+  return {seed: pvSeedUp(kind, v), measured: v, bracket: s.value == null, from: m.from, to: m.to};
+}
+
+// PV_SLO_FROM are the words of where an objective came from.
+const PV_SLO_FROM = {policy: "from the policy", server: "from the server (serve --ttft-target, --tpot-target)",
+  measured: "from the measured window (the policy sets none)", page: "the page's default (the policy sets none and the window measured none)",
+  loading: "the page's default, until the source loads", edited: "edited on the page"};
+
+// pvSLOFromWords is where the SLO on screen came from, in words: one phrase
+// where both objectives share it, else each's.
+function pvSLOFromWords(src) {
+  if (src.ttft === src.tpot) return PV_SLO_FROM[src.ttft];
+  return "TTFT " + PV_SLO_FROM[src.ttft] + "; TPOT " + PV_SLO_FROM[src.tpot];
+}
+
+// pvSLO is the SLO a source starts from, objective by objective: its
+// policy's, which always wins, or the server's (serve --ttft-target,
+// --tpot-target; from "server"); else the window's measured figure at the
+// page's statistic (PAGE_TTFT p90, PAGE_TPOT mean), rounded up
+// (pvMeasuredSeed); else the page's default, and notes say why. With no
+// inputs (the source still loading) it is the page's default. src says
+// where each came from, from the same in words.
 function pvSLO(inputs) {
   const p = (inputs && inputs.policy) || {};
-  const t = p.ttft || PAGE_TTFT, d = p.tpot || PAGE_TPOT;
-  return {ttftStat: t.statistic, ttftT: t.seconds, tpotStat: d.statistic, tpotT: d.seconds, from: panelSLOFrom(p)};
+  const src = {}, notes = [], out = {};
+  for (const [kind, def, S, T] of [["ttft", PAGE_TTFT, "ttftStat", "ttftT"], ["tpot", PAGE_TPOT, "tpotStat", "tpotT"]]) {
+    const pol = p[kind];
+    if (pol) {
+      out[S] = pol.statistic;
+      out[T] = pol.seconds;
+      src[kind] = pol.from === "server" ? "server" : "policy";
+      continue;
+    }
+    out[S] = def.statistic;
+    out[T] = def.seconds;
+    if (!inputs) { src[kind] = "loading"; continue; }
+    const m = pvMeasuredSeed(inputs, kind, def.statistic);
+    if (m.seed != null) {
+      out[T] = m.seed;
+      src[kind] = "measured";
+      notes.push(kind.toUpperCase() + " " + def.statistic + " target " + panelSec(m.seed) + ": measured " + (m.bracket ? "at most " : "") + panelSec(m.measured) +
+        (m.from ? " over " + new Date(m.from).toISOString().slice(11, 16) + "–" + new Date(m.to).toISOString().slice(11, 16) + " UTC" : "") +
+        ", rounded up; the policy sets none");
+    } else {
+      src[kind] = "page";
+      notes.push(kind.toUpperCase() + " " + def.statistic + " target " + panelSec(def.seconds) + " is the page's default, not the policy's: the policy sets none and " + m.why);
+    }
+  }
+  return Object.assign(out, {src, notes, from: pvSLOFromWords(src)});
 }
 
 // pvBase is the request every view of the panel shares: the inputs, the
@@ -875,7 +943,7 @@ const el = id => document.getElementById(id);
 // pv is the page's state: the sources and the inputs loaded, the SLO, the
 // traffic mode and tab, the Live answers (day plan, check, grid) and the
 // crosshair, and the What-if sliders with their last answers.
-const pv = {sources: null, inputs: null, slo: null, sloSet: false, mode: "requests", tab: "live", seq: 0, liveSeq: 0,
+const pv = {sources: null, inputs: null, slo: pvSLO(null), sloSet: false, mode: "requests", tab: "live", seq: 0, liveSeq: 0,
   day: null, bt: null, grid: null, btErr: null, live: null, hover: null, running: false, drag: null,
   wi: null, plan: null, size: null, sizeNote: "", planMs: 0, planHeader: "", inFlight: false, dirty: false, timer: 0, sizeTimer: 0, sizeAbort: null,
   choice: panelLoadChoice(pvStore), at: {}, atSeq: 0, atKey: "",
@@ -951,27 +1019,76 @@ function pvReplayPage() {
 }
 
 // pvLoad resolves a source (POST v1/inputs) and returns the cycle it
-// loaded, or null where a later load overtook it.
+// loaded, or null where a later load overtook it. While it reads, the
+// cards and charts say they wait for the window and the status ticks the
+// time spent: a first read of a Prometheus window takes minutes.
 async function pvLoad(asked) {
-  const seq = ++pv.seq;
-  pvStatus(asked.source.kind === "prometheus" ? "Reading the Prometheus window..." : "Reading the recording...");
+  const seq = ++pv.seq, kind = asked.source.kind, t0 = Date.now();
+  const tick = () => { if (seq === pv.seq) pvStatus(pvLoadingText(kind, (Date.now() - t0) / 1000)); };
+  if (!pv.inputs) pvRenderWaiting();
+  tick();
+  clearInterval(pv.loadTimer);
+  pv.loadTimer = setInterval(tick, 1000);
   let inputs;
   try {
     inputs = await api("POST", "v1/inputs", asked);
   } catch (e) {
-    if (seq === pv.seq) pvStatus("Could not load the inputs: " + e.message, true);
+    if (seq === pv.seq) {
+      clearInterval(pv.loadTimer);
+      pvStatus("Could not load the inputs: " + e.message, true);
+    }
     return null;
   }
   if (seq !== pv.seq) return null;
+  clearInterval(pv.loadTimer);
   pvSetInputs(inputs);
   return inputs.source ? inputs.source.cycle : null;
+}
+
+// pvLoadingText is the status while a source's inputs are read: what is
+// read, that a Prometheus window's first read (direct or through Grafana)
+// can take a few minutes, and the time spent so far, m:ss.
+function pvLoadingText(kind, secs) {
+  const s = Math.max(0, Math.floor(secs || 0));
+  const clock = Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+  return (kind === "prometheus" ?
+    "Reading the Prometheus window (directly or through Grafana): the first read of a window can take a few minutes" :
+    "Reading the recording") + " · " + clock + " elapsed";
+}
+
+// PV_WAITING is what a card or chart says before the window is read.
+const PV_WAITING = "waiting for the window";
+
+// pvWaitingCards are the Live tab's cards before the window is read: each
+// card's label, at the SLO on screen, and that it waits for the window.
+function pvWaitingCards(slo) {
+  return [{label: "Request rate"}, {label: "TTFT " + slo.ttftStat}, {label: "TPOT " + slo.tpotStat}, {label: "Replicas"}, {label: "Headroom"}]
+    .map(c => Object.assign(c, {value: "…", unit: "", note: PV_WAITING, waiting: true}));
+}
+
+// pvWaitingHTML is a chart card's markup before the window is read.
+function pvWaitingHTML(title) {
+  return `<div class="lathead"><h2>${esc(title)}</h2></div><div class="waiting" data-waiting="1">${esc(PV_WAITING)}</div>`;
+}
+
+// pvRenderWaiting draws the Live tab's frame while the first inputs are
+// read: the cards, the traffic charts and the latency and replica charts
+// each saying they wait for the window, never a blank page.
+function pvRenderWaiting() {
+  el("pvkpis").innerHTML = pvWaitingCards(pv.slo).map(pvKpiHTML).join("");
+  el("pvtraffic").innerHTML = PV_TRAFFIC[pv.mode].map(s => { const d = pvDef(s.key);
+    return `<div class="tcell"><div class="thead"><div><div class="tlabel">${esc(d.label)} <span class="muted">${esc(d.unit)}</span></div>` +
+      `<div class="tsrc">${esc(s.source)}</div></div></div><div class="tbox"><div class="tna">${esc(PV_WAITING)}</div></div></div>`; }).join("");
+  for (const [id, title] of [["pvlat-ttft", "TTFT: measured vs predicted"], ["pvlat-tpot", "TPOT: measured vs predicted"],
+    ["pvrep-prefill", "Prefill replicas: running vs planned"], ["pvrep-decode", "Decode replicas: running vs planned"]]) el(id).innerHTML = pvWaitingHTML(title);
+  for (const id of ["pvcap", "pvgrid", "pvwhy"]) el(id).innerHTML = `<div class="waiting">${esc(PV_WAITING)}</div>`;
 }
 
 // pvSetInputs takes new inputs: the header, the SLO where none was set
 // here, and the answers of the inputs before dropped.
 function pvSetInputs(inputs) {
   pv.inputs = inputs;
-  if (!pv.sloSet) pv.slo = pvSLO(inputs);
+  pv.slo = pvNextSLO(inputs, pv.slo, pv.sloSet);
   pv.day = pv.bt = pv.grid = pv.live = pv.btErr = null;
   pv.at = {};
   pv.atKey = "";
@@ -1014,7 +1131,56 @@ function pvRenderSLO() {
   if (!s) return;
   if (document.activeElement !== el("pvttft")) el("pvttft").value = String(Math.round(s.ttftT * 1000));
   if (document.activeElement !== el("pvtpot")) el("pvtpot").value = String(Math.round(s.tpotT * 10000) / 10);
-  el("pvslonote").textContent = "same on Live and What if · also set on each latency chart · " + (pv.sloSet ? "set here" : "from " + s.from);
+  el("pvslonote").textContent = "same on Live and What if · also set on each latency chart · " + (pv.sloSet ? PV_SLO_FROM.edited : s.from);
+  el("pvslonote").title = pv.sloSet ? "" : (s.notes || []).join("; ");
+  pvRenderBanner();
+}
+
+// pvBanner is what the banner over the tabs says: each refusal the day
+// plan gives (dayplan refused[]: the role not sized, why, the hint and the
+// effect, the detail on hover), then where each target on screen came
+// from where it is not the policy's, the server's or the viewer's: the
+// page's default (said plainly as not the policy's) or the measured
+// window's. Empty where there is nothing to say.
+function pvBanner(day, slo) {
+  const items = [];
+  for (const r of (day && day.refused) || []) {
+    const who = r.role ? r.role[0].toUpperCase() + r.role.slice(1) : "The plan";
+    items.push({tone: "bad", kind: "refused", reason: r.reason || "",
+      head: who + " not sized" + (r.buckets ? " in " + r.buckets + " bucket" + (r.buckets === 1 ? "" : "s") : "") + " (" + (r.reason || "refused") + ")",
+      hint: r.hint || "", effect: r.effect || "", detail: r.detail || ""});
+  }
+  if (slo && slo.src) {
+    const notes = slo.notes || [];
+    for (const k of ["ttft", "tpot"]) {
+      const n = notes.find(x => x.startsWith(k.toUpperCase() + " "));
+      if (!n) continue;
+      if (slo.src[k] === "page") items.push({tone: "warn", kind: "slo", head: n});
+      else if (slo.src[k] === "measured") items.push({tone: "info", kind: "slo", head: n});
+    }
+  }
+  return items;
+}
+
+// pvBannerHTML is the banner's markup, escaped.
+function pvBannerHTML(items) {
+  return items.map(i => `<div class="bitem ${i.tone}" data-banner="${esc(i.kind)}"${i.detail ? ` title="${esc(i.detail)}"` : ""}><b>${esc(i.head)}</b>` +
+    (i.hint ? ` <span>${esc(i.hint)}</span>` : "") + (i.effect ? ` <span class="beff">${esc(i.effect)}</span>` : "") +
+    (i.detail ? `<details><summary>detail</summary>${esc(i.detail)}</details>` : "") + `</div>`).join("");
+}
+
+// pvRenderBanner draws the banner from the day plan and the SLO held.
+function pvRenderBanner() {
+  const items = pvBanner(pv.day, pv.slo);
+  el("pvbanner").innerHTML = pvBannerHTML(items);
+  el("pvbanner").hidden = !items.length;
+}
+
+// pvNextSLO is the SLO once inputs land: an SLO edited on the page (cur,
+// edited) is kept, whatever the inputs or a later day plan say; else the
+// inputs' (pvSLO). A day plan or a replay update never sets the SLO.
+function pvNextSLO(inputs, cur, edited) {
+  return edited && cur ? cur : pvSLO(inputs);
 }
 
 // pvSetSLO is the only writer of the SLO: the bar, the charts' statistic
@@ -1022,7 +1188,7 @@ function pvRenderSLO() {
 // priced at the SLO are asked again (pvSLOChanged).
 function pvSetSLO(patch, settle) {
   if (!pv.slo) return;
-  Object.assign(pv.slo, patch);
+  Object.assign(pv.slo, patch, {src: {ttft: "edited", tpot: "edited"}, from: PV_SLO_FROM.edited, notes: []});
   pv.sloSet = true;
   pvRenderSLO();
   pvRender();
@@ -1098,6 +1264,7 @@ function pvTakeDay(d, inputs) {
   const pending = panelLive(d, null, {}).pending;
   for (const id of ["pvrep-prefill", "pvrep-decode"]) { const b = document.getElementById(id); if (b) b.classList.toggle("repricing", pending); }
   pvRenderLive();
+  pvRenderBanner();
   pvReadAtCounts();
   if (pending) pvPollReplay(inputs);
 }
