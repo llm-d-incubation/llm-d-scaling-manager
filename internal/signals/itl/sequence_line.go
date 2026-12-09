@@ -91,6 +91,10 @@ type sequenceSums struct {
 type sequenceGroup struct {
 	readings int
 	n, itl   float64
+	// p1 sums each reading's pi1 (SingleStepFraction at its sequences, at
+	// least one): the group's pi1 for the single-sequence share's refit
+	// (SequenceLine.StepMoments).
+	p1 float64
 	// shared counts the readings with R_p read, and itlR sums ITL*R_p over
 	// them: the deflated mean is (itl - b*itlR)/readings where every
 	// reading of the group read R_p.
@@ -148,6 +152,7 @@ func (s *sequenceSums) add(r SequenceReading) {
 	gr.readings++
 	gr.n += n
 	gr.itl += t
+	gr.p1 += SingleStepFraction(max(n, 1))
 	if r.PrefillRead && r.PrefillTokenRate >= 0 && !math.IsInf(r.PrefillTokenRate, 0) {
 		gr.shared++
 		gr.itlR += t * r.PrefillTokenRate
@@ -206,6 +211,22 @@ type SequenceLine struct {
 	PrefillSecPerToken float64
 	Deflated           Model
 	DeflatedWhy        string
+	// StepMoments and DeflatedStepMoments are what Line and Deflated were
+	// fitted on, each group mean at its readings' mean pi1 and weighed as
+	// the fit weighed it: LineAt and DeflatedAt fit them again at a known
+	// single-sequence share. Zero where the line is not identified.
+	StepMoments, DeflatedStepMoments StepMoments
+}
+
+// LineAt is Line fitted with the single-sequence share eps known
+// (StepMoments.LineAt): B is then the batched intercept, as the price
+// B (1 - eps pi1(n)) + A n reads it. Line itself where eps is 0.
+func (l SequenceLine) LineAt(eps float64) Model { return l.StepMoments.LineAt(l.Line, eps) }
+
+// DeflatedAt is Deflated fitted with the single-sequence share eps known, as
+// LineAt.
+func (l SequenceLine) DeflatedAt(eps float64) Model {
+	return l.DeflatedStepMoments.LineAt(l.Deflated, eps)
 }
 
 // Identified reports whether the line prices.
@@ -233,7 +254,7 @@ func (s *SequenceReadings) Fit(rowWeighted bool) SequenceLine {
 	out.FillFrom, out.FillTo = sm.minFill, sm.maxFill
 	out.VIF, out.R2Fill, out.R2Sequences = sm.collinearity()
 	var pts []Observation
-	var counts []float64
+	var counts, p1s []float64
 	keys := slices.Sorted(maps.Keys(sm.groups))
 	for _, g := range keys {
 		gr := sm.groups[g]
@@ -242,6 +263,7 @@ func (s *SequenceReadings) Fit(rowWeighted bool) SequenceLine {
 		}
 		pts = append(pts, Observation{K: gr.n / float64(gr.readings), ITLSec: gr.itl / float64(gr.readings)})
 		counts = append(counts, float64(gr.readings))
+		p1s = append(p1s, gr.p1/float64(gr.readings))
 		out.Readings += gr.readings
 	}
 	out.RowWeighted = rowWeighted
@@ -264,13 +286,29 @@ func (s *SequenceReadings) Fit(rowWeighted bool) SequenceLine {
 		return out
 	}
 	out.Line = m
-	out.PrefillSecPerToken, out.Deflated, out.DeflatedWhy = sm.deflated(keys, rowWeighted)
+	out.StepMoments = meansMoments(pts, counts, p1s, rowWeighted)
+	out.PrefillSecPerToken, out.Deflated, out.DeflatedStepMoments, out.DeflatedWhy = sm.deflated(keys, rowWeighted)
 	return out
 }
 
+// meansMoments is the StepMoments of the group means pts at their mean pi1
+// p1s, each weighing its readings, counts, where rowWeighted, and one
+// without, as fitMeans weighs them.
+func meansMoments(pts []Observation, counts, p1s []float64, rowWeighted bool) StepMoments {
+	var m StepMoments
+	for i, p := range pts {
+		w := 1.0
+		if rowWeighted {
+			w = counts[i]
+		}
+		m.add(p.K, p1s[i], p.ITLSec, w)
+	}
+	return m
+}
+
 // deflated is b and the line through the group means with the prefill share
-// taken out.
-func (s *sequenceSums) deflated(keys []int, rowWeighted bool) (float64, Model, string) {
+// taken out, and the moments it was fitted on.
+func (s *sequenceSums) deflated(keys []int, rowWeighted bool) (float64, Model, StepMoments, string) {
 	var b float64
 	for _, g := range keys {
 		gr := s.groups[g]
@@ -280,33 +318,34 @@ func (s *sequenceSums) deflated(keys []int, rowWeighted bool) (float64, Model, s
 		}
 	}
 	if !(b > 0) {
-		return 0, Model{}, fmt.Sprintf("no group of one doubling of the running sequences read %d or more prefill costs a token", BelowBandMinReadings)
+		return 0, Model{}, StepMoments{}, fmt.Sprintf("no group of one doubling of the running sequences read %d or more prefill costs a token", BelowBandMinReadings)
 	}
 	var pts []Observation
-	var counts []float64
+	var counts, p1s []float64
 	for _, g := range keys {
 		gr := s.groups[g]
 		if gr.readings < BelowBandMinReadings {
 			continue
 		}
 		if gr.shared < gr.readings {
-			return b, Model{}, fmt.Sprintf("%d of %d readings at %.3g running sequences a pod read no prefill token rate",
+			return b, Model{}, StepMoments{}, fmt.Sprintf("%d of %d readings at %.3g running sequences a pod read no prefill token rate",
 				gr.readings-gr.shared, gr.readings, gr.n/float64(gr.readings))
 		}
 		mean := gr.itl / float64(gr.readings)
 		d := (gr.itl - b*gr.itlR) / float64(gr.readings)
 		if !(d > (1-SequenceLineMaxPrefillShare)*mean) {
-			return b, Model{}, fmt.Sprintf("the prefill share at %.3g running sequences a pod is %.2f, at or above %.2f",
+			return b, Model{}, StepMoments{}, fmt.Sprintf("the prefill share at %.3g running sequences a pod is %.2f, at or above %.2f",
 				gr.n/float64(gr.readings), 1-d/mean, SequenceLineMaxPrefillShare)
 		}
 		pts = append(pts, Observation{K: gr.n / float64(gr.readings), ITLSec: d})
 		counts = append(counts, float64(gr.readings))
+		p1s = append(p1s, gr.p1/float64(gr.readings))
 	}
 	m, ok := fitMeans(pts, counts, rowWeighted)
 	if !ok {
-		return b, Model{}, "the ITL with the prefill share taken out does not rise with the running sequences"
+		return b, Model{}, StepMoments{}, "the ITL with the prefill share taken out does not rise with the running sequences"
 	}
-	return b, m, ""
+	return b, m, meansMoments(pts, counts, p1s, rowWeighted), ""
 }
 
 // fitMeans is the line through the group means pts, each weighted by its

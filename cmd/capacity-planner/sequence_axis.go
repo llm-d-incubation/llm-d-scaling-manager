@@ -42,11 +42,14 @@ func (pv *pricedVariant) applySequenceAxis(st *learnreplay.State) bool {
 	if !whatif.ChooseSequenceAxis(class, vs.SequenceLine, !vs.Line.IsZero()).Use {
 		return false
 	}
-	m := vs.SequenceLine.Line
+	// With a single-sequence share the line is fitted with it
+	// (itl.SequenceLine.LineAt), so its intercept is the batched one the
+	// price cuts at one sequence, not a blend cut twice.
+	m := vs.SequenceLine.LineAt(vs.StepShare)
 	var share whatif.PrefillShare
 	if st.AggregatedPrefillShare && domain.CanonicalRole(vs.Role) == domain.RoleBoth && vs.SequenceLine.DeflatedIdentified() {
 		if s := (whatif.PrefillShare{SecPerToken: vs.SequenceLine.PrefillSecPerToken, TokensPerRequest: pv.shape.ILeff}); !s.IsZero() {
-			m, share = vs.SequenceLine.Deflated, s
+			m, share = vs.SequenceLine.DeflatedAt(vs.StepShare), s
 		}
 	}
 	line := whatif.LineFromSequences(m, c, kv)
