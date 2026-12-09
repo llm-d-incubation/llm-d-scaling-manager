@@ -511,7 +511,7 @@ func (f *answerFlags) readState(ctx context.Context) (*learnreplay.State, error)
 	if why := whatifapi.EngineRowsShort(series); why != "" {
 		// Every per-replica rate and knee would read low by the ranks the
 		// rows leave out (issue llm-d-incubation/llm-d-scaling-manager#331).
-		return nil, usagef("%s: %s; the planner reads a replica as its engine rows, so it answers nothing from this recording; %s", name, why, engineRowsFix)
+		return nil, usagef("%s: %s; the planner reads a replica as its engine rows, so it answers nothing from this %s; %s", name, why, whatifapi.SourceNoun(f.sourceKind()), engineRowsFix)
 	}
 	f.checkRecording(ctx, st, src)
 	return st, nil
@@ -657,6 +657,15 @@ func (f *answerFlags) sourceLine(st *learnreplay.State) string {
 // prometheus reports whether the flags ask to answer from Prometheus
 // rather than from a recording.
 func (f *answerFlags) prometheus() bool { return f.window.prometheus != "" }
+
+// sourceKind is the kind of the source the flags read: a Prometheus window
+// with --prometheus, else a recording.
+func (f *answerFlags) sourceKind() string {
+	if f.prometheus() {
+		return whatifapi.SourcePrometheus
+	}
+	return whatifapi.SourceRecording
+}
 
 // hintSource is the words a calm cycle is named in: the caller's, when set,
 // else the CLI's flag for the source it read.

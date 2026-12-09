@@ -56,8 +56,8 @@ func (sc *SelfCheck) notTrusted(rests []string) string {
 	if bad == "" {
 		return ""
 	}
-	return fmt.Sprintf("%s: the self-check found this recording's %s figures inconsistent with it, and this verdict rests on them",
-		TrustNot, bad)
+	return fmt.Sprintf("%s: the self-check found this %s's %s figures inconsistent with it, and this verdict rests on them",
+		TrustNot, sc.SourceNoun(), bad)
 }
 
 // dayRestsOn is the figures a day plan bucket's verdict rests on: the TTFT

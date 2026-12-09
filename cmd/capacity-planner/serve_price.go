@@ -496,14 +496,14 @@ func (s *servedSources) resolved(ctx context.Context, f *answerFlags, st *learnr
 	if why := whatifapi.EngineRowsShort(series); why != "" {
 		// Every per-replica rate and knee would read low by the ranks the
 		// rows leave out (issue llm-d-incubation/llm-d-scaling-manager#331).
-		return nil, whatifapi.InputErrorf("%s; the planner reads a replica as its engine rows, so it prices nothing from this recording; %s", why, engineRowsFix)
+		return nil, whatifapi.InputErrorf("%s; the planner reads a replica as its engine rows, so it prices nothing from this %s; %s", why, whatifapi.SourceNoun(info.Kind), engineRowsFix)
 	}
 	pricer := &servedState{st: st, decodeVariant: f.variant, prefillVariant: f.prefillVariant, hint: f.hintSource(),
 		imbalanceAcrossCounts: plannerImbalanceAcrossCounts, loadAwareRouter: whatif.DefaultPlannerLoadAwareRouter,
 		experimentalTTFT: f.experimentalTTFT, vpServiceLine: f.vpServiceLine, chunkedTailPS: f.chunkedTailPS, queueTail: f.queueTail, prefillV3: f.prefillV3, fLoadCurve: f.fLoadCurve,
 		decodeLoopGain: f.decodeLoopGain}
 	res := &whatifapi.Resolved{
-		Inputs:  inputsDoc(f, st, &variants[0], ps, fleets[0], info),
+		Inputs:  inputsDoc(f, st, &variants[0], ps, fleets[0], info, series),
 		Content: content,
 		Pricer:  pricer,
 		Series:  series,

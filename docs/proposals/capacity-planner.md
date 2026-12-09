@@ -800,9 +800,13 @@ points, bounds, flags and refusals.
 
 **Where it departs from the design above.**
 
-- **No observed rate.** The replayed state carries no request rate per model,
-  so `observed.rate` is refused, and a plan with no rate is priced at the
-  operating point (headroom times the lower knee), as `replicas-to-slo` is.
+- **The observed rate is the window's mean.** `observed.rate` is the mean
+  of each cycle's router request rate up to the cycle read, as a day plan's
+  `buckets[].rate.mean` reads it, flagged `RateFromDecodeRows` where a cycle
+  carried only the decode rows' rates. It is refused only where no cycle
+  carried the router's rate. A plan with no stated rate is still priced at
+  the operating point (headroom times the lower knee), as `replicas-to-slo`
+  is.
 - **No shares per bucket.** The recording carries the mean prompt and its
   spread, not a length per request, so `observed.mix` is refused, and the
   "if all traffic were bucket b" view shows every bucket, each priced with
