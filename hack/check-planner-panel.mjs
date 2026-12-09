@@ -1098,6 +1098,77 @@ await section("replay wording", async () => {
     mode(Object.assign({}, base, {sourceKind: "prometheus"})));
   check("replay: on a recording it is the recording", /^replayed offline over this recording, /.test(mode(Object.assign({}, base, {sourceKind: "recording"}))));
 });
+
+// The replayed controller cycle by cycle: in passive mode the running
+// replicas never move, so the panel draws each cycle's recommendation
+// against them, and says how often it sat at running, how often it moved
+// and turned back, and its range. A synthetic swing: decode recommended
+// 11, 13, 11, 13... over 11 running, prefill a flat 5, two warm-up cycles
+// and one failed cycle.
+await section("passive recommendations", async () => {
+  const t0 = Date.parse(dayPlan.buckets[0].start) / 1000;
+  const iso = t => new Date(t * 1000).toISOString();
+  const cyc = [];
+  for (let i = 1; i <= 24; i++) {
+    const c = {at: iso(t0 + 30 * (i - 1)), cycle: i, running: {prefill: 5, decode: 11}};
+    if (i <= 2) c.warmUp = true;
+    if (i === 9) c.failed = "the analysis broke";
+    else {
+      const d = i <= 2 ? 16 : i % 2 ? 11 : 13;
+      c.recommended = {prefill: 5, decode: d};
+      c.needed = {prefill: 5, decode: d === 13 ? 14 : d};
+      if (d === 13) c.short = {decode: ["max-replicas"]};
+      c.paths = {decode: ["C1-single"]};
+    }
+    cyc.push(c);
+  }
+  const dayP = Object.assign(JSON.parse(JSON.stringify(dayPlan)), {controllerCycles: cyc});
+  const rowsOf = fn(ctx, "panelCycleRows"), sumOf = fn(ctx, "panelCycleSummary"), textOf = fn(ctx, "panelCycleText");
+  const rows = rowsOf(dayP, "decode") || [];
+  check("passive: one row per cycle, its recommendation and running", rows.length === 24 && rows[3].rec === 13 && rows[3].run === 11 &&
+    rows[3].needed === 14 && rows[8].rec === null && rows[0].warmUp, JSON.stringify(rows.slice(0, 4)));
+  check("passive: each cycle's reasons for the role", rows[3] && rows[3].why.join(",") === "max-replicas,C1-single", rows[3] && JSON.stringify(rows[3].why));
+  const s = sumOf(rows) || null;
+  // Past the warm-up: cycles 3..24 less the failed 9 = 21, the 10 odd ones at running.
+  check("passive: the summary leaves the warm-up and the failed cycle out", s && s.cycles === 21 && s.warmUp === 2, JSON.stringify(s));
+  check("passive: the share of cycles at running", s && s.withRun === 21 && Math.abs(s.atRunning - 10 / 21) < 1e-9, JSON.stringify(s));
+  // 3..8 swing 5 times; 8 (13) to 10 (13) over the failed 9 is no move;
+  // 10..24 swing 14 times: 19 moves, each but the first a reversal.
+  check("passive: moves and reversals", s && s.moves === 19 && s.reversals === 18, JSON.stringify(s));
+  check("passive: the least and most recommended", s && s.min === 11 && s.max === 13, JSON.stringify(s));
+  const txt = textOf(s) || "";
+  check("passive: the summary in words", txt === "at running on 48 % of 21 cycles · 19 moves · 18 reversals · recommended 11–13 · 2 warm-up cycles left out", txt);
+  const flat = sumOf(rowsOf(dayP, "prefill") || []) || null;
+  check("passive: a flat role never moves and sits at running", flat && flat.moves === 0 && flat.reversals === 0 && flat.atRunning === 1 &&
+    textOf(flat).includes("recommended 5 "), flat && textOf(flat));
+  check("passive: no cycle past the warm-up is said", /no cycle past the warm-up/.test(textOf(null) || ""));
+
+  const d = domContext();
+  d.c.__in = measuredIn;
+  d.c.__day = dayP;
+  vm.runInContext("pvSetInputs(__in); pvTakeDay(__day, __in);", d.c);
+  const box = d.doc.els["pvcyc-decode"] ? d.doc.els["pvcyc-decode"].innerHTML : "";
+  check("passive: drawn on the Live tab, per role", d.doc.els.pvcycles && !d.doc.els.pvcycles.hidden && /data-chart="cyc" data-role="decode"/.test(box) &&
+    /data-chart="cyc" data-role="prefill"/.test((d.doc.els["pvcyc-prefill"] || {}).innerHTML || ""), box.slice(0, 160));
+  check("passive: labelled as not applied", box.includes("passive: the controller&#39;s recommendation, not applied") ||
+    box.includes("passive: the controller's recommendation, not applied"), box.slice(0, 300));
+  const pathOf = k => ((new RegExp(`data-series="cyc-decode-${k}" d="([^"]*)"`)).exec(box) || [])[1] || "";
+  const ys = dd => new Set((dd.match(/,[0-9.]+/g) || []).map(x => x.slice(1)));
+  check("passive: recommended is a step line that swings", ys(pathOf("recommended")).size >= 2, pathOf("recommended").slice(0, 120));
+  check("passive: running is the flat reference", ys(pathOf("running")).size === 1, pathOf("running").slice(0, 120));
+  check("passive: each move is marked, its reasons on hover", (box.match(/class="cycmove"/g) || []).length === 20 &&
+    /recommended 11 → 13 \(asked 14\), running 11 · max-replicas, C1-single/.test(box), (box.match(/class="cycmove"/g) || []).length);
+  check("passive: the summary under the chart", /data-cycles="decode">at running on 48 %/.test(box));
+  check("passive: the bucket medians are still drawn", /data-chart="rep" data-role="decode"/.test(d.doc.els["pvrep-decode"].innerHTML));
+  const d2 = domContext();
+  d2.c.__in = measuredIn;
+  d2.c.__day = JSON.parse(JSON.stringify(dayPlan));
+  vm.runInContext("pvSetInputs(__in); pvTakeDay(__day, __in);", d2.c);
+  check("passive: hidden where the day plan has no cycles", d2.doc.els.pvcycles && d2.doc.els.pvcycles.hidden === true);
+  const html = fs.readFileSync(view.replace(/panelview\.js$/, "panelview.html"), "utf8");
+  check("passive: the page has the cycle charts, hidden until there are cycles", /<div class="grid2 charts" id="pvcycles" hidden>/.test(html) &&
+    /id="pvcyc-prefill"/.test(html) && /id="pvcyc-decode"/.test(html));
+});
 } catch (e) {
   failures.push("threw: " + (e.stack || e));
 }

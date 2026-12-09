@@ -311,6 +311,13 @@ svg .mark text { fill: var(--amber); font-size: 13px; font-weight: 600; }
 .sw.ln-atplanned { border-top: 2px dotted var(--series); }
 .sw.ln-band { height: 8px; background: var(--band-fill); }
 .sw.ln-ctl { border-top: 2px dashed var(--amber); }
+/* The replayed controller cycle by cycle: the recommendation as a step
+   line over the running count, each move a dot. */
+svg .ln-rec { fill: none; stroke: var(--amber); stroke-width: 1.8; }
+svg .cycmove { fill: var(--amber); }
+.sw.ln-rec { border-top: 2px solid var(--amber); }
+.psv { font-size: 12px; font-weight: 600; color: var(--amber); }
+.grid2[hidden], .card[hidden] { display: none; }
 .sw.ln-target { border-top: 1px dashed var(--bad); }
 .sw.shade-short { height: 8px; background: var(--short-fill); }
 .sw.shade-spare { height: 8px; background: var(--spare-fill); }

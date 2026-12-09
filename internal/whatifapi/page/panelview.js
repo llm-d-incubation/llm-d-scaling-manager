@@ -508,6 +508,76 @@ function pvRepChart(live, role, state, sourceKind) {
   return {markup: `<svg class="chart" viewBox="0 0 640 220" data-chart="rep" data-role="${role}" role="img" aria-label="${esc(aria)}">${g}</svg>`, note: pvRepNote(live, role)};
 }
 
+// pvCycleStep is the cycle the rows are spaced at: the median gap between
+// one cycle and the next, in seconds; 30 with fewer than two.
+function pvCycleStep(rows) {
+  const gaps = [];
+  for (let i = 1; i < rows.length; i++) if (rows[i].t > rows[i - 1].t) gaps.push(rows[i].t - rows[i - 1].t);
+  gaps.sort((a, b) => a - b);
+  return gaps.length ? gaps[Math.floor(gaps.length / 2)] : 30;
+}
+
+// pvCycleChart is one role's replayed controller cycle by cycle: what it
+// recommended at each cycle as a step line, the running count as the
+// reference, and the warm-up shaded; each cycle that moved the count
+// carries its time, counts and reasons on hover.
+function pvCycleChart(live, role, rows) {
+  const vals = [];
+  for (const r of rows) for (const v of [r.rec, r.run]) if (v != null) vals.push(v);
+  const rMax = Math.max(6, vals.length ? Math.max(...vals) + 1 : 0);
+  const t0 = Math.min(live.t0, rows.length ? rows[0].t : live.t0), t1 = Math.max(live.t1, rows.length ? rows[rows.length - 1].t : live.t1);
+  const X = t => 40 + (Math.min(Math.max(t, t0), t1) - t0) / Math.max(t1 - t0, 1) * 590;
+  const Y = v => 170 - v / rMax * 150;
+  const rStep = rMax > 24 ? 8 : rMax > 12 ? 4 : 2;
+  let g = "";
+  for (let v = 0; v <= rMax; v += rStep) {
+    g += `<line class="gl" x1="40" y1="${Y(v).toFixed(1)}" x2="630" y2="${Y(v).toFixed(1)}"/><text class="ax" x="30" y="${(Y(v) + 3).toFixed(1)}" text-anchor="end">${v}</text>`;
+  }
+  const ticks = pvTicks(t0, t1, 3);
+  g += `<text class="ax" x="40" y="190">${esc(ticks[0])}</text><text class="ax" x="335" y="190" text-anchor="middle">${esc(ticks[1])}</text><text class="ax" x="630" y="190" text-anchor="end">${esc(ticks[2])}</text>`;
+  const step = pvCycleStep(rows);
+  const warm = rows.filter(r => r.warmUp);
+  if (warm.length) {
+    const x0 = X(warm[0].t), x1 = X(warm[warm.length - 1].t + step);
+    g += `<g class="warmup" data-warmup="cyc-${role}"><rect x="${x0.toFixed(1)}" y="20" width="${Math.max(1, x1 - x0).toFixed(1)}" height="150"/>` +
+      `<text x="${(x0 + 3).toFixed(1)}" y="30">warm-up</text><title>${esc(PANEL_WARMUP_NOTE)}</title></g>`;
+  }
+  g += `<path class="ln-running" data-series="cyc-${role}-running" d="${pvStepPath(rows.map(r => [r.t, r.run]), X, Y, step)}"/>`;
+  g += `<path class="ln-rec" data-series="cyc-${role}-recommended" d="${pvStepPath(rows.map(r => [r.t, r.rec]), X, Y, step)}"/>`;
+  const hhmmss = t => new Date(t * 1000).toISOString().slice(11, 19);
+  for (let i = 1; i < rows.length; i++) {
+    const a = rows[i - 1], b = rows[i];
+    if (a.rec == null || b.rec == null || a.rec === b.rec) continue;
+    const tip = hhmmss(b.t) + " UTC, cycle " + b.cycle + ": recommended " + a.rec + " → " + b.rec +
+      (b.needed != null ? " (asked " + b.needed + ")" : "") + (b.run != null ? ", running " + b.run : "") + (b.why.length ? " · " + b.why.join(", ") : "");
+    g += `<circle class="cycmove" data-move="${role}" cx="${X(b.t).toFixed(1)}" cy="${Y(b.rec).toFixed(1)}" r="2.5"><title>${esc(tip)}</title></circle>`;
+  }
+  const name = role[0].toUpperCase() + role.slice(1);
+  const aria = name + " replicas, cycle by cycle: recommended against running, " + PANEL_PASSIVE;
+  return `<svg class="chart" viewBox="0 0 640 220" data-chart="cyc" data-role="${role}" role="img" aria-label="${esc(aria)}"><title>${esc(aria)}</title>${g}</svg>`;
+}
+
+// pvRenderCycles draws, per role, the replayed controller's recommendation
+// cycle by cycle (dayplan controllerCycles[]) beside the running count, with
+// its summary; hidden where the day plan has no cycles (no replay ran, or
+// the source carries the controller's own figures).
+function pvRenderCycles(live, hasPrefill) {
+  const any = !!(pv.day && pv.day.controllerCycles && pv.day.controllerCycles.length);
+  el("pvcycles").hidden = !any;
+  if (!any) return;
+  for (const role of ["prefill", "decode"]) {
+    const box = el("pvcyc-" + role);
+    box.hidden = role === "prefill" && !hasPrefill;
+    if (box.hidden) continue;
+    const rows = panelCycleRows(pv.day, role), sum = panelCycleSummary(rows);
+    box.innerHTML = `<div class="lathead"><h2>${role[0].toUpperCase() + role.slice(1)} replicas, cycle by cycle</h2></div>` +
+      `<div class="legend chips"><span class="psv">${esc(PANEL_PASSIVE)}</span><span><span class="sw ln-rec"></span> recommended</span><span><span class="sw ln-running"></span> running</span></div>` +
+      `<div class="pvplot">` + pvCycleChart(live, role, rows) + `</div>` +
+      `<div class="verdict" data-cycles="${role}">${esc(panelCycleText(sum))}</div>` +
+      `<div class="chartnote">Each replayed cycle's recommended count (dayplan controllerCycles[]), where the replica charts above draw each bucket's median. Hover a dot for the cycle's counts and reasons.</div>`;
+  }
+}
+
 // pvRepNote is where a role stands at the latest bucket with Running and
 // Planned: short or to spare, and why Needed is not Planned where it is not.
 function pvRepNote(live, role) {
@@ -1612,6 +1682,7 @@ function pvRenderLive() {
       `<div class="pvplot">` + r.markup + `<div class="ltip" data-tip="${role}" hidden></div></div>` +
       `<div class="verdict">${esc(r.note)}</div>` + `<div class="chartnote">${esc(panelControllerReplicasNote(live))}</div>`;
   }
+  pvRenderCycles(live, hasPrefill);
   const at = pvLivePoint(live);
   el("pvcap").innerHTML = `<table class="ptab"><thead><tr><th>Role</th><th>Per replica</th><th>Busy now</th></tr></thead><tbody>` +
     pvCapacity(pv.grid, at, pv.slo, inputs).map(r => `<tr${r.title ? ` title="${esc(r.title)}"` : ""}><td>${esc(r.what)}</td><td>${esc(r.per)}</td><td>${esc(r.busy)}</td></tr>`).join("") +

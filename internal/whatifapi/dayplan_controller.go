@@ -3,6 +3,8 @@ package whatifapi
 import (
 	"maps"
 	"slices"
+	"sort"
+	"time"
 )
 
 // SeriesController is what the controller published for a cycle's priced
@@ -159,6 +161,80 @@ func mediansOf(by map[string][]float64) map[string]float64 {
 	out := make(map[string]float64, len(by))
 	for k, xs := range by {
 		out[k] = median(xs)
+	}
+	return out
+}
+
+// DayControllerCycle is one cycle of the replayed controller: what it
+// recommended for each role and what was running then. In passive mode the
+// recommendation is never applied, so Running stays where it was while
+// Recommended moves.
+type DayControllerCycle struct {
+	At    time.Time `json:"at"`
+	Cycle int       `json:"cycle"`
+	// WarmUp says the cycle is a cold start's warm-up
+	// (ReplayedCycle.WarmUp), and Failed why it decided nothing.
+	WarmUp bool   `json:"warmUp,omitempty"`
+	Failed string `json:"failed,omitempty"`
+	// Recommended is Y, the replicas the controller would set
+	// (llmsm_replicas_provided), and Needed is X, what the analyzers asked
+	// for before the limiters (llmsm_replicas_suggested); each absent where
+	// the cycle did not read it.
+	Recommended *FleetCounts `json:"recommended,omitempty"`
+	Needed      *FleetCounts `json:"needed,omitempty"`
+	// Running is the replicas serving at the cycle, as the source's own
+	// cycle at or before it gives them; absent where the source has none.
+	Running *FleetCounts `json:"running,omitempty"`
+	// Short, SizedBy and Paths are why, by role, as the controller said at
+	// this cycle: each reason Recommended is below Needed
+	// (llmsm_replicas_short), the analyzers whose need the composite chose,
+	// and the decision paths that chose it, each sorted; absent where the
+	// cycle said none.
+	Short   map[string][]string `json:"short,omitempty"`
+	SizedBy map[string][]string `json:"sizedBy,omitempty"`
+	Paths   map[string][]string `json:"paths,omitempty"`
+}
+
+// controllerCyclesOf is each replayed cycle in [from, to), in order, with
+// the replicas running at it read from series (sorted by time); nil for
+// none.
+func controllerCyclesOf(cycles []ReplayedCycle, series []SeriesSample, from, to time.Time) []DayControllerCycle {
+	var out []DayControllerCycle
+	for _, c := range cycles {
+		if c.At.Before(from) || !c.At.Before(to) {
+			continue
+		}
+		x := c.Controller
+		dc := DayControllerCycle{At: c.At, Cycle: c.Cycle, WarmUp: c.WarmUp, Failed: c.Failed,
+			SizedBy: x.SizedBy, Paths: x.Paths}
+		if x.ProvidedRead {
+			dc.Recommended = &FleetCounts{Prefill: x.PrefillProvided, Decode: x.DecodeProvided}
+		}
+		if x.SuggestedRead {
+			dc.Needed = &FleetCounts{Prefill: x.PrefillSuggested, Decode: x.DecodeSuggested}
+		}
+		for role, m := range map[string]map[string]int{"prefill": x.PrefillShort, "decode": x.DecodeShort} {
+			var reasons []string
+			for reason, n := range m {
+				if n > 0 {
+					reasons = append(reasons, reason)
+				}
+			}
+			if len(reasons) > 0 {
+				if dc.Short == nil {
+					dc.Short = map[string][]string{}
+				}
+				slices.Sort(reasons)
+				dc.Short[role] = reasons
+			}
+		}
+		// The source's last cycle at or before this one.
+		i := sort.Search(len(series), func(i int) bool { return series[i].At.After(c.At) })
+		if i > 0 {
+			s := series[i-1]
+			dc.Running = &FleetCounts{Prefill: s.Prefill, Decode: s.Decode}
+		}
+		out = append(out, dc)
 	}
 	return out
 }
