@@ -1050,6 +1050,20 @@ await section("refusal wording", async () => {
     /±40 %/.test(rows[0].maxTitle || ""), JSON.stringify(rows[0]));
 });
 
+// 10. The charts sit two by two, the grid has a row of its own, and the
+// chart text is readable.
+await section("layout", async () => {
+  const html = fs.readFileSync(view.replace(/panelview\.js$/, "panelview.html"), "utf8").replace(/\r/g, "");
+  const css = fs.readFileSync(view.replace(/panelview\.js$/, "panelview.css"), "utf8").replace(/\r/g, "");
+  check("layout: the charts are a two-column grid", /class="grid2 charts" id="pvcharts"/.test(html) &&
+    /\.grid2\.charts \{ grid-template-columns: repeat\(2, minmax\(0, 1fr\)\); \}/.test(css));
+  check("layout: one column on a narrow screen", /@media \(max-width: 760px\) \{ \.grid2\.charts \{ grid-template-columns: minmax\(0, 1fr\); \} \}/.test(css));
+  check("layout: the candidate grid is full width, ahead of capacity and why",
+    /<\/div>\s*<section class="card scroll" aria-labelledby="pvgridtitle">[\s\S]*?<\/section>\s*<div class="grid2">\s*<section class="card scroll" aria-labelledby="pvcaptitle">/.test(html));
+  const ax = /svg \.ax \{[^}]*font-size: (\d+)px/.exec(css);
+  check("layout: axis text is at least 13px", ax && +ax[1] >= 13, ax && ax[0]);
+});
+
 // 12. The What-if tab starts from one complete bucket: its rate and shape
 // together, and it says which; the chip and the header name the same
 // window.
