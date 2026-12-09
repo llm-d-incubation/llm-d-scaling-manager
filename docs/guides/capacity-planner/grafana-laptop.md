@@ -83,6 +83,18 @@ The panel prices with the validated model. `serve` has no
 `replicas-to-slo`, `slo-to-rate`, `at-replicas`, `backtest` and `day-plan`,
 and an API request turns it on with `"prefillQueueTail": true`.
 
+`serve` keeps each window it reads in your user cache directory
+(`capacity-planner/windows`; it prints the path and the newest file's age on
+start), so that a restart reads only the minutes since. The files hold the
+cluster's metrics as your Grafana user read them: never the cookie or the
+token. They are owner-only. To clear them, delete that directory; to keep
+none, add `--no-cache`; to keep them elsewhere, `--cache-dir <dir>`. See
+[The live window](api.md#the-live-window).
+
+The learned state is kept in the same directory, so a restart starts warm.
+Like the windows, a state file holds the cluster's metrics: see
+[The learned state](api.md#the-learned-state).
+
 ## 4. Open the panel
 
 Open <http://127.0.0.1:8080/panel>. The server listens on your laptop's

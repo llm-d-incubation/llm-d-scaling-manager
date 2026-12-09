@@ -321,6 +321,23 @@ controller's beside them; see [The capacity panel](#the-capacity-panel).
 Open `/panel` on the same server. Its Live tab puts the controller and the
 planner on the same charts.
 
+The header says when the window was read: `read 40 s ago · read in full,
+60 min`, or `read 5 s ago · from cache, 10 min old + 2 min fetched` when the
+server held most of it. A reload within a minute of a read answers at once.
+**Refresh** asks the window again; the server reads only the cycles since
+its last read. **auto-refresh every 5 min**, off by default, does the same
+on a timer. On a Prometheus window only. Where the window is kept, and how
+to clear it: [The live window](api.md#the-live-window).
+
+Next to it, the header says which learned state the window was read from:
+`learned state: warm from 2026-01-05 06:00 UTC, 1200 cycles` when it was
+carried from an earlier read, or `learned state: cold` when it was learned
+from the start in this read. **Load learned state** loads a file saved with
+`GET /v1/state/export`, so the next read starts warm. The server checks the
+file first. A file refused says why, and the window is learned cold. The
+file holds the cluster's metrics: see
+[The learned state](api.md#the-learned-state).
+
 **Replicas, per role:**
 
 | Line | Style | What it is |

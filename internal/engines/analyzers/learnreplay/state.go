@@ -1157,23 +1157,61 @@ func StatesRead(ctx context.Context, src Source, opts Options, q StateQuery, als
 			}
 		}
 	}
-	// snap is a state read before the replay's end, with what the closing
-	// of a state reads as of its cycle.
-	type snap struct {
-		st                       *State
-		windows, engine, arrived int
-		rows, fit                map[string][]whatif.LineRow
-		below                    map[string]belowBand
-		ratios                   map[string]float64
-		maxFill                  map[string]float64
-		sequences                map[string]itl.SequenceLine
+	stateOptions(&opts, ro.Start)
+	sr := newStatesReader(&opts, ns, model, cycle, func(n int) bool { return early[n] })
+	// The model's count read every line: the recording reads.
+	if _, err := replayFrom(ctx, src, opts); err != nil {
+		return nil, nil, nil, err
 	}
-	snaps := map[int]*snap{}
+	st, out, err := sr.finish(cycle, total)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return st, out, set, nil
+}
+
+// stateOptions is opts as a replay read for its states runs: in Normal mode,
+// with the planner's switches where opts sets none, writing no recording of
+// its own, from the start line start decoded (nil to decode it).
+func stateOptions(opts *Options, start *learnrec.Start) {
 	opts.Mode = Normal
 	opts.Switches = withPlannerSwitches(opts.Switches)
-	opts.start = ro.Start
+	opts.start = start
 	opts.discardRecording = true
 	opts.sloOptional = true
+}
+
+// snap is a state read before the replay's end, with what the closing of a
+// state reads as of its cycle.
+type snap struct {
+	st                       *State
+	windows, engine, arrived int
+	rows, fit                map[string][]whatif.LineRow
+	below                    map[string]belowBand
+	ratios                   map[string]float64
+	maxFill                  map[string]float64
+	sequences                map[string]itl.SequenceLine
+}
+
+// statesReader is what a replay read for its states reads beside the
+// analyzers, as the replay goes (newStatesReader).
+type statesReader struct {
+	// finish is the state at cycle, once the replay stopped there, and the
+	// earlier states read on the way, given the model's total cycles.
+	finish func(cycle, total int) (*State, map[int]*State, error)
+	// snapshot is the state read at cycle on the way, taken out of the
+	// reader, as if the recording held total cycles of the model; false
+	// where none was read there.
+	snapshot func(cycle, total int) (*State, bool)
+	// err is the error that stopped the reading, if any.
+	err func() error
+}
+
+// newStatesReader sets opts.stop to read the states of ns/model as the
+// replay goes: the state at cycle, where the replay stops, and the one at
+// each earlier cycle n early(n) asks for. opts is stateOptions's.
+func newStatesReader(opts *Options, ns, model string, cycle int, early func(n int) bool) *statesReader {
+	snaps := map[int]*snap{}
 	var (
 		st       *State
 		stateErr error
@@ -1323,7 +1361,7 @@ func StatesRead(ctx context.Context, src Source, opts Options, q StateQuery, als
 		}
 		batch.note(in)
 		ttft.noteTerm(in, ev.Now, args)
-		if n == cycle || early[n] {
+		if n == cycle || early(n) {
 			s := r.stateOf(in, n, ev.Now, shapes)
 			for i := range s.Variants {
 				v := &s.Variants[i]
@@ -1376,41 +1414,10 @@ func StatesRead(ctx context.Context, src Source, opts Options, q StateQuery, als
 		}
 		return false
 	}
-	// The model's count read every line: the recording reads.
-	if _, err := replayFrom(ctx, src, opts); err != nil {
-		return nil, nil, nil, err
-	}
-	if stateErr != nil {
-		return nil, nil, nil, fmt.Errorf("learnreplay: %w", stateErr)
-	}
-	if st == nil {
-		return nil, nil, nil, fmt.Errorf("learnreplay: the replay ended after %d of the %d cycles of %s/%s", n, cycle, ns, model)
-	}
-	st.FirstAt, st.TPOTWindows, st.EngineTPOTWindows, st.Cycles = firstAt, windows, engine, total
-	st.ArrivalRates, st.ServingReplicas = arrivals, servingUpTo(serving, len(arrivals))
-	st.CycleTimes, st.TPOTRatioCensored, st.DecodeResidencePull, st.DecodeBurstFill = times, censored, residence, burst
-	st.StepOutputDispersion, st.DecodeFallbackLine = stepSpread, fallback
-	st.DecodeFallbackBandByClass, st.DecodeClassPrior, st.DecodeClassPriorStacked = bandByClass, classPrior, priorStacked
-	st.AlwaysAnswer = opts.Switches[PackageSLO][slo.SwitchAlwaysAnswer]
-	st.SequenceAxis, st.AggregatedPrefillShare = seqAxis, prefillShare
-	for i := range st.Variants {
-		st.Variants[i].ReadingsFrom, st.Variants[i].ReadingsTo = cyclesSpanned(st.Variants[i].LineReadings, cycleAt)
-		st.Variants[i].LineRows = lines.rows(st.Variants[i].Variant)
-		st.Variants[i].FitRows = lines.fitRows(st.Variants[i])
-		st.Variants[i].BelowBandITL, st.Variants[i].BelowBandFill = lines.leastBelowBand(st.Variants[i].Variant)
-		st.Variants[i].BelowBandLeastSequences, st.Variants[i].BelowBandByCount = lines.belowBandLeastSequences(st.Variants[i].Variant)
-		st.Variants[i].BusiestRankRatio = lines.busiestRatio(st.Variants[i].Variant)
-		st.Variants[i].MaxFill = lines.maxFill[st.Variants[i].Variant]
-		st.Variants[i].SequenceLine = lines.sequenceLineOf(st.Variants[i].Variant, seqAxis, rowWeighted)
-		st.Variants[i].liftToFloor(lineAtFloor && st.disaggregated())
-		st.Variants[i].BandIntercept = bandIntercept
-		st.Variants[i].BandConformal = bandConformal
-	}
-	var out map[int]*State
-	if len(snaps) > 0 {
-		out = make(map[int]*State, len(snaps))
-	}
-	for c, sn := range snaps {
+	alwaysAnswer := opts.Switches[PackageSLO][slo.SwitchAlwaysAnswer]
+	// finishSnap closes the state read at a cycle on the way (snaps), as if
+	// the recording held total cycles of the model.
+	finishSnap := func(sn *snap, total int) *State {
 		s := sn.st
 		s.FirstAt, s.Cycles = firstAt, total
 		s.TPOTWindows, s.EngineTPOTWindows = slices.Clone(windows[:sn.windows]), slices.Clone(engine[:sn.engine])
@@ -1419,7 +1426,7 @@ func StatesRead(ctx context.Context, src Source, opts Options, q StateQuery, als
 		s.TPOTRatioCensored, s.DecodeResidencePull, s.DecodeBurstFill = censored, residence, burst
 		s.StepOutputDispersion, s.DecodeFallbackLine = stepSpread, fallback
 		s.DecodeFallbackBandByClass, s.DecodeClassPrior, s.DecodeClassPriorStacked = bandByClass, classPrior, priorStacked
-		s.AlwaysAnswer = st.AlwaysAnswer
+		s.AlwaysAnswer = alwaysAnswer
 		s.SequenceAxis, s.AggregatedPrefillShare = seqAxis, prefillShare
 		s.CycleTimes = slices.Clone(times[:sn.arrived])
 		for i := range s.Variants {
@@ -1436,9 +1443,53 @@ func StatesRead(ctx context.Context, src Source, opts Options, q StateQuery, als
 			s.Variants[i].BandIntercept = bandIntercept
 			s.Variants[i].BandConformal = bandConformal
 		}
-		out[c] = s
+		return s
 	}
-	return st, out, set, nil
+	finish := func(cycle, total int) (*State, map[int]*State, error) {
+		if stateErr != nil {
+			return nil, nil, fmt.Errorf("learnreplay: %w", stateErr)
+		}
+		if st == nil {
+			return nil, nil, fmt.Errorf("learnreplay: the replay ended after %d of the %d cycles of %s/%s", n, cycle, ns, model)
+		}
+		st.FirstAt, st.TPOTWindows, st.EngineTPOTWindows, st.Cycles = firstAt, windows, engine, total
+		st.ArrivalRates, st.ServingReplicas = arrivals, servingUpTo(serving, len(arrivals))
+		st.CycleTimes, st.TPOTRatioCensored, st.DecodeResidencePull, st.DecodeBurstFill = times, censored, residence, burst
+		st.StepOutputDispersion, st.DecodeFallbackLine = stepSpread, fallback
+		st.DecodeFallbackBandByClass, st.DecodeClassPrior, st.DecodeClassPriorStacked = bandByClass, classPrior, priorStacked
+		st.AlwaysAnswer = alwaysAnswer
+		st.SequenceAxis, st.AggregatedPrefillShare = seqAxis, prefillShare
+		for i := range st.Variants {
+			st.Variants[i].ReadingsFrom, st.Variants[i].ReadingsTo = cyclesSpanned(st.Variants[i].LineReadings, cycleAt)
+			st.Variants[i].LineRows = lines.rows(st.Variants[i].Variant)
+			st.Variants[i].FitRows = lines.fitRows(st.Variants[i])
+			st.Variants[i].BelowBandITL, st.Variants[i].BelowBandFill = lines.leastBelowBand(st.Variants[i].Variant)
+			st.Variants[i].BelowBandLeastSequences, st.Variants[i].BelowBandByCount = lines.belowBandLeastSequences(st.Variants[i].Variant)
+			st.Variants[i].BusiestRankRatio = lines.busiestRatio(st.Variants[i].Variant)
+			st.Variants[i].MaxFill = lines.maxFill[st.Variants[i].Variant]
+			st.Variants[i].SequenceLine = lines.sequenceLineOf(st.Variants[i].Variant, seqAxis, rowWeighted)
+			st.Variants[i].liftToFloor(lineAtFloor && st.disaggregated())
+			st.Variants[i].BandIntercept = bandIntercept
+			st.Variants[i].BandConformal = bandConformal
+		}
+		var out map[int]*State
+		if len(snaps) > 0 {
+			out = make(map[int]*State, len(snaps))
+		}
+		for c, sn := range snaps {
+			out[c] = finishSnap(sn, total)
+		}
+		return st, out, nil
+	}
+	snapshot := func(cycle, total int) (*State, bool) {
+		sn, ok := snaps[cycle]
+		if !ok {
+			return nil, false
+		}
+		delete(snaps, cycle)
+		return finishSnap(sn, total), true
+	}
+	return &statesReader{finish: finish, snapshot: snapshot, err: func() error { return stateErr }}
 }
 
 // resolveModel is the model q names and how many saturation cycles the

@@ -31,6 +31,9 @@ const (
 	// defaultOpens is the inputs requests answered that are kept for a
 	// reopen; each is answered again only while its inputs entry is held.
 	defaultOpens = 4 * defaultInputs
+	// defaultLiveChecks is the live windows' self-checks kept, one per
+	// anchor span.
+	defaultLiveChecks = 16
 )
 
 // defaultResponseBytes bounds the plan and the size responses kept, each
@@ -260,6 +263,9 @@ type Server struct {
 	// liveCtl is the controller replayed over live windows
 	// (controller_replay_live.go).
 	liveCtl *lru[*liveReplay]
+	// checks is the self-checks of live windows by their span's key
+	// (CheckSpan.Key).
+	checks *lru[*SelfCheck]
 }
 
 // inputsEntry is a source resolved: its id, the inputs a plan reads its
@@ -347,6 +353,7 @@ func New(c Config) *Server {
 		tpotMinFitSteps: c.TPOTDistMinFitSteps, estimates: c.Estimates}
 	s.playback = s.newPlayback(c.Playback)
 	s.liveCtl = newLiveReplays()
+	s.checks = newLRU[*SelfCheck](defaultLiveChecks)
 	return s
 }
 
@@ -385,6 +392,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/predict", s.handlePredict)
 	mux.HandleFunc("POST /v1/compare", s.handleCompare)
 	mux.HandleFunc("GET /v1/sources", s.handleSources)
+	mux.HandleFunc("GET /v1/state/export", s.handleStateExport)
+	mux.HandleFunc("POST "+StateImportPath, s.handleStateImport)
 	mux.HandleFunc("GET /v1/replay", s.handlePlayback)
 	mux.HandleFunc("POST /v1/replay", s.handlePlayback)
 	mux.HandleFunc("POST "+UploadPath, s.handleUpload)
@@ -713,14 +722,28 @@ func (s *Server) admitInputs(ctx context.Context, p preparedInputs, res *Resolve
 	if check && (doc.Source.Kind == SourceRecording || doc.Source.Kind == SourcePrometheus) {
 		// The self-check is bounded as a plan is; out of time it is not run,
 		// and the inputs are still answered.
-		sctx, cancel := context.WithTimeoutCause(ctx, s.planBudget, errPlanBudget)
-		endCheck := StageOf(ctx, StageSelfCheck)
-		doc.SelfCheck = SelfCheckOf(sctx, res, SelfCheckInfo{PlannerVersion: s.plannerVersion, TPOTModel: tpotModel})
-		endCheck()
-		// A self-check cut short by the budget or the request's end is this
-		// answer's, not the source's: it is not answered again.
-		cut = sctx.Err() != nil
-		cancel()
+		// A live window's self-check is scored on its anchor's span
+		// (Resolved.Check): the same span, folds and terms are the same
+		// self-check, answered again until the anchor moves.
+		ckey := ""
+		if c := res.Check; c != nil && c.Key != "" {
+			ckey = contentID("selfcheck", struct{ Key, Version, TPOTModel string }{c.Key, s.plannerVersion, tpotModel})
+		}
+		if sc, ok := s.checks.get(ckey); ok && ckey != "" {
+			doc.SelfCheck = sc
+		} else {
+			sctx, cancel := context.WithTimeoutCause(ctx, s.planBudget, errPlanBudget)
+			endCheck := StageOf(ctx, StageSelfCheck)
+			doc.SelfCheck = SelfCheckOf(sctx, res, SelfCheckInfo{PlannerVersion: s.plannerVersion, TPOTModel: tpotModel})
+			endCheck()
+			// A self-check cut short by the budget or the request's end is this
+			// answer's, not the source's: it is not answered again.
+			cut = sctx.Err() != nil
+			cancel()
+			if ckey != "" && !cut {
+				s.checks.put(ckey, doc.SelfCheck)
+			}
+		}
 	}
 	// The entry kept is the first caller's, but each caller is answered with
 	// its own source: two recordings of the same bytes share an id, not a

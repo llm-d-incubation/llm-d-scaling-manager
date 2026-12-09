@@ -40,7 +40,11 @@ curl -s localhost:8080/v1/inputs -H 'Content-Type: application/json' -d '{"model
 ```
 
 With no `source`, the inputs are a Prometheus window of the last hour, ending
-now. A window of your own:
+30 s ago on the capture step's grid, so that its last step's scrapes have
+landed. The server answers that window again, as read, while it is read and
+for a minute after (or the capture step, where longer); the next ask after
+that reads only the cycles since. See [The live window](#the-live-window).
+A window of your own:
 
 ```bash
 curl -s localhost:8080/v1/inputs -H 'Content-Type: application/json' -d '{"model": "qwen3-32b",
@@ -148,6 +152,8 @@ targets, here about 11 r/s, so 6 r/s holds.
 | `POST /v1/compare` | A prediction file scored against the same window measured: [predict and compare](#predict-and-compare). |
 | `GET /v1/sources` | What the server reads: whether it reads a Prometheus, the namespaces it may read and the default one, and the file names in `--recordings` (sorted, at most 1000, `recordingsTruncated` true past that). A listed file that is not a learner recording is refused when loaded. Every user the API answers sees all of these. With `--allow-upload`, also the uploads (first, newest first), `uploads[]` with each one's `fileName`, `bytes` and `uploadedAt`, and `upload.maxBytes`. `replay` is true in replay mode (`--replay`) and absent otherwise: the page asks `GET /v1/replay` only then. |
 | `POST /v1/recordings` | Uploads a recording, with `--allow-upload` only: [Upload a recording](#upload-a-recording). |
+| `GET /v1/state/export?namespace=&model=` | The learned state of the live window, as a gzip file: [The learned state](#the-learned-state). |
+| `POST /v1/state/import?model=` | Loads a learned state file (`Content-Type: application/gzip`), checked first: [The learned state](#the-learned-state). |
 | `GET /v1/replay`, `POST /v1/replay` | With `--replay` only (a 404 without it): the replay cursor, and a move of it: [replay mode](#replay-mode). |
 | `GET /` | The page, with its files under `/page/`. |
 
@@ -171,6 +177,9 @@ Any other path is a 404.
 | `--plan-budget` | How long one plan may be priced. Default 5m; 0 is the default too. At most 9m. See [The plan budget](#the-plan-budget). |
 | `--max-inputs N` | How many sources are loaded at once. Default 2. Each holds its replay's memory while it loads. Past it, `POST /v1/inputs` is a 503 with `Retry-After`. |
 | `--inputs-cache-size SIZE` | The most memory the loaded sources kept may take in all, such as `256Mi` (the default). Each source's memory is an estimate, not a measure. At most 16 are kept. The least used is dropped first; the newest is always kept. The replays of the recordings read are kept beside them, so that the same recording is not read again, and take at most as much again. |
+| `--cache-dir DIR` | Where the Prometheus windows read are kept, so that a restart reads only the cycles since the last one kept. Default `capacity-planner/windows` in your user cache directory (`~/.cache` on Linux, `~/Library/Caches` on macOS, `%LocalAppData%` on Windows). See [The live window](#the-live-window). |
+| `--no-cache` | Keep no window on disk: a restart reads every window in full, and learns every window cold. |
+| `--state-file FILE` | A learned state saved with `GET /v1/state/export`, loaded at start so the live window starts warm. Checked first: refused, with a line on stderr, when of another planner, Prometheus, model or fleet, or learned from more than 6 h ago. Needs `--prometheus`. See [The learned state](#the-learned-state). |
 | `--allow-upload` | Lets people upload a recording from the page, or with `POST /v1/recordings`. Off by default. See [Upload a recording](#upload-a-recording). |
 | `--upload-max-size SIZE` | With `--allow-upload`, the largest upload, such as `256Mi` (the default). |
 | `--experimental-ttft[=v2\|=v2nl-line\|=v2agg]` | Alone, every source is read as if the request asked for `experimentalTTFT`. `=v2` instead prices every backtest that names no `ttftModel` with `rank-mixture`, and every source is loaded as if it asked for `ttftModel` `rank-mixture` (the main view's TTFT). `=v2nl-line` does the same with `rank-mixture-nl-line`, and `=v2agg` with `rank-mixture-agg`, the aggregated fleet's model ([how it reads](accuracy.md#the-aggregated-model---experimental-ttftv2agg)). Experimental, not validated. See [Serve with the experimental v2 models](page-and-commands.md#serve-with-the-experimental-v2-models). Not given, each source takes the TTFT model its class earns ([which model prices](accuracy.md#which-model-prices-by-the-fleets-class)); `=off` serves the classic model over that table. |
@@ -268,6 +277,74 @@ would take, as estimated, is more than `--inputs-cache-size`, so one upload cann
 other loaded source out. A recording in `--recordings` is not refused this
 way.
 
+## The live window
+
+A Prometheus window is read once, then kept:
+
+- **A reload is a lookup.** The same request for the live window, while it
+  is read and for a minute after its read (`source.read.freshSeconds`),
+  answers the same inputs at once, without asking Prometheus.
+- **A refresh reads the new cycles only.** Past that, the window moves on to
+  the last hour ending now, and the server asks Prometheus only for the
+  steps after the end it read last. The steps before it are the ones it
+  read: a range query's sample at a step does not depend on where the range
+  began, so the window is the one a full read gives. A window that does not
+  overlap the one held, or another Prometheus or namespace, is read in full.
+- **At most 4 range queries at once**, through the one HTTP client and its
+  Grafana session, whose rotations are written back as before.
+- **On disk, a restart is a refresh.** `serve` keeps each window read in
+  one file per Prometheus (its host and path, which holds a Grafana data
+  source's UID) and namespace, under `--cache-dir`, and prints the directory
+  and the newest file's age on start. A file is pruned to the window last
+  read. A file that does not read back whole is dropped, with a line on
+  stderr, and the window read in full.
+
+The files hold the cluster's metrics as your credential read them, and
+nothing else: no cookie, no token, and of the URL only its scheme and host.
+They and their directory are owner-only. To clear them, delete the
+directory, or start with `--no-cache` to keep none.
+
+### The learned state
+
+The page shows the last hour, but the live window learns from a fixed
+anchor: the start of the first window read. Each read feeds the analyzers
+only the cycles since the last one, instead of replaying the whole span
+again. The answer is the one a full replay from the anchor gives.
+
+- **The anchor moves at 6 h.** While the window's end is within 6 h of the
+  anchor, the anchor stays. Past that, it moves to the start of the window
+  shown, and the state is learned again from there (cold). The window cache
+  keeps the samples from the anchor on.
+- **The self-check's folds stay with the anchor.** The folds are cut on the
+  cycles learned when the anchor was set, and scored on that span only. Every
+  read answers the same self-check until the anchor moves.
+- **A restart starts warm.** Each learned state is kept beside its window,
+  under `--cache-dir`, as `<window>-<key>.learned.gz`. A server starting on
+  that directory replays it before it answers the window. It then asks
+  Prometheus only for the cycles after the cached end.
+- **Export and import.** `GET /v1/state/export` saves the state of the
+  window read last (`namespace` and `model` pick another). `POST
+  /v1/state/import`, or `serve --state-file FILE`, loads one. Before it is
+  used, a file is checked: it is refused when it was learned by another
+  planner version, from another Prometheus, for another model or a namespace
+  the server does not read, when its recording does not replay to the fleet
+  and cycles it names, or when its anchor is more than 6 h back. A file
+  refused is a 400 that says why, with a line on stderr, and the window is
+  learned cold. With `--auth=kubernetes`, an import is `post` on
+  `/whatif/v1/state/import`.
+
+`source.learned` says which state answered: `warm` (carried from an earlier
+read, fed only the cycles since) or not (learned from the anchor in this
+read), `from` (the anchor), `cycles`, `origin` (`memory`, `disk` or
+`import`) and `foldsAt` (the cycle the folds were cut at).
+
+**A state file holds the cluster's metrics.** It holds the recording the
+analyzers learned from, generated from the window as your credential read
+it: Pod names, replica counts, rates and latencies. It holds no cookie, no
+token, and of the Prometheus URL only its scheme and host. Share it only
+with people who may read that Prometheus. To drop the kept states, delete
+the cache directory.
+
 ## The inputs
 
 `POST /v1/inputs` returns:
@@ -275,7 +352,7 @@ way.
 | Key | What it is |
 | --- | --- |
 | `inputsId` | `sha256:` and a hash of the recording's bytes, the cycle, the model and the variants. The same source gives the same id. |
-| `source` | The kind, the recording's name or the window, the cycle read and how many the recording holds. |
+| `source` | The kind, the recording's name or the window, the cycle read and how many the recording holds. On a Prometheus window, `read`: `at` (when the read ended), `freshSeconds` (how long the server answers the window again as read), `cachedSeconds` (the span the server already held, 0 for a read in full) with `cacheAgeSeconds` (how long before `at` it was read) and `fromDisk` (it came from the window cache), `fetchedSeconds` (the span asked of Prometheus), and `rangeQueries` and `heldQueries` (the range queries asked of Prometheus, and those answered from what was held). On the live window, `learned`: the learned state the inputs were read from ([The learned state](#the-learned-state)). |
 | `fleet` | The prefill and the decode variant, with their replica counts at the cycle, `gpusPerReplica` where the source states it, and `startSeconds`, how long a new replica of the role took to become Ready as the source's start learner measured it (its slowest measured variant of the role; `startSeeded` true where it is a ScaledObject's seed, nothing measured), absent where none was learned; and `startLead`, the other terms of the role's day-plan lead: `detectionSeconds` (the controller's interval), `startP90Seconds` (the largest, over the role's variants, of the 90th percentile of each variant's last 13 admitted starts; with one or two starts it is about the slowest; absent with none) and `warmUpSeconds` (how long a new replica waits Ready before its readings count). |
 | `observed` | The mean prompt and output, the prompt's spread and `prefixHitRate`, the prefix-cache hit the fleet is priced at (0 where the engines cache no prefix); the default buckets (1k, 4k, 8k, 32k, 128k, each named by its upper edge) and the one the mean prompt falls in. The request rate and the share per bucket are refused (`NoPerRequestLengths`): the source carries neither. |
 | `policy` | The policy's TTFT and TPOT objectives (each with `from` `server` where the policy sets none and the server was started with `--ttft-target` or `--tpot-target`), the headroom (`scaleUpThreshold`), the flow-control state, and `router`: what the router scores, read from its own series (see [Router policy](page-and-commands.md#router-policy)), absent where the source holds none of them. `router.policy` is `cache-aware and load-aware`, `cache-aware`, `load-aware`, `neither`, one side with the other `not detected`, or `not detected`; `cacheAware`, `loadAware`, `loadAwareByHit` and `loadAwareBySpread` are each `yes`, `no` or `not detected`, with the reason and the evidence (kept share at light and heavy load, spread counts). It sets no price. |
@@ -1032,7 +1109,9 @@ With `--auth=kubernetes` the server:
    the path, for every method: `POST /v1/plan` is `get` on `/whatif/v1/plan`,
    and the page is `/whatif/` and `/whatif/page/*` (not allowed: 403). An
    upload, `POST /v1/recordings`, is `post` on `/whatif/v1/recordings`: add a
-   rule with `verbs: ["post"]` for the users who may upload;
+   rule with `verbs: ["post"]` for the users who may upload. A learned
+   state imported, `POST /v1/state/import`, is `post` on
+   `/whatif/v1/state/import` too;
 3. for a `prometheus` source, also asks for `get` on `pods` in its namespace.
 
 Reviews are reused for 30 s. The client comes from `KUBECONFIG`,

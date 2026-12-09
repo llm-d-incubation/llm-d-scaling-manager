@@ -85,6 +85,13 @@ func sweepServer(t *testing.T) *promtest.Server {
 // engine's name, SGLang's capacity as its token gauge.
 func sweepServerFor(t *testing.T, engine inferenceengine.Engine) *promtest.Server {
 	t.Helper()
+	return sweepServerOn(t, engine, sweepStepOf)
+}
+
+// sweepServerOn is sweepServerFor on the steps stepOf names: the sweep's
+// fill cycles over as many steps as it gives.
+func sweepServerOn(t *testing.T, engine inferenceengine.Engine, stepOf func(time.Time) (int, bool)) *promtest.Server {
+	t.Helper()
 	srv := promtest.New()
 	t.Cleanup(srv.Close)
 	q := sweepQueries(t, engine)
@@ -101,7 +108,7 @@ func sweepServerFor(t *testing.T, engine inferenceengine.Engine) *promtest.Serve
 		}
 		at := func(f func(i int) float64) func(time.Time) (float64, bool) {
 			return func(ts time.Time) (float64, bool) {
-				i, ok := sweepStepOf(ts)
+				i, ok := stepOf(ts)
 				if !ok {
 					return 0, false
 				}
@@ -145,7 +152,7 @@ func sweepServerFor(t *testing.T, engine inferenceengine.Engine) *promtest.Serve
 		add(registration.QueryTPOTBuckets, with("le", "0.02"), c(0.5))
 		add(registration.QueryTPOTBuckets, with("le", "0.05"), c(1))
 		add(registration.QueryTPOTBuckets, with("le", "+Inf"), c(1))
-		sweepKSM(srv, labels["pod"], j == sweepPods-1)
+		sweepKSMOn(srv, labels["pod"], j == sweepPods-1, stepOf)
 	}
 	return srv
 }
@@ -179,6 +186,11 @@ func sweepQueries(t *testing.T, engine inferenceengine.Engine) func(string) stri
 // kube-state-metrics shows. A capture reads it with --kube-state-metrics,
 // and ignores it without.
 func sweepKSM(srv *promtest.Server, pod string, late bool) {
+	sweepKSMOn(srv, pod, late, sweepStepOf)
+}
+
+// sweepKSMOn is sweepKSM on the steps stepOf names.
+func sweepKSMOn(srv *promtest.Server, pod string, late bool, stepOf func(time.Time) (int, bool)) {
 	k := whatifsource.KSMQueries(sweepNS)
 	l := func(extra ...string) map[string]string {
 		m := map[string]string{"namespace": sweepNS, "pod": pod}
@@ -197,7 +209,7 @@ func sweepKSM(srv *promtest.Server, pod string, late bool) {
 	srv.Add(k.PodOwner, promtest.Const(l("owner_kind", "ReplicaSet", "owner_name", "m-dec-7c9d"), 1))
 	srv.Add(k.PodRunning, promtest.Const(l(), 1))
 	srv.Add(k.PodReady, promtest.Series{Labels: l(), Value: func(at time.Time) (float64, bool) {
-		i, ok := sweepStepOf(at)
+		i, ok := stepOf(at)
 		return 1, ok && (!late || i < sweepNotReadyFrom)
 	}})
 	srv.Add(k.PodReadyTime, promtest.Const(l(), ready))

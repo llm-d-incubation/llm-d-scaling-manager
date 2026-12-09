@@ -72,6 +72,12 @@
       <button type="button" class="tab" role="tab" id="pvtab-live" aria-selected="true" aria-controls="pvlive">Live</button>
       <button type="button" class="tab" role="tab" id="pvtab-whatif" aria-selected="false" aria-controls="pvwhatif" tabindex="-1">What if</button>
       <span class="muted small" id="pvwindow"></span>
+      <span class="muted small" id="pvread" title="when the server read the window, and how much of it it already held"></span>
+      <span class="muted small" id="pvlearned" title="the analyzers' state the window is read from: warm, carried from an earlier read and fed only the cycles since; cold, learned again from its start"></span>
+      <button type="button" class="btn" id="pvrefresh" hidden title="read the cycles since the last read and redraw">Refresh</button>
+      <button type="button" class="btn" id="pvloadstate" hidden title="load a learned state saved with GET v1/state/export, so the window starts warm: it holds the cluster's metrics as read">Load learned state</button>
+      <input type="file" id="pvstatefile" accept=".gz,application/gzip" hidden>
+      <label class="muted small" id="pvautolabel" hidden><input type="checkbox" id="pvauto"> auto-refresh every 5 min</label>
       <button type="button" class="btn" id="pvexample" hidden>Load example (U × 1.5)</button>
       <button type="button" class="btn" id="pvreset" hidden>Reset to live</button>
     </div>

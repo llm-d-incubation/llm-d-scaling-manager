@@ -1455,6 +1455,7 @@ function pvSetInputs(inputs) {
   if (inputs.namespace) el("pvns").value = inputs.namespace;
   pvRenderSLO();
   pvRenderHead();
+  pvRenderRead();
 }
 
 // pvRenderHead writes the chip under the title and the window's length.
@@ -2384,3 +2385,130 @@ function pvWire() {
 }
 
 if (typeof document !== "undefined" && document.addEventListener) document.addEventListener("DOMContentLoaded", pvStart);
+
+// The window's read, and its refresh. The server answers a Prometheus
+// window again, without reading it, while it is read and for its
+// freshSeconds after (read.freshSeconds: a minute, or the capture step
+// where longer); a later ask reads only the cycles since the last read.
+// Refresh asks at once, and auto-refresh, off by default, every 5 minutes.
+
+// PV_AUTO_REFRESH_MS is auto-refresh's period.
+const PV_AUTO_REFRESH_MS = 5 * 60 * 1000;
+
+// pvSpan is a span in seconds in words: "40 s", "12 min", "1.5 h".
+function pvSpan(secs) {
+  const s = Math.max(0, Math.round(+secs || 0));
+  if (s < 90) return s + " s";
+  if (s < 90 * 60) return Math.round(s / 60) + " min";
+  return (s / 3600).toFixed(1).replace(/\.0$/, "") + " h";
+}
+
+// pvReadText is what the header says of the window's read (source.read):
+// how long ago, and how much of the window was held and how much read;
+// "" for a source with no read (a recording).
+function pvReadText(read, nowMs) {
+  if (!read || !read.at) return "";
+  const ago = pvSpan((nowMs - Date.parse(read.at)) / 1000);
+  const how = read.cachedSeconds > 0 ?
+    "from cache" + (read.fromDisk ? " on disk" : "") + ", " + pvSpan(read.cacheAgeSeconds) + " old + " + pvSpan(read.fetchedSeconds) + " fetched" :
+    "read in full, " + pvSpan(read.fetchedSeconds);
+  return "read " + ago + " ago · " + how;
+}
+
+// pvLearnedText is what the header says of the learned state a live window
+// was read from (source.learned): "learned state: warm from <anchor>, N
+// cycles", or "learned state: cold"; "" for a source with none.
+function pvLearnedText(learned) {
+  if (!learned) return "";
+  if (!learned.warm) return "learned state: cold";
+  const from = learned.from ? new Date(learned.from).toISOString().slice(0, 16).replace("T", " ") + " UTC" : "?";
+  return "learned state: warm from " + from + ", " + (learned.cycles || 0) + " cycles";
+}
+
+// pvRenderRead writes the read's and the learned state's labels, and shows
+// Refresh, auto-refresh and Load learned state on a Prometheus window only.
+function pvRenderRead() {
+  const src = (pv.inputs && pv.inputs.source) || {};
+  const live = src.kind === "prometheus" && !(typeof replayActive === "function" && replayActive());
+  el("pvread").textContent = live ? pvReadText(src.read, Date.now()) : "";
+  el("pvlearned").textContent = live ? pvLearnedText(src.learned) : "";
+  el("pvrefresh").hidden = el("pvautolabel").hidden = el("pvloadstate").hidden = !live;
+}
+
+// pvPostState posts a learned state file (POST v1/state/import, gzip as
+// saved): the state loaded, or an Error with the server's reason.
+async function pvPostState(path, body) {
+  const resp = await fetch(path, {method: "POST", headers: {"Content-Type": "application/gzip"}, body});
+  let doc = null;
+  try { doc = await resp.json(); } catch (e) { doc = null; }
+  if (!resp.ok) throw new Error(resp.status + ": " + ((doc && doc.error) || resp.statusText));
+  return doc;
+}
+
+// pvLoadState loads the learned state file chosen for the window's model:
+// the server checks it, and the window's next read starts warm from it. A
+// file refused says why, and the window learns cold.
+async function pvLoadState(file) {
+  if (!file || !pv.inputs) return;
+  const model = pv.inputs.model ? "?model=" + encodeURIComponent(pv.inputs.model) : "";
+  pvStatus("Loading the learned state " + (file.name || "") + ": the server replays it");
+  try {
+    const l = await pvPostState("v1/state/import" + model, await file.arrayBuffer());
+    pvStatus("Learned state loaded: " + pvLearnedText(l).replace(/^learned state: /, "") + "; the next read of the window starts from it");
+  } catch (e) {
+    pvStatus("The learned state is refused, and the window learns cold: " + e.message, true);
+  }
+}
+
+// pvRefresh asks the window again (POST v1/inputs): an answer with the
+// same inputs id is the window as read, and only its label moves; a new
+// one is taken, and the Live tab read again on it.
+async function pvRefresh() {
+  if (pv.refreshing || !pv.inputs || pvSourceKind() !== "prometheus") return;
+  const asked = pvAsked();
+  if (!asked) return;
+  const seq = ++pv.seq, before = pv.inputs.inputsId;
+  pv.refreshing = true;
+  el("pvrefresh").disabled = true;
+  pvStatus("Refreshing the window: only the cycles since the last read are read");
+  try {
+    const inputs = await api("POST", "v1/inputs", asked);
+    if (seq !== pv.seq) return;
+    if (inputs.inputsId === before) {
+      pv.inputs = inputs;
+      pvRenderRead();
+      pvStatus("The window is as read " + pvSpan((Date.now() - Date.parse((inputs.source.read || {}).at || 0)) / 1000) + " ago: nothing new to read yet");
+      return;
+    }
+    pvSetInputs(inputs);
+    await pvReadLive();
+  } catch (e) {
+    if (seq === pv.seq) pvStatus("Could not refresh the window: " + e.message, true);
+  } finally {
+    pv.refreshing = false;
+    el("pvrefresh").disabled = false;
+  }
+}
+
+// pvAutoRefresh turns auto-refresh on or off.
+function pvAutoRefresh(on) {
+  clearInterval(pv.autoTimer);
+  pv.autoTimer = on ? setInterval(pvRefresh, PV_AUTO_REFRESH_MS) : 0;
+}
+
+// pvRefreshWire wires Refresh and auto-refresh, and keeps the read's age
+// current.
+function pvRefreshWire() {
+  el("pvrefresh").onclick = pvRefresh;
+  el("pvauto").checked = false;
+  el("pvauto").onchange = () => pvAutoRefresh(el("pvauto").checked);
+  el("pvloadstate").onclick = () => el("pvstatefile").click();
+  el("pvstatefile").onchange = () => {
+    const f = el("pvstatefile").files && el("pvstatefile").files[0];
+    el("pvstatefile").value = "";
+    pvLoadState(f);
+  };
+  setInterval(() => { if (pv.inputs) pvRenderRead(); }, 10 * 1000);
+}
+
+if (typeof document !== "undefined" && document.addEventListener) document.addEventListener("DOMContentLoaded", pvRefreshWire);

@@ -502,6 +502,12 @@ func SelfCheckOf(ctx context.Context, res *Resolved, info SelfCheckInfo) *SelfCh
 	doc := res.Inputs
 	e := &inputsEntry{id: contentID("inputs", res.Content), doc: doc, pricer: res.Pricer, series: res.Series, latency: res.Latency, config: res.Config,
 		decode: res.Decode, engine: res.Engine}
+	if c := res.Check; c != nil {
+		// Scored on the span the folds were cut from, which the state
+		// answered at the end of.
+		e.series, e.latency, e.decode = c.Series, c.Latency, c.Decode
+		e.doc.Source.Cycle, e.doc.Source.TotalCycles = len(c.Series), len(c.Series)
+	}
 	return selfCheckEntry(ctx, e, res.Folds, info)
 }
 
