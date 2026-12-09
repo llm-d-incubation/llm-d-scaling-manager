@@ -3611,8 +3611,8 @@ var switchBase = withDigests(staircaseBase, map[string]string{
 	"start-seed-restart-2/composite-results.csv":  "f480bd7e4261f38c4bdeef64fb03b0162dd85c42c56b00a4d3bc51b014f13247",
 	"start-seed-restart-2/results.csv":            "fb1768ede3cb1665c71f5574054132c4e7cbe1086833cfbaa10bff676203bfe0",
 	"start-seed-restart-2/variant-capacities.csv": "adaec2e4376b0aa6b6b769a71cf3b01d1085dbe72b90ab3718e6bb0a345d33d0",
-	"ttft-staircase-b-off/composite-roles.csv":    "24e843f4e3662d587f5b0f6e7d7411562399800eab0a37387b0281c4c8e7bf36",
-	"ttft-staircase-b-off/variant-capacities.csv": "686fe4129bda89bb1edd369d15400443b36897fce34047acecda2059d80bd027",
+	"ttft-staircase-b-off/composite-roles.csv":    "39aa1d59563b2e138667ac5f7e1e7c76f879faf13322bf4aceb32bebd0bde905",
+	"ttft-staircase-b-off/variant-capacities.csv": "2d65b800d14aee4a8f9a8c12c86dfba2157292ef04e0400dc45771d6779b8ff9",
 
 	// The start-seed goldens have no base commit: each digest is the output
 	// replayed with every switch of replaySwitches off, at 59772fce2.
@@ -3664,11 +3664,11 @@ var switchBase = withDigests(staircaseBase, map[string]string{
 	"throughput-sweep/variant-capacities.csv":         "4dddae1473f723feaeabe6ce16b5cc8e3cce8e188df255a08ab1ba2a5808db3e",
 	"throughput-sweep/warm-pool-pressure.csv":         "87ea51257f009bbc7fc85aefda7bd014568a94ccdc29093596a4083b455e979b",
 	// Issue ev-shindin/llm-scaling-manager#495's staircase outputs, every switch of replaySwitches off, at bef629924.
-	"ttft-staircase-b-on/composite-results.csv":  "5cd25e0d0b1dc60385ccadfd7898f4528cbafbbb0cbd71da8854bd287936cd89",
-	"ttft-staircase-b-on/composite-roles.csv":    "1b7e97c61bfa58d2e513692b315751d6d3515fdcd767082d2440eaa7540485f3",
+	"ttft-staircase-b-on/composite-results.csv":  "d2469c26b734abbcd6c7feca447cd20cbf03c64f0ba74da1c6562b07476e3fca",
+	"ttft-staircase-b-on/composite-roles.csv":    "c0999d6fc719769dd88a3fc937fdc5c2d2961d24ccedafaadc24fa068cb4b130",
 	"ttft-staircase-b-on/lines.csv":              "38728de29b3e63458dfdb0c7293dfeef385402fb353ce28cd88df33ba232d22d",
-	"ttft-staircase-b-on/results.csv":            "6d9d32f9a37f382e0693cd42b2993bf3ad6c82e180243094a767c98689ccb373",
-	"ttft-staircase-b-on/variant-capacities.csv": "69cbc99387df181e10a4f3bfb3e8c80e1f2f761716a6129847946d2d53b60755",
+	"ttft-staircase-b-on/results.csv":            "bf4e73931a8cb8bc07a8e29204e3bdd205b30a5e502e9e76ffe56a9fff39ae37",
+	"ttft-staircase-b-on/variant-capacities.csv": "09678501f4e7741c4f861742e8a06d04345acf50bf5bb3dd68a8c57e332ee08a",
 
 	// ev-shindin/llm-scaling-manager#495's floor-raises-variants outputs not named above, at main
 	// 01049df61: no other switch of replaySwitches moves them, so all off is
@@ -3683,13 +3683,13 @@ var switchBase = withDigests(staircaseBase, map[string]string{
 	"ttft-saturated/composite-variants.csv":       "b56cba891b9ffefa5aa90e2b024f38daedce3478920029bd87658374632a4b5a",
 	"ttft-saturated/variant-capacities.csv":       "7dec1b8fd2a4f2e3d01a76bb772b34220349ab1697fc0bfe8f02ca1bd679b073",
 	"ttft-saturated/warm-pool-pressure.csv":       "898b79cde97f32f60d385ae95f8232b5b92a714f4bb9d2ddb259ccbd53982044",
-	"ttft-staircase-b-off/composite-variants.csv": "1c8a4ff23d1334962a377576197566a2a468ef6451857b50856e078092aadfa5",
-	"ttft-staircase-b-off/warm-pool-pressure.csv": "d1e703b66b486a31265fb632b749b091ec1301fd170e1b1bc79b2c12d3218875",
-	"ttft-staircase-b-on/composite-variants.csv":  "d0b194a01dfdfa713108f702fac6a4764f7ee8ffb164accb7562f3af0ac7c8e7",
-	"ttft-staircase-b-on/warm-pool-pressure.csv":  "21f247e097916027c392ef2924c6d74fe7bf4b585b068a976e5a4533a3d7f7f0",
-	"ttft-staircase-c-on/composite-variants.csv":  "4130ce0909fbd0e7abdf82031a637b8ce35dd4ad0ac18d175783c5b1781e3d9d",
-	"ttft-staircase-c-on/variant-capacities.csv":  "6f0a3ac167ec7977653d41ddf2dc19d6f3cf7cc7caa2f2835f7c755cc088a37c",
-	"ttft-staircase-c-on/warm-pool-pressure.csv":  "f35be0c77ac63d282561676bc6e0fa61afafee83515fb8345277a450ef47fb10",
+	"ttft-staircase-b-off/composite-variants.csv": "3315e7d164d7fa814f3ecb7c1456181a0c3bd1b908f15fc11ecb245fa06e6886",
+	"ttft-staircase-b-off/warm-pool-pressure.csv": "20ac4d5726282b31d120ae70e5cfb61cc859bff7bd47f1cd4a3b32d1f8a8514e",
+	"ttft-staircase-b-on/composite-variants.csv":  "602b27dbbb662353187c4de2edb5ae15c103d88314ae329eadc5aecac66f996f",
+	"ttft-staircase-b-on/warm-pool-pressure.csv":  "c2e562c85ef1a1034b7416d2d7f0c0b534eb13f28b0f462e1c83d53ef84199f1",
+	"ttft-staircase-c-on/composite-variants.csv":  "7182331e1a361c0ff9b97341498319a5bbf6c6cca7574b592c59b73b44316204",
+	"ttft-staircase-c-on/variant-capacities.csv":  "7b7215a3a7d468422e820879c2000a94d04277f77f9f0f04130df50cb888f683",
+	"ttft-staircase-c-on/warm-pool-pressure.csv":  "445735e179267b0b75afacacbb115637c569ac74a15dc5eca42aaaba28abe2a7",
 	"ttft-three-pods/composite-variants.csv":      "5c82ce35bdc61fce11da94f2ef28a4f3de759c850e6f51623b8420719aebc171",
 	"ttft-three-pods/variant-capacities.csv":      "7d68c9e1678b68410d5bf6a0915a37203e12ef265a14a0d742c5bb4dff78cf0a",
 	"ttft-three-pods/warm-pool-pressure.csv":      "56504bb5742a691393ebb6b33642a5d29fb3518f2bc70588376baee370a90fb4",
@@ -3697,7 +3697,7 @@ var switchBase = withDigests(staircaseBase, map[string]string{
 	// 98ac6fc22.
 	"start-seed-restart/composite-results.csv": "fdd5b5d08bd3a1f00808059dd69ace8f2ea4663b8fb4644954466457201ad479",
 	"start-seed-restart/results.csv":           "bb9aa0f3e3c65b6238d347078e77f676b0177fa5cd4c1eff7f655a51c1810704",
-	"ttft-staircase-c-on/composite-roles.csv":  "15209adb30d085aa0a77ffd46b98c9ad3612732647c7b4992d57faecb3c22f92",
+	"ttft-staircase-c-on/composite-roles.csv":  "44e0041034ff19752af38d25962b7ee8fe4c4f3fe647a597472fcac1e75e4633",
 
 	// ev-shindin/llm-scaling-manager#392's joined-clock outputs not named above, at main 39551b9be: no
 	// other switch of replaySwitches moves them, so all off is main's golden.
@@ -3731,10 +3731,10 @@ var switchBase = withDigests(staircaseBase, map[string]string{
 	"ttft-open-loop-short/results.csv":            "c71728bc2433df3ecae11288cd34970ddd1328c7154e2e8e4329fee7b75e5085",
 	"ttft-open-loop-short/variant-capacities.csv": "d3b868a24dc02e5b598b2791562a0f09d160d50df72f54a8a531c636ddc4f992",
 	"ttft-open-loop-short/warm-pool-pressure.csv": "c0c9ef5c5f218c2792574dd4da57ad145c0d3dc4a3fdd937af0dad40ad9eac39",
-	"ttft-staircase-a-off/composite-roles.csv":    "022fa35ed0cfef615a129deb0fa28f994c323ea10a93f984d048e9686572dfc0",
-	"ttft-staircase-a-off/composite-variants.csv": "3b6c16a70d5f6d871513ccb198b5b80d7bd36e1460d73626ec3cac4f77071b2c",
-	"ttft-staircase-a-off/variant-capacities.csv": "4667e45f5071acd7e44e3fef6ed9aa97d889f036d50cf8c5d206ca9b3f972f53",
-	"ttft-staircase-a-off/warm-pool-pressure.csv": "e1e4184614e27d89b98d04cc724fa61d0aa26b34bc5027426a7d7d8565ca4854",
+	"ttft-staircase-a-off/composite-roles.csv":    "05e1586cea1e89a93b67d1a90a638ca5766757522d9176f38433b1224f2ce575",
+	"ttft-staircase-a-off/composite-variants.csv": "bcc6dcae0e25dfeb090082b5de869bc661a191547088b9b2ca7ea532633952ab",
+	"ttft-staircase-a-off/variant-capacities.csv": "e8e8156231fb3a0a2963b1bbb453bc4bda484269f65361d5c87048acfd70aecf",
+	"ttft-staircase-a-off/warm-pool-pressure.csv": "64d5258686a35dc489b95be2c428087149d6c4c5e705342e754b9d6d3f9d0f5d",
 	"ttft-three-pods/composite-results.csv":       "64bac89a52b8f0e074071f0e0589af0ce2eb90fe695710b799fe3d70aa313d22",
 	"ttft-three-pods/composite-roles.csv":         "2c3a760244cf8716819c5df0cc8ae50a33a5ce0beecede41dd641a17c9c6cb4b",
 	"ttft-three-pods/results.csv":                 "71710411b93d1e1004983761847dc3ebc31589e7cdb4ea68ab6b9bc33259cf87",

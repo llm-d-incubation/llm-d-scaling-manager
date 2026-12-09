@@ -235,6 +235,7 @@ FMA
 Failed
 FailedCreate
 FallbackAboveServed
+FallbackAnchored
 FallbackForNoFixedLatency
 FallbackForNoPrefillCapacity
 FallbackForPastLowerBoundKnee
@@ -976,6 +977,7 @@ busy-minutes
 busy-share
 busyMinutes
 busyMinutesOn
+busyShare
 but
 by
 by-sequences
@@ -1794,6 +1796,7 @@ hold-only
 holdCap
 holdFloor
 holdFor
+holdReplicas
 holding
 holdout
 holds
@@ -1849,6 +1852,7 @@ in
 in-flight
 in-sample
 inBand
+inEngineSeconds
 inactive
 included
 incomplete
@@ -2448,6 +2452,7 @@ measured
 measuredK2
 measuredRate
 measuredSeconds
+measuredTTFT
 measures
 median
 medianErrPct
@@ -2983,6 +2988,7 @@ pre-population
 pre-registered
 predictedGPS
 predictedITL
+predictedTTFT
 prediction
 preempted
 preemptedAt
@@ -3024,6 +3030,7 @@ prefill-spare
 prefill-throughput-bound-reading
 prefill-time-mean
 prefill-token
+prefill-ttft-hold
 prefill-ttft-mean
 prefill-vp-at-served-work
 prefill-vp-floor-served
@@ -3411,6 +3418,7 @@ running-request
 running-requests
 running-sequence
 running-unknown
+runningReplicas
 runs
 rwkv
 rwkv7
@@ -3751,6 +3759,7 @@ slots
 slow
 slower
 small
+smaller
 smallest
 smoothed
 snapshot
