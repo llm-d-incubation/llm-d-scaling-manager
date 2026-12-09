@@ -95,8 +95,8 @@ Out-of-cluster: supported (`ctrl.GetConfigOrDie`: `--kubeconfig`, `KUBECONFIG`, 
 
 ## 4. Handoff
 
-- **Where.** Branch `feat/model-port-cl1`, cut from llm-d-scaling-manager main `c2387b44`, in the shared repo
-  `llmd-autoscaler-priv-new` (worktree `.claude/worktrees/agent-ac929ac3caf63aeef`). WSL clone `~/work-port`
+- **Where.** Branch `feat/model-port-cl1`, cut from llm-d-scaling-manager main `c2387b44`, in a local
+  worktree. WSL clone `~/work-port`
   (refresh with `goport/wcheck.sh`). Helper scripts and the golden generator live in
   `release-tools/sweep1127/review-1209/goport/` (`golden.py`, `wtest.sh <dir> <pkg> [a,b,c]`, `wcheck.sh`,
   `wlint.sh`; logs in `goport/log/`).
