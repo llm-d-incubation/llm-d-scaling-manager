@@ -34,7 +34,7 @@
         <label for="pvns">Namespace</label>
         <select id="pvns" title="the source's namespace"></select>
         <label for="pvmodel">Model</label>
-        <select id="pvmodel" disabled title="the model the source resolved"></select>
+        <select id="pvmodel" disabled title="the model the source resolved"><option>reading…</option></select>
         <label for="pvvar">Variant</label>
         <select id="pvvar" title="the planner prices the whole model: a single variant's view is not available on this source">
           <option>all variants (model)</option>
@@ -75,7 +75,8 @@
       <span class="muted small" id="pvread" title="when the server read the window, and how much of it it already held"></span>
       <span class="muted small" id="pvlearned" title="the analyzers' state the window is read from: warm, carried from an earlier read and fed only the cycles since; cold, learned again from its start"></span>
       <button type="button" class="btn" id="pvrefresh" hidden title="read the cycles since the last read and redraw">Refresh</button>
-      <button type="button" class="btn" id="pvloadstate" hidden title="load a learned state saved with GET v1/state/export, so the window starts warm: it holds the cluster's metrics as read">Load learned state</button>
+      <button type="button" class="btn" id="pvloadstate" hidden title="load a learned state saved with Export learned state, so the window starts warm: it holds the cluster's metrics as read">Load learned state</button>
+      <button type="button" class="btn" id="pvexportstate" hidden title="save the window's learned state as a file, to load later with Load learned state: it holds the cluster's metrics as read">Export learned state</button>
       <input type="file" id="pvstatefile" accept=".gz,application/gzip" hidden>
       <label class="muted small" id="pvautolabel" hidden><input type="checkbox" id="pvauto"> auto-refresh every 5 min</label>
       <button type="button" class="btn" id="pvexample" hidden>Load example (U × 1.5)</button>
@@ -130,7 +131,10 @@
         <div class="kv" id="pvwhy"></div>
       </section>
     </div>
-    <p class="muted tiny" id="pvfoot"></p>
+    <details class="devdetails muted tiny" id="pvdev">
+      <summary>Details for developers</summary>
+      <p id="pvfoot"></p>
+    </details>
   </div>
 
   <div class="pmview" id="pvwhatif" role="tabpanel" aria-labelledby="pvtab-whatif" hidden>
@@ -163,7 +167,7 @@
           </div>
           <div class="wcharts" id="pvwcharts"></div>
           <div class="small text2 lh" id="pvwsweep" hidden></div>
-          <div class="muted tiny lh">TTFT moves with prefill replicas, input length and cache hit; TPOT with decode replicas and output length. Each curve is the planner's own (POST /v1/plan): it holds the sliders' shape (I, h, O) and varies only the rate. The faint curve is the same load at the fleet the planner sizes for it (POST /v1/size). The live point is the live window at the provided fleet, so it sits off the curve once a shape slider moves.</div>
+          <div class="muted tiny lh">TTFT moves with prefill replicas, input length and cache hit; TPOT with decode replicas and output length. Each curve is the planner's own: it holds the sliders' shape (I, h, O) and varies only the rate. The faint curve is the same load at the fleet the planner sizes for it. The live point is the live window at the provided fleet, so it sits off the curve once a shape slider moves.</div>
         </section>
         <div class="grid2">
           <section class="card" aria-labelledby="pvneedtitle">

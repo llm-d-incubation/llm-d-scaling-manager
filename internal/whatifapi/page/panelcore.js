@@ -83,6 +83,42 @@ const PANEL_CLASSIC_MEAN_WHY = "the class chose TPOT v2, which prices the percen
 // panelModelName is a model's short name, or the model as given.
 function panelModelName(m) { return PANEL_MODEL_NAMES[m] || m; }
 
+// PANEL_PLAIN are the server's codes as an operator reads them: estimate
+// sources, refusal reasons and the experimental models' names. The page
+// shows the words; the code stays in the markup's data-source and in a
+// hover, for a developer.
+const PANEL_PLAIN = [
+  [/\bv2nl-line without modes\b/g, "the experimental TTFT model"],
+  [/\bv2nl-line\b/g, "the experimental TTFT model"],
+  [/\bttft-fallback(-law)?\b/g, "TTFT trend estimate"],
+  [/\bdecode-fallback-line\b/g, "decode trend estimate"],
+  [/\bdecode-class-prior\b/g, "typical figures for this model class"],
+  [/\bmodel-near-knee\b/g, "near-knee estimate"],
+  [/\bitl-band\b/g, "ITL band"],
+  [/\bPastLowerBoundKnee\b/g, "the load is past the highest knee measured"],
+  [/\bTargetBelowFloor\b/g, "the target is below the zero-load latency"],
+  [/\bTargetNearFloor\b/g, "the target is close to the zero-load latency"],
+  [/\bAboveDecodeOnset\b/g, "the load is past where decode starts to queue"],
+  [/\bSaturated\b/g, "the fleet is saturated"],
+  [/\bNoCapacity\b/g, "no capacity measured"],
+  [/\bNoBatchCap\b/g, "no batch limit measured"],
+  [/\bNoLine\b/g, "too few measured points to fit a line"],
+  [/\bNoPrefillReplicas\b/g, "no prefill replicas"],
+  [/\bNoDecodeReplicas\b/g, "no decode replicas"],
+  [/\bNoPrefillCapacity\b/g, "no prefill capacity measured"],
+  [/\bNoTraffic\b/g, "no traffic"],
+  [/\bKVBelowContext\b/g, "the KV cache is smaller than one context"],
+  [/\bTooManySlots\b/g, "more slots than the engine holds"],
+  [/(\d+)h0m0s\b/g, "$1 h"],
+];
+
+// panelPlain is s with the server's codes in plain words (PANEL_PLAIN).
+function panelPlain(s) {
+  let out = String(s == null ? "" : s);
+  for (const [re, words] of PANEL_PLAIN) out = out.replace(re, words);
+  return out;
+}
+
 // panelV2Flag is the flag a figure the experimental model priced carries.
 function panelV2Flag(kind) { return kind === "ttft" ? "RankMixtureTTFT" : "TPOTDistribution"; }
 
@@ -178,15 +214,16 @@ function panelLimit(lim) {
   const fb = lim.estimate && (lim.estimate.source === PANEL_DECODE_FALLBACK || lim.estimate.source === PANEL_DECODE_CLASS_PRIOR) ? lim.estimate : null;
   if (lim.value != null && fb) {
     const band = fb.band && fb.band.wide ? "band too wide to plan on" : fb.band && fb.band.spread != null ? "±" + panelPct(fb.band.spread) : "no band";
-    return {value: lim.value, fallback: true, bound: "", rel: "≈", text: "≈ " + panelNum(lim.value, "r/s"), band, source: fb.source + " (provisional)",
-      note: fb.reason || "priced on the decode fallback line"};
+    return {value: lim.value, fallback: true, bound: "", rel: "≈", text: "≈ " + panelNum(lim.value, "r/s"), band, source: panelPlain(fb.source) + " (provisional)",
+      note: panelPlain(fb.reason || "priced on the decode fallback line"), code: fb.source};
   }
   if (lim.value != null) return {value: lim.value, fallback: false, bound: "", rel: "", text: panelNum(lim.value, "r/s"), band: "", source: "model", note: ""};
   const why = lim.refused ? lim.refused.reason : "no limit";
   const e = lim.estimate;
   if (!e || e.value == null) {
     return {value: null, fallback: false, bound: "", rel: "", text: "no figure", band: "", source: "",
-      note: "the model refused it (" + why + ")" + (e && e.reason ? "; no fallback: " + e.reason : "; a fallback figure is " + PANEL_NOT_YET)};
+      note: panelPlain("the model refused it (" + why + ")" + (e && e.reason ? "; no fallback: " + e.reason : "; a fallback figure is " + PANEL_NOT_YET)), code: why,
+      reason: lim.refused ? lim.refused.reason : ""};
   }
   const b = e.band, bound = e.bound || "";
   let band = "no band";
@@ -195,8 +232,9 @@ function panelLimit(lim) {
   else if (b && bound === "atMost" && b.hi != null) band = "may read up to " + panelNum(b.hi, "r/s") + " r/s";
   else if (b && b.spread != null) band = "±" + panelPct(b.spread);
   const rel = bound === "atLeast" ? "≥" : bound === "atMost" ? "≤" : "≈";
-  return {value: e.value, fallback: true, bound, rel, text: rel + " " + panelNum(e.value, "r/s"), band, source: e.source + " (fallback)",
-    note: panelRefusedWords(e.reason || why)};
+  return {value: e.value, fallback: true, bound, rel, text: rel + " " + panelNum(e.value, "r/s"), band, source: panelPlain(e.source) + " (fallback)",
+    note: panelPlain(panelRefusedWords(e.reason || why)), code: e.source + (lim.refused ? ", " + lim.refused.reason : ""),
+    reason: lim.refused ? lim.refused.reason : ""};
 }
 
 // panelRefusedWords is why a figure is a fallback, said once: a reason the
@@ -239,10 +277,10 @@ function panelSec(v) {
 // it, and the estimate's source where it is not the model's own; a
 // fallback's source; or the classic mean beside TPOT v2.
 function panelChip(p) {
-  if (p.fallback) return p.source + " (fallback)";
+  if (p.fallback) return panelPlain(p.source) + " (fallback)";
   if (p.meanOfClassic) return p.model;
-  const via = p.source && p.source !== p.model && p.source !== "model" ? " via " + p.source : "";
-  return p.model + (p.provisional ? " · provisional" : "") + via;
+  const via = p.source && p.source !== p.model && p.source !== "model" ? ", " + panelPlain(p.source) : "";
+  return panelPlain(p.model) + (p.provisional ? " · provisional" : "") + via;
 }
 
 // panelFigureText is a figure's provenance in one line: the value and its
@@ -252,7 +290,7 @@ function panelChip(p) {
 // fallback was given.
 function panelFigureText(p) {
   if (p.value == null) {
-    return {value: "no figure", band: "", source: p.model, chip: p.model, why: p.why, note: p.reason + "; a fallback figure is " + PANEL_NOT_YET};
+    return {value: "no figure", band: "", source: p.model, chip: panelPlain(p.model), why: panelPlain(p.why), note: panelPlain(p.reason) + "; a fallback figure is " + PANEL_NOT_YET};
   }
   const chip = panelChip(p);
   if (p.bound) {
@@ -261,15 +299,15 @@ function panelFigureText(p) {
       ? (p.boundBand.side === "lo" ? "may read down to " : "may read up to ") + panelSec(p.boundBand.v) : "";
     const band = p.nearKnee ? "(" + PANEL_NEAR_KNEE_WORDS + (reach ? "; " + reach : "") + ")" : reach ? "(" + reach + ")" : "(a bound: no band)";
     const value = (p.bound === "atLeast" ? "≥ " : "≤ ") + panelSec(p.value);
-    const source = p.fallback ? p.source + " (fallback)" : p.model + " via " + p.source;
-    const note = p.fallback ? panelRefusedWords(p.reason) : p.reason;
-    return {value, band, source, chip, why: p.why, note};
+    const source = p.fallback ? panelPlain(p.source) + " (fallback)" : panelPlain(p.model) + ", " + panelPlain(p.source);
+    const note = panelPlain(p.fallback ? panelRefusedWords(p.reason) : p.reason);
+    return {value, band, source, chip, why: panelPlain(p.why), note};
   }
   const band = p.band != null ? "±" + panelPct(p.band) : "band " + PANEL_NOT_YET;
   const value = (p.fallback ? "≈ " : "") + panelSec(p.value);
-  const source = p.fallback ? p.source + " (fallback)" : p.source === p.model ? p.model : p.model + " via " + p.source;
-  const note = p.fallback ? panelRefusedWords(p.reason) : "";
-  return {value, band, source, chip, why: p.why, note};
+  const source = p.fallback ? panelPlain(p.source) + " (fallback)" : p.source === p.model ? panelPlain(p.model) : panelPlain(p.model) + ", " + panelPlain(p.source);
+  const note = p.fallback ? panelPlain(panelRefusedWords(p.reason)) : "";
+  return {value, band, source, chip, why: panelPlain(p.why), note};
 }
 
 // panelFigureHTML is panelFigureText as markup, escaped: the chip carries
@@ -281,7 +319,7 @@ function panelFigureHTML(p, foot) {
   const cls = p.value == null ? "pfig refused" : p.fallback ? "pfig fallback" : "pfig";
   const head = `<span class="${cls}" data-model="${esc(p.model)}" data-source="${esc(p.source)}"${p.bound ? ` data-bound="${esc(p.bound)}"` : ""}><b>${esc(t.value)}</b>` +
     (t.band ? ` <span class="pband">${esc(t.band)}</span>` : "") +
-    ` <span class="psrc"${t.why ? ` title="${esc(t.why)}"` : ""}>${esc(t.chip)}</span>`;
+    ` <span class="psrc" title="${esc((t.why ? t.why + " · " : "") + "model " + p.model + (p.source ? ", source " + p.source : ""))}">${esc(t.chip)}</span>`;
   if (foot) {
     const marks = [t.note, t.why].filter(Boolean).map(n => foot.mark(n));
     return head + (marks.length ? `<sup class="pfn">${[...new Set(marks)].join(",")}</sup>` : "") + `</span>`;
@@ -604,7 +642,13 @@ function panelWarmUps(live) {
 
 // PANEL_PASSIVE says what the per-cycle chart draws: the replayed
 // controller's recommendation, which nothing applies.
-const PANEL_PASSIVE = "passive: the controller's recommendation, not applied";
+const PANEL_PASSIVE = "Controller recommendation (replayed from the measured window; not applied)";
+
+// panelPassiveLabel is PANEL_PASSIVE for live's source: the measured
+// window on Prometheus, the recording on a recording.
+function panelPassiveLabel(live) {
+  return panelReplayedOver(live) === "window" ? PANEL_PASSIVE : "Controller recommendation (replayed from the recording; not applied)";
+}
 
 // panelCycleRows is one role's replayed controller, cycle by cycle (dayplan
 // controllerCycles[]): each cycle's time, the count it recommended (Y) and
@@ -1403,7 +1447,7 @@ function panelControllerReplicasNote(live) {
     return (live.pending ? panelRepricingNote(live.replay, panelReplayedOver(live), live.firstReplay) : "") +
       "Needed and Planned: the controller replayed over this " + panelReplayedOver(live) + ", " + panelControllerSetLabel(live.replay) +
       panelReplaySLONote(live.replay, live.policy) +
-      " (X before the share and limits, Y after); it has no quota, node inventory, scale targets or router source, and uses the default variant cost." +
+      "; it has no quota, node inventory, scale targets or router source, and uses the default variant cost." +
       " Needed keeps the controller's release hysteresis: a replica goes only once demand falls under the scale-down boundary, so on a flat or falling load Needed can sit above the planner's demand-sized line." +
       panelWarmUpNote(live) + (live.pending ? "" : panelReplayProgress(live.replay)) + panelReplayDetail(live.replay) + " The faint line is the planner's at this SLO.";
   }
