@@ -602,6 +602,62 @@ function panelWarmUps(live) {
   return out;
 }
 
+// PANEL_PASSIVE says what the per-cycle chart draws: the replayed
+// controller's recommendation, which nothing applies.
+const PANEL_PASSIVE = "passive: the controller's recommendation, not applied";
+
+// panelCycleRows is one role's replayed controller, cycle by cycle (dayplan
+// controllerCycles[]): each cycle's time, the count it recommended (Y) and
+// asked for (X), what was running, its warm-up, and why, as it said at
+// that cycle (the reasons Y is short of X, then the decision paths). A
+// cycle that decided nothing has no count. Where a bucket's
+// controllerReplayed is a median over five minutes, these keep the swing
+// from one cycle to the next.
+function panelCycleRows(day, role) {
+  return ((day && day.controllerCycles) || []).map(c => ({t: dayTime(c.at), cycle: c.cycle,
+    rec: c.recommended && c.recommended[role] != null ? c.recommended[role] : null,
+    needed: c.needed && c.needed[role] != null ? c.needed[role] : null,
+    run: c.running && c.running[role] != null ? c.running[role] : null,
+    warmUp: !!c.warmUp, failed: c.failed || "",
+    why: [].concat((c.short && c.short[role]) || [], (c.paths && c.paths[role]) || [])}));
+}
+
+// panelCycleSummary is how a role's recommendation moved over the cycles
+// past the warm-up that recommended a count: the share of them at the
+// running count (over those with one), the moves (a cycle whose count is
+// not the one before's), the reversals (a move against the last move's
+// direction) and the least and most recommended; null with no such cycle.
+function panelCycleSummary(rows) {
+  const rs = rows.filter(r => !r.warmUp && r.rec != null);
+  if (!rs.length) return null;
+  let moves = 0, reversals = 0, last = 0, at = 0, withRun = 0;
+  for (let i = 0; i < rs.length; i++) {
+    if (rs[i].run != null) {
+      withRun++;
+      if (rs[i].rec === rs[i].run) at++;
+    }
+    if (i === 0) continue;
+    const d = rs[i].rec - rs[i - 1].rec;
+    if (d === 0) continue;
+    moves++;
+    if (last && Math.sign(d) !== Math.sign(last)) reversals++;
+    last = d;
+  }
+  const recs = rs.map(r => r.rec);
+  return {cycles: rs.length, warmUp: rows.filter(r => r.warmUp).length, withRun, atRunning: withRun ? at / withRun : null,
+    moves, reversals, min: Math.min(...recs), max: Math.max(...recs)};
+}
+
+// panelCycleText is the summary in words.
+function panelCycleText(s) {
+  if (!s) return "no cycle past the warm-up recommended a count";
+  const n = (k, w) => k + " " + w + (k === 1 ? "" : "s");
+  return (s.atRunning != null ? "at running on " + Math.round(s.atRunning * 100) + " % of " + n(s.withRun, "cycle") : n(s.cycles, "cycle") + ", running not known") +
+    " · " + n(s.moves, "move") + " · " + n(s.reversals, "reversal") +
+    " · recommended " + (s.min === s.max ? String(s.min) : s.min + "–" + s.max) +
+    (s.warmUp ? " · " + n(s.warmUp, "warm-up cycle") + " left out" : "");
+}
+
 // panelLineLabel is a chip's label: the controller's lines name their
 // source (panelControllerSource), the planner's figure its own.
 function panelLineLabel(key, live, sourceKind) {
