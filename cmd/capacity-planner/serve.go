@@ -163,6 +163,9 @@ func runServe(ctx context.Context, args []string, out, warn io.Writer) error {
 	}
 	f.inPod = inKubernetesPod()
 	f.window.grafanaKnown = f.knownDataSources()
+	if err := f.replay.checkRouter(); err != nil {
+		return err
+	}
 	if err := f.window.resolveGrafana(ctx, warn); err != nil {
 		return err
 	}

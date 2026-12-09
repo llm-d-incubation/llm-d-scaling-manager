@@ -1653,7 +1653,19 @@ function pvCaveats(inputs, day) {
   if (rep && rep.detail && /no ScaledObject floor or ceiling/.test(rep.detail)) out.push({kind: "keda", warn: false, text: "Controller replay: " + rep.detail});
   if (rep && rep.policy && rep.policy.words) out.push({kind: "policy", warn: rep.policy.source !== "file", text: "Controller replay: " + rep.policy.words});
   for (const a of (inputs && inputs.assumed) || []) out.push({kind: "assumed", warn: false, text: "Assumed: " + a});
+  // The router's gate, with --router-config: each parameter with its
+  // source; a read the API refused is one to read first.
+  for (const r of (inputs && inputs.router) || []) out.push({kind: "router", warn: /read forbidden/.test(r.sourceWords || ""), text: pvRouterLine(r)});
   return out;
+}
+
+// pvRouterLine is one router gate parameter in words: where it is (the EPP
+// role, the stage, the detector), its value and its source (metric,
+// cluster, provided, or default with its band and any read that failed).
+function pvRouterLine(r) {
+  const where = [r.role === "coordinator" ? "coordinator" : r.role ? r.role + " EPP" : "", r.stage ? "stage " + r.stage : "",
+    r.detector ? "detector " + r.detector : ""].filter(Boolean).join(", ");
+  return "Router" + (where ? " " + where : "") + ": " + r.param + " " + r.value + " (" + (r.sourceWords || r.source || "unknown") + ")";
 }
 
 // pvCaveatsSummary is the strip's one line: how many caveats, how many to

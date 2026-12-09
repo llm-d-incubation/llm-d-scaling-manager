@@ -226,6 +226,8 @@ func (f *answerFlags) checkTTFT() error {
 		return usagef("--price-router-wait and --router-wait-in-prefill price the same wait two ways (router v0.11.0's gate, v1.0.0's): set one")
 	case f.set["prefill-running-cap"] && !f.psOnsets:
 		return usagef("--prefill-running-cap is read only with --ps-onsets")
+	case f.checkRouterConfig() != nil:
+		return f.router.err
 	case f.set["charge-decode-gate"] && f.chargeDecodeGate && f.question != rateQuestion:
 		return usagef("--charge-decode-gate is read only by %s: %s prices TTFT at a rate, which the charge does not move", rateQuestion, f.question)
 	case f.ttftFlagged() && f.set["headroom"] && f.question == replicasQuestion && !(f.headroom > 0 && f.headroom < 1):
@@ -582,6 +584,7 @@ var processorSharing = true
 func (f *answerFlags) readFleet(st *learnreplay.State, ps *learnreplay.PrefillState, q ttftQuestion, pv *pricedVariant) *pricedFleet {
 	pf := &pricedFleet{pv: pv, q: q.q, flags: []whatif.Flag{assumedPoisson}, model: st.ModelID, stated: f.statedOutside(),
 		in: wireTTFT{Percentile: q.q, TargetSeconds: q.seconds, Assumed: []string{}}, always: st.AlwaysAnswer}
+	f.router.assumeGate(pf, st.RouterGate)
 	if rp := st.RouterPolicy; rp.Cycles > 0 {
 		pf.in.RouterPolicy = &rp
 	}

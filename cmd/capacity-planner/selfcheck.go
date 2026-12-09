@@ -171,6 +171,11 @@ func (f *answerFlags) stated() (*whatifapi.Stated, error) {
 		{"ps-onsets", strconv.FormatBool(f.psOnsets), f.psOnsets != whatif.DefaultPSOnsets},
 		{"prefill-running-cap", strconv.Itoa(f.prefillRunningCap), f.prefillRunningCap != 0},
 		{"charge-decode-gate", strconv.FormatBool(f.chargeDecodeGate), f.chargeDecodeGate != whatif.DefaultChargeDecodeGate},
+		{routerConfigFlag, f.router.files.String(), len(f.router.files) > 0},
+		{"gate-threshold", strconv.FormatFloat(f.router.threshold, 'g', -1, 64), f.router.threshold != 0},
+		{"gate-kv-threshold", strconv.FormatFloat(f.router.kvThreshold, 'g', -1, 64), f.router.kvThreshold != 0},
+		{"prefill-epp-ttl", f.router.prefillTTL.String(), f.router.prefillTTL != 0},
+		{"gate-form", f.router.form, f.router.form != ""},
 		{"assume-transfer-base", f.assumeTransferBase.String(), f.assumeTransferBase != 0},
 	} {
 		if f.set[o.name] && o.moved {

@@ -1057,6 +1057,26 @@ await section("caveats strip", async () => {
     /data-caveat="keda"/.test(d.doc.els.pvcavlist.innerHTML), d.doc.els.pvcavlist.innerHTML.slice(0, 200));
   const html = fs.readFileSync(view.replace(/panelview\.js$/, "panelview.html"), "utf8");
   check("caveats: a collapsible strip in the page", /<details class="caveats" id="pvcaveats" hidden>/.test(html));
+  // The router's gate (--router-config): every parameter with its source,
+  // a forbidden read to read first, and nothing without it.
+  const router = [
+    {role: "decode", stage: "decode", detector: "dc-cap", param: "cap", value: "16", source: "cluster", sourceWords: "cluster"},
+    {role: "decode", param: "ttl", value: "30 s", source: "metric", sourceWords: "metric"},
+    {role: "prefill", param: "ttl", value: "60 s", source: "default", sourceWords: "default (band; read forbidden: get configmaps epp-cfg in ns team-a)"},
+    {role: "single", stage: "", detector: "<b>x</b>", param: "kv", value: "0.8", source: "provided", sourceWords: "provided"},
+  ];
+  const rl = (fn(ctx, "pvCaveats")({router}, null) || []).filter(c => c.kind === "router");
+  check("caveats: each router gate parameter is a line with its source", rl.length === 4 &&
+    rl[0].text === "Router decode EPP, stage decode, detector dc-cap: cap 16 (cluster)" && rl[1].text === "Router decode EPP: ttl 30 s (metric)" &&
+    /prefill EPP: ttl 60 s \(default \(band; read forbidden: get configmaps epp-cfg in ns team-a\)\)$/.test(rl[2].text) && /\(provided\)$/.test(rl[3].text), JSON.stringify(rl));
+  check("caveats: a forbidden router read is to read first, the others are not", rl.map(c => c.warn).join(",") === "false,false,true,false", JSON.stringify(rl.map(c => c.warn)));
+  check("caveats: no router line without --router-config", !(fn(ctx, "pvCaveats")({assumed: ["x"]}, null) || []).some(c => c.kind === "router"));
+  const dr = domContext();
+  dr.c.__in = Object.assign({}, measuredIn, {router});
+  dr.c.__day = JSON.parse(JSON.stringify(dayPlan));
+  vm.runInContext("pvSetInputs(__in); pvTakeDay(__day, __in);", dr.c);
+  check("caveats: the router lines are drawn, escaped", /data-caveat="router"/.test(dr.doc.els.pvcavlist.innerHTML) &&
+    /detector &lt;b&gt;x&lt;\/b&gt;/.test(dr.doc.els.pvcavlist.innerHTML) && !/<b>x<\/b>/.test(dr.doc.els.pvcavlist.innerHTML), dr.doc.els.pvcavlist.innerHTML.slice(0, 300));
 });
 
 // 9. A refusal says what to do: no Headroom figure under a target below

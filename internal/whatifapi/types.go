@@ -172,6 +172,10 @@ type InputsResponse struct {
 	Terms         []Term     `json:"terms"`
 	// Assumed is every input the source did not give, in words.
 	Assumed []string `json:"assumed"`
+	// Router is the router's own gate, every parameter with its source
+	// (domain.RouterGate.Lines): absent unless the planner reads it
+	// (--router-config, slo.SwitchRouterConfig).
+	Router []RouterParam `json:"router,omitempty"`
 	// CachedTokenCost is phi, the cost of a cached prompt token, as fitted
 	// on the source; absent where slo.SwitchTTFTCachedTokenCost is off or
 	// there is no prefill variant.
@@ -1513,4 +1517,22 @@ type ErrorResponse struct {
 	SchemaVersion int    `json:"schemaVersion"`
 	Error         string `json:"error"`
 	Reason        string `json:"reason,omitempty"`
+}
+
+// RouterParam is one parameter of the router's gate and where it was read.
+type RouterParam struct {
+	// Role is the EPP's role (single, prefill, decode), "coordinator", or
+	// "" for the layout and the form.
+	Role string `json:"role,omitempty"`
+	// Stage and Detector name the stage and its detector plugin.
+	Stage    string `json:"stage,omitempty"`
+	Detector string `json:"detector,omitempty"`
+	// Param is the parameter: layout, form, version, ttl, no-endpoint ttl,
+	// detector, cap, token cap, kv, headroom, mode, credit.
+	Param string `json:"param"`
+	Value string `json:"value"`
+	// Source is metric, cluster, provided or default; SourceWords says it
+	// as the panel shows it, a default with the read that failed.
+	Source      string `json:"source"`
+	SourceWords string `json:"sourceWords"`
 }

@@ -54,6 +54,7 @@ func inputsDoc(f *answerFlags, st *learnreplay.State, pv *pricedVariant, ps *lea
 	doc.Observed.Rate = observedRate(series, st.At, info.Kind)
 	doc.Policy = policyOf(f, st, pf)
 	doc.Terms = termsOf(f, st, pv, pf)
+	doc.Router = f.router.routerParams(st.RouterGate)
 	if ps != nil && ps.HitAtCount {
 		// The law the prefix hit at another count is priced with, fitted on
 		// the prompt window as priceHitAtCount fits it, whether or not this

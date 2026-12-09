@@ -42,6 +42,9 @@ func TestServeReplayDefaults_Flags(t *testing.T) {
 	var d replayDefaults
 	d.register(fs)
 	require.NoError(t, fs.Parse([]string{"--" + vpPlateauFlag, "--" + hitAtCountFlag}))
+	require.NotNil(t, d.router, "serve registers --router-config")
+	assert.False(t, d.router.on(), "and leaves it off")
+	d.router = nil
 	assert.Equal(t, replayDefaults{vpPlateau: true, hitAtCount: true}, d)
 	var f answerFlags
 	d.apply(&f)
