@@ -263,7 +263,7 @@ type Analyzer struct {
 	// off from the constructor; only a replay turns it on.
 	specAcceptedAtMostK bool
 	// tpotAnalyticTail is SwitchTPOTAnalyticTail (tpot_analytic_tail.go):
-	// off from the constructor until a live GPU run validates it.
+	// on from the constructor, and in the planner.
 	tpotAnalyticTail bool
 	// ttftHopWindowMeans is SwitchTTFTHopWindowMeans (ttft.go): off from the
 	// constructor, planner-only; only a replay turns it on.
@@ -449,6 +449,9 @@ func New(router RouterLatencySource, store *capacity.Store) *Analyzer {
 		batchCapPerRank:   true,
 		// The step budget's batch (SwitchCapAtStepBudget): on since v0.14.1.
 		capAtStepBudget: true,
+		// The analytic TPOT tail (SwitchTPOTAnalyticTail): on since decode
+		// C39 was made final (2026-12-09).
+		tpotAnalyticTail: true,
 
 		ownSettle:            settle.NewTracker(),
 		ownSettled:           make(map[string]time.Time),

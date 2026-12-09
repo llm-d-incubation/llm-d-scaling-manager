@@ -1172,11 +1172,19 @@ hardware prices two things on them: how much faster a step running one
 sequence is than the batched step, and the latency line it starts from
 before it has fitted its own. Each takes the median of at least two windows:
 the step on the same hardware only, the starting line on the same hardware
-or else on any. With no seed, neither changes. In the controller both are
-read only under switches that are off by default (`slo-tpot-analytic-tail`,
-`decode-at-planner-fill`, `decode-class-prior`); the capacity planner, which
-runs them on, reads them from a recording of a seeded controller. A controller's own windows, which its
-snapshot keeps, never price that controller: only another run's do.
+or else on any. With no seed, neither changes. The controller and the
+capacity planner read them under three switches, all on in the planner:
+`slo-tpot-analytic-tail`, on in the controller too, and
+`decode-at-planner-fill` and `decode-class-prior`, off in the controller.
+The planner reads them from a recording of a seeded controller. A
+controller's own windows, which its snapshot keeps, never price that
+controller: only another run's do.
+
+`slo-tpot-analytic-tail` is on even with no seed: with no seed the
+single-sequence step is 0, but a TPOT objective at a percentile is still
+sized on the analytic tail. To turn it off, set
+`slo-tpot-analytic-tail=false` in `LLMSM_ANALYZER_SWITCHES`
+([analyzer switches](configuration-advanced.md#analyzer-switches)).
 
 A seed holds fitted figures only. It never carries lower bounds, forget
 marks, or windows put aside for a rollback. Its entries age like the

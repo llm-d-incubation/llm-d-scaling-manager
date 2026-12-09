@@ -1585,10 +1585,11 @@ var earlierSeams = withMoves(k2DerivedWindowSeamMoves, withMoves(kvAboveContextS
 	saturation.SwitchDecodeFallbackBandByClass: nil,
 	saturation.SwitchDecodeClassPrior:          nil,
 	// The analytic TPOT tail (docs/plans/engine/model-port-1208.md), one
-	// name in the saturation and slo analyzers: off from the constructors
-	// until a live GPU run, on in the planner. It reads only a TPOT
-	// objective stated at a percentile, which no golden's policy states.
-	// Its unit tests hold it.
+	// name in the saturation and slo analyzers: on from the constructors
+	// since decode C39 was made final (2026-12-09), and in the planner. It
+	// reads only a TPOT objective stated at a percentile, which no golden's
+	// policy states, so off alone from all on moves nothing. Its unit tests
+	// hold it.
 	saturation.SwitchTPOTAnalyticTail: nil,
 	// The extrapolation coverage switches, off from the constructors and
 	// off in the planner until scored: the fallback's law from fewer timed
@@ -1966,6 +1967,8 @@ var heldBy = map[string][]heldTest{
 	// mean with it off; the model's parity with the C36 reference beside
 	// them.
 	saturation.SwitchTPOTAnalyticTail: {
+		{"../saturation", "TestDecodeC39Readers_OnFromTheConstructor"},
+		{"../slo", "TestTPOTAnalyticTail_SwitchOnFromConstructor"},
 		{"../saturation", "TestTPOTAnalyticTail_SizesAtTheMeanThatMeetsThePercentile"},
 		{"../saturation", "TestTPOTAnalyticTail_PolicyPercentile"},
 		{"../slo", "TestTPOTAnalyticTail_MeanTarget"},

@@ -24,8 +24,8 @@ import (
 // way, and one LLMSM_ANALYZER_SWITCHES entry sets both.
 //
 // Off, a percentile objective is priced as a mean of its target, which is
-// lenient by R_q: the switch is off from the constructor until a live GPU
-// run validates it, and on in the capacity planner's replay
+// lenient by R_q. The switch is on from the constructor since decode C39 was
+// made final (2026-12-09), and in the capacity planner's replay
 // (learnreplay.PlannerSwitches). A mean objective (no percentile) is priced
 // as it is either way.
 const SwitchTPOTAnalyticTail = "slo-tpot-analytic-tail"
