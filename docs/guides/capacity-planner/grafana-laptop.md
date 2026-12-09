@@ -74,17 +74,16 @@ export NAMESPACE=<model namespace>
 export ENGINE_ARGS="<the decode Deployment's engine arguments, space-separated>"
 bin/capacity-planner serve --prometheus ${GRAFANA}/api/datasources/proxy/uid/${DS_UID} \
   --bearer-token-file grafana-token \
-  --namespace ${NAMESPACE} --kube-state-metrics --engine vllm --engine-args "${ENGINE_ARGS}" \
-  --prefill-queue-tail
+  --namespace ${NAMESPACE} --kube-state-metrics --engine vllm --engine-args "${ENGINE_ARGS}"
 ```
 
 With a browser session, replace `--bearer-token-file grafana-token` with
 `--grafana-cookie-file grafana-cookie`. Give one of the two, not both.
 
-`--prefill-queue-tail` turns on an opt-in TTFT model of the prefill queue,
-priced from the measured prompt sizes. It is not validated yet, so every
-figure reads **OUTSIDE VALIDATED REGION**. That is expected. Leave the flag
-out for the validated model.
+The panel prices with the validated model. `serve` has no
+`--prefill-queue-tail`: that opt-in, unvalidated TTFT model is a flag of
+`replicas-to-slo`, `slo-to-rate`, `at-replicas`, `backtest` and `day-plan`,
+and an API request turns it on with `"prefillQueueTail": true`.
 
 ## 5. Open the panel
 
