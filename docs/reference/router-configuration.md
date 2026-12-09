@@ -525,6 +525,78 @@ prefill:{Filters: [prefill-filter/prefill-filter], Scorers: [prefix-cache-scorer
 
 Routers before v1.0.0 print the filter as `prefill-filter/by-label`.
 
+## Reading the router's gate (experimental)
+
+The router's admission gate decides when a request waits in the EPP rather
+than reaching an engine. That gate is the saturation detector each EPP runs,
+together with the EPP's request TTL. The TTFT model can read the gate from
+the router instead of assuming it. All of this is off by default and changes
+nothing until you turn it on.
+
+**To record the gate in the controller**, pass
+`--learner-recording-router-gate` (environment variable
+`LEARNER_RECORDING_ROUTER_GATE`) with the learner recording on. Each cycle
+then reads:
+
+- **The router's series:** which EPPs serve the model, in which role, at
+  which build, and with which detectors. From v1.1.0 these include a
+  concurrency detector's capacity.
+- **The router's configuration**, through the Kubernetes API: the
+  InferencePool, its endpoint picker Service, the newest Pod behind it, and
+  that Pod's `--config-text` or the ConfigMap key its `--config-file` is
+  mounted from. Behind a coordinator it also reads the coordinator's
+  Deployment and its `--config`.
+
+The controller's existing permissions cover every one of these reads. A
+configuration in a Secret is not read: there is no secrets verb, by design.
+
+**To use the gate in the planner**, pass `--router-config`, to the CLI or to
+`serve`. It is repeatable:
+
+```bash
+# One EPP serving every phase
+capacity-planner ... --router-config epp-config.yaml
+# A coordinator in front of role EPPs
+capacity-planner ... --router-config role=prefill:prefill-epp.yaml \
+  --router-config role=decode:decode-epp.yaml \
+  --router-config coordinator=coordinator.yaml
+# No file: only what the recording read
+capacity-planner ... --router-config recorded
+```
+
+Each file is the EndpointPickerConfig as deployed. These flags override
+single values:
+
+- `--decode-epp-cap` and `--decode-epp-ttl` for the decode EPP;
+- `--prefill-epp-ttl` for the prefill EPP, or for the single EPP;
+- `--gate-threshold` and `--gate-kv-threshold`;
+- `--gate-form`.
+
+**Each value comes from the first source that has it**:
+
+1. the router's series;
+2. its configuration in the cluster;
+3. the files and flags you give;
+4. the router code's default for its version.
+
+The panel and the planner's assumed lines name the source of every value:
+`metric`, `cluster`, `provided` or `default (band; ...)`. A default always
+says why it was used, for example
+`default (band; read forbidden: get configmaps x in ns y)`. A refused read,
+a missing object and an unreadable configuration are reported separately,
+never as "no gate".
+
+**A key you leave unset takes the router's own default for that key.** That
+is still a read value, and it is labelled as the router's default. The
+request TTL is the one default that depends on the version. From v0.10.0 the
+router applies `defaultRequestTTL` 60s. Before v0.10.0 it applies none, and
+only the request's context ends the wait. Set the TTL explicitly if you rely
+on it.
+
+Today the gate feeds one thing: the decode role-EPP's queue (`--decode-queue`)
+takes its cap and TTL from the gate. Every other parameter is shown with its
+source but not yet priced.
+
 ## See also
 
 - [`metrics.md`](metrics.md) — the full metric surface the scaling manager reads
