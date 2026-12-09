@@ -56,6 +56,11 @@ type serveFlags struct {
 	allowUpload bool
 	// noSelfCheck is --no-self-check: inputs do not self-check unless asked.
 	noSelfCheck bool
+	// cacheDir is --cache-dir and noCache --no-cache: where the window
+	// cache lives (window_disk.go), or none; windowCacheDir is the one in
+	// use, "" for none, once handler has run.
+	cacheDir, windowCacheDir string
+	noCache                  bool
 	// experimentalTTFT is --experimental-ttft: every request is priced with
 	// the experimental TTFT model, so a page user need not ask for it;
 	// rankMixtureTTFT is its =v2, every backtest priced with the
@@ -137,6 +142,9 @@ func runServe(ctx context.Context, args []string, out, warn io.Writer) error {
 	f.rankMixtureFit.registerWindow(fs)
 	f.tpotFit.register(fs)
 	fs.StringVar(&f.experimentalTPOT, experimentalTPOTFlag, "", "price every backtest, and the main view's TPOT p90 and p95 (plan, size, report), with the experimental per-request TPOT distribution, as if each asked for tpotModel "+whatif.TPOTRenewalLognormal+": "+experimentalTPOTUsage)
+	fs.StringVar(&f.cacheDir, "cache-dir", "", "where the Prometheus windows read are kept, so that a restart reads only the cycles since: "+
+		"owner-only files holding the cluster's metrics as read, never a cookie or token; default capacity-planner/windows in the user's cache directory")
+	fs.BoolVar(&f.noCache, "no-cache", false, "keep no Prometheus window on disk: a restart reads every window in full")
 	fs.BoolVar(&f.noSelfCheck, "no-self-check", false, "do not check the planner on each source beside its inputs, unless a request asks (selfCheck true)")
 	fs.BoolVar(&f.allowUpload, "allow-upload", false, "take recordings uploaded from the page (POST /v1/recordings): kept as sent, in a private temporary directory (TMPDIR; TMP on Windows), the last 4, until the server stops. Off by default: whoever may open the planner may then upload")
 	fs.StringVar(&f.uploadMax, "upload-max-size", whatifapi.Quantity(whatifapi.DefaultUploadBytes), "with --allow-upload, the largest upload, a quantity (256Mi); it may gunzip to 16 times that")
@@ -174,6 +182,9 @@ func runServe(ctx context.Context, args []string, out, warn io.Writer) error {
 		ln = tls.NewListener(ln, srv.TLSConfig)
 	}
 	fmt.Fprintf(warn, "capacity-planner: serving the capacity planner's API on %s (auth %s)\n", ln.Addr(), f.auth)
+	if f.window.prometheus != "" {
+		fmt.Fprintln(warn, windowCacheLine(f.windowCacheDir, time.Now()))
+	}
 	if f.uploads != nil {
 		fmt.Fprintf(warn, "capacity-planner: --allow-upload: whoever may open the planner may upload a recording; "+
 			"uploads are kept in %s until the server stops\n", f.uploads.dir)
@@ -324,6 +335,10 @@ func (f *serveFlags) handler(fs *flag.FlagSet, warn io.Writer) (http.Handler, er
 	}
 	src := &servedSources{sloTTFT: sloTTFT, sloTPOT: sloTPOT, window: f.window, recordings: f.recordings, warn: warn, allowed: allowed, experimentalTTFT: f.experimentalTTFT,
 		rankMixture: f.rankMixtureTTFT, tpotDistribution: tpotModel != "", replay: f.replay}
+	if src.cacheDir, err = f.windowCache(); err != nil {
+		return nil, err
+	}
+	f.windowCacheDir = src.cacheDir
 	// The replays kept weigh at most what the resolved sources do.
 	src.states.maxBytes = cacheBytes
 	cfg := whatifapi.Config{Resolver: src, WhatifSchema: "schema-v" + strconv.Itoa(schemaVersion), PlannerVersion: plannerVersion(), SelfCheck: defaultSelfCheck && !f.noSelfCheck, PlanBudget: f.planBudget,

@@ -79,6 +79,11 @@ type servedSources struct {
 	// windows is the Prometheus windows last captured, which the
 	// controller is replayed over (serve_controller.go).
 	windows windowCache
+	// lives is the live windows and what was read of each Prometheus
+	// window (serve_live_window.go); cacheDir is where that is kept on
+	// disk, "" for memory only (--cache-dir, --no-cache).
+	lives    liveWindows
+	cacheDir string
 }
 
 // apiError is a CLI error as the API's: a usage or input error is the
@@ -95,6 +100,19 @@ func apiError(err error) error {
 // the recorded counts as the CLI would, the TTFT at the policy's statistic.
 func (s *servedSources) Resolve(ctx context.Context, req whatifapi.InputsRequest) (*whatifapi.Resolved, error) {
 	res, _, err := s.resolveAt(ctx, req, nil)
+	if src := req.Source; src != nil && src.Kind == whatifapi.SourcePrometheus && src.From == "" {
+		// The live window's read ended: answered again for a while, or,
+		// failed, dropped (liveDone).
+		ns := s.window.namespace
+		if src.Namespace != "" {
+			ns = src.Namespace
+		}
+		if err == nil && res.Inputs.Source.From != nil && res.Inputs.Source.To != nil {
+			s.liveDone(ns, *res.Inputs.Source.From, *res.Inputs.Source.To, true)
+		} else {
+			s.liveDone(ns, time.Time{}, time.Time{}, false)
+		}
+	}
 	return res, err
 }
 
@@ -180,6 +198,9 @@ func (s *servedSources) resolveAt(ctx context.Context, req whatifapi.InputsReque
 		s.windows.keep(f.window.namespace, o.from, o.to, data.data)
 		info.Prometheus = redactedURL(f.window.prometheus)
 		info.From, info.To = &o.from, &o.to
+		if f.read != nil {
+			info.Read = f.read.windowRead(o.from, o.to, s.clock(), s.liveFreshness())
+		}
 	}
 	// one is the source resolved at a state read: the fleet, then the
 	// experimental models' cycles.
@@ -421,13 +442,10 @@ func (s *servedSources) windowOf(ctx context.Context, f *answerFlags, src whatif
 	}
 	f.window.from, f.window.to = src.From, src.To
 	if src.From == "" {
-		now := time.Now
-		if s.now != nil {
-			now = s.now
-		}
-		to := now().UTC().Truncate(time.Second)
-		f.window.from, f.window.to = to.Add(-defaultWindow).Format(time.RFC3339), to.Format(time.RFC3339)
+		from, to := s.liveEnds(f.window.namespace, true)
+		f.window.from, f.window.to = from.Format(time.RFC3339Nano), to.Format(time.RFC3339Nano)
 	}
+	f.held, f.rangeSlots = s.heldFor(f.window.prometheus, f.window.namespace), s.rangeSlots()
 	f.batchCap = int64(s.window.batchCap)
 	return nil
 }

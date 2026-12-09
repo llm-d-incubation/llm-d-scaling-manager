@@ -321,6 +321,14 @@ controller's beside them; see [The capacity panel](#the-capacity-panel).
 Open `/panel` on the same server. Its Live tab puts the controller and the
 planner on the same charts.
 
+The header says when the window was read: `read 40 s ago · read in full,
+60 min`, or `read 5 s ago · from cache, 10 min old + 2 min fetched` when the
+server held most of it. A reload within a minute of a read answers at once.
+**Refresh** asks the window again; the server reads only the cycles since
+its last read. **auto-refresh every 5 min**, off by default, does the same
+on a timer. On a Prometheus window only. Where the window is kept, and how
+to clear it: [The live window](api.md#the-live-window).
+
 **Replicas, per role:**
 
 | Line | Style | What it is |

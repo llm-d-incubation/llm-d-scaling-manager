@@ -2191,6 +2191,15 @@ inputs.source.kind string
 inputs.source.lastAt string
 inputs.source.name string
 inputs.source.prometheus string
+inputs.source.read object
+inputs.source.read.at string
+inputs.source.read.cacheAgeSeconds number
+inputs.source.read.cachedSeconds number
+inputs.source.read.fetchedSeconds number
+inputs.source.read.freshSeconds number
+inputs.source.read.fromDisk boolean
+inputs.source.read.heldQueries number
+inputs.source.read.rangeQueries number
 inputs.source.to string
 inputs.source.totalCycles number
 inputs.terms array

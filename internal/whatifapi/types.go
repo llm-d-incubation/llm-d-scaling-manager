@@ -248,6 +248,31 @@ type SourceInfo struct {
 	TotalCycles int        `json:"totalCycles"`
 	FirstAt     time.Time  `json:"firstAt"`
 	LastAt      time.Time  `json:"lastAt"`
+	// Read is how a Prometheus window was read; absent for a recording.
+	Read *WindowRead `json:"read,omitempty"`
+}
+
+// WindowRead is how a Prometheus window was read: when, how much of it the
+// server already held and how much it asked Prometheus for, and how long
+// the server answers the same window again without reading it.
+type WindowRead struct {
+	// At is when the read ended.
+	At time.Time `json:"at"`
+	// FreshSeconds is how long after At the server answers the window
+	// again as read; a later ask reads the cycles since.
+	FreshSeconds float64 `json:"freshSeconds"`
+	// CachedSeconds is the span of the window the server held before the
+	// read, 0 for a read in full; CacheAgeSeconds how long before At it
+	// was read; FromDisk that it was held in the window cache on disk.
+	CachedSeconds   float64 `json:"cachedSeconds"`
+	CacheAgeSeconds float64 `json:"cacheAgeSeconds"`
+	FromDisk        bool    `json:"fromDisk,omitempty"`
+	// FetchedSeconds is the span asked of Prometheus.
+	FetchedSeconds float64 `json:"fetchedSeconds"`
+	// RangeQueries is the range queries asked of Prometheus, and
+	// HeldQueries those answered from what the server held alone.
+	RangeQueries int `json:"rangeQueries"`
+	HeldQueries  int `json:"heldQueries"`
 }
 
 // FleetInfo is the fleet as the source read it. Prefill is absent with no
