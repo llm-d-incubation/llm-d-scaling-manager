@@ -162,3 +162,15 @@ func TestLiveControllerReplay_AFailureSaysWhy(t *testing.T) {
 		"decided nothing at any of the window's 2 cycles (the first failure: too little data)")
 	assert.Empty(t, liveReplayVerdict([]ReplayedCycle{{Cycle: 1}, {Cycle: 2, Controller: SeriesController{ProvidedRead: true}}}))
 }
+
+// The live replay says the scaling policy it runs at, as the server was
+// given it (Config.ControllerPolicy): the page states the band and whether
+// it was read.
+func TestLiveControllerReplay_SaysItsScalingPolicy(t *testing.T) {
+	r := &liveResolver{fakeReplayer: &fakeReplayer{n: 4, warm: 0, opens: map[string]int{}, stepped: map[string]int{}}}
+	want := &ControllerPolicy{ScaleUpThreshold: 0.85, ScaleDownBoundary: 0.7, Source: "defaults", Words: "scaling policy: defaults"}
+	s := New(Config{Resolver: r, ControllerPolicy: want})
+	got := settled(t, s, livePlan(t, 0), liveEntry())
+	require.NotNil(t, got.ControllerReplay.Policy)
+	assert.Equal(t, *want, *got.ControllerReplay.Policy)
+}

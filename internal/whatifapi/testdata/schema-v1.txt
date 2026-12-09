@@ -1269,6 +1269,12 @@ dayPlan.controllerReplay.caughtUp boolean
 dayPlan.controllerReplay.cycles number
 dayPlan.controllerReplay.detail string
 dayPlan.controllerReplay.label string
+dayPlan.controllerReplay.policy object
+dayPlan.controllerReplay.policy.scaleDownBoundary number
+dayPlan.controllerReplay.policy.scaleUpThreshold number
+dayPlan.controllerReplay.policy.sloDisabled boolean
+dayPlan.controllerReplay.policy.source string
+dayPlan.controllerReplay.policy.words string
 dayPlan.controllerReplay.set string
 dayPlan.controllerReplay.setLabel string
 dayPlan.controllerReplay.slo object

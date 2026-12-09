@@ -80,6 +80,10 @@ type Config struct {
 	// Resolved gives; the newest is kept whatever it weighs. 0 or less is
 	// DefaultInputsBytes.
 	MaxInputsBytes int
+	// ControllerPolicy is the scaling policy a live source's controller
+	// replay runs at (serve --policy, or the defaults), said on each
+	// controllerReplay; nil says nothing of it.
+	ControllerPolicy *ControllerPolicy
 	// PlanBudget is how long one plan may be priced. Past it the plan stops
 	// at its next figure and is refused with PlanBudgetExceeded. 0 or less is
 	// DefaultPlanBudget. It must end before the HTTP server's write timeout,
@@ -212,6 +216,8 @@ type Server struct {
 	// planSlots and inputSlots bound the work in flight: a token per request
 	// priced.
 	planSlots, inputSlots chan struct{}
+	// controllerPolicy is Config.ControllerPolicy.
+	controllerPolicy *ControllerPolicy
 	// planBudget is how long one plan may be priced.
 	planBudget time.Duration
 	// planFlight, curveFlight and limitFlight price each key once at a time:
@@ -345,7 +351,7 @@ func New(c Config) *Server {
 	s := &Server{resolver: c.Resolver, whatifSchema: c.WhatifSchema, plannerVersion: c.PlannerVersion, selfCheck: c.SelfCheck, inputs: newWeighedLRU(defaultInputs, inputsBytes, entryBytes),
 		plans: newWeighedLRU(defaultPlans, defaultResponseBytes, bodyBytes), sizes: newWeighedLRU(defaultSizes, defaultResponseBytes, bodyBytes),
 		searches: newLRU[*SizeResponse](defaultSizes), opens: newWeighedLRU(defaultOpens, defaultResponseBytes, openBytes), curves: newLRU[*curveSet](defaultCurves), limits: newLRU[*limitEntry](defaultCurves),
-		planSlots: make(chan struct{}, plans), inputSlots: make(chan struct{}, inputs), planBudget: budget,
+		planSlots: make(chan struct{}, plans), inputSlots: make(chan struct{}, inputs), planBudget: budget, controllerPolicy: c.ControllerPolicy,
 		uploader: c.Uploader, uploadMax: uploadMax, uploadSlots: make(chan struct{}, 1), uploadIdle: uploadIdle, uploadDeadline: uploadDeadline,
 		longDeadline: LongRequestDeadline, ttftModel: c.TTFTModel, tpotModel: c.TPOTModel, noStratified: c.NoRankMixtureStratified,
 		kvHold: c.RankMixtureKVHold, remainderSpread: c.RankMixtureRemainderSpread, minFitWindow: c.RankMixtureMinFitWindow,

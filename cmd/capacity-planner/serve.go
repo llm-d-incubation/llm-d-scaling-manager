@@ -22,6 +22,7 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/config"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/whatifapi"
 )
@@ -117,6 +118,10 @@ func runServe(ctx context.Context, args []string, out, warn io.Writer) error {
 	fs := newFlags("serve", out)
 	var f serveFlags
 	f.window.registerWindow(fs)
+	fs.Lookup("policy").Usage = fmt.Sprintf("a scaling-policy entry (YAML), as the deployed scaling-policy ConfigMap's default entry holds it: "+
+		"the replayed controller runs at it; the defaults (%.2f / %.2f), said on the page, when absent",
+		config.DefaultScaleUpThreshold, config.DefaultScaleDownBoundary)
+	fs.StringVar(&f.window.policy, "scaling-policy", "", "the same as --policy")
 	fs.Lookup("prometheus").Usage = "the Prometheus base URL that inputs with a prometheus source read; empty serves recordings only"
 	for _, name := range []string{"from", "to"} {
 		fs.Lookup(name).Usage = "not for serve: each request names its own window"
@@ -358,6 +363,11 @@ func (f *serveFlags) handler(fs *flag.FlagSet, warn io.Writer) (http.Handler, er
 		RankMixtureRemainderServer: f.rankMixtureFit.remainderServer,
 		RankMixtureMinFitWindow:    f.rankMixtureFit.window(), TPOTDistMinFitSteps: f.tpotFit.steps(),
 		Estimates: plannerLatencyEstimates}
+	// The live replay runs at the --policy entry a capture records, or the
+	// defaults: the panel reads no deployed policy, and says which.
+	if cfg.ControllerPolicy, err = controllerPolicyOf(f.window.policy); err != nil {
+		return nil, err
+	}
 	// A model flag given asks its model over the class table, as on the
 	// other commands (modelChoiceOf): =off, or a TTFT value that is not a
 	// rank mixture, the classic one.

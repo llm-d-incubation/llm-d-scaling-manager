@@ -321,7 +321,36 @@ type DayControllerReplay struct {
 	Through       *time.Time `json:"through,omitempty"`
 	WarmUpCycles  int        `json:"warmUpCycles"`
 	WarmUpThrough *time.Time `json:"warmUpThrough,omitempty"`
+	// Policy is the scaling policy a live source's replay runs at
+	// (Config.ControllerPolicy); absent for a recording, which carries
+	// its own.
+	Policy *ControllerPolicy `json:"policy,omitempty"`
 }
+
+// ControllerPolicy is the scaling policy the replayed controller runs at:
+// the band saturation sizes both roles against (there are no per-role
+// thresholds), where it came from, and whether the slo analyzer the
+// panel's SLO enables is listed disabled, which keeps it off.
+type ControllerPolicy struct {
+	// ScaleUpThreshold and ScaleDownBoundary are the saturation
+	// analyzer's band (config.ScalingPolicy.AnalyzerThresholds).
+	ScaleUpThreshold  float64 `json:"scaleUpThreshold"`
+	ScaleDownBoundary float64 `json:"scaleDownBoundary"`
+	// Source is "file" (serve --policy) or "defaults" (none given: the
+	// deployed policy is not read).
+	Source string `json:"source"`
+	// SLODisabled says the policy lists the slo analyzer disabled: the
+	// SLO the replay runs at enables it only where it is not.
+	SLODisabled bool `json:"sloDisabled,omitempty"`
+	// Words is the policy in a sentence for the page.
+	Words string `json:"words"`
+}
+
+// ControllerPolicy sources.
+const (
+	ControllerPolicyFile     = "file"
+	ControllerPolicyDefaults = "defaults"
+)
 
 // Replayed controller statuses.
 const (

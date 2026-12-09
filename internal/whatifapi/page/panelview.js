@@ -1552,6 +1552,7 @@ function pvCaveats(inputs, day) {
   }
   const rep = day && day.controllerReplay;
   if (rep && rep.detail && /no ScaledObject floor or ceiling/.test(rep.detail)) out.push({kind: "keda", warn: false, text: "Controller replay: " + rep.detail});
+  if (rep && rep.policy && rep.policy.words) out.push({kind: "policy", warn: rep.policy.source !== "file", text: "Controller replay: " + rep.policy.words});
   for (const a of (inputs && inputs.assumed) || []) out.push({kind: "assumed", warn: false, text: "Assumed: " + a});
   return out;
 }

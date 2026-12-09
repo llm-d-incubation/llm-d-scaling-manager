@@ -19,7 +19,6 @@ import (
 	"github.com/prometheus/client_golang/api"
 	promv1 "github.com/prometheus/client_golang/api/prometheus/v1"
 
-	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/config"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/inferenceengine"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/capacity"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/whatifsource"
@@ -294,16 +293,9 @@ func (f captureFlags) options(cmd string, warn io.Writer) (whatifsource.Options,
 			"and may disagree; give one of them\n", f.batchCap, batchFlag)
 	}
 	if f.policy != "" {
-		b, err := os.ReadFile(f.policy)
+		p, err := readPolicy(f.policy)
 		if err != nil {
-			return opts, usageError{err}
-		}
-		p, err := config.DecodeScalingPolicy(string(b))
-		if err != nil {
-			return opts, usagef("--policy %s: %v", f.policy, err)
-		}
-		if unknown := config.UnknownScalingPolicyKeys(string(b)); len(unknown) > 0 {
-			return opts, usagef("--policy %s: keys a scaling policy does not have: %s", f.policy, strings.Join(unknown, ", "))
+			return opts, err
 		}
 		opts.Policy = &p
 	}

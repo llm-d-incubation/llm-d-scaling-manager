@@ -69,7 +69,7 @@ func (s *Server) liveControllerCycles(ctx context.Context, e *inputsEntry, set s
 		st.Detail = "this server's sources cannot replay the controller"
 		return nil, st
 	}
-	st.SLO = &slo
+	st.SLO, st.Policy = &slo, s.controllerPolicy
 	fresh := &liveReplay{set: set, slo: slo}
 	lr := s.liveCtl.add(liveReplayKey(e.id, set, slo), fresh)
 	if lr == fresh {
