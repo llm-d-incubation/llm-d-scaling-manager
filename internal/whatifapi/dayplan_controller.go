@@ -181,7 +181,14 @@ type DayControllerCycle struct {
 	// for before the limiters (llmsm_replicas_suggested); each absent where
 	// the cycle did not read it.
 	Recommended *FleetCounts `json:"recommended,omitempty"`
-	Needed      *FleetCounts `json:"needed,omitempty"`
+	// Applied is the replicas the scale target would run on Recommended
+	// as the shipped actuator takes it: KEDA's HPA acts on a scale-up at
+	// once and scales down only to the highest value published over its
+	// scale-down stabilization window (HPAScaleDownWindow), so a
+	// recommendation that dips and comes back inside the window never
+	// reaches the fleet. Absent where no cycle in the window recommended.
+	Applied *FleetCounts `json:"applied,omitempty"`
+	Needed  *FleetCounts `json:"needed,omitempty"`
 	// Running is the replicas serving at the cycle, as the source's own
 	// cycle at or before it gives them; absent where the source has none.
 	Running *FleetCounts `json:"running,omitempty"`
@@ -200,7 +207,8 @@ type DayControllerCycle struct {
 // none.
 func controllerCyclesOf(cycles []ReplayedCycle, series []SeriesSample, from, to time.Time) []DayControllerCycle {
 	var out []DayControllerCycle
-	for _, c := range cycles {
+	applied := appliedCounts(cycles)
+	for j, c := range cycles {
 		if c.At.Before(from) || !c.At.Before(to) {
 			continue
 		}
@@ -213,6 +221,7 @@ func controllerCyclesOf(cycles []ReplayedCycle, series []SeriesSample, from, to 
 		if x.SuggestedRead {
 			dc.Needed = &FleetCounts{Prefill: x.PrefillSuggested, Decode: x.DecodeSuggested}
 		}
+		dc.Applied = applied[j]
 		for role, m := range map[string]map[string]int{"prefill": x.PrefillShort, "decode": x.DecodeShort} {
 			var reasons []string
 			for reason, n := range m {
@@ -235,6 +244,37 @@ func controllerCyclesOf(cycles []ReplayedCycle, series []SeriesSample, from, to 
 			dc.Running = &FleetCounts{Prefill: s.Prefill, Decode: s.Decode}
 		}
 		out = append(out, dc)
+	}
+	return out
+}
+
+// HPAScaleDownWindow is the scale-down stabilization window of the HPA KEDA
+// drives a ScaledObject through, at its default: the HPA scales down to the
+// highest value recommended over the window, and up at once (its scale-up
+// window is 0). The replay reads no ScaledObject behaviour, so it applies
+// the default (scalingpolicy.HoldPublishedScaleDown says why the controller
+// relies on it).
+const HPAScaleDownWindow = 300 * time.Second
+
+// appliedCounts is, for each of cycles (in order), the replicas the HPA would
+// run: per role the highest Recommended over the cycles in the window ending
+// at it (HPAScaleDownWindow), nil where none in it recommended.
+func appliedCounts(cycles []ReplayedCycle) []*FleetCounts {
+	out := make([]*FleetCounts, len(cycles))
+	for j, c := range cycles {
+		var a *FleetCounts
+		for i := j; i >= 0 && c.At.Sub(cycles[i].At) < HPAScaleDownWindow; i-- {
+			x := cycles[i].Controller
+			if !x.ProvidedRead {
+				continue
+			}
+			if a == nil {
+				a = &FleetCounts{Prefill: x.PrefillProvided, Decode: x.DecodeProvided}
+				continue
+			}
+			a.Prefill, a.Decode = max(a.Prefill, x.PrefillProvided), max(a.Decode, x.DecodeProvided)
+		}
+		out[j] = a
 	}
 	return out
 }

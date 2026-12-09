@@ -1405,6 +1405,24 @@ func (c *cycle) applyFloorAndHolds(caps []capacity.ReplicaCapacity, d demandPart
 		}
 	}
 
+	// Prefill is not released below the count the measured TTFT says still
+	// meets the policy's objective (prefill_ttft_hold.go). Not while the role
+	// is held above: a held role releases nothing anyway.
+	if _, isHeld := held[domain.RolePrefill]; !isHeld && d.roleDemand != nil {
+		if h, ok := prefillTTFTHold(c.input, c.cfg, c.rolesByVariant); ok {
+			_, scaleDown := c.cfg.AnalyzerThresholds(domain.SaturationAnalyzerName)
+			if moved := holdPrefillAtTTFT(d.roleDemand, d.variants, scaleDown, h); moved > 0 {
+				total += moved
+				c.logger.Info("prefill-ttft-hold",
+					"modelID", c.input.ModelID, "namespace", c.input.Namespace,
+					"holdReplicas", h.n, "runningReplicas", h.running, "measuredTTFT", h.measured,
+					"predictedTTFT", h.at, "target", h.target, "busyShare", h.busy, "inEngineSeconds", h.inEngine,
+					"totalDemandMoved", moved,
+					"reason", "the measured TTFT at the running prefill count, moved by processor sharing to a smaller count, says no fewer still meets the objective")
+			}
+		}
+	}
+
 	// A replica with a full engine rank is not released on its mean
 	// (hot_rank_hold.go). It keeps that replica, not the role, so it is
 	// reported apart from the holds (hotRank, not held): a held role releases

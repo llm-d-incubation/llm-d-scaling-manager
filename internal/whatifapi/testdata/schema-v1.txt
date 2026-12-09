@@ -1239,6 +1239,9 @@ dayPlan.buckets[].unmetRole string
 dayPlan.buckets[].verdict string
 dayPlan.controllerCycles array
 dayPlan.controllerCycles[] object
+dayPlan.controllerCycles[].applied object
+dayPlan.controllerCycles[].applied.decode number
+dayPlan.controllerCycles[].applied.prefill number
 dayPlan.controllerCycles[].at string
 dayPlan.controllerCycles[].cycle number
 dayPlan.controllerCycles[].failed string
