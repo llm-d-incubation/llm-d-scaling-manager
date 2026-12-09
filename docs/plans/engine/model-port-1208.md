@@ -429,7 +429,7 @@ not pooling among themselves is the reference's behaviour, and Go matches it. Tw
 - Not re-run after `0b89d552a`: whatif, itl, whatifapi (no file in them changed since their green run at
   `2e76da6e8`).
 
-**Did not run:** envtest, e2e, a live GPU run (the cluster runner ran only the Go suites, CPU only).
+**Did not run:** envtest, e2e, the cluster.
 
 Next command: review, then merge after PR F.
 
