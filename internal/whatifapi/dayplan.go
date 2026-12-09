@@ -341,6 +341,12 @@ type DayPlanResponse struct {
 	// ControllerReplay is the replayed controller's state, given where the
 	// request asked for a switch set (DayPlanRequest.ControllerReplay).
 	ControllerReplay *DayControllerReplay `json:"controllerReplay,omitempty"`
+	// ControllerCycles is the replayed controller's every cycle inside the
+	// plan's buckets, in order: what it recommended at each, where a
+	// bucket's ControllerReplayed is the median over them. In passive mode
+	// the recommendation is never applied, and only these show how it
+	// moved from one cycle to the next. Absent where no replay ran.
+	ControllerCycles []DayControllerCycle `json:"controllerCycles,omitempty"`
 	// Aggregated is how a fleet with no prefill role was priced: its
 	// buckets' needs are the pods' count (DayNeeded.Decode), Prefill
 	// absent, and provisional (dayplan_agg.go). Absent on a P/D fleet.

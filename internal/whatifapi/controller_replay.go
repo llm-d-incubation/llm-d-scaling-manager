@@ -428,6 +428,9 @@ func (s *Server) withReplayedController(ctx context.Context, body []byte, e *inp
 	}
 	out.ControllerReplay = &st
 	step := time.Duration(out.Step * float64(time.Second))
+	if n := len(out.Buckets); n > 0 {
+		out.ControllerCycles = controllerCyclesOf(cycles, e.series, out.Buckets[0].Start, out.Buckets[n-1].Start.Add(step))
+	}
 	for i := range out.Buckets {
 		b := &out.Buckets[i]
 		var samples []SeriesSample
