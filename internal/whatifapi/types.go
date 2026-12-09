@@ -276,6 +276,16 @@ type WindowRead struct {
 	// HeldQueries those answered from what the server held alone.
 	RangeQueries int `json:"rangeQueries"`
 	HeldQueries  int `json:"heldQueries"`
+	// ReadSeconds is how long this request spent reading the window, as
+	// measured: the range queries asked, the capture played from them, the
+	// recording generated and the cache written. Most of it is the server's
+	// own work where nothing was fetched: the capture and the generation
+	// cover the whole span the state learns from, from its anchor on.
+	ReadSeconds float64 `json:"readSeconds"`
+	// Reused says the window was read before with the same options: its
+	// recording, generated then, was answered again, and nothing was
+	// captured or generated.
+	Reused bool `json:"reused,omitempty"`
 }
 
 // FleetInfo is the fleet as the source read it. Prefill is absent with no

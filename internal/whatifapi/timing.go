@@ -26,6 +26,16 @@ const (
 	// StageSource is opening the source: a recording's file, or a
 	// Prometheus window's capture and generation.
 	StageSource = "source"
+	// StageFetch is a Prometheus window's range queries asked before its
+	// capture, each joined with what the server held of it; StageCapture
+	// the capture after them (the collector's cycles, played from what
+	// was fetched); StageGenerate the recording generated from it; and
+	// StageSave writing the window and its learned state to the cache on
+	// disk. All four run inside StageSource.
+	StageFetch    = "fetch"
+	StageCapture  = "capture"
+	StageGenerate = "generate"
+	StageSave     = "save"
 	// StageCheck is the check pass: every line read and summed.
 	StageCheck = "check"
 	// StageReplay is the replay pass: the learners' state, and the series
