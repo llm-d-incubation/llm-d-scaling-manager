@@ -68,6 +68,13 @@ type DerivedMu struct {
 	// where one is on record, the lower of the two prices the replica.
 	// DeriveMuAtCap never sets it; the caller that lifts the figure does.
 	CapAtMeasured bool
+	// FloorAtMeasured says the figure may not price below a measured rate
+	// of the variant's own (a figure on the decode class prior, divided by
+	// the prior's mu band, saturation.SwitchDecodeClassPrior): where one is
+	// on record, however thin, the higher of the two prices the replica.
+	// The band errs safe where nothing is measured; a measurement is better
+	// than the band. DeriveMuAtCap never sets it.
+	FloorAtMeasured bool
 }
 
 // CapacityTokens is the replica's whole KV capacity in tokens: the LIVE
