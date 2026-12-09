@@ -61,6 +61,9 @@ type serveFlags struct {
 	// use, "" for none, once handler has run.
 	cacheDir, windowCacheDir string
 	noCache                  bool
+	// stateFile is --state-file: a learned state (GET /v1/state/export)
+	// loaded at start, checked first (serve_learned.go).
+	stateFile string
 	// experimentalTTFT is --experimental-ttft: every request is priced with
 	// the experimental TTFT model, so a page user need not ask for it;
 	// rankMixtureTTFT is its =v2, every backtest priced with the
@@ -145,6 +148,8 @@ func runServe(ctx context.Context, args []string, out, warn io.Writer) error {
 	fs.StringVar(&f.cacheDir, "cache-dir", "", "where the Prometheus windows read are kept, so that a restart reads only the cycles since: "+
 		"owner-only files holding the cluster's metrics as read, never a cookie or token; default capacity-planner/windows in the user's cache directory")
 	fs.BoolVar(&f.noCache, "no-cache", false, "keep no Prometheus window on disk: a restart reads every window in full")
+	fs.StringVar(&f.stateFile, "state-file", "", "a learned state saved with GET /v1/state/export, loaded at start so the live window starts warm: "+
+		"refused, with a line on stderr, when of another planner, Prometheus, model or fleet, or learned from more than 6h ago")
 	fs.BoolVar(&f.noSelfCheck, "no-self-check", false, "do not check the planner on each source beside its inputs, unless a request asks (selfCheck true)")
 	fs.BoolVar(&f.allowUpload, "allow-upload", false, "take recordings uploaded from the page (POST /v1/recordings): kept as sent, in a private temporary directory (TMPDIR; TMP on Windows), the last 4, until the server stops. Off by default: whoever may open the planner may then upload")
 	fs.StringVar(&f.uploadMax, "upload-max-size", whatifapi.Quantity(whatifapi.DefaultUploadBytes), "with --allow-upload, the largest upload, a quantity (256Mi); it may gunzip to 16 times that")
@@ -339,6 +344,12 @@ func (f *serveFlags) handler(fs *flag.FlagSet, warn io.Writer) (http.Handler, er
 		return nil, err
 	}
 	f.windowCacheDir = src.cacheDir
+	if f.stateFile != "" && f.window.prometheus == "" {
+		return nil, usagef("--state-file needs --prometheus: the state is a live window's")
+	}
+	// The learned states kept, and the one given, are replayed before a
+	// read of their window is answered.
+	src.warmStart(f.stateFile)
 	// The replays kept weigh at most what the resolved sources do.
 	src.states.maxBytes = cacheBytes
 	cfg := whatifapi.Config{Resolver: src, WhatifSchema: "schema-v" + strconv.Itoa(schemaVersion), PlannerVersion: plannerVersion(), SelfCheck: defaultSelfCheck && !f.noSelfCheck, PlanBudget: f.planBudget,

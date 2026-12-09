@@ -276,6 +276,15 @@ type answerFlags struct {
 	held       *heldWindow
 	rangeSlots chan struct{}
 	read       *readStats
+	// chartFrom, set by serve on a live window, is where the window the
+	// page shows begins: the capture reads from the window's anchor, which
+	// may be earlier (serve_learned.go), and the inputs' series are those
+	// from chartFrom on. checkSpan is the series the folds are scored on,
+	// and learned what the response says of the learned state.
+	chartFrom time.Time
+	checkSpan *learnreplay.SeriesSet
+	checkKey  string
+	learned   *whatifapi.LearnedInfo
 }
 
 // capturedWindow is what the output says of the window a --prometheus

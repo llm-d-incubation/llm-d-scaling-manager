@@ -250,6 +250,9 @@ type SourceInfo struct {
 	LastAt      time.Time  `json:"lastAt"`
 	// Read is how a Prometheus window was read; absent for a recording.
 	Read *WindowRead `json:"read,omitempty"`
+	// Learned is the learned state a live window was answered from; absent
+	// for a recording or a window that names its ends.
+	Learned *LearnedInfo `json:"learned,omitempty"`
 }
 
 // WindowRead is how a Prometheus window was read: when, how much of it the

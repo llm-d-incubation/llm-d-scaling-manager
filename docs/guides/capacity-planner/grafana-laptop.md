@@ -91,6 +91,10 @@ token. They are owner-only. To clear them, delete that directory; to keep
 none, add `--no-cache`; to keep them elsewhere, `--cache-dir <dir>`. See
 [The live window](api.md#the-live-window).
 
+The learned state is kept in the same directory, so a restart starts warm.
+Like the windows, a state file holds the cluster's metrics: see
+[The learned state](api.md#the-learned-state).
+
 ## 4. Open the panel
 
 Open <http://127.0.0.1:8080/panel>. The server listens on your laptop's

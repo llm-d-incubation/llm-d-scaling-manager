@@ -41,6 +41,13 @@ type slowProm struct {
 	ranges   int
 }
 
+// testFirstSession and testRotatedSession are a Grafana session's values,
+// before and after it rotates: neither may be kept on disk.
+const (
+	testFirstSession   = "first-session-value-1"
+	testRotatedSession = "rotated-session-value-2"
+)
+
 // newSlowProm is a slowProm over the sweep's series; tls serves it over
 // https, as a Grafana is.
 func newSlowProm(t *testing.T, delay time.Duration, prefix string, tls bool) *slowProm {
@@ -193,16 +200,20 @@ func TestServeLive_ARefreshReadsOnlyTheNewCycles(t *testing.T) {
 	t.Logf("first read %d range queries over the window in %s; the refresh %d, each from %s on, in %s (20 ms a request)",
 		queries, cold, len(tail), first.Source.To.Add(sweepStep).Format(time.RFC3339), warm)
 
-	// The refresh read the samples a read of the whole window reads: the
-	// recordings generated from them are the same bytes.
+	// The refresh read the samples a read of the whole span reads, from
+	// the anchor the window learns from: the recordings generated from
+	// them are the same bytes.
+	require.NotNil(t, next.Source.Learned)
+	anchor := next.Source.Learned.From
+	require.Equal(t, *first.Source.From, anchor, "the window learns from the start of its first read")
 	q := newSlowProm(t, 0, "", false)
 	full := liveSources(q.url(), &now, io.Discard)
-	code, body, whole := askLive(t, whatifapi.New(whatifapi.Config{Resolver: full}).Handler())
+	code, body = apiPost(t, whatifapi.New(whatifapi.Config{Resolver: full}).Handler(), "/v1/inputs", whatifapi.InputsRequest{Source: &whatifapi.SourceRequest{
+		Kind: whatifapi.SourcePrometheus, From: anchor.Format(time.RFC3339Nano), To: next.Source.To.Format(time.RFC3339Nano)}})
 	require.Equal(t, http.StatusOK, code, string(body))
-	require.Equal(t, *next.Source.From, *whole.Source.From)
-	a, ok := src.windows.get(sweepNS, *next.Source.From, *next.Source.To)
+	a, ok := src.windows.get(sweepNS, anchor, *next.Source.To)
 	require.True(t, ok)
-	b, ok := full.windows.get(sweepNS, *whole.Source.From, *whole.Source.To)
+	b, ok := full.windows.get(sweepNS, anchor, *next.Source.To)
 	require.True(t, ok)
 	require.NotEmpty(t, a)
 	assert.True(t, bytes.Equal(a, b), "the refreshed window's recording is the full read's (%d and %d bytes)", len(a), len(b))
@@ -227,10 +238,10 @@ func TestServeLive_RangeQueriesAreBounded(t *testing.T) {
 // cookie file, and sent from then on.
 func TestServeLive_TheSessionRotatesThroughTheBoundedReads(t *testing.T) {
 	p := newSlowProm(t, 5*time.Millisecond, "/api/datasources/proxy/uid/ds1", true)
-	p.rotateTo, p.rotateAt = "rotated-session-value-2", 5
+	p.rotateTo, p.rotateAt = testRotatedSession, 5
 	dir := t.TempDir()
 	cookie := dir + "/cookie"
-	require.NoError(t, os.WriteFile(cookie, []byte("first-session-value-1"), 0o600))
+	require.NoError(t, os.WriteFile(cookie, []byte(testFirstSession), 0o600))
 	now := sweepLiveNow
 	var warn bytes.Buffer
 	src := liveSources(p.url(), &now, &warn)
@@ -240,11 +251,11 @@ func TestServeLive_TheSessionRotatesThroughTheBoundedReads(t *testing.T) {
 	require.Equal(t, http.StatusOK, code, string(body)+warn.String())
 	b, err := readGrafanaSession(cookie)
 	require.NoError(t, err)
-	assert.Equal(t, "rotated-session-value-2", b, "the rotated value is written back")
+	assert.Equal(t, testRotatedSession, b, "the rotated value is written back")
 	p.mu.Lock()
 	last := p.cookies[len(p.cookies)-1]
 	p.mu.Unlock()
-	assert.Equal(t, "rotated-session-value-2", last, "and sent from then on")
+	assert.Equal(t, testRotatedSession, last, "and sent from then on")
 }
 
 // A reload is a lookup only for a user who may read the namespace: the

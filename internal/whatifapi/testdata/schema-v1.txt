@@ -2189,6 +2189,12 @@ inputs.source.firstAt string
 inputs.source.from string
 inputs.source.kind string
 inputs.source.lastAt string
+inputs.source.learned object
+inputs.source.learned.cycles number
+inputs.source.learned.foldsAt number
+inputs.source.learned.from string
+inputs.source.learned.origin string
+inputs.source.learned.warm boolean
 inputs.source.name string
 inputs.source.prometheus string
 inputs.source.read object

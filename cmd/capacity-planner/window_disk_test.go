@@ -62,12 +62,18 @@ func TestWindowCache_ARestartReadsOnlyTheGap(t *testing.T) {
 	assert.InDelta(t, first.Source.To.Sub(*next.Source.From).Seconds(), r.CachedSeconds, 0.01, "%+v", r)
 	assert.Positive(t, r.CacheAgeSeconds)
 
+	// The restart learns from the first read's anchor: the control reads
+	// the same span in full.
+	require.NotNil(t, next.Source.Learned)
+	anchor := next.Source.Learned.From
+	require.Equal(t, *first.Source.From, anchor)
 	q := newSlowProm(t, 0, "", false)
 	full, hf := cachedSources(q.url(), &now, io.Discard, "")
-	code, body, _ = askLive(t, hf)
+	code, body = apiPost(t, hf, "/v1/inputs", whatifapi.InputsRequest{Source: &whatifapi.SourceRequest{
+		Kind: whatifapi.SourcePrometheus, From: anchor.Format(time.RFC3339Nano), To: next.Source.To.Format(time.RFC3339Nano)}})
 	require.Equal(t, http.StatusOK, code, string(body))
-	a, _ := src.windows.get(sweepNS, *next.Source.From, *next.Source.To)
-	b, _ := full.windows.get(sweepNS, *next.Source.From, *next.Source.To)
+	a, _ := src.windows.get(sweepNS, anchor, *next.Source.To)
+	b, _ := full.windows.get(sweepNS, anchor, *next.Source.To)
 	require.NotEmpty(t, a)
 	assert.True(t, bytes.Equal(a, b), "the restarted window's recording is the full read's")
 	assert.Empty(t, windowFiles(t, filepath.Join(dir, "none")))
@@ -107,9 +113,11 @@ func TestWindowCache_ACorruptFileIsAFullRead(t *testing.T) {
 			assert.Contains(t, warn.String(), "dropped", "the drop is said")
 			require.NotNil(t, in.Source.Read)
 			assert.Zero(t, in.Source.Read.CachedSeconds, "read in full")
+			// In full from the anchor the window learns from.
+			require.NotNil(t, in.Source.Learned)
 			full := false
 			for _, r := range rangeQueries(p.data, n) {
-				full = full || r.Start.Equal(*in.Source.From)
+				full = full || r.Start.Equal(in.Source.Learned.From)
 			}
 			assert.True(t, full, "a range query over the whole window")
 			_, err := readWindowFile(files[0], p.url(), sweepNS)
@@ -124,10 +132,10 @@ func TestWindowCache_ACorruptFileIsAFullRead(t *testing.T) {
 // window read.
 func TestWindowCache_HoldsNoSecretAndIsPrivate(t *testing.T) {
 	p := newSlowProm(t, 0, "/api/datasources/proxy/uid/ds-secret-uid", true)
-	p.rotateTo, p.rotateAt = "rotated-session-value-2", 3
+	p.rotateTo, p.rotateAt = testRotatedSession, 3
 	work := t.TempDir()
 	cookie := filepath.Join(work, "cookie")
-	require.NoError(t, os.WriteFile(cookie, []byte("first-session-value-1"), 0o600))
+	require.NoError(t, os.WriteFile(cookie, []byte(testFirstSession), 0o600))
 	dir := filepath.Join(work, "cache", "windows")
 	now := sweepLiveNow.Add(-10 * time.Minute)
 	var warn bytes.Buffer
@@ -151,14 +159,19 @@ func TestWindowCache_HoldsNoSecretAndIsPrivate(t *testing.T) {
 		return err
 	}))
 	require.Contains(t, string(all), "kv_cache_usage", "the files hold the metrics")
-	for _, secret := range []string{"first-session-value-1", "rotated-session-value-2", "ds-secret-uid", "proxy/uid", "grafana_session"} {
+	for _, secret := range []string{testFirstSession, testRotatedSession, "ds-secret-uid", "proxy/uid", "grafana_session"} {
 		assert.NotContains(t, string(all), secret)
 	}
 	w, err := readWindowFile(files[0], p.url(), sweepNS)
 	require.NoError(t, err)
 	require.NotEmpty(t, w.Ranges)
+	// Kept from the anchor the window learns from, the start of the first
+	// window read here.
+	require.NotNil(t, next.Source.Learned)
+	anchor := next.Source.Learned.From
+	require.True(t, anchor.Before(*next.Source.From), "the anchor %s is before the window shown %s", anchor, next.Source.From)
 	for _, r := range w.Ranges {
-		assert.False(t, r.From.Before(*next.Source.From), "%s kept from %s, before the window %s", r.Query, r.From, next.Source.From)
+		assert.False(t, r.From.Before(anchor), "%s kept from %s, before the anchor %s", r.Query, r.From, anchor)
 		assert.Equal(t, *next.Source.To, r.To)
 	}
 	if runtime.GOOS != "linux" {

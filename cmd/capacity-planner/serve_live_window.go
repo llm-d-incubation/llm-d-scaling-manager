@@ -47,6 +47,12 @@ type liveWindows struct {
 	mu   sync.Mutex
 	live map[string]*liveWindow
 	held map[string]*heldWindow
+	// anchors is each Prometheus window's anchor, by windowKeyOf: where
+	// its live window learns from (serve_learned.go).
+	anchors map[string]time.Time
+	// warmed is each Prometheus window's warm-up, by windowKeyOf: its
+	// learned states loaded once (warmWindow).
+	warmed map[string]*sync.Once
 	// slots bounds the range queries asked at once (maxRangeQueries).
 	slots chan struct{}
 }
@@ -88,7 +94,7 @@ func (s *servedSources) liveEnds(namespace string, advance bool) (from, to time.
 		(!w.readAt.IsZero() && now.Sub(w.readAt) < s.liveFreshness())) {
 		return w.from, w.to
 	}
-	w := &liveWindow{from: end.Add(-defaultWindow), to: end, chosenAt: now}
+	w := &liveWindow{from: end.Add(-s.liveSpan()), to: end, chosenAt: now}
 	if advance {
 		if l.live == nil {
 			l.live = map[string]*liveWindow{}
@@ -119,8 +125,16 @@ func (s *servedSources) liveDone(namespace string, from, to time.Time, ok bool) 
 }
 
 // heldFor is what the server read of the window of prom and namespace,
-// kept in the window cache on disk where serve keeps one (cacheDir).
+// kept in the window cache on disk where serve keeps one (cacheDir), once
+// the learned states kept for it are loaded (warmWindow).
 func (s *servedSources) heldFor(prom, namespace string) *heldWindow {
+	h := s.heldWindowOf(prom, namespace)
+	s.warmWindow(prom, namespace, h)
+	return h
+}
+
+// heldWindowOf is heldFor before the window's warm-up.
+func (s *servedSources) heldWindowOf(prom, namespace string) *heldWindow {
 	l := &s.lives
 	l.mu.Lock()
 	defer l.mu.Unlock()

@@ -93,6 +93,22 @@ type Resolved struct {
 	// the Series and the Inputs), its weight in the inputs cache
 	// (Config.MaxInputsBytes); 0 weighs nothing.
 	Bytes int
+	// Check, where set, is what the self-check scores Folds on in place of
+	// Series, Latency and Decode: a live window's learned span as it stood
+	// when its anchor was set (CheckSpan).
+	Check *CheckSpan
+}
+
+// CheckSpan is the span a live window's self-check is scored on: the cycles
+// from the anchor to the folds' cut, fixed until the anchor moves, so that
+// the self-check does not move with each read. Key names it, its folds and
+// the replay they were read in: a self-check of the same key and terms is
+// the same, and the server answers it again (Server.checks).
+type CheckSpan struct {
+	Key     string
+	Series  []SeriesSample
+	Latency []LatencySample
+	Decode  []whatif.DecodeCycle
 }
 
 // EngineSlots is what the experimental backtest models read of the engines'

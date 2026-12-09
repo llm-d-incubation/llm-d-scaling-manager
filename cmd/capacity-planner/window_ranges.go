@@ -142,6 +142,9 @@ type heldWindow struct {
 	loaded bool
 	// now is the server's clock.
 	now func() time.Time
+	// floor, set where the window learns from an anchor, is kept by every
+	// read: no sample from floor on is pruned (keep).
+	floor time.Time
 }
 
 // newHeldWindow is an empty heldWindow kept in file ("" none), on the
@@ -289,6 +292,10 @@ func (r *rangeReader) keep(from, to time.Time) {
 	r.mu.Unlock()
 	r.held.mu.Lock()
 	defer r.held.mu.Unlock()
+	if f := r.held.floor; !f.IsZero() && f.Before(from) {
+		// The anchor's span is kept for the next read from it.
+		from = f
+	}
 	for k, e := range r.held.ranges {
 		if p := e.pruned(from); asked[k] && p != nil {
 			r.held.ranges[k] = p
