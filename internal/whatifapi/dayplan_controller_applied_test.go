@@ -12,11 +12,12 @@ import (
 // rise is applied at once, and a fall only once the window has none above it.
 func TestControllerCyclesCarryTheAppliedCount(t *testing.T) {
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	decode := []int{11, 12, 11, 12}
+	decode := make([]int, 0, 26)
+	decode = append(decode, 11, 12, 11, 12)
 	for range 22 {
 		decode = append(decode, 10)
 	}
-	var cycles []ReplayedCycle
+	cycles := make([]ReplayedCycle, 0, len(decode))
 	for i, d := range decode {
 		cycles = append(cycles, ReplayedCycle{Cycle: i + 1, At: t0.Add(time.Duration(i) * 15 * time.Second),
 			Controller: SeriesController{PrefillProvided: 3, DecodeProvided: d, ProvidedRead: true}})
@@ -33,7 +34,7 @@ func TestControllerCyclesCarryTheAppliedCount(t *testing.T) {
 	if err := json.Unmarshal(b, &got); err != nil {
 		t.Fatal(err)
 	}
-	var applied []int
+	applied := make([]int, 0, len(got))
 	for i, c := range got {
 		if c.Applied == nil {
 			t.Fatalf("cycle %d: no applied count", i+1)
