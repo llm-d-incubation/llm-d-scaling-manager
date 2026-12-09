@@ -432,16 +432,29 @@ func (s *servedSources) replayLearned(ctx context.Context, lf *learnedFile, orig
 // of the entry of its window, model and switches: the window's anchor is
 // then lf's. A file whose fleet is not the one this server read last for
 // the same entry is refused.
-func (s *servedSources) loadLearned(ctx context.Context, lf *learnedFile, model, origin string) (*learnedEntry, error) {
+//
+// A file older than the state held for the entry (heldSpan, olderThan)
+// is refused with whatifapi.NewerStateError, before it is replayed,
+// unless replaceNewer; replaced is the state that went, nil for none.
+func (s *servedSources) loadLearned(ctx context.Context, lf *learnedFile, model, origin string, replaceNewer bool) (e *learnedEntry, replaced *whatifapi.LearnedReplaced, err error) {
 	if err := s.checkLearned(lf, model); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := s.checkNamespace(ctx, lf.Namespace); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	e, err := s.replayLearned(ctx, lf, origin)
+	key := learnedKeyOf(s.window.prometheus, lf.Namespace, lf.Model, lf.Switches)
+	file := whatifapi.LearnedReplaced{To: lf.To.UTC(), Cycles: lf.Cycles}
+	if held, ok := s.heldSpan(key); ok {
+		held.Newer = olderThan(file, held)
+		if held.Newer && !replaceNewer {
+			return nil, nil, whatifapi.NewerStateError{Held: held, File: file}
+		}
+		replaced = &held
+	}
+	e, err = s.replayLearned(ctx, lf, origin)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	s.learned.mu.Lock()
 	old := s.learned.entries[e.key]
@@ -456,11 +469,38 @@ func (s *servedSources) loadLearned(ctx context.Context, lf *learnedFile, model,
 		}
 		old.mu.Unlock()
 		if was != nil && !slices.Equal(was, lf.Fleet) {
-			return nil, fmt.Errorf("its fleet is %s, and the window's is %s now", strings.Join(lf.Fleet, ", "), strings.Join(was, ", "))
+			return nil, nil, fmt.Errorf("its fleet is %s, and the window's is %s now", strings.Join(lf.Fleet, ", "), strings.Join(was, ", "))
 		}
 	}
 	s.install(e, s.heldFor(e.prom, e.namespace))
-	return e, nil
+	return e, replaced, nil
+}
+
+// heldSpan is the span of the state held under key: where it ends and its
+// cycles; false where none is held.
+func (s *servedSources) heldSpan(key string) (whatifapi.LearnedReplaced, bool) {
+	s.learned.mu.Lock()
+	e := s.learned.entries[key]
+	s.learned.mu.Unlock()
+	if e == nil {
+		return whatifapi.LearnedReplaced{}, false
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.follower == nil {
+		return whatifapi.LearnedReplaced{}, false
+	}
+	st, _ := e.follower.State()
+	if st == nil {
+		return whatifapi.LearnedReplaced{}, false
+	}
+	return whatifapi.LearnedReplaced{To: e.to.UTC(), Cycles: st.Cycles}, true
+}
+
+// olderThan says the state a learned less recently than b: its span ends
+// earlier, or at the same instant with fewer cycles.
+func olderThan(a, b whatifapi.LearnedReplaced) bool {
+	return a.To.Before(b.To) || (a.To.Equal(b.To) && a.Cycles < b.Cycles)
 }
 
 // install puts e in place of the entry of its window, model and switches,
@@ -585,15 +625,27 @@ func learnedInfoOf(e *learnedEntry) whatifapi.LearnedInfo {
 // ImportState implements whatifapi.LearnedStates: the file checked and
 // replayed, and the window learned from it from the next read on. A file
 // refused is said on stderr, and the window learned cold.
-func (s *servedSources) ImportState(ctx context.Context, file []byte, model string) (whatifapi.LearnedInfo, error) {
+func (s *servedSources) ImportState(ctx context.Context, file []byte, model string, replaceNewer bool) (whatifapi.LearnedInfo, error) {
 	lf, err := decodeLearned(bytes.NewReader(file))
 	if err == nil {
 		var e *learnedEntry
-		if e, err = s.loadLearned(ctx, lf, model, whatifapi.LearnedFromImport); err == nil {
+		var replaced *whatifapi.LearnedReplaced
+		if e, replaced, err = s.loadLearned(ctx, lf, model, whatifapi.LearnedFromImport, replaceNewer); err == nil {
 			fmt.Fprintf(s.warn, "capacity-planner: learned state of %s/%s loaded: %d cycles from %s\n", lf.Namespace, lf.ModelID, lf.Cycles,
 				lf.Anchor.Format(time.RFC3339))
-			return learnedInfoOf(e), nil
+			if replaced != nil && replaced.Newer {
+				fmt.Fprintf(s.warn, "capacity-planner: it replaced a newer state (%d cycles to %s), as asked (%s=1)\n",
+					replaced.Cycles, replaced.To.Format(time.RFC3339), whatifapi.StateReplaceNewerParam)
+			}
+			info := learnedInfoOf(e)
+			info.Replaced = replaced
+			return info, nil
 		}
+	}
+	var newer whatifapi.NewerStateError
+	if errors.As(err, &newer) {
+		fmt.Fprintf(s.warn, "capacity-planner: learned state not loaded (%v); the window keeps its own\n", err)
+		return whatifapi.LearnedInfo{}, err
 	}
 	fmt.Fprintf(s.warn, "capacity-planner: learned state refused (%v); the window is learned cold\n", err)
 	var forbidden whatifapi.ForbiddenError
@@ -617,31 +669,41 @@ func (s *servedSources) ExportState(ctx context.Context, namespace, model string
 		return nil, "", err
 	}
 	s.learned.mu.Lock()
-	var pick *learnedEntry
+	var entries []*learnedEntry
 	for _, e := range s.learned.entries {
-		if e.prom == s.window.prometheus && e.namespace == namespace && (model == "" || e.model == model) &&
-			(pick == nil || e.used.After(pick.used)) {
-			pick = e
+		if e.prom == s.window.prometheus && e.namespace == namespace {
+			entries = append(entries, e)
 		}
 	}
 	s.learned.mu.Unlock()
-	if pick == nil {
-		return nil, "", whatifapi.InputErrorf("no learned state of namespace %s yet: read its live window first", namespace)
+	// The one read last first. An entry's model is the model asked ("" a
+	// window's only one), and a page names the model the state is of (its
+	// ModelID): either one picks it, as an import's model does
+	// (checkLearned).
+	slices.SortFunc(entries, func(a, b *learnedEntry) int { return b.used.Compare(a.used) })
+	for _, e := range entries {
+		e.mu.Lock()
+		var st *learnreplay.State
+		if e.follower != nil {
+			st, _ = e.follower.State()
+		}
+		if st == nil || (model != "" && model != e.model && model != st.ModelID) {
+			e.mu.Unlock()
+			continue
+		}
+		var b bytes.Buffer
+		err := encodeLearned(e.fileOf(st), &b)
+		to := e.to
+		e.mu.Unlock()
+		if err != nil {
+			return nil, "", err
+		}
+		return b.Bytes(), "learned-state-" + namespace + "-" + to.UTC().Format("20060102T150405Z") + ".json.gz", nil
 	}
-	pick.mu.Lock()
-	defer pick.mu.Unlock()
-	if pick.follower == nil {
-		return nil, "", whatifapi.InputErrorf("no learned state of namespace %s yet: read its live window first", namespace)
+	if model != "" {
+		return nil, "", whatifapi.InputErrorf("no learned state of model %s in namespace %s yet: read its live window first", model, namespace)
 	}
-	st, _ := pick.follower.State()
-	if st == nil {
-		return nil, "", whatifapi.InputErrorf("no learned state of namespace %s yet: read its live window first", namespace)
-	}
-	var b bytes.Buffer
-	if err := encodeLearned(pick.fileOf(st), &b); err != nil {
-		return nil, "", err
-	}
-	return b.Bytes(), "learned-state-" + namespace + "-" + pick.to.UTC().Format("20060102T150405Z") + ".json.gz", nil
+	return nil, "", whatifapi.InputErrorf("no learned state of namespace %s yet: read its live window first", namespace)
 }
 
 // readLearnedFile reads the state file at path.

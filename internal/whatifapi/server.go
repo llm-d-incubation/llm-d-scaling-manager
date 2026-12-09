@@ -941,6 +941,8 @@ func writeErr(w http.ResponseWriter, err error) {
 	switch {
 	case errors.As(err, new(ConfigMismatchError)):
 		writeErrorReason(w, http.StatusBadRequest, err, ReasonConfigMismatch)
+	case errors.As(err, new(NewerStateError)):
+		writeErrorReason(w, http.StatusConflict, err, ReasonNewerState)
 	case IsInputError(err):
 		writeError(w, http.StatusBadRequest, err)
 	case errors.Is(err, errUnknownInputs):

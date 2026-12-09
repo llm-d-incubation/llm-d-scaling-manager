@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -272,10 +275,14 @@ type answerFlags struct {
 	// held, set by serve, is what the server read of the window's
 	// Prometheus and namespace: the capture asks only for what it does not
 	// hold (heldWindow), at most cap(rangeSlots) range queries at once,
-	// and read is how it read it. Nil reads the whole window.
-	held       *heldWindow
-	rangeSlots chan struct{}
-	read       *readStats
+	// and read is how it read it. Nil reads the whole window. With
+	// heldReadOnly the read neither prunes what is held nor writes it to
+	// disk: a read of part of the window (the controller's replay over the
+	// window shown) leaves the inputs' span as it is.
+	held         *heldWindow
+	rangeSlots   chan struct{}
+	read         *readStats
+	heldReadOnly bool
 	// chartFrom, set by serve on a live window, is where the window the
 	// page shows begins: the capture reads from the window's anchor, which
 	// may be earlier (serve_learned.go), and the inputs' series are those
@@ -631,28 +638,85 @@ func (f *answerFlags) captureAndGenerate(ctx context.Context) ([]byte, error) {
 		return nil, err
 	}
 	f.captured = &capturedWindow{from: opts.From, to: opts.To, step: opts.Step, kubeStateMetrics: opts.KubeStateMetrics}
+	start := time.Now()
+	var key string
+	if f.held != nil {
+		// A window read before with the same options is the recording
+		// generated then: a resolve read again for the models its class
+		// picks, or a reload of a window that did not move, captures and
+		// generates nothing.
+		key = generatedKey(f.window.prometheus, opts)
+		if rec := f.held.reusable(key); rec != nil {
+			st := f.held.heldStats()
+			st.took = time.Since(start)
+			f.read = &st
+			return rec, nil
+		}
+	}
+	rec, err := f.captureAndGenerateFresh(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	if f.held != nil {
+		f.held.keepGenerated(key, rec)
+		f.read.took = time.Since(start)
+	}
+	return rec, nil
+}
+
+// generatedKey names a capture of the window opts name from prom: every
+// option but the client, which reads the same samples whichever it is.
+// "" where the options do not marshal: nothing is reused.
+func generatedKey(prom string, opts whatifsource.Options) string {
+	opts.Prometheus = nil
+	b, err := json.Marshal(struct {
+		Prom    string
+		Options whatifsource.Options
+	}{prom, opts})
+	if err != nil {
+		return ""
+	}
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
+}
+
+// captureAndGenerateFresh is captureAndGenerate's capture and generation,
+// asking what the server does not hold of the window.
+func (f *answerFlags) captureAndGenerateFresh(ctx context.Context, opts whatifsource.Options) ([]byte, error) {
 	var reader *rangeReader
 	if f.held != nil {
 		f.held.load(f.window.prometheus, opts.Namespace, f.warn)
 		reader = f.held.reader(opts.Prometheus, f.rangeSlots)
+		endFetch := whatifapi.StageOf(ctx, whatifapi.StageFetch)
 		reader.prefetch(ctx, opts.From, opts.To, opts.Step)
+		endFetch()
 		opts.Prometheus = reader
 	}
 	var capture bytes.Buffer
-	if _, err := whatifsource.Capture(ctx, opts, &capture); err != nil {
+	endCapture := whatifapi.StageOf(ctx, whatifapi.StageCapture)
+	_, err := whatifsource.Capture(ctx, opts, &capture)
+	endCapture()
+	if err != nil {
 		return nil, captureError(err)
 	}
-	if reader != nil {
+	if reader != nil && f.heldReadOnly {
+		st := reader.stats()
+		f.read = &st
+	} else if reader != nil {
 		reader.keep(opts.From, opts.To)
 		st := reader.stats()
 		f.read = &st
+		endSave := whatifapi.StageOf(ctx, whatifapi.StageSave)
 		f.held.save(f.window.prometheus, opts.Namespace, f.warn)
+		endSave()
 	}
 	raw, err := gunzipped(capture.Bytes())
 	if err != nil {
 		return nil, fmt.Errorf("capture: %w", err)
 	}
+	endGenerate := whatifapi.StageOf(ctx, whatifapi.StageGenerate)
 	rep, err := generateRecording(ctx, raw)
+	endGenerate()
 	if err != nil {
 		// generateRecording's usage error, if any, keeps its exit code.
 		return nil, fmt.Errorf("generate: %w", err)

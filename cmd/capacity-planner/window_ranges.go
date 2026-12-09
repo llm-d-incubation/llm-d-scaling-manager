@@ -145,6 +145,64 @@ type heldWindow struct {
 	// floor, set where the window learns from an anchor, is kept by every
 	// read: no sample from floor on is pruned (keep).
 	floor time.Time
+	// generated is the recordings the last reads generated, the newest
+	// first, at most generatedKept: kept for a read of the same window
+	// with the same capture options (generatedKey). The samples of a window
+	// that ended do not change, so neither does what is captured and
+	// generated from them.
+	generated []generatedWindow
+}
+
+// generatedKept is the most recordings a heldWindow keeps generated: the
+// span the inputs learn from, and the window shown, which the controller
+// is replayed over.
+const generatedKept = 2
+
+// generatedWindow is a recording generated from a window: its key
+// (generatedKey) and bytes.
+type generatedWindow struct {
+	key       string
+	recording []byte
+}
+
+// reusable is the recording generated under key, nil where none kept is.
+func (h *heldWindow) reusable(key string) []byte {
+	if key == "" {
+		return nil
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, g := range h.generated {
+		if g.key == key {
+			return g.recording
+		}
+	}
+	return nil
+}
+
+// keepGenerated keeps recording as the one generated under key, the
+// newest.
+func (h *heldWindow) keepGenerated(key string, recording []byte) {
+	if key == "" {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	kept := []generatedWindow{{key: key, recording: recording}}
+	for _, g := range h.generated {
+		if g.key != key && len(kept) < generatedKept {
+			kept = append(kept, g)
+		}
+	}
+	h.generated = kept
+}
+
+// heldStats is the readStats of a read answered whole from the recording
+// generated before (reusable): nothing asked, every range held.
+func (h *heldWindow) heldStats() readStats {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return readStats{heldTo: h.to, heldAt: h.at, fromDisk: h.fromDisk, answered: len(h.ranges), reused: true}
 }
 
 // newHeldWindow is an empty heldWindow kept in file ("" none), on the
@@ -315,6 +373,12 @@ type readStats struct {
 	fromDisk              bool
 	tails, full, answered int
 	maxInFlight           int
+	// reused says the read generated nothing: the recording generated for
+	// the same window before was answered (heldWindow.reusable). took is
+	// the read's measured time: the range queries, the capture, the
+	// recording generated and the cache written.
+	reused bool
+	took   time.Duration
 }
 
 // stats is r's readStats.
@@ -336,8 +400,8 @@ func (s readStats) String() string {
 // to the end held before it.
 func (s readStats) windowRead(from, to, at time.Time, fresh time.Duration) *whatifapi.WindowRead {
 	w := &whatifapi.WindowRead{At: at.UTC(), FreshSeconds: fresh.Seconds(), RangeQueries: s.full + s.tails, HeldQueries: s.answered,
-		FetchedSeconds: to.Sub(from).Seconds()}
-	if s.full == 0 && (s.tails > 0 || s.answered > 0) && !s.heldTo.IsZero() && s.heldTo.After(from) {
+		FetchedSeconds: to.Sub(from).Seconds(), ReadSeconds: s.took.Seconds(), Reused: s.reused}
+	if s.full == 0 && (s.tails > 0 || s.answered > 0 || s.reused) && !s.heldTo.IsZero() && s.heldTo.After(from) {
 		held := s.heldTo
 		if held.After(to) {
 			held = to

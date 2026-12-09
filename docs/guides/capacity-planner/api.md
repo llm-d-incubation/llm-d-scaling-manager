@@ -323,7 +323,8 @@ again. The answer is the one a full replay from the anchor gives.
   that directory replays it before it answers the window. It then asks
   Prometheus only for the cycles after the cached end.
 - **Export and import.** `GET /v1/state/export` saves the state of the
-  window read last (`namespace` and `model` pick another). `POST
+  window read last (`namespace` and `model` pick another; `model` is the
+  model the inputs name, such as `org/name`, URL-encoded). `POST
   /v1/state/import`, or `serve --state-file FILE`, loads one. Before it is
   used, a file is checked: it is refused when it was learned by another
   planner version, from another Prometheus, for another model or a namespace
@@ -332,6 +333,13 @@ again. The answer is the one a full replay from the anchor gives.
   refused is a 400 that says why, with a line on stderr, and the window is
   learned cold. With `--auth=kubernetes`, an import is `post` on
   `/whatif/v1/state/import`.
+- **An import never silently goes back.** A file older than the state the
+  window holds (its span ends earlier, or as late with fewer cycles) is a
+  409 with `reason` `NewerStateHeld`, and the window keeps its own state.
+  Its message says the file is older. Import again with `confirm=1` to
+  replace it. A loaded import's
+  answer carries `replaced` (`to`, `cycles`, `newer`) when the window held
+  a state before.
 
 `source.learned` says which state answered: `warm` (carried from an earlier
 read, fed only the cycles since) or not (learned from the anchor in this
@@ -352,7 +360,7 @@ the cache directory.
 | Key | What it is |
 | --- | --- |
 | `inputsId` | `sha256:` and a hash of the recording's bytes, the cycle, the model and the variants. The same source gives the same id. |
-| `source` | The kind, the recording's name or the window, the cycle read and how many the recording holds. On a Prometheus window, `read`: `at` (when the read ended), `freshSeconds` (how long the server answers the window again as read), `cachedSeconds` (the span the server already held, 0 for a read in full) with `cacheAgeSeconds` (how long before `at` it was read) and `fromDisk` (it came from the window cache), `fetchedSeconds` (the span asked of Prometheus), and `rangeQueries` and `heldQueries` (the range queries asked of Prometheus, and those answered from what was held). On the live window, `learned`: the learned state the inputs were read from ([The learned state](#the-learned-state)). |
+| `source` | The kind, the recording's name or the window, the cycle read and how many the recording holds. On a Prometheus window, `read`: `at` (when the read ended), `freshSeconds` (how long the server answers the window again as read), `cachedSeconds` (the span the server already held, 0 for a read in full) with `cacheAgeSeconds` (how long before `at` it was read) and `fromDisk` (it came from the window cache), `fetchedSeconds` (the span asked of Prometheus), and `rangeQueries` and `heldQueries` (the range queries asked of Prometheus, and those answered from what was held), `readSeconds` (how long this request spent reading the window, measured: the queries, and the capture and recording made from them over the span learned from, which is most of it when nothing is fetched) and `reused` (the window's recording was made before, by a read with the same options, and nothing was captured or made again). The `Server-Timing` header splits the read into `fetch`, `capture`, `generate` and `save`. On the live window, `learned`: the learned state the inputs were read from ([The learned state](#the-learned-state)). |
 | `fleet` | The prefill and the decode variant, with their replica counts at the cycle, `gpusPerReplica` where the source states it, and `startSeconds`, how long a new replica of the role took to become Ready as the source's start learner measured it (its slowest measured variant of the role; `startSeeded` true where it is a ScaledObject's seed, nothing measured), absent where none was learned; and `startLead`, the other terms of the role's day-plan lead: `detectionSeconds` (the controller's interval), `startP90Seconds` (the largest, over the role's variants, of the 90th percentile of each variant's last 13 admitted starts; with one or two starts it is about the slowest; absent with none) and `warmUpSeconds` (how long a new replica waits Ready before its readings count). |
 | `observed` | The mean prompt and output, the prompt's spread and `prefixHitRate`, the prefix-cache hit the fleet is priced at (0 where the engines cache no prefix); the default buckets (1k, 4k, 8k, 32k, 128k, each named by its upper edge) and the one the mean prompt falls in. The request rate and the share per bucket are refused (`NoPerRequestLengths`): the source carries neither. |
 | `policy` | The policy's TTFT and TPOT objectives (each with `from` `server` where the policy sets none and the server was started with `--ttft-target` or `--tpot-target`), the headroom (`scaleUpThreshold`), the flow-control state, and `router`: what the router scores, read from its own series (see [Router policy](page-and-commands.md#router-policy)), absent where the source holds none of them. `router.policy` is `cache-aware and load-aware`, `cache-aware`, `load-aware`, `neither`, one side with the other `not detected`, or `not detected`; `cacheAware`, `loadAware`, `loadAwareByHit` and `loadAwareBySpread` are each `yes`, `no` or `not detected`, with the reason and the evidence (kept share at light and heavy load, spread counts). It sets no price. |

@@ -20,7 +20,7 @@ func (*learnedStub) ExportState(context.Context, string, string) ([]byte, string
 	return nil, "", InputErrorf("none")
 }
 
-func (*learnedStub) ImportState(context.Context, []byte, string) (LearnedInfo, error) {
+func (*learnedStub) ImportState(context.Context, []byte, string, bool) (LearnedInfo, error) {
 	return LearnedInfo{Warm: true}, nil
 }
 

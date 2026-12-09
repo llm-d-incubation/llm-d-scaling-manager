@@ -88,6 +88,12 @@ func (s *servedSources) liveWindow(ctx context.Context, src whatifapi.SourceRequ
 			return memoryRecording(data), nil
 		}
 	}
+	// On a warm window the inputs keep the span learned from the anchor
+	// (windows), not this one: the window shown is captured from the
+	// samples held (windowOf), generated once and kept beside them
+	// (heldWindow.reusable), and what is held is left as the inputs read
+	// it: neither pruned to this window nor written to disk again.
+	f.heldReadOnly = true
 	data, err := f.windowRecording(ctx)
 	if err != nil {
 		return nil, apiError(err)
