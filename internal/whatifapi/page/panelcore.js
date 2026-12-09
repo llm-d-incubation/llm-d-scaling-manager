@@ -196,7 +196,15 @@ function panelLimit(lim) {
   else if (b && b.spread != null) band = "±" + panelPct(b.spread);
   const rel = bound === "atLeast" ? "≥" : bound === "atMost" ? "≤" : "≈";
   return {value: e.value, fallback: true, bound, rel, text: rel + " " + panelNum(e.value, "r/s"), band, source: e.source + " (fallback)",
-    note: "the model refused: " + (e.reason || why)};
+    note: panelRefusedWords(e.reason || why)};
+}
+
+// panelRefusedWords is why a figure is a fallback, said once: a reason the
+// server already words as the model's refusal ("the model refused it
+// (TargetBelowFloor); ...") is not prefixed again.
+function panelRefusedWords(reason) {
+  const r = String(reason || "");
+  return /^the model refused/.test(r) ? r : "the model refused: " + r;
 }
 
 // panelLimitBinding is what binds the fleet's limit lim as L
@@ -254,13 +262,13 @@ function panelFigureText(p) {
     const band = p.nearKnee ? "(" + PANEL_NEAR_KNEE_WORDS + (reach ? "; " + reach : "") + ")" : reach ? "(" + reach + ")" : "(a bound: no band)";
     const value = (p.bound === "atLeast" ? "≥ " : "≤ ") + panelSec(p.value);
     const source = p.fallback ? p.source + " (fallback)" : p.model + " via " + p.source;
-    const note = p.fallback ? "the model refused: " + p.reason : p.reason;
+    const note = p.fallback ? panelRefusedWords(p.reason) : p.reason;
     return {value, band, source, chip, why: p.why, note};
   }
   const band = p.band != null ? "±" + panelPct(p.band) : "band " + PANEL_NOT_YET;
   const value = (p.fallback ? "≈ " : "") + panelSec(p.value);
   const source = p.fallback ? p.source + " (fallback)" : p.source === p.model ? p.model : p.model + " via " + p.source;
-  const note = p.fallback ? "the model refused: " + p.reason : "";
+  const note = p.fallback ? panelRefusedWords(p.reason) : "";
   return {value, band, source, chip, why: p.why, note};
 }
 
@@ -331,7 +339,7 @@ function panelLive(day, bt, win) {
     // (controllerReplayed), which has no predicted latency of its own.
     const own = b.controller || null, rep = anyOwn ? null : b.controllerReplayed || null;
     const c = own || rep || {}, l = own || {};
-    const row = {t: dayTime(b.start), lambda: lam, I, h, O, shape: sh.source || "", status: b.status || "",
+    const row = {t: dayTime(b.start), lambda: lam, I, h, O, shape: sh.source || "", status: b.status || "", samples: b.samples != null ? b.samples : null,
       provided: b.actual || null, controller: c.planned || null, ctlNeeded: c.needed || null, short: c.short || null,
       ctlFrom: own ? "own" : rep ? "replayed" : "", warmUp: !!(rep && b.controllerReplayedWarmUp),
       ctlLat: {ttft: l.ttft || null, tpot: l.tpot || null}, planner: b.needed || null, verdict: b.verdict || "",

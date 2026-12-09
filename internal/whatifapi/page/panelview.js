@@ -551,10 +551,13 @@ function pvKpis(live, slo, ctx, grid, hasPrefill) {
   const prow = grid && grid.rows ? grid.rows.find(r => r.cand.labels.includes("provided") && r.plan) : null;
   if (prow && at) {
     const lim = prow.plan.limits.fleet, L = panelLimit(lim);
-    if (L.value != null) {
+    const none = pvNoHeadroom(prow.plan, L);
+    if (none) {
+      cards.push({label: "Headroom", value: "no figure", unit: "", note: none});
+    } else if (L.value != null) {
       const head = (L.value / at.lambda - 1) * 100;
       cards.push({label: "Headroom", value: (L.rel ? L.rel + " " : "") + (head >= 0 ? "+" : "") + head.toFixed(0), unit: "%", tone: head >= 0 ? "" : "bad",
-        note: "max " + panelLimitWords(L) + " at SLO · " + panelLimitBinding(lim, L) + (L.fallback ? " · " + L.note : "")});
+        note: "serves up to " + panelLimitWords(L) + " at the SLO, " + panelLimitBinding(lim, L) + (L.fallback ? " · " + L.note : "")});
     } else {
       cards.push({label: "Headroom", value: "no figure", unit: "", note: L.note});
     }
@@ -562,6 +565,27 @@ function pvKpis(live, slo, ctx, grid, hasPrefill) {
     cards.push({label: "Headroom", value: "-", unit: "", note: grid ? "the provided fleet was not priced" : "pricing the provided fleet"});
   }
   return cards;
+}
+
+// pvNoHeadroom says why a plan gives no headroom figure, or "" where it
+// gives one: the fleet's limit refused and its fallback only a bound
+// ("≤ 12.1"), or refused because the TTFT target is under the TTFT at zero
+// load (TargetBelowFloor), where no replica count meets the target and a
+// percentage over the rate would read as a margin that is not there.
+function pvNoHeadroom(plan, L) {
+  const lim = (plan && plan.limits && plan.limits.fleet) || {};
+  const why = (lim.refused && lim.refused.reason) || (lim.estimate && lim.estimate.modelRefused) || "";
+  const pre = plan && plan.limits && plan.limits.prefill;
+  const preWhy = (pre && pre.refused && pre.refused.reason) || (pre && pre.estimate && pre.estimate.modelRefused) || "";
+  if (why === "TargetBelowFloor" || preWhy === "TargetBelowFloor" || /TargetBelowFloor/.test((lim.estimate && lim.estimate.reason) || "")) {
+    const detail = [lim, pre].map(x => (x && x.refused && x.refused.detail) || "").join(" ");
+    const m = /floor ([0-9.]+) s/.exec(detail);
+    const floor = m ? +m[1] : pre && pre.floor != null ? pre.floor : null;
+    return "no headroom figure: the TTFT target is below the zero-load floor" + (floor != null ? " (" + panelSec(floor) + ")" : "") +
+      ", so no replica count meets it. Raise the TTFT target above the floor.";
+  }
+  if (why && L.bound) return "no headroom figure: the model refused the fleet's limit (" + why + ") and gives only a bound, " + L.text + " r/s";
+  return "";
 }
 
 // pvKpiHTML is a card's markup.
@@ -611,9 +635,13 @@ function pvGridRows(grid, slo, foot) {
     }
     const tone = (p, T) => p && p.value != null && p.value > T ? "bad" : "";
     const spare = r.meets && r.max > grid.rate * 1.25;
+    // The verdict is a word; the numbers it rests on are the row's own
+    // cells, and the sentence with the fallback is its hover.
+    const word = !r.meets ? (r.max == null ? "no figure" : /^not known/.test(r.verdict) ? "not known" : "misses") : spare ? "meets, spare" : "meets";
     out.push({fleet, ttft: panelFigureHTML(r.ttft, foot), ttftTone: tone(r.ttft, slo.ttftT),
       tpot: r.tpot ? panelFigureHTML(r.tpot, foot) : "no TPOT asked", tpotTone: tone(r.tpot, slo.tpotT),
-      max: r.maxText, verdict: !r.meets ? (r.max == null || r.limit.fallback ? r.verdict : "misses") : spare ? "meets, spare" : "meets",
+      max: r.limit && r.limit.value != null ? r.limit.text : r.maxText, maxTitle: r.limit && r.limit.fallback ? r.limit.band + " · " + r.limit.source : "",
+      verdict: word + (r.limit && r.limit.fallback && r.max != null ? " (fallback)" : ""),
       verdictTone: !r.meets ? "bad" : spare ? "amber" : "good", title: r.verdict});
   }
   return out;
@@ -646,7 +674,7 @@ function pvWhy(live, inputs) {
   const rows = [];
   const roles = inputs.fleet.prefill ? ["prefill", "decode"] : ["decode"];
   for (const role of roles) rows.push({k: role[0].toUpperCase() + role.slice(1), v: pvRepNote(live, role)});
-  rows.push(live.replayed ? {k: "Mode", v: "replayed offline over the recording, " + panelControllerSetLabel(live.replay)} :
+  rows.push(live.replayed ? {k: "Mode", v: "replayed offline over this " + panelReplayedOver(live) + ", " + panelControllerSetLabel(live.replay)} :
     {k: "Mode", v: "the controller's: " + PANEL_NOT_ON_SOURCE, tone: "muted"});
   rows.push({k: "Models", v: pvModels(inputs)});
   rows.push(live.controller ? {k: "Planner vs controller", v: pvPlannerVsController(live, roles)} :
@@ -679,18 +707,47 @@ function pvPlannerVsController(live, roles) {
 // source's own shape (what a plan prices with no shape stated), the fleet
 // provided there, the default locks, and the sliders' limits around it.
 function pvWiStart(live, inputs) {
-  const at = pvLivePoint(live);
+  const at = pvLastComplete(live);
   const w = panelWin(inputs);
   const fleet = {prefill: inputs.fleet.prefill ? Math.max(1, inputs.fleet.prefill.replicas) : 0, decode: Math.max(1, inputs.fleet.decode.replicas)};
   if (at && at.provided) {
     if (inputs.fleet.prefill && at.provided.prefill > 0) fleet.prefill = at.provided.prefill;
     if (at.provided.decode > 0) fleet.decode = at.provided.decode;
   }
-  const v = {lambda: at && at.lambda > 0 ? at.lambda : 1, I: w.I > 0 ? w.I : 1000, h: w.h != null ? Math.min(w.h, 0.99) : 0, O: w.O > 0 ? w.O : 200};
+  // Every quantity from the one bucket, never a bucket's rate beside the
+  // window's mean shape: the bucket's own shape where it read one, else
+  // the window's.
+  const pick = (k, wv) => at && at[k] != null && isFinite(at[k]) && (k === "h" || at[k] > 0) ? at[k] : wv;
+  const I = pick("I", w.I), h = pick("h", w.h), O = pick("O", w.O);
+  const v = {lambda: at && at.lambda > 0 ? at.lambda : 1, I: I > 0 ? I : 1000, h: h != null ? Math.min(h, 0.99) : 0, O: O > 0 ? O : 200};
   const live0 = Object.assign({}, v);
   return {v, live: live0, liveFleet: Object.assign({}, fleet), fleet, locks: {lambda: false, I: false, h: false, O: true}, touched: {},
-    last: null, anchor: null, anchorKey: null, limits: panelTieLimits(v), ttftAxis: "U", tpotAxis: "G",
-    note: w.h == null ? "h: the source states no prefix hit; 0 is assumed until moved" : "", moved: false};
+    last: null, anchor: null, anchorKey: null, limits: panelTieLimits(v), ttftAxis: "U", tpotAxis: "G", from: pvPointWords(at, live),
+    note: h == null ? "h: the source states no prefix hit; 0 is assumed until moved" : "", moved: false};
+}
+
+// pvLastComplete is the live point the What-if tab starts from: the latest
+// bucket that served traffic, was sized and is complete, its cycles at
+// least 0.8 of the window's usual bucket (the median); the latest with
+// traffic where no bucket says how many cycles it holds.
+function pvLastComplete(live) {
+  const rows = live.traffic.filter(r => r.lambda > 0 && r.provided);
+  const n = rows.map(r => r.samples).filter(x => x > 0).sort((a, b) => a - b);
+  if (!n.length) return rows.length ? rows[rows.length - 1] : null;
+  const med = n[Math.floor(n.length / 2)];
+  for (let i = rows.length - 1; i >= 0; i--) if (rows[i].samples >= 0.8 * med) return rows[i];
+  return rows.length ? rows[rows.length - 1] : null;
+}
+
+// pvPointWords names the bucket the What-if tab starts from: its five
+// minutes, and whether it is the window's last.
+function pvPointWords(at, live) {
+  if (!at) return "no bucket of the window served traffic";
+  const last = live.traffic.filter(r => r.lambda > 0 && r.provided).pop();
+  const which = last && last !== at ? "the last complete one (the newest is partial)" : "the window's last";
+  if (!isFinite(at.t) || !(live.step > 0)) return "the bucket that is " + which;
+  const hhmm = t => new Date(t * 1000).toISOString().slice(11, 16);
+  return "the bucket " + hhmm(at.t) + "–" + hhmm(at.t + live.step) + " UTC, " + which;
 }
 
 // pvWiMix is the plan's mix from the sliders: the output length where it
@@ -876,7 +933,10 @@ function pvWiKpis(plan, slo, wi, size, ctx) {
   const bound = panelLimitBinding(lim, L);
   cards.push({label: "Max requests at SLO", value: L.value != null ? L.text + " r/s" : L.text,
     note: L.value == null ? L.note : L.fallback ? L.band + " · " + L.source + " · " + bound + " · " + L.note : bound});
-  if (L.value != null) {
+  const none = pvNoHeadroom(plan, L);
+  if (none) {
+    cards.push({label: "Headroom", value: "no figure", note: none});
+  } else if (L.value != null) {
     const head = (L.value / wi.v.lambda - 1) * 100;
     const fl = size && size.answer ? size.answer.fleet : null;
     const over = fl && ((wi.fleet.prefill > fl.prefill && fl.prefill > 0) || wi.fleet.decode > fl.decode);
@@ -1148,11 +1208,19 @@ function pvRenderHead() {
   const src = i.source || {};
   const replayed = typeof replayActive === "function" && replayActive();
   const what = replayed ? "replay of " + src.name + (replay.st && replay.st.figuresAt ? ", the planner as of " + replayClock(replay.st.figuresAt) + " UTC" : "") :
-    src.kind === "prometheus" ? "Prometheus, the last hour" : "recording " + (src.name || "");
+    src.kind === "prometheus" ? "Prometheus" + (pvWindowSpan(pv.live) ? ", the last " + pvWindowSpan(pv.live) : "") : "recording " + (src.name || "");
   el("pvchip").textContent = (pv.tab === "live" ? "namespace " + (i.namespace || "-") + " · " + (i.fleet.prefill ? "P/D" : "decode only") + " · " : "starts from the live point · ") + what;
   el("pvbadge").textContent = replayed ? "REPLAY" : "MEASURED";
-  const win = pv.live ? (pv.live.t1 - pv.live.t0) / 3600 : null;
-  el("pvwindow").textContent = win ? "Last " + (Number.isInteger(+win.toFixed(1)) ? win.toFixed(0) : win.toFixed(1)) + " h" : "";
+  const span = pvWindowSpan(pv.live);
+  el("pvwindow").textContent = span ? (src.kind === "prometheus" && !replayed ? "Last " : "") + span : "";
+}
+
+// pvWindowSpan is the window the panel draws, as "1.1 h": the chip and the
+// header both say it, from the buckets actually read; "" before the first.
+function pvWindowSpan(live) {
+  if (!live || !live.traffic || !live.traffic.length) return "";
+  const win = (live.t1 - live.t0) / 3600;
+  return (Number.isInteger(+win.toFixed(1)) ? win.toFixed(0) : win.toFixed(1)) + " h";
 }
 
 // pvRenderSLO writes the SLO bar from pv.slo.
@@ -1580,7 +1648,7 @@ function pvRenderGrid() {
     `priced by the planner (POST /v1/plan); the controller's own grid is ${esc(PANEL_NOT_ON_SOURCE)}</caption>` +
     `<thead><tr><th>Replicas P / D</th><th>TTFT ${esc(pv.slo.ttftStat)}</th><th>TPOT ${esc(pv.slo.tpotStat)}</th><th>Max r/s at SLO</th><th>Verdict</th></tr></thead><tbody>` +
     rows.map(r => r.error ? `<tr><td>${esc(r.fleet)}</td><td colspan="4">${esc(r.error)}</td></tr>` :
-      `<tr><td>${esc(r.fleet)}</td><td class="${r.ttftTone}">${r.ttft}</td><td class="${r.tpotTone}">${r.tpot}</td><td>${esc(r.max)}</td>` +
+      `<tr><td>${esc(r.fleet)}</td><td class="${r.ttftTone}">${r.ttft}</td><td class="${r.tpotTone}">${r.tpot}</td><td${r.maxTitle ? ` title="${esc(r.maxTitle)}"` : ""}>${esc(r.max)}</td>` +
       `<td class="${r.verdictTone}" title="${esc(r.title)}">${esc(r.verdict)}</td></tr>`).join("") + `</tbody></table>` + foot.html();
 }
 
@@ -1739,7 +1807,7 @@ function pvRenderWhatIf() {
   el("pvrpv").textContent = String(wi.fleet.prefill);
   el("pvrdv").textContent = String(wi.fleet.decode);
   const cap = panelTieCaption(wi.last, wi.v, wi.locks);
-  el("pvcaption").textContent = cap.text + (wi.note ? " " + wi.note + "." : "");
+  el("pvcaption").textContent = cap.text + (wi.from ? " Starts from " + wi.from + "." : "") + (wi.note ? " " + wi.note + "." : "");
   el("pvcaption").className = "caption " + cap.tone;
   pvRenderSliders(wi);
   el("pvcheck").textContent = pvCheckText(wi.v);

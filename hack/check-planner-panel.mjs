@@ -1023,6 +1023,67 @@ await section("caveats strip", async () => {
   const html = fs.readFileSync(view.replace(/panelview\.js$/, "panelview.html"), "utf8");
   check("caveats: a collapsible strip in the page", /<details class="caveats" id="pvcaveats" hidden>/.test(html));
 });
+
+// 9. A refusal says what to do: no Headroom figure under a target below
+// the floor names the floor and the fix, not a bare dash; "the model
+// refused" is said once; a grid verdict is one word, its sentence on hover.
+await section("refusal wording", async () => {
+  const noH = fn(ctx, "pvNoHeadroom");
+  const below = noH && noH({limits: {fleet: {refused: {reason: "TargetBelowFloor", detail: "the TTFT target 0.5 s is under the floor 1.2 s at zero load"}}}}, {});
+  check("wording: Headroom under a target below the floor names the floor", /below the zero-load floor \(1\.2/.test(below || ""), below);
+  check("wording: and says how to get a figure", /Raise the TTFT target above the floor/.test(below || ""), below);
+  const bound = noH && noH({limits: {fleet: {refused: {reason: "Unidentifiable"}}}}, {bound: true, text: "≥ 4.0"});
+  check("wording: a refused limit with only a bound says so", /Unidentifiable/.test(bound || "") && /only a bound, ≥ 4\.0 r\/s/.test(bound || ""), bound);
+  check("wording: a priced limit gives no such note", noH && noH({limits: {fleet: {value: 9}}}, {}) === "");
+  const rw = fn(ctx, "panelRefusedWords");
+  check("wording: \"the model refused\" is said once", rw && rw("the model refused: too few cycles") === "the model refused: too few cycles" &&
+    rw("TargetBelowFloor") === "the model refused: TargetBelowFloor");
+  const grid = {rate: 10, rows: [
+    {cand: {fleet: {prefill: 2, decode: 4}, labels: []}, meets: false, max: 8, verdict: "misses: 8.0 r/s is under the 10 r/s offered (fallback)",
+      ttft: {value: 3}, tpot: null, limit: {value: 8, text: "8.0", fallback: true, band: "±40 %", source: "model (fallback)"}},
+    {cand: {fleet: {prefill: 3, decode: 6}, labels: []}, meets: true, max: 20, verdict: "meets with room: 20 r/s against 10",
+      ttft: {value: 1}, tpot: null, limit: {value: 20, text: "20", fallback: false}}]};
+  const rows = fn(ctx, "pvGridRows")(grid, {ttftT: 2, tpotT: 0.05}, {}) || [];
+  check("wording: a grid verdict is a word", rows.length === 2 && rows[0].verdict === "misses (fallback)" && rows[1].verdict === "meets, spare",
+    JSON.stringify(rows.map(r => r.verdict)));
+  check("wording: its sentence is the hover, the band the max cell's", rows[0] && /under the 10 r\/s offered/.test(rows[0].title || "") &&
+    /±40 %/.test(rows[0].maxTitle || ""), JSON.stringify(rows[0]));
+});
+
+// 12. The What-if tab starts from one complete bucket: its rate and shape
+// together, and it says which; the chip and the header name the same
+// window.
+await section("what-if start", async () => {
+  const wiIn = {fleet: {decode: {replicas: 4}}, observed: {promptTokens: {value: 1000}, prefixHitRate: {value: 0.5}, outputTokens: {value: 200}}};
+  const t0 = Date.parse("2026-01-05T10:00:00Z") / 1000;
+  const row = (i, lambda, I, n) => ({t: t0 + i * 300, lambda, I, h: 0.4, O: 300, samples: n, provided: {decode: 4}});
+  const wl = {step: 300, t0, t1: t0 + 3 * 300, traffic: [row(0, 5, 2000, 10), row(1, 6, 2100, 10), row(2, 0.4, 900, 2)]};
+  const s = fn(ctx, "pvWiStart")(wl, wiIn);
+  check("what-if: a partial newest bucket is skipped", s && s.v.lambda === 6, s && JSON.stringify(s.v));
+  check("what-if: rate and shape from the same bucket", s && s.v.I === 2100 && s.v.h === 0.4 && s.v.O === 300, s && JSON.stringify(s.v));
+  check("what-if: it says which bucket", s && /10:05–10:10 UTC, the last complete one/.test(s.from || ""), s && s.from);
+  const full = fn(ctx, "pvWiStart")({step: 300, t0, t1: t0 + 600, traffic: [row(0, 5, 2000, 10), row(1, 6, 2100, 10)]}, wiIn);
+  check("what-if: a complete newest bucket is the window's last", full && full.v.lambda === 6 && /the window's last/.test(full.from || ""), full && full.from);
+  const noShape = fn(ctx, "pvWiStart")({step: 300, t0, t1: t0 + 300, traffic: [{t: t0, lambda: 3, I: null, h: null, O: null, samples: 10, provided: {decode: 4}}]}, wiIn);
+  check("what-if: a bucket with no shape takes the window's", noShape && noShape.v.I === 1000 && noShape.v.h === 0.5 && noShape.v.O === 200, noShape && JSON.stringify(noShape.v));
+  const d = domContext();
+  d.c.__in = measuredIn;
+  d.c.__live = Object.assign({}, wl, {t1: t0 + 13 * 300});
+  vm.runInContext("pv.inputs = __in; pv.live = __live; pv.tab = 'live'; pvRenderHead();", d.c);
+  const chip = d.doc.els.pvchip.textContent, head = d.doc.els.pvwindow.textContent;
+  check("what-if: chip and header name the same window", /Prometheus, the last 1\.1 h$/.test(chip) && head === "Last 1.1 h", chip + " | " + head);
+});
+
+// 8. The replayed controller is replayed over what the source is: the
+// window on Prometheus, the recording on a recording.
+await section("replay wording", async () => {
+  const why = fn(ctx, "pvWhy");
+  const base = {traffic: [], replayed: true, replay: {set: ""}, controller: null};
+  const mode = live => (why(live, {fleet: {decode: {replicas: 1}}}).find(r => r.k === "Mode") || {}).v || "";
+  check("replay: on Prometheus it is the window", /^replayed offline over this window, /.test(mode(Object.assign({}, base, {sourceKind: "prometheus"}))),
+    mode(Object.assign({}, base, {sourceKind: "prometheus"})));
+  check("replay: on a recording it is the recording", /^replayed offline over this recording, /.test(mode(Object.assign({}, base, {sourceKind: "recording"}))));
+});
 } catch (e) {
   failures.push("threw: " + (e.stack || e));
 }
