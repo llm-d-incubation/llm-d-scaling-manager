@@ -831,7 +831,7 @@ await section("measured SLO seed", async () => {
   const p50 = fn(ctx, "pvMeasuredSeed")(measuredIn, "ttft", "p50") || {};
   check("seed: a statistic not measured is said so", p50.seed === null && /measures no TTFT p50/.test(p50.why), JSON.stringify(p50));
   const br = fn(ctx, "pvMeasuredSeed")(measuredIn, "tpot", "p90") || {};
-  check("seed: a bracketed statistic takes its bucket's top, never less", br.seed === 0.02 && br.bracket, JSON.stringify(br));
+  check("seed: a bracketed statistic is set just above its bucket's top edge (20 ms -> 21 ms)", br.seed === 0.021 && br.bracket && br.measured === 0.02, JSON.stringify(br));
   // An edit on the page survives new inputs and every day-plan update.
   const d = domContext();
   vm.runInContext("pvSetInputs(__in);", Object.assign(d.c, {__in: measuredIn}));
@@ -1097,6 +1097,202 @@ await section("replay wording", async () => {
   check("replay: on Prometheus it is the window", /^replayed offline over this window, /.test(mode(Object.assign({}, base, {sourceKind: "prometheus"}))),
     mode(Object.assign({}, base, {sourceKind: "prometheus"})));
   check("replay: on a recording it is the recording", /^replayed offline over this recording, /.test(mode(Object.assign({}, base, {sourceKind: "recording"}))));
+});
+// ---- The second re-review: each item on its own section. ----
+
+// tick lets the page's pending promises run.
+const tick = () => new Promise(r => setTimeout(r, 0));
+
+// N1. The latest complete bucket is asked first and drawn while the whole
+// window's plan is still being priced.
+await section("latest bucket first", async () => {
+  const fullDay = JSON.parse(JSON.stringify(dayPlan));
+  const lastB = fullDay.buckets.filter(b => b.actual && b.rate && b.rate.mean > 0).pop();
+  const latestDay = Object.assign(JSON.parse(JSON.stringify(dayPlan)), {buckets: [JSON.parse(JSON.stringify(lastB))]});
+  let releaseFull, fullBack = false;
+  const fullGate = new Promise(r => { releaseFull = r; });
+  const asks = [];
+  const d = domContext(async (m, path, body) => {
+    asks.push({path, latest: !!(body && body.latest), ctl: body ? body.controllerReplay : undefined});
+    if (path === "v1/dayplan" && body && body.latest) return latestDay;
+    if (path === "v1/dayplan") { await fullGate; fullBack = true; return fullDay; }
+    if (path === "v1/backtest") return bt;
+    return new Promise(() => {});
+  });
+  d.c.__in = measuredIn;
+  vm.runInContext("pvSetInputs(__in); __read = pvReadLive();", d.c);
+  for (let i = 0; i < 5; i++) await tick();
+  const kp = (d.doc.els.pvkpis || {}).innerHTML || "";
+  check("latest: the first day plan asked is the latest bucket alone", asks.length > 0 && asks[0].path === "v1/dayplan" && asks[0].latest === true, JSON.stringify(asks));
+  check("latest: the Live cards are drawn before the whole window's plan returns", !fullBack && /Request rate/.test(kp) && !/waiting for the window/.test(kp) &&
+    kp.includes(ctx.panelNum(lastB.rate.mean, "r/s")), kp.slice(0, 300));
+  check("latest: the whole window's plan is asked after it, without latest", asks.some(a => a.path === "v1/dayplan" && !a.latest), JSON.stringify(asks));
+  releaseFull();
+  for (let i = 0; i < 5; i++) await tick();
+  check("latest: the whole window's plan replaces it once it lands", fullBack && d.pv.day === fullDay, String(d.pv.day && d.pv.day.buckets && d.pv.day.buckets.length));
+  const lr = fn(ctx, "panelLatestRequest")({inputsId: "x", step: "5m", controllerReplay: "planner"}) || {};
+  check("latest: the latest request carries latest and no controller replay", lr.latest === true && lr.controllerReplay === undefined && lr.step === "5m", JSON.stringify(lr));
+});
+
+// N2. An SLO change aborts the day plan in flight.
+await section("SLO change aborts the day plan", async () => {
+  const sigs = [];
+  const d = domContext(async (m, path, body, signal) => { if (path === "v1/dayplan") sigs.push(signal); return new Promise(() => {}); });
+  d.c.__in = measuredIn;
+  vm.runInContext("pvSetInputs(__in); pvReadLive();", d.c);
+  await tick();
+  vm.runInContext("pvReadLive(true);", d.c);
+  await tick();
+  check("abort: each day plan is asked with a signal", sigs.length >= 2 && sigs.every(s => s && typeof s.aborted === "boolean"), String(sigs.length));
+  check("abort: the SLO change aborts the old day plan, not its own", sigs[0] && sigs[0].aborted === true && !sigs[sigs.length - 1].aborted);
+});
+
+// N4. A failed load says so with a Retry, and the What-if tab draws no
+// sliders without values.
+await section("failed load", async () => {
+  const d = domContext(async () => { throw new Error("POST v1/inputs: 502: connection refused"); });
+  vm.runInContext("pv.tab = 'live'; __p = pvLoad({source: {kind: 'prometheus', namespace: 'ns'}});", d.c);
+  await d.c.__p;
+  const st = d.doc.els.pvstatus.innerHTML;
+  check("failed: the status says what could not be read, with a Retry button", /Could not read the inputs: POST v1\/inputs: 502: connection refused/.test(st) && /data-retry="1">Retry<\/button>/.test(st), st);
+  check("failed: every card says it could not read the window", (d.doc.els.pvkpis.innerHTML.match(/could not read the window/g) || []).length === 5 &&
+    !/waiting for the window/.test(d.doc.els.pvkpis.innerHTML), d.doc.els.pvkpis.innerHTML.slice(0, 200));
+  check("failed: the charts too", /could not read the window/.test(d.doc.els["pvlat-ttft"].innerHTML) && /could not read the window/.test(d.doc.els.pvtraffic.innerHTML));
+  vm.runInContext("pv.tab = 'whatif'; pvRenderWhatIf();", d.c);
+  const flex = d.doc.els.pvwiflex || {}, wait = d.doc.els.pvwiwait || {};
+  check("failed: the What-if sliders are hidden, a could-not-read note shown", flex.hidden === true && wait.hidden === false &&
+    /could not read the window/.test(wait.textContent || ""), wait.textContent);
+  const html = fs.readFileSync(view.replace(/panelview\.js$/, "panelview.html"), "utf8");
+  check("failed: the sliders start hidden in the page", /id="pvwiflex" hidden/.test(html) && /id="pvwiwait"/.test(html));
+});
+
+// N5. A Grafana 401 is one short line, the error behind a click, and the
+// measured TTFT card reads the day plan where the check failed.
+await section("grafana session", async () => {
+  const msg = "POST v1/inputs: 502: grafana query: 401 Unauthorized: {\"message\":\"Unauthorized\",\"traceID\":\"\"} (session cookie refused)";
+  const w = fn(ctx, "pvErrWords")(new Error(msg)) || {};
+  check("grafana: a 401 reads as an expired session", w.head === "Grafana session expired - paste a fresh cookie" && w.detail === msg, JSON.stringify(w));
+  const d = domContext(async () => { throw new Error(msg); });
+  vm.runInContext("pv.tab = 'live'; __p = pvLoad({source: {kind: 'prometheus', namespace: 'ns'}});", d.c);
+  await d.c.__p;
+  const st = d.doc.els.pvstatus.innerHTML;
+  const outside = st.replace(/<details[\s\S]*?<\/details>/g, "");
+  check("grafana: the status says it once, the 401 only behind details", (st.match(/Grafana session expired/g) || []).length === 1 && !/401/.test(outside) &&
+    /<details class="errdetail"><summary>details<\/summary>[^<]*401 Unauthorized/.test(st), st);
+  const md = JSON.parse(JSON.stringify(dayPlan));
+  const i = md.buckets.findIndex(b => b.actual && b.rate && b.rate.mean > 0);
+  md.buckets[i].measuredTTFT = 1.234;
+  const row = panelLive(md, null, {}).traffic.find(r => r.measuredTTFT != null);
+  check("grafana: the day plan's measured TTFT reaches the live rows", row && row.measuredTTFT === 1.234, JSON.stringify(row && row.measuredTTFT));
+  const one = {traffic: [{t: 0, lambda: 2, samples: 20, provided: {prefill: 1, decode: 2}, suggested: {prefill: 1, decode: 2}, measuredTTFT: 1.8}], latency: [], checkFailed: true};
+  const cards = pvKpis(one, {ttftStat: "p90", ttftT: 2, tpotStat: "mean", tpotT: 0.05}, {}, null, true);
+  const t = cards.find(c => /^TTFT/.test(c.label)) || {}, p = cards.find(c => /^TPOT/.test(c.label)) || {};
+  check("grafana: with the check failed the TTFT card reads the day plan's measured TTFT", t.label === "TTFT p90 · measured" && t.value === "1.80" &&
+    /router's reading in the day plan/.test(t.note || "") && /could not run/.test(t.note || ""), JSON.stringify(t));
+  check("grafana: the TPOT card says the check could not run", p.value === "-" && /could not run/.test(p.note || ""), JSON.stringify(p));
+});
+
+// N6. A bracketed seed is a bucket edge, read over the drawn window, and
+// the target is set just above it.
+await section("seed from a bucket edge", async () => {
+  const up = fn(ctx, "pvAboveEdge");
+  check("edge: 5 s -> 5.1 s, 20 ms -> 21 ms, 0.5 s -> 0.51 s", up("ttft", 5) === 5.1 && up("tpot", 0.02) === 0.021 && up("ttft", 0.5) === 0.51,
+    [up("ttft", 5), up("tpot", 0.02), up("ttft", 0.5)].join(","));
+  const inB = Object.assign(JSON.parse(JSON.stringify(measuredIn)), {source: {kind: "prometheus", namespace: "ns", firstAt: "2026-01-05T10:20:00Z", lastAt: "2026-01-05T10:50:00Z"}});
+  inB.measured.ttft = [{statistic: "p90", bucket: {lo: 2.5, hi: 5}}];
+  const s = fn(ctx, "pvSLO")(inB) || {};
+  const n = (s.notes || []).find(x => /^TTFT/.test(x)) || "";
+  check("edge: the target is 5.1 s, above the 5 s edge", s.ttftT === 5.1, JSON.stringify(s.ttftT));
+  check("edge: the note calls it a bucket edge, not a measured value, and states the rule", /a bucket edge, not a measured value/.test(n) && /5 s becomes 5\.1 s/.test(n) &&
+    !/at most 5\.00 s/.test(n), n);
+  check("edge: it names the drawn window, not the hour bucket", /over 10:20–10:50 UTC/.test(n) && !/10:00–11:00/.test(n), n);
+});
+
+// N7. A size refused by a TTFT target under the floor says the floor, not
+// a replica bound.
+await section("size refused below the floor", async () => {
+  const sn = fn(ctx, "pvSizeNote");
+  const below = sn({unmet: {role: "prefill", refused: {reason: "TargetBelowFloor", detail: "the TTFT target 1 s is under the floor 1.49 s at zero load"}}}) || "";
+  check("size: below the floor names the floor and no bound", /^no fleet meets the TTFT target: it is below prefill's TTFT at zero load \(1\.49 s\)/.test(below) && !/within the bound/.test(below), below);
+  check("size: another refusal names the bound and its reason", /^no fleet within the replica bound \(decode: Unidentifiable\)$/.test(sn({unmet: {role: "decode", refused: {reason: "Unidentifiable"}}}) || ""));
+  check("size: an answer has no note", sn({answer: {fleet: {decode: 2}}}) === "");
+  const lg = fn(ctx, "pvSizeLegend");
+  check("size: the chart legend says it short", lg(below) === "none (TTFT target below the floor)" && lg("sizing") === "sizing" && lg("") === "sizing", lg(below));
+});
+
+// N8. The banner and Headroom name one floor: the provided fleet's plan at
+// the live point.
+await section("one floor", async () => {
+  const plan = {limits: {fleet: {refused: {reason: "TargetBelowFloor", detail: "the TTFT target 1 s is under the floor 1.49 s at zero load"}}, prefill: {refused: {reason: "TargetBelowFloor"}}}};
+  const dayR = {refused: [{role: "prefill", term: "ttft", reason: "TargetBelowFloor", detail: "target 1 s at or below the TTFT floor 1.522 s", buckets: 12}]};
+  const items = fn(ctx, "pvBanner")(dayR, null, plan) || [];
+  const r = items.find(x => x.kind === "refused") || {};
+  const head = fn(ctx, "pvNoHeadroom")(plan, {}) || "";
+  check("floor: the banner names the live point's floor", /floor 1\.49 s/.test(r.detail || "") && !/1\.522/.test(r.detail || ""), r.detail);
+  check("floor: Headroom names the same", /\(1\.49 s\)/.test(head), head);
+  const noPlan = (fn(ctx, "pvBanner")(dayR, null, null) || []).find(x => x.kind === "refused") || {};
+  check("floor: before the plan is priced the day plan's detail stands", /1\.522 s/.test(noPlan.detail || ""), noPlan.detail);
+});
+
+// Leftover 6. The What-if chart caps its scale as the Live chart does and
+// marks what is over it, never a flat line along the top.
+await section("what-if scale", async () => {
+  const curve = [1, 4, 7, 10, 13, 16].map((rate, i) => ({rate, figure: {value: [0.4, 0.6, 0.9, 2, 8, 20][i]}}));
+  const plan = {ttft: {statistic: "p90", line: {curve, atRate: {figure: {value: 2}}, atTarget: {rate: {value: 8}}}}, tpot: null, limits: {fleet: {value: 8}}};
+  const v = {lambda: 10, I: 1000, h: 0.5, O: 200};
+  const wi = {v, live: v, fleet: {prefill: 1, decode: 1}, liveFleet: {prefill: 1, decode: 1}, ttftAxis: "U", tpotAxis: "G"};
+  const c = fn(ctx, "pvWiChart")({kind: "ttft", wi, slo: {ttftStat: "p90", ttftT: 1, tpotStat: "mean", tpotT: 0.05}, plan, sugPlan: null, livePlan: plan, mode: "requests",
+    sizeFleet: null, yFrozen: null}) || {};
+  check("wi scale: capped at 3x the target, not the 20 s point", c.yMax > 0 && c.yMax <= 3, c.yMax);
+  check("wi scale: the points over it are marked off scale", c.offScale >= 1 && /off this scale/.test(c.markup || ""), JSON.stringify({off: c.offScale}));
+  const d = ((c.markup || "").match(/data-series="ttft-set" d="([^"]*)"/) || [])[1] || "";
+  const flat = [...d.matchAll(/[ML][0-9.-]+,([0-9.]+)/g)].filter(m => Math.abs(+m[1] - 14) < 0.05).length;
+  check("wi scale: no point of the curve is drawn on the top edge", d.length > 0 && flat === 0, d.slice(0, 200));
+});
+
+// Leftover 9. The What-if Max requests note is plain words; the server's
+// reasoning is its hover.
+await section("max requests note", async () => {
+  const lim = {refused: {reason: "TargetBelowFloor"}, binding: ["prefill"], estimate: {value: 15.4, bound: "atMost", source: "bound", band: {wide: true},
+    reason: "the model refused it (TargetBelowFloor); the lower of the roles' limits: the prefill limit binds; no operating-point cap: a refused knee leaves none"}};
+  const plan = {ttft: {statistic: "p90", line: {curve: [], atRate: {figure: {value: 2}}}}, tpot: null, limits: {fleet: lim}};
+  const v = {lambda: 10, I: 1000, h: 0.5, O: 200};
+  const cards = fn(ctx, "pvWiKpis")(plan, {ttftStat: "p90", ttftT: 1, tpotStat: "mean", tpotT: 0.05}, {v, fleet: {prefill: 1, decode: 1}}, null, {}) || [];
+  const m = cards.find(c => c.label === "Max requests at SLO") || {};
+  const seen = String(m.noteHTML != null ? m.noteHTML : m.note || "").replace(/<[^>]*>/g, "");
+  check("max note: no developer prose on the card", seen.length > 0 && !/lower of the roles|operating-point|refused knee|\(fallback\)|TargetBelowFloor/.test(seen), seen);
+  check("max note: says it is an estimate, why, and what sets it", /^at most, an estimate: the TTFT target is below the TTFT at zero load/.test(seen) && /too uncertain to plan on/.test(seen) &&
+    /prefill sets this limit/.test(seen), seen);
+  check("max note: the server's reasoning is the hover", /title="[^"]*lower of the roles/.test(m.noteHTML || ""), m.noteHTML);
+});
+
+// Leftover 10. At about 1265 px the four traffic charts are one row, the
+// window's span and a legend's entries do not wrap.
+await section("layout at 1265 px", async () => {
+  const css = fs.readFileSync(view.replace(/panelview\.js$/, "panelview.css"), "utf8").replace(/\r/g, "");
+  check("1265: four traffic charts a row, two by two under 1180 px", /\.tgrid \{ display: grid; grid-template-columns: repeat\(4, minmax\(0, 1fr\)\);/.test(css) &&
+    /@media \(max-width: 1180px\) \{ \.tgrid \{ grid-template-columns: repeat\(2, minmax\(0, 1fr\)\); \} \}/.test(css));
+  check("1265: the window's span does not wrap", /\.pmtabs > \.muted \{[^}]*white-space: nowrap/.test(css));
+  check("1265: a legend entry does not wrap inside itself", /\.legend > span \{[^}]*white-space: nowrap/.test(css));
+});
+
+// Leftover 12. One live-point rule, lengths sent untouched are the start
+// bucket's, and the self-check is said once.
+await section("one live point, plain assumptions", async () => {
+  const t0 = Date.parse("2026-01-05T10:00:00Z") / 1000;
+  const row = (i, lambda, n) => ({t: t0 + i * 300, lambda, I: 1000, h: 0.4, O: 300, samples: n, provided: {decode: 4}, suggested: {decode: 4}});
+  const wl = {step: 300, t0, t1: t0 + 900, traffic: [row(0, 5, 20), row(1, 6, 20), row(2, 0.4, 3)], latency: []};
+  const pts = ["pvLivePoint", "pvLastComplete", "panelGridLast", "panelLastComplete"].map(f => fn(ctx, f)(wl));
+  check("live point: every reader takes the last complete bucket", pts.every(p => p && p.lambda === 6), pts.map(p => p && p.lambda).join(","));
+  const as = fn(ctx, "pvAssume")({touched: {}}, {traffic: {mix: {outputTokens: 784}, classes: {critical: {rate: 3}}}, fleet: {decode: 2},
+    slo: {ttft: {statistic: "p90", target: 1}, tpot: {statistic: "mean", target: 0.05}}}) || {};
+  check("assume: lengths sent untouched are the start bucket's, not stated", /lengths from the start bucket \(input as measured, output 784 tok\/req\)/.test(as.assume || "") &&
+    !/lengths stated/.test(as.assume || ""), as.assume);
+  const moved = fn(ctx, "pvAssume")({touched: {O: true}}, {traffic: {mix: {outputTokens: 900}, classes: {critical: {rate: 3}}}, fleet: {decode: 2},
+    slo: {ttft: {statistic: "p90", target: 1}, tpot: {statistic: "mean", target: 0.05}}}) || {};
+  check("assume: a moved slider is stated", /lengths stated \(input as measured, output 900 tok\/req\)/.test(moved.assume || ""), moved.assume);
+  const cav = (fn(ctx, "pvCaveats")({selfCheck: {status: "weak", line: "Self-check: tested on the last 30 min"}}, null) || []).find(c => c.kind === "selfcheck") || {};
+  check("caveats: the self-check is said once", cav.text === "Self-check weak: tested on the last 30 min", cav.text);
 });
 } catch (e) {
   failures.push("threw: " + (e.stack || e));
