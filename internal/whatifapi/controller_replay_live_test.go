@@ -65,13 +65,13 @@ func livePlan(t *testing.T, tpot float64) []byte {
 	return body
 }
 
-// settled is the day plan with set's replayed controller once the replay
-// is no longer replaying.
-func settled(t *testing.T, s *Server, body []byte, e *inputsEntry, set string) DayPlanResponse {
+// settled is the day plan with the controller as shipped replayed, once
+// the replay is no longer replaying.
+func settled(t *testing.T, s *Server, body []byte, e *inputsEntry) DayPlanResponse {
 	t.Helper()
 	var got DayPlanResponse
 	require.Eventually(t, func() bool {
-		got = patchedPlan(t, s, body, e, set)
+		got = patchedPlan(t, s, body, e, ControllerAsShipped)
 		return got.ControllerReplay != nil && got.ControllerReplay.Status != ControllerReplaying
 	}, 10*time.Second, 5*time.Millisecond)
 	return got
@@ -83,7 +83,7 @@ func settled(t *testing.T, s *Server, body []byte, e *inputsEntry, set string) D
 func TestLiveControllerReplay_OnALiveWindow(t *testing.T) {
 	s, r := newLiveServer(40)
 	e := liveEntry()
-	got := settled(t, s, livePlan(t, 0), e, ControllerAsShipped)
+	got := settled(t, s, livePlan(t, 0), e)
 	st := got.ControllerReplay
 	assert.Equal(t, LabelControllerReplayed, st.Label)
 	assert.Equal(t, ControllerDone, st.Status, st.Detail)
@@ -104,7 +104,7 @@ func TestLiveControllerReplay_OnALiveWindow(t *testing.T) {
 	assert.Equal(t, InputsRequest{Model: "m", DecodeVariant: "d", Source: &SourceRequest{Kind: SourcePrometheus, Namespace: "ns",
 		From: "2026-11-17T18:40:00Z", To: "2026-11-17T19:40:00Z"}}, req, "the window the inputs read, not a later last hour")
 
-	settled(t, s, livePlan(t, 0), e, ControllerAsShipped)
+	settled(t, s, livePlan(t, 0), e)
 	assert.Equal(t, map[string]int{ControllerAsShipped: 1}, r.opens, "asked again, the replay kept is read")
 }
 
@@ -128,15 +128,15 @@ func TestLiveControllerReplay_TheControllersOwnSeriesWin(t *testing.T) {
 func TestLiveControllerReplay_AnSLOChangeReplaysAgain(t *testing.T) {
 	s, r := newLiveServer(40)
 	e := liveEntry()
-	loose := settled(t, s, livePlan(t, 0), e, ControllerAsShipped)
-	tight := settled(t, s, livePlan(t, 0.02), e, ControllerAsShipped)
+	loose := settled(t, s, livePlan(t, 0), e)
+	tight := settled(t, s, livePlan(t, 0.02), e)
 	require.NotNil(t, tight.ControllerReplay.SLO)
 	require.NotNil(t, tight.ControllerReplay.SLO.TPOT)
 	assert.InDelta(t, 0.02, tight.ControllerReplay.SLO.TPOT.Seconds, 1e-12)
 	assert.Equal(t, loose.Buckets[1].ControllerReplayed.Needed.Decode+1000, tight.Buckets[1].ControllerReplayed.Needed.Decode,
 		"the tight target binds in the replay at it")
 	assert.Equal(t, map[string]int{ControllerAsShipped: 2}, r.opens, "one replay per SLO")
-	settled(t, s, livePlan(t, 0), e, ControllerAsShipped)
+	settled(t, s, livePlan(t, 0), e)
 	assert.Equal(t, map[string]int{ControllerAsShipped: 2}, r.opens, "back at the first SLO, a lookup")
 }
 
@@ -146,7 +146,7 @@ func TestLiveControllerReplay_AnSLOChangeReplaysAgain(t *testing.T) {
 func TestLiveControllerReplay_AFailureSaysWhy(t *testing.T) {
 	s, r := newLiveServer(40)
 	r.openErr = errors.New("prometheus: connection refused")
-	got := settled(t, s, livePlan(t, 0), liveEntry(), ControllerAsShipped)
+	got := settled(t, s, livePlan(t, 0), liveEntry())
 	assert.Equal(t, ControllerFailed, got.ControllerReplay.Status)
 	assert.Equal(t, "prometheus: connection refused", got.ControllerReplay.Detail)
 	for _, b := range got.Buckets {
@@ -154,7 +154,7 @@ func TestLiveControllerReplay_AFailureSaysWhy(t *testing.T) {
 	}
 
 	s, _ = newLiveServer(0)
-	got = settled(t, s, livePlan(t, 0), liveEntry(), ControllerAsShipped)
+	got = settled(t, s, livePlan(t, 0), liveEntry())
 	assert.Equal(t, ControllerFailed, got.ControllerReplay.Status)
 	assert.Equal(t, "the window holds no cycle of the model to replay", got.ControllerReplay.Detail)
 
