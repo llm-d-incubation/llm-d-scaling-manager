@@ -355,6 +355,12 @@ func (f *answerFlags) check(fs *flag.FlagSet) error {
 	f.set = map[string]bool{}
 	fs.Visit(func(fl *flag.Flag) { f.set[fl.Name] = true })
 	routerWaitGivesWay(f.set, f.priceRouterWait, &f.routerWaitInPrefill)
+	if f.recording != "" && f.window.grafana != "" {
+		return usagef("--recording and --grafana both name where to answer from; give one")
+	}
+	if err := f.window.resolveGrafana(context.Background(), f.warn); err != nil {
+		return err
+	}
 	if err := f.checkSource(); err != nil {
 		return err
 	}

@@ -244,29 +244,33 @@ the panel, see
   adds a token to it. Viewer is enough: the planner only reads. Where your
   Grafana sets permissions per data source, the account needs query access
   to the Prometheus data source.
-- **The data source's UID.** Open the Prometheus data source in Grafana
-  (Connections, Data sources). The UID is the last part of the page's
-  address: `.../connections/datasources/edit/<uid>`.
 - **https.** The planner sends a token only over https, and only to that
   host. An `http://` Grafana address with a token is refused.
 
 <!-- guide:start.grafana start -->
 ```bash
-# Through a Grafana data source. GRAFANA is Grafana's address, https only; DS_UID is the Prometheus data source's UID.
+# Through Grafana. GRAFANA is Grafana's address, https only; the planner finds the Prometheus data source.
 # The token file holds the service-account token alone and is created readable by you alone (umask 077); read -s
 # keeps the token off the screen and out of the shell history.
 export GRAFANA=https://<grafana host>
-export DS_UID=<data source UID>
 export NAMESPACE=<model namespace>
 export ENGINE_ARGS="<the decode Deployment's engine arguments, space-separated>"
 read -rs -p "Grafana token: " TOKEN && (umask 077 && printf '%s' "${TOKEN}" > grafana-token); unset TOKEN
-bin/capacity-planner serve --prometheus ${GRAFANA}/api/datasources/proxy/uid/${DS_UID} --bearer-token-file grafana-token \
+bin/capacity-planner serve --grafana ${GRAFANA} --bearer-token-file grafana-token \
   --namespace ${NAMESPACE} --kube-state-metrics --engine vllm --engine-args "${ENGINE_ARGS}"
 ```
 <!-- guide:start.grafana end -->
 
 The token file holds the token alone, on one line. Keep it readable by you
 alone (`chmod 600`), and give the planner the file, never the token itself.
+
+**The data source.** `--grafana` takes Grafana's address alone. The planner
+lists Grafana's data sources, takes the Prometheus one, and prints its name
+and UID on start. With several, it takes the default one. With several and
+no default, it stops and lists them: add `--grafana-datasource <name or UID>`.
+`--grafana` and `--prometheus` are exclusive; `--prometheus
+${GRAFANA}/api/datasources/proxy/uid/<uid>` still works. Every command that
+takes `--prometheus` takes `--grafana`.
 
 **Long windows.** The Live tab reads the source's window: the last hour by
 default, or the From and To you set under **Source**. A longer window means
@@ -300,15 +304,14 @@ it expires.
 
 <!-- guide:start.grafana-cookie start -->
 ```bash
-# Through a Grafana data source with your browser session instead of a token. The cookie file holds the
+# Through Grafana with your browser session instead of a token. The cookie file holds the
 # grafana_session value and is created readable by you alone (umask 077); the planner rewrites it as Grafana
 # rotates the session.
 export GRAFANA=https://<grafana host>
-export DS_UID=<data source UID>
 export NAMESPACE=<model namespace>
 export ENGINE_ARGS="<the decode Deployment's engine arguments, space-separated>"
 read -rs -p "grafana_session value: " COOKIE && (umask 077 && printf '%s' "${COOKIE}" > grafana-cookie); unset COOKIE
-bin/capacity-planner serve --prometheus ${GRAFANA}/api/datasources/proxy/uid/${DS_UID} --grafana-cookie-file grafana-cookie \
+bin/capacity-planner serve --grafana ${GRAFANA} --grafana-cookie-file grafana-cookie \
   --namespace ${NAMESPACE} --kube-state-metrics --engine vllm --engine-args "${ENGINE_ARGS}"
 ```
 <!-- guide:start.grafana-cookie end -->

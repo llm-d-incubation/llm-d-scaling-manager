@@ -321,6 +321,12 @@ func (f *dayPlanFlags) fits(in whatifapi.InputsRequest) (ttft whatifapi.TTFTMode
 func (f *dayPlanFlags) readSource(ctx context.Context, warn io.Writer) (*whatifapi.Resolved, error) {
 	in := f.inputs()
 	src := &servedSources{warn: warn, replay: replayDefaults{alwaysAnswer: f.alwaysAnswer}}
+	if f.recording != "" && f.window.grafana != "" {
+		return nil, usagef("--recording and --grafana both name the source; give one")
+	}
+	if err := f.window.resolveGrafana(ctx, warn); err != nil {
+		return nil, err
+	}
 	switch {
 	case f.recording != "" && f.window.prometheus != "":
 		return nil, usagef("--recording and --prometheus both name the source; give one")
