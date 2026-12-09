@@ -408,7 +408,7 @@ not pooling among themselves is the reference's behaviour, and Go matches it. Tw
 - The reference applies eps in the fit too (`negpost`: `a (1 - eps pi1) + c B + b K`, so `a` is the batched
   intercept); Go fits the ITL line without eps and subtracts `B eps pi1(n)` when pricing. Where a window's readings
   sit near one sequence, Go's B is the blended intercept, not the batched one. Open: measure on a window that spans
-  both regimes before deciding.
+  both regimes before deciding. (Measured and fixed in §10: TPOT read 0.4-3.6 % low; Go now fits eps too.)
 
 **Verified** (WSL LF clone `~/work-cl1-wire2`, GOMAXPROCS 4, GOMEMLIMIT 6GiB, logs `~/wire2-logs`, `~/wire2-logs2`):
 - Negative controls, each a one-line mutation of the wiring: StepShare pooling nothing, PooledClassPrior pooling
@@ -432,3 +432,54 @@ not pooling among themselves is the reference's behaviour, and Go matches it. Tw
 **Did not run:** envtest, e2e, the cluster.
 
 Next command: review, then merge after PR F.
+
+
+## 10. eps fitted with the line (2026-12-09)
+
+Branch `feat/cl1-c36`: `d56779cc4` (step 1, the line by sequences) -> `5e1097878` (step 2, the line by fill and every
+pricing site) -> this docs commit. Not pushed. Closes §9's open difference ("Go fits the ITL line without eps").
+
+**The bug.** Go fitted each ITL line without eps and priced B (1 - eps pi1(n)) + A n. Where a line's readings sit
+near one sequence, its fitted B is the blend of the batched and the single-sequence intercepts, and the price cut the
+step a second time: TPOT read 0.4-3.6 % low, the unsafe side (`review-1209/goport/eps_fit_doublecount.py`). The
+reference (`jf_c39.py` `negpost`) fits a (1 - eps pi1(n)) + c n with eps known, so a is the batched intercept.
+
+**The fix (no switch).** eps is pooled over other runs and known only where a line is priced, so a fitted line keeps
+the moments its least squares read, `itl.StepMoments` (sums of w, w p, w p^2, w x, w x p, w x^2, w y, w y p, w x y; p
+a point's pi1, x its axis, y its ITL), and `StepMoments.LineAt(line, eps)` solves the eps-aware least squares
+exactly. At eps 0, with no moments, or where the refit is singular or not a valid line, it is the line itself, to the
+bit.
+- Line by sequences: each doubling group keeps its readings' mean pi1; `SequenceLine.StepMoments` /
+  `DeflatedStepMoments`, read by `LineAt` / `DeflatedAt`. The planner's sequence axis prices them.
+- Line by fill: the tracker records each band reading's sequences (`Observation.Sequences`, `itl.RowSequences` at
+  `Admission.Drafts`; a row read per accepted token, `Admission.PerTokenRows`, is not divided by its drafts again).
+  A full fit (`TierOLS`) keeps `Reading.StepMoments` and `Refitted.StepMoments` (`itl.FitMoments`); a pinned, held,
+  borrowed, prior or above-band line keeps none, and is priced as before.
+- Pricing sites: saturation tail and planner-fill (`cycle.stepShareLine`, `cycle.itlStepMoments`), slo tail and
+  slo TTFT decode (`slo.stepShareLine` on `itl.Reading`), planner decode (`pricedVariant.stepShareLine`, from
+  `learnreplay.VariantState.StepMoments`, kept by `VariantState.refit`), planner sequence axis.
+- Learned state: no snapshot or seed field changes. A restored line is a held slope and a learned B, a pinned line,
+  which never had moments; only a live full fit has them. So an old snapshot restores and prices exactly as before,
+  and absent moments are the zero `StepMoments` (`IsZero`).
+
+**Verified** (WSL LF clone `~/work-eps`, GOMAXPROCS 4, GOMEMLIMIT 6GiB, `-p=2`, logs `~/eps-logs`):
+- `TestStepShareFitGolden`: the script's five cases against the reference fit's prices at 1e-6 relative (B, A and
+  the TPOT at each n). Negative control, `LineAt` returning the line (the pricing at `de8d40ec4`): fails 3 of 5 cases,
+  the script's numbers to the digit: S both-regimes B -1.543e-02, TPOT -1.508e-02 at n 1; F C/KVreq 6.67 B
+  -4.676e-02, TPOT -3.580e-02 at n 1; F C/KVreq 20 B -4.826e-03, TPOT -4.378e-03 at n 1. S batched-only and F 200
+  pass either way (no reading near one sequence). The test does not build at `de8d40ec4` itself (no `LineAt`).
+- `TestStepShareFitThroughTheTracker` (the tracker's Reading and Refit, per-token rows), `TestStepShareFitZeroIsTheLine`,
+  `TestStepShareLine_FullFitIsFittedAtTheShare` (saturation), `TestStepShare_TheLineIsFittedAtTheShare` (slo).
+  Negative controls, one-line mutations: saturation `stepShareLine` returning the line fails 3 assertions; slo's
+  fails 2 (tail 0.025423 against 0.026541, decode B 0.013536 against 0.0142); the tracker reading no sequences fails
+  ("moments kept false"); per-token rows divided by drafts again fails all three fill cases.
+- Suites at the step-2 tree: itl 157 specs + 145 ok (142 + 3 new); whatif 78 specs + 735 ok; saturation 489 specs +
+  1042 ok (1041 + 1); slo 113 specs + 285 ok (284 + 1); learnreplay 342 ok, 1 skip (`TestOnlineLatency_ReplayCoverage`,
+  as before); whatifapi 444 ok; TestC36Parity, TestC38C39Parity and TestSingleStepShareZeroIsTheLine pass.
+- cmd/capacity-planner 630 ok (no planner golden moved); gofmt lists 0 of 2910 files; `make build` ok (its `go fmt`
+  changed nothing); golangci-lint 2.9.0 `run ./...` 0 issues; `make learner-goldens-check` rc 0, 23 fixtures
+  replayed, 58149 golden rows compared, no golden moved (eps is 0 in every fixture: nothing is pooled without a
+  seed). The committed tree `5e1097878` is the tested tree (empty diff in the clone).
+
+**Did not run:** envtest, e2e, the cluster. Not done: the planner sequence axis and planner decode have no wiring
+test of their own with a nonzero eps (covered by `LineAt`'s tests and the shared `StepMoments`).

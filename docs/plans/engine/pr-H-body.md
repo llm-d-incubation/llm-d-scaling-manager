@@ -42,6 +42,11 @@ The saturation analyzer now records the windows the pool reads and exports them 
 
   On the parent's pricing (the new fields and functions present, no price reading eps) it fails 106 checks: 56 floors, 24 forward TPOTs, 24 means and 2 inverse rates, all in the five fleets with eps; the eps-0 fleet passes.
 - Wiring tests, each failing with its reader's call zeroed: a seed's windows reach the saturation tail (`TestStepSharePool_WindowsToSeedToPricedTPOT`), the planner-fill decode (`TestStepSharePool_PlannerFillPricesTheEps`) and the class prior (`TestStepSharePool_ClassPriorPooled`); the slo analyzer's tail and decode (`TestStepShare_ReachesTheTailAndTheDecode`); the planner's decode and fallback prior (`TestStepShare_ReachesThePlannersDecode`, `TestStepShare_ThePlannersFallbackPriorIsPooled`); and end to end, a `capacity-planner seed` document pools a controller's class prior when read as a seed and not when read as its own snapshot (`TestStepShare_SeedCarriesTheWindowsTheControllerPools`).
+- :bug: eps was counted twice where a line's readings sit near one sequence: the line was fitted without eps and priced as B (1 - eps pi1(n)) + A n, so its B blended the batched and the single-sequence intercepts and the price cut the step again (TPOT 0.4-3.6% low). As the reference does (`jf_c39.py` `negpost`), each line is now fitted with eps: a fitted line keeps its least-squares moments (`itl.StepMoments`) and every pricing site solves the eps-aware fit at its eps (`StepMoments.LineAt`); at eps 0, or with no moments, it is the line to the bit. No switch (a bug fix):
+  - the line by sequences keeps each group's mean pi1 (`SequenceLine.LineAt`, `DeflatedAt`), read by the planner's sequence axis;
+  - the tracker records each band reading's sequences (`Observation.Sequences`, `Admission.Drafts`, `Admission.PerTokenRows`), and a full fit keeps its moments (`Reading.StepMoments`, `Refitted.StepMoments`); the saturation tail and planner-fill, the slo tail and TTFT decode, and the planner's decode read the refitted line;
+  - no learned-state field changes: a restored line is pinned and never had moments, so an old snapshot prices as before.
+- Golden: `TestStepShareFitGolden` checks the five cases of `goport/eps_fit_doublecount.py` against the reference fit at 1e-6 relative. With the parent's pricing it fails 3 of them (TPOT -1.5%, -3.6% and -0.44% at one sequence). Wiring tests for the tracker, the saturation and the slo sites each fail with their refit removed.
 
 ## goldens:
 
@@ -54,7 +59,7 @@ The saturation analyzer now records the windows the pool reads and exports them 
 - `never-queued-at-replicas.golden` - same
 - `replicas-to-slo-no-histogram-analytic.golden` - TPOT p90 down from 3.60 to 3.51 ms, the forward read at m = 0
 
-C38/C39 and the backtest fix move no planner golden: eps is 0 wherever nothing was pooled, which is every golden, and no backtest golden holds a TPOT past the knee.
+C38/C39, the eps refit and the backtest fix move no planner golden: eps is 0 wherever nothing was pooled, which is every golden, and no backtest golden holds a TPOT past the knee.
 
 Three learner goldens gain rows, and no existing row changes:
 
