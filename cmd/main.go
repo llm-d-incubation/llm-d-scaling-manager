@@ -334,6 +334,9 @@ func logLevelInputs(fs *flag.FlagSet, getenv func(string) string) (verbositySet 
 // before the configuration (and its REST timeout) is loaded.
 const settingsReadTimeout = 60 * time.Second
 
+// envOn is the value of a boolean environment setting that turns it on.
+const envOn = "true"
+
 // kedaAbsentStatus is the controller status's kedaAbsent: why every model is
 // passive, and how one becomes active.
 const kedaAbsentStatus = "the KEDA ScaledObject CRD was not served at start: every model is passive, " +
@@ -534,17 +537,17 @@ func main() {
 		"The most all recordings in the directory hold together, at least twice the cap (the "+
 			"default, 0). The volume under the directory must hold at least this much: set its "+
 			"emptyDir sizeLimit to no less. Defaults to $LEARNER_RECORDING_DIR_BYTES.")
-	learnerRecordingTimings := flag.Bool("learner-recording-timings", os.Getenv("LEARNER_RECORDING_TIMINGS") == "true",
+	learnerRecordingTimings := flag.Bool("learner-recording-timings", os.Getenv("LEARNER_RECORDING_TIMINGS") == envOn,
 		"Add vLLM's prefill-time, decode-time and NIXL transfer-time histograms to every recorded row: "+
 			"three more queries per namespace a cycle, while recording only. Off (the default) records "+
 			"as before. Defaults to $LEARNER_RECORDING_TIMINGS (\"true\" turns it on).")
 	learnerRecordingRouterDetail := flag.Bool("learner-recording-router-detail",
-		os.Getenv("LEARNER_RECORDING_ROUTER_DETAIL") == "true",
+		os.Getenv("LEARNER_RECORDING_ROUTER_DETAIL") == envOn,
 		"Add the router's per-request prompt, cached-prompt, output and predicted-cached token histograms "+
 			"to every recorded router latency: four more queries per namespace a cycle, while recording only. "+
 			"Off (the default) records as before. Defaults to $LEARNER_RECORDING_ROUTER_DETAIL (\"true\" turns it on).")
 	learnerRecordingRouterGate := flag.Bool("learner-recording-router-gate",
-		os.Getenv("LEARNER_RECORDING_ROUTER_GATE") == "true",
+		os.Getenv("LEARNER_RECORDING_ROUTER_GATE") == envOn,
 		"Add the router's gate to every recorded input: its EPPs per role, their builds, detectors and caps from "+
 			"the router's series, and the TTL and thresholds from its EndpointPickerConfig read through the API "+
 			"(no Secret is read): eight more queries per namespace a cycle and one configuration read per pool every "+

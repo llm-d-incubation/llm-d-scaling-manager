@@ -43,7 +43,7 @@ flowControl:
     pluginRef: decode-cap
 `
 
-const gateNS = "ns"
+const gateNS = "team-a"
 
 func gateScheme(t *testing.T) *runtime.Scheme {
 	t.Helper()
@@ -136,15 +136,15 @@ func TestReadPoolEPP_ForbiddenNotFoundUnreadableAreDistinct(t *testing.T) {
 		words   string
 	}{
 		{"configmap forbidden", gateObjects(configMapVolume()), forbidCM, "pool-d", domain.ReadForbidden,
-			"read forbidden: get configmaps epp-d-config in ns ns"},
+			"read forbidden: get configmaps epp-d-config in ns team-a"},
 		{"pods forbidden", gateObjects(configMapVolume()), forbidPods, "pool-d", domain.ReadForbidden,
-			"read forbidden: list pods in ns ns"},
+			"read forbidden: list pods in ns team-a"},
 		{"configmap not found", noCM, interceptor.Funcs{}, "pool-d", domain.ReadNotFound,
-			"read notfound: get configmaps epp-d-config in ns ns"},
+			"read notfound: get configmaps epp-d-config in ns team-a"},
 		{"pool not found", gateObjects(configMapVolume()), interceptor.Funcs{}, "pool-x", domain.ReadNotFound,
-			"read notfound: get inferencepools pool-x in ns ns"},
+			"read notfound: get inferencepools pool-x in ns team-a"},
 		{"service unreadable", gateObjects(configMapVolume()), broken, "pool-d", domain.ReadUnreadable,
-			"read unreadable: get services epp-d in ns ns (connection refused)"},
+			"read unreadable: get services epp-d in ns team-a (connection refused)"},
 		{"in a secret", gateObjects(secret), interceptor.Funcs{}, "pool-d", domain.ReadUnreadable,
 			"read unreadable (the configuration is in the Secret epp-d-secret: not read (no secrets verb))"},
 		{"in the image", gateObjects(configMapVolume(), "--pool-name=pool-d"), interceptor.Funcs{}, "pool-d", domain.ReadUnreadable,
@@ -197,7 +197,7 @@ func TestReadCoordinator(t *testing.T) {
 		return apierrors.NewForbidden(schema.GroupResource{Group: "apps", Resource: "deployments"}, "", errors.New("rbac"))
 	}}
 	c = readCoordinator(context.Background(), gateReader(t, nil, forbid), gateNS)
-	assert.Equal(t, "read forbidden: list deployments in ns ns", c.Read.Words())
+	assert.Equal(t, "read forbidden: list deployments in ns team-a", c.Read.Words())
 	c = readCoordinator(context.Background(), gateReader(t, nil, interceptor.Funcs{}), gateNS)
 	assert.Equal(t, domain.ReadNotFound, c.Read.Outcome)
 }
@@ -227,7 +227,7 @@ func gateResults(capacity float64) map[string]*source.MetricResult {
 	return r
 }
 
-func collectGate(t *testing.T, results map[string]*source.MetricResult, reader client.Reader, record bool) *domain.RouterGate {
+func collectGate(t *testing.T, results map[string]*source.MetricResult, reader client.Reader) *domain.RouterGate {
 	t.Helper()
 	src := &mockMetricsSource{refreshFunc: func(context.Context, source.RefreshSpec) (map[string]*source.MetricResult, error) {
 		return results, nil
@@ -238,7 +238,7 @@ func collectGate(t *testing.T, results map[string]*source.MetricResult, reader c
 	}
 	c.BeginRecordingCycle(true)
 	defer c.EndCycle()
-	c.RecordRouterGate(record)
+	c.RecordRouterGate(true)
 	return c.CollectRouterGate(context.Background(), "model-a", gateNS, map[string]int{domain.RoleDecode: 2, domain.RolePrefill: 1})
 }
 
@@ -246,7 +246,7 @@ func collectGate(t *testing.T, results map[string]*source.MetricResult, reader c
 // configuration, which fills what the metrics do not give (the TTL).
 func TestCollectRouterGate_MetricsFirstThenCluster(t *testing.T) {
 	reader := gateReader(t, gateObjects(configMapVolume()), interceptor.Funcs{})
-	g := collectGate(t, gateResults(50), reader, true)
+	g := collectGate(t, gateResults(50), reader)
 	require.NotNil(t, g)
 	assert.Equal(t, domain.RouterLayoutCoordinated, g.Layout.Value)
 	e := g.EPP(domain.RoleDecode)
@@ -260,13 +260,13 @@ func TestCollectRouterGate_MetricsFirstThenCluster(t *testing.T) {
 	assert.Equal(t, [2]float64{25, 20}, [2]float64{capE, ttl})
 
 	// No exported capacity (v1.0.0): the cluster's cap.
-	g = collectGate(t, gateResults(0), reader, true)
+	g = collectGate(t, gateResults(0), reader)
 	capE, ttl = g.DecodeQueueFeed()
 	assert.Equal(t, [2]float64{20, 20}, [2]float64{capE, ttl})
 	assert.Equal(t, domain.ParamCluster, g.EPP(domain.RoleDecode).Stages[0].Cap.Source)
 
 	// No reader: what the metrics say, no TTL.
-	g = collectGate(t, gateResults(0), nil, true)
+	g = collectGate(t, gateResults(0), nil)
 	capE, ttl = g.DecodeQueueFeed()
 	assert.Equal(t, [2]float64{0, 0}, [2]float64{capE, ttl})
 }
@@ -338,7 +338,7 @@ func TestCollectRouterGate_UnsetTTLFollowsTheVersionRead(t *testing.T) {
 		} else {
 			results[registration.QueryRouterEPPInfo].Values[0].Labels["build_ref"] = tc.build
 		}
-		g := collectGate(t, results, gateReader(t, objs, interceptor.Funcs{}), true)
+		g := collectGate(t, results, gateReader(t, objs, interceptor.Funcs{}))
 		e := g.EPP(domain.RoleDecode)
 		require.NotNil(t, e, tc.image)
 		assert.Equal(t, domain.ParamCluster, e.TTLSeconds.Source, tc.image)

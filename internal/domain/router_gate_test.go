@@ -42,11 +42,11 @@ func TestRouterGateFill_TheHigherSourceWins(t *testing.T) {
 
 func TestRouterGateWithDefaults_SaysWhy(t *testing.T) {
 	g := RouterGate{EPPs: []EPPGate{{Role: RouterRoleSingle,
-		Read: ConfigRead{Outcome: ReadForbidden, Verb: "get", Resource: "configmaps", Namespace: "ns", Name: "cfg"}}}}.WithDefaults()
+		Read: ConfigRead{Outcome: ReadForbidden, Verb: "get", Resource: "configmaps", Namespace: "team-a", Name: "cfg"}}}}.WithDefaults()
 	e := g.EPPs[0]
 	assert.Equal(t, Param[float64]{Value: DefaultGateTTLSeconds, Source: ParamDefault,
-		Note: "read forbidden: get configmaps cfg in ns ns; the router's default at v1.0.0"}, e.TTLSeconds)
-	assert.Equal(t, "default (band; read forbidden: get configmaps cfg in ns ns; the router's default at v1.0.0)", e.TTLSeconds.SourceWords())
+		Note: "read forbidden: get configmaps cfg in ns team-a; the router's default at v1.0.0"}, e.TTLSeconds)
+	assert.Equal(t, "default (band; read forbidden: get configmaps cfg in ns team-a; the router's default at v1.0.0)", e.TTLSeconds.SourceWords())
 	assert.Equal(t, DefaultRouterVersion, e.Version.Value)
 	require.Len(t, e.Stages, 1)
 	assert.Equal(t, DetectorUtilization, e.Stages[0].Detector.Value)
@@ -101,7 +101,7 @@ func TestRouterGateLines(t *testing.T) {
 	g := decodeGate(20, 20, ParamCluster)
 	g.Layout = pstr(RouterLayoutCoordinated, ParamMetric)
 	lines := g.Lines()
-	var words []string
+	words := make([]string, 0, len(lines))
 	for _, l := range lines {
 		words = append(words, l.Words())
 	}
@@ -119,8 +119,8 @@ func TestRouterGateLines(t *testing.T) {
 func TestConfigReadWords(t *testing.T) {
 	assert.Empty(t, ConfigRead{Outcome: ReadOK}.Words())
 	assert.Empty(t, ConfigRead{}.Words())
-	assert.Equal(t, "read notfound: list pods in ns ns (no Pod)",
-		ConfigRead{Outcome: ReadNotFound, Verb: "list", Resource: "pods", Namespace: "ns", Detail: "no Pod"}.Words())
+	assert.Equal(t, "read notfound: list pods in ns team-a (no Pod)",
+		ConfigRead{Outcome: ReadNotFound, Verb: "list", Resource: "pods", Namespace: "team-a", Detail: "no Pod"}.Words())
 }
 
 // The TTL a configuration leaves unset follows the router's version: 60 s
