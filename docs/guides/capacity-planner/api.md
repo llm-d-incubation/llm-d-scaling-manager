@@ -606,7 +606,7 @@ source with no prefill variant is sized too, its pods counted in
 | `lead` | the source's | Each role's scale-up lead time, seconds: `{"prefill": 180, "decode": 90}`. A role left out takes the source's: where the inputs carry `fleet.<role>.startLead`, the controller's interval (`detectionSeconds`) plus the larger of `startSeconds` and `startLead.startP90Seconds` plus `warmUpSeconds`; else the start time the source learned (`fleet.<role>.startSeconds`); else 0. An asked lead is the whole lead. |
 | `minRequests` | 30 | A bucket with fewer requests is `tooLittleData`, not sized. |
 | `experimentalModels` | false | Require the experimental TTFT and TPOT models the inputs were resolved with (`ttftModel`, `tpotModel` in `POST /v1/inputs`, the class table's choice, or a server started with `--experimental-ttft=v2` or `--experimental-tpot=v2`): inputs resolved with no model are refused (400). Left false, the plan is priced with whatever models the inputs carry all the same, as a plan and a size on those inputs are, so the day plan, the fleets table and the What-if agree; with none, the planner's own. `classicModels: true` prices it with the planner's own whatever the inputs carry; asked with `experimentalModels`, it is refused (400). Where the TTFT model prices a TTFT the planner refuses, prefill is sized on it, each such bucket's `limit` flagged `RankMixtureTTFT`. Where a model prices a target the plan asks, each bucket is sized at its own rate and at its own request shape, read over a window around it of at least 16000 requests and an hour (at most 2 hours; `shape.model` gives the window and its mean prompt and computed tokens and computed-token p90, and `shape.promptTokens` and `outputTokens` are then the window's): the TTFT model draws from that window's prompt and computed-token histograms, so a bucket's own prefix hit is priced; the TPOT model keeps its ratio at the window's output lengths, around the planner's mean at the bucket's own. A bucket whose shape lies outside what the TTFT model's fit steps served (mean prompt or computed tokens outside their rate-weighted 5th to 95th percentile, or a computed-token p90 above the largest step's) is sized at the window's shape, flagged `WindowShape` and `ShapeOutsideFit` (`shape.model.outsideFit` says which and the range); one whose window cannot reach 16000 requests is too, flagged `WindowShape` and `ShapeFewRequests`; a note counts each. A bucket at a stated shape or term is the planner's own, and the TPOT model prices a p90 or p95 target, not the mean; a note says, per model, why each bucket it did not price is the planner's. |
-| `controllerReplay` | none | Replay mode only: also return what the controller, replayed over the recording played back, ordered. `shipped` runs it with its defaults; `planner` with the planner's switches. Anything else is a 400. See [the replayed controller](#the-replayed-controller). |
+| `controllerReplay` | none | Replay mode, or a Prometheus source: also return what the controller, replayed over the recording played back or over the Prometheus window, ordered. `shipped` runs it with its defaults; `planner` with the planner's switches. Anything else is a 400. See [the replayed controller](#the-replayed-controller). |
 
 A term the source cannot price at any rate is not a bucket's refusal. The plan
 probes each shape once at one replica a role: a TPOT it cannot price
@@ -643,7 +643,7 @@ bucket when the stated length lies outside what the buckets observed.
 | `searched` | How many fleets the plan priced. |
 | `ttftModel`, `tpotModel` | With `experimentalModels`, each model as the inputs fitted it (as in `POST /v1/inputs`), `abstained` saying why one priced nothing; a note counts the buckets each priced. Absent otherwise. |
 | `models` | Which TTFT and TPOT models priced the plan, and why: the inputs' `models`. |
-| `controllerReplay`, `buckets[].controllerReplayed`, `buckets[].controllerReplayedWarmUp` | Replay mode, where the request asks for `controllerReplay`: what the replayed controller ordered. See [the replayed controller](#the-replayed-controller). Absent otherwise. |
+| `controllerReplay`, `buckets[].controllerReplayed`, `buckets[].controllerReplayedWarmUp` | Replay mode or a Prometheus source, where the request asks for `controllerReplay`: what the replayed controller ordered. See [the replayed controller](#the-replayed-controller). Absent otherwise. |
 | `refused[]` | Every term the source cannot price at any rate, and the busiest bucket refused beside a gap (term `window`), with `role`, `term` (`ttft`, `tpot`, `decodeKnee`, `fleet`, or `window` for the busiest bucket refused `WindowGapAtPeak`), `reason`, `detail`, `hint` (what to do), `effect` (what the plan did instead) and `buckets`. Empty when every term priced. |
 | `lead`, `buckets[].held`, `hours[].held`, `summary.heldReplicaHours`, `summary.heldGpuHours` | With a scale-up lead for either role: `lead.prefill` and `lead.decode` (`seconds`, `source`: `request`, `learned`, `seeded` or `none`, and for a lead from the source's start, `terms`: `detectionSeconds`, `startSeconds` with `startStatistic` `p90` or `estimate`, and `warmUpSeconds`); a bucket's `held`, each role's most need over the bucket and every bucket that starts within the role's lead after it ends (a bucket not sized can hold the replicas of one after it); an hour's, each role's most held over its buckets; and the held replica-hours and GPU-hours, each scale-up's replicas counted from one lead before their bucket. All absent with no lead, but `lead` is present when one is asked, even at 0. |
 | `notes` | What it does not price: the steady state each bucket is sized at, the scale-up lead it holds ahead, and the prefix hit rate `shape.prefixHitRate` shows, the decode rows', which is not a hit of the prefill pods: a bucket's whole prompt is netted by the prefill pods' computed-token hit, and with the replay's `slo-ttft-prefix-attention` switch on its prefill work is the prompt those pods computed over the bucket's own cycles (the window's where `shape.model` gives the lengths), as a backtest's step's is. A note names the source's gaps when its cycles do not cover its span. |
@@ -855,8 +855,18 @@ replays asked for last; one asked again is read, not replayed again. On a
 replay to the end with the controller as shipped, and about 24 seconds with
 the planner's recipe.
 
-A day plan of any other source, or from a server not in replay mode, has
-`status` `unavailable`. The replay's figures are kept in memory only; the
+On a Prometheus source the server replays the controller over the window
+the inputs read, in the background, once per inputs id, switch set and SLO
+(the last 8 kept). `caughtUp` is false until it reaches the window's end.
+It reads the window's recording the inputs captured, kept for the last two
+windows, so Prometheus is not read again. A window that carries the
+controller's own series has `status` `unavailable`: the replay is never
+mixed with them. A replay that cannot open the window, finds no cycle of the
+model, decides nothing, or runs past `--plan-budget` has `status` `failed`,
+no `buckets[].controllerReplayed`, and `detail` says why.
+
+A day plan of a recording not played back, or of a recording from a server
+not in replay mode, has `status` `unavailable`. The replay's figures are kept in memory only; the
 planner serves no `/metrics`, so no scrape sees them.
 
 ## The self-check

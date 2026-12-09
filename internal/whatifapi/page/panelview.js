@@ -12,9 +12,10 @@
 // before the share and limits, llmsm_replicas_provided after), as the
 // source carries them (dayplan buckets[].controller), labelled "controller"
 // live and "controller (recorded)" from a recording. In replay mode, on a
-// recording that has none, they are the controller replayed over it at the
-// page's SLO (dayplan buckets[].controllerReplayed): an SLO change replays
-// it again, and the charts say re-pricing until it reaches the cursor.
+// recording that has none, and on a live Prometheus window that has none,
+// they are the controller replayed over it at the page's SLO (dayplan
+// buckets[].controllerReplayed): an SLO change replays it again, and the
+// charts say re-pricing until it reaches the cursor or the window's end.
 // Elsewhere, where the source has none, both are the planner's and say so. The latency at Planned and at
 // Needed is the planner priced at those counts (POST /v1/plan), and the
 // controller's own prediction (llmsm_slo_predicted_*) is drawn where the
@@ -883,8 +884,7 @@ const pv = {sources: null, inputs: null, slo: null, sloSet: false, mode: "reques
 // pvCtlSet is the switch set the day plan asks the replayed controller for
 // on inputs: none where the source carries the controller's own figures.
 function pvCtlSet(inputs) {
-  const name = inputs && inputs.source ? inputs.source.name : "";
-  return panelWantsReplay(inputs, pv.ctlOwn[name]) ? pv.ctlSet : "";
+  return panelWantsReplay(inputs, pv.ctlOwn[panelSourceKey(inputs)]) ? pv.ctlSet : "";
 }
 
 // pvStore is the browser storage the choice of lines is remembered in: it
@@ -1094,7 +1094,7 @@ async function pvReadLive(sloOnly) {
 // (pvPollReplay).
 function pvTakeDay(d, inputs) {
   pv.day = d;
-  if (panelDayOwnController(d) && inputs.source) pv.ctlOwn[inputs.source.name] = true;
+  if (panelDayOwnController(d) && inputs.source) pv.ctlOwn[panelSourceKey(inputs)] = true;
   const pending = panelLive(d, null, {}).pending;
   for (const id of ["pvrep-prefill", "pvrep-decode"]) { const b = document.getElementById(id); if (b) b.classList.toggle("repricing", pending); }
   pvRenderLive();
@@ -1137,6 +1137,8 @@ function pvLiveNow() {
   // The policy's own SLO, which the replayed controller's note says the
   // page's replaced (panelReplaySLONote).
   if (live) live.policy = (pv.inputs && pv.inputs.policy) || null;
+  // What the controller was replayed over, which its note names.
+  if (live) live.sourceKind = pvSourceKind();
   return live;
 }
 

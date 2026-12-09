@@ -31,6 +31,8 @@ const {panelLive, panelTrafficCharts, panelLatencyChart, panelLatencyNow, panelP
   pvSLO, pvModels, pvWiStart, pvWiMix, pvKpis} = ctx;
 // panelLimit is read apart, so a page without it fails its checks, not the run.
 const panelLimit = typeof ctx.panelLimit === "function" ? ctx.panelLimit : () => ({});
+// panelSourceKey too: a page without it fails the live-window checks.
+const panelSourceKey = typeof ctx.panelSourceKey === "function" ? ctx.panelSourceKey : () => "";
 const [PANEL_REPLAYED, PANEL_WARMUP_NOTE, PANEL_CONTROLLER_SET_KEY] = ["PANEL_REPLAYED", "PANEL_WARMUP_NOTE", "PANEL_CONTROLLER_SET_KEY"].map(k => vm.runInContext(k, ctx));
 const pvState = vm.runInContext("pv", ctx);
 const PANEL_PRESETS = vm.runInContext("PANEL_PRESETS", ctx);
@@ -519,14 +521,28 @@ try {
   // in the day plan; remembered where the store works.
   const recIn = {inputsId: "i1", source: {kind: "recording", name: "r.jsonl.gz"}, fleet: {decode: {}}};
   const promIn = {inputsId: "i2", source: {kind: "prometheus", namespace: "ns"}, fleet: {decode: {}}};
-  check("chooser: a recording asks for the replay", panelWantsReplay(recIn, false) && !panelWantsReplay(promIn, false) && !panelWantsReplay(recIn, true));
+  check("chooser: a recording and a live window ask for the replay, unless they carry the controller's own", panelWantsReplay(recIn, false) && panelWantsReplay(promIn, false) &&
+    !panelWantsReplay(recIn, true) && !panelWantsReplay(promIn, true));
   check("chooser: the day plan carries the set", pvDayRequest(recIn, {ttftStat: "p90", ttftT: 1, tpotStat: "p90", tpotT: 0.05}, "planner").controllerReplay === "planner" &&
     !("controllerReplay" in pvDayRequest(recIn, {ttftStat: "p90", ttftT: 1, tpotStat: "p90", tpotT: 0.05}, "")));
   pvState.ctlSet = "planner";
   const askedSet = pvCtlSet(recIn);
   pvState.ctlOwn["r.jsonl.gz"] = panelDayOwnController(both);
-  check("chooser: the panel asks the set chosen, and stops where the recording has its own", askedSet === "planner" && pvCtlSet(recIn) === "" && pvCtlSet(promIn) === "",
-    `${askedSet} ${pvCtlSet(recIn)}`);
+  check("chooser: the panel asks the set chosen, and stops where the recording has its own", askedSet === "planner" && pvCtlSet(recIn) === "" && pvCtlSet(promIn) === "planner",
+    `${askedSet} ${pvCtlSet(recIn)} ${pvCtlSet(promIn)}`);
+  pvState.ctlOwn[panelSourceKey(promIn)] = true;
+  check("chooser: a live window with the controller's own stops asking", pvCtlSet(promIn) === "" && panelSourceKey(promIn) === "prometheus:ns", panelSourceKey(promIn));
+  // The live window replayed: the same label as a recording's, the note
+  // names the window, and a failed replay falls back to the planner's
+  // figure with the reason.
+  const liveRl = Object.assign({}, rl, {sourceKind: "prometheus"});
+  check("live replay: labelled as replayed, the note names the window", panelControllerSource(liveRl, "prometheus") === PANEL_REPLAYED + " · controller with the planner's recipe" &&
+    /replayed over this window/.test(panelControllerReplicasNote(liveRl)), panelControllerReplicasNote(liveRl));
+  const liveFail = JSON.parse(JSON.stringify(hit));
+  liveFail.controllerReplay = {label: "controller (replayed, no quota/inventory)", set: "shipped", status: "failed", detail: "the controller decided nothing at any of the window's 4 cycles", cycles: 4, warmUpCycles: 0, caughtUp: true};
+  const lf = Object.assign(panelLive(liveFail, bt, {}), {sourceKind: "prometheus"});
+  check("live replay: a failed replay keeps the planner's figure and says why", !lf.controller && panelControllerSource(lf, "prometheus") === "planner (controller not on this source)" &&
+    /The controller replay: the controller decided nothing/.test(panelControllerReplicasNote(lf)), panelControllerReplicasNote(lf));
   check("chooser: a day plan with none of the controller's own is told apart", !panelDayOwnController(repDay) && panelDayOwnController(both));
   const chooser = pvCtlChooser(rl);
   check("chooser: both sets offered, the one asked pressed", /data-ctlset="shipped" aria-pressed="false">controller as shipped</.test(chooser) &&

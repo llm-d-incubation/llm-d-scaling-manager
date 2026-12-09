@@ -645,7 +645,7 @@ func (s *Server) handleDayPlan(w http.ResponseWriter, r *http.Request) {
 		// After the cache: the plan is the same as the replay advances,
 		// what the replayed controller has reached is not.
 		if e, ok := s.inputs.get(req.InputsID); ok {
-			body, err = s.withReplayedController(body, e, req.ControllerReplay)
+			body, err = s.withReplayedController(r.Context(), body, e, req.ControllerReplay)
 		}
 	}
 	if err != nil {

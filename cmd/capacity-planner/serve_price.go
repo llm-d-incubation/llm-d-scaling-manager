@@ -76,6 +76,9 @@ type servedSources struct {
 	sloTTFT, sloTPOT *whatifapi.PolicyObjective
 	// states is the replays kept (serve_states.go).
 	states stateCache
+	// windows is the Prometheus windows last captured, which the
+	// controller is replayed over (serve_controller.go).
+	windows windowCache
 }
 
 // apiError is a CLI error as the API's: a usage or input error is the
@@ -174,6 +177,7 @@ func (s *servedSources) resolveAt(ctx context.Context, req whatifapi.InputsReque
 		return nil, nil, hidePath(apiError(err), hide, info.Name)
 	}
 	if o := f.captured; o != nil {
+		s.windows.keep(f.window.namespace, o.from, o.to, data.data)
 		info.Prometheus = redactedURL(f.window.prometheus)
 		info.From, info.To = &o.from, &o.to
 	}

@@ -543,10 +543,24 @@ function panelSaveControllerSet(store, set) {
 }
 
 // panelWantsReplay says whether a day plan of inputs asks for the
-// replayed controller: on a recording, unless a day plan of it already
-// carried the controller's own figures (own).
+// replayed controller: on a recording or a live Prometheus window, unless a
+// day plan of it already carried the controller's own figures (own).
 function panelWantsReplay(inputs, own) {
-  return !!(inputs && inputs.source && inputs.source.kind === "recording") && !own;
+  const kind = inputs && inputs.source && inputs.source.kind;
+  return (kind === "recording" || kind === "prometheus") && !own;
+}
+
+// panelSourceKey names the source of inputs for what the panel remembers of
+// it: a recording by its name, a live window by its namespace.
+function panelSourceKey(inputs) {
+  const s = (inputs && inputs.source) || {};
+  return s.kind === "prometheus" ? "prometheus:" + ((inputs && inputs.namespace) || s.namespace || "") : s.name || "";
+}
+
+// panelReplayedOver is what the controller was replayed over, in words: the
+// live window, or the recording.
+function panelReplayedOver(live) {
+  return live && live.sourceKind === "prometheus" ? "window" : "recording";
 }
 
 // panelDayOwnController says a day plan carries the controller's own
@@ -1308,8 +1322,8 @@ const PANEL_CONTROLLER_NOTE = panelControllerLatencyNote(null);
 // replicas (llmsm_replicas_suggested and _provided) on live's source.
 function panelControllerReplicasNote(live) {
   if (live && live.controller && live.replayed) {
-    return (live.pending ? panelRepricingNote(live.replay) : "") +
-      "Needed and Planned: the controller replayed over this recording, " + panelControllerSetLabel(live.replay) +
+    return (live.pending ? panelRepricingNote(live.replay, panelReplayedOver(live)) : "") +
+      "Needed and Planned: the controller replayed over this " + panelReplayedOver(live) + ", " + panelControllerSetLabel(live.replay) +
       panelReplaySLONote(live.replay, live.policy) +
       " (X before the share and limits, Y after); it has no quota, node inventory, scale targets or router source, and uses the default variant cost." +
       " Needed keeps the controller's release hysteresis: a replica goes only once demand falls under the scale-down boundary, so on a flat or falling load Needed can sit above the planner's demand-sized line." +
@@ -1367,9 +1381,9 @@ function panelReplaySLONote(replay, policy) {
 // panelRepricingNote is what the replica note opens with while the
 // controller is replayed at a new SLO toward the cursor: how far it has
 // got, and that the buckets past it fill in as it reaches them.
-function panelRepricingNote(replay) {
+function panelRepricingNote(replay, over) {
   const through = replay && replay.through ? " through " + new Date(replay.through).toISOString().slice(11, 16) + " UTC" : "";
-  return "Re-pricing at the new SLO: the controller is replayed again from the recording's first cycle, " + ((replay && replay.cycles) || 0) +
+  return "Re-pricing at the new SLO: the controller is replayed again from the " + (over || "recording") + "'s first cycle, " + ((replay && replay.cycles) || 0) +
     " cycles so far" + through + "; Needed and Planned fill in as it reaches each bucket. ";
 }
 

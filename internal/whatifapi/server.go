@@ -241,6 +241,9 @@ type Server struct {
 	tpotMinFitSteps int
 	// playback is replay mode's state, nil out of it (Config.Playback).
 	playback *playback
+	// liveCtl is the controller replayed over live windows
+	// (controller_replay_live.go).
+	liveCtl *lru[*liveReplay]
 }
 
 // inputsEntry is a source resolved: its id, the inputs a plan reads its
@@ -327,6 +330,7 @@ func New(c Config) *Server {
 		remainderServer: c.RankMixtureRemainderServer,
 		tpotMinFitSteps: c.TPOTDistMinFitSteps, estimates: c.Estimates}
 	s.playback = s.newPlayback(c.Playback)
+	s.liveCtl = newLiveReplays()
 	return s
 }
 

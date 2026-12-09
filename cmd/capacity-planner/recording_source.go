@@ -38,6 +38,8 @@ type recordingSource struct {
 	// reader that would otherwise read every line in a pass of its own
 	// (learnreplay.ModelCounter).
 	observe func(learnrec.RawEvent)
+	// data is the recording held in memory, nil for a file.
+	data []byte
 	// start is the start line check decoded to check its schema, set once
 	// check passes and nil before: the replay that follows reads it rather
 	// than decoding the line again (learnreplay.ReadOptions.Start).
@@ -46,7 +48,7 @@ type recordingSource struct {
 
 // memoryRecording is the source of a recording held in memory.
 func memoryRecording(data []byte) *recordingSource {
-	return &recordingSource{open: learnreplay.BytesSource(data)}
+	return &recordingSource{open: learnreplay.BytesSource(data), data: data}
 }
 
 // openRecording is the source of the recording file at path. A file that is
