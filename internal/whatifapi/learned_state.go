@@ -7,6 +7,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -40,6 +41,9 @@ type LearnedInfo struct {
 	// learned when the anchor was set. The folds, and the self-check, move
 	// only when the anchor does.
 	FoldsAt int `json:"foldsAt"`
+	// Replaced, on an import's answer, is the state the import replaced,
+	// nil where the window held none.
+	Replaced *LearnedReplaced `json:"replaced,omitempty"`
 }
 
 // LearnedAnchorCap is the longest span a live window's state learns over:
@@ -62,8 +66,41 @@ type LearnedStates interface {
 	ExportState(ctx context.Context, namespace, model string) ([]byte, string, error)
 	// ImportState loads a state file, checked before it is used (the
 	// Resolver's own refusals are InputErrors), for the model asked (""
-	// any).
-	ImportState(ctx context.Context, file []byte, model string) (LearnedInfo, error)
+	// any). A file older than the state the window holds (its span ends
+	// earlier, or as late with fewer cycles) is refused with a
+	// NewerStateError unless replaceNewer is set; then it replaces it, and
+	// LearnedInfo.Replaced says what went.
+	ImportState(ctx context.Context, file []byte, model string, replaceNewer bool) (LearnedInfo, error)
+}
+
+// LearnedReplaced is the state an import replaced: where its span ended
+// and its cycles, and whether it was newer than the one loaded.
+type LearnedReplaced struct {
+	To     time.Time `json:"to"`
+	Cycles int       `json:"cycles"`
+	Newer  bool      `json:"newer"`
+}
+
+// ReasonNewerState is the reason of a 409 on POST /v1/state/import: the
+// window holds a newer state than the file; StateReplaceNewerParam=true
+// replaces it all the same.
+const ReasonNewerState = "NewerStateHeld"
+
+// StateReplaceNewerParam is the query parameter of POST /v1/state/import
+// that confirms replacing a newer state with the older file.
+const StateReplaceNewerParam = "replaceNewer"
+
+// NewerStateError refuses a state file older than the state the window
+// holds: answered 409 with ReasonNewerState. Held and File are the two
+// spans' ends and cycles.
+type NewerStateError struct {
+	Held, File LearnedReplaced
+}
+
+func (e NewerStateError) Error() string {
+	return fmt.Sprintf("the window holds a newer learned state (%d cycles to %s) than this file (%d cycles to %s): "+
+		"not replaced; import again with %s=true to replace it",
+		e.Held.Cycles, e.Held.To.UTC().Format(time.RFC3339), e.File.Cycles, e.File.To.UTC().Format(time.RFC3339), StateReplaceNewerParam)
 }
 
 // StateImportPath is the path a learned state is imported at. With
@@ -117,9 +154,16 @@ func (s *Server) handleStateImport(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, fmt.Errorf("request body: %w", err))
 		return
 	}
+	replace := false
+	if v := r.URL.Query().Get(StateReplaceNewerParam); v != "" {
+		if replace, err = strconv.ParseBool(v); err != nil {
+			writeError(w, http.StatusBadRequest, fmt.Errorf("%s=%q, want true or false", StateReplaceNewerParam, v))
+			return
+		}
+	}
 	// Loading replays the recording the file holds.
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(s.longDeadline))
-	info, err := l.ImportState(r.Context(), body, strings.TrimSpace(r.URL.Query().Get("model")))
+	info, err := l.ImportState(r.Context(), body, strings.TrimSpace(r.URL.Query().Get("model")), replace)
 	if err != nil {
 		writeErr(w, err)
 		return

@@ -323,7 +323,8 @@ again. The answer is the one a full replay from the anchor gives.
   that directory replays it before it answers the window. It then asks
   Prometheus only for the cycles after the cached end.
 - **Export and import.** `GET /v1/state/export` saves the state of the
-  window read last (`namespace` and `model` pick another). `POST
+  window read last (`namespace` and `model` pick another; `model` is the
+  model the inputs name, such as `org/name`, URL-encoded). `POST
   /v1/state/import`, or `serve --state-file FILE`, loads one. Before it is
   used, a file is checked: it is refused when it was learned by another
   planner version, from another Prometheus, for another model or a namespace
@@ -332,6 +333,12 @@ again. The answer is the one a full replay from the anchor gives.
   refused is a 400 that says why, with a line on stderr, and the window is
   learned cold. With `--auth=kubernetes`, an import is `post` on
   `/whatif/v1/state/import`.
+- **An import never silently goes back.** A file older than the state the
+  window holds (its span ends earlier, or as late with fewer cycles) is a
+  409 with `reason` `NewerStateHeld`, and the window keeps its own state.
+  Import again with `replaceNewer=true` to replace it. A loaded import's
+  answer carries `replaced` (`to`, `cycles`, `newer`) when the window held
+  a state before.
 
 `source.learned` says which state answered: `warm` (carried from an earlier
 read, fed only the cycles since) or not (learned from the anchor in this
