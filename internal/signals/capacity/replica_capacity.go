@@ -106,6 +106,11 @@ type ReplicaCapacity struct {
 	// shape's window -- the two fields above describe the measured window
 	// that was NOT used, and are left alone so they stay honest about it.
 	SaturatedThroughputDerived bool
+	// SaturatedThroughputClassPrior is set when the derived figure was
+	// priced on the decode class prior (saturation.SwitchDecodeClassPrior):
+	// the queue's drain price then reads the replicas' first read at the
+	// batch cap over it, never under it.
+	SaturatedThroughputClassPrior bool
 	// SaturatedThroughputLineBorrowed is set when the ITL(k) model the derived
 	// figure came from was BORROWED from a sibling variant that shares this
 	// one's engine configuration, rather than fitted from this variant's own

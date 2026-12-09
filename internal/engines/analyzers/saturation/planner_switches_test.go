@@ -21,6 +21,8 @@ import (
 
 // TestPlannerSwitches_OffFromTheConstructor holds the planner-only
 // switches off in a new analyzer: the controller's behaviour is P1's.
+// SwitchTPOTAnalyticTail left the list when decode C39 was made final
+// (TestDecodeC39Readers_OnFromTheConstructor).
 func TestPlannerSwitches_OffFromTheConstructor(t *testing.T) {
 	a := NewSaturationAnalyzer(capacity.NewStore())
 	fields := a.switchFields()
@@ -32,7 +34,7 @@ func TestPlannerSwitches_OffFromTheConstructor(t *testing.T) {
 		SwitchITLBatchTerm, SwitchPrefillVPOccupancyPlateau, SwitchPrefillVPPromptCoverage, SwitchPrefillVPLoneRate, SwitchPrefillVPServiceLine, SwitchPrefillHitAtCount,
 		SwitchPrefillFLoadCurve, SwitchStepBudgetPromptReading, SwitchQueueDrainFluidAfterStart, SwitchITLLineRowWeighted, SwitchITLLineMeanFillSEGate,
 		SwitchFloorTrustOnShrinkingQueue, SwitchShareSplitCappedBacklog, SwitchStartKeepsAdmittedStarts, SwitchITLFloorCapsLearnedB, SwitchRoleWiseScaleDown, SwitchDecodeAtPlannerFill,
-		SwitchDecodeFallbackLine, SwitchDecodeFallbackBandByClass, SwitchDecodeClassPrior, SwitchTPOTAnalyticTail,
+		SwitchDecodeFallbackLine, SwitchDecodeFallbackBandByClass, SwitchDecodeClassPrior,
 		SwitchPrefillLawShortGate, SwitchDecodeClassPriorStacked,
 		SwitchPlannerKVAtSaturation, SwitchCapAtCPU, SwitchCapAtKVTransfer, SwitchPlannerKVTransfer, SwitchKVResidentOwnContext, SwitchStepBudgetDecodeReading} {
 		require.Contains(t, fields, name)

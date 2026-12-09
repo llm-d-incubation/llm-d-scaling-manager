@@ -24,11 +24,14 @@ func tpotPolicy(percentile int) *config.ScalingPolicy {
 		Target: config.SLODuration{Duration: 30 * time.Millisecond}, Percentile: config.SLOPercentile(percentile)}}}
 }
 
-// The switch is registered, off from the constructor, and on in the
-// planner's replay (learnreplay's own test holds the latter).
-func TestTPOTAnalyticTail_SwitchOffFromConstructor(t *testing.T) {
+// The switch is registered, on from the constructor as in the planner's
+// replay (learnreplay's own test holds the latter), and can be turned off.
+func TestTPOTAnalyticTail_SwitchOnFromConstructor(t *testing.T) {
 	assert.Contains(t, ReplaySwitchNames(), SwitchTPOTAnalyticTail)
-	assert.False(t, New(nil, nil).SwitchValues()[SwitchTPOTAnalyticTail])
+	assert.True(t, New(nil, nil).SwitchValues()[SwitchTPOTAnalyticTail])
+	off := New(nil, nil)
+	require.NoError(t, off.SetSwitchesForReplay(map[string]bool{SwitchTPOTAnalyticTail: false}))
+	assert.False(t, off.SwitchValues()[SwitchTPOTAnalyticTail])
 	assert.Equal(t, saturation.SwitchTPOTAnalyticTail, SwitchTPOTAnalyticTail,
 		"one LLMSM_ANALYZER_SWITCHES entry sets the sizing and the observed figures alike")
 }
@@ -40,6 +43,7 @@ func TestTPOTAnalyticTail_MeanTarget(t *testing.T) {
 	vs := domain.VariantReplicaState{VariantName: "decode"}
 
 	a := New(nil, nil)
+	require.NoError(t, a.SetSwitchesForReplay(map[string]bool{SwitchTPOTAnalyticTail: false}))
 	got, analytic := a.tpotMeanTarget(tpotPolicy(95), domain.AnalyzerInput{}, vs, fleet, itl.Reading{}, line, capTokens, nil, 0.030)
 	assert.False(t, analytic, "off: the percentile is priced as a mean")
 	assert.Equal(t, 0.030, got)

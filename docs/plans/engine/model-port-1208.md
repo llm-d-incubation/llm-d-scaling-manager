@@ -521,3 +521,97 @@ is reset to `165ee773d`, empty diff):
 
 **Did not run:** envtest, e2e, the cluster, whatif and whatifapi (not touched). Not done: no test drives the
 window through `Analyze`; the test builds the admission as `analyze.go` does.
+
+## 12. The analytic tail on; the class prior floored at what is measured (2026-12-09)
+
+Branch `feat/cl1-c36`: `cfcf01826` -> `5b8754413` (the export vocabulary), `93a607c48` (the tail on), `cb462ea7b` (the class prior floored at what is measured), and the docs commit adding this section. Not pushed.
+
+**Switches.** `slo-tpot-analytic-tail` (saturation and slo) is on from the constructors, as in the planner's
+replay; it moves no learner golden, since no golden policy states a TPOT percentile. `decode-at-planner-fill` and
+`decode-class-prior` stay off in the controller (user decision, 2026-12-09): the controller starts from a stable
+window in which it does not scale its current replicas down, so a count that overshoots at the start is never
+taken back.
+
+**What the planner fill did on, and why it stays off.** On from the constructor it moved 48 learner goldens in 9
+fixtures, every one toward more decode replicas (no replica proxy fell, `NeedsScaleUp` only false to true). The
+sizing round trip's ratchet failed: the controller's decode count moved one replica over the smallest count that
+meets the target on more buckets (ols-sweep over 1 -> 4, ols-sweep-slo-restart 0 -> 3, ttft-staircase-b-on
+6 -> 9; the measured crossing's over 0 -> 3, 0 -> 4, 2 -> 5), with no under share growing. That is the overshoot
+the user ruled out. With it off the goldens and the ratchet are unchanged.
+
+**Tests.** `TestDecodeC39Readers_OnFromTheConstructor` (saturation) holds the tail on and the fill and the prior
+off; the slo `TestTPOTAnalyticTail_SwitchOnFromConstructor` holds the tail on. Both fail on `cfcf01826`'s
+constructors. `TestTPOTAnalyticTail_SizesAtTheMeanThatMeetsThePercentile` and the slo `TestTPOTAnalyticTail_MeanTarget`
+pin the tail off in their off arms; `TestPlannerSwitches_OffFromTheConstructor` no longer lists it. The golden
+switch table names the tests that hold the tail.
+
+**The export's vocabulary.** With the fill on, a decode variant's `K2Source` reads `planner-fill`, which the
+learned-state export's vocabulary did not hold, so `learnreplay.Export` of a recording the fill priced wrote
+nothing (`TestEngine_TheLiveWorkloadWinsOverTheFlags` failed with the fill on). The word is added (a bug fix, no
+switch); the fill is on in the planner and may be turned on in a controller.
+
+**The class prior's restart overshoot.** The probe's engine states no MoE, so its class is `unknown`: ratio
+2.8006, mu band factor 1.711. Its true line is B 0.119, A 0.6. A controller restarted with no snapshot has no line
+and none to borrow, so the prior prices decode from its first cycle, anchored at the latest readings: at fill 0.594
+(before the step) the prior line is A 0.500, B 0.1785, ITL 0.518 at the pricing fill 0.68 against a true 0.527; at
+0.95 (saturated) A 0.527, B 0.188, ITL 0.547. The line is within 4 %; the division by 1.711 prices mu at 0.56 to
+0.59 of the truth, 29 to 30 replicas for a need of 17 before any queue term. Nothing measured stopped it: on the
+cycle the step saturates the replicas the restarted process has no reading of its own, `useDerived` takes the
+derived figure while the own reading has fewer than 2 samples, and the drain price's growing region took the
+minimum of the floor's mu and the first read.
+
+**The fix** (no switch; the prior stays off). A figure on the class prior never orders below a measured rate of the
+variant's own:
+- `classPriorMu` marks its figure `whatif.DerivedMu.FloorAtMeasured`, and `pricedDerivedRate` prices it at the
+  higher of the figure and the variant's own reading, however thin;
+- the floor's term reads such a figure raised to the role's first read at the batch cap, haircut as before two
+  readings (`classPriorAtFirstRead`, `capacity.ReplicaCapacity.SaturatedThroughputClassPrior`);
+- the drain price's growing region takes the higher of the floor's mu and the haircut first read for such a role,
+  not the lower.
+
+Peaks of the restart before the step (need 17, ceiling 1.5 need + 1 = 26.5), prior on, in
+`TestClosedLoopProbe_AClassPriorRestartBeforeALoadStepStaysUnderTheCeiling`:
+
+| Start | Prior off | Prior on, before the fix (negative control) | Prior on, fixed |
+| --- | --- | --- | --- |
+| default | 30 | 44 | 26 (15 s under need, off 0 s) |
+| 15 s | 23 | 31 | 24 |
+| 90 s | 23 | 41 | 25 |
+| 463 s | 24 (final 23, over the bound) | 38 | 27 (final 17) |
+
+At 463 s the fixed run peaks one replica over the ceiling, and ends at need where the run with the prior off ends
+over the bound; the test asserts the ceiling below `learnertest.ColdStart`, and at 463 s a final no higher than
+the prior off and a peak at most one over the ceiling. The first two fix steps alone (the reading floor and the
+drain) moved only the default start (44 -> 31): the order is placed on the step's first cycle, by the floor's term.
+
+**With the fix, the prior on from the constructor** (diag tree only, never committed; cluster runner, `go test -v`
+of saturation): 12 failures, 8 top-level. Two are the default's own tests (`TestPlannerSwitches_OffFromTheConstructor`,
+`TestDecodeC39Readers_OnFromTheConstructor`). Four state the prior-off behaviour and would
+need pinning (`TestClosedLoopProbe(AtStarts)_AControllerRestartBeforeALoadStepSettlesAtNeed`'s negative controls,
+`TestQueueDrain_StartProbesOnAndOff`'s controls, `TestITLAdaptiveBandFloor_ALowFillFleetLearnsItsLine`,
+`TestServiceRateSignal_NoLineButSamples`, which reads a derived figure where there is no line). Two are real: the
+restart probe at the 463 s start peaks 27 against 24 without the restart, and `TestLearnerProperties`
+`liveness/floor/closed-loop-restart-before-step-start-15s` (direct routing) peaks 28 over the ceiling 26.5
+("a new failure. Fix the learner"). So the prior stays off; the fix narrows its overshoot but does not clear it.
+
+**Verified** on the committed tree (the three code commits; the diff from `cfcf01826` is byte-identical to the
+tree checked). On a WSL LF clone (`~/work-sw1209b`, GOMAXPROCS 4, GOMEMLIMIT 6GiB): gofmt 0 of 2911 files, `make
+build` rc 0 with no file changed by it, golangci-lint 2.9.0 0 issues, `make learner-goldens-check` rc 0 (no golden
+moved). The suites on the cluster runner (`go test -v`, run `sw1209b-c1-suites`):
+
+| Package | Specs | Tests passed | Skipped | Failed |
+| --- | --- | --- | --- | --- |
+| internal/signals/itl | 157 of 157 | 145 | 0 | 0 |
+| internal/signals/whatif | 78 of 78 | 735 | 0 | 0 |
+| internal/signals/capacity | 109 of 109 | 155 | 0 | 0 |
+| analyzers/saturation | 489 of 489 | 1045 | 0 | 0 |
+| analyzers/slo | 113 of 113 | 285 | 0 | 0 |
+| internal/whatifapi | - | 444 | 0 | 0 |
+| analyzers/learnreplay | - | 343 | 1 (`TestOnlineLatency_ReplayCoverage`, as before) | 0 |
+| cmd/capacity-planner | - | 630 | 0 | 0 |
+
+`TestGoldens_TheSwitchRuns` and `TestEngine_TheLiveWorkloadWinsOverTheFlags` pass; the sizing round trip's ratchet
+passes unchanged. The fixed restart probe's peaks in that run: 26, 24, 25 and 27, as in the table above. Negative
+control: the same test on the tree before the fix fails all four starts (44, 31, 41, 38).
+
+**Did not run:** envtest, e2e, a live GPU run (the cluster runner ran only the Go suites, CPU only).

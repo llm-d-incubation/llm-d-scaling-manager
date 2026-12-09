@@ -20,8 +20,8 @@ import (
 // The SLO analyzer's switch of the same name (slo.SwitchTPOTAnalyticTail)
 // prices its observed figures the same way; one LLMSM_ANALYZER_SWITCHES
 // entry sets both. Off, a percentile objective is sized as a mean of its
-// target, lenient by R_q. Off from the constructor until a live GPU run
-// validates it; on in the capacity planner's replay
+// target, lenient by R_q. On from the constructor since decode C39 was made
+// final (2026-12-09), and in the capacity planner's replay
 // (learnreplay.PlannerSwitches).
 const SwitchTPOTAnalyticTail = "slo-tpot-analytic-tail"
 

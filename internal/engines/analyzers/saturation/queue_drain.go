@@ -442,6 +442,10 @@ type drainContext struct {
 	// minServedShare is the least share of the floor's mu what the queued
 	// replicas complete may price at (MuChoice.MinMeasuredOfDerived).
 	minServedShare float64
+	// classPrior is the roles whose floor mu is priced on the decode class
+	// prior (capacity.ReplicaCapacity.SaturatedThroughputClassPrior): the
+	// growing region reads the first read over it, not under it.
+	classPrior map[string]bool
 }
 
 // newDrainContext is the drain price's view of a cycle. A lambda that is not
@@ -571,7 +575,14 @@ func (a *SaturationAnalyzer) priceDrain(namespace, modelID, role string, d drain
 						out.arrival = max(out.arrival, t.completed+out.growth)
 					}
 				}
-				if d.mu0 > 0 {
+				switch {
+				case d.mu0 > 0 && c.classPrior[role]:
+					// The class prior's mu is its band's safe end, for a
+					// decode nothing has measured; the first read at the
+					// batch cap is a measurement, haircut as before two
+					// readings, and the higher prices.
+					out.mu = max(out.mu, a.drainHaircut*d.mu0)
+				case d.mu0 > 0:
 					out.mu = min(out.mu, d.mu0)
 				}
 				// A replica with a queue completes as much as it can, so
