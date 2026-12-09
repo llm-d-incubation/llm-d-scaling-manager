@@ -40,13 +40,18 @@ type heldTable struct {
 // it keeps the last floor's B, and no replica ask moves. Three-pods does not
 // move: the cycles it would hold are in a shape change, which ends the hold
 // (heldSlope.floorBGone). No fixture asks for fewer replicas on any cycle.
+// e1's mu is 5.179 where it was 5.270 once a cycle with no resident KV
+// reading prices the last one held (floorReplicaTables says why); e1-tuned's
+// 4.775 where it was 4.783, and c-on's held-off 22.108 where it was 22.135,
+// once the windowed k2 prices a variant from its median and follows only a
+// fall below the fall window at once (saturation/k2_derived_window.go).
 var heldReplicaTables = []heldTable{
-	{"e1", 762, 0, 0, 0, 0, 1439, 1439, 5.270, 5.270},
-	{"e1-tuned", 748, 0, 0, 0, 0, 1387, 1387, 4.783, 4.783},
+	{"e1", 762, 0, 0, 0, 0, 1439, 1439, 5.179, 5.179},
+	{"e1-tuned", 748, 0, 0, 0, 0, 1387, 1387, 4.775, 4.775},
 	{"pd-restart", 233, 0, 0, 0, 0, 830, 830, 6.294, 6.294},
 	{"ttft-staircase-b-off", 289, 64, 0, 0, 0, 283, 283, 21.785, 21.785},
 	{"ttft-staircase-b-on", 289, 23, 0, 0, 0, 284, 284, 22.473, 22.473},
-	{"ttft-staircase-c-on", 292, 49, 0, 0, 0, 286, 286, 22.135, 22.049},
+	{"ttft-staircase-c-on", 292, 49, 0, 0, 0, 286, 286, 22.108, 22.049},
 	{"ttft-three-pods", 203, 0, 0, 0, 0, 482, 482, 4.146, 4.146},
 }
 

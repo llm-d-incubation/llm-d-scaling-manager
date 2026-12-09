@@ -131,6 +131,15 @@ type floorTable struct {
 // where 2. The median mu moves by under 1% on e1-tuned and three-pods and
 // by under 0.2% on the staircases; no staircase replica count moves.
 //
+// Holding the last resident reading through a cycle that reads none
+// (saturation/prefix_cache_kv.go withHeldResidentKV) prices those e1
+// cycles above the context instead of at the discount: e1's median mu
+// reads 5.185 and 5.179 where it read 5.277 and 5.270 (-1.7%), and no
+// replica count moves. Pricing the windowed k2 from the variant's median,
+// following only a fall below the fall window at once
+// (saturation/k2_derived_window.go), moves e1-tuned's to 4.742 and 4.775
+// where they were 4.755 and 4.783; no replica count moves.
+//
 // Issue llm-d-incubation/llm-d-scaling-manager#333 holds the last floor's B
 // on the cycles that read none (saturation.SwitchITLFloorBaselineHeld, on
 // from the constructor, so on in the "on" replay here): the staircases pin
@@ -139,8 +148,8 @@ type floorTable struct {
 // move: every cycle it would hold is in a shape change, which ends the hold.
 // TestGoldens_ITLFloorBaselineHeldReplicas holds that switch's own table.
 var floorReplicaTables = []floorTable{
-	{"e1", 762, 552, 15, 15, 0, 1454, 1439, 5.277, 5.270},
-	{"e1-tuned", 748, 545, 1, 1, 0, 1388, 1387, 4.755, 4.783},
+	{"e1", 762, 552, 15, 15, 0, 1454, 1439, 5.185, 5.179},
+	{"e1-tuned", 748, 545, 1, 1, 0, 1388, 1387, 4.742, 4.775},
 	{"ttft-staircase-a-off", 128, 0, 0, 0, 0, 125, 125, 0, 0},
 	{"ttft-staircase-b-off", 289, 194, 0, 0, 0, 283, 283, 31.239, 21.785},
 	{"ttft-staircase-b-on", 289, 190, 0, 0, 0, 284, 284, 32.646, 22.473},

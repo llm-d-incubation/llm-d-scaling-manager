@@ -1,6 +1,7 @@
 package saturation
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -56,9 +57,9 @@ func (r *windowRig) price(t *testing.T, in float64) *capacity.ReplicaCapacity {
 
 // A pod's prompt reading swings 60k <-> 100k from one cycle to the next. Off
 // (the negative control), its derived k2 swings with it; on, each cycle is
-// the lower of its own reading and the window's median: a swing up is cut
-// to the median, a swing down is priced as read.
-func TestK2DerivedWindowMedian_ASwingingReadingIsCutToTheWindowsMedian(t *testing.T) {
+// the lower of the window's median and the fall window's, or its own reading
+// when that is under every reading of the fall window, and swings less.
+func TestK2DerivedWindowMedian_ASwingingReadingIsPricedAtTheLowerMedian(t *testing.T) {
 	prompts := []float64{80_000, 60_000, 100_000, 70_000, 90_000, 60_000, 100_000, 80_000, 75_000, 95_000, 65_000, 85_000}
 	off, on := newWindowRig(t, false), newWindowRig(t, true)
 	offK2, onK2 := make([]int64, 0, len(prompts)), make([]int64, 0, len(prompts))
@@ -68,23 +69,29 @@ func TestK2DerivedWindowMedian_ASwingingReadingIsCutToTheWindowsMedian(t *testin
 	}
 	lo, hi := minMax(offK2[4:])
 	assert.Greater(t, float64(hi)/float64(lo), 1.3, "off: the k2 swings with the reading")
-	cut := 0
+	recent := int(K2DerivedFallWindow / (15 * time.Second)) // the cycles before within the fall window
+	fall := -recent - 1                                     // the cycle of the last fall
 	for i := range onK2 {
-		want := min(offK2[i], robustMedian(offK2[:i+1]))
-		assert.Equal(t, want, onK2[i], "cycle %d: the lower of the reading and the window's median", i)
-		if onK2[i] < offK2[i] {
-			cut++
+		read := offK2[:max(i, 1)] // the cycles before this one; the first alone on the first
+		last := read[max(0, len(read)-recent):]
+		if m, limit := hampel(last); i > 0 && offK2[i] < slices.Min(last) && (limit <= 0 || float64(offK2[i]) < float64(m)-limit) {
+			fall = i
 		}
+		want := min(robustMedian(read), robustMedian(last))
+		if i-fall <= recent {
+			want = min(want, offK2[i])
+		}
+		assert.Equal(t, want, onK2[i], "cycle %d: the lower of the two medians, and of the reading after a fall", i)
 	}
-	assert.Positive(t, cut, "premise: some swing up was cut to the median: %v against %v", onK2, offK2)
-	assert.Less(t, cut, len(onK2), "premise: and some swing down was priced as read")
+	onLo, onHi := minMax(onK2[4:])
+	assert.Less(t, float64(onHi)/float64(onLo), float64(hi)/float64(lo), "on swings less than off: %v against %v", onK2, offK2)
 	assert.Empty(t, off.a.k2DerivedWindow, "off: nothing kept")
 }
 
 // A step down in capacity: the prompt shrinks at t0, so the derived k2 (the
 // tokens the batch cap's slots hold) falls by at least 20%. On, the price
-// follows on the first cycle after the step, the same as off: a falling
-// capacity is never held at the window's median.
+// follows on the cycle of the fall, a reading under every one the fall
+// window holds, and is not held at the whole window's median.
 func TestK2DerivedWindowMedian_AFallingK2IsFollowedAtOnce(t *testing.T) {
 	const before, after = 78_000, 60_000
 	off, on := newWindowRig(t, false), newWindowRig(t, true)
@@ -96,7 +103,12 @@ func TestK2DerivedWindowMedian_AFallingK2IsFollowedAtOnce(t *testing.T) {
 	on.price(t, before)
 	low := off.price(t, after).ComputeBoundCapacity
 	require.LessOrEqual(t, float64(low), 0.8*float64(high), "premise: k2 falls by at least 20 percent (%d -> %d)", high, low)
-	assert.Equal(t, low, on.price(t, after).ComputeBoundCapacity, "on: the price follows the fall on its first cycle, no lag")
+	lag := 0
+	for on.price(t, after).ComputeBoundCapacity > low {
+		lag++
+		require.Less(t, lag, 40, "the price never followed the fall")
+	}
+	assert.Zero(t, lag, "on: the price follows the fall on its cycle")
 	for range 5 {
 		assert.Equal(t, low, on.price(t, after).ComputeBoundCapacity, "on: and stays with it")
 	}
