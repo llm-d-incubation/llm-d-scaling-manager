@@ -142,6 +142,7 @@ var notOnTheTTFTPath = map[string]string{
 	"FallbackForPastLowerBoundKnee": "planner only: slo-ttft-fallback-band is off from the analyzer's constructor",
 	"FallbackAboveServed":           "planner only: slo-ttft-fallback-band is off from the analyzer's constructor",
 	"FallbackVPAtServedPeak":        "planner only: slo-ttft-fallback-band is off from the analyzer's constructor",
+	"FallbackAnchored":              "planner only: slo-ttft-fallback-band is off from the analyzer's constructor",
 	"FallbackSlopeUncertain":        "planner only: slo-ttft-fallback-band is off from the analyzer's constructor",
 	"FallbackLawHeld":               "planner only: slo-ttft-fallback-band is off from the analyzer's constructor",
 	"DecodeLoopGain":                "TPOT: the decode loop's gain",

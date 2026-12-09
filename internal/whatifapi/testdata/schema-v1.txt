@@ -2222,6 +2222,10 @@ inputs.source.learned.cycles number
 inputs.source.learned.foldsAt number
 inputs.source.learned.from string
 inputs.source.learned.origin string
+inputs.source.learned.replaced object
+inputs.source.learned.replaced.cycles number
+inputs.source.learned.replaced.newer boolean
+inputs.source.learned.replaced.to string
 inputs.source.learned.warm boolean
 inputs.source.name string
 inputs.source.prometheus string
@@ -2234,6 +2238,8 @@ inputs.source.read.freshSeconds number
 inputs.source.read.fromDisk boolean
 inputs.source.read.heldQueries number
 inputs.source.read.rangeQueries number
+inputs.source.read.readSeconds number
+inputs.source.read.reused boolean
 inputs.source.to string
 inputs.source.totalCycles number
 inputs.terms array
