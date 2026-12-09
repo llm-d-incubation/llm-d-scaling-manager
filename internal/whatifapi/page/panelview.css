@@ -86,6 +86,11 @@ body.light { background: #f6f7f9; }
 .pmtabs > .muted { margin-left: 6px; }
 .status { margin: 0; font-size: 12px; color: var(--muted); min-height: 16px; }
 .status.error { color: var(--bad); }
+.caveats { font-size: 12px; color: var(--text2); background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 6px 12px; }
+.caveats[hidden] { display: none; }
+.caveats summary { cursor: pointer; color: var(--muted); }
+.caveats ul { margin: 6px 0 2px; padding-left: 18px; line-height: 1.5; }
+.caveats li.warn { color: var(--amber); }
 .banner { display: flex; flex-direction: column; gap: 6px; }
 .banner[hidden] { display: none; }
 .bitem { font-size: 12px; line-height: 1.5; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--muted); border-radius: 4px; padding: 8px 12px; }
@@ -176,10 +181,13 @@ svg .thumb text { fill: var(--panel); pointer-events: none; font-size: 18px; fon
 .legend .tgtval { color: var(--bad); }
 .repricing { opacity: 0.75; }
 .repricing h2::after { content: " · re-pricing at the new SLO…"; font-weight: 400; font-size: 12px; color: var(--text2); }
+.replaying h2::after { content: " · replaying the controller…"; font-weight: 400; font-size: 12px; color: var(--text2); }
 svg .thumb:focus { outline: none; }
 svg .thumb:focus rect { stroke: var(--strong); stroke-width: 2; }
 svg .ax { fill: var(--muted); font-size: 10px; }
 svg .ovl { fill: var(--bad); opacity: 0.75; }
+svg .offscale { fill: var(--amber); stroke: var(--panel); stroke-width: 1; }
+.sw.offscale { width: 0; height: 0; border-left: 5px solid transparent; border-right: 5px solid transparent; border-bottom: 8px solid var(--amber); }
 svg .xcross { stroke: var(--cross); stroke-width: 1; stroke-dasharray: 3 3; }
 svg .sug { fill: none; stroke: var(--series); opacity: 0.38; stroke-width: 1.6; stroke-dasharray: 5 3; }
 svg .cur { fill: none; stroke: var(--series); stroke-width: 2.2; }

@@ -916,6 +916,113 @@ await section("models line", async () => {
   check("models: fitted and not abstained names it", pvModels({ttftModel: {model: "rank-mixture-nl-line"}}) === "TTFT v2nl-line · TPOT classic",
     pvModels({ttftModel: {model: "rank-mixture-nl-line"}}));
 });
+
+// 6. The latency chart's scale follows the measured values and the target,
+// not a wide band or a prediction far over them; what is over the scale is
+// marked off scale, never drawn as a flat line along the top edge.
+await section("latency scale", async () => {
+  const lat = JSON.parse(JSON.stringify(live));
+  lat.latency = lat.latency.map((r, i) => Object.assign({}, r, {excluded: "", ttft: {p90: {measured: 0.8 + 0.01 * i,
+    predicted: {value: i === 3 ? 40 : 1.2, estimate: {value: i === 3 ? 40 : 1.2, source: "model", band: {spread: 9, calibration: "pooled"}}}}}}));
+  const pvLat = fn(ctx, "pvLatChart");
+  const st = panelLineState(panelChoosePreset("all"));
+  const c = pvLat(lat, "ttft", {ttftStat: "p90", ttftT: 1, tpotStat: "mean", tpotT: 0.05}, {}, null, st, {}) || {};
+  const maxMeasured = Math.max(...lat.latency.map(r => r.ttft.p90.measured));
+  check("scale: capped near the measured and the target, not the 40 s prediction or the band", c.yMax > 0 && c.yMax <= Math.max(maxMeasured * 1.5, 3) * 1.5, c.yMax);
+  check("scale: the target and the measured line stay on it", c.yMax >= 1.25 && c.yMax >= maxMeasured, c.yMax);
+  check("scale: the 40 s point is marked off scale", c.offScale >= 1 && /data-offscale="ttft-atRunning"/.test(c.markup || "") && /40\.00 s, off this scale/.test(c.markup || ""),
+    JSON.stringify({off: c.offScale}));
+  const yTop = 20;
+  const pathOf = key => ((c.markup || "").match(new RegExp(`data-series="ttft-${key}" d="([^"]*)"`)) || [])[1] || "";
+  const flat = [...pathOf("atRunning").matchAll(/[ML][0-9.]+,([0-9.]+)/g)].filter(m => Math.abs(+m[1] - yTop) < 0.05).length;
+  check("scale: no point of a line is drawn on the top edge", flat === 0, pathOf("atRunning").slice(0, 200));
+  const plain = pvLat(live, "ttft", {ttftStat: "p90", ttftT: 0.5, tpotStat: "mean", tpotT: 0.05}, {}, null, st, {}) || {};
+  check("scale: a window within the scale marks nothing", plain.offScale === 0, plain.offScale);
+});
+
+// 7. The latency card says whose prediction it shows: the check of the
+// planner, fitted on the window's first half, not the full-window plan the
+// grid reads.
+await section("latency card", async () => {
+  const one = {traffic: [{t: 0, lambda: 2, provided: {prefill: 1, decode: 2}, suggested: {prefill: 1, decode: 2}}],
+    latency: [{t: 0, excluded: "", ttft: {p90: {measured: 0.8, predicted: {value: 1.2}}}, tpot: {}}]};
+  const cards = pvKpis(one, {ttftStat: "p90", ttftT: 1, tpotStat: "mean", tpotT: 0.05}, {}, null, true);
+  const t = cards.find(x => /^TTFT/.test(x.label)) || {};
+  check("card: labelled measured", /TTFT p90 · measured/.test(t.label || ""), t.label);
+  check("card: the prediction is named as the planner's check fitted on the first half", /the planner(&#39;|')s check \(fitted on the window(&#39;|')s first half\) predicted/.test(t.noteHTML || ""),
+    t.noteHTML);
+});
+
+// 11. The latency at Planned and at Needed: a job asked once, however many
+// day plans ask it, and the plans of a superseded SLO cut off on the wire.
+await section("at-count reads", async () => {
+  const seen = [];
+  let asked2 = 0;
+  const ask = async (m, path, body, signal) => { asked2++; seen.push(signal); return {ttft: {line: {atRate: {figure: {value: 0.4}}}}, tpot: {atRate: {figure: {value: 0.02}}}}; };
+  const cache = new Map();
+  const js = jobs.slice(0, 3);
+  const sig = typeof AbortController === "function" ? new AbortController().signal : undefined;
+  await panelAtCountRead({ask, base: {}, jobs: js, width: 2, current: () => true, cache, signal: sig});
+  const first = asked2;
+  const again = await panelAtCountRead({ask, base: {}, jobs: jobs.slice(0, 4), width: 2, current: () => true, cache, signal: sig});
+  check("at-count: a second reading posts only the job it adds", first === js.length && asked2 === Math.min(4, jobs.length), `${first} then ${asked2}`);
+  check("at-count: and still gives every bucket its figure", again && Object.keys(again).length > 0);
+  check("at-count: each ask carries the reading's signal", seen.length > 0 && seen.every(s => s === sig));
+  // Two readings at once share the plan on the wire.
+  let n3 = 0, release;
+  const gate = new Promise(r => { release = r; });
+  const slow = async () => { n3++; await gate; return {ttft: {line: {atRate: {figure: {value: 0.3}}}}}; };
+  const c3 = new Map();
+  const a = panelAtCountRead({ask: slow, base: {}, jobs: js, width: 4, current: () => true, cache: c3});
+  const b = panelAtCountRead({ask: slow, base: {}, jobs: js, width: 4, current: () => true, cache: c3});
+  await new Promise(r => setTimeout(r, 0));
+  release();
+  await Promise.all([a, b]);
+  check("at-count: a reading that overtakes one in flight posts nothing again", n3 === js.length, n3);
+  // On the page: a new SLO aborts the plans on the wire of the old one.
+  const d = domContext(async (m, path, body, signal) => new Promise(() => {}));
+  d.c.__in = {inputsId: "x", fleet: {prefill: {replicas: 1}, decode: {replicas: 1}}, policy: {}};
+  d.c.__day = JSON.parse(JSON.stringify(ctl));
+  vm.runInContext("pv.inputs = __in; pv.day = __day; pvReadAtCounts();", d.c);
+  const old = d.pv.atCache && d.pv.atCache.signal;
+  vm.runInContext("pv.slo.ttftT = 7; pvReadAtCounts();", d.c);
+  check("at-count: a new SLO cuts the old SLO's plans off on the wire", old && old.aborted === true && d.pv.atCache.signal && !d.pv.atCache.signal.aborted);
+});
+
+// 13. The first replay over a window says it is replaying the controller,
+// not re-pricing at a new SLO; an SLO change says re-pricing.
+await section("replaying, not re-pricing", async () => {
+  const cls = fn(ctx, "pvPendingClass");
+  check("pending: the first replay reads replaying", cls(true, false) === "replaying" && cls(true, true) === "repricing" && cls(false, true) === "");
+  const first = Object.assign(panelLive(pend, bt, {}), {firstReplay: true});
+  const n = panelControllerReplicasNote(first);
+  check("pending: the note says replaying the controller, not re-pricing", /^Replaying the controller over the recording from its first cycle, 0 cycles so far/.test(n) && !/Re-pricing/.test(n), n);
+  const css = fs.readFileSync(view.replace(/panelview\.js$/, "panelview.css"), "utf8");
+  check("pending: the chart's heading says replaying the controller", /\.replaying h2::after \{ content: " · replaying the controller…"/.test(css));
+});
+
+// 14. The caveats the figures rest on are on the page, in a strip under
+// the title: the unvalidated model, the self-check, the engines' defaults,
+// a replay with no KEDA bounds, and every input assumed.
+await section("caveats strip", async () => {
+  const inputs = {selfCheck: {status: "weak", line: "Self-check: tested on the last 30 min"}, assumed: ["Poisson arrivals"],
+    fleet: {decode: {engine: {summary: "vLLM release unknown", stepBudgetSource: "default", gpuMemoryUtilizationSource: "flag", blockSizeSource: "default"}}}};
+  const dayC = {banner: "TTFT model UNVALIDATED. Not a bound.", controllerReplay: {detail: "it ran with no ScaledObject floor or ceiling at 4 of the 4 cycles replayed"}};
+  const list = fn(ctx, "pvCaveats")(inputs, dayC) || [];
+  const kinds = list.map(c => c.kind).join(",");
+  check("caveats: the banner, the self-check, the engine, KEDA and the assumed inputs", kinds === "model,selfcheck,engine,engine,keda,assumed", kinds);
+  check("caveats: the unvalidated model and a weak self-check are to read first", list.filter(c => c.warn).map(c => c.kind).join(",") === "model,selfcheck");
+  check("caveats: the defaulted engine parameters are named", list.some(c => /step budget, block size defaulted/.test(c.text)), JSON.stringify(list));
+  check("caveats: the summary counts them", fn(ctx, "pvCaveatsSummary")(list) === "6 caveats on these figures · 2 to read first (show)", fn(ctx, "pvCaveatsSummary")(list));
+  const d = domContext();
+  d.c.__in = Object.assign({}, measuredIn, inputs);
+  d.c.__day = Object.assign(JSON.parse(JSON.stringify(dayPlan)), dayC);
+  vm.runInContext("pvSetInputs(__in); pvTakeDay(__day, __in);", d.c);
+  check("caveats: drawn under the title, collapsed", !d.doc.els.pvcaveats.hidden && /TTFT model UNVALIDATED/.test(d.doc.els.pvcavlist.innerHTML) &&
+    /data-caveat="keda"/.test(d.doc.els.pvcavlist.innerHTML), d.doc.els.pvcavlist.innerHTML.slice(0, 200));
+  const html = fs.readFileSync(view.replace(/panelview\.js$/, "panelview.html"), "utf8");
+  check("caveats: a collapsible strip in the page", /<details class="caveats" id="pvcaveats" hidden>/.test(html));
+});
 } catch (e) {
   failures.push("threw: " + (e.stack || e));
 }

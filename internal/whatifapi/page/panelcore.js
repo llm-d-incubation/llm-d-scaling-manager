@@ -841,17 +841,31 @@ function panelAtCountRequest(base, job) {
 // once, and returns the figures by bucket time: at[t][which] = {ttft,
 // tpot}, the plan's figures at its rate. A plan that fails leaves its
 // buckets without a figure. It stops where o.current() turns false and
-// then returns null; o.progress(at) draws as plans land.
+// then returns null; o.progress(at) draws as plans land. o.cache (a Map by
+// job key, the caller's to drop when the SLO or the inputs move) holds each
+// job's plan, priced or still on the wire: a later reading that asks the
+// same fleet, rate and shape waits on it and posts nothing. o.signal, where
+// given, goes with every ask: the caller aborts it with the cache, so plans
+// no reading will use are cut off. A failed plan is not kept.
 async function panelAtCountRead(o) {
   const at = {};
+  const cache = o.cache || null;
+  const toFig = plan => ({ttft: plan.ttft && plan.ttft.line ? plan.ttft.line.atRate.figure : null, tpot: plan.tpot ? plan.tpot.atRate.figure : null});
   let next = 0;
   const run = async () => {
     while (next < o.jobs.length) {
       const job = o.jobs[next++];
+      let p = cache ? cache.get(job.key) : null;
+      if (!p) {
+        p = Promise.resolve().then(() => o.ask("POST", "v1/plan", panelAtCountRequest(o.base, job), o.signal)).then(toFig);
+        if (cache) {
+          cache.set(job.key, p);
+          p.catch(() => { if (cache.get(job.key) === p) cache.delete(job.key); });
+        }
+      }
       let fig = null;
       try {
-        const plan = await o.ask("POST", "v1/plan", panelAtCountRequest(o.base, job));
-        fig = {ttft: plan.ttft && plan.ttft.line ? plan.ttft.line.atRate.figure : null, tpot: plan.tpot ? plan.tpot.atRate.figure : null};
+        fig = await p;
       } catch (e) {
         fig = {ttft: null, tpot: null, error: e.message};
       }
@@ -1322,7 +1336,7 @@ const PANEL_CONTROLLER_NOTE = panelControllerLatencyNote(null);
 // replicas (llmsm_replicas_suggested and _provided) on live's source.
 function panelControllerReplicasNote(live) {
   if (live && live.controller && live.replayed) {
-    return (live.pending ? panelRepricingNote(live.replay, panelReplayedOver(live)) : "") +
+    return (live.pending ? panelRepricingNote(live.replay, panelReplayedOver(live), live.firstReplay) : "") +
       "Needed and Planned: the controller replayed over this " + panelReplayedOver(live) + ", " + panelControllerSetLabel(live.replay) +
       panelReplaySLONote(live.replay, live.policy) +
       " (X before the share and limits, Y after); it has no quota, node inventory, scale targets or router source, and uses the default variant cost." +
@@ -1380,11 +1394,14 @@ function panelReplaySLONote(replay, policy) {
 
 // panelRepricingNote is what the replica note opens with while the
 // controller is replayed at a new SLO toward the cursor: how far it has
-// got, and that the buckets past it fill in as it reaches them.
-function panelRepricingNote(replay, over) {
+// got, and that the buckets past it fill in as it reaches them. first is
+// the first replay over the window, before any SLO change: it is replaying,
+// not re-pricing.
+function panelRepricingNote(replay, over, first) {
   const through = replay && replay.through ? " through " + new Date(replay.through).toISOString().slice(11, 16) + " UTC" : "";
-  return "Re-pricing at the new SLO: the controller is replayed again from the " + (over || "recording") + "'s first cycle, " + ((replay && replay.cycles) || 0) +
-    " cycles so far" + through + "; Needed and Planned fill in as it reaches each bucket. ";
+  const head = first ? "Replaying the controller over the " + (over || "recording") + " from its first cycle, " :
+    "Re-pricing at the new SLO: the controller is replayed again from the " + (over || "recording") + "'s first cycle, ";
+  return head + ((replay && replay.cycles) || 0) + " cycles so far" + through + "; Needed and Planned fill in as it reaches each bucket. ";
 }
 
 // panelReplayDetail is what the server says of a replay that runs or ran

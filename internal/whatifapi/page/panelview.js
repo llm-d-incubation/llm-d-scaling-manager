@@ -154,6 +154,11 @@ function pvDayRequest(inputs, slo, ctlSet) {
   return req;
 }
 
+// PV_CHECK_WORDS name the prediction the latency cards and charts show at
+// Running: the check of the planner (POST /v1/backtest), not the plan
+// over the whole window the grid and the replicas read.
+const PV_CHECK_WORDS = {split: "the planner's check (fitted on the window's first half)", replay: "the planner's check (at the snapshot)"};
+
 // pvBacktestRequest is the Live window's check of the planner: in replay
 // mode the planner at the snapshot, predicting each step (replay.js); else
 // the planner fitted on the first half, predicting the second.
@@ -385,13 +390,18 @@ function pvLatChart(live, kind, slo, ctx, yFrozen, state, at) {
   const s = PANEL_STATS.includes(stat) ? stat : "p90";
   const name = kind.toUpperCase();
   const lines = panelLatLines(live, kind, s, state, at);
-  const ys = [];
-  for (const l of lines) for (const p of l.pts) for (const v of p.slice(1)) if (v != null && isFinite(v)) ys.push(v);
-  const top = ys.length ? Math.max(...ys) : 0;
-  const yMax = yFrozen && T <= yFrozen ? yFrozen : pvNiceUp(Math.max(T * 1.25, top * 1.1));
+  const yMax = yFrozen && T <= yFrozen ? yFrozen : pvLatYMax(lines, T);
   const F = PV_LAT;
   const X = t => F.x0 + (Math.min(Math.max(t, live.t0), live.t1) - live.t0) / Math.max(live.t1 - live.t0, 1) * (F.x1 - F.x0);
   const Y = v => F.py1 - Math.min(v, yMax) / yMax * (F.py1 - F.py0);
+  // A value over the scale is no line along the top edge: the line breaks
+  // there and a mark on the edge says it is off scale, with its value.
+  const off = [];
+  const clip = l => l.key === "band" ? l : Object.assign({}, l, {pts: l.pts.map(p => {
+    if (p[1] != null && isFinite(p[1]) && p[1] > yMax) { off.push({t: p[0], v: p[1], key: l.key}); return [p[0], null]; }
+    return p;
+  })});
+  const drawn = lines.map(clip);
   const fTick = v => kind === "ttft" ? String(Math.round(v * 100) / 100) + " s" : String(Math.round(v * 10000) / 10) + " ms";
   let g = "";
   for (const f of [1 / 3, 2 / 3, 1]) {
@@ -409,13 +419,18 @@ function pvLatChart(live, kind, slo, ctx, yFrozen, state, at) {
     g += `<rect class="ovl" data-overloaded="${kind}" x="${x.toFixed(1)}" y="${F.py0 - 10}" width="${w.toFixed(1)}" height="5"><title>no figure: the planner calls the fleet overloaded here</title></rect>`;
   }
   if (state.target !== "off") g += pvThumb(kind, s, T, yMax, F.py0, F.py1, F.x0, F.x1, F.track);
-  const band = lines.find(l => l.key === "band");
+  const band = drawn.find(l => l.key === "band");
   if (band) g += `<path class="${band.cls}" data-series="${kind}-band" d="${pvBandPath(band.pts, X, Y)}"/>`;
-  for (const l of lines) {
+  for (const l of drawn) {
     if (l.key === "band") continue;
     const d = PV_BUCKET_LINES.includes(l.key) ? pvStepPath(l.pts, X, Y, live.step) :
       pvPath(pvRuns(l.pts.map(p => [X(p[0]), p[1] != null && isFinite(p[1]) ? Y(p[1]) : null])));
     g += `<path class="${l.cls}" data-series="${kind}-${l.key}" d="${d}"/>`;
+  }
+  for (const o of off) {
+    const x = X(o.t + (PV_BUCKET_LINES.includes(o.key) ? live.step / 2 : 0));
+    g += `<path class="offscale" data-offscale="${kind}-${o.key}" d="M${(x - 5).toFixed(1)},${F.py0 + 7}L${x.toFixed(1)},${F.py0 - 1}L${(x + 5).toFixed(1)},${F.py0 + 7}Z">` +
+      `<title>${esc(panelLine(o.key).label + ": " + panelSec(o.v) + ", off this scale")}</title></path>`;
   }
   g += `<line class="xcross pcross" x1="0" x2="0" y1="${F.py0}" y2="${F.py1}" visibility="hidden"/>`;
   const now = panelLatencyNow(live, kind, s, ctx);
@@ -430,7 +445,23 @@ function pvLatChart(live, kind, slo, ctx, yFrozen, state, at) {
   }
   const aria = name + " " + s + ": " + lines.map(l => panelLine(l.key).label).join(", ") + "; target " + panelSec(T);
   const markup = `<svg class="chart" viewBox="${F.vb}" data-chart="lat" data-kind="${kind}" data-ymax="${yMax}" role="img" aria-label="${esc(aria)}"><title>${esc(aria)}</title>${g}</svg>`;
-  return {markup, verdict, tone, now, stat: s, overloaded: over.length, yMax, lines};
+  return {markup, verdict, tone, now, stat: s, overloaded: over.length, yMax, lines, offScale: off.length};
+}
+
+// pvLatYMax is a latency chart's y scale: the target with room above it
+// (1.25x), and the lines drawn, but no higher than the larger of 1.5x the
+// highest measured value and 3x the target. A wide band or a prediction
+// far off the measured one is not what sets the scale: what is over it is
+// marked off scale (pvLatChart).
+function pvLatYMax(lines, T) {
+  const top = key => {
+    let m = 0;
+    for (const l of lines) if (key(l.key)) for (const p of l.pts) for (const v of p.slice(1)) if (v != null && isFinite(v) && v > m) m = v;
+    return m;
+  };
+  const all = top(k => k !== "band"), measured = top(k => k === "measured");
+  const cap = Math.max(measured * 1.5, T * 3);
+  return pvNiceUp(Math.max(T * 1.25, Math.min(all * 1.1, cap)));
 }
 
 // pvRepChart is one role's replicas over the window: the lines
@@ -509,8 +540,8 @@ function pvKpis(live, slo, ctx, grid, hasPrefill) {
     }
     const ok = now.measured <= T;
     const sec = panelSec(now.measured).split(" ");
-    cards.push({label: kind.toUpperCase() + " " + s, value: sec[0], unit: sec[1] || "", tone: ok ? "good" : "bad",
-      noteHTML: `${ok ? "meets" : "misses"} · predicted ${panelFigureHTML(now.prov)} · target ${esc(panelSec(T))}`});
+    cards.push({label: kind.toUpperCase() + " " + s + " · measured", value: sec[0], unit: sec[1] || "", tone: ok ? "good" : "bad",
+      noteHTML: `${ok ? "meets" : "misses"} target ${esc(panelSec(T))} · ${esc(live.checkWords || PV_CHECK_WORDS.split)} predicted ${panelFigureHTML(now.prov)}`});
   }
   for (const role of hasPrefill ? ["prefill", "decode"] : ["decode"]) {
     const has = at ? panelCounts(at.provided, role) : null, wants = at ? panelCounts(at.suggested, role) : null;
@@ -1093,7 +1124,8 @@ function pvSetInputs(inputs) {
   pv.slo = pvNextSLO(inputs, pv.slo, pv.sloSet);
   pv.day = pv.bt = pv.grid = pv.live = pv.btErr = null;
   pv.at = {};
-  pv.atKey = "";
+  pv.atKey = pv.atAsking = "";
+  pvAtCache("");
   pv.atSeq++;
   pv.plan = pv.size = null;
   el("pvtitle").textContent = "Capacity · " + (inputs.model || "-");
@@ -1164,6 +1196,47 @@ function pvBanner(day, slo) {
   return items;
 }
 
+// pvCaveats are what the figures on the page rest on that the source did
+// not give, for the strip under the title: the day plan's banner (an
+// unvalidated model), the self-check's status and line, each engine whose
+// vLLM release is unknown or whose parameters are the release's defaults,
+// the replayed controller running with no ScaledObject floor or ceiling,
+// and every input the inputs assumed (inputs.assumed). warn says it is
+// one to read before acting.
+function pvCaveats(inputs, day) {
+  const out = [];
+  if (day && day.banner) out.push({kind: "model", warn: true, text: day.banner});
+  const sc = (day && day.selfCheck) || (inputs && inputs.selfCheck);
+  if (sc && sc.status) out.push({kind: "selfcheck", warn: sc.status !== "ok", text: "Self-check " + sc.status + (sc.line ? ": " + sc.line : "") + (sc.trust ? " " + sc.trust : "")});
+  const fleet = (inputs && inputs.fleet) || {};
+  for (const role of ["prefill", "decode"]) {
+    const e = fleet[role] && fleet[role].engine;
+    if (!e) continue;
+    if (/release (unknown|not recorded)/.test(e.summary || "")) out.push({kind: "engine", warn: false, text: role + " engine: " + e.summary});
+    const dflt = [["step budget", e.stepBudgetSource], ["memory share", e.gpuMemoryUtilizationSource], ["block size", e.blockSizeSource]].filter(x => x[1] === "default").map(x => x[0]);
+    if (dflt.length) out.push({kind: "engine", warn: false, text: role + " engine: " + dflt.join(", ") + " defaulted (the release's defaults, not read from the engine's flags)"});
+  }
+  const rep = day && day.controllerReplay;
+  if (rep && rep.detail && /no ScaledObject floor or ceiling/.test(rep.detail)) out.push({kind: "keda", warn: false, text: "Controller replay: " + rep.detail});
+  for (const a of (inputs && inputs.assumed) || []) out.push({kind: "assumed", warn: false, text: "Assumed: " + a});
+  return out;
+}
+
+// pvCaveatsSummary is the strip's one line: how many caveats, how many to
+// read first.
+function pvCaveatsSummary(list) {
+  const w = list.filter(c => c.warn).length;
+  return list.length + " caveat" + (list.length === 1 ? "" : "s") + " on these figures" + (w ? " · " + w + " to read first" : "") + " (show)";
+}
+
+// pvRenderCaveats draws the strip under the title, collapsed.
+function pvRenderCaveats() {
+  const list = pvCaveats(pv.inputs, pv.day);
+  el("pvcaveats").hidden = !list.length;
+  el("pvcavsum").textContent = pvCaveatsSummary(list);
+  el("pvcavlist").innerHTML = list.map(c => `<li class="${c.warn ? "warn" : ""}" data-caveat="${esc(c.kind)}">${esc(c.text)}</li>`).join("");
+}
+
 // pvBannerHTML is the banner's markup, escaped.
 function pvBannerHTML(items) {
   return items.map(i => `<div class="bitem ${i.tone}" data-banner="${esc(i.kind)}"${i.detail ? ` title="${esc(i.detail)}"` : ""}><b>${esc(i.head)}</b>` +
@@ -1176,6 +1249,7 @@ function pvRenderBanner() {
   const items = pvBanner(pv.day, pv.slo);
   el("pvbanner").innerHTML = pvBannerHTML(items);
   el("pvbanner").hidden = !items.length;
+  pvRenderCaveats();
 }
 
 // pvNextSLO is the SLO once inputs land: an SLO edited on the page (cur,
@@ -1207,6 +1281,7 @@ function pvSLOKey(s) {
 let pvSLOTimer = 0;
 function pvSLOChanged() {
   clearTimeout(pvSLOTimer);
+  pv.sloMoved = true;
   for (const id of ["pvrep-prefill", "pvrep-decode"]) { const b = document.getElementById(id); if (b) b.classList.add("repricing"); }
   pvSLOTimer = setTimeout(() => { if (pv.inputs) pvReadLive(true); }, 250);
   pvSchedule(0);
@@ -1265,12 +1340,27 @@ function pvTakeDay(d, inputs) {
   pv.day = d;
   if (panelDayOwnController(d) && inputs.source) pv.ctlOwn[panelSourceKey(inputs)] = true;
   const pending = panelLive(d, null, {}).pending;
-  for (const id of ["pvrep-prefill", "pvrep-decode"]) { const b = document.getElementById(id); if (b) b.classList.toggle("repricing", pending); }
+  const cls = pvPendingClass(pending, pv.sloMoved);
+  for (const id of ["pvrep-prefill", "pvrep-decode"]) {
+    const b = document.getElementById(id);
+    if (!b) continue;
+    b.classList.toggle("repricing", cls === "repricing");
+    b.classList.toggle("replaying", cls === "replaying");
+  }
+  if (!pending) pv.sloMoved = false;
   pvRenderLive();
   pvRenderBanner();
   pvReadAtCounts();
   if (pending) pvPollReplay(inputs);
   else pvRegrid(inputs);
+}
+
+// pvPendingClass is how the replica charts are marked while the replayed
+// controller has not reached the cursor: "replaying" on the first replay
+// over the window, "repricing" once the SLO moved (moved), "" when it is
+// caught up.
+function pvPendingClass(pending, moved) {
+  return !pending ? "" : moved ? "repricing" : "replaying";
 }
 
 // pvGridStale says the candidate fleets held were priced for other fleets
@@ -1344,6 +1434,11 @@ function pvLiveNow() {
   if (live) live.policy = (pv.inputs && pv.inputs.policy) || null;
   // What the controller was replayed over, which its note names.
   if (live) live.sourceKind = pvSourceKind();
+  // Which check of the planner priced the latency at Running.
+  if (live) live.checkWords = typeof replayActive === "function" && replayActive() ? PV_CHECK_WORDS.replay : PV_CHECK_WORDS.split;
+  // A replay still running is the first one over the window until the SLO
+  // is moved: it is not re-pricing anything (panelRepricingNote).
+  if (live) live.firstReplay = !pv.sloMoved;
   return live;
 }
 
@@ -1367,16 +1462,35 @@ async function pvReadAtCounts() {
   const live = pvLiveNow(), inputs = pv.inputs;
   const jobs = panelAtCountJobs(live, !!inputs.fleet.prefill);
   const key = pvSLOKey(pv.slo) + "#" + jobs.map(j => j.key).join(";");
-  if (key === pv.atKey) return;
+  if (key === pv.atKey || key === pv.atAsking) return;
   const seq = ++pv.atSeq;
+  // The plans of this SLO and inputs, priced or on the wire, are shared
+  // with the reading this one supersedes: a newer day plan posts only the
+  // fleets it adds. A new SLO or new inputs drop them and cut off on the
+  // wire those no reading will use (pvAtCache).
+  pvAtCache(pvSLOKey(pv.slo) + "#" + inputs.inputsId);
+  pv.atAsking = key;
   const base = pvBase(inputs, pv.slo);
   const fresh = {};
-  const at = await panelAtCountRead({ask: api, base, jobs, width: 4, current: () => seq === pv.atSeq && pv.inputs === inputs,
+  const at = await panelAtCountRead({ask: api, base, jobs, width: 4, signal: pv.atCache.signal, cache: pv.atCache.plans,
+    current: () => seq === pv.atSeq && pv.inputs === inputs,
     progress: got => { Object.assign(fresh, got); pv.at = Object.assign({}, pv.at, fresh); pvRenderLive(); }});
+  if (seq === pv.atSeq) pv.atAsking = "";
   if (at == null) return;
   pv.at = at;
   pv.atKey = key;
   pvRenderLive();
+}
+
+// pvAtCache is the at-count plans of key (an SLO and inputs): the ones
+// held where the key is theirs, else a new set, the old one's plans still
+// on the wire aborted.
+function pvAtCache(key) {
+  if (pv.atCache && pv.atCache.key === key) return pv.atCache;
+  if (pv.atCache && pv.atCache.abort) pv.atCache.abort.abort();
+  const abort = typeof AbortController === "function" ? new AbortController() : null;
+  pv.atCache = {key, plans: new Map(), abort, signal: abort ? abort.signal : undefined};
+  return pv.atCache;
 }
 
 // pvRenderLive draws the Live tab from the answers held.
@@ -1408,12 +1522,13 @@ function pvRenderLive() {
     }
     const c = pvLatChart(live, kind, pv.slo, ctx, pv.drag && pv.drag.kind === kind && pv.drag.chart === "lat" ? pv.drag.yMax : null, state, pv.at);
     const buttons = PANEL_STATS.map(x => `<button type="button" data-stat="${kind}" data-value="${x}" aria-pressed="${x === c.stat}">${x}</button>`).join("");
-    const nowFig = c.now ? `predicted now at Running ${panelFigureHTML(c.now.prov)}` : "";
+    const nowFig = c.now ? `${esc(live.checkWords)} predicted now at Running ${panelFigureHTML(c.now.prov)}` : "";
     const tgt = ` <b class="tgtval">${esc(pvTargetText(kind, kind === "ttft" ? pv.slo.ttftT : pv.slo.tpotT))}</b>`;
     box.innerHTML = `<div class="lathead"><h2>${kind.toUpperCase()} ${esc(c.stat)}: measured vs predicted</h2>` +
       `<div class="stats" role="group" aria-label="${kind.toUpperCase()} statistic">${buttons}</div></div>` +
       pvChips(live, "lat", state, srcKind, `<span class="muted tiny">target${tgt}: drag the line or the slider</span>` +
-        (c.overloaded ? `<span><span class="sw ovl"></span> no figure: overloaded (${c.overloaded} steps)</span>` : "")) +
+        (c.overloaded ? `<span><span class="sw ovl"></span> no figure: overloaded (${c.overloaded} steps)</span>` : "") +
+        (c.offScale ? `<span><span class="sw offscale"></span> off this scale (${c.offScale}): hover the mark for its value</span>` : "")) +
       `<div class="pvplot">` + c.markup + `<div class="ltip" data-tip="${kind}" hidden></div></div>` +
       `<div class="verdict ${c.tone}">${esc(c.verdict)}</div>` + (nowFig ? `<div class="chartnote">${nowFig}</div>` : "") +
       `<div class="chartnote">Predicted at Planned and at Needed: the planner, priced at those counts (POST /v1/plan), drawn only where the count is not Running's. ` +
