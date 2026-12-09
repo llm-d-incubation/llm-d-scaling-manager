@@ -64,7 +64,7 @@ func (r *heldRange) key() string {
 	return rangeKey(r.Query, time.Duration(r.StepMS)*time.Millisecond, r.From)
 }
 
-// slice is the streams' samples at from to to, both included, and the
+// slice is the streams' samples in [from, to], both ends included, and the
 // streams that hold any: what a range query over that span answers.
 func (r *heldRange) slice(from, to time.Time) model.Matrix {
 	lo, hi := model.TimeFromUnixNano(from.UnixNano()), model.TimeFromUnixNano(to.UnixNano())
@@ -80,15 +80,6 @@ func (r *heldRange) slice(from, to time.Time) model.Matrix {
 		out = append(out, &model.SampleStream{Metric: s.Metric, Values: v, Histograms: h})
 	}
 	return out
-}
-
-// samples is how many samples r holds.
-func (r *heldRange) samples() int {
-	n := 0
-	for _, s := range r.Streams {
-		n += len(s.Values) + len(s.Histograms)
-	}
-	return n
 }
 
 // extended is r with the samples of m, a range query over (r.To, to],
@@ -128,9 +119,9 @@ func (r *heldRange) pruned(from time.Time) *heldRange {
 	if r.To.Before(from) {
 		return nil
 	}
-	step := time.Duration(r.StepMS) * time.Millisecond
 	// The first instant on r's grid at or after from.
-	start := r.From.Add((from.Sub(r.From) + step - 1) / step * step)
+	k := (from.Sub(r.From).Milliseconds() + r.StepMS - 1) / r.StepMS
+	start := r.From.Add(time.Duration(k*r.StepMS) * time.Millisecond)
 	return &heldRange{Query: r.Query, StepMS: r.StepMS, From: start, To: r.To, Streams: r.slice(start, r.To)}
 }
 
@@ -267,7 +258,7 @@ func (r *rangeReader) ask(ctx context.Context, query string, rg promv1.Range, op
 }
 
 // prefetch asks, on the slots, every range query held on the grid of
-// from at step over the window from to to, before the capture asks them
+// from at step over the window [from, to], before the capture asks them
 // one after another: each is then a lookup. A query that fails here is
 // asked again by the capture, which fails with it.
 func (r *rangeReader) prefetch(ctx context.Context, from, to time.Time, step time.Duration) {
@@ -289,7 +280,7 @@ func (r *rangeReader) prefetch(ctx context.Context, from, to time.Time, step tim
 	wg.Wait()
 }
 
-// keep prunes what is held to the window from to to that r read whole,
+// keep prunes what is held to the window [from, to] that r read whole,
 // now: the samples before from, and every range query r did not ask, go.
 // A pruned range keeps its key: its start stays on its grid.
 func (r *rangeReader) keep(from, to time.Time) {
@@ -333,7 +324,7 @@ func (s readStats) String() string {
 		s.full, s.tails, s.answered, s.maxInFlight)
 }
 
-// windowRead is the read of the window from to to, ended at, as the page
+// windowRead is the read of the window [from, to], ended at, as the page
 // shows it: a read that asked no range query in full held the window up
 // to the end held before it.
 func (s readStats) windowRead(from, to, at time.Time, fresh time.Duration) *whatifapi.WindowRead {

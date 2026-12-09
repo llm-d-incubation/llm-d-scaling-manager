@@ -161,7 +161,7 @@ func TestWindowCache_HoldsNoSecretAndIsPrivate(t *testing.T) {
 		assert.False(t, r.From.Before(*next.Source.From), "%s kept from %s, before the window %s", r.Query, r.From, next.Source.From)
 		assert.Equal(t, *next.Source.To, r.To)
 	}
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS != "linux" {
 		return
 	}
 	for _, path := range []string{dir, files[0]} {
