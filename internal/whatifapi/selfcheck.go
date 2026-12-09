@@ -139,6 +139,18 @@ type SelfCheck struct {
 	// nearKneeNotRun says the near-knee rule did not run because steps
 	// there did not settle.
 	nearKneeNotRun string
+	// sourceKind is the kind of the source checked (SourceInfo.Kind): the
+	// words name it (SourceNoun).
+	sourceKind string
+}
+
+// SourceNoun is the source sc checked as a line names it (SourceNoun):
+// "recording" where sc is nil or does not say.
+func (sc *SelfCheck) SourceNoun() string {
+	if sc == nil {
+		return SourceNoun("")
+	}
+	return SourceNoun(sc.sourceKind)
 }
 
 // StatedITLBNotUsed opens the words of a refusal whose stated ITL B was not
@@ -500,8 +512,9 @@ func selfCheckEntry(ctx context.Context, e *inputsEntry, folds []FoldFit, info S
 		now = info.Now
 	}
 	t0 := now()
-	sc := &SelfCheck{Status: SelfCheckNotRun, Folds: []SelfCheckFold{}, Checks: []SelfCheckRule{}}
+	sc := &SelfCheck{Status: SelfCheckNotRun, Folds: []SelfCheckFold{}, Checks: []SelfCheckRule{}, sourceKind: e.doc.Source.Kind}
 	defer func() { sc.Seconds = now().Sub(t0).Seconds() }()
+	noun := sc.SourceNoun()
 	notRun := func(why string) *SelfCheck {
 		sc.Why = why
 		sc.Line = sc.lead(selfCheckNotRunHead) + ": " + why + "." + sc.tail()
@@ -517,14 +530,14 @@ func selfCheckEntry(ctx context.Context, e *inputsEntry, folds []FoldFit, info S
 	short := EngineRowsShort(e.series)
 	switch {
 	case len(e.series) < 2:
-		return notRun("the recording holds too few cycles")
+		return notRun("the " + noun + " holds too few cycles")
 	case e.series[len(e.series)-1].At.Sub(e.series[0].At) < selfCheckMinSpan:
-		return notRun(fmt.Sprintf("the recording spans %s; a self-check needs %s or more", durationWords(e.series[len(e.series)-1].At.Sub(e.series[0].At)),
+		return notRun(fmt.Sprintf("the %s spans %s; a self-check needs %s or more", noun, durationWords(e.series[len(e.series)-1].At.Sub(e.series[0].At)),
 			durationWords(selfCheckMinSpan)))
 	case !HasLatency(e.latency):
-		return notRun("the recording carries no measured latency to check against")
+		return notRun("the " + noun + " carries no measured latency to check against")
 	case e.doc.Fleet.Prefill == nil:
-		return notRun("the planner prices a P/D fleet, and the recording has no prefill variant")
+		return notRun("the planner prices a P/D fleet, and the " + noun + " has no prefill variant")
 	case len(folds) == 0:
 		return notRun("no fit was read at an earlier cycle")
 	case short != "":
@@ -662,6 +675,8 @@ func selfCheckScore(scores []BacktestScore) *BacktestScore {
 
 // judge sets the status, the line, why, what to trust and the issue.
 func (sc *SelfCheck) judge(e *inputsEntry, span time.Duration, info SelfCheckInfo) {
+	sc.sourceKind = e.doc.Source.Kind
+	noun := sc.SourceNoun()
 	bad, weak, judged := []string{}, []string{}, []string{}
 	trustOK, trustNot := []string{}, []string{}
 	parts := []string{}
@@ -729,7 +744,7 @@ func (sc *SelfCheck) judge(e *inputsEntry, span time.Duration, info SelfCheckInf
 		}
 	}
 	if len(judged) == 0 {
-		sc.Status, sc.Why = SelfCheckNotRun, "too few steps were scored: a longer recording, with busy minutes in its first half, gives the planner more to fit and to check"
+		sc.Status, sc.Why = SelfCheckNotRun, "too few steps were scored: a longer "+noun+", with busy minutes in its first half, gives the planner more to fit and to check"
 		var why []string
 		for _, x := range []struct {
 			name string
@@ -752,12 +767,12 @@ func (sc *SelfCheck) judge(e *inputsEntry, span time.Duration, info SelfCheckInf
 		sc.Line = sc.lead(selfCheckNotRunHead) + ": " + sc.Why + "." + sc.tail()
 		return
 	}
-	sc.Line = fmt.Sprintf("%s: tested on the last %s of this recording, each part predicted from a fit on what came before it, %s.",
-		sc.lead("Self-check"), durationWords(span), strings.Join(parts, "; ")) + sc.coveredSentence() + sc.tail()
+	sc.Line = fmt.Sprintf("%s: tested on the last %s of this %s, each part predicted from a fit on what came before it, %s.",
+		sc.lead("Self-check"), durationWords(span), noun, strings.Join(parts, "; ")) + sc.coveredSentence() + sc.tail()
 	switch {
 	case len(bad) > 0:
 		sc.Status = SelfCheckInconsistent
-		sc.Why = "the planner and this recording disagree: " + strings.Join(bad, "; ")
+		sc.Why = "the planner and this " + noun + " disagree: " + strings.Join(bad, "; ")
 	case len(weak) > 0:
 		sc.Status, sc.Why = SelfCheckWeak, "few or loose agreements: "+strings.Join(weak, "; ")
 	default:
@@ -765,9 +780,9 @@ func (sc *SelfCheck) judge(e *inputsEntry, span time.Duration, info SelfCheckInf
 	}
 	switch {
 	case len(trustNot) > 0 && len(trustOK) > 0:
-		sc.Trust = fmt.Sprintf("Do not trust %s from this recording; %s held.", strings.Join(trustNot, " or "), strings.Join(trustOK, " and "))
+		sc.Trust = fmt.Sprintf("Do not trust %s from this %s; %s held.", strings.Join(trustNot, " or "), noun, strings.Join(trustOK, " and "))
 	case len(trustNot) > 0:
-		sc.Trust = fmt.Sprintf("Do not trust %s from this recording.", strings.Join(trustNot, " or "))
+		sc.Trust = fmt.Sprintf("Do not trust %s from this %s.", strings.Join(trustNot, " or "), noun)
 	}
 	if sc.Status == SelfCheckInconsistent {
 		sc.IssueURL = selfCheckIssueURL(sc, e, info)

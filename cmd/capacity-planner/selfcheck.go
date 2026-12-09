@@ -100,7 +100,7 @@ func (f *answerFlags) checkRecording(ctx context.Context, st *learnreplay.State,
 	}
 	t0 := time.Now()
 	ss := &servedSources{warn: io.Discard}
-	info := whatifapi.SourceInfo{Kind: whatifapi.SourceRecording, Cycle: st.Cycle, TotalCycles: st.Cycles, FirstAt: st.FirstAt, LastAt: st.At}
+	info := whatifapi.SourceInfo{Kind: f.sourceKind(), Cycle: st.Cycle, TotalCycles: st.Cycles, FirstAt: st.FirstAt, LastAt: st.At}
 	res, err := ss.resolved(ctx, f, st, src, info)
 	if err != nil {
 		f.checked = &whatifapi.SelfCheck{Status: whatifapi.SelfCheckNotRun, Why: err.Error(), Line: "Self-check not run: " + err.Error() + ".",

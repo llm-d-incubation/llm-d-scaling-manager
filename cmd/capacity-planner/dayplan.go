@@ -741,8 +741,8 @@ func dayTrustText(p *whatifapi.DayPlanResponse) string {
 		n[f]++
 	}
 	for _, f := range figures {
-		fmt.Fprintf(&b, "self-check: %d bucket(s) %s: their verdicts rest on the %s figures, which the self-check found inconsistent with this recording.\n",
-			n[f], whatifapi.TrustNot, f)
+		fmt.Fprintf(&b, "self-check: %d bucket(s) %s: their verdicts rest on the %s figures, which the self-check found inconsistent with this %s.\n",
+			n[f], whatifapi.TrustNot, f, p.SelfCheck.SourceNoun())
 	}
 	if c := p.Summary.Counts.NotCovered; c > 0 {
 		tested := "the recorded traffic"
