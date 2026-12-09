@@ -1442,23 +1442,56 @@ async function panelReadLive(o) {
     if (!o.current()) return false;
     o.bt(bt, err);
   }
-  let live = panelLive(day, bt, o.win);
+  // The grid is priced at the newest day plan the page holds (o.dayNow): the
+  // controller replay may have reached the latest bucket while the check
+  // ran, and the first plan's suggested fleet was then the provided one.
+  let live = panelLive((o.dayNow && o.dayNow()) || day, bt, o.win);
   if (o.clip) live = o.clip(live);
-  const last = [...live.traffic].reverse().find(r => r.lambda > 0 && r.provided);
+  return panelReadGrid(o, live);
+}
+
+// panelGridLast is the bucket the candidate fleets are priced at: the
+// latest that served traffic and was sized, or null.
+function panelGridLast(live) {
+  return [...live.traffic].reverse().find(r => r.lambda > 0 && r.provided) || null;
+}
+
+// panelGridKey names the candidate fleets live prices and the rate they
+// are priced at: a newer day plan whose key differs (the replayed
+// controller reached the latest bucket, or a new bucket landed) asks for
+// the grid again, since its suggested row was the provided fleet's until
+// then.
+function panelGridKey(live, hasPrefill) {
+  const last = live ? panelGridLast(live) : null;
+  if (!last) return "none";
+  return panelGridFleets(last.provided, last.suggested, hasPrefill, live.controller ? last.planner : null)
+    .map(c => c.key + "=" + c.labels.join("+")).join(";") + "@" + last.lambda;
+}
+
+// panelReadGrid prices each candidate fleet of live at its latest
+// bucket's rate (o as panelReadLive's), drawing each row as it lands;
+// the grid it hands o.grid says its key (panelGridKey) and, once every
+// row is priced, done. It returns false where it stopped.
+async function panelReadGrid(o, live) {
+  const key = panelGridKey(live, o.hasPrefill);
+  const last = panelGridLast(live);
   if (!last) {
-    o.grid({rate: null, rows: []});
+    o.grid({rate: null, rows: [], key, done: true});
     return true;
   }
   const rows = [];
-  for (const cand of panelGridFleets(last.provided, last.suggested, o.hasPrefill, live.controller ? last.planner : null)) {
+  const cands = panelGridFleets(last.provided, last.suggested, o.hasPrefill, live.controller ? last.planner : null);
+  for (let i = 0; i < cands.length; i++) {
+    const cand = cands[i];
     try {
       const p = await o.ask("POST", "v1/plan", panelGridRequest(o.planBase, cand, last.lambda, o.hasPrefill));
       if (!o.current()) return false;
       rows.push(Object.assign(panelGridRow(cand, p, last.lambda, o.ctx), {plan: p}));
     } catch (e) {
+      if (!o.current()) return false;
       rows.push({cand, error: e.message});
     }
-    o.grid({rate: last.lambda, rows, at: last});
+    o.grid({rate: last.lambda, rows, at: last, key, done: i === cands.length - 1});
   }
   return true;
 }

@@ -867,6 +867,55 @@ await section("refusal banner", async () => {
   check("banner: escaped", !/<script>/.test(x) && /&lt;script&gt;/.test(x), x);
 });
 
+// 3. The candidate fleets are priced at the newest day plan: the replayed
+// controller's suggestion once it reached the latest bucket, not the
+// provided fleet it fell back to at 0 cycles.
+await section("grid rebuild", async () => {
+  const doneDay = JSON.parse(JSON.stringify(repDay));
+  for (const b of doneDay.buckets) if (b.actual && !b.controllerReplayed) b.controllerReplayed = {planned: {prefill: b.actual.prefill, decode: b.actual.decode + 1}, needed: {prefill: b.actual.prefill, decode: b.actual.decode + 1}};
+  Object.assign(doneDay.controllerReplay, {status: "done", caughtUp: true});
+  const pendDay = JSON.parse(JSON.stringify(pend));
+  const lp = panelLive(pendDay, bt, {}), ld = panelLive(doneDay, bt, {});
+  const key = fn(ctx, "panelGridKey");
+  check("grid: a replay at 0 cycles and one done name other fleets", key(lp, true) && key(ld, true) && key(lp, true) !== key(ld, true), key(lp, true) + " vs " + key(ld, true));
+  const stale = fn(ctx, "pvGridStale");
+  const g = {done: true, key: key(lp, true)};
+  check("grid: a done grid of the 0-cycle plan is stale once the replay is done", stale(g, ld, true, false) === true);
+  check("grid: not while the replay runs, nor before the grid is done", stale(g, ld, true, true) === false && stale({key: g.key}, ld, true, false) === false);
+  check("grid: not where the fleets are the same", stale({done: true, key: key(ld, true)}, ld, true, false) === false);
+  const asks = [];
+  const ask = async (m, path, body) => {
+    asks.push(path);
+    if (path === "v1/dayplan") return pendDay;
+    if (path === "v1/backtest") return bt;
+    return {ttft: {statistic: "p90", line: {atRate: {figure: {value: 0.5}}}}, tpot: {statistic: "mean", atRate: {figure: {value: 0.02}}}, limits: {fleet: {value: 99}}};
+  };
+  const last = ld.traffic.filter(r => r.lambda > 0 && r.provided).pop();
+  const run = async dayNow => {
+    let grid = null;
+    await fn(ctx, "panelReadLive")({ask, dayReq: {}, btReq: {}, planBase: {}, hasPrefill: true, win: {}, ctx: {}, clip: null, current: () => true,
+      day: () => {}, bt: () => {}, grid: x => { grid = x; }, dayNow});
+    return grid;
+  };
+  const withNow = await run(() => doneDay);
+  const sug = withNow && withNow.rows.find(r => r.cand.labels.includes("suggested"));
+  check("grid: priced at the newest day plan, its suggested row the replayed controller's", sug && sug.cand.fleet.decode === last.planned.decode &&
+    !sug.cand.labels.includes("provided") && withNow.done, JSON.stringify(sug && sug.cand));
+  const without = await run(undefined);
+  check("grid: (control) at the first plan the suggested row is the provided fleet", without && without.rows[0].cand.labels.join(",") === "provided,suggested",
+    JSON.stringify(without && without.rows[0].cand));
+});
+
+// 4. The models line names the model that prices: classic where the
+// experimental one abstained.
+await section("models line", async () => {
+  const abst = {models: {ttft: {model: "", reason: "classic: v2nl-line abstained"}, tpot: {model: ""}}, ttftModel: {model: "rank-mixture-nl-line", abstained: "the window is short"}};
+  check("models: an abstained v2nl-line reads classic", pvModels(abst) === "TTFT classic · TPOT classic", pvModels(abst));
+  check("models: abstained with no selection reads classic", pvModels({ttftModel: {model: "rank-mixture-nl-line", abstained: "short"}}) === "TTFT classic · TPOT classic",
+    pvModels({ttftModel: {model: "rank-mixture-nl-line", abstained: "short"}}));
+  check("models: fitted and not abstained names it", pvModels({ttftModel: {model: "rank-mixture-nl-line"}}) === "TTFT v2nl-line · TPOT classic",
+    pvModels({ttftModel: {model: "rank-mixture-nl-line"}}));
+});
 } catch (e) {
   failures.push("threw: " + (e.stack || e));
 }

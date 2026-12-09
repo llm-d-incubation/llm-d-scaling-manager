@@ -589,14 +589,16 @@ function pvGridRows(grid, slo, foot) {
 }
 
 // pvModels is the models line: each latency's model chip, read from what
-// the inputs say of them (panelProvenance on an empty figure says only the
-// model the class chose, else the experimental model fitted).
+// the inputs say of them. The selection (models.ttft, models.tpot) is what
+// prices: its model, or classic where it names none (an experimental model
+// that abstained is fitted but does not price). Without a selection, the
+// experimental model fitted, unless it abstained.
 function pvModels(inputs) {
   const ctx = panelCtx(null, inputs);
   const name = kind => {
     const sel = ctx.models ? ctx.models[kind] : null;
     const info = kind === "ttft" ? ctx.ttftModel : ctx.tpotModel;
-    const m = (sel && sel.model) || (info && info.model);
+    const m = sel ? sel.model : info && !info.abstained ? info.model : "";
     return m ? panelModelName(m) + (sel && sel.provisional ? " · provisional" : "") : "classic";
   };
   // A model whose name already names its family ("TPOT v2") is not
@@ -1234,8 +1236,9 @@ async function pvReadLive(sloOnly) {
       clip: replayed ? live => replayClip(live, replayWindow(replay.st)) : null,
       current: () => pv.inputs === inputs && seq === pv.liveSeq,
       day: d => pvTakeDay(d, inputs),
+      dayNow: () => pv.day,
       bt: (b, err) => { pv.bt = b; pv.btErr = err; pvRenderLive(); },
-      grid: g => { g.sloKey = sloKey; pv.grid = g; pvRenderLive(); if (pv.tab !== "live") pvRender(); },
+      grid: g => { g.sloKey = sloKey; pv.grid = g; pvRenderLive(); if (pv.tab !== "live") pvRender(); if (g.done) pvRegrid(inputs); },
     });
     if (!read) return;
     pvStatus(`Read the live window in ${((performance.now() - t0) / 1000).toFixed(1)} s.` + (pv.btErr ? " The check of the planner could not run: " + pv.btErr.message : ""));
@@ -1267,6 +1270,41 @@ function pvTakeDay(d, inputs) {
   pvRenderBanner();
   pvReadAtCounts();
   if (pending) pvPollReplay(inputs);
+  else pvRegrid(inputs);
+}
+
+// pvGridStale says the candidate fleets held were priced for other fleets
+// than the latest bucket of live now names: a grid fully priced (done)
+// while the replayed controller had not reached that bucket, so its
+// suggested row was the provided fleet's, or a new bucket since. Never
+// while the replay still runs (pending): it is asked again once done.
+function pvGridStale(grid, live, hasPrefill, pending) {
+  return !!(grid && grid.done && live && !pending && grid.key !== panelGridKey(live, hasPrefill));
+}
+
+// pvRegrid prices the candidate fleets again where the grid held is stale
+// (pvGridStale), keeping it drawn until every new row is priced.
+function pvRegrid(inputs) {
+  const live = pvLiveNow(), hasPrefill = !!inputs.fleet.prefill;
+  // A grid of another SLO is being priced again by the reading the SLO
+  // change started (pvReadLive), not here.
+  if (!pvGridStale(pv.grid, live, hasPrefill, live && live.pending) || pv.grid.sloKey !== pvSLOKey(pv.slo)) return;
+  const key = panelGridKey(live, hasPrefill);
+  if (pv.regridKey === key) return;
+  pv.regridKey = key;
+  const seq = pv.liveSeq, sloKey = pvSLOKey(pv.slo);
+  pvStatus("Re-pricing the candidate fleets at the latest bucket's suggested fleet...");
+  panelReadGrid({ask: api, planBase: pvBase(inputs, pv.slo), hasPrefill, ctx: panelCtx(null, inputs),
+    current: () => pv.inputs === inputs && seq === pv.liveSeq && pv.regridKey === key,
+    grid: g => {
+      if (!g.done) return;
+      g.sloKey = sloKey;
+      pv.grid = g;
+      pv.regridKey = "";
+      pvStatus("Re-priced the candidate fleets at the latest bucket's suggested fleet.");
+      pvRenderLive();
+      if (pv.tab !== "live") pvRender();
+    }}, live).catch(e => { pv.regridKey = ""; pvStatus("Could not re-price the candidate fleets: " + e.message, true); });
 }
 
 // PV_REPLAY_POLL_MS is how often the day plan is asked again while the
