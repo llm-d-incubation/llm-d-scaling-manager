@@ -1051,12 +1051,14 @@ func (c *cycle) pricingShapes(hitRate float64, params *capacity.EngineParams) (f
 	// holds the block too (issue ev-shindin/llm-scaling-manager#277): where there is a reading, both
 	// shapes price a resident request at the KV the running requests are
 	// measured to hold, each bounded by its own discount and by none
-	// (prefix_cache_kv.go). With none, as before.
+	// (prefix_cache_kv.go). With none, at the reading last taken under the
+	// same engine arguments while it holds (withHeldResidentKV), else as
+	// before.
 	residentBound, residentBoundFleet = residentBoundOff, residentBoundOff
 	if c.a.kvHitsResident {
-		rule := c.a.residentRuleFor(params)
-		fleetShape, residentBoundFleet = withResidentKV(fleetShape, c.resident, rule)
-		muShape, residentBound = withResidentKV(muShape, c.resident, rule)
+		rule, args := c.a.residentRuleFor(params), windowArgs(params)
+		fleetShape, residentBoundFleet = c.withHeldResidentKV(fleetShape, rule, args)
+		muShape, residentBound = c.withHeldResidentKV(muShape, rule, args)
 	}
 	return fleetShape, muShape, residentBoundFleet, residentBound
 }

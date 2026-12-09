@@ -2,6 +2,7 @@ package saturation
 
 import (
 	"math"
+	"time"
 
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/domain"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/inferenceengine"
@@ -96,6 +97,22 @@ import (
 // the reading by its own ILeff and IL (withResidentKV), and the short-window
 // shape is the new one, so a mixed population moves the price no further
 // than between the new shape's discount and none.
+//
+// A reading once taken is held (heldResidentReading). Both gates are read
+// against instant fills, and a fleet that sits near the band's lower edge
+// passes them on one cycle and fails them on the next: replayed on a
+// production P/D day, decode replicas at fills of about 0.10 under a floor
+// that moved between 0.04 and 0.15 read 210,000-280,000 tokens a request on
+// one cycle (above the context) and no reading on the next, where the price
+// fell back to the hit-discounted shape, 2,000-6,000. The derived mu moved
+// tenfold with it, and decode's ask with the mu. A cycle with no reading of
+// its own is therefore priced from the last reading taken under the same
+// engine arguments, for K2DerivedWindow after it was taken; a reading above
+// the whole context is held until a new one is taken, since no shape figure
+// describes an engine that holds KV beyond its prompt and output. A new
+// reading always replaces the held one, so the hold delays nothing but the
+// fall back to the discount: entering takes a reading that passes both gates,
+// leaving takes a window without one.
 //
 // SGLang's readings are the pod's, summed and weighted over its data-parallel
 // ranks as vLLM's are (registration.sglangRankKey). Before they were, both
@@ -475,4 +492,78 @@ func priceResidentReading(s shape.Shape, r residentReading, rule residentRule) (
 		s.KVreq = measured
 		return s, residentBoundNone
 	}
+}
+
+// heldResident is a resident reading that was taken (withResidentKV gave a
+// bound other than no reading), when, and whether it was above the whole
+// context of the shape it priced. The fleet shape memo keeps one per engine
+// arguments (shapeMemo.resident).
+type heldResident struct {
+	reading      residentReading
+	at           time.Time
+	aboveContext bool
+}
+
+// heldFor says whether h still prices a cycle at now: one above the context
+// until it is replaced, any other for K2DerivedWindow after it was taken.
+func (h heldResident) heldFor(now time.Time) bool {
+	return h.aboveContext || now.Sub(h.at) <= K2DerivedWindow
+}
+
+// withHeldResidentKV is withResidentKV on the cycle's reading, and where that
+// is no reading, on the reading last taken for the model under args while it
+// holds (heldResident.heldFor, the file comment). A cycle's own reading, once
+// taken, replaces the held one. The bound is the one the priced reading gave.
+func (c *cycle) withHeldResidentKV(s shape.Shape, rule residentRule, args string) (shape.Shape, string) {
+	priced, bound := withResidentKV(s, c.resident, rule)
+	switch bound {
+	case residentBoundNoHit:
+		return priced, bound
+	case residentBoundNoReading:
+		held, ok := c.a.heldResidentReading(c.input.Namespace, c.input.ModelID, args)
+		if !ok {
+			return priced, bound
+		}
+		if p, b := withResidentKV(s, held, rule); b != residentBoundNoReading {
+			return p, b
+		}
+		return priced, bound
+	default:
+		c.a.holdResidentReading(c.input.Namespace, c.input.ModelID, args,
+			heldResident{reading: c.resident, aboveContext: c.resident.perHolder(rule) > s.Context()})
+		return priced, bound
+	}
+}
+
+// holdResidentReading keeps h, stamped now, as the reading taken for the
+// model under args. With no fleet shape memo for the model there is nowhere
+// to keep it, and nothing is held.
+func (a *SaturationAnalyzer) holdResidentReading(namespace, modelID, args string, h heldResident) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	memo, ok := a.fleetShape[namespace+"|"+modelID]
+	if !ok {
+		return
+	}
+	if memo.resident == nil {
+		memo.resident = make(map[string]heldResident)
+	}
+	h.at = a.now()
+	memo.resident[args] = h
+}
+
+// heldResidentReading is the reading last taken for the model under args,
+// while it holds (heldResident.heldFor).
+func (a *SaturationAnalyzer) heldResidentReading(namespace, modelID, args string) (residentReading, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	memo, ok := a.fleetShape[namespace+"|"+modelID]
+	if !ok {
+		return residentReading{}, false
+	}
+	h, ok := memo.resident[args]
+	if !ok || !h.heldFor(a.now()) {
+		return residentReading{}, false
+	}
+	return h.reading, true
 }
