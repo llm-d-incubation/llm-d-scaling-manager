@@ -75,7 +75,7 @@ func replayedCycles(t *testing.T) ([]map[string]any, map[string]any) {
 	var plan map[string]any
 	require.NoError(t, json.Unmarshal(ask(), &plan))
 	raw, _ := plan["controllerCycles"].([]any)
-	var out []map[string]any
+	out := make([]map[string]any, 0, len(raw))
 	for _, c := range raw {
 		m, _ := c.(map[string]any)
 		out = append(out, m)
