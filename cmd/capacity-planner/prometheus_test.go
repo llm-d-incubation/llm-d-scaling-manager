@@ -793,7 +793,7 @@ func TestPrometheus_HelpListsTheWindowFlags(t *testing.T) {
 	slices.Sort(want)
 	assert.Equal(t, want, got)
 	assert.NotContains(t, want, "prometheus")
-	assert.Len(t, want, 18)
+	assert.Len(t, want, 19)
 }
 
 // queryOf is a registered query's PromQL in the sweep's namespace.

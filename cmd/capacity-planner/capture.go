@@ -45,20 +45,23 @@ func (r *repeated) Set(v string) error { *r = append(*r, v); return nil }
 // captureFlags is capture's flags, as given.
 type captureFlags struct {
 	prometheus, tokenFile, caFile string
-	insecure                      bool
-	timeout                       time.Duration
-	namespace                     string
-	ksm                           bool
-	roleOf                        repeated
-	from, to                      string
-	step                          time.Duration
-	policy                        string
-	engine, engineArgs            string
-	prefillEngineArgs             argsFlag
-	batchCap                      int
-	gpus                          gpusFlag
-	accelerator                   string
-	vllmVersion, engineImage      string
+	// cookieFile is --grafana-cookie-file: a Grafana session cookie, in
+	// place of the token.
+	cookieFile               string
+	insecure                 bool
+	timeout                  time.Duration
+	namespace                string
+	ksm                      bool
+	roleOf                   repeated
+	from, to                 string
+	step                     time.Duration
+	policy                   string
+	engine, engineArgs       string
+	prefillEngineArgs        argsFlag
+	batchCap                 int
+	gpus                     gpusFlag
+	accelerator              string
+	vllmVersion, engineImage string
 	// modelConfig is --model-config: the served model's config.json.
 	modelConfig string
 	force       bool
@@ -182,6 +185,8 @@ func windowFlags() []string {
 func (f *captureFlags) registerWindow(fs *flag.FlagSet) {
 	fs.StringVar(&f.prometheus, "prometheus", "", "the Prometheus base URL (required)")
 	fs.StringVar(&f.tokenFile, "bearer-token-file", "", "a file holding a bearer token, sent to an https Prometheus only, and to its host only")
+	fs.StringVar(&f.cookieFile, "grafana-cookie-file", "", "a file holding a Grafana browser session's grafana_session cookie, "+
+		"in place of --bearer-token-file: sent to an https Grafana only, and to its host only; Grafana's rotations of it are written back to the file")
 	fs.StringVar(&f.caFile, "ca-file", "", "a PEM file of the CAs that sign an https Prometheus' certificate, trusted in place of the system's")
 	fs.BoolVar(&f.insecure, "insecure-skip-verify", false, "do not verify Prometheus' certificate (warned about on stderr)")
 	fs.DurationVar(&f.timeout, "timeout", defaultTimeout, "how long one HTTP request to Prometheus may take")
@@ -331,17 +336,23 @@ func parseTime(s string) (time.Time, error) {
 // client is the Prometheus API: TLS with the CA file or without
 // verification, a timeout on every request, and the bearer token on https
 // requests to Prometheus' own host only, as the controller sends it
-// (internal/prometheus). A bearer token for an http Prometheus is refused:
-// it would never be sent.
+// (internal/prometheus), or the Grafana session cookie under the same
+// rules (grafanaSession). A token or cookie for an http Prometheus is
+// refused: it would never be sent.
 func (f captureFlags) client(warn io.Writer) (promv1.API, error) {
 	u, err := url.Parse(f.prometheus)
 	if err != nil || (u.Scheme != "http" && u.Scheme != schemeHTTPS) || u.Host == "" {
 		return nil, usagef("--prometheus %q is not an http or https URL", f.prometheus)
 	}
+	if f.tokenFile != "" && f.cookieFile != "" {
+		return nil, usagef("--bearer-token-file and --grafana-cookie-file both sign in: give one")
+	}
 	if u.Scheme != schemeHTTPS {
 		switch {
 		case f.tokenFile != "":
 			return nil, usagef("--bearer-token-file is sent to an https Prometheus only, and %s is %s: use https, or drop the token", f.prometheus, u.Scheme)
+		case f.cookieFile != "":
+			return nil, usagef("--grafana-cookie-file is sent to an https Grafana only, and %s is %s: use https, or drop the cookie", f.prometheus, u.Scheme)
 		case f.caFile != "" || f.insecure:
 			return nil, usagef("--ca-file and --insecure-skip-verify are for an https Prometheus, and %s is %s", f.prometheus, u.Scheme)
 		}
@@ -378,7 +389,14 @@ func (f captureFlags) client(warn io.Writer) (promv1.API, error) {
 		}
 		rt = bearer{base: transport, host: u.Host, token: token}
 	}
-	rt = accessCheck{base: rt}
+	if f.cookieFile != "" {
+		value, err := readGrafanaSession(f.cookieFile)
+		if err != nil {
+			return nil, err
+		}
+		rt = newGrafanaSession(transport, u, f.cookieFile, value, warn)
+	}
+	rt = accessCheck{base: rt, cookieFile: f.cookieFile}
 	c, err := api.NewClient(api.Config{Address: f.prometheus, Client: &http.Client{Transport: rt, Timeout: f.timeout}})
 	if err != nil {
 		return nil, usageError{err}
@@ -415,6 +433,10 @@ func (b bearer) RoundTrip(req *http.Request) (*http.Response, error) {
 // to a POST is left to that retry, and the GET's 403 is the refusal.
 type accessCheck struct {
 	base http.RoundTripper
+	// cookieFile is --grafana-cookie-file, when the request signed in with
+	// a Grafana session: its refusal says how to renew the session, and is
+	// also whatifsource.ErrGrafanaSession.
+	cookieFile string
 }
 
 // maxAccessMessage bounds the server's message an access error quotes.
@@ -443,6 +465,15 @@ func (a accessCheck) RoundTrip(req *http.Request) (*http.Response, error) {
 			m = m[:maxAccessMessage]
 		}
 		why = fmt.Sprintf(" (%q)", m)
+	}
+	if a.cookieFile != "" {
+		hint := "your Grafana user may not query this data source"
+		if resp.StatusCode == http.StatusUnauthorized {
+			hint = fmt.Sprintf("the Grafana session expired or was logged out: sign in to Grafana again, "+
+				"and paste a fresh %s cookie value into %s", grafanaSessionCookie, a.cookieFile)
+		}
+		return nil, fmt.Errorf("%w: %w: %s answered %s%s (%s)", whatifsource.ErrPrometheusAccess, whatifsource.ErrGrafanaSession,
+			req.URL.Host, resp.Status, why, hint)
 	}
 	return nil, fmt.Errorf("%w: %s answered %s%s", whatifsource.ErrPrometheusAccess, req.URL.Host, resp.Status, why)
 }
