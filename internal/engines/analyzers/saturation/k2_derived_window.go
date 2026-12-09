@@ -25,9 +25,14 @@ import (
 // in: at the lower of the window's median and the median of its last
 // K2DerivedFallWindow, each after an outlier guard: readings more than
 // k2DerivedOutlierMADs scaled median absolute deviations from the median
-// are dropped, and the median of the rest is that figure (robustMedian). So
-// a falling capacity is followed a cycle after half the fall window, and a
-// rising one is smoothed over half the whole window.
+// are dropped, and the median of the rest is that figure (robustMedian). A
+// reading under every reading of the last K2DerivedFallWindow, and past its
+// outlier guard where those spread, is a fall: for one fall window after it
+// each replica is priced at most at its own reading (a replica priced
+// earlier in the fall's own cycle from the next). So a fall below what the
+// variant read is followed at once, a fall into readings it already held a
+// cycle after half the fall window, and a rise is smoothed over half the
+// whole window.
 //
 // The lower-of rule is taken after the median, over the variant's readings,
 // and not per replica before it. Taken per replica (the lower of its own
@@ -44,10 +49,10 @@ import (
 // Only P3 is windowed. A saturated reading (P1) already enters a rolling
 // window (P2), and k1 is not a reading. The cost is lag on the way up: a
 // real rise in the fleet's capacity reaches the price after about half the
-// window. A fall costs half the fall window and a cycle, where the shipped
-// controller needs a short lag: with the whole window's median alone, a ramp
-// whose k2 fell held the price above the reading and lowered decode's
-// scale-up ask, once to nothing for a cycle.
+// window. A fall to a new low costs no lag, which the shipped controller
+// needs: with the median alone, a ramp whose k2 fell held the price above
+// the reading and lowered decode's scale-up ask, once to nothing for a
+// cycle.
 //
 // On from the constructor, provisionally: replayed as shipped over five
 // production P/D days against its pre-registration, no fold moved the
@@ -84,17 +89,20 @@ const madToSigma = 1.4826
 
 // k2DerivedReadings is one k2 key's P3 readings within K2DerivedWindow, in
 // the order they were taken, and the engine arguments they were taken
-// under.
+// under. fallAt is when a reading last fell under every reading of the fall
+// window (windowedDerivedK2).
 type k2DerivedReadings struct {
-	args string
-	at   []time.Time
-	k2   []int64
+	args   string
+	at     []time.Time
+	k2     []int64
+	fallAt time.Time
 }
 
 // windowedDerivedK2 records a P3 reading under historyKey and returns the
 // price SwitchK2DerivedWindowMedian sets: the lower of the window's robust
-// median and that of its last K2DerivedFallWindow. With the switch off, or a reading that is not positive, it
-// is k2 unchanged and nothing is kept.
+// median and that of its last K2DerivedFallWindow, and of k2 itself within a
+// fall window of a fall. With the switch off, or a reading that is not
+// positive, it is k2 unchanged and nothing is kept.
 func (a *SaturationAnalyzer) windowedDerivedK2(historyKey, args string, k2 int64) int64 {
 	if !a.k2DerivedWindowMedian || k2 <= 0 {
 		return k2
@@ -129,7 +137,20 @@ func (a *SaturationAnalyzer) windowedDerivedK2(historyKey, args string, k2 int64
 	for recent > 0 && now.Sub(w.at[recent-1]) <= K2DerivedFallWindow {
 		recent--
 	}
-	return min(robustMedian(read), robustMedian(read[recent:]))
+	last := read[recent:]
+	// A fall: a reading under every one of the fall window's and, where
+	// they spread, past its outlier guard below. It opens a fall window in
+	// which each replica is priced at most at its own reading, so a fall the
+	// variant had not read is followed at once. A replica moving into a
+	// group of readings the variant already holds opens none.
+	if m, limit := hampel(last); upTo < len(w.at) && k2 < slices.Min(last) && (limit <= 0 || float64(k2) < float64(m)-limit) {
+		w.fallAt = now
+	}
+	price := min(robustMedian(read), robustMedian(last))
+	if !w.fallAt.IsZero() && now.Sub(w.fallAt) <= K2DerivedFallWindow {
+		price = min(price, k2)
+	}
+	return price
 }
 
 // sweepK2DerivedWindowsLocked drops the windows whose last reading is older
@@ -149,12 +170,7 @@ func robustMedian(values []int64) int64 {
 	if len(values) == 0 {
 		return 0
 	}
-	m := median(values)
-	dev := make([]int64, len(values))
-	for i, v := range values {
-		dev[i] = absInt64(v - m)
-	}
-	limit := k2DerivedOutlierMADs * madToSigma * float64(median(dev))
+	m, limit := hampel(values)
 	if limit <= 0 {
 		return m
 	}
@@ -162,6 +178,18 @@ func robustMedian(values []int64) int64 {
 		return math.Abs(float64(v-m)) > limit
 	})
 	return median(kept)
+}
+
+// hampel is the median of values and the outlier guard's half-width around
+// it, k2DerivedOutlierMADs scaled median absolute deviations; 0 with no
+// spread. values is not empty.
+func hampel(values []int64) (int64, float64) {
+	m := median(values)
+	dev := make([]int64, len(values))
+	for i, v := range values {
+		dev[i] = absInt64(v - m)
+	}
+	return m, k2DerivedOutlierMADs * madToSigma * float64(median(dev))
 }
 
 func absInt64(x int64) int64 {
