@@ -912,7 +912,7 @@ func (f *answerFlags) decodeVariants(st *learnreplay.State) ([]pricedVariant, er
 		}
 		perRank := pv.perRank
 		pv.decode = whatif.Decode{
-			Line: vs.Line, Band: band, CapacityTokens: busiestRankCapacity(vs), SaturatedKV: busiestRankSaturatedKV(vs),
+			Line: pv.stepShareLine(), Band: band, CapacityTokens: busiestRankCapacity(vs), SaturatedKV: busiestRankSaturatedKV(vs),
 			Resources:    vs.Resources,
 			KVPerRequest: pv.residentKV(), OutputTokens: pv.shape.AvgOutputTokens,
 			ReplicaCap: perRank * int64(max(vs.Ranks, 1)), Replicas: replicas, Tier: vs.Tier,

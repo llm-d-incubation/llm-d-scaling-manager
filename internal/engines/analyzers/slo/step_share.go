@@ -2,6 +2,7 @@ package slo
 
 import (
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/domain"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/itl"
 )
 
 // StepShares reads the eps a decode variant is priced at
@@ -24,6 +25,17 @@ type StepShares interface {
 func (a *Analyzer) WithStepShares(s StepShares) *Analyzer {
 	a.stepShares = s
 	return a
+}
+
+// stepShareLine is line priced at the single-sequence share eps: fitted
+// again at eps (itl.StepMoments.LineAt) where it is r's full fit, so its
+// intercept is the batched one the price cuts at one sequence; line as
+// it stands for any other line, and at eps 0.
+func stepShareLine(r itl.Reading, line itl.Model, eps float64) itl.Model {
+	if r.Tier != itl.TierOLS || r.Model != line {
+		return line
+	}
+	return r.StepMoments.LineAt(line, eps)
 }
 
 // stepShare is variant v's eps on input's model, 0 with no source set.

@@ -46,6 +46,13 @@ type Admission struct {
 	// fitted under other known arguments is not held: it describes another
 	// engine.
 	Args string
+	// Drafts is the draft tokens a step of the engine proposes, 0 for
+	// none, and PerTokenRows says the rows' ITL is already per accepted
+	// token (domain.ReplicaMetrics.ITLPerToken): the sequences a reading
+	// ran are read by them (rowSequences, Observation.Sequences), for
+	// the single-sequence share's refit.
+	Drafts       int
+	PerTokenRows bool
 
 	// Settle, when set, is the settle tracker a replica's settle is read
 	// from (settle.go). Nil keeps the key's own trace of each replica, the

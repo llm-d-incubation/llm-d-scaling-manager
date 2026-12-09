@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/domain"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/engines/analyzers/learnreplay"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/itl"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
 )
 
@@ -28,6 +29,19 @@ const itlSequenceAxis whatif.Flag = "ITLSequenceAxis"
 // itlPrefillShare marks a decode figure of an aggregated variant priced with
 // its prefill share (whatif.PrefillShare).
 const itlPrefillShare whatif.Flag = "ITLPrefillShare"
+
+// stepShareLine is pv's line by fill priced at its single-sequence share:
+// fitted again at the share (itl.StepMoments.LineAt) where it is the full
+// fit its refit gave back (learnreplay.VariantState.StepMoments), so its
+// intercept is the batched one the price cuts at one sequence. A stated
+// intercept, or any other line, is priced as it stands.
+func (pv *pricedVariant) stepShareLine() itl.Model {
+	vs := pv.state
+	if pv.itlB.Applied || !vs.Refitted || vs.Tier != whatif.TierOLS {
+		return vs.Line
+	}
+	return vs.StepMoments.LineAt(vs.Line, vs.StepShare)
+}
 
 // applySequenceAxis prices pv from its line by sequences where st asks for
 // the axis and the variant's class and readings choose it, and reports

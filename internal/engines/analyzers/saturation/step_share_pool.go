@@ -86,6 +86,14 @@ type stepSharePool struct {
 	own, seeded []PriorWindowSnapshot
 }
 
+// stepShareLine is variant's line priced at the single-sequence share eps:
+// fitted again at eps where it is a full fit of this cycle
+// (itl.StepMoments.LineAt), so its intercept is the batched one the price
+// cuts at one sequence; the line as it stands otherwise, and at eps 0.
+func (c *cycle) stepShareLine(variant string, eps float64) itl.Model {
+	return c.itlStepMoments[variant].LineAt(c.itlModels[variant], eps)
+}
+
 // sequenceReadingOf is rm's reading on the sequence axis, as the planner's
 // line by sequences reads it (learnreplay noteSequences): the running
 // sequences itl.RowSequences reads at drafts, and the ITL per accepted token.

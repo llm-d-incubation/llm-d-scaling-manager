@@ -877,7 +877,7 @@ func (a *Analyzer) priceVariant(input domain.AnalyzerInput, vs domain.VariantRep
 	}
 	// A percentile objective priced at the mean that meets it
 	// (tpot_analytic_tail.go); the target itself otherwise.
-	meanTarget, analytic := a.tpotMeanTarget(cfg, input, vs, fleet, line,
+	meanTarget, analytic := a.tpotMeanTarget(cfg, input, vs, fleet, r, line,
 		fleet.capacityTokens(vs.VariantName, params), params, tpotTarget)
 	d.tpotMeanTarget, d.tpotAnalytic = meanTarget, analytic
 	p := whatif.PriceTPOT(band, line, meanTarget)
@@ -964,8 +964,9 @@ func admission(cfg *config.ScalingPolicy, params *capacity.EngineParams, readsDe
 	if batchCap == 0 {
 		source = batchCapNone
 	}
+	// The line's rows are read per accepted token (perTokenRows).
 	return itl.Admission{MinK: lo, MaxK: hi, MaxNumSeqs: batchCap, MaxNumSeqsSource: source,
-		CapMaxPreemptionRate: cfg.ITLCapPreemptionRate(), Steady: cfg.ITLSteadiness()}
+		CapMaxPreemptionRate: cfg.ITLCapPreemptionRate(), Steady: cfg.ITLSteadiness(), PerTokenRows: true}
 }
 
 // newVariantReading is a variant's reading with every figure unknown: NaN,

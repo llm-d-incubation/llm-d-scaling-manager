@@ -1,9 +1,13 @@
 package itl
 
 import (
+	"fmt"
 	"math"
+	"slices"
 	"testing"
 	"time"
+
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/domain"
 )
 
 // The C38 single-sequence share is fitted, not only priced: the reference
@@ -153,6 +157,65 @@ func TestStepShareFitZeroIsTheLine(t *testing.T) {
 		obs[3].Sequences = 0
 		if !FitMoments(obs).IsZero() {
 			t.Errorf("%s: a reading with no sequences read still kept moments", c.name)
+		}
+	}
+}
+
+// TestStepShareFitThroughTheTracker: the line by fill the tracker fits keeps
+// its moments from the sequences each row ran (RowSequences), so the golden
+// cases' refit is the reference's from the tracker's Reading and from a
+// Refit of its windows; a row read per accepted token is not divided by its
+// drafts again; and a window whose rows read no sequences keeps none, priced
+// as it stands.
+func TestStepShareFitThroughTheTracker(t *testing.T) {
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	for _, c := range stepShareGoldens {
+		if c.sequenceAxis {
+			continue
+		}
+		rows := make([]domain.ReplicaMetrics, len(c.x))
+		for i := range c.x {
+			rows[i] = domain.ReplicaMetrics{PodName: fmt.Sprintf("p%d", i), VariantName: "v", Ready: true,
+				KvUsageInstant: c.x[i], AvgITL: c.itl[i], AvgITLKnown: true, GenerationTokenRate: c.n[i] / c.itl[i]}
+		}
+		tr := NewTracker()
+		r := tr.Observe("key", "v", rows, Admission{}, now)
+		if r.Tier != TierOLS || r.StepMoments.IsZero() {
+			t.Fatalf("%s: tier %q, moments kept %v", c.name, r.Tier, !r.StepMoments.IsZero())
+		}
+		kr := tr.Readings("key")
+		re := Refit(kr.All, kr.Steady, 0, 0, Admission{})
+		if re.Tier != TierOLS || re.StepMoments != r.StepMoments {
+			t.Errorf("%s: the refit kept other moments: %+v against %+v", c.name, re.StepMoments, r.StepMoments)
+		}
+		m := r.StepMoments.LineAt(r.Model, goldenStepShare)
+		if d := relTo(m.B, c.refA); d > 1e-6 {
+			t.Errorf("%s: the tracker's refit B %.9g, reference a %.9g (rel %.3e)", c.name, m.B, c.refA, d)
+		}
+		for i, n := range c.at {
+			got := m.B*(1-goldenStepShare*SingleStepFraction(n)) + m.A/c.perFull*n
+			if d := relTo(got, c.ref[i]); d > 1e-6 {
+				t.Errorf("%s: the tracker's line priced at n %g reads %.9g, reference %.9g", c.name, n, got, c.ref[i])
+			}
+		}
+
+		// Read per accepted token, a row with drafts accepted is n already.
+		spec := slices.Clone(rows)
+		for i := range spec {
+			spec[i].SpecAcceptedPerStep, spec[i].SpecAcceptedPerStepKnown = 1.5, true
+		}
+		rs := NewTracker().Observe("key", "v", spec, Admission{Drafts: 3, PerTokenRows: true}, now)
+		if rs.StepMoments != r.StepMoments {
+			t.Errorf("%s: per-token rows kept other moments: %+v against %+v", c.name, rs.StepMoments, r.StepMoments)
+		}
+
+		// No sequences read: no moments, the line as it stands.
+		for i := range rows {
+			rows[i].GenerationTokenRate = 0
+		}
+		r0 := NewTracker().Observe("key", "v", rows, Admission{}, now)
+		if !r0.StepMoments.IsZero() || r0.StepMoments.LineAt(r0.Model, goldenStepShare) != r0.Model {
+			t.Errorf("%s: a window that read no sequences kept moments %+v", c.name, r0.StepMoments)
 		}
 	}
 }

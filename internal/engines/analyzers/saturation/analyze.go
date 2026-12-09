@@ -308,6 +308,11 @@ type cycle struct {
 	// TPOT target near its floor is refused within (whatif.TargetNearFloor,
 	// SwitchDecodeAtPlannerFill), as the planner reads it of the same line.
 	itlLineError map[string]float64
+	// itlStepMoments is, per variant whose own line is a full fit this
+	// cycle, what that fit read (itl.Reading.StepMoments): its line is
+	// fitted again at the single-sequence share it is priced at
+	// (stepShareLine). Absent for a held, borrowed or prior line.
+	itlStepMoments map[string]itl.StepMoments
 	// fillRefusal is the reason the planner's reader refused the last
 	// replica decodePlannerCapacity priced, "" where it did not refuse.
 	fillRefusal whatif.Reason
@@ -545,6 +550,7 @@ func (c *cycle) fitLines() {
 	c.itlPrior = make(map[string]*whatif.DecodePrior)
 	defer c.a.noteClassPrior(c.input.Namespace, c.input.ModelID, c.itlPrior)
 	c.itlLineError = make(map[string]float64, len(c.gpusByVariant))
+	c.itlStepMoments = make(map[string]itl.StepMoments, len(c.gpusByVariant))
 	c.itlSamples = make(map[string]int, len(c.gpusByVariant))
 	c.agg = make(map[string]*aggCycle)
 	variants := make([]string, 0, len(c.gpusByVariant))
@@ -664,6 +670,7 @@ func (c *cycle) fitLines() {
 		adm := itl.Admission{MinK: lo, MaxK: hi, MaxNumSeqs: atCap.perRank, MaxNumSeqsSource: atCap.source,
 			CapMaxPreemptionRate: c.cfg.ITLCapPreemptionRate(), Steady: c.tune.steadiness(),
 			SlopeHoldFor: c.a.Horizons().BucketRetention, Args: windowArgs(params),
+			Drafts: params.SpeculativeTokens(), PerTokenRows: c.a.itlPerToken || itlStepOf(params).PerToken,
 			TierHysteresis: c.a.tierHysteresisOn(), BaselineFromFloor: c.a.baselineFromFloorOn(),
 			HoldsFloorBaseline: c.a.floorBaselineHeldOn(), FloorCapsLearnedB: c.a.floorCapsLearnedBOn(),
 			HoldsSteadySlope: c.a.itlHoldSteadySlope,
@@ -766,6 +773,9 @@ func (c *cycle) fitLines() {
 				}
 			}
 			c.itlModels[variant] = own
+			if reading.Tier == itl.TierOLS && !reading.SlopeHeld {
+				c.itlStepMoments[variant] = reading.StepMoments
+			}
 			c.itlHeld[variant] = reading.SlopeHeld
 			c.itlTier[variant] = ITLTier(itlSource(reading), false)
 			c.itlDistrust[variant] = k2ITLDistrust(reading)

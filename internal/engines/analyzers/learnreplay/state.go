@@ -246,6 +246,10 @@ type VariantState struct {
 	// token or by shape, say) has none, and is not banded.
 	LineReadings []itl.Observation
 	Refitted     bool
+	// StepMoments is what the refit read where it gave a full fit (TierOLS)
+	// back (itl.Refitted.StepMoments): the line is priced fitted again at
+	// StepShare (itl.StepMoments.LineAt). Zero for any other line.
+	StepMoments itl.StepMoments
 	// Baseline is the intercept the tracker's pinned fit pins for the key,
 	// and MinSettled the steady gate's MinSettledSamples: what a refit takes.
 	Baseline   float64
@@ -1871,6 +1875,9 @@ func (vs *VariantState) refit() {
 	adm.SlopeSEGate = vs.Readings.SlopeSEGate
 	if got := itl.Refit(vs.Readings.All, vs.Readings.Steady, vs.Baseline, vs.MinSettled, adm); got.Tier != "" && sameLine(got.Model, vs.Line) {
 		vs.Tier, vs.LineReadings, vs.Refitted, vs.OneSided = got.Tier, got.Read, true, adm
+		if got.Tier == itl.TierOLS {
+			vs.StepMoments = got.StepMoments
+		}
 		return
 	}
 	if got := itl.RefitAboveBand(vs.Readings.Above, vs.Readings.AboveSteady, vs.MinSettled); got.Tier != "" && sameLine(got.Model, vs.Line) {

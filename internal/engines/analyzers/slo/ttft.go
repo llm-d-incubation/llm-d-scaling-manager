@@ -665,11 +665,12 @@ func (a *Analyzer) ttftDecode(input domain.AnalyzerInput, fleet fleetReading, li
 func (a *Analyzer) decodeOf(input domain.AnalyzerInput, fleet fleetReading, v string, d pricingDetail) whatif.Decode {
 	params := a.engineParams(input.Namespace, input.ModelID, v)
 	batchCap, _ := a.pricedBatchCap(params)
+	eps := a.stepShare(input, v)
 	return whatif.Decode{
-		Line: d.line.Model, Band: d.band, CapacityTokens: fleet.capacityTokens(v, params),
+		Line: stepShareLine(d.line, d.line.Model, eps), Band: d.band, CapacityTokens: fleet.capacityTokens(v, params),
 		KVPerRequest: fleet.shape.KVreq, OutputTokens: fleet.shape.AvgOutputTokens,
 		ReplicaCap: batchCap * fleet.engineRanks(v), Replicas: fleet.ready[v], Tier: d.line.Tier,
-		SingleStepShare: a.stepShare(input, v),
+		SingleStepShare: eps,
 	}
 }
 
