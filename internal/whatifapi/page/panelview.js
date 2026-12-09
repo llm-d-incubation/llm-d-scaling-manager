@@ -179,6 +179,9 @@ function pvDayRequest(inputs, slo, ctlSet) {
   const req = Object.assign(pvBase(inputs, slo), {step: PV_DAY_STEP});
   if ((inputs.ttftModel && inputs.ttftModel.model) || (inputs.tpotModel && inputs.tpotModel.model)) req.experimentalModels = true;
   if (ctlSet) req.controllerReplay = ctlSet;
+  // Where the SLO came from, echoed on the answer's controllerReplay.sloSource.
+  const from = slo && Object.keys(PV_SLO_FROM).find(k => PV_SLO_FROM[k] === slo.from);
+  if (ctlSet && from) req.controllerReplaySLOSource = from;
   return req;
 }
 
