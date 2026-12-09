@@ -1831,10 +1831,18 @@ func kvAboveContextPastHitsResident() []string {
 // beyond its own row since the windowed derived k2 is on in every run but all off
 // (SwitchK2DerivedWindowMedian): the k2 key's bucket held changes which P3 readings
 // a window pools, so off it moves every fixture whose decode k2 is derived and
-// priced off the window: under the lower-of rule (b56dea4b) not ols-sweep-slo
-// or throughput-sweep, whose replicas price their own reading throughout.
+// priced off the window. Under the per-replica lower-of rule (b56dea4b) that
+// left out ols-sweep-slo and throughput-sweep, whose replicas priced their own
+// reading throughout; with the rule taken after the variant's median they are
+// priced off the window too, and move.
 var k2DerivedWindowSeamMoves = map[string][]string{
 	saturation.SwitchK2KeyBucketHeld: {
+		"ols-sweep-slo/composite-results.csv", "ols-sweep-slo/composite-roles.csv",
+		"ols-sweep-slo/composite-variants.csv", "ols-sweep-slo/results.csv", "ols-sweep-slo/store-records.csv",
+		"ols-sweep-slo/variant-capacities.csv",
+		"throughput-sweep/composite-results.csv", "throughput-sweep/composite-roles.csv",
+		"throughput-sweep/composite-variants.csv", "throughput-sweep/results.csv",
+		"throughput-sweep/store-records.csv", "throughput-sweep/variant-capacities.csv",
 		"ols-sweep-slo-restart/composite-results.csv", "ols-sweep-slo-restart/composite-roles.csv",
 		"ols-sweep-slo-restart/composite-variants.csv", "ols-sweep-slo-restart/results.csv",
 		"ols-sweep-slo-restart/store-records.csv", "ols-sweep-slo-restart/variant-capacities.csv",
@@ -3464,11 +3472,20 @@ func TestGoldens_ASwitchWithTwoRowsPanics(t *testing.T) {
 
 // k2DerivedWindowMoves is the outputs SwitchK2DerivedWindowMedian alone
 // moves from all off. Since the lower-of rule (b56dea4b) the window prices
-// below a replica's own reading only while k2 rises past its median, so
-// ols-sweep-slo and throughput-sweep, whose derived k2 the median alone held
-// above a falling reading, move nothing, and ttft-open-loop-long's results
-// do not move (its composite outputs still do).
+// below a replica's own reading only while k2 rises past its median. Since
+// the rule is taken over the variant's readings, after the median, a reading
+// that falls back into readings the fall window already holds is priced at
+// the median: ols-sweep-slo and throughput-sweep, whose derived k2 dips
+// below its cap and back, move again, and so do ttft-open-loop-long's
+// results.
 var k2DerivedWindowMoves = []string{
+	"ols-sweep-slo/composite-results.csv", "ols-sweep-slo/composite-roles.csv",
+	"ols-sweep-slo/composite-variants.csv", "ols-sweep-slo/results.csv", "ols-sweep-slo/store-records.csv",
+	"ols-sweep-slo/variant-capacities.csv", "ols-sweep-slo/warm-pool-pressure.csv",
+	"throughput-sweep/composite-results.csv", "throughput-sweep/composite-roles.csv",
+	"throughput-sweep/composite-variants.csv", "throughput-sweep/results.csv", "throughput-sweep/store-records.csv",
+	"throughput-sweep/variant-capacities.csv", "throughput-sweep/warm-pool-pressure.csv",
+	"ttft-open-loop-long/results.csv",
 	"ols-sweep-slo-restart/composite-results.csv", "ols-sweep-slo-restart/composite-roles.csv",
 	"ols-sweep-slo-restart/composite-variants.csv", "ols-sweep-slo-restart/results.csv",
 	"ols-sweep-slo-restart/store-records.csv", "ols-sweep-slo-restart/variant-capacities.csv",
@@ -3543,12 +3560,16 @@ var switchBase = withDigests(staircaseBase, map[string]string{
 	"mu-paths/variant-capacities.csv":   "909488d5913a0ad5a62375837dbe36873cb80a22ff27adacc29b715b5701c79a",
 
 	// Issue ev-shindin/llm-scaling-manager#467's saturation switch, as main holds them at 602054e98.
+	// The results and variant-capacities digests are the all-off replay's
+	// once a cycle with no resident KV reading prices the last one held
+	// (saturation/prefix_cache_kv.go withHeldResidentKV, a fix with no
+	// switch); lines.csv does not move.
 	"e1/lines.csv":                    "d2691a9743301a74e2fdff1b301d2e7f5349edf987604ecadc52a8bddc44fd58",
-	"e1/results.csv":                  "67b1a3af97f5951c65a8c8797a122428e85ad7aae624be4c33171b230651c2e4",
-	"e1/variant-capacities.csv":       "5fc3ce5024a4e49d5712e20741a24d09dfe82d8270d8528f129294f618db13b8",
+	"e1/results.csv":                  "5e785625236fdc432ad193db1b88245bd9faa1326eedb8dbc1ac51ac40c11977",
+	"e1/variant-capacities.csv":       "e684f1b295a27bcfc11413a37941653914fea1dceaf760e9ac7a9aff45e21865",
 	"e1-tuned/lines.csv":              "eadedb4b3076f0c9ce1d998f6719004c26bf790155fe7bd5c390a85a959f507e",
-	"e1-tuned/results.csv":            "9658cb3c3e302386715bfaac80ee245581eea3ec1bf6b528906a0756d1ef93fa",
-	"e1-tuned/variant-capacities.csv": "919fd2193f111f1edc49b20a0db348a98355ecab7be221af5a35925a0d1ac3e4",
+	"e1-tuned/results.csv":            "efc0643ff8508090f606d2a0ce07701426b4f56ffa16c44c28a6d0d50abc7c61",
+	"e1-tuned/variant-capacities.csv": "ef0e5b0037325eb474dd7866264b4dcc468ae976f3be25c9b9866b293e11ad91",
 
 	// Learner PR 5c's outputs (SwitchStartBlendsFirstSamples), at main
 	// 602054e98, 5b merged. e1-tuned/results.csv is ev-shindin/llm-scaling-manager#467's row above, the same digest.
