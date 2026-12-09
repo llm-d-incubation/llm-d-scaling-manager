@@ -985,8 +985,10 @@ var replaySwitches = withMoves(staircaseSwitchMoves, map[string][]string{
 	//     k1) where it was 513 998 to 1 331 590 (0.56-1.45). The runaway's
 	//     other cycles already priced prefill above the cap from what it
 	//     held, and keep no share.
+	// With the prefill TTFT hold (no switch) b-on's role rows no longer
+	// move: the hold already holds the prefill count this share raised.
 	saturation.SwitchPrefillKeepsRouterPrompts: {
-		"ttft-staircase-b-on/composite-results.csv", "ttft-staircase-b-on/composite-roles.csv",
+		"ttft-staircase-b-on/composite-results.csv",
 		"ttft-staircase-b-on/results.csv",
 		"ttft-staircase-c-on/composite-results.csv", "ttft-staircase-c-on/composite-roles.csv",
 		"ttft-staircase-c-on/composite-variants.csv", "ttft-staircase-c-on/results.csv",
