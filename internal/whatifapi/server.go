@@ -165,13 +165,29 @@ var errPlanBudget = errors.New("plan budget reached")
 type BudgetError struct {
 	// Budget is the server's plan budget.
 	Budget time.Duration
+	// Advice is what to ask instead on the route that ran out, ahead of the
+	// server-side remedy every route shares; empty is a plan's
+	// (budgetPlanAdvice).
+	Advice string
 }
+
+// Advice of a BudgetError on each route: a plan's names the planner page's
+// per-bucket view, which only a plan carries; the others name what their
+// own requests can trim.
+const (
+	budgetPlanAdvice    = `ask without the per-bucket view (on the planner page, untick "Show if all traffic were bucket b") or with fewer bucket edges`
+	budgetDayPlanAdvice = "ask with a longer step or over a shorter window, or run capacity-planner day-plan, which has no budget"
+	budgetWindowAdvice  = "ask over a shorter window"
+)
 
 // Error says what ran out and what to do.
 func (e BudgetError) Error() string {
+	advice := e.Advice
+	if advice == "" {
+		advice = budgetPlanAdvice
+	}
 	return fmt.Sprintf("the plan was not priced within the server's plan budget of %s, and was stopped: "+
-		`ask without the per-bucket view (on the page, untick "Show if all traffic were bucket b") or with fewer bucket edges, `+
-		"or start the server with a larger --plan-budget", e.Budget)
+		"%s, or start the server with a larger --plan-budget", e.Budget, advice)
 }
 
 // Server serves the API. Its state is caches only: an inputs entry per

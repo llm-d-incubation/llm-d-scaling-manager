@@ -1042,7 +1042,7 @@ func (s *Server) backtest(ctx context.Context, req BacktestRequest) (*BacktestRe
 	out, err := q.run(bctx)
 	if err != nil {
 		if errors.Is(context.Cause(bctx), errPlanBudget) && ctx.Err() == nil {
-			return nil, BudgetError{Budget: s.planBudget}
+			return nil, BudgetError{Budget: s.planBudget, Advice: budgetWindowAdvice}
 		}
 		return nil, err
 	}

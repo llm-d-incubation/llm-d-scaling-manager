@@ -239,6 +239,12 @@ type DayPlanRequest struct {
 	// replica count can be priced again at the bucket with the group that
 	// sized it (DayPlanResponse.PriceAt). Never on the wire.
 	KeepSizing bool `json:"-"`
+	// Latest sizes the window's latest complete bucket alone: the latest
+	// that served traffic with at least 0.8 of the window's median cycles a
+	// bucket (latestComplete), priced as the whole window's plan prices it.
+	// A page asks it first, to draw the figures of now before the whole
+	// window's plan lands.
+	Latest bool `json:"latest,omitempty"`
 }
 
 // DayLead is each role's scale-up lead time, seconds; a role left out takes
@@ -692,7 +698,7 @@ func (s *Server) dayPlan(ctx context.Context, req DayPlanRequest) ([]byte, error
 		out, err := q.plan(bctx)
 		if err != nil {
 			if context.Cause(bctx) == errPlanBudget && ctx.Err() == nil {
-				return nil, BudgetError{Budget: s.planBudget}
+				return nil, BudgetError{Budget: s.planBudget, Advice: budgetDayPlanAdvice}
 			}
 			return nil, err
 		}
@@ -849,6 +855,8 @@ type dayQuestion struct {
 	lead DayLeads
 	// keep is DayPlanRequest.KeepSizing.
 	keep bool
+	// latest is DayPlanRequest.Latest.
+	latest bool
 	// agg is the aggregated models a fleet with no prefill role is sized
 	// on (dayplan_agg.go); nil on a P/D fleet.
 	agg *aggModels
@@ -865,15 +873,24 @@ func (q *dayQuestion) key() any {
 		NoTTFT      bool
 		Lead        DayLeads
 	}{q.sc, q.step, q.sizeFor, q.minRequests, q.bound, q.noTTFT, q.lead}
-	if q.models == nil {
-		return plain
+	var key any = plain
+	if q.models != nil {
+		// A plan priced with the experimental models is another plan; the
+		// planner's own keeps the id it had.
+		key = struct {
+			Plain  any
+			Models bool
+		}{plain, true}
 	}
-	// A plan priced with the experimental models is another plan; the
-	// planner's own keeps the id it had.
-	return struct {
-		Plain  any
-		Models bool
-	}{plain, true}
+	if q.latest {
+		// The latest bucket alone is another answer; the whole window's
+		// keeps its id.
+		key = struct {
+			Key    any
+			Latest bool
+		}{key, true}
+	}
+	return key
 }
 
 // stated is what the plan states in place of what its source gave, named
@@ -909,7 +926,8 @@ func dayQuestionOfRequest(req DayPlanRequest) (*dayQuestion, error) {
 	if t := req.Traffic; t != nil && t.Mix != nil && t.Mix.PrefixHitRate != nil {
 		return nil, InputErrorf("traffic.mix.prefixHitRate: a day plan prices each bucket's prompt as its own cycles read it; state a hit on a plan or a size")
 	}
-	q := &dayQuestion{step: DefaultDayPlanStep, minRequests: DefaultMinRequests, sizeFor: SizeForP95Modulation, keep: req.KeepSizing}
+	q := &dayQuestion{step: DefaultDayPlanStep, minRequests: DefaultMinRequests, sizeFor: SizeForP95Modulation, keep: req.KeepSizing,
+		latest: req.Latest}
 	if req.Step != "" {
 		d, err := time.ParseDuration(req.Step)
 		if err != nil || d < minDayPlanStep || d > maxDayPlanStep {
@@ -1101,6 +1119,35 @@ func bucketize(series []SeriesSample, step time.Duration) []dayBucket {
 		out[i].samples = append(out[i].samples, x)
 	}
 	return out
+}
+
+// latestComplete is the index of buckets' latest complete bucket, the one
+// the panel reads its figures of now from (panelLastComplete): the latest
+// that served traffic with at least 0.8 of the median cycles of the buckets
+// that did, so a newest bucket only partly read is not it; else the latest
+// that holds a cycle, else the last.
+func latestComplete(buckets []dayBucket) int {
+	var n []int
+	last := len(buckets) - 1
+	for i, b := range buckets {
+		if len(b.samples) > 0 && rateOf(b.samples).Mean > 0 {
+			n = append(n, len(b.samples))
+		}
+		if len(b.samples) > 0 {
+			last = i
+		}
+	}
+	if len(n) == 0 {
+		return last
+	}
+	slices.Sort(n)
+	med := float64(n[len(n)/2])
+	for i := len(buckets) - 1; i >= 0; i-- {
+		if b := buckets[i]; len(b.samples) > 0 && rateOf(b.samples).Mean > 0 && float64(len(b.samples)) >= 0.8*med {
+			return i
+		}
+	}
+	return last
 }
 
 // sampleStep is the series' cycle: the median gap between cycles, the step
@@ -1786,6 +1833,13 @@ func (q *dayQuestion) plan(ctx context.Context) (*DayPlanResponse, error) {
 	if q.sizeFromReq {
 		out.SizeForSource = "request"
 	}
+	// only is the one bucket a plan of the latest sizes, else -1.
+	only := -1
+	if q.latest {
+		only = latestComplete(buckets)
+		out.From, out.To = buckets[only].start, buckets[only].start.Add(q.step)
+		out.Notes = append(out.Notes, "LATEST: only the window's latest complete bucket is sized; the whole window's plan, asked without latest, sizes the rest.")
+	}
 	if !q.noTTFT {
 		t := q.sc.TTFT
 		out.TTFT = &t
@@ -1858,6 +1912,9 @@ func (q *dayQuestion) plan(ctx context.Context) (*DayPlanResponse, error) {
 		}
 	}
 	for bi, b := range buckets {
+		if only >= 0 && bi != only {
+			continue
+		}
 		db := DayBucket{Start: b.start, Samples: len(b.samples), Shape: DayShape{Source: "window"}}
 		if len(b.samples) == 0 {
 			db.Status = BucketNoData
@@ -1949,7 +2006,11 @@ func (q *dayQuestion) plan(ctx context.Context) (*DayPlanResponse, error) {
 		var err error
 		// The bucket is priced on its share of the budget left: this one,
 		// every one after it, and the hours' confirmation.
-		share, done := budgetShare(ctx, len(buckets)-bi+1)
+		left := len(buckets) - bi + 1
+		if only >= 0 {
+			left = 2
+		}
+		share, done := budgetShare(ctx, left)
 		if q.agg != nil {
 			// Each aggregated bucket is priced at its own step.
 			if g, err = q.aggGroup(b.start.Add(-time.Nanosecond), b.start.Add(q.step-time.Nanosecond), k, a.Decode, rate, &out.Refused); err == nil {

@@ -72,3 +72,20 @@ func TestDayPlanWithNoDeadlineIsNotShared(t *testing.T) {
 	}
 	assert.False(t, p.partial)
 }
+
+// A budget refusal names what the route's own request can trim: only a
+// plan names the planner page's per-bucket view; a day plan names its step
+// and window, and every route the server-side remedy.
+func TestBudgetErrorAdviceFitsTheRoute(t *testing.T) {
+	plan := BudgetError{Budget: 5 * time.Minute}.Error()
+	assert.Contains(t, plan, `on the planner page, untick "Show if all traffic were bucket b"`)
+	day := BudgetError{Budget: 5 * time.Minute, Advice: budgetDayPlanAdvice}.Error()
+	assert.NotContains(t, day, "untick")
+	assert.Contains(t, day, "ask with a longer step or over a shorter window, or run capacity-planner day-plan, which has no budget")
+	win := BudgetError{Budget: 5 * time.Minute, Advice: budgetWindowAdvice}.Error()
+	assert.NotContains(t, win, "untick")
+	for _, m := range []string{plan, day, win} {
+		assert.Contains(t, m, "plan budget of 5m0s")
+		assert.Contains(t, m, "or start the server with a larger --plan-budget")
+	}
+}
