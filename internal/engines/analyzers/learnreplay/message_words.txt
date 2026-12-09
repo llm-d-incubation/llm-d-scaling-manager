@@ -1136,6 +1136,7 @@ config.num_speculative_tokens
 config.yaml
 config/components/learner-recorder
 configMap
+configmaps
 configs
 configuration
 configured
@@ -1308,6 +1309,7 @@ dense
 deployment
 deployment-derived
 deployment-stored-fallback
+deployments
 depth
 derivation
 derived
@@ -3577,6 +3579,7 @@ service
 service-account
 service-line
 serviceable
+services
 serving
 servingSet
 session

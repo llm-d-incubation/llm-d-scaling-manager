@@ -131,6 +131,28 @@ const (
 	defaultDetectorTypeWord = DetectorUtilization
 )
 
+// GateForms are the gate model's forms a RouterGate.Form names
+// (docs/plans/engine/router-config-gate.md).
+var GateForms = []string{"a", "a'", "a''", "b1", "b2", "b3"}
+
+// RouterGateWords is every value a RouterGate's word fields take: layouts,
+// roles, detector types, feeds, modes, forms, sources, read outcomes, and
+// the verbs and resources of the collector's configuration read
+// (collector.CollectRouterGate). An export keeps them as they are; every
+// other string of a gate is a name, renamed, or text, redacted.
+func RouterGateWords() []string {
+	return slices.Concat([]string{
+		RouterLayoutSingle, RouterLayoutSingleSidecar, RouterLayoutCoordinated, RouterLayoutCoordinatedOneEPP, RouterLayoutUnknown,
+		RouterRoleSingle, RolePrefill, RoleDecode,
+		DetectorUtilization, DetectorConcurrency, DetectorUnknown,
+		FeedEngineQueue, FeedOwnInFlight, FeedUnresolved,
+		ModeRequests, ModeTokens, ModeHybrid,
+		string(ParamMetric), string(ParamCluster), string(ParamProvided), string(ParamDefault),
+		string(ReadOK), string(ReadForbidden), string(ReadNotFound), string(ReadUnreadable),
+		"get", "list", "inferencepools", "services", "pods", "configmaps", "deployments",
+	}, GateForms)
+}
+
 // firstTTLDefault is the first llm-d-router release whose flow controller
 // sets a default request TTL ([major, minor]).
 var firstTTLDefault = [2]int{0, 10}
@@ -214,14 +236,19 @@ const (
 type Param[T any] struct {
 	Value  T
 	Source ParamSource
-	// Band is the span the model's answer brackets an unread value with,
-	// [low, high]; zero where it has none of its own.
-	Band [2]float64
+	// Band is the span the model's answer brackets an unread value with;
+	// zero where it has none of its own.
+	Band ParamBand
 	// Note says why the value is what it is, in words: the read that
 	// failed before a default ("read forbidden: get configmaps in ns x"),
 	// the router's default for a field the configuration leaves unset, a
 	// provided value a read one shadowed.
 	Note string
+}
+
+// ParamBand is a span [Low, High] of a parameter's value.
+type ParamBand struct {
+	Low, High float64
 }
 
 // Known reports whether anything set p.

@@ -233,6 +233,23 @@ var valueRules = map[string]rule{
 	// Where a router latency's TTFT was read (domain.RouterLatency.TTFTSource,
 	// domain.TTFTSource*): "" the router's own, else a constant.
 	"TTFTSource": {class: classVocab},
+	// The router's gate (learnrec.Input.RouterGate, domain.RouterGate). Its
+	// words are the code's (domain.RouterGateWords), and are kept: the
+	// layout, the form, a detector's type and mode, a stage, a feed, a read's
+	// outcome, verb and resource. A detector's name, an object a read stopped
+	// at and the coordinator's step types are the configuration's names,
+	// renamed. A build is renamed too, since a branch build names its
+	// branch, so a replay of an export takes the pinned release's defaults.
+	// The notes and a read's detail are text that quotes the configuration,
+	// redacted: nothing priced reads them.
+	"Layout.Value": {class: classVocab}, "Form.Value": {class: classVocab},
+	"Detector.Value": {class: classVocab}, "Mode.Value": {class: classVocab},
+	"Version.Value": rename("revision"),
+	"Stages.Stage":  {class: classVocab}, "Stages.Feed": {class: classVocab}, "Stages.Name": rename("name"),
+	"Read.Outcome": {class: classVocab}, "Read.Verb": {class: classVocab}, "Read.Resource": {class: classVocab},
+	"Read.Name": rename("name"), "Read.Detail": {class: classRedact},
+	"Coordinator.Steps": rename("name"),
+	"Note":              {class: classRedact}, "Notes": {class: classRedact},
 	// The shared knee's resource rows (learnrec.Input.ContainerResources,
 	// domain.ContainerResource): the Pod is the same Pod as its
 	// ReplicaMetrics row, so the same pseudonym; the container's name is the
@@ -353,7 +370,7 @@ var keyRules = map[string]rule{
 // may hold. A value not here stops the export, naming the field: add the
 // word here when it is the code's own, or classify the field as a rename
 // when it is a name someone chose.
-var vocabulary = withWords(capacity.ModelConfigWords(), withWords(cacheTierWords(), withWords(saturation.LowerBoundRoles(), withWords(ttftWords(), withWords(enginerec.Words(), setOf(
+var vocabulary = withWords(domain.RouterGateWords(), withWords(capacity.ModelConfigWords(), withWords(cacheTierWords(), withWords(saturation.LowerBoundRoles(), withWords(ttftWords(), withWords(enginerec.Words(), setOf(
 	// Roles and analyzers.
 	"both", "decode", "prefill", "saturation", "slo", "throughput", "saturation-token-based",
 	"queueing-model", "default",
@@ -394,7 +411,7 @@ var vocabulary = withWords(capacity.ModelConfigWords(), withWords(cacheTierWords
 	constants.ReplicasShortReasonMaxReplicas, constants.ReplicasShortReasonShareLent,
 	// The redaction marker.
 	"redacted",
-))))))
+)))))))
 
 // cacheTierWords is what a replica's cache-tier and KV-transfer series hold:
 // the tiers of ReplicaMetrics.CachedTokenRateBySource (whatif.Sources) and

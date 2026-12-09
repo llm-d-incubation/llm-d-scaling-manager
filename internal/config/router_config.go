@@ -465,10 +465,6 @@ func ProvidedRouterGate(files []RouterConfigFile, read func(path string) ([]byte
 	return g, nil
 }
 
-// The gate forms --gate-form names (docs/plans/engine/router-config-gate.md,
-// section 6).
-var gateForms = []string{"a", "a'", "a''", "b1", "b2", "b3"}
-
 // RouterGateOverrides are the single-parameter flags beside
 // --router-config: each 0 or "" is not given.
 type RouterGateOverrides struct {
@@ -489,10 +485,10 @@ type RouterGateOverrides struct {
 
 // CheckGateForm refuses a --gate-form the model does not name.
 func CheckGateForm(form string) error {
-	if form == "" || slices.Contains(gateForms, form) {
+	if form == "" || slices.Contains(domain.GateForms, form) {
 		return nil
 	}
-	return fmt.Errorf("--gate-form %q, want one of %s", form, strings.Join(gateForms, ", "))
+	return fmt.Errorf("--gate-form %q, want one of %s", form, strings.Join(domain.GateForms, ", "))
 }
 
 // Apply is the provided gate g (ProvidedRouterGate) with the overrides o

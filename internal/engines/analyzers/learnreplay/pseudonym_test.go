@@ -158,8 +158,10 @@ func TestExport_EveryRecordedStringIsClassified(t *testing.T) {
 	// (RouterLatency.TTFTSource), vocabulary. 184 with the shared knee's
 	// resource rows: a row's Pod and container, renamed, and its component,
 	// and a service rate's BoundBy, vocabulary. 186 with the pooled decode
-	// windows (LearnedState.PriorWindows): accelerator and model (its run is a time).
-	assert.Len(t, values, 186, "string value sites")
+	// windows (LearnedState.PriorWindows): accelerator and model (its run is a time). 228
+	// with the router's gate (learnrec.Input.RouterGate): 42 sites, its words
+	// vocabulary, its names renamed, its notes and read details redacted.
+	assert.Len(t, values, 228, "string value sites")
 	// 51 since learner PR 5c: LearnedState.StartSamples and StartAdmittedAt,
 	// keyed like StartSeconds, and AnalyzerResult.RoleStartSeeded, by role.
 	// 52 since 5d: LearnedState.StartCounted. 53 since ev-shindin/llm-scaling-manager#495's
