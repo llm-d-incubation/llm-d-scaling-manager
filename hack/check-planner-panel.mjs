@@ -690,8 +690,9 @@ try {
   // The starting SLO: the policy's, else the server's (serve --ttft-target),
   // else the page's, and the note says which.
   const srv = pvSLO({policy: {ttft: {statistic: "p90", seconds: 8, from: "server"}, tpot: {statistic: "mean", seconds: 0.05, from: "server"}}});
-  check("the server's SLO is the start where the policy sets none", srv.ttftT === 8 && srv.ttftStat === "p90" && srv.tpotT === 0.05 && srv.from === "the server", JSON.stringify(srv));
-  check("the page's SLO without either", pvSLO({policy: {}}).ttftT === 1 && pvSLO({policy: {}}).from === "the page (the policy sets none)");
+  check("the server's SLO is the start where the policy sets none", srv.ttftT === 8 && srv.ttftStat === "p90" && srv.tpotT === 0.05 && /^from the server/.test(srv.from), JSON.stringify(srv));
+  check("the page's SLO without either", pvSLO({policy: {}}).ttftT === 1 && /^the page's default \(the policy sets none and the window measured none\)$/.test(pvSLO({policy: {}}).from),
+    pvSLO({policy: {}}).from);
   const notCfg = vm.runInContext("typeof panelSLONotConfigured === \"function\" ? panelSLONotConfigured : () => undefined", ctx);
   check("the policy's SLO, not set by the viewer, is the controller's", notCfg({ttft: {seconds: 2}, tpot: {seconds: 0.05}}, false) === false);
   check("a server's or the page's objective is not the controller's", notCfg({ttft: {seconds: 2}, tpot: {seconds: 0.05, from: "server"}}, false) === true &&
@@ -740,6 +741,363 @@ try {
   // planner's refusal, as a P/D plan's row does.
   const noAgg = panelGridRow(aggFleets[0], Object.assign({}, aggPlan, {aggregated: undefined}), 15, {});
   check("aggregated: without the block, the planner's refusal stands", noAgg.max == null && !noAgg.meets, JSON.stringify({max: noAgg.max, v: noAgg.verdict}));
+// ---- The review's findings: each section on its own, so a page without a
+// function fails that section's checks, not the run. ----
+
+// fn is a page function by name, or one that returns undefined.
+const fn = (c, name) => typeof c[name] === "function" ? c[name] : () => undefined;
+async function section(name, body) {
+  try {
+    await body();
+  } catch (e) {
+    failures.push(name + " threw: " + (e.stack || e).toString().split("\n").slice(0, 3).join(" | "));
+  }
+}
+
+// fakeDocument is enough of a DOM for the page's drawing functions to run
+// under node: every element by id, kept so a check can read what was drawn.
+function fakeDocument() {
+  const els = {};
+  const mk = id => {
+    const cls = new Set();
+    return {id, innerHTML: "", textContent: "", value: "", title: "", hidden: false, disabled: false, dataset: {}, style: {}, options: [], className: "", tabIndex: 0,
+      classList: {add: c => cls.add(c), remove: c => cls.delete(c), contains: c => cls.has(c),
+        toggle: (c, on) => { if (on === undefined ? !cls.has(c) : on) cls.add(c); else cls.delete(c); }},
+      setAttribute(k, v) { this["attr:" + k] = String(v); }, getAttribute(k) { return this["attr:" + k]; },
+      querySelector: () => null, querySelectorAll: () => [], closest: () => null, insertAdjacentHTML() {}, addEventListener() {}, focus() {}};
+  };
+  return {els, getElementById: id => els[id] || (els[id] = mk(id)), querySelector: () => null, querySelectorAll: () => [], activeElement: null};
+}
+
+// domContext is the page's scripts loaded over a fake document, with the
+// timers held (never fired unless a check runs them) and the API asked
+// through ask.
+function domContext(ask) {
+  const timers = [];
+  const doc = fakeDocument();
+  const c = vm.createContext({URLSearchParams, AbortController, DOMException, console, document: doc, location: {search: "", hash: ""},
+    performance: {now: () => Date.now()}, setTimeout: (f, ms) => { timers.push({f, ms}); return timers.length; }, clearTimeout: () => {},
+    setInterval: () => 0, clearInterval: () => {}});
+  for (const f of [scen, day, pan, view]) vm.runInContext(fs.readFileSync(f, "utf8"), c, {filename: f});
+  c.__ask = ask || (async () => { throw new Error("no API in this check"); });
+  vm.runInContext("api = (m, p, b, s) => __ask(m, p, b, s);", c);
+  return {c, doc, timers, pv: vm.runInContext("pv", c)};
+}
+
+// A synthetic source: a live window of an hour with the router's TTFT and
+// TPOT measured over its busiest hour, no policy SLO.
+const measuredIn = {inputsId: "in-measured", model: "m", namespace: "ns", source: {kind: "prometheus", namespace: "ns"},
+  fleet: {prefill: {replicas: 2}, decode: {replicas: 4}}, policy: {headroom: 0.85},
+  measured: {from: "2026-01-05T10:00:00Z", to: "2026-01-05T11:00:00Z", rate: 3, requests: 10000,
+    ttft: [{statistic: "mean", value: 0.91}, {statistic: "p90", value: 2.3831}, {statistic: "p95", value: 3.1}],
+    tpot: [{statistic: "mean", value: 0.01361}, {statistic: "p90", bucket: {lo: 0.01, hi: 0.02}}, {statistic: "p95", why: "too few requests"}]}};
+
+// 1. While the first inputs are read the page is never blank: the status
+// ticks the time, says a read can take minutes, and every card waits.
+await section("loading", async () => {
+  const t = fn(ctx, "pvLoadingText")("prometheus", 125);
+  check("loading: the status says a read can take a few minutes, and ticks m:ss", /few minutes/.test(t || "") && /2:05 elapsed/.test(t || ""), t);
+  check("loading: a recording says recording", /^Reading the recording · 0:07 elapsed$/.test(fn(ctx, "pvLoadingText")("recording", 7.9) || ""));
+  const d = domContext();
+  check("loading: before any inputs the SLO is the page's p90 and mean, not blank", d.pv.slo && d.pv.slo.ttftStat === "p90" && d.pv.slo.tpotStat === "mean" &&
+    d.pv.slo.ttftT === 1 && d.pv.slo.tpotT === 0.05, JSON.stringify(d.pv.slo));
+  vm.runInContext("pvRenderSLO(); pvRenderWaiting();", d.c);
+  check("loading: the TTFT statistic shows p90 while loading", /<option value="p90" selected>/.test(d.doc.els.pvttftstat.innerHTML), d.doc.els.pvttftstat.innerHTML);
+  check("loading: the SLO bar is filled from the page's defaults", d.doc.els.pvttft.value === "1000" && d.doc.els.pvtpot.value === "50" &&
+    /until the source loads/.test(d.doc.els.pvslonote.textContent), d.doc.els.pvslonote.textContent);
+  check("loading: every card says it waits for the window", (d.doc.els.pvkpis.innerHTML.match(/waiting for the window/g) || []).length === 5, d.doc.els.pvkpis.innerHTML);
+  check("loading: each traffic and latency chart waits too", (d.doc.els.pvtraffic.innerHTML.match(/waiting for the window/g) || []).length === 4 &&
+    ["pvlat-ttft", "pvlat-tpot", "pvrep-prefill", "pvrep-decode", "pvgrid"].every(id => /waiting for the window/.test(d.doc.els[id].innerHTML)));
+});
+
+// The starting SLO: the policy's always; else the measured window's at
+// the page's statistic, rounded up; else the page's default, with why.
+await section("measured SLO seed", async () => {
+  const seedUp = fn(ctx, "pvSeedUp");
+  check("seed: 2.3831 s reads 2.4 s, never below it", seedUp("ttft", 2.3831) === 2.4 && seedUp("ttft", 2.4) === 2.4, seedUp("ttft", 2.3831));
+  check("seed: 13.61 ms reads 14 ms", seedUp("tpot", 0.01361) === 0.014, seedUp("tpot", 0.01361));
+  check("seed: a figure at the resolution is kept", seedUp("tpot", 0.0094) === 0.0094 && seedUp("ttft", 0.123) === 0.13, seedUp("tpot", 0.0094));
+  const m = fn(ctx, "pvSLO")(measuredIn) || {};
+  check("seed: no policy, measured: the TTFT target is the measured p90, rounded up", m.ttftStat === "p90" && m.ttftT === 2.4 && m.src && m.src.ttft === "measured", JSON.stringify(m));
+  check("seed: and the TPOT target the measured mean", m.tpotStat === "mean" && m.tpotT === 0.014 && m.src.tpot === "measured", JSON.stringify(m));
+  check("seed: labelled from the measured window", m.from === "from the measured window (the policy sets none)", m.from);
+  const pol = fn(ctx, "pvSLO")(Object.assign({}, measuredIn, {policy: {ttft: {statistic: "p95", seconds: 5}, tpot: {statistic: "mean", seconds: 0.03}}})) || {};
+  check("seed: a policy SLO wins over the measured one", pol.ttftT === 5 && pol.ttftStat === "p95" && pol.tpotT === 0.03 && pol.from === "from the policy", JSON.stringify(pol));
+  const half = fn(ctx, "pvSLO")(Object.assign({}, measuredIn, {policy: {tpot: {statistic: "mean", seconds: 0.03}}})) || {};
+  check("seed: objective by objective", half.ttftT === 2.4 && half.tpotT === 0.03 && /TTFT from the measured window.*TPOT from the policy/.test(half.from), half.from);
+  const none = fn(ctx, "pvSLO")({policy: {}}) || {};
+  check("seed: no measurement: the page's default, and the note says why", none.ttftT === 1 && none.tpotT === 0.05 && none.src && none.src.ttft === "page" &&
+    (none.notes || []).some(n => /page's default, not the policy's: the policy sets none and the source has no router histogram/.test(n)), JSON.stringify(none));
+  const p50 = fn(ctx, "pvMeasuredSeed")(measuredIn, "ttft", "p50") || {};
+  check("seed: a statistic not measured is said so", p50.seed === null && /measures no TTFT p50/.test(p50.why), JSON.stringify(p50));
+  const br = fn(ctx, "pvMeasuredSeed")(measuredIn, "tpot", "p90") || {};
+  check("seed: a bracketed statistic takes its bucket's top, never less", br.seed === 0.02 && br.bracket, JSON.stringify(br));
+  // An edit on the page survives new inputs and every day-plan update.
+  const d = domContext();
+  vm.runInContext("pvSetInputs(__in);", Object.assign(d.c, {__in: measuredIn}));
+  check("seed: the page takes the measured seed", d.pv.slo.ttftT === 2.4 && /measured window/.test(d.doc.els.pvslonote.textContent), d.doc.els.pvslonote.textContent);
+  vm.runInContext("pvSetSLO({ttftT: 3.5});", d.c);
+  check("seed: an edit is labelled edited on the page", /edited on the page/.test(d.doc.els.pvslonote.textContent), d.doc.els.pvslonote.textContent);
+  d.c.__day = JSON.parse(JSON.stringify(dayPlan));
+  vm.runInContext("pvTakeDay(__day, __in); pvTakeDay(__day, __in); pvSetInputs(__in);", d.c);
+  check("seed: the edit survives a day-plan refresh and new inputs", d.pv.slo.ttftT === 3.5 && d.pv.slo.tpotT === 0.014 && /edited on the page/.test(d.doc.els.pvslonote.textContent),
+    JSON.stringify({ttft: d.pv.slo.ttftT, note: d.doc.els.pvslonote.textContent}));
+});
+
+// 2. The day plan's refusals are on screen with their hint and effect, and
+// a target that is the page's default says it is not the policy's.
+await section("refusal banner", async () => {
+  const refusedDay = {refused: [{role: "prefill", term: "ttft", reason: "TargetBelowFloor", detail: "target 0.5 s at or below the TTFT floor 1.2 s",
+    hint: "Raise the TTFT target above the floor in the detail.", effect: "Prefill is not sized: decode is sized alone.", buckets: 12}]};
+  const items = fn(ctx, "pvBanner")(refusedDay, fn(ctx, "pvSLO")({policy: {}})) || [];
+  const r = items.find(i => i.kind === "refused");
+  check("banner: a refusal reads its role, buckets and reason", r && r.head === "Prefill not sized in 12 buckets (TargetBelowFloor)", JSON.stringify(r));
+  check("banner: with its hint and its effect", r && /Raise the TTFT target/.test(r.hint) && /decode is sized alone/.test(r.effect), JSON.stringify(r));
+  check("banner: the page's default SLO is said not to be the policy's", items.some(i => i.kind === "slo" && i.tone === "warn" && /page's default, not the policy's/.test(i.head)),
+    JSON.stringify(items));
+  check("banner: a policy SLO and no refusal say nothing", (fn(ctx, "pvBanner")({refused: []}, fn(ctx, "pvSLO")({policy: {ttft: {statistic: "p90", seconds: 2}, tpot: {statistic: "mean", seconds: 0.05}}})) || [1]).length === 0);
+  const d = domContext();
+  d.c.__in = measuredIn;
+  d.c.__day = Object.assign(JSON.parse(JSON.stringify(dayPlan)), refusedDay);
+  vm.runInContext("pvSetInputs(__in); pvTakeDay(__day, __in);", d.c);
+  const b = d.doc.els.pvbanner;
+  check("banner: drawn on the page, hint and effect escaped in", !b.hidden && /Raise the TTFT target above the floor/.test(b.innerHTML) && /data-banner="refused"/.test(b.innerHTML) &&
+    /measured window|measured/.test(b.innerHTML), b.innerHTML.slice(0, 300));
+  const x = fn(ctx, "pvBannerHTML")([{tone: "bad", kind: "refused", head: "<b>x</b>", hint: "<script>", effect: "", detail: ""}]) || "";
+  check("banner: escaped", !/<script>/.test(x) && /&lt;script&gt;/.test(x), x);
+});
+
+// 3. The candidate fleets are priced at the newest day plan: the replayed
+// controller's suggestion once it reached the latest bucket, not the
+// provided fleet it fell back to at 0 cycles.
+await section("grid rebuild", async () => {
+  const doneDay = JSON.parse(JSON.stringify(repDay));
+  for (const b of doneDay.buckets) if (b.actual && !b.controllerReplayed) b.controllerReplayed = {planned: {prefill: b.actual.prefill, decode: b.actual.decode + 1}, needed: {prefill: b.actual.prefill, decode: b.actual.decode + 1}};
+  Object.assign(doneDay.controllerReplay, {status: "done", caughtUp: true});
+  const pendDay = JSON.parse(JSON.stringify(pend));
+  const lp = panelLive(pendDay, bt, {}), ld = panelLive(doneDay, bt, {});
+  const key = fn(ctx, "panelGridKey");
+  check("grid: a replay at 0 cycles and one done name other fleets", key(lp, true) && key(ld, true) && key(lp, true) !== key(ld, true), key(lp, true) + " vs " + key(ld, true));
+  const stale = fn(ctx, "pvGridStale");
+  const g = {done: true, key: key(lp, true)};
+  check("grid: a done grid of the 0-cycle plan is stale once the replay is done", stale(g, ld, true, false) === true);
+  check("grid: not while the replay runs, nor before the grid is done", stale(g, ld, true, true) === false && stale({key: g.key}, ld, true, false) === false);
+  check("grid: not where the fleets are the same", stale({done: true, key: key(ld, true)}, ld, true, false) === false);
+  const asks = [];
+  const ask = async (m, path, body) => {
+    asks.push(path);
+    if (path === "v1/dayplan") return pendDay;
+    if (path === "v1/backtest") return bt;
+    return {ttft: {statistic: "p90", line: {atRate: {figure: {value: 0.5}}}}, tpot: {statistic: "mean", atRate: {figure: {value: 0.02}}}, limits: {fleet: {value: 99}}};
+  };
+  const last = ld.traffic.filter(r => r.lambda > 0 && r.provided).pop();
+  const run = async dayNow => {
+    let grid = null;
+    await fn(ctx, "panelReadLive")({ask, dayReq: {}, btReq: {}, planBase: {}, hasPrefill: true, win: {}, ctx: {}, clip: null, current: () => true,
+      day: () => {}, bt: () => {}, grid: x => { grid = x; }, dayNow});
+    return grid;
+  };
+  const withNow = await run(() => doneDay);
+  const sug = withNow && withNow.rows.find(r => r.cand.labels.includes("suggested"));
+  check("grid: priced at the newest day plan, its suggested row the replayed controller's", sug && sug.cand.fleet.decode === last.planned.decode &&
+    !sug.cand.labels.includes("provided") && withNow.done, JSON.stringify(sug && sug.cand));
+  const without = await run(undefined);
+  check("grid: (control) at the first plan the suggested row is the provided fleet", without && without.rows[0].cand.labels.join(",") === "provided,suggested",
+    JSON.stringify(without && without.rows[0].cand));
+});
+
+// 4. The models line names the model that prices: classic where the
+// experimental one abstained.
+await section("models line", async () => {
+  const abst = {models: {ttft: {model: "", reason: "classic: v2nl-line abstained"}, tpot: {model: ""}}, ttftModel: {model: "rank-mixture-nl-line", abstained: "the window is short"}};
+  check("models: an abstained v2nl-line reads classic", pvModels(abst) === "TTFT classic · TPOT classic", pvModels(abst));
+  check("models: abstained with no selection reads classic", pvModels({ttftModel: {model: "rank-mixture-nl-line", abstained: "short"}}) === "TTFT classic · TPOT classic",
+    pvModels({ttftModel: {model: "rank-mixture-nl-line", abstained: "short"}}));
+  check("models: fitted and not abstained names it", pvModels({ttftModel: {model: "rank-mixture-nl-line"}}) === "TTFT v2nl-line · TPOT classic",
+    pvModels({ttftModel: {model: "rank-mixture-nl-line"}}));
+});
+
+// 6. The latency chart's scale follows the measured values and the target,
+// not a wide band or a prediction far over them; what is over the scale is
+// marked off scale, never drawn as a flat line along the top edge.
+await section("latency scale", async () => {
+  const lat = JSON.parse(JSON.stringify(live));
+  lat.latency = lat.latency.map((r, i) => Object.assign({}, r, {excluded: "", ttft: {p90: {measured: 0.8 + 0.01 * i,
+    predicted: {value: i === 3 ? 40 : 1.2, estimate: {value: i === 3 ? 40 : 1.2, source: "model", band: {spread: 9, calibration: "pooled"}}}}}}));
+  const pvLat = fn(ctx, "pvLatChart");
+  const st = panelLineState(panelChoosePreset("all"));
+  const c = pvLat(lat, "ttft", {ttftStat: "p90", ttftT: 1, tpotStat: "mean", tpotT: 0.05}, {}, null, st, {}) || {};
+  const maxMeasured = Math.max(...lat.latency.map(r => r.ttft.p90.measured));
+  check("scale: capped near the measured and the target, not the 40 s prediction or the band", c.yMax > 0 && c.yMax <= Math.max(maxMeasured * 1.5, 3) * 1.5, c.yMax);
+  check("scale: the target and the measured line stay on it", c.yMax >= 1.25 && c.yMax >= maxMeasured, c.yMax);
+  check("scale: the 40 s point is marked off scale", c.offScale >= 1 && /data-offscale="ttft-atRunning"/.test(c.markup || "") && /40\.00 s, off this scale/.test(c.markup || ""),
+    JSON.stringify({off: c.offScale}));
+  const yTop = 20;
+  const pathOf = key => ((c.markup || "").match(new RegExp(`data-series="ttft-${key}" d="([^"]*)"`)) || [])[1] || "";
+  const flat = [...pathOf("atRunning").matchAll(/[ML][0-9.]+,([0-9.]+)/g)].filter(m => Math.abs(+m[1] - yTop) < 0.05).length;
+  check("scale: no point of a line is drawn on the top edge", flat === 0, pathOf("atRunning").slice(0, 200));
+  const plain = pvLat(live, "ttft", {ttftStat: "p90", ttftT: 0.5, tpotStat: "mean", tpotT: 0.05}, {}, null, st, {}) || {};
+  check("scale: a window within the scale marks nothing", plain.offScale === 0, plain.offScale);
+});
+
+// 7. The latency card says whose prediction it shows: the check of the
+// planner, fitted on the window's first half, not the full-window plan the
+// grid reads.
+await section("latency card", async () => {
+  const one = {traffic: [{t: 0, lambda: 2, provided: {prefill: 1, decode: 2}, suggested: {prefill: 1, decode: 2}}],
+    latency: [{t: 0, excluded: "", ttft: {p90: {measured: 0.8, predicted: {value: 1.2}}}, tpot: {}}]};
+  const cards = pvKpis(one, {ttftStat: "p90", ttftT: 1, tpotStat: "mean", tpotT: 0.05}, {}, null, true);
+  const t = cards.find(x => /^TTFT/.test(x.label)) || {};
+  check("card: labelled measured", /TTFT p90 · measured/.test(t.label || ""), t.label);
+  check("card: the prediction is named as the planner's check fitted on the first half", /the planner(&#39;|')s check \(fitted on the window(&#39;|')s first half\) predicted/.test(t.noteHTML || ""),
+    t.noteHTML);
+});
+
+// 11. The latency at Planned and at Needed: a job asked once, however many
+// day plans ask it, and the plans of a superseded SLO cut off on the wire.
+await section("at-count reads", async () => {
+  const seen = [];
+  let asked2 = 0;
+  const ask = async (m, path, body, signal) => { asked2++; seen.push(signal); return {ttft: {line: {atRate: {figure: {value: 0.4}}}}, tpot: {atRate: {figure: {value: 0.02}}}}; };
+  const cache = new Map();
+  const js = jobs.slice(0, 3);
+  const sig = typeof AbortController === "function" ? new AbortController().signal : undefined;
+  await panelAtCountRead({ask, base: {}, jobs: js, width: 2, current: () => true, cache, signal: sig});
+  const first = asked2;
+  const again = await panelAtCountRead({ask, base: {}, jobs: jobs.slice(0, 4), width: 2, current: () => true, cache, signal: sig});
+  check("at-count: a second reading posts only the job it adds", first === js.length && asked2 === Math.min(4, jobs.length), `${first} then ${asked2}`);
+  check("at-count: and still gives every bucket its figure", again && Object.keys(again).length > 0);
+  check("at-count: each ask carries the reading's signal", seen.length > 0 && seen.every(s => s === sig));
+  // Two readings at once share the plan on the wire.
+  let n3 = 0, release;
+  const gate = new Promise(r => { release = r; });
+  const slow = async () => { n3++; await gate; return {ttft: {line: {atRate: {figure: {value: 0.3}}}}}; };
+  const c3 = new Map();
+  const a = panelAtCountRead({ask: slow, base: {}, jobs: js, width: 4, current: () => true, cache: c3});
+  const b = panelAtCountRead({ask: slow, base: {}, jobs: js, width: 4, current: () => true, cache: c3});
+  await new Promise(r => setTimeout(r, 0));
+  release();
+  await Promise.all([a, b]);
+  check("at-count: a reading that overtakes one in flight posts nothing again", n3 === js.length, n3);
+  // On the page: a new SLO aborts the plans on the wire of the old one.
+  const d = domContext(async (m, path, body, signal) => new Promise(() => {}));
+  d.c.__in = {inputsId: "x", fleet: {prefill: {replicas: 1}, decode: {replicas: 1}}, policy: {}};
+  d.c.__day = JSON.parse(JSON.stringify(ctl));
+  vm.runInContext("pv.inputs = __in; pv.day = __day; pvReadAtCounts();", d.c);
+  const old = d.pv.atCache && d.pv.atCache.signal;
+  vm.runInContext("pv.slo.ttftT = 7; pvReadAtCounts();", d.c);
+  check("at-count: a new SLO cuts the old SLO's plans off on the wire", old && old.aborted === true && d.pv.atCache.signal && !d.pv.atCache.signal.aborted);
+});
+
+// 13. The first replay over a window says it is replaying the controller,
+// not re-pricing at a new SLO; an SLO change says re-pricing.
+await section("replaying, not re-pricing", async () => {
+  const cls = fn(ctx, "pvPendingClass");
+  check("pending: the first replay reads replaying", cls(true, false) === "replaying" && cls(true, true) === "repricing" && cls(false, true) === "");
+  const first = Object.assign(panelLive(pend, bt, {}), {firstReplay: true});
+  const n = panelControllerReplicasNote(first);
+  check("pending: the note says replaying the controller, not re-pricing", /^Replaying the controller over the recording from its first cycle, 0 cycles so far/.test(n) && !/Re-pricing/.test(n), n);
+  const css = fs.readFileSync(view.replace(/panelview\.js$/, "panelview.css"), "utf8");
+  check("pending: the chart's heading says replaying the controller", /\.replaying h2::after \{ content: " · replaying the controller…"/.test(css));
+});
+
+// 14. The caveats the figures rest on are on the page, in a strip under
+// the title: the unvalidated model, the self-check, the engines' defaults,
+// a replay with no KEDA bounds, and every input assumed.
+await section("caveats strip", async () => {
+  const inputs = {selfCheck: {status: "weak", line: "Self-check: tested on the last 30 min"}, assumed: ["Poisson arrivals"],
+    fleet: {decode: {engine: {summary: "vLLM release unknown", stepBudgetSource: "default", gpuMemoryUtilizationSource: "flag", blockSizeSource: "default"}}}};
+  const dayC = {banner: "TTFT model UNVALIDATED. Not a bound.", controllerReplay: {detail: "it ran with no ScaledObject floor or ceiling at 4 of the 4 cycles replayed"}};
+  const list = fn(ctx, "pvCaveats")(inputs, dayC) || [];
+  const kinds = list.map(c => c.kind).join(",");
+  check("caveats: the banner, the self-check, the engine, KEDA and the assumed inputs", kinds === "model,selfcheck,engine,engine,keda,assumed", kinds);
+  check("caveats: the unvalidated model and a weak self-check are to read first", list.filter(c => c.warn).map(c => c.kind).join(",") === "model,selfcheck");
+  check("caveats: the defaulted engine parameters are named", list.some(c => /step budget, block size defaulted/.test(c.text)), JSON.stringify(list));
+  check("caveats: the summary counts them", fn(ctx, "pvCaveatsSummary")(list) === "6 caveats on these figures · 2 to read first (show)", fn(ctx, "pvCaveatsSummary")(list));
+  const d = domContext();
+  d.c.__in = Object.assign({}, measuredIn, inputs);
+  d.c.__day = Object.assign(JSON.parse(JSON.stringify(dayPlan)), dayC);
+  vm.runInContext("pvSetInputs(__in); pvTakeDay(__day, __in);", d.c);
+  check("caveats: drawn under the title, collapsed", !d.doc.els.pvcaveats.hidden && /TTFT model UNVALIDATED/.test(d.doc.els.pvcavlist.innerHTML) &&
+    /data-caveat="keda"/.test(d.doc.els.pvcavlist.innerHTML), d.doc.els.pvcavlist.innerHTML.slice(0, 200));
+  const html = fs.readFileSync(view.replace(/panelview\.js$/, "panelview.html"), "utf8");
+  check("caveats: a collapsible strip in the page", /<details class="caveats" id="pvcaveats" hidden>/.test(html));
+});
+
+// 9. A refusal says what to do: no Headroom figure under a target below
+// the floor names the floor and the fix, not a bare dash; "the model
+// refused" is said once; a grid verdict is one word, its sentence on hover.
+await section("refusal wording", async () => {
+  const noH = fn(ctx, "pvNoHeadroom");
+  const below = noH && noH({limits: {fleet: {refused: {reason: "TargetBelowFloor", detail: "the TTFT target 0.5 s is under the floor 1.2 s at zero load"}}}}, {});
+  check("wording: Headroom under a target below the floor names the floor", /below the zero-load floor \(1\.2/.test(below || ""), below);
+  check("wording: and says how to get a figure", /Raise the TTFT target above the floor/.test(below || ""), below);
+  const bound = noH && noH({limits: {fleet: {refused: {reason: "Unidentifiable"}}}}, {bound: true, text: "≥ 4.0"});
+  check("wording: a refused limit with only a bound says so", /Unidentifiable/.test(bound || "") && /only a bound, ≥ 4\.0 r\/s/.test(bound || ""), bound);
+  check("wording: a priced limit gives no such note", noH && noH({limits: {fleet: {value: 9}}}, {}) === "");
+  const rw = fn(ctx, "panelRefusedWords");
+  check("wording: \"the model refused\" is said once", rw && rw("the model refused: too few cycles") === "the model refused: too few cycles" &&
+    rw("TargetBelowFloor") === "the model refused: TargetBelowFloor");
+  const grid = {rate: 10, rows: [
+    {cand: {fleet: {prefill: 2, decode: 4}, labels: []}, meets: false, max: 8, verdict: "misses: 8.0 r/s is under the 10 r/s offered (fallback)",
+      ttft: {value: 3}, tpot: null, limit: {value: 8, text: "8.0", fallback: true, band: "±40 %", source: "model (fallback)"}},
+    {cand: {fleet: {prefill: 3, decode: 6}, labels: []}, meets: true, max: 20, verdict: "meets with room: 20 r/s against 10",
+      ttft: {value: 1}, tpot: null, limit: {value: 20, text: "20", fallback: false}}]};
+  const rows = fn(ctx, "pvGridRows")(grid, {ttftT: 2, tpotT: 0.05}, {}) || [];
+  check("wording: a grid verdict is a word", rows.length === 2 && rows[0].verdict === "misses (fallback)" && rows[1].verdict === "meets, spare",
+    JSON.stringify(rows.map(r => r.verdict)));
+  check("wording: its sentence is the hover, the band the max cell's", rows[0] && /under the 10 r\/s offered/.test(rows[0].title || "") &&
+    /±40 %/.test(rows[0].maxTitle || ""), JSON.stringify(rows[0]));
+});
+
+// 10. The charts sit two by two, the grid has a row of its own, and the
+// chart text is readable.
+await section("layout", async () => {
+  const html = fs.readFileSync(view.replace(/panelview\.js$/, "panelview.html"), "utf8").replace(/\r/g, "");
+  const css = fs.readFileSync(view.replace(/panelview\.js$/, "panelview.css"), "utf8").replace(/\r/g, "");
+  check("layout: the charts are a two-column grid", /class="grid2 charts" id="pvcharts"/.test(html) &&
+    /\.grid2\.charts \{ grid-template-columns: repeat\(2, minmax\(0, 1fr\)\); \}/.test(css));
+  check("layout: one column on a narrow screen", /@media \(max-width: 760px\) \{ \.grid2\.charts \{ grid-template-columns: minmax\(0, 1fr\); \} \}/.test(css));
+  check("layout: the candidate grid is full width, ahead of capacity and why",
+    /<\/div>\s*<section class="card scroll" aria-labelledby="pvgridtitle">[\s\S]*?<\/section>\s*<div class="grid2">\s*<section class="card scroll" aria-labelledby="pvcaptitle">/.test(html));
+  const ax = /svg \.ax \{[^}]*font-size: (\d+)px/.exec(css);
+  check("layout: axis text is at least 13px", ax && +ax[1] >= 13, ax && ax[0]);
+});
+
+// 12. The What-if tab starts from one complete bucket: its rate and shape
+// together, and it says which; the chip and the header name the same
+// window.
+await section("what-if start", async () => {
+  const wiIn = {fleet: {decode: {replicas: 4}}, observed: {promptTokens: {value: 1000}, prefixHitRate: {value: 0.5}, outputTokens: {value: 200}}};
+  const t0 = Date.parse("2026-01-05T10:00:00Z") / 1000;
+  const row = (i, lambda, I, n) => ({t: t0 + i * 300, lambda, I, h: 0.4, O: 300, samples: n, provided: {decode: 4}});
+  const wl = {step: 300, t0, t1: t0 + 3 * 300, traffic: [row(0, 5, 2000, 10), row(1, 6, 2100, 10), row(2, 0.4, 900, 2)]};
+  const s = fn(ctx, "pvWiStart")(wl, wiIn);
+  check("what-if: a partial newest bucket is skipped", s && s.v.lambda === 6, s && JSON.stringify(s.v));
+  check("what-if: rate and shape from the same bucket", s && s.v.I === 2100 && s.v.h === 0.4 && s.v.O === 300, s && JSON.stringify(s.v));
+  check("what-if: it says which bucket", s && /10:05–10:10 UTC, the last complete one/.test(s.from || ""), s && s.from);
+  const full = fn(ctx, "pvWiStart")({step: 300, t0, t1: t0 + 600, traffic: [row(0, 5, 2000, 10), row(1, 6, 2100, 10)]}, wiIn);
+  check("what-if: a complete newest bucket is the window's last", full && full.v.lambda === 6 && /the window's last/.test(full.from || ""), full && full.from);
+  const noShape = fn(ctx, "pvWiStart")({step: 300, t0, t1: t0 + 300, traffic: [{t: t0, lambda: 3, I: null, h: null, O: null, samples: 10, provided: {decode: 4}}]}, wiIn);
+  check("what-if: a bucket with no shape takes the window's", noShape && noShape.v.I === 1000 && noShape.v.h === 0.5 && noShape.v.O === 200, noShape && JSON.stringify(noShape.v));
+  const d = domContext();
+  d.c.__in = measuredIn;
+  d.c.__live = Object.assign({}, wl, {t1: t0 + 13 * 300});
+  vm.runInContext("pv.inputs = __in; pv.live = __live; pv.tab = 'live'; pvRenderHead();", d.c);
+  const chip = d.doc.els.pvchip.textContent, head = d.doc.els.pvwindow.textContent;
+  check("what-if: chip and header name the same window", /Prometheus, the last 1\.1 h$/.test(chip) && head === "Last 1.1 h", chip + " | " + head);
+});
+
+// 8. The replayed controller is replayed over what the source is: the
+// window on Prometheus, the recording on a recording.
+await section("replay wording", async () => {
+  const why = fn(ctx, "pvWhy");
+  const base = {traffic: [], replayed: true, replay: {set: ""}, controller: null};
+  const mode = live => (why(live, {fleet: {decode: {replicas: 1}}}).find(r => r.k === "Mode") || {}).v || "";
+  check("replay: on Prometheus it is the window", /^replayed offline over this window, /.test(mode(Object.assign({}, base, {sourceKind: "prometheus"}))),
+    mode(Object.assign({}, base, {sourceKind: "prometheus"})));
+  check("replay: on a recording it is the recording", /^replayed offline over this recording, /.test(mode(Object.assign({}, base, {sourceKind: "recording"}))));
+});
 } catch (e) {
   failures.push("threw: " + (e.stack || e));
 }
