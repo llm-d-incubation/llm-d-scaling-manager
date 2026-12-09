@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"slices"
+	"sync"
+	"time"
 
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/domain"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/engines/analyzers/learnreplay"
@@ -16,24 +18,31 @@ import (
 // SLO, put in place of each cycle's policy's own as someone setting the SLO
 // analyzer's targets would (steadystate.ControllerReplayOptions.SLO). X and
 // Y are summed over the variants req prices, as the recorded ones are
-// (learnreplay.SeriesVariants).
-func (s *servedSources) ReplayController(_ context.Context, req whatifapi.InputsRequest, set string, slo whatifapi.ControllerSLO) (whatifapi.ControllerStepper, error) {
-	if req.Source == nil || req.Source.Kind != whatifapi.SourceRecording {
-		return nil, whatifapi.InputErrorf("the controller is replayed over a recording source")
+// (learnreplay.SeriesVariants). A Prometheus source is replayed over the
+// window req names, as its inputs captured it (liveWindow).
+func (s *servedSources) ReplayController(ctx context.Context, req whatifapi.InputsRequest, set string, slo whatifapi.ControllerSLO) (whatifapi.ControllerStepper, error) {
+	if req.Source == nil || req.Source.Kind != whatifapi.SourceRecording && req.Source.Kind != whatifapi.SourcePrometheus {
+		return nil, whatifapi.InputErrorf("the controller is replayed over a recording or a Prometheus window")
 	}
-	path, release, err := s.recordingPath(*req.Source)
-	if err != nil {
-		return nil, err
-	}
-	done := func() {
-		if release != nil {
-			release()
+	var src *recordingSource
+	done := func() {}
+	if req.Source.Kind == whatifapi.SourcePrometheus {
+		var err error
+		if src, err = s.liveWindow(ctx, *req.Source); err != nil {
+			return nil, err
 		}
-	}
-	src, err := openRecording(path, true)
-	if err != nil {
-		done()
-		return nil, err
+	} else {
+		path, release, err := s.recordingPath(*req.Source)
+		if err != nil {
+			return nil, err
+		}
+		if release != nil {
+			done = release
+		}
+		if src, err = openRecording(path, true); err != nil {
+			done()
+			return nil, err
+		}
 	}
 	in, err := learnreplay.OpenControllerInputs(src.open, learnreplay.StateQuery{ModelID: req.Model})
 	if err != nil {
@@ -58,6 +67,71 @@ func (s *servedSources) ReplayController(_ context.Context, req whatifapi.Inputs
 	}
 	return &controllerStepper{in: in, src: src, release: done, r: r,
 		v: learnreplay.SeriesVariants{Prefill: req.PrefillVariant, Decode: req.DecodeVariant}}, nil
+}
+
+// liveWindow is the recording of the Prometheus window src names: the one
+// its inputs captured, where the server still keeps it (windowCache), else
+// the window captured again. src names the window by its ends, so that a
+// later capture reads the same window, not a later last hour.
+func (s *servedSources) liveWindow(ctx context.Context, src whatifapi.SourceRequest) (*recordingSource, error) {
+	if src.From == "" || src.To == "" {
+		return nil, whatifapi.InputErrorf("the controller is replayed over a Prometheus window with both ends")
+	}
+	f := answerFlags{question: "serve", warn: s.warn}
+	if err := s.windowOf(ctx, &f, src); err != nil {
+		return nil, err
+	}
+	from, ferr := time.Parse(time.RFC3339Nano, src.From)
+	to, terr := time.Parse(time.RFC3339Nano, src.To)
+	if ferr == nil && terr == nil {
+		if data, ok := s.windows.get(f.window.namespace, from, to); ok {
+			return memoryRecording(data), nil
+		}
+	}
+	data, err := f.windowRecording(ctx)
+	if err != nil {
+		return nil, apiError(err)
+	}
+	return memoryRecording(data), nil
+}
+
+// windowsKept is the most Prometheus windows windowCache keeps: the page's
+// window, and one the page moved off.
+const windowsKept = 2
+
+// windowCache keeps the recordings of the Prometheus windows last
+// captured, by namespace and ends, so that the controller replayed over a
+// live window reads what its inputs read and Prometheus is not queried
+// for the window twice. It weighs at most whatifapi.DefaultInputsBytes,
+// the newest kept whatever it weighs.
+type windowCache struct {
+	once sync.Once
+	c    *whatifapi.Cache[[]byte]
+}
+
+// cache is the cache, made on first use.
+func (w *windowCache) cache() *whatifapi.Cache[[]byte] {
+	w.once.Do(func() {
+		w.c = whatifapi.NewCache(windowsKept, whatifapi.DefaultInputsBytes, func(b []byte) int { return len(b) })
+	})
+	return w.c
+}
+
+// windowKey names a window by its namespace and ends.
+func windowKey(namespace string, from, to time.Time) string {
+	return namespace + "|" + from.UTC().Format(time.RFC3339Nano) + "|" + to.UTC().Format(time.RFC3339Nano)
+}
+
+// keep keeps the recording data of the window; nil keeps nothing.
+func (w *windowCache) keep(namespace string, from, to time.Time, data []byte) {
+	if data != nil {
+		w.cache().Put(windowKey(namespace, from, to), data)
+	}
+}
+
+// get is the recording of the window, where kept.
+func (w *windowCache) get(namespace string, from, to time.Time) ([]byte, bool) {
+	return w.cache().Get(windowKey(namespace, from, to))
 }
 
 // controllerStepper steps one replayed controller over one recording.

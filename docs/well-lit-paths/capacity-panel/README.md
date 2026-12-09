@@ -28,14 +28,19 @@ may still change.
 
 - You need alerts. The panel only reads, and nobody is paged from it: use
   the [alerts and dashboards](../../reference/monitoring.md).
-- Your Prometheus does not keep the controller's series or kube-state-metrics.
-  The panel then has no controller figures and draws the planner's in their
-  place, labelled so.
+- You need the controller's own figures and your Prometheus does not keep
+  them (the controller does not run on that cluster). The panel then runs the
+  controller over the window itself, labelled
+  `controller (replayed, no quota/inventory)`: no quota, no node inventory,
+  and it starts with nothing learned. Where that replay cannot run, the panel
+  draws the planner's figure, labelled so, and says why.
 
 ## Start here: live
 
-You need the controller installed (passive is fine), and a Prometheus that
-holds its series and the model servers'.
+You need a Prometheus that holds the model servers' series. With the
+controller installed (passive is fine) and its series kept, the panel draws
+the controller's own figures. Without them, it replays the controller over
+the window ([the controller, replayed live](../../guides/capacity-planner/page-and-commands.md#the-controller-replayed-on-a-live-window)).
 
 1. [Get the planner](../../guides/capacity-planner/README.md#get-the-planner)
    of the release your controller runs, or
@@ -59,6 +64,10 @@ holds its series and the model servers'.
 
 - One planner process. It changes nothing in the cluster.
 - One range query per controller series, on top of the planner's own reads.
+- On a Prometheus without the controller's series, one controller replay
+  per window, switch set and SLO: about half a second of CPU for an hour of
+  cycles, and the window's recording kept in memory (the last two windows).
+  Prometheus is not read again for it.
 - Replay holds each snapshot of the day in memory: size
   `--inputs-cache-size` for `--replay-snapshots` of them.
 - Use the planner of the same release as the controller: it replays with
