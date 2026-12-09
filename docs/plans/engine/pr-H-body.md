@@ -6,6 +6,8 @@ C38 and C39, adopted the same day on top of C36, are ported into the same decode
 
 The saturation analyzer now records the windows the pool reads and exports them in its learned state, so PR F's seed carries them; the controller's analyzers and the capacity planner price decode on a seed's windows. With no seed nothing is pooled.
 
+With decode C39 made final, `slo-tpot-analytic-tail` is on in the controller. `decode-at-planner-fill` and `decode-class-prior` stay off there: the controller does not scale down the replicas it starts with, so a count that overshoots at a start is never taken back. The class prior's restart overshoot is fixed here all the same, so it can be judged on its own.
+
 **Merge order:** after PR F (`feat/cl1-f`, the learned-state seed), which this branch is based on.
 
 ## Proposed Changes
@@ -30,6 +32,9 @@ The saturation analyzer now records the windows the pool reads and exports them 
 - :bug: The backtest scored a TPOT answered past the knee against the measured TPOT. It now leaves it unscored, `pastKnee` (`whatifapi.Figure.PastKnee`, a lower bound with no ratio to score), counts the step as answered and adds its measurement to the past-knee band; the self-check counts it as overloaded, and the planner's backtest table prints it so, as before the fix.
 - :broom: `TestTTFT_EveryModelFlagIsListedOrOffThePath` lists the `AnalyticTPOTTail` flag off the TTFT path.
 - :broom: The learner-golden switch table lists the tests that hold `slo-tpot-analytic-tail` (`TestGoldens_ASwitchNoGoldenMovesIsHeldByItsTests`).
+- :warning: `slo-tpot-analytic-tail` (saturation and slo) is on from the constructors, as in the planner. It moves no learner golden: no golden policy states a TPOT percentile. `LLMSM_ANALYZER_SWITCHES` turns it off. `TestDecodeC39Readers_OnFromTheConstructor` and the slo `TestTPOTAnalyticTail_SwitchOnFromConstructor` hold the defaults, and both fail on the parent's constructors.
+- :bug: A decode variant priced at the planner's fill has `K2Source` `planner-fill`, which the learned-state export's vocabulary did not hold, so `learnreplay.Export` of a recording the fill priced wrote nothing. The word is in the vocabulary now.
+- :bug: The decode class prior no longer orders below what the variant measures. A controller restarted just before a load step priced decode at the prior's mu band (1.711 for the `unknown` class) on the cycle the step saturated its replicas, and ordered 31-44 replicas for a need of 17. A figure on the prior is now floored at the variant's own reading (`DerivedMu.FloorAtMeasured`), at the role's first read at the batch cap in the floor's term (`classPriorAtFirstRead`), and in the drain price. The restart probe now peaks at 24-26 (ceiling 26.5), and at 27 at a 463 s start, where it ends at need and the run with the prior off ends over the bound (`TestClosedLoopProbe_AClassPriorRestartBeforeALoadStepStaysUnderTheCeiling`, which fails without the fix). The prior stays off in the controller.
 - Parity: `TestC36Parity` compares Go with the C36 reference on 4 fleets, within 1e-6 relative:
   - 40 forward figures, 8 of them past the knee;
   - the floor and the knee;
@@ -71,22 +76,23 @@ Each window in them carries a line's ratio only (no recording identifies an eps)
 
 ### Replay summary
 
-No learner decision moves: the analytic-tail switch is off in the controller, no golden policy states a TPOT percentile, and no golden recording starts from a seed, so nothing is pooled. The learned-state exports gain the windows above. Each planner golden above moves in its 100%-of-knee row only, and that row is still marked SAT with an unbounded concurrency. `replicas-to-slo-no-histogram-analytic` moves because the forward now reads the tail without the margin.
+No learner decision moves: the analytic-tail switch, now on in the controller, reads only a TPOT objective at a percentile, which no golden policy states; the class prior's fix acts only with the prior on, which it is not in the controller; and no golden recording starts from a seed, so nothing is pooled. The learned-state exports gain the windows above. Each planner golden above moves in its 100%-of-knee row only, and that row is still marked SAT with an unbounded concurrency. `replicas-to-slo-no-histogram-analytic` moves because the forward now reads the tail without the margin.
 
 ### Pre-review Checklist
 
-- [ ] **E2E tests** for any new behavior (none: the planner and what-if, and controller readers behind switches off by default; covered by unit and golden tests)
+- [ ] **E2E tests** for any new behavior (none: the planner and what-if, the analytic tail now on in the controller, and a class-prior fix behind a switch off by default; covered by unit, closed-loop probe and golden tests; no live GPU run)
 - [x] **Docs** updated under `docs/` for any user-facing impact
 - [ ] **Proposal** under `docs/proposals/` for any new enhancement or change to existing behavior (not needed: a model update under an existing switch, plus bug fixes)
 
 **Release Note**
 
 ```release-note
-The capacity planner now prices TPOT past the decode knee at saturation, a lower bound flagged LatencyAtLeast and RefusedSaturated, instead of refusing it, and its backtest scores such a figure as overloaded. Under slo-tpot-analytic-tail, the TPOT tail margins are 0.044 (p90) and 0.0535 (p95), and the TPOT the planner predicts at a load reads the tail without the margin. A learned-state seed now carries the earlier run's decode windows, and a decode variant on the same hardware prices its single-sequence step and its starting latency line on them.
+The capacity planner now prices TPOT past the decode knee at saturation, a lower bound flagged LatencyAtLeast and RefusedSaturated, instead of refusing it, and its backtest scores such a figure as overloaded. Under slo-tpot-analytic-tail, the TPOT tail margins are 0.044 (p90) and 0.0535 (p95), and the TPOT the planner predicts at a load reads the tail without the margin. A learned-state seed now carries the earlier run's decode windows, and a decode variant on the same hardware prices its single-sequence step and its starting latency line on them. The controller now has slo-tpot-analytic-tail on by default: a TPOT objective stated at a percentile is sized at the mean that meets it on the analytic tail, not as a mean of its target. Set slo-tpot-analytic-tail=false in LLMSM_ANALYZER_SWITCHES to turn it off.
 ```
 
 
 **Docs**
 
-- docs/reference/configuration-advanced.md (the `slo-tpot-analytic-tail` row)
+- docs/reference/configuration-advanced.md (the `slo-tpot-analytic-tail` row, and why the planner fill and the class prior stay off)
+- docs/reference/scaling-policy.md (TPOT at a percentile)
 - docs/reference/install-options.md (starting from a seed: the decode windows)
