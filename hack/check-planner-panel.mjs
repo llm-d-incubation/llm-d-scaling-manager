@@ -1134,6 +1134,48 @@ await section("window read and refresh", async () => {
     /id="pvread"/.test(html) && /<input type="checkbox" id="pvauto">/.test(html) && !/id="pvauto"[^>]*checked/.test(html));
   check("refresh: auto-refresh is every 5 minutes", vm.runInContext("typeof PV_AUTO_REFRESH_MS === 'number' ? PV_AUTO_REFRESH_MS : 0", d.c) === 300000);
 });
+
+// 12. The header says which learned state the window was read from, warm
+// (from when, how many cycles) or cold; Load learned state posts a saved
+// state for the window's model, and says what was loaded or why it was
+// refused.
+await section("learned state", async () => {
+  const text = typeof ctx.pvLearnedText === "function" ? ctx.pvLearnedText : () => "";
+  const warm = {warm: true, from: "2026-01-05T06:00:00Z", cycles: 1200, origin: "disk", foldsAt: 240};
+  check("learned: a warm state says from when and how many cycles", text(warm) === "learned state: warm from 2026-01-05 06:00 UTC, 1200 cycles", text(warm));
+  check("learned: a cold state says cold", text({warm: false, from: "2026-01-05T10:00:00Z", cycles: 240}) === "learned state: cold",
+    text({warm: false, from: "2026-01-05T10:00:00Z", cycles: 240}));
+  check("learned: a source with none says nothing", text(undefined) === "");
+
+  const d = domContext();
+  d.c.__in = Object.assign({}, measuredIn, {source: {kind: "prometheus", namespace: "ns", learned: warm}});
+  vm.runInContext("pv.sources = {prometheus: true, namespace: 'ns', namespaces: ['ns'], recordings: []}; pvSetInputs(__in);", d.c);
+  check("learned: the header names the warm state", d.doc.getElementById("pvlearned").textContent === "learned state: warm from 2026-01-05 06:00 UTC, 1200 cycles",
+    d.doc.getElementById("pvlearned").textContent);
+  check("learned: Load learned state is shown on a Prometheus window", d.doc.getElementById("pvloadstate").hidden === false);
+  d.c.__rec = Object.assign({}, measuredIn, {source: {kind: "recording", name: "r.jsonl.gz"}});
+  vm.runInContext("pvSetInputs(__rec);", d.c);
+  check("learned: not on a recording", d.doc.getElementById("pvloadstate").hidden === true && d.doc.getElementById("pvlearned").textContent === "");
+
+  const posted = [];
+  d.c.__post = async (path, body) => { posted.push({path, bytes: body.byteLength}); return warm; };
+  d.c.__file = {name: "learned-state-ns.json.gz", arrayBuffer: async () => new Uint8Array([31, 139, 8]).buffer};
+  vm.runInContext("pvPostState = (p, b) => __post(p, b); pvSetInputs(__in);", d.c);
+  check("learned: shown again on a Prometheus window after a recording", d.doc.getElementById("pvloadstate").hidden === false);
+  await vm.runInContext("pvLoadState(__file)", d.c);
+  check("learned: the file is posted as read, for the window's model", posted.length === 1 && posted[0].path === "v1/state/import?model=m" && posted[0].bytes === 3,
+    JSON.stringify(posted));
+  check("learned: the status says what was loaded", /^Learned state loaded: warm from 2026-01-05 06:00 UTC, 1200 cycles; the next read/.test(d.doc.els.pvstatus.textContent) &&
+    !d.doc.els.pvstatus.classList.contains("error"), d.doc.els.pvstatus.textContent);
+  d.c.__post = async () => { throw new Error("400: the learned state is refused: learned from https://other.example, not this server's Prometheus"); };
+  await vm.runInContext("pvLoadState(__file)", d.c);
+  check("learned: a refused file says why, as an error", /refused, and the window learns cold: 400: .*not this server's Prometheus/.test(d.doc.els.pvstatus.textContent) &&
+    d.doc.els.pvstatus.classList.contains("error"), d.doc.els.pvstatus.textContent);
+  const html = fs.readFileSync(view.replace(/panelview\.js$/, "panelview.html"), "utf8").replace(/\r/g, "");
+  check("learned: the page has the label, the button and a gzip file input", /id="pvlearned"/.test(html) &&
+    /<button type="button" class="btn" id="pvloadstate"[^>]*>Load learned state<\/button>/.test(html) &&
+    /<input type="file" id="pvstatefile" accept="[^"]*application\/gzip[^"]*" hidden>/.test(html));
+});
 } catch (e) {
   failures.push("threw: " + (e.stack || e));
 }

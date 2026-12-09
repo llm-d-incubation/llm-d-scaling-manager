@@ -2126,13 +2126,49 @@ function pvReadText(read, nowMs) {
   return "read " + ago + " ago · " + how;
 }
 
-// pvRenderRead writes the read's label, and shows Refresh and
-// auto-refresh on a Prometheus window only.
+// pvLearnedText is what the header says of the learned state a live window
+// was read from (source.learned): "learned state: warm from <anchor>, N
+// cycles", or "learned state: cold"; "" for a source with none.
+function pvLearnedText(learned) {
+  if (!learned) return "";
+  if (!learned.warm) return "learned state: cold";
+  const from = learned.from ? new Date(learned.from).toISOString().slice(0, 16).replace("T", " ") + " UTC" : "?";
+  return "learned state: warm from " + from + ", " + (learned.cycles || 0) + " cycles";
+}
+
+// pvRenderRead writes the read's and the learned state's labels, and shows
+// Refresh, auto-refresh and Load learned state on a Prometheus window only.
 function pvRenderRead() {
   const src = (pv.inputs && pv.inputs.source) || {};
   const live = src.kind === "prometheus" && !(typeof replayActive === "function" && replayActive());
   el("pvread").textContent = live ? pvReadText(src.read, Date.now()) : "";
-  el("pvrefresh").hidden = el("pvautolabel").hidden = !live;
+  el("pvlearned").textContent = live ? pvLearnedText(src.learned) : "";
+  el("pvrefresh").hidden = el("pvautolabel").hidden = el("pvloadstate").hidden = !live;
+}
+
+// pvPostState posts a learned state file (POST v1/state/import, gzip as
+// saved): the state loaded, or an Error with the server's reason.
+async function pvPostState(path, body) {
+  const resp = await fetch(path, {method: "POST", headers: {"Content-Type": "application/gzip"}, body});
+  let doc = null;
+  try { doc = await resp.json(); } catch (e) { doc = null; }
+  if (!resp.ok) throw new Error(resp.status + ": " + ((doc && doc.error) || resp.statusText));
+  return doc;
+}
+
+// pvLoadState loads the learned state file chosen for the window's model:
+// the server checks it, and the window's next read starts warm from it. A
+// file refused says why, and the window learns cold.
+async function pvLoadState(file) {
+  if (!file || !pv.inputs) return;
+  const model = pv.inputs.model ? "?model=" + encodeURIComponent(pv.inputs.model) : "";
+  pvStatus("Loading the learned state " + (file.name || "") + ": the server replays it");
+  try {
+    const l = await pvPostState("v1/state/import" + model, await file.arrayBuffer());
+    pvStatus("Learned state loaded: " + pvLearnedText(l).replace(/^learned state: /, "") + "; the next read of the window starts from it");
+  } catch (e) {
+    pvStatus("The learned state is refused, and the window learns cold: " + e.message, true);
+  }
 }
 
 // pvRefresh asks the window again (POST v1/inputs): an answer with the
@@ -2177,6 +2213,12 @@ function pvRefreshWire() {
   el("pvrefresh").onclick = pvRefresh;
   el("pvauto").checked = false;
   el("pvauto").onchange = () => pvAutoRefresh(el("pvauto").checked);
+  el("pvloadstate").onclick = () => el("pvstatefile").click();
+  el("pvstatefile").onchange = () => {
+    const f = el("pvstatefile").files && el("pvstatefile").files[0];
+    el("pvstatefile").value = "";
+    pvLoadState(f);
+  };
   setInterval(() => { if (pv.inputs) pvRenderRead(); }, 10 * 1000);
 }
 
