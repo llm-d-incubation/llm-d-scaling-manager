@@ -225,7 +225,7 @@ const (
 	DecodeOnsetUnchecked Flag = "DecodeOnsetUnchecked"
 	// GateFormAssumed is a decode gate whose form nothing read
 	// (DecodeGate.Assumed): priced at the router's defaults, its onset
-	// banded (Onsets.DecodeLow, DecodeHigh).
+	// banded (DecodeOnsetBand).
 	GateFormAssumed Flag = "GateFormAssumed"
 	// SpreadBeyondProcessorSharing is a TTFT priced with
 	// TTFTFleet.ProcessorSharing at a prompt spread past MaxPSPromptCV, wider
@@ -454,9 +454,6 @@ type TTFTParts struct {
 // Decode is zero with no decode side.
 type Onsets struct {
 	Prefill, Decode float64
-	// DecodeLow and DecodeHigh bracket Decode where the decode gate's form
-	// is assumed (GateFormAssumed); both zero otherwise.
-	DecodeLow, DecodeHigh float64
 }
 
 func (Onsets) result() {}

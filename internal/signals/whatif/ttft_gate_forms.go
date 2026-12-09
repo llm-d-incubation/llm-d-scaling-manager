@@ -58,7 +58,7 @@ type DecodeGate struct {
 	Cap float64
 	// Assumed is a form read from nothing: priced as Form at the router's
 	// defaults, flagged GateFormAssumed, and the decode onset banded with
-	// the onset of (a'') at BandCap (Onsets.DecodeLow, DecodeHigh).
+	// the onset of (a'') at BandCap (DecodeOnsetBand).
 	Assumed bool
 	BandCap float64
 }
@@ -89,6 +89,25 @@ func (g DecodeGate) check() *Unanswerable {
 		return &u
 	}
 	return nil
+}
+
+// DecodeOnsetBand is the decode onset's band where fl's decode gate is
+// assumed (DecodeGate.Assumed): the onsets of the assumed form and of (a”)
+// at BandCap, the lower first. ok is false where the gate is not assumed or
+// either onset is not placed.
+func DecodeOnsetBand(fl TTFTFleet) (low, high float64, ok bool) {
+	g := fl.FlowControl.Decode
+	if g == nil || !g.Assumed || fl.Decode == nil {
+		return 0, 0, false
+	}
+	on, isOn := FlowControlOnsets(fl).(Onsets)
+	alt := fl
+	alt.FlowControl.Decode = &DecodeGate{Form: GateFormConcurrency, Cap: g.BandCap}
+	band, isBand := FlowControlOnsets(alt).(Onsets)
+	if !isOn || !isBand {
+		return 0, 0, false
+	}
+	return min(on.Decode, band.Decode), max(on.Decode, band.Decode), true
 }
 
 // meanSojourn is mbar, the prefill stage's mean time from dispatch to the

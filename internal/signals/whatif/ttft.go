@@ -1712,11 +1712,6 @@ func (pl ttftPlan) placeOnsets() (Onsets, *Unanswerable) {
 		return on, nil
 	}
 	on.Decode = onset(d.kneeRate(), func(r float64) float64 { return pl.decodeGateScore(*g, r) })
-	if g.Assumed {
-		alt := DecodeGate{Form: GateFormConcurrency, Cap: g.BandCap}
-		band := onset(d.kneeRate(), func(r float64) float64 { return pl.decodeGateScore(alt, r) })
-		on.DecodeLow, on.DecodeHigh = min(on.Decode, band), max(on.Decode, band)
-	}
 	return on, nil
 }
 

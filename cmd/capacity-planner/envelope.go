@@ -105,7 +105,7 @@ var (
 		saturationEventsFlag}
 	flagsOutside = []string{"e2e-sizing", "batch-cap", "assume-tpot-ratio", "assume-vp", "assume-a", "assume-router-hop", "price-router-wait",
 		"ps-onsets", "prefill-running-cap", "charge-decode-gate", "input-bucket", "engine", "engine-args", "prefill-engine-args", "gpus-per-replica",
-		routerConfigFlag, "gate-threshold", "gate-kv-threshold", "prefill-epp-ttl", "gate-form",
+		routerConfigFlag, "gate-threshold", "gate-kv-threshold", "prefill-epp-ttl", "gate-form", "gate-forms",
 		"accelerator", "policy", "engine-image", "vllm-version", "imbalance-across-counts", "assume-transfer-base",
 		"load-aware-router",
 		// V_P from the prefill service line failed the public cross-validation

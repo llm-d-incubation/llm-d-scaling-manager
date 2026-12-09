@@ -39,6 +39,7 @@ import (
 // forgottenReports, which go to the engine and name the forget themselves.
 //
 // The rest is configuration or plumbing (router, store, now, mu, rec, settle,
+// gateForms: the gate forms' replay switches, configuration like any switch;
 // prefillEstimates: a handle to the saturation analyzer's stash, whose
 // forget deletes the variant's entry there; stepShares, a handle to the
 // saturation analyzer's decode windows, which are keyed by hardware, not by

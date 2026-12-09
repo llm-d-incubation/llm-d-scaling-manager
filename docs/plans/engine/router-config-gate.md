@@ -165,7 +165,7 @@ whether `detector_capacity` can exist (v1.1.0 or later).
   priced.
 - **Unknown form.** (a) at the router's defaults, flagged `GateFormAssumed`.
   The decode onset is banded with (a'') at the default `maxConcurrency`
-  (`Onsets.DecodeLow`, `DecodeHigh`).
+  (`whatif.DecodeOnsetBand`, computed on demand so no result's shape changes).
 - **Switches.** `slo-gate-form-a`, `-a-prime`, `-a-concurrency`, `-b1` and
   `-b3`, plus the existing `slo-ttft-decode-queue` for (b2). They are off from
   the constructor and replay-only. Each prices only a cycle that carries a gate

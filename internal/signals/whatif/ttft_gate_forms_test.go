@@ -93,8 +93,8 @@ func TestGateForms_EachFormReadsItsParametersAndCount(t *testing.T) {
 		t.Errorf("b2: onset %g, want the decode knee, above every held form", queue.Decode)
 	}
 	for _, o := range []Onsets{today, waiting, credit, capLow, hold, kv, queue} {
-		if o.DecodeLow != 0 || o.DecodeHigh != 0 || o.Prefill != today.Prefill {
-			t.Errorf("a read form moved the prefill onset or banded: %+v (today %+v)", o, today)
+		if o.Prefill != today.Prefill {
+			t.Errorf("a read form moved the prefill onset: %+v (today %+v)", o, today)
 		}
 	}
 }
@@ -107,12 +107,16 @@ func TestGateForms_AssumedIsBandedAndAMissingParameterRefused(t *testing.T) {
 		Assumed: true, BandCap: 100}
 	on := formOnsets(t, &g)
 	read := formOnsets(t, &DecodeGate{Form: GateFormScoreCredit, QueueThreshold: FlowControlQueueThreshold, KVThreshold: FlowControlKVThreshold})
-	if on.Decode != read.Decode || !(on.DecodeLow <= on.Decode && on.Decode <= on.DecodeHigh && on.DecodeLow < on.DecodeHigh) {
-		t.Errorf("assumed: onsets %+v, want a's %g inside a band of some width", on, read.Decode)
+	low, high, ok := DecodeOnsetBand(formFleet(&g))
+	if on.Decode != read.Decode || !ok || !(low <= on.Decode && on.Decode <= high && low < high) {
+		t.Errorf("assumed: onset %g in [%g, %g] (%v), want a's %g inside a band of some width", on.Decode, low, high, ok, read.Decode)
+	}
+	if _, _, ok := DecodeOnsetBand(formFleet(&DecodeGate{Form: GateFormScoreCredit, QueueThreshold: 5, KVThreshold: 0.8})); ok {
+		t.Error("a read form: banded, want no band")
 	}
 	r := TTFTAt(formFleet(&g), 0.5, 0.9)
-	tt, ok := r.(TTFT)
-	if !ok || !slices.Contains(tt.Flags, GateFormAssumed) {
+	tt, isTT := r.(TTFT)
+	if !isTT || !slices.Contains(tt.Flags, GateFormAssumed) {
 		t.Errorf("assumed: %#v, want flagged %s", r, GateFormAssumed)
 	}
 	for _, bad := range []DecodeGate{
