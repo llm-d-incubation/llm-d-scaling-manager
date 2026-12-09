@@ -160,6 +160,10 @@ func (s *Server) size(ctx context.Context, req SizeRequest) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if sc.Mix.Latest {
+		k = e.latestShape(k)
+	}
+	k.TTFTAnchor = e.ttftAnchor(k.TTFTPercentile, sc.TTFT.Target, k.Headroom)
 	// Spare hashes only when asked, so that a size with none keeps the id it
 	// had before spares were asked of it.
 	id := contentID("size", struct {

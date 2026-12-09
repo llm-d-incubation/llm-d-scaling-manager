@@ -179,6 +179,10 @@ func fleetFor(ctx context.Context, pr Pricer, k Knobs) (Fleet, error) {
 // and the targets are not knobs: one fleet prices every rate and target.
 type Knobs struct {
 	Prefill, Decode int
+	// TTFTAnchor is a TTFT measured at the fleet's operating point, which
+	// holds the TTFT fallback's band there (whatif.FallbackAnchor); nil
+	// holds none. A backtest never sets it: its steps are what it checks.
+	TTFTAnchor *TTFTAnchor
 	// PromptTokens and OutputTokens are stated mean lengths, priced in place
 	// of the observed ones (the CLI's --assume-input-tokens and
 	// --assume-output-tokens, flagged AssumedShape); 0 is the observed one.
@@ -247,6 +251,18 @@ type Knobs struct {
 	ArrivalCV2       *float64
 	// Headroom is the operating point's fraction of the lower knee.
 	Headroom float64
+}
+
+// TTFTAnchor is a TTFT the router measured at the fleet's operating point:
+// Seconds at the TTFT target's statistic, over Rate requests a second, on
+// the fleet and shape of At (its counts, its prompt and output read from
+// the cycles measured). The engine prices the TTFT fallback at At and Rate
+// and holds the band's upper side against Seconds there
+// (whatif.FallbackAnchor).
+type TTFTAnchor struct {
+	At      Knobs
+	Rate    float64
+	Seconds float64
 }
 
 // Fleet prices one fleet. Each method is one of the CLI's own figures, with

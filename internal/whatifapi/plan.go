@@ -331,6 +331,10 @@ func (p *planner) plan(ctx context.Context) (*PlanResponse, error) {
 	if err != nil {
 		return nil, err
 	}
+	if sc.Mix.Latest {
+		k = p.e.latestShape(k)
+	}
+	k.TTFTAnchor = p.e.ttftAnchor(k.TTFTPercentile, sc.TTFT.Target, k.Headroom)
 	fl, err := fleetFor(ctx, p.e.pricer, k)
 	if err != nil {
 		return nil, err

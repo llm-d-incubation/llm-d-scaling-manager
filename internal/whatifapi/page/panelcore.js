@@ -1489,10 +1489,13 @@ function panelReplayProgress(replay) {
 
 // panelGridRequest is the plan of one candidate fleet at a rate: base (a
 // plan request with no fleet or rate of its own) at the candidate's
-// replicas and the rate.
+// replicas and the rate, at the latest complete bucket's mix ("latest"):
+// the rate is that bucket's, so is the shape, as the day plan prices the
+// bucket and the check its step. Where base states a mix, it stands.
 function panelGridRequest(base, cand, rate, hasPrefill) {
+  const traffic = Object.assign({mix: "latest"}, base.traffic || {}, {classes: {critical: {rate}}});
   return Object.assign({}, base, {fleet: hasPrefill ? {prefill: cand.fleet.prefill, decode: cand.fleet.decode} : {decode: cand.fleet.decode},
-    traffic: Object.assign({}, base.traffic || {}, {classes: {critical: {rate}}})});
+    traffic});
 }
 
 // panelLatestRequest is the day plan request req scoped to the window's

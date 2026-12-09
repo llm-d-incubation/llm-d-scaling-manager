@@ -889,8 +889,16 @@ type ClassRate struct {
 // of their cache, and a hit alone moves no prefill figure. A plan and a
 // size take it; a day plan refuses it, since each bucket is priced at its
 // own.
+//
+// "latest" is the observed mix of the window's latest complete bucket at
+// AnchorStep, read as a day plan reads that bucket (latestShape): the
+// shape the Live tab's figures of now, the day plan's bucket and its
+// check price, where "observed" is the whole window's. A plan and a size
+// take it; a day plan refuses it.
 type Mix struct {
-	Observed      bool     `json:"-"`
+	Observed bool `json:"-"`
+	// Latest is "latest": Observed, at the latest complete bucket.
+	Latest        bool     `json:"-"`
 	PromptTokens  float64  `json:"promptTokens,omitempty"`
 	OutputTokens  float64  `json:"outputTokens,omitempty"`
 	PrefixHitRate *float64 `json:"prefixHitRate,omitempty"`
@@ -904,14 +912,21 @@ func (m Mix) stated() bool {
 // mixObserved is the observed mix, as the request and the scenario write it.
 const mixObserved = "observed"
 
+// mixLatest is the latest complete bucket's observed mix (Mix.Latest).
+const mixLatest = "latest"
+
 // UnmarshalJSON reads "observed" or an object of stated lengths.
 func (m *Mix) UnmarshalJSON(b []byte) error {
 	var s string
 	if json.Unmarshal(b, &s) == nil {
-		if s != mixObserved {
-			return errors.New(`mix: want "observed" or {"promptTokens": N, "outputTokens": N, "prefixHitRate": h}`)
+		switch s {
+		case mixObserved:
+			*m = Mix{Observed: true}
+		case mixLatest:
+			*m = Mix{Observed: true, Latest: true}
+		default:
+			return errors.New(`mix: want "observed", "latest" or {"promptTokens": N, "outputTokens": N, "prefixHitRate": h}`)
 		}
-		*m = Mix{Observed: true}
 		return nil
 	}
 	type stated Mix
@@ -927,6 +942,9 @@ func (m *Mix) UnmarshalJSON(b []byte) error {
 
 // MarshalJSON writes "observed", or the stated lengths and hit.
 func (m Mix) MarshalJSON() ([]byte, error) {
+	if m.Latest {
+		return json.Marshal(mixLatest)
+	}
 	if !m.stated() {
 		return json.Marshal(mixObserved)
 	}

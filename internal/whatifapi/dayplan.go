@@ -929,6 +929,9 @@ func dayQuestionOfRequest(req DayPlanRequest) (*dayQuestion, error) {
 	if t := req.Traffic; t != nil && t.Classes != nil {
 		return nil, InputErrorf("traffic.classes: a day plan sizes each bucket for its own observed rate; give the mix and arrivalCV2 only")
 	}
+	if t := req.Traffic; t != nil && t.Mix != nil && t.Mix.Latest {
+		return nil, InputErrorf("traffic.mix: \"latest\" is a plan's or a size's; a day plan prices each bucket at its own mix")
+	}
 	if t := req.Traffic; t != nil && t.Mix != nil && t.Mix.PrefixHitRate != nil {
 		return nil, InputErrorf("traffic.mix.prefixHitRate: a day plan prices each bucket's prompt as its own cycles read it; state a hit on a plan or a size")
 	}
@@ -1090,6 +1093,7 @@ func dayQuestionOf(e *inputsEntry, req DayPlanRequest) (*dayQuestion, error) {
 		// The stand-in target priced nothing: no TTFT is asked.
 		q.sc.TTFT.Target = 0
 	}
+	q.k.TTFTAnchor = e.ttftAnchor(q.k.TTFTPercentile, q.sc.TTFT.Target, q.k.Headroom)
 	first, last := e.series[0].At, e.series[len(e.series)-1].At
 	if n := int(last.Sub(first)/q.step) + 2; n > maxDayPlanBuckets {
 		return nil, InputErrorf("step %s cuts the window into %d buckets, over the %d a day plan sizes: lengthen the step", q.step, n, maxDayPlanBuckets)

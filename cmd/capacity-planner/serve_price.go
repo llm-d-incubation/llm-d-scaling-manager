@@ -787,7 +787,32 @@ func (s *servedState) fleetAtImbalance(k whatifapi.Knobs, fixedF float64) (*serv
 	if k.TPOTPercentile != 0 {
 		sf.ratio = f.ratioFor(s.st, k.TPOTPercentile)
 	}
+	if fb := sf.pf.fleet.Fallback; fb != nil && k.TTFTAnchor != nil {
+		if a, ok := s.ttftAnchor(*k.TTFTAnchor, k.TTFTPercentile, fixedF); ok {
+			c := *fb
+			c.Anchor = &a
+			sf.pf.fleet.Fallback = &c
+		}
+	}
 	return sf, nil
+}
+
+// ttftAnchor is the TTFT fallback's anchor at a (whatif.AnchorAt): the
+// fallback's own TTFT at a's fleet, shape and rate, at the percentile q,
+// held against the TTFT measured there. False where that fleet prices no
+// fallback figure.
+func (s *servedState) ttftAnchor(a whatifapi.TTFTAnchor, q, fixedF float64) (whatif.FallbackAnchor, bool) {
+	at := a.At
+	at.TTFTAnchor, at.TTFTPercentile = nil, q
+	sf, err := s.fleetAtImbalance(at, fixedF)
+	if err != nil || sf.pf.refused != nil || sf.pf.fleet.Fallback == nil {
+		return whatif.FallbackAnchor{}, false
+	}
+	t, ok := sf.pf.priced(func(fl whatif.TTFTFleet) whatif.Result { return whatif.TTFTAt(fl, a.Rate, q) }).(whatif.TTFT)
+	if !ok {
+		return whatif.FallbackAnchor{}, false
+	}
+	return whatif.AnchorAt(sf.pf.fleet.Prefill, a.Rate, t, a.Seconds)
 }
 
 // assumeFlowControl sets the flags assume's flow control stands for: the

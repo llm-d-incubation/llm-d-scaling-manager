@@ -223,6 +223,9 @@ func (sc *Scenario) traffic(t *Traffic) error {
 			sc.Concurrency = ptr(*cr.Concurrency)
 		}
 	}
+	if m := t.Mix; m != nil && m.Latest {
+		sc.Mix = Mix{Observed: true, Latest: true}
+	}
 	if m := t.Mix; m != nil && !m.Observed {
 		for _, l := range []struct {
 			name string
