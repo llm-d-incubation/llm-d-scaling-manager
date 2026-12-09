@@ -453,7 +453,7 @@ func (t *Tracker) Observe(key, variant string, rows []domain.ReplicaMetrics, adm
 			// above the band all the same.
 			// Each reading carries the sequences its replica ran
 			// (RowSequences), for the single-sequence share's refit.
-			seqs := adm.rowSequences(rm)
+			seqs := adm.RowSequences(rm)
 			if w.add(Observation{K: k, ITLSec: rm.AvgITL, Timestamp: now, settling: settling, pod: rm.PodName, tokens: adm.readingTokens(rm),
 				Sequences: seqs}) {
 				r.AboveBand++
@@ -649,12 +649,14 @@ func (t *Tracker) Observe(key, variant string, rows []domain.ReplicaMetrics, adm
 	return r
 }
 
-// rowSequences is the sequences rm's replica ran: RowSequences at the
-// admission's drafts for a row read per step; for a row read per
-// accepted token its ITL is already the step over the tokens it
-// accepts, so the token rate times it is the count, with no draft
-// division again.
-func (adm Admission) rowSequences(rm domain.ReplicaMetrics) float64 {
+// RowSequences is the sequences rm's replica ran: the package's
+// RowSequences at the admission's drafts for a row read per step; for a
+// row read per accepted token (PerTokenRows) its ITL is already the step
+// over the tokens it accepts, so the token rate times it is the count,
+// with no draft division again. The saturation analyzer's sequence axis
+// reads its rows by it too, so the line by fill and the eps window count
+// a row's sequences alike.
+func (adm Admission) RowSequences(rm domain.ReplicaMetrics) float64 {
 	if adm.PerTokenRows {
 		rm.SpecAcceptedPerStepKnown = false
 		return RowSequences(rm, 0)

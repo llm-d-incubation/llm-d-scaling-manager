@@ -49,7 +49,7 @@ type Admission struct {
 	// Drafts is the draft tokens a step of the engine proposes, 0 for
 	// none, and PerTokenRows says the rows' ITL is already per accepted
 	// token (domain.ReplicaMetrics.ITLPerToken): the sequences a reading
-	// ran are read by them (rowSequences, Observation.Sequences), for
+	// ran are read by them (Admission.RowSequences, Observation.Sequences), for
 	// the single-sequence share's refit.
 	Drafts       int
 	PerTokenRows bool

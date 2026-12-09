@@ -96,17 +96,27 @@ func (c *cycle) stepShareLine(variant string, eps float64) itl.Model {
 
 // sequenceReadingOf is rm's reading on the sequence axis, as the planner's
 // line by sequences reads it (learnreplay noteSequences): the running
-// sequences itl.RowSequences reads at drafts, and the ITL per accepted token.
-// ok is false for a row with no finite ITL, or a draft count no step makes.
-func sequenceReadingOf(rm domain.ReplicaMetrics, drafts int, at time.Time) (itl.SequenceReading, bool) {
+// sequences the ITL line's admission reads (itl.Admission.RowSequences), and
+// the ITL per accepted token. ok is false for a row with no finite ITL, or a
+// draft count no step makes.
+//
+// The rows are the ITL line's (itlRows): under SwitchITLPerToken, or on an
+// engine whose ITL is per token already, a speculating row's ITL is per
+// accepted token already (adm.PerTokenRows), and neither its sequences nor
+// its ITL is divided by the tokens a step emits again. A row read per step
+// is divided once, as the planner reads it.
+func sequenceReadingOf(rm domain.ReplicaMetrics, adm itl.Admission, at time.Time) (itl.SequenceReading, bool) {
 	if rm.ITLState() != domain.ITLFinite || !(rm.AvgITL > 0) || math.IsInf(rm.AvgITL, 0) {
 		return itl.SequenceReading{}, false
 	}
 	accepted, spec := rm.AcceptedPerStep(0)
-	if spec && domain.AcceptedOverMax(accepted, drafts) {
+	if adm.PerTokenRows {
+		spec = false
+	}
+	if spec && domain.AcceptedOverMax(accepted, adm.Drafts) {
 		return itl.SequenceReading{}, false
 	}
-	n := itl.RowSequences(rm, drafts)
+	n := adm.RowSequences(rm)
 	if !(n > 0) || math.IsInf(n, 0) {
 		return itl.SequenceReading{}, false
 	}
@@ -121,9 +131,11 @@ func sequenceReadingOf(rm domain.ReplicaMetrics, drafts int, at time.Time) (itl.
 // axis and, once a window (itl.DefaultObservationMaxAge), records the window
 // on hw: its eps where its readings identify one, and line's slope over
 // intercept where fresh says line is a full fit of this cycle. Nothing is
-// recorded where neither holds.
+// recorded where neither holds. adm is the admission the ITL line read rows
+// by (its drafts and PerTokenRows), so the window counts a row's sequences
+// as the line does.
 func (a *SaturationAnalyzer) noteStepShareWindow(key string, hw whatif.HardwareKey, rows []domain.ReplicaMetrics,
-	variant string, drafts int, line itl.Model, fresh bool, now time.Time) {
+	variant string, adm itl.Admission, line itl.Model, fresh bool, now time.Time) {
 	p := &a.stepPool
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -139,7 +151,7 @@ func (a *SaturationAnalyzer) noteStepShareWindow(key string, hw whatif.HardwareK
 		if rm.VariantName != variant {
 			continue
 		}
-		if r, ok := sequenceReadingOf(rm, drafts, now); ok {
+		if r, ok := sequenceReadingOf(rm, adm, now); ok {
 			s.Note(r)
 		}
 	}

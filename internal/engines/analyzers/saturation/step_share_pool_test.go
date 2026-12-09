@@ -37,7 +37,7 @@ func stepShareRows(variant string, eps float64) []domain.ReplicaMetrics {
 // recordWindow feeds rows to a one row a cycle, a second apart from t0.
 func recordWindow(a *SaturationAnalyzer, key string, hw whatif.HardwareKey, rows []domain.ReplicaMetrics) {
 	for i, rm := range rows {
-		a.noteStepShareWindow(key, hw, []domain.ReplicaMetrics{rm}, rm.VariantName, 0, itl.Model{}, false,
+		a.noteStepShareWindow(key, hw, []domain.ReplicaMetrics{rm}, rm.VariantName, itl.Admission{}, itl.Model{}, false,
 			stepShareT0.Add(time.Duration(i)*time.Second))
 	}
 }
@@ -167,4 +167,59 @@ func TestStepSharePool_BoundedAndAged(t *testing.T) {
 	a.restorePriorWindows(many, true, stepShareT0, horizon)
 	ws, _ := a.SeededWindows()
 	assert.Len(t, ws, maxPriorWindows)
+}
+
+// A speculating engine's window counts each row's sequences and reads its
+// ITL per accepted token once, whichever unit its rows reach the window in:
+// vLLM's step time, divided here (SwitchITLPerToken off), or the time per
+// accepted token itlRows made of it (on), or SGLang's own per-token reading,
+// whose fixture carries a counter all the same. The rows go through itlRows
+// and the admission the cycle builds (analyze.go), and the window
+// identifies the eps the rows were made at: an MTP decode window read in
+// tokens a step is still priced at its own eps.
+func TestStepSharePool_SpeculatingRowsAreCountedOnce(t *testing.T) {
+	const eps, accepted = 0.05, 1.5
+	hw := whatif.HardwareKey{Accelerator: "H100", GPUs: 1, Model: "m"}
+	truth := stepShareRows("v", eps)
+	withCounter := func(perStep bool) []domain.ReplicaMetrics {
+		rows := stepShareRows("v", eps)
+		for i := range rows {
+			if perStep {
+				rows[i].AvgITL *= 1 + accepted
+			}
+			rows[i].SpecAcceptedPerStep, rows[i].SpecAcceptedPerStepKnown = accepted, true
+		}
+		return rows
+	}
+	for _, tc := range []struct {
+		name     string
+		params   *capacity.EngineParams
+		perToken bool
+		rows     []domain.ReplicaMetrics
+	}{
+		{"vLLM MTP, switch off: step time, divided here", specParams(), false, withCounter(true)},
+		{"vLLM MTP, switch on: already per accepted token", specParams(), true, withCounter(true)},
+		{"SGLang, switch off: per token as read", specParamsSGLang(), false, withCounter(false)},
+		{"SGLang, switch on: per token as read", specParamsSGLang(), true, withCounter(false)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := stepShareAt(NewSaturationAnalyzer(capacity.NewStore()), stepShareT0.Add(time.Minute))
+			a.itlPerToken = tc.perToken
+			adm := itl.Admission{Drafts: tc.params.SpeculativeTokens(), PerTokenRows: a.itlPerToken || itlStepOf(tc.params).PerToken}
+			rows, _ := a.itlRows(tc.rows, "v", tc.params)
+			require.Len(t, rows, len(truth))
+			for i, rm := range rows {
+				r, ok := sequenceReadingOf(rm, adm, stepShareT0)
+				require.True(t, ok, "row %d is read", i)
+				assert.InDelta(t, truth[i].GenerationTokenRate*truth[i].AvgITL, r.Sequences, 1e-9, "row %d: the sequences it ran", i)
+				assert.InDelta(t, truth[i].AvgITL, r.ITLSec, 1e-12, "row %d: its ITL per accepted token", i)
+				a.noteStepShareWindow("k", hw, []domain.ReplicaMetrics{rm}, "v", adm, itl.Model{}, false,
+					stepShareT0.Add(time.Duration(i)*time.Second))
+			}
+			ws := a.exportLearnedState().PriorWindows
+			require.Len(t, ws, 1, "the window is recorded")
+			assert.True(t, ws[0].StepShareIdentified, "the window identifies eps")
+			assert.InDelta(t, eps, ws[0].StepShare, 1e-9, "at the eps the rows were made at")
+		})
+	}
 }
