@@ -341,6 +341,10 @@ switch is off in the controller and no golden policy states a TPOT percentile).
 | `itl.SingleStepFraction`, `SequenceReadings.SingleStepShare`, `whatif.Decode.SingleStepShare`, `AnalyticTail.SingleStepShare` (C38) | fields and methods on the existing line learner, decode model and tail: the step's intercept had no single-sequence regime |
 | `whatif.HardwareKey`, `PriorWindow`, `PooledStepShare`, `PooledDecodePrior` (C38, C39) | the class prior was keyed by MoE class only and had no per-window input; these are its pool's key and rows, beside `DecodePrior` |
 | `whatifapi.Figure.PastKnee` | the wire figure had no past-knee predicate; it is `whatif.PastKnee`'s |
+| `saturation.PriorWindowSnapshot`, `LearnedState.PriorWindows`, `RestoreReport.PriorWindows` (wiring) | the learned state carried per-variant figures only; a decode window is keyed by hardware and run, so it rides on the existing snapshot and seed as one more field |
+| `SaturationAnalyzer.StepShare`, `PooledClassPrior`, `HardwareKey`, `SeededWindows` (wiring) | readers on the analyzer that records the windows; the slo analyzer and the planner read them rather than keep a pool of their own |
+| `slo.StepShares`, `Analyzer.WithStepShares` (wiring) | the slo analyzer read no saturation figure but the prefill estimates; it takes eps the same way (`WithPrefillEstimates`) |
+| `learnreplay.VariantState.StepShare`, `Hardware`, `PriorWindows`, `PriorRun` (wiring) | fields on the planner's existing per-variant state, filled from the replay's saturation analyzer |
 
 ## 8. Handoff (C38 + C39 session, 2026-12-08)
 
@@ -374,3 +378,57 @@ worktree), the learnreplay suite, envtest and e2e.
    through `pv.decode` and copies it).
 
 Next command: `git log --oneline 844ea8e5f..HEAD` in the worktree, then step 1 on top of `feat/cl1-f`.
+
+## 9. Handoff (C38 + C39 wiring, 2026-12-08/09)
+
+Branch `feat/cl1-c36`, rebased onto `feat/cl1-f` (`fd947e5cd`): `a3faed460` (docs, §8) -> `4660c6c3e` (wiring) ->
+`2e76da6e8` (wiring tests) -> `0b89d552a` (suite fixes) -> `f7722c865` (lint) -> this docs commit. Not pushed.
+
+**What is wired.** The saturation analyzer records a decode variant's window once per ITL window
+(`saturation/step_share_pool.go`), exports its own windows in `LearnedState.PriorWindows` (at most 64, aged by
+`BucketRetention`), and prices only a seed's: `StepShare` (eps) and `PooledClassPrior` (C39). eps reaches the
+saturation tail and planner-fill decode, the slo tail and decode (`WithStepShares`), and the planner's decode
+(`VariantState.StepShare`); the pooled prior reaches the saturation class prior and the planner's fallback line.
+With no seed nothing moves (C36 to the bit). In the controller every reader is behind a switch that is off
+(`slo-tpot-analytic-tail`, `decode-at-planner-fill`, `decode-class-prior`); the planner runs them on.
+
+**Fixed after the full suites** (`0b89d552a`): the export renamed a window's run (`run@<time>`) and the replay named
+it again from its clock, so `TestReplay_TheSLOForgetIsApplied` / `...ThroughputForgetIsApplied` failed; a window's run
+is now `PriorWindowSnapshot.RunStart` (a time, kept by the export). Also the coverage buckets, slo's forget
+classification (`stepShares`), the three `switchBase` learned-state digests, and `message_words.txt` (stale before the
+wiring: PR F's and C36's words).
+
+**Design: the analyzer's own windows never price.** The reference (`dmean/mod/jf_c39.py`, `c38_eps` and `_cp_run`)
+pools leave-one-RUN-out: for window `fk` it takes windows `k` with the same key and `FITS[k][2] != FITS[fk][2]`, and
+a run holds several windows (`fits.tsv`: e.g. `C1-Wfull`, `C1-Wlight`, `C1-Wpre`). So windows of one run never price
+each other, even on the same hardware. A live controller is one run, so its several decode variants on one hardware
+not pooling among themselves is the reference's behaviour, and Go matches it. Two differences, not changed:
+- The reference gives client windows (built outside `run_lab.window`) eps 0 and no class prior; Go prices a live
+  controller on a seed's windows, the lab windows' rule applied to production.
+- The reference applies eps in the fit too (`negpost`: `a (1 - eps pi1) + c B + b K`, so `a` is the batched
+  intercept); Go fits the ITL line without eps and subtracts `B eps pi1(n)` when pricing. Where a window's readings
+  sit near one sequence, Go's B is the blended intercept, not the batched one. Open: measure on a window that spans
+  both regimes before deciding.
+
+**Verified** (WSL LF clone `~/work-cl1-wire2`, GOMAXPROCS 4, GOMEMLIMIT 6GiB, logs `~/wire2-logs`, `~/wire2-logs2`):
+- Negative controls, each a one-line mutation of the wiring: StepShare pooling nothing, PooledClassPrior pooling
+  nothing, the seed restore installing nothing, slo reading eps 0, the planner decode dropping StepShare, the planner
+  fallback prior unpooled, the planner-fill decode dropping eps, the export carrying no windows: each fails its test
+  (`~/wire2-neg.log`, `~/wire2-neg2.log`). `TestFigurePastKneeIsNeverScored` at `844ea8e5f` does not build (no
+  `PastKnee`); with a shim giving the parent's behaviour it fails 2 checks, and passes at HEAD.
+- At `2e76da6e8`: saturation 489 specs + 1041 tests ok; whatif 78 specs + 735 ok; itl 157 specs + 142 ok; whatifapi
+  444 ok; planner 630 ok; `make build` ok; `make learner-goldens-check` rc 0 (23 fixtures, 58149 rows); slo 1 and
+  learnreplay 5 failures, fixed in `0b89d552a`.
+- At `0b89d552a`: saturation 489 specs + 1041 ok; slo 113 specs + 284 ok; learnreplay 342 ok, 1 skip
+  (`TestOnlineLatency_ReplayCoverage`, no `LLMSM_ONLINE_REPLAY`, as before); golangci-lint 2.9.0: 2 issues, fixed in
+  `f7722c865`.
+- Also at `0b89d552a`: planner 630 ok; `make build` ok (its `go fmt` reformatted `classify.go`, the issue
+  `f7722c865` fixes); `make learner-goldens-check` rc 0 (23 fixtures, 58149 rows).
+- At `f7722c865`: gofmt lists 0 of 2909 files; golangci-lint 2.9.0 `run ./...` 0 issues; the step-share and
+  export-classification tests pass.
+- Not re-run after `0b89d552a`: whatif, itl, whatifapi (no file in them changed since their green run at
+  `2e76da6e8`).
+
+**Did not run:** envtest, e2e, the cluster.
+
+Next command: review, then merge after PR F.
