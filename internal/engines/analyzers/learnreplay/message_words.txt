@@ -2,6 +2,7 @@
 --
 --assume-vp
 --data-parallel-size
+--engine-args
 --engine-image
 --force
 --from
@@ -14,6 +15,7 @@
 --model-path
 --optimization-level
 --pipeline-parallel-size
+--prefill-engine-args
 --role-of
 --speculative-config
 --step
