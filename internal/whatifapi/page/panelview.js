@@ -27,22 +27,29 @@ const PV_DAY_STEP = "5m";
 // PV_STAT_OPTIONS are the statistics the SLO bar offers: the backtest's.
 const PV_STAT_OPTIONS = PANEL_STATS;
 
-// PV_TRAFFIC are the Live charts of each mode: the quantity, and the API
-// field it is read from (lI, C and U are derived from lambda, I and h).
+// PV_TRAFFIC are the Live charts of each mode: the quantity, what it is in
+// an operator's words (source), and the API field it is read from (field,
+// the hover; lI, C and U are derived from lambda, I and h).
 const PV_TRAFFIC = {
   requests: [
-    {key: "lambda", source: "dayplan buckets[].rate.mean"},
-    {key: "I", source: "dayplan buckets[].shape.promptTokens"},
-    {key: "h", source: "dayplan buckets[].shape.prefixHitRate"},
-    {key: "O", source: "dayplan buckets[].shape.outputTokens"},
+    {key: "lambda", source: "measured, mean of each 5 min", field: "dayplan buckets[].rate.mean"},
+    {key: "I", source: "measured mean prompt length", field: "dayplan buckets[].shape.promptTokens"},
+    {key: "h", source: "share of input tokens served from cache", field: "dayplan buckets[].shape.prefixHitRate"},
+    {key: "O", source: "measured mean output length", field: "dayplan buckets[].shape.outputTokens"},
   ],
   tokens: [
-    {key: "lI", source: "λ·I = C + U"},
-    {key: "C", source: "λ·I·h"},
-    {key: "U", source: "λ·I·(1−h)"},
-    {key: "G", source: "λ·O"},
+    {key: "lI", source: "λ·I = C + U", field: "λ·I"},
+    {key: "C", source: "λ·I·h", field: "λ·I·h"},
+    {key: "U", source: "λ·I·(1−h)", field: "λ·I·(1−h)"},
+    {key: "G", source: "λ·O", field: "λ·O"},
   ],
 };
+
+// pvSrcHTML is a traffic chart's source line: the words, the API field
+// its hover.
+function pvSrcHTML(spec) {
+  return `<div class="tsrc" title="${esc(spec.field || spec.source)}">${esc(spec.source)}</div>`;
+}
 
 // PV_GROUPS are the traffic group's title and subtitle in each mode.
 const PV_GROUPS = {
@@ -199,9 +206,19 @@ function pvBacktestRequest(inputsId, replayed) {
 
 // pvLivePoint is the live point (panelLastComplete): the latest complete
 // bucket that served traffic and was sized, or null. The cards, the
-// candidate fleets and the What-if tab all start from it.
+// replica notes, the Why card, the candidate fleets and the What-if tab
+// all read it, so no two of them show different buckets at once.
 function pvLivePoint(live) {
   return panelLastComplete(live);
+}
+
+// pvAtWords names the live point's bucket in a few words, its five minutes
+// in UTC ("18:20–18:25 UTC"), so each card says which bucket it reads.
+function pvAtWords(at, live) {
+  if (!at) return "";
+  if (!isFinite(at.t) || !(live && live.step > 0)) return "the last complete bucket";
+  const hhmm = t => new Date(t * 1000).toISOString().slice(11, 16);
+  return hhmm(at.t) + "–" + hhmm(at.t + live.step) + " UTC";
 }
 
 // pvClock is t as HH:MM UTC, and how long before the window's end.
@@ -250,7 +267,7 @@ function pvPath(runs) {
 function pvTrafficChart(live, spec, row) {
   const d = pvDef(spec.key);
   const vals = live.traffic.map(r => r[spec.key]).filter(v => v != null && isFinite(v));
-  const out = {key: spec.key, label: d.label, unit: d.unit, source: spec.source, has: vals.length > 0, line: "", area: "", ymax: "", ymin: ""};
+  const out = {key: spec.key, label: d.label, unit: d.unit, source: spec.source, field: spec.field, has: vals.length > 0, line: "", area: "", ymax: "", ymin: ""};
   const at = row || pvLivePoint(live) || live.traffic[live.traffic.length - 1];
   const v = at ? at[spec.key] : null;
   out.value = v != null && isFinite(v) ? d.fmt(v) : "-";
@@ -285,7 +302,7 @@ function pvTrafficHTML(c, ticks) {
       `<div class="ty top">${esc(c.ymax)}</div><div class="ty bot">${esc(c.ymin)}</div>` :
     `<div class="tna">${esc(PANEL_NOT_ON_SOURCE)}</div>`;
   return `<div class="tcell" data-key="${esc(c.key)}"><div class="thead"><div><div class="tlabel">${esc(c.label)} <span class="muted">${esc(c.unit)}</span></div>` +
-    `<div class="tsrc">${esc(c.source)}</div></div><div class="tval" data-val="${esc(c.key)}">${esc(c.value)}</div></div>` +
+    pvSrcHTML(c) + `</div><div class="tval" data-val="${esc(c.key)}">${esc(c.value)}</div></div>` +
     `<div class="tbox" data-tbox="${esc(c.key)}">${box}<div class="tcross"></div><div class="tdot"></div></div>` +
     `<div class="tticks">${ticks.map(t => `<span>${esc(t)}</span>`).join("")}</div></div>`;
 }
@@ -581,7 +598,7 @@ function pvCycleChart(live, role, rows) {
     g += `<circle class="cycmove" data-move="${role}" cx="${X(b.t).toFixed(1)}" cy="${Y(b.rec).toFixed(1)}" r="2.5"><title>${esc(tip)}</title></circle>`;
   }
   const name = role[0].toUpperCase() + role.slice(1);
-  const aria = name + " replicas, cycle by cycle: recommended against running, " + PANEL_PASSIVE;
+  const aria = name + " replicas, cycle by cycle: recommended against running, " + panelPassiveLabel(live);
   return `<svg class="chart" viewBox="0 0 640 220" data-chart="cyc" data-role="${role}" role="img" aria-label="${esc(aria)}"><title>${esc(aria)}</title>${g}</svg>`;
 }
 
@@ -599,16 +616,28 @@ function pvRenderCycles(live, hasPrefill) {
     if (box.hidden) continue;
     const rows = panelCycleRows(pv.day, role), sum = panelCycleSummary(rows);
     box.innerHTML = `<div class="lathead"><h2>${role[0].toUpperCase() + role.slice(1)} replicas, cycle by cycle</h2></div>` +
-      `<div class="legend chips"><span class="psv">${esc(PANEL_PASSIVE)}</span><span><span class="sw ln-rec"></span> recommended</span><span><span class="sw ln-running"></span> running</span></div>` +
+      `<div class="legend chips"><span class="psv">${esc(panelPassiveLabel(live))}</span><span><span class="sw ln-rec"></span> recommended</span><span><span class="sw ln-running"></span> running</span></div>` +
       `<div class="pvplot">` + pvCycleChart(live, role, rows) + `</div>` +
       `<div class="verdict" data-cycles="${role}">${esc(panelCycleText(sum))}</div>` +
-      `<div class="chartnote">Each replayed cycle's recommended count (dayplan controllerCycles[]), where the replica charts above draw each bucket's median. Hover a dot for the cycle's counts and reasons.</div>`;
+      `<div class="chartnote">Each dot is one controller cycle's recommended count; the replica charts above draw each bucket's median. Hover a dot for the cycle's counts and reasons.</div>`;
   }
 }
 
-// pvRepNote is where a role stands at the latest bucket with Running and
-// Planned: short or to spare, and why Needed is not Planned where it is not.
+// pvRepNote is where a role stands at the live point (pvLivePoint), the
+// bucket the cards read, and says which bucket that is: short or to spare,
+// and why Needed is not Planned where it is not. Only where no bucket
+// served traffic is it the latest bucket with Running and Planned.
 function pvRepNote(live, role) {
+  const at = pvLivePoint(live);
+  if (at) {
+    const run = panelCounts(at.running, role), plan = panelCounts(at.planned, role), need = panelCounts(at.needed, role);
+    const when = "At " + pvAtWords(at, live) + ": ";
+    if (run == null) return when + "no running count for " + role;
+    if (plan == null) return when + "Running " + run + "; " + (live.controller ? "the controller has no figure for this bucket yet" : "the planner did not size this bucket");
+    const gap = run === plan ? "Running = Planned" : panelShadeText({kind: plan > run ? "short" : "spare", n: Math.abs(plan - run)});
+    const cut = live.controller && need != null && need !== plan ? ` · Needed ${need}, ${panelCause(at, role)}` : "";
+    return `${when}Running ${run}, Planned ${plan}: ${gap}${cut}`;
+  }
   for (let i = live.traffic.length - 1; i >= 0; i--) {
     const r = live.traffic[i];
     const run = panelCounts(r.running, role), plan = panelCounts(r.planned, role), need = panelCounts(r.needed, role);
@@ -627,7 +656,8 @@ function pvRepNote(live, role) {
 function pvKpis(live, slo, ctx, grid, hasPrefill) {
   const at = pvLivePoint(live);
   const cards = [];
-  cards.push({label: "Request rate", value: at ? panelNum(at.lambda, "r/s") : "-", unit: "r/s", note: "measured · dayplan rate.mean"});
+  const when = at ? " · " + pvAtWords(at, live) : "";
+  cards.push({label: "Request rate", value: at ? panelNum(at.lambda, "r/s") : "-", unit: "r/s", note: "measured" + (at ? ", " + pvAtWords(at, live) : "")});
   for (const kind of ["ttft", "tpot"]) {
     const stat = kind === "ttft" ? slo.ttftStat : slo.tpotStat, T = kind === "ttft" ? slo.ttftT : slo.tpotT;
     const s = PANEL_STATS.includes(stat) ? stat : "p90";
@@ -655,7 +685,7 @@ function pvKpis(live, slo, ctx, grid, hasPrefill) {
   for (const role of hasPrefill ? ["prefill", "decode"] : ["decode"]) {
     const has = at ? panelCounts(at.provided, role) : null, wants = at ? panelCounts(at.suggested, role) : null;
     cards.push({label: role[0].toUpperCase() + role.slice(1) + " replicas", value: has == null ? "-" : String(has),
-      after: "→ " + (wants == null ? "none" : (at.suggested.atLeast ? "≥ " : "") + wants), note: "running → planned · " + panelControllerSource(live, pvSourceKind())});
+      after: "→ " + (wants == null ? "none" : (at.suggested.atLeast ? "≥ " : "") + wants), note: "running → planned" + when + " · " + panelControllerSource(live, pvSourceKind())});
   }
   const prow = grid && grid.rows ? grid.rows.find(r => r.cand.labels.includes("provided") && r.plan) : null;
   if (prow && at) {
@@ -691,7 +721,7 @@ function pvNoHeadroom(plan, L) {
     return "no headroom figure: the TTFT target is below the zero-load floor" + (floor != null ? " (" + panelSec(floor) + ")" : "") +
       ", so no replica count meets it. Raise the TTFT target above the floor.";
   }
-  if (why && L.bound) return "no headroom figure: the model refused the fleet's limit (" + why + ") and gives only a bound, " + L.text + " r/s";
+  if (why && L.bound) return "no headroom figure: the model refused the fleet's limit (" + panelPlain(why) + ") and gives only a bound, " + L.text + " r/s";
   return "";
 }
 
@@ -702,9 +732,9 @@ function pvNoHeadroom(plan, L) {
 function pvMaxNote(L, bound) {
   const by = String(bound || "").replace(/^bound by /, "");
   const sets = by && by !== "-" ? by + " sets this limit" : "";
-  if (L.value == null) return pvRefusedPlain(L.note);
+  if (L.value == null) return pvRefusedPlain(L.note, L.reason);
   if (!L.fallback) return sets;
-  const parts = [(L.rel === "≤" ? "at most, an estimate: " : L.rel === "≥" ? "at least, an estimate: " : "an estimate: ") + pvRefusedPlain(L.note)];
+  const parts = [(L.rel === "≤" ? "at most, an estimate: " : L.rel === "≥" ? "at least, an estimate: " : "an estimate: ") + pvRefusedPlain(L.note, L.reason)];
   if (L.band === "band too wide to plan on") parts.push("too uncertain to plan on");
   else if (L.band && L.band !== "no band") parts.push(L.band);
   if (sets) parts.push(sets);
@@ -712,12 +742,13 @@ function pvMaxNote(L, bound) {
 }
 
 // pvRefusedPlain is why the model gave no figure, in plain words: a TTFT
-// target below the zero-load floor said as such, else the refusal's reason.
-function pvRefusedPlain(text) {
+// target below the zero-load floor said as such, else the refusal's reason
+// (the code reason where panelLimit gives it, else the one text names).
+function pvRefusedPlain(text, reason) {
   const t = String(text || "");
-  if (/TargetBelowFloor/.test(t)) return "the TTFT target is below the TTFT at zero load, so no request rate meets it";
-  const m = /\(([A-Za-z]+)\)/.exec(t) || /refused:? ([A-Za-z]+)/.exec(t);
-  return "the model gives no figure here" + (m ? " (" + m[1] + ")" : "");
+  if (reason === "TargetBelowFloor" || /TargetBelowFloor/.test(t)) return "the TTFT target is below the TTFT at zero load, so no request rate meets it";
+  const m = reason ? [reason, reason] : /\(([A-Za-z]+)\)/.exec(t) || /refused:? ([A-Za-z]+)/.exec(t);
+  return "the model gives no figure here" + (m ? " (" + panelPlain(m[1]) + ")" : "");
 }
 
 // pvSizeNote is why the What-if size found no fleet, in words that fit the
@@ -846,6 +877,8 @@ function pvModels(inputs) {
 function pvWhy(live, inputs) {
   const rows = [];
   const roles = inputs.fleet.prefill ? ["prefill", "decode"] : ["decode"];
+  const at = pvLivePoint(live);
+  if (at) rows.push({k: "Bucket", v: pvPointWords(at, live).replace(/^the bucket /, "")});
   for (const role of roles) rows.push({k: role[0].toUpperCase() + role.slice(1), v: pvRepNote(live, role)});
   rows.push(live.replayed ? {k: "Mode", v: "replayed offline over this " + panelReplayedOver(live) + ", " + panelControllerSetLabel(live.replay)} :
     {k: "Mode", v: "the controller's: " + PANEL_NOT_ON_SOURCE, tone: "muted"});
@@ -855,11 +888,23 @@ function pvWhy(live, inputs) {
   return rows;
 }
 
-// pvPlannerVsController is each role's latest controller and planner
-// suggestion, side by side, at the latest bucket that has both for that
-// role; where none has, it says which side has no count and why, never a
-// bare dash.
+// pvPlannerVsController is each role's controller and planner suggestion,
+// side by side, at the live point (pvLivePoint), the bucket the cards
+// read; only where no bucket served traffic, at the latest bucket that has
+// both for that role. Where a side has no count it says which and why,
+// never a bare dash.
 function pvPlannerVsController(live, roles) {
+  const at = pvLivePoint(live);
+  if (at) {
+    return roles.map(role => {
+      const c = panelCounts(at.controller, role), p = panelCounts(at.planner, role);
+      const pl = p == null ? null : (at.planner.atLeast ? "≥ " : "") + p;
+      if (c != null && p != null) return `${role}: controller ${c}, planner ${pl}`;
+      if (c == null && p == null) return `${role}: neither the controller nor the planner sized it at this bucket`;
+      if (p == null) return `${role}: controller ${c}; the planner reads no ${role} limit at this SLO, so it sizes no ${role} count`;
+      return `${role}: planner ${pl}; the controller has no ${role} count for this bucket`;
+    }).join("; ");
+  }
   return roles.map(role => {
     let ctl = null, pl = null;
     for (let i = live.traffic.length - 1; i >= 0; i--) {
@@ -1215,11 +1260,19 @@ function pvSliderHTML(s) {
     `<div class="snote${s.tone ? " " + s.tone : ""}">${esc(s.note || " ")}</div></div>`;
 }
 
-// pvCheckText says how closely the identities hold, relative.
+// pvCheckText says, in words, whether the seven sliders agree (C + U = λ·I
+// and G = λ·O); pvCheckDetail is how closely, relative, for the hover.
 function pvCheckText(v) {
+  return pvCheckErr(v) < 1e-9 ? "The seven sliders agree: C + U = λ·I and G = λ·O." : "The sliders disagree: C + U or G is off λ·I or λ·O.";
+}
+function pvCheckDetail(v) {
+  const err = pvCheckErr(v);
+  return "identities hold to " + (err < 1e-15 ? "1e-15" : err.toExponential(1)) + " (relative)";
+}
+// pvCheckErr is the larger relative miss of C + U = λ·I and G = λ·O at v.
+function pvCheckErr(v) {
   const t = panelTied(v);
-  const err = Math.max(Math.abs(t.C + t.U - t.lambda * t.I) / Math.max(1, t.lI), Math.abs(t.G - t.lambda * t.O) / Math.max(1, t.G));
-  return "Identities hold to " + (err < 1e-15 ? "1e-15" : err.toExponential(1)) + " (relative).";
+  return Math.max(Math.abs(t.C + t.U - t.lambda * t.I) / Math.max(1, t.lI), Math.abs(t.G - t.lambda * t.O) / Math.max(1, t.G));
 }
 
 // ---- The DOM ----
@@ -1291,10 +1344,13 @@ const PV_FAILED = "could not read the window: see the status above, and Retry";
 // too, and the What-if tab holds no sliders without values.
 function pvRenderFailed() {
   pv.failed = true;
+  clearInterval(pv.waitTimer);
   el("pvkpis").innerHTML = pvWaitingCards(pv.slo).map(c => Object.assign(c, {value: "-", note: PV_FAILED})).map(pvKpiHTML).join("");
+  el("pvreadout").innerHTML = "";
+  if (!pv.inputs) el("pvmodel").innerHTML = `<option>-</option>`;
   el("pvtraffic").innerHTML = PV_TRAFFIC[pv.mode].map(s => { const d = pvDef(s.key);
     return `<div class="tcell"><div class="thead"><div><div class="tlabel">${esc(d.label)} <span class="muted">${esc(d.unit)}</span></div>` +
-      `<div class="tsrc">${esc(s.source)}</div></div></div><div class="tbox"><div class="tna">${esc(PV_FAILED)}</div></div></div>`; }).join("");
+      pvSrcHTML(s) + `</div></div><div class="tbox"><div class="tna">${esc(PV_FAILED)}</div></div></div>`; }).join("");
   for (const [id, title] of [["pvlat-ttft", "TTFT: measured vs predicted"], ["pvlat-tpot", "TPOT: measured vs predicted"],
     ["pvrep-prefill", "Prefill replicas: running vs planned"], ["pvrep-decode", "Decode replicas: running vs planned"]]) {
     el(id).innerHTML = `<div class="lathead"><h2>${esc(title)}</h2></div><div class="waiting failed" data-failed="1">${esc(PV_FAILED)}</div>`;
@@ -1374,8 +1430,17 @@ function pvReplayPage() {
 // time spent: a first read of a Prometheus window takes minutes.
 async function pvLoad(asked) {
   const seq = ++pv.seq, kind = asked.source.kind, t0 = Date.now();
-  const tick = () => { if (seq === pv.seq) pvStatus(pvLoadingText(kind, (Date.now() - t0) / 1000)); };
-  if (!pv.inputs) pvRenderWaiting();
+  const tick = () => {
+    if (seq !== pv.seq) return;
+    const secs = (Date.now() - t0) / 1000;
+    pvStatus(pvLoadingText(kind, secs));
+    pvTickWaiting(pvLoadingShort(kind === "prometheus" ? "Reading the Prometheus window" : "Reading the recording", secs));
+  };
+  if (!pv.inputs) {
+    pv.failed = false;
+    pvRenderWaiting();
+    el("pvmodel").innerHTML = `<option>${esc(PV_READING)}</option>`;
+  }
   tick();
   clearInterval(pv.loadTimer);
   pv.loadTimer = setInterval(tick, 1000);
@@ -1401,11 +1466,39 @@ async function pvLoad(asked) {
 // read, that a Prometheus window's first read (direct or through Grafana)
 // can take a few minutes, and the time spent so far, m:ss.
 function pvLoadingText(kind, secs) {
-  const s = Math.max(0, Math.floor(secs || 0));
-  const clock = Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
   return (kind === "prometheus" ?
     "Reading the Prometheus window (directly or through Grafana): the first read of a window can take a few minutes" :
-    "Reading the recording") + " · " + clock + " elapsed";
+    "Reading the recording") + " · " + pvClockOf(secs) + " elapsed";
+}
+
+// pvClockOf is a time spent as m:ss.
+function pvClockOf(secs) {
+  const s = Math.max(0, Math.floor(secs || 0));
+  return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+}
+
+// pvLoadingShort is the cards' line while the window is read: what is
+// read now, and the time spent on it, m:ss.
+function pvLoadingShort(what, secs) {
+  return what + " · " + pvClockOf(secs);
+}
+
+// PV_READING is what the Model list says until the source names a model.
+const PV_READING = "reading…";
+
+// pvBarHTML is the readout's indeterminate progress bar while the window
+// is read, with line (what is read, the time spent) beside it.
+function pvBarHTML(line) {
+  return `<div class="pvbar" role="progressbar" aria-label="${esc(line || "reading the window")}" data-loading="1"><span></span></div>` +
+    (line ? `<span class="pvbarline">${esc(line)}</span>` : "");
+}
+
+// pvTickWaiting writes line on each Live card still waiting for the
+// window and beside the readout's bar; nothing once a day plan is drawn.
+function pvTickWaiting(line) {
+  if (pv.day || pv.failed) return;
+  el("pvkpis").innerHTML = pvWaitingCards(pv.slo).map(c => Object.assign(c, {note: line})).map(pvKpiHTML).join("");
+  el("pvreadout").innerHTML = pvBarHTML(line);
 }
 
 // PV_WAITING is what a card or chart says before the window is read.
@@ -1428,9 +1521,10 @@ function pvWaitingHTML(title) {
 // each saying they wait for the window, never a blank page.
 function pvRenderWaiting() {
   el("pvkpis").innerHTML = pvWaitingCards(pv.slo).map(pvKpiHTML).join("");
+  el("pvreadout").innerHTML = pvBarHTML("");
   el("pvtraffic").innerHTML = PV_TRAFFIC[pv.mode].map(s => { const d = pvDef(s.key);
     return `<div class="tcell"><div class="thead"><div><div class="tlabel">${esc(d.label)} <span class="muted">${esc(d.unit)}</span></div>` +
-      `<div class="tsrc">${esc(s.source)}</div></div></div><div class="tbox"><div class="tna">${esc(PV_WAITING)}</div></div></div>`; }).join("");
+      pvSrcHTML(s) + `</div></div><div class="tbox"><div class="tna">${esc(PV_WAITING)}</div></div></div>`; }).join("");
   for (const [id, title] of [["pvlat-ttft", "TTFT: measured vs predicted"], ["pvlat-tpot", "TPOT: measured vs predicted"],
     ["pvrep-prefill", "Prefill replicas: running vs planned"], ["pvrep-decode", "Decode replicas: running vs planned"]]) el(id).innerHTML = pvWaitingHTML(title);
   for (const id of ["pvcap", "pvgrid", "pvwhy"]) el(id).innerHTML = `<div class="waiting">${esc(PV_WAITING)}</div>`;
@@ -1639,6 +1733,14 @@ async function pvReadLive(sloOnly) {
   const signal = pvLiveSignal(), ask = (m, p, b) => api(m, p, b, signal);
   pv.running = true;
   if (!keep) el("pvlive").classList.add("stale");
+  // Until the first day plan lands the cards say what is read and for how
+  // long, and the readout's bar keeps moving.
+  clearInterval(pv.waitTimer);
+  if (!pv.day) {
+    const w0 = performance.now(), wtick = () => { if (seq === pv.liveSeq) pvTickWaiting(pvLoadingShort("Reading the day plan of the window", (performance.now() - w0) / 1000)); };
+    wtick();
+    pv.waitTimer = setInterval(wtick, 1000);
+  }
   pvStatus(sloOnly === "controller" ? "Reading the day plan with the " + panelControllerSetLabel({set: pv.ctlSet}) + "..." :
     keep ? "Re-pricing the planner's figures, the latency at Planned and at Needed, and the candidate fleets at the new SLO..."
       : "Reading the live window: the day plan, then the check of the planner, then the candidate fleets...");
@@ -1677,6 +1779,7 @@ async function pvReadLive(sloOnly) {
     }
   } finally {
     if (seq === pv.liveSeq) {
+      clearInterval(pv.waitTimer);
       pv.running = false;
       el("pvlive").classList.remove("stale");
     }
@@ -1734,7 +1837,8 @@ function pvRegrid(inputs) {
   if (pv.regridKey === key) return;
   pv.regridKey = key;
   const seq = pv.liveSeq, sloKey = pvSLOKey(pv.slo);
-  pvStatus("Re-pricing the candidate fleets at the latest bucket's suggested fleet...");
+  const when = pvAtWords(pvLivePoint(live), live);
+  pvStatus("Updating the candidate fleets for the planned fleet" + (when ? " at " + when : "") + "...");
   panelReadGrid({ask: api, planBase: pvBase(inputs, pv.slo), hasPrefill, ctx: panelCtx(null, inputs),
     current: () => pv.inputs === inputs && seq === pv.liveSeq && pv.regridKey === key,
     grid: g => {
@@ -1743,7 +1847,7 @@ function pvRegrid(inputs) {
       pv.grid = g;
       pvRenderBanner();
       pv.regridKey = "";
-      pvStatus("Re-priced the candidate fleets at the latest bucket's suggested fleet.");
+      pvStatus("Updated the candidate fleets for the planned fleet" + (when ? " at " + when : "") + ".");
       pvRenderLive();
       if (pv.tab !== "live") pvRender();
     }}, live).catch(e => { pv.regridKey = ""; pvStatus("Could not re-price the candidate fleets: " + e.message, true); });
@@ -1886,7 +1990,7 @@ function pvRenderLive() {
         (c.offScale ? `<span><span class="sw offscale"></span> off this scale (${c.offScale}): hover the mark for its value</span>` : "")) +
       `<div class="pvplot">` + c.markup + `<div class="ltip" data-tip="${kind}" hidden></div></div>` +
       `<div class="verdict ${c.tone}">${esc(c.verdict)}</div>` + (nowFig ? `<div class="chartnote">${nowFig}</div>` : "") +
-      `<div class="chartnote">Predicted at Planned and at Needed: the planner, priced at those counts (POST /v1/plan), drawn only where the count is not Running's. ` +
+      `<div class="chartnote">Predicted at Planned and at Needed: the planner's figure at those replica counts, drawn only where the count is not Running's. ` +
       `Controller: ${esc(panelControllerLatencyNote(live))}.</div>`;
   }
   for (const role of ["prefill", "decode"]) {
@@ -1908,7 +2012,7 @@ function pvRenderLive() {
   el("pvwhy").innerHTML = pvWhy(live, inputs).map(r => `<div><span>${esc(r.k)}</span><span${r.tone ? ` class="${r.tone}"` : ""}>${esc(r.v)}</span></div>`).join("");
   el("pvfoot").textContent = "Traffic graphs: the planner's day plan of the source (POST /v1/dayplan), one bucket each " + PV_DAY_STEP + "; C and U are λ·I·h and λ·I·(1−h) of " +
     "each bucket's own λ, I and h. Measured against predicted at Running: the check of the planner (POST /v1/backtest). " +
-    (live.controller ? "Needed and Planned: the " + panelControllerSource(live, pvSourceKind()) + "'s (dayplan buckets[]." + (live.replayed ? "controllerReplayed" : "controller") + "); the planner's figure is the day plan's at the SLO. " :
+    (live.controller ? "Needed and Planned come from the " + panelControllerSource(live, pvSourceKind()) + " (dayplan buckets[]." + (live.replayed ? "controllerReplayed" : "controller") + "); the planner's figure is the day plan's at the SLO. " :
       "Needed and Planned: the planner's, the day plan's at the SLO; the controller's are " + PANEL_NOT_ON_SOURCE + ". ") +
     "Predicted at Planned and at Needed, and the grid: POST /v1/plan at each fleet." +
     " The SLO bar, the charts' statistic buttons and their target sliders set one SLO, shared by both tabs.";
@@ -1933,7 +2037,7 @@ function pvRenderGrid() {
   const foot = panelFoot();
   const rows = pvGridRows(g, pv.slo, foot);
   box.innerHTML = `<table class="ptab small"><caption class="chartnote">each fleet at ${esc(panelNum(g.rate, "r/s"))} r/s, the latest bucket's rate · ` +
-    `priced by the planner (POST /v1/plan); the controller's own grid is ${esc(PANEL_NOT_ON_SOURCE)}</caption>` +
+    `priced by the planner; the controller's own grid is ${esc(PANEL_NOT_ON_SOURCE)}</caption>` +
     `<thead><tr><th>Replicas P / D</th><th>TTFT ${esc(pv.slo.ttftStat)}</th><th>TPOT ${esc(pv.slo.tpotStat)}</th><th>Max r/s at SLO</th><th>Verdict</th></tr></thead><tbody>` +
     rows.map(r => r.error ? `<tr><td>${esc(r.fleet)}</td><td colspan="4">${esc(r.error)}</td></tr>` :
       `<tr><td>${esc(r.fleet)}</td><td class="${r.ttftTone}">${r.ttft}</td><td class="${r.tpotTone}">${r.tpot}</td><td${r.maxTitle ? ` title="${esc(r.maxTitle)}"` : ""}>${esc(r.max)}</td>` +
@@ -2103,6 +2207,7 @@ function pvRenderWhatIf() {
   el("pvcaption").className = "caption " + cap.tone;
   pvRenderSliders(wi);
   el("pvcheck").textContent = pvCheckText(wi.v);
+  el("pvcheck").title = pvCheckDetail(wi.v);
   const plan = pv.plan;
   el("pvwkpis").innerHTML = pvWiKpis(plan, pv.slo, wi, pv.size, panelCtx(null, inputs)).map(pvKpiHTML).join("");
   // The live point is the provided fleet's plan from the grid, which is
@@ -2136,10 +2241,14 @@ function pvRenderWhatIf() {
   el("pvneed").innerHTML = pvNeed(plan, pv.size, wi, hasPrefill, pv.sizeNote).map(r => `<div><span>${esc(r.k)}</span><span>${esc(r.v)}</span></div>`).join("");
   const req = pvWiRequest(pvBase(inputs, pv.slo), wi, inputs);
   const a = pvAssume(wi, req);
-  el("pvassume").innerHTML = `<div><b>Assumptions:</b> ${esc(a.assume)}</div><div><b>Sent to the planner:</b> POST /v1/plan ${esc(a.sent)}` +
-    (pv.planMs ? ` · ${esc(panelTiming(pv.planMs, pv.planHeader))}` : "") + `</div>` +
-    `<div>The tab prices the sliders on the planner (POST /v1/plan at the set fleet, POST /v1/size for the fleet the load needs), the same pricing code as the controller. ` +
-    `The page keeps the seven values consistent; the API takes the request form only. The controller's own figures are ${esc(PANEL_NOT_ON_SOURCE)}.</div>`;
+  const open = !!(el("pvassume").querySelector && el("pvassume").querySelector("details[open]"));
+  el("pvassume").innerHTML = `<div><b>Assumptions:</b> ${esc(a.assume)}</div>` +
+    `<div>The tab prices the sliders on the planner, the same pricing code as the controller, and keeps the seven values consistent. ` +
+    `The controller's own figures are ${esc(PANEL_NOT_ON_SOURCE)}.</div>` +
+    `<details class="devdetails"${open ? " open" : ""}><summary>Details for developers</summary>` +
+    `<div><b>Sent to the planner:</b> POST /v1/plan ${esc(a.sent)}` + (pv.planMs ? ` · ${esc(panelTiming(pv.planMs, pv.planHeader))}` : "") + `</div>` +
+    `<div>The set fleet is priced on POST /v1/plan, the fleet the load needs on POST /v1/size; the API takes the request form only. ` +
+    `Sliders: ${esc(pvCheckDetail(wi.v))}.</div></details>`;
 }
 
 // pvRenderSliders draws the seven sliders: built once for a start and a
@@ -2436,31 +2545,125 @@ function pvRenderRead() {
   const live = src.kind === "prometheus" && !(typeof replayActive === "function" && replayActive());
   el("pvread").textContent = live ? pvReadText(src.read, Date.now()) : "";
   el("pvlearned").textContent = live ? pvLearnedText(src.learned) : "";
-  el("pvrefresh").hidden = el("pvautolabel").hidden = el("pvloadstate").hidden = !live;
+  el("pvrefresh").hidden = el("pvautolabel").hidden = el("pvloadstate").hidden = el("pvexportstate").hidden = !live;
+}
+
+// pvStateError is an Error from a learned-state answer: the status, the
+// server's reason code and its message, which a reader acts on.
+function pvStateError(status, statusText, doc) {
+  const e = new Error(status + ": " + ((doc && doc.error) || statusText));
+  e.status = status;
+  e.reason = (doc && doc.reason) || "";
+  e.detail = (doc && doc.error) || statusText || "";
+  return e;
 }
 
 // pvPostState posts a learned state file (POST v1/state/import, gzip as
-// saved): the state loaded, or an Error with the server's reason.
+// saved): the state loaded, or an Error with the server's reason
+// (pvStateError).
 async function pvPostState(path, body) {
   const resp = await fetch(path, {method: "POST", headers: {"Content-Type": "application/gzip"}, body});
   let doc = null;
   try { doc = await resp.json(); } catch (e) { doc = null; }
-  if (!resp.ok) throw new Error(resp.status + ": " + ((doc && doc.error) || resp.statusText));
+  if (!resp.ok) throw pvStateError(resp.status, resp.statusText, doc);
   return doc;
+}
+
+// PV_IMPORT_CONFIRM is the query the page adds to replace the current
+// learned state with an older file once the reader confirmed it.
+// TODO: the server's parameter name for this is not settled yet; "confirm=1"
+// is the page's guess until POST /v1/state/import names one.
+const PV_IMPORT_CONFIRM = "confirm=1";
+
+// pvOlderState says the server refused a state file as older than the
+// window's current state, and waits for a confirmation to replace it: a
+// 409, or a reason or message that says older.
+function pvOlderState(e) {
+  return !!e && (e.status === 409 || /older/i.test(e.reason || "") || /older than/i.test(e.detail || e.message || ""));
+}
+
+// pvConfirm asks the reader to confirm msg; false where the page cannot ask.
+function pvConfirm(msg) {
+  return typeof confirm === "function" ? !!confirm(msg) : false;
 }
 
 // pvLoadState loads the learned state file chosen for the window's model:
 // the server checks it, and the window's next read starts warm from it. A
-// file refused says why, and the window learns cold.
+// file older than the current state is loaded only once the reader
+// confirms the server's warning. A file refused says why, and the window
+// learns cold.
 async function pvLoadState(file) {
   if (!file || !pv.inputs) return;
-  const model = pv.inputs.model ? "?model=" + encodeURIComponent(pv.inputs.model) : "";
+  const path = "v1/state/import" + (pv.inputs.model ? "?model=" + encodeURIComponent(pv.inputs.model) : "");
   pvStatus("Loading the learned state " + (file.name || "") + ": the server replays it");
   try {
-    const l = await pvPostState("v1/state/import" + model, await file.arrayBuffer());
-    pvStatus("Learned state loaded: " + pvLearnedText(l).replace(/^learned state: /, "") + "; the next read of the window starts from it");
+    const body = await file.arrayBuffer();
+    let l;
+    try {
+      l = await pvPostState(path, body);
+    } catch (e) {
+      if (!pvOlderState(e)) throw e;
+      const warn = e.detail || "the file is older than the learned state the window holds now";
+      if (!pvConfirm("Replace the current learned state with an older one?\n\n" + warn)) {
+        pvStatus("Kept the current learned state: " + warn);
+        return;
+      }
+      l = await pvPostState(path + (path.includes("?") ? "&" : "?") + PV_IMPORT_CONFIRM, body);
+    }
+    pvStatus("Learned state loaded: " + pvLearnedText(l).replace(/^learned state: /, "") + "; the next read of the window starts from it" +
+      (l && l.warning ? ". " + l.warning : ""));
   } catch (e) {
     pvStatus("The learned state is refused, and the window learns cold: " + e.message, true);
+  }
+}
+
+// pvExportPath is the address of the learned state of the window on
+// screen: GET v1/state/export with its namespace and model.
+function pvExportPath(inputs) {
+  const q = [];
+  if (inputs && inputs.namespace) q.push("namespace=" + encodeURIComponent(inputs.namespace));
+  if (inputs && inputs.model) q.push("model=" + encodeURIComponent(inputs.model));
+  return "v1/state/export" + (q.length ? "?" + q.join("&") : "");
+}
+
+// pvFetchState fetches the learned state at path: the file and its name,
+// or an Error with the server's reason (pvStateError).
+async function pvFetchState(path) {
+  const resp = await fetch(path);
+  if (!resp.ok) {
+    let doc = null;
+    try { doc = await resp.json(); } catch (e) { doc = null; }
+    throw pvStateError(resp.status, resp.statusText, doc);
+  }
+  const m = /filename="?([^";]+)"?/.exec(resp.headers.get("Content-Disposition") || "");
+  return {blob: await resp.blob(), name: m ? m[1] : "learned-state.json.gz"};
+}
+
+// pvSaveFile hands the browser blob to save as name.
+function pvSaveFile(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+// pvExportState saves the window's learned state as a file, to load later
+// with Load learned state. A refusal (a 400: no state learned yet, or the
+// model not found) says the server's reason in words, never a bare status.
+async function pvExportState() {
+  if (!pv.inputs) return;
+  pvStatus("Exporting the learned state...");
+  try {
+    const f = await pvFetchState(pvExportPath(pv.inputs));
+    pvSaveFile(f.blob, f.name);
+    pvStatus("Learned state saved as " + f.name + ". Load it later with Load learned state.");
+  } catch (e) {
+    const why = e && e.detail ? e.detail : String((e && e.message) || e);
+    pvStatus("Could not export the learned state: " + why + (e && e.status ? " (the server answered " + e.status + ")" : ""), true);
   }
 }
 
@@ -2507,6 +2710,7 @@ function pvRefreshWire() {
   el("pvauto").checked = false;
   el("pvauto").onchange = () => pvAutoRefresh(el("pvauto").checked);
   el("pvloadstate").onclick = () => el("pvstatefile").click();
+  el("pvexportstate").onclick = pvExportState;
   el("pvstatefile").onchange = () => {
     const f = el("pvstatefile").files && el("pvstatefile").files[0];
     el("pvstatefile").value = "";

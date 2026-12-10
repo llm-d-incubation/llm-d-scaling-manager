@@ -135,7 +135,7 @@ try {
   check("a near-knee TTFT is at least its floor", kt.value === "≥ 930 ms" && kt.band === "(near an uncertain knee)", JSON.stringify(kt));
   check("reads ≥ x (near an uncertain knee)", (kt.value + " " + kt.band) === "≥ 930 ms (near an uncertain knee)", kt.value + " " + kt.band);
   check("never a point or a ±", !/±/.test(kh) && !/1\.82/.test(kh) && kp.band == null && /data-bound="atLeast"/.test(kh), kh);
-  check("and is no fallback: the model priced it", !kp.fallback && /model-near-knee/.test(kt.source), JSON.stringify(kt));
+  check("and is no fallback: the model priced it", !kp.fallback && /near-knee estimate/.test(kt.source) && /data-source="model-near-knee"/.test(kh), JSON.stringify(kt));
   const past = panelFigureText(panelProvenance({refused: {reason: "Saturated"},
     estimate: {value: 3.1, source: "bound", bound: "atLeast", reason: "past the load measured", band: {lo: 2.2, factor: 1.4, coverage: 0.8, calibration: "pooled"}}}, "ttft", {}));
   check("a trend's bound from below reaches down only", past.value === "≥ 3.10 s" && past.band === "(may read down to 2.20 s)", JSON.stringify(past));
@@ -160,9 +160,9 @@ try {
     estimate: {value: 2.4, source: "trend", reason: "the model refused: Saturated; a line of the measured steps", band: {lo: 1.2, spread: 0.6, coverage: 0.9, calibration: "own-fit"}}}, "ttft", {});
   const fbt = panelFigureText(fb);
   check("a refused figure shows the fallback value", fb.fallback && fb.value === 2.4 && fb.source === "trend", JSON.stringify(fb));
-  check("with its reason and its wider band", /Saturated/.test(fbt.note) && fbt.band === "±60 %" && /fallback/.test(fbt.source), JSON.stringify(fbt));
+  check("with its reason and its wider band", /the fleet is saturated/.test(fbt.note) && fbt.band === "±60 %" && /fallback/.test(fbt.source), JSON.stringify(fbt));
   const bare = panelFigureText(panelProvenance({refused: {reason: "NoPrefillCapacity", detail: "V_P unknown"}}, "ttft", {}));
-  check("a refusal with no fallback still says why", /NoPrefillCapacity/.test(bare.note) && /not yet available/.test(bare.note), JSON.stringify(bare));
+  check("a refusal with no fallback still says why", /no prefill capacity measured/.test(bare.note) && /not yet available/.test(bare.note), JSON.stringify(bare));
   check("never a bare no result", bare.note.length > 20);
   const abst = panelProvenance({value: 0.4}, "ttft", {ttftModel: {model: "rank-mixture-nl-line", abstained: "the window is short"}});
   check("a classic figure where v2 abstained says why", /abstained: the window is short/.test(abst.why), abst.why);
@@ -180,14 +180,14 @@ try {
   check("a provisional v2 figure's chip is v2 · provisional", pvt.chip === "v2 · provisional", pvt.chip);
   check("its reason is the hover, not an inline note", pvt.why === provReason && pvt.note === "", JSON.stringify(pvt));
   const pvh = panelFigureHTML(pv);
-  check("the chip carries the reason as its title", pvh.includes(`title="${provReason}"`) && !pvh.includes("pwhy"), pvh);
+  check("the chip carries the reason as its title", pvh.includes(`title="${provReason} · model v2`) && !pvh.includes("pwhy"), pvh);
   const foot = panelFoot();
   const rows = [1, 2, 3].map(() => panelFigureHTML(pv, foot)).join("");
   check("three rows, one footnote", foot.notes.length === 1 && foot.notes[0] === provReason, JSON.stringify(foot.notes));
   check("each row marks it", (rows.match(/<sup class="pfn">1<\/sup>/g) || []).length === 3, rows);
   check("the reason reads once in the table", foot.html().split(provReason).length === 2 && rows.indexOf(">" + provReason) < 0, foot.html());
   const fbRow = panelFigureHTML(fb, foot);
-  check("a fallback's reason is a footnote of its own", foot.notes.length >= 2 && /Saturated/.test(foot.notes[1]) && /<sup class="pfn">2/.test(fbRow),
+  check("a fallback's reason is a footnote of its own", foot.notes.length >= 2 && /the fleet is saturated/.test(foot.notes[1]) && /<sup class="pfn">2/.test(fbRow),
     JSON.stringify(foot.notes));
   const plain = panelFigureText(panelProvenance({value: 0.02, flags: ["TPOTDistribution"], estimate: {value: 0.02, source: "model", band: {spread: 0.3}}}, "tpot",
     {models: {tpot: {model: "renewal-lognormal", reason: "TPOT v2, validated for class R=pd"}}}, "p90"));
@@ -261,7 +261,7 @@ try {
   const row = panelGridRow(same[0], {ttft: {line: {atRate: {figure: {value: 0.5}}}}, tpot: {atRate: {figure: {value: 0.02}}}, limits: {fleet: {value: 3}}}, 4, {});
   check("a fleet short of the rate misses", !row.meets && /misses/.test(row.verdict), row.verdict);
   const refusedRow = panelGridRow(same[0], {ttft: {line: {atRate: {figure: {refused: {reason: "Saturated"}}}}}, limits: {fleet: {refused: {reason: "NoPrefillCapacity"}}}}, 4, {});
-  check("a fleet with no figure at all says why, and is no dash", /no figure: the model refused it \(NoPrefillCapacity\)/.test(refusedRow.verdict) &&
+  check("a fleet with no figure at all says why, and is no dash", /no figure: the model refused it \(no prefill capacity measured\)/.test(refusedRow.verdict) &&
     refusedRow.maxText === "no figure", JSON.stringify(refusedRow));
 
   // A limit the model refused (PinnedDefaultB at 22:49 on the client day)
@@ -280,7 +280,8 @@ try {
   const onFallback = panelLimit({value: 16.5, flags: ["DecodeFallbackLine"], estimate: {value: 16.5, unit: "r/s", source: "decode-fallback-line",
     reason: "priced on the decode fallback line", band: {lo: 6.42, hi: 42.4, factor: 2.57, spread: 1.57, coverage: 0.9, calibration: "pooled"}}});
   check("a limit priced on the decode fallback line reads with its band and source", onFallback.value === 16.5 && onFallback.fallback &&
-    onFallback.text === "≈ 16.5" && onFallback.band === "±157 %" && /decode-fallback-line \(provisional\)/.test(onFallback.source), JSON.stringify(onFallback));
+    onFallback.text === "≈ 16.5" && onFallback.band === "±157 %" && /decode trend estimate \(provisional\)/.test(onFallback.source) && onFallback.code === "decode-fallback-line",
+    JSON.stringify(onFallback));
   const pinRow = panelGridRow(same[0], {ttft: {line: {atRate: {figure: {value: 0.5}}}}, limits: {fleet: pinned}}, 16.6, {});
   check("a fleet on the fallback figure meets the rate it serves, and says so", pinRow.meets && pinRow.max === 18.8 &&
     pinRow.maxText === "≈ 18.8 ±44 %" && /on the fallback figure/.test(pinRow.verdict), JSON.stringify(pinRow));
@@ -1150,8 +1151,7 @@ await section("passive recommendations", async () => {
   const box = d.doc.els["pvcyc-decode"] ? d.doc.els["pvcyc-decode"].innerHTML : "";
   check("passive: drawn on the Live tab, per role", d.doc.els.pvcycles && !d.doc.els.pvcycles.hidden && /data-chart="cyc" data-role="decode"/.test(box) &&
     /data-chart="cyc" data-role="prefill"/.test((d.doc.els["pvcyc-prefill"] || {}).innerHTML || ""), box.slice(0, 160));
-  check("passive: labelled as not applied", box.includes("passive: the controller&#39;s recommendation, not applied") ||
-    box.includes("passive: the controller's recommendation, not applied"), box.slice(0, 300));
+  check("passive: labelled as the replayed controller, not applied", box.includes("Controller recommendation (replayed from the measured window; not applied)"), box.slice(0, 300));
   const pathOf = k => ((new RegExp(`data-series="cyc-decode-${k}" d="([^"]*)"`)).exec(box) || [])[1] || "";
   const ys = dd => new Set((dd.match(/,[0-9.]+/g) || []).map(x => x.slice(1)));
   check("passive: recommended is a step line that swings", ys(pathOf("recommended")).size >= 2, pathOf("recommended").slice(0, 120));
@@ -1441,6 +1441,155 @@ await section("learned state", async () => {
   check("learned: the page has the label, the button and a gzip file input", /id="pvlearned"/.test(html) &&
     /<button type="button" class="btn" id="pvloadstate"[^>]*>Load learned state<\/button>/.test(html) &&
     /<input type="file" id="pvstatefile" accept="[^"]*application\/gzip[^"]*" hidden>/.test(html));
+});
+
+// The final live review (2026-12-09). Each finding on its own section.
+const viewSrc = fs.readFileSync(view, "utf8").replace(/\r/g, "");
+const viewHTML = fs.readFileSync(view.replace(/panelview\.js$/, "panelview.html"), "utf8").replace(/\r/g, "");
+const viewCSS = fs.readFileSync(view.replace(/panelview\.js$/, "panelview.css"), "utf8").replace(/\r/g, "");
+
+// 1. Every "now" card reads one bucket, the last complete one, and says
+// which: the KPI card read "Prefill 5 → 2" while the replica note and the
+// Why card read the newest, partial bucket's "Running 5, Planned 5".
+await section("one bucket on every card", async () => {
+  const t0 = Date.parse("2026-01-05T10:00:00Z") / 1000;
+  const row = (i, n, plan, ctl) => ({t: t0 + i * 300, lambda: 7.6, samples: n, provided: {prefill: 5, decode: 11}, running: {prefill: 5, decode: 11},
+    planned: plan, needed: plan, suggested: plan, controller: ctl, planner: {prefill: 13, decode: 13}});
+  const live = {step: 300, t0, t1: t0 + 900, controller: true, latency: [], traffic: [
+    row(0, 20, {prefill: 4, decode: 11}, {prefill: 4, decode: 11}),
+    row(1, 20, {prefill: 2, decode: 11}, {prefill: 2, decode: 11}),
+    row(2, 3, {prefill: 5, decode: 11}, {prefill: 5, decode: 11})]};
+  const slo = {ttftStat: "p90", ttftT: 3.1, tpotStat: "mean", tpotT: 0.012};
+  const cards = fn(ctx, "pvKpis")(live, slo, {}, null, true) || [];
+  const pre = cards.find(c => /^Prefill/.test(c.label)) || {};
+  check("bucket: the prefill card reads the last complete bucket", pre.value === "5" && pre.after === "→ 2", JSON.stringify(pre));
+  check("bucket: the replica card names it", /10:05–10:10 UTC/.test(pre.note || ""), pre.note);
+  const rate = cards.find(c => c.label === "Request rate") || {};
+  check("bucket: the rate card names it, in words", rate.note === "measured, 10:05–10:10 UTC", rate.note);
+  const note = fn(ctx, "pvRepNote")(live, "prefill") || "";
+  check("bucket: the replica chart's note reads the same bucket", /^At 10:05–10:10 UTC: Running 5, Planned 2: /.test(note), note);
+  const why = fn(ctx, "pvWhy")(live, {fleet: {prefill: {replicas: 5}, decode: {replicas: 11}}}) || [];
+  const wpre = (why.find(r => r.k === "Prefill") || {}).v || "", wb = (why.find(r => r.k === "Bucket") || {}).v || "";
+  check("bucket: the Why card's role reads the same bucket", wpre === note, wpre + " | " + note);
+  check("bucket: the Why card says which bucket, and that it is the last complete one", /^10:05–10:10 UTC, the last complete one/.test(wb), wb);
+  const pvc = (why.find(r => r.k === "Planner vs controller") || {}).v || "";
+  check("bucket: planner vs controller at the same bucket", /^prefill: controller 2, planner 13;/.test(pvc), pvc);
+});
+
+// 2. The What-if placeholder hides once the tab loads: .waiting's flex
+// overrode the hidden attribute.
+await section("hidden wins", async () => {
+  check("hidden: [hidden] is display none on every element of /panel", /\[hidden\] \{ display: none !important; \}/.test(viewCSS) ||
+    /\.waiting\[hidden\] \{ display: none/.test(viewCSS));
+});
+
+// 3. The cycle chart's chip says what it is: the controller replayed
+// offline, not the deployed controller's output.
+await section("passive wording", async () => {
+  const P = vm.runInContext("typeof PANEL_PASSIVE === 'string' ? PANEL_PASSIVE : ''", ctx);
+  check("passive: the chip says replayed from the measured window, not applied", P === "Controller recommendation (replayed from the measured window; not applied)", P);
+  const lab = fn(ctx, "panelPassiveLabel");
+  check("passive: on a recording it says the recording", /replayed from the recording; not applied/.test(lab({sourceKind: "recording"}) || "") &&
+    lab({sourceKind: "prometheus"}) === P, lab({sourceKind: "recording"}));
+});
+
+// 4. No internal jargon on screen: API fields, endpoints, codes and the
+// relative error of the identities move to words or to "Details for
+// developers".
+await section("operator wording", async () => {
+  const cards = fn(ctx, "pvKpis")({traffic: [{t: 0, lambda: 7.6, provided: {decode: 11}, suggested: {decode: 11}}], latency: [], step: 300},
+    {ttftStat: "p90", ttftT: 1, tpotStat: "mean", tpotT: 0.05}, {}, null, false) || [];
+  check("jargon: no API field on the rate card", cards.length > 0 && !/dayplan|rate\.mean/.test(cards[0].note || ""), cards[0] && cards[0].note);
+  const PVT = vm.runInContext("typeof PV_TRAFFIC === 'object' ? PV_TRAFFIC : {}", ctx);
+  const srcs = Object.values(PVT).flat().map(s => s.source);
+  check("jargon: the traffic charts' sources are words", srcs.length === 8 && srcs.every(s => !/dayplan|\[\]/.test(s)), srcs.join(" | "));
+  check("jargon: no chart note names an API field", !/class="chartnote">[^`]*(dayplan|controllerCycles|POST \/v1)/.test(viewSrc));
+  const htmlOut = viewHTML.replace(/<details[\s\S]*?<\/details>/g, "");
+  check("jargon: the page names no endpoint outside Details for developers", !/POST \/v1|GET v1|v1\/state/.test(htmlOut), (htmlOut.match(/.{0,40}(POST \/v1|GET v1).{0,40}/) || [""])[0]);
+  check("jargon: the footer is in a collapsed Details for developers", /<details class="devdetails[^"]*" id="pvdev">\s*<summary>Details for developers<\/summary>\s*<p id="pvfoot"><\/p>/.test(viewHTML));
+  check("jargon: the footer's grammar reads", !/'s \(dayplan buckets/.test(viewSrc) && /Needed and Planned come from the /.test(viewSrc));
+  check("jargon: what was sent to the planner is under Details for developers", /<summary>Details for developers<\/summary>` \+\s*`<div><b>Sent to the planner:<\/b> POST \/v1\/plan/.test(viewSrc));
+  check("jargon: no Re-priced status", !/Re-pric(ed|ing) the candidate fleets at the latest bucket's suggested fleet/.test(viewSrc));
+  const ct = fn(ctx, "pvCheckText")({lambda: 2, I: 1000, h: 0.5, O: 200}) || "", cd = fn(ctx, "pvCheckDetail")({lambda: 2, I: 1000, h: 0.5, O: 200}) || "";
+  check("jargon: the sliders' check is words, the relative error its hover", /^The seven sliders agree/.test(ct) && !/1e-15|relative/.test(ct) && /1e-15/.test(cd), ct + " | " + cd);
+  const fbFig = panelFigureText(panelProvenance({refused: {reason: "PastLowerBoundKnee"}, estimate: {value: 2.33, source: "ttft-fallback", band: {spread: 0.57}}}, "ttft", {}));
+  check("jargon: a TTFT trend estimate is said in words", !/ttft-fallback|PastLowerBoundKnee/.test(fbFig.chip + fbFig.note + fbFig.source) && /TTFT trend estimate/.test(fbFig.chip),
+    JSON.stringify(fbFig));
+  const viaFig = panelFigureText(panelProvenance({value: 2.33, estimate: {value: 2.33, source: "ttft-fallback", band: {spread: 0.57}}}, "ttft", {}));
+  check("jargon: no 'classic via ttft-fallback'", viaFig.chip === "classic, TTFT trend estimate", viaFig.chip);
+  const dec = panelFigureText(panelProvenance({value: 0.011, estimate: {value: 0.011, source: "decode-fallback-line", band: {spread: 0.39}}}, "tpot", {}));
+  check("jargon: no 'decode-fallback-line'", !/decode-fallback-line/.test(dec.chip) && /decode trend estimate/.test(dec.chip), dec.chip);
+  const abst = panelFigureText(panelProvenance({value: 2}, "ttft", {models: {ttft: {model: "", reason: "classic: v2nl-line without modes abstained (fit window under 12h0m0s: too short for its own checks)"}}}));
+  check("jargon: no 'v2nl-line without modes abstained'", !/v2nl-line|12h0m0s/.test(abst.why) && /experimental TTFT model abstained \(fit window under 12 h/.test(abst.why), abst.why);
+  const lim = panelLimit({refused: {reason: "PastLowerBoundKnee"}, estimate: {value: 2.77, source: "bound", bound: "atLeast", reason: "the model refused it (PastLowerBoundKnee); read off the steps"}});
+  check("jargon: no 'PastLowerBoundKnee' in a limit's note, the code kept apart", !/PastLowerBoundKnee/.test(lim.note || "") && lim.reason === "PastLowerBoundKnee", JSON.stringify(lim));
+  const rl = {controller: true, replayed: true, sourceKind: "prometheus", traffic: [], replay: {set: "", status: "caughtUp"}};
+  const rn = panelControllerReplicasNote(rl);
+  check("jargon: no '(X before the share and limits, Y after)'", !/X before the share/.test(rn), rn);
+  check("jargon: no 'dayplan controllerCycles[]' on the cycle chart", !/\(dayplan controllerCycles\[\]\), where/.test(viewSrc));
+});
+
+// 5. Export learned state beside Load learned state: GET
+// v1/state/export with the window's namespace and model, a 400 in words;
+// an import older than the window's state asks before replacing it.
+await section("export learned state", async () => {
+  check("export: the button sits beside Load learned state", /id="pvloadstate"[^>]*>Load learned state<\/button>\s*<button type="button" class="btn" id="pvexportstate"[^>]*>Export learned state<\/button>/.test(viewHTML));
+  const path = fn(ctx, "pvExportPath")({namespace: "ns", model: "zai-org/GLM-5.3"});
+  check("export: the window's namespace and model", path === "v1/state/export?namespace=ns&model=zai-org%2FGLM-5.3", path);
+  const d = domContext();
+  d.c.__in = Object.assign({}, measuredIn, {source: {kind: "prometheus", namespace: "ns"}});
+  vm.runInContext("pv.sources = {prometheus: true, namespace: 'ns', namespaces: ['ns'], recordings: []}; pvSetInputs(__in);", d.c);
+  check("export: shown on a Prometheus window", d.doc.els.pvexportstate && d.doc.els.pvexportstate.hidden === false);
+  const saved = [];
+  d.c.__saved = saved;
+  vm.runInContext("pvFetchState = async () => ({blob: {size: 3}, name: 'learned-state-ns.json.gz'}); pvSaveFile = (b, n) => __saved.push(n);", d.c);
+  await vm.runInContext("pvExportState()", d.c);
+  check("export: the file is saved under the server's name", saved.length === 1 && saved[0] === "learned-state-ns.json.gz" &&
+    /^Learned state saved as learned-state-ns\.json\.gz/.test(d.doc.els.pvstatus.textContent), d.doc.els.pvstatus.textContent);
+  vm.runInContext("pvFetchState = async () => { throw pvStateError(400, 'Bad Request', {error: 'no learned state of namespace ns yet: read its live window first'}); };", d.c);
+  await vm.runInContext("pvExportState()", d.c);
+  check("export: a 400 says the server's reason in words", d.doc.els.pvstatus.textContent ===
+    "Could not export the learned state: no learned state of namespace ns yet: read its live window first (the server answered 400)" &&
+    d.doc.els.pvstatus.classList.contains("error"), d.doc.els.pvstatus.textContent);
+
+  const posted = [];
+  const warm = {warm: true, from: "2026-01-05T06:00:00Z", cycles: 1200};
+  d.c.__posted = posted;
+  d.c.__warm = warm;
+  d.c.__file = {name: "old.json.gz", arrayBuffer: async () => new Uint8Array([31, 139, 8]).buffer};
+  const older = "the file is older than the window's learned state";
+  d.c.__older = older;
+  vm.runInContext("pvPostState = async (p) => { __posted.push(p); if (__posted.length === 1) throw pvStateError(409, 'Conflict', {error: __older}); return __warm; };" +
+    "pvConfirm = () => false;", d.c);
+  await vm.runInContext("pvLoadState(__file)", d.c);
+  check("import: an older file is not loaded unless confirmed", posted.length === 1 && /^Kept the current learned state: the file is older/.test(d.doc.els.pvstatus.textContent),
+    JSON.stringify(posted) + " | " + d.doc.els.pvstatus.textContent);
+  posted.length = 0;
+  vm.runInContext("pvConfirm = (m) => { __asked = m; return true; };", d.c);
+  await vm.runInContext("pvLoadState(__file)", d.c);
+  check("import: the warning is asked, with the server's words", /older than the window's learned state/.test(vm.runInContext("typeof __asked === 'string' ? __asked : ''", d.c)));
+  check("import: confirmed, it is posted again with the confirmation", posted.length === 2 && posted[1] === "v1/state/import?model=m&confirm=1" &&
+    /^Learned state loaded: warm from/.test(d.doc.els.pvstatus.textContent), JSON.stringify(posted) + " | " + d.doc.els.pvstatus.textContent);
+});
+
+// 6. While the window is read: the readout's bar moves, the Model list
+// says reading, and every card says what is read and for how long.
+await section("loading UI", async () => {
+  check("loading: the cards' line is what is read and m:ss", fn(ctx, "pvLoadingShort")("Reading the Prometheus window", 125) === "Reading the Prometheus window · 2:05");
+  const d = domContext(() => new Promise(() => {}));
+  vm.runInContext("pv.sources = {prometheus: true, namespace: 'ns', namespaces: ['ns'], recordings: []}; pvLoad({source: {kind: 'prometheus', namespace: 'ns'}});", d.c);
+  check("loading: each card says what is read and the time", (d.doc.els.pvkpis.innerHTML.match(/Reading the Prometheus window · 0:0\d/g) || []).length === 5,
+    d.doc.els.pvkpis.innerHTML.slice(0, 300));
+  check("loading: the readout is a moving bar, not an empty grey box", /class="pvbar" role="progressbar"/.test(d.doc.els.pvreadout.innerHTML), d.doc.els.pvreadout.innerHTML);
+  check("loading: the bar is animated, and still under reduced motion", /\.pvbar > span \{[^}]*animation: pvbar/.test(viewCSS) && /@keyframes pvbar/.test(viewCSS) &&
+    /prefers-reduced-motion/.test(viewCSS));
+  check("loading: the Model list says reading", /<option>reading…<\/option>/.test(d.doc.els.pvmodel.innerHTML) && /id="pvmodel"[^>]*><option>reading…<\/option>/.test(viewHTML),
+    d.doc.els.pvmodel.innerHTML);
+  const d2 = domContext(() => new Promise(() => {}));
+  d2.c.__in = Object.assign({}, measuredIn, {source: {kind: "prometheus", namespace: "ns"}});
+  vm.runInContext("pv.sources = {prometheus: true, namespace: 'ns', namespaces: ['ns'], recordings: []}; pvSetInputs(__in); pvReadLive();", d2.c);
+  check("loading: after the inputs, the cards say the day plan is read", (d2.doc.els.pvkpis.innerHTML.match(/Reading the day plan of the window · 0:0\d/g) || []).length === 5,
+    d2.doc.els.pvkpis.innerHTML.slice(0, 300));
 });
 } catch (e) {
   failures.push("threw: " + (e.stack || e));

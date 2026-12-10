@@ -105,6 +105,9 @@ body.light { background: #f6f7f9; }
 .bitem details { margin-top: 2px; color: var(--muted); font-size: 11px; }
 .bitem summary { cursor: pointer; }
 .waiting { display: flex; align-items: center; justify-content: center; min-height: 120px; font-size: 12px; color: var(--muted); border: 1px dashed var(--line); border-radius: 4px; margin-top: 8px; }
+/* hidden wins over every display rule on the page: .waiting's flex kept
+   the What-if placeholder on screen after the tab had loaded. */
+[hidden] { display: none !important; }
 .pmview { display: flex; flex-direction: column; gap: 14px; }
 .pmview[hidden] { display: none; }
 .stale { opacity: 0.6; }
@@ -153,6 +156,14 @@ body.light { background: #f6f7f9; }
 /* Traffic charts */
 .readout { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--text2); background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 8px 10px; }
 .readout b { color: var(--strong); font-weight: 600; }
+/* While the window is read: an indeterminate bar, and what is read. */
+.pvbar { position: relative; flex: 1 1 100%; height: 4px; overflow: hidden; border-radius: 2px; background: var(--line); }
+.pvbar > span { position: absolute; top: 0; bottom: 0; left: -30%; width: 30%; border-radius: 2px; background: var(--series); animation: pvbar 1.4s ease-in-out infinite; }
+@keyframes pvbar { from { left: -30%; } to { left: 100%; } }
+@media (prefers-reduced-motion: reduce) { .pvbar > span { animation: none; left: 0; width: 100%; opacity: 0.5; } }
+.pvbarline { color: var(--muted); }
+.devdetails summary { cursor: pointer; }
+.devdetails p, .devdetails div { margin: 4px 0 0; }
 .group { display: flex; flex-direction: column; gap: 8px; }
 .grouphead { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
 /* Four traffic charts: one row of four, else two by two, never 3 + 1. */
@@ -163,7 +174,7 @@ body.light { background: #f6f7f9; }
 .thead { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .thead > div { min-width: 0; }
 .tlabel { font-size: 12px; color: var(--text2); }
-.tsrc { font-size: 10px; color: var(--muted); font-family: ui-monospace, Menlo, Consolas, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tsrc { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tval { font-size: 16px; font-weight: 600; color: var(--strong); white-space: nowrap; }
 .tbox { position: relative; height: 92px; margin-top: 4px; touch-action: pan-y; cursor: crosshair; }
 .tbox svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
