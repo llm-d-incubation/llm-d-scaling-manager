@@ -330,7 +330,7 @@ var keyRules = map[string]rule{
 	"HeldRoleDemand": {class: classVocab}, "HotRankDemand": {class: classVocab},
 	"RoleDemand": {class: classVocab}, "RoleStartSeconds": {class: classVocab},
 	"RoleStartSeeded": {class: classVocab}, "RoleSplitDemand": {class: classVocab},
-	"RoleTTFTHold": {class: classVocab},
+	"RoleTTFTHold":        {class: classVocab},
 	"AnalyzerDefinitions": {class: classVocab}, "Engines": {class: classVocab},
 	"Parameters": {class: classVocab},
 	// The joint TTFT model's inputs, keyed by input (J1).
