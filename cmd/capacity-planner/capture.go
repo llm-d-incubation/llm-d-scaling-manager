@@ -292,6 +292,18 @@ func (f captureFlags) options(cmd string, warn io.Writer) (whatifsource.Options,
 		// arguments is not one run with the decode role's.
 		opts.PrefillEngineArgs = append([]string{}, strings.Fields(f.prefillEngineArgs.s)...)
 	}
+	if opts.Engine == inferenceengine.EngineVLLM && len(opts.EngineArgs) == 0 {
+		roles := "every role"
+		if opts.PrefillEngineArgs != nil {
+			roles = "the decode role"
+		}
+		fmt.Fprintf(warn, "capacity-planner: warning: no --engine-args: %s's engine fields (tensor parallel, memory share, "+
+			"block, step budget, batch cap, KV connector) are vLLM's defaults, recorded as unresolved; "+
+			"give the engine's arguments to record them\n", roles)
+	} else if opts.Engine == inferenceengine.EngineVLLM && opts.PrefillEngineArgs == nil {
+		fmt.Fprintf(warn, "capacity-planner: warning: no --prefill-engine-args: a prefill role runs --engine-args, "+
+			"the decode role's, and its engine fields are recorded as unresolved; give --prefill-engine-args to record them\n")
+	}
 	if f.batchCap > 0 && hasFlag(opts.EngineArgs, batchFlag) {
 		fmt.Fprintf(warn, "capacity-planner: warning: --batch-cap %d and %s in --engine-args both set the batch cap, "+
 			"and may disagree; give one of them\n", f.batchCap, batchFlag)

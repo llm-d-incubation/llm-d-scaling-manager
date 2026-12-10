@@ -460,6 +460,28 @@ func (p *EngineParams) Complete() bool {
 	return p != nil && len(p.Unresolved) == 0
 }
 
+// argsUnreadKeys are the vLLM fields an engine whose arguments were never
+// read takes from vLLM's defaults: the parallelism, the memory share, the
+// block, the step budget, the batch cap and the KV connector.
+var argsUnreadKeys = []string{"block_size", "gpu_memory_utilization", "kv_transfer_config",
+	"max_num_batched_tokens", "max_num_seqs", "tensor_parallel_size"}
+
+// NoteArgsUnread marks p's fields a stand-in scale target with no engine
+// arguments filled with vLLM's defaults as Unresolved, but those stated
+// some other way: the capacity planner's capture from kube-state-metrics,
+// which exports no container arguments, given no --engine-args. Each such
+// field reads a default (tensor parallel 1, memory 0.92, block 16, ...) and
+// its *Set flag is false, yet with nothing unresolved the configuration
+// read as complete, and as an equality of two engines nobody described.
+// ParseVLLMArgs is unchanged: a real Deployment's arguments are read.
+func (p *EngineParams) NoteArgsUnread(stated ...string) {
+	for _, k := range argsUnreadKeys {
+		if !slices.Contains(stated, k) {
+			noteUnresolved(p, k)
+		}
+	}
+}
+
 // ExplicitMaxNumSeqs is one engine's batch cap as its flags state it: the
 // explicit max_num_seqs, lowered by --max-num-active-seqs when that is set,
 // and 0 when neither flag stated a cap, when a flag that bears on it could not

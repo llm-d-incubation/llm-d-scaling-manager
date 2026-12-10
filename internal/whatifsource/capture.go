@@ -62,6 +62,17 @@ const (
 	// Pods are attributed by --role-of alone and read as Ready. A format:
 	// the steps without, and all the steps.
 	FlagKSMGaps = "kube-state-metrics listed no Pod at %d of %d steps: those steps' Pods attributed by --role-of alone and read as Ready"
+	// FlagEngineArgsUnread: a vLLM variant's engine arguments were not
+	// given (no --engine-args, and for prefill no --prefill-engine-args),
+	// so its engine fields are vLLM's defaults, each listed unresolved
+	// (capacity.EngineParams.NoteArgsUnread). A format: the variant and its
+	// role.
+	FlagEngineArgsUnread = "variant %s (%s): no engine arguments given, so its engine fields are the engine's defaults, read as unresolved"
+	// FlagPrefillArgsBorrowed: a prefill variant ran --engine-args, the
+	// decode role's, for want of --prefill-engine-args, so its engine
+	// fields are the decode role's, each listed unresolved
+	// (capacity.EngineParams.NoteArgsUnread). A format: the variant.
+	FlagPrefillArgsBorrowed = "variant %s (prefill): no --prefill-engine-args, so its engine fields are the decode role's --engine-args, read as unresolved"
 	// FlagParamsFromFlags: the engine parameters (batch cap, ranks, ...)
 	// are not in kube-state-metrics; they came from the capture's flags or
 	// their defaults, which may differ from the window's workloads.
@@ -910,6 +921,22 @@ func windowVariants(scan *windowScan, opts Options) ([]learnreplay.CaptureVarian
 		config, _ := mostCommon(info.configs)
 		st := scaleTargetOf(opts, name, info.model, info.role, gpus, accel, rel, config)
 		params := capacity.ParseEngineArgsOn(inferenceengine.Detect(st), st, accel)
+		if params.Engine == inferenceengine.EngineVLLM {
+			switch {
+			case !opts.argsGiven(info.role):
+				var stated []string
+				if opts.BatchCap > 0 {
+					stated = append(stated, "max_num_seqs")
+				}
+				params.NoteArgsUnread(stated...)
+				flags = append(flags, fmt.Sprintf(FlagEngineArgsUnread, name, info.role))
+			case opts.argsBorrowed(info.role):
+				// The decode role's arguments, batch cap and all, stand in
+				// for a prefill engine nobody described.
+				params.NoteArgsUnread()
+				flags = append(flags, fmt.Sprintf(FlagPrefillArgsBorrowed, name))
+			}
+		}
 		if params.VLLMVersion.Known() {
 			params.VLLMVersionFrom = rel.from
 		} else if params.Engine == inferenceengine.EngineVLLM {
@@ -1128,6 +1155,26 @@ func (o Options) argsFor(role string) ([]string, bool) {
 		return o.PrefillEngineArgs, true
 	}
 	return nil, false
+}
+
+// argsGiven says a variant of role runs arguments the operator stated: its
+// role's own (Options.PrefillEngineArgs, even empty, the engine's defaults
+// stated), or EngineArgs where those are not empty. Without them every
+// engine field is vLLM's default standing in for one nobody read.
+func (o Options) argsGiven(role string) bool {
+	if _, ok := o.argsFor(role); ok {
+		return true
+	}
+	return len(o.EngineArgs) > 0
+}
+
+// argsBorrowed says a variant of role runs the decode role's arguments
+// for want of its own: a prefill variant with EngineArgs given and no
+// PrefillEngineArgs. A prefill engine is seldom run as decode is (a lab
+// P/D fleet ran prefill at a step budget of 65536 tokens where decode ran
+// 8192), so what those arguments set is a guess, not a reading.
+func (o Options) argsBorrowed(role string) bool {
+	return domain.CanonicalRole(role) == domain.RolePrefill && o.PrefillEngineArgs == nil && len(o.EngineArgs) > 0
 }
 
 // scaleTargetOf is a Deployment that stands for a variant's workload: the
