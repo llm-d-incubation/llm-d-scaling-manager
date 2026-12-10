@@ -211,6 +211,11 @@ func runServe(ctx context.Context, args []string, out, warn io.Writer) error {
 		fmt.Fprintf(warn, "capacity-planner: --replay: opening %s to play it back; the page shows it warming until it is open\n", f.playback.source)
 		go f.playback.run(ctx)
 	}
+	if s := grafanaSessionOf(f.window.grafanaClient); s != nil {
+		keep, stopKeep := context.WithCancel(ctx)
+		defer stopKeep()
+		go s.keepAlive(keep, grafanaKeepAliveEvery)
+	}
 	if listening != nil {
 		listening(ln.Addr())
 	}

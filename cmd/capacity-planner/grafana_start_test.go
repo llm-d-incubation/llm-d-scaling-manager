@@ -152,8 +152,10 @@ func TestResolveGrafana_AnEndedSessionAtStartTakesAFreshPaste(t *testing.T) {
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, whatifsource.ErrGrafanaSession), "%v", err)
 	// A paste of another size, so the file's stamp moves however coarse the
-	// file system's clock.
-	require.NoError(t, os.WriteFile(file, []byte(live+"\n"), 0o600))
+	// file system's clock (live+"\n" is stale's size).
+	paste := live + "\n\n"
+	require.NotEqual(t, len(stale), len(paste))
+	require.NoError(t, os.WriteFile(file, []byte(paste), 0o600))
 	assert.NoError(t, query(), "the next query after the paste")
 	assert.NotContains(t, warn.String(), stale)
 }

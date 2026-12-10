@@ -228,17 +228,87 @@ func (s *grafanaSession) rotate(req *http.Request, sent string) bool {
 	if s.current() != sent {
 		return true
 	}
-	r, err := http.NewRequestWithContext(req.Context(), http.MethodPost, s.rotateURL, http.NoBody)
+	return s.postRotate(req.Context(), sent) == nil
+}
+
+// postRotate POSTs Grafana's rotate endpoint with the value sent; the new
+// value Grafana sets is taken (send). rotating is held. Its error names the
+// status, never the value.
+func (s *grafanaSession) postRotate(ctx context.Context, sent string) error {
+	r, err := http.NewRequestWithContext(ctx, http.MethodPost, s.rotateURL, http.NoBody)
 	if err != nil {
-		return false
+		return err
 	}
 	resp, err := s.send(r, sent)
 	if err != nil {
-		return false
+		return err
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	_ = resp.Body.Close()
-	return resp.StatusCode == http.StatusOK
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("the rotate endpoint answered %s", resp.Status)
+	}
+	return nil
+}
+
+// grafanaKeepAliveEvery is how often serve rotates its Grafana session
+// whether or not anything asks with it: under Grafana's
+// token_rotation_interval_minutes (10 by default). A session is otherwise
+// rotated only when a request is answered with a rotation, so an idle panel
+// sent nothing, and Grafana retired the unrotated session within the hour.
+var grafanaKeepAliveEvery = 5 * time.Minute
+
+// keepAlive rotates the session every every until ctx ends, so a server
+// nothing asks with keeps its session; each new value is written back to
+// the file (update). It rotates the value the file holds now (current), so
+// a fresh paste, or a value another server rotated to, is the one kept
+// alive. It says once on warn that it runs and once per run of refusals
+// that Grafana refused it, never with the value. A session with no rotate
+// endpoint is left as it is.
+func (s *grafanaSession) keepAlive(ctx context.Context, every time.Duration) {
+	if s.rotateURL == "" || every <= 0 {
+		return
+	}
+	fmt.Fprintf(s.warn, "capacity-planner: keeping the Grafana session alive: it is rotated every %v and each new value written to %s\n",
+		every, s.file)
+	t := time.NewTicker(every)
+	defer t.Stop()
+	refused := false
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		s.rotating.Lock()
+		err := s.postRotate(ctx, s.current())
+		s.rotating.Unlock()
+		switch {
+		case ctx.Err() != nil:
+			return
+		case err == nil:
+			refused = false
+		case !refused:
+			refused = true
+			fmt.Fprintf(s.warn, "capacity-planner: %s: rotating it to keep it alive failed (%v); "+
+				"paste a fresh %s cookie value into %s and the next rotation takes it\n",
+				grafanaSessionEnded, err, grafanaSessionCookie, s.file)
+		}
+	}
+}
+
+// grafanaSessionOf is the session hc signs in with (capture's httpClient):
+// nil where hc is nil or signs in another way.
+func grafanaSessionOf(hc *http.Client) *grafanaSession {
+	if hc == nil {
+		return nil
+	}
+	check, ok := hc.Transport.(accessCheck)
+	if !ok {
+		return nil
+	}
+	s, _ := check.base.(*grafanaSession)
+	return s
 }
 
 // take keeps the grafana_session value resp sets, if it sets a live one:

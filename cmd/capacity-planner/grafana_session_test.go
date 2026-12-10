@@ -44,13 +44,18 @@ type cookieGrafana struct {
 	grace     bool
 	prev      string
 	rotations int
+	// retireAfter, when set, retires a value unrotated for that long, as
+	// Grafana retires a session nothing rotates; born is when the valid
+	// value was set.
+	retireAfter time.Duration
+	born        time.Time
 	// seen is every cookie value a data-source request carried, in order.
 	seen []string
 }
 
 func newCookieGrafana(t *testing.T, prom http.Handler, value string) *cookieGrafana {
 	t.Helper()
-	g := &cookieGrafana{valid: value}
+	g := &cookieGrafana{valid: value, born: time.Now()}
 	g.Server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got := ""
 		if c, err := r.Cookie(grafanaSessionCookie); err == nil {
@@ -59,7 +64,7 @@ func newCookieGrafana(t *testing.T, prom http.Handler, value string) *cookieGraf
 		g.mu.Lock()
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == grafanaRotatePath {
-			if r.Method != http.MethodPost || got != g.valid {
+			if r.Method != http.MethodPost || !g.live(got) {
 				g.mu.Unlock()
 				http.SetCookie(w, &http.Cookie{Name: grafanaSessionCookie, Value: "", MaxAge: -1})
 				w.WriteHeader(http.StatusUnauthorized)
@@ -80,7 +85,7 @@ func newCookieGrafana(t *testing.T, prom http.Handler, value string) *cookieGraf
 			g.mu.Unlock()
 			http.NotFound(w, r)
 			return
-		case got != g.valid && (!g.grace || got != g.prev || got == ""):
+		case !g.live(got) && (!g.grace || got != g.prev || got == ""):
 			g.mu.Unlock()
 			w.WriteHeader(http.StatusUnauthorized)
 			_, _ = w.Write([]byte(`{"message":"Unauthorized","messageId":"auth.unauthorized","statusCode":401}`))
@@ -112,7 +117,13 @@ func (g *cookieGrafana) next(w http.ResponseWriter) {
 	g.n++
 	g.prev = g.valid
 	g.valid = fmt.Sprintf("rotated-session-%04d-abcdef", g.n)
+	g.born = time.Now()
 	http.SetCookie(w, &http.Cookie{Name: grafanaSessionCookie, Value: g.valid, Path: "/", HttpOnly: true, MaxAge: 2592000})
+}
+
+// live reports whether got is the valid value and not retired. mu is held.
+func (g *cookieGrafana) live(got string) bool {
+	return got == g.valid && (g.retireAfter <= 0 || time.Since(g.born) <= g.retireAfter)
 }
 
 func (g *cookieGrafana) state() (valid string, rotations int, seen []string) {

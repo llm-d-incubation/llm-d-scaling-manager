@@ -324,7 +324,10 @@ The file may hold the value alone, `grafana_session=<value>`, or a whole
 The cookie follows the token's rules: sent over https only, only to
 Grafana's host, and never printed. Grafana replaces the session value about
 every 10 minutes. The planner picks up each new value and writes it back to
-the file (readable by you alone), so a restart keeps working. It also reads
+the file (readable by you alone), so a restart keeps working. Grafana
+rotates a session only when it is used, and ends one left unused, so
+`serve` rotates its session itself every 5 minutes: a panel nobody is
+looking at keeps its session. It says so once on stderr. It also reads
 the file again whenever the file changes, so a fresh value pasted into it
 reaches a running `serve` on its next request, with no restart; two planners
 on one file follow each other's rotations.
