@@ -3682,6 +3682,7 @@ slo-latency-estimates
 slo-model
 slo-online
 slo-online-latency
+slo-sizes
 slo-tpot
 slo-tpot-analytic-tail
 slo-tpot-below-band

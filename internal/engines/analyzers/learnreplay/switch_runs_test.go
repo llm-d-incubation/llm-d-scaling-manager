@@ -1856,6 +1856,9 @@ var k2DerivedWindowSeamMoves = map[string][]string{
 		"ols-sweep-slo/composite-results.csv", "ols-sweep-slo/composite-roles.csv",
 		"ols-sweep-slo/composite-variants.csv", "ols-sweep-slo/results.csv", "ols-sweep-slo/store-records.csv",
 		"ols-sweep-slo/variant-capacities.csv",
+		// With slo-sizes on in all on, the slo analyzer sizes beside the
+		// k2-priced saturation count on ols-sweep-slo, so the releases move too.
+		"ols-sweep-slo/composite-release.csv", "ols-sweep-slo-restart/composite-release.csv",
 		"throughput-sweep/composite-results.csv", "throughput-sweep/composite-roles.csv",
 		"throughput-sweep/composite-variants.csv", "throughput-sweep/results.csv",
 		"throughput-sweep/store-records.csv", "throughput-sweep/variant-capacities.csv",
