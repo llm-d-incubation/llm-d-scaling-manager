@@ -1887,10 +1887,13 @@ func (q *dayQuestion) plan(ctx context.Context) (*DayPlanResponse, error) {
 	// share the first one's, as buckets of nearly one observed shape share
 	// their planner's fleets; zero where the window's shape is priced. A
 	// bucket held to its own measured TTFT (bucketAnchor) is grouped by that
-	// anchor too: zero where it keeps the window's.
+	// anchor too: zero where it keeps the window's. A bucket whose decode is
+	// held to its own measured TPOT (bucketTPOTScale) is grouped by that
+	// scale: zero where none is.
 	type anchorKey struct {
 		prefill, decode                         int
 		rate, seconds, prompt, output, computed float64
+		tpotScale                               float64
 	}
 	type groupKey struct {
 		shape    [2]float64
@@ -2024,7 +2027,12 @@ func (q *dayQuestion) plan(ctx context.Context) (*DayPlanResponse, error) {
 		var anchor anchorKey
 		if a := bucketAnchor(b.samples, db.MeasuredTTFT, r.Mean, q.k.Headroom); a != nil {
 			k.TTFTAnchor = a
-			anchor = anchorKey{a.At.Prefill, a.At.Decode, a.Rate, a.Seconds, a.At.PromptTokens, a.At.OutputTokens, a.At.PrefillComputedTokens}
+			anchor = anchorKey{a.At.Prefill, a.At.Decode, a.Rate, a.Seconds, a.At.PromptTokens, a.At.OutputTokens, a.At.PrefillComputedTokens, 0}
+		}
+		// A bucket that measured its TPOT holds decode's to it, at the
+		// decode fleet that ran in it (bucketTPOTScale).
+		if s := q.bucketTPOTScale(b.samples, q.measuredTPOT(b.samples[len(b.samples)-1].At, lat), r.Mean, k, models); s > 0 {
+			k.TPOTScale, anchor.tpotScale = s, s
 		}
 		// The bucket is priced on its share of the budget left: this one,
 		// every one after it, and the hours' confirmation.

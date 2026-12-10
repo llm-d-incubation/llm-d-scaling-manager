@@ -65,14 +65,32 @@ func (p PrefillShare) maxRate() float64 {
 func (d Decode) atRate(rate float64) Decode {
 	lam := max(rate, 0) / float64(max(d.Replicas, 1))
 	rho := min(d.Prefill.Rho(lam), itl.SequenceLineMaxPrefillShare)
-	s := 1 / (1 - rho)
+	d = d.stepsTimes(1 / (1 - rho))
+	d.Prefill = PrefillShare{}
+	return d
+}
+
+// Scaled is d with every step s times as long (stepsTimes), so every TPOT
+// it prices is s times the one d prices at the same fill. A line on the
+// default intercept (OnDefaultB) is d as it stands: its B is a guess, not
+// a step measured, and scaled it would read as measured
+// (MeasuredIntercept).
+func (d Decode) Scaled(s float64) Decode {
+	if d.onDefaultB() {
+		return d
+	}
+	return d.stepsTimes(s)
+}
+
+// stepsTimes is d with its line, batch term and floors below the band
+// times s.
+func (d Decode) stepsTimes(s float64) Decode {
 	d.Line = itl.Model{A: d.Line.A * s, B: d.Line.B * s}
 	d.Batch.Slope *= s
 	d.BelowBand.LeastITL *= s
 	if m := d.BelowBand.ByCount; itl.ValidModel(m.A, m.B) {
 		d.BelowBand.ByCount = itl.Model{A: m.A * s, B: m.B * s}
 	}
-	d.Prefill = PrefillShare{}
 	return d
 }
 

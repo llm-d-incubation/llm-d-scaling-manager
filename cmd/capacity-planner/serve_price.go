@@ -787,6 +787,9 @@ func (s *servedState) fleetAtImbalance(k whatifapi.Knobs, fixedF float64) (*serv
 	if k.TPOTPercentile != 0 {
 		sf.ratio = f.ratioFor(s.st, k.TPOTPercentile)
 	}
+	if s := k.TPOTScale; s > 0 && whatif.Finite(s) && s != 1 {
+		sf.pv = sf.pv.scaled(s)
+	}
 	if fb := sf.pf.fleet.Fallback; fb != nil && k.TTFTAnchor != nil {
 		if a, ok := s.ttftAnchor(*k.TTFTAnchor, k.TTFTPercentile, fixedF); ok {
 			c := *fb

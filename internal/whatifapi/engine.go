@@ -183,6 +183,13 @@ type Knobs struct {
 	// holds the TTFT fallback's band there (whatif.FallbackAnchor); nil
 	// holds none. A backtest never sets it: its steps are what it checks.
 	TTFTAnchor *TTFTAnchor
+	// TPOTScale holds decode's TPOT to a TPOT measured at the fleet's
+	// operating point: the measured TPOT over the model's own figure there,
+	// at the TPOT target's statistic, on the fleet that ran
+	// (bucketTPOTScale). The engine prices decode's steps times it
+	// (whatif.Decode.Scaled). 0 prices them as they stand. A backtest never
+	// sets it: its steps are what it checks.
+	TPOTScale float64
 	// PromptTokens and OutputTokens are stated mean lengths, priced in place
 	// of the observed ones (the CLI's --assume-input-tokens and
 	// --assume-output-tokens, flagged AssumedShape); 0 is the observed one.

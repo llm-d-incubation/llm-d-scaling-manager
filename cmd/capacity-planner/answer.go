@@ -1325,6 +1325,24 @@ func (pv pricedVariant) band(r whatif.Result, value func(whatif.Decode) whatif.R
 	})
 }
 
+// scaled is pv with decode's steps s times as long (whatif.Decode.Scaled):
+// its line, floors and batch term, and each resample's line the band reads
+// (band), so the band stays the point's. A line Scaled leaves as it stands
+// (on the default intercept) keeps its resamples as they stand too.
+func (pv pricedVariant) scaled(s float64) pricedVariant {
+	d := pv.decode.Scaled(s)
+	if d.Line == pv.decode.Line {
+		return pv
+	}
+	pv.decode = d
+	lines := slices.Clone(pv.lines.Lines)
+	for i := range lines {
+		lines[i].Line = itl.Model{A: lines[i].Line.A * s, B: lines[i].Line.B * s}
+	}
+	pv.lines.Lines = lines
+	return pv
+}
+
 // headroomFor is the operating point's fraction of the knee: --headroom, else
 // the policy's scaleUpThreshold, else the default.
 func (f *answerFlags) headroomFor(p *config.ScalingPolicy) float64 {
