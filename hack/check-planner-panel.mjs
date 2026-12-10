@@ -526,6 +526,15 @@ try {
     !panelWantsReplay(recIn, true) && !panelWantsReplay(promIn, true));
   check("chooser: the day plan carries the set", pvDayRequest(recIn, {ttftStat: "p90", ttftT: 1, tpotStat: "p90", tpotT: 0.05}, "planner").controllerReplay === "planner" &&
     !("controllerReplay" in pvDayRequest(recIn, {ttftStat: "p90", ttftT: 1, tpotStat: "p90", tpotT: 0.05}, "")));
+  {
+    // The replayed controller runs at the page's SLO: the sliders' targets
+    // and where they came from ride on the day plan that asks for it.
+    const edited = {ttftStat: "p95", ttftT: 2.5, tpotStat: "mean", tpotT: 0.012, from: "edited on the page"};
+    const req = pvDayRequest(recIn, edited, "shipped");
+    check("chooser: the replayed controller is asked at the page's SLO, and says it was edited",
+      req.slo.ttft.target === 2.5 && req.slo.ttft.statistic === "p95" && req.slo.tpot.target === 0.012 &&
+      req.controllerReplaySLOSource === "edited" && !("controllerReplaySLOSource" in pvDayRequest(recIn, edited, "")), JSON.stringify(req));
+  }
   pvState.ctlSet = "planner";
   const askedSet = pvCtlSet(recIn);
   pvState.ctlOwn["r.jsonl.gz"] = panelDayOwnController(both);
