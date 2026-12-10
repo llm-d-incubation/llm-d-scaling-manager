@@ -175,6 +175,11 @@ type SaturationAnalyzer struct {
 	// not turn it on and off every cycle. Deleted the cycle no replica is
 	// hot; swept by EvictStaleHistory for a model that stops being analysed.
 	hotRankHeld map[string]hotRankMemo
+	// prefillTTFTHeld is, per namespace|model, the count the measured-point
+	// TTFT hold held prefill at last cycle (prefill_ttft_hold.go), so a
+	// prediction hovering at the target does not move the hold every cycle.
+	// Swept beside hotRankHeld.
+	prefillTTFTHeld map[string]prefillTTFTMemo
 	// k2Settle is, per namespace|model, each replica's last reading, for the
 	// next cycle's settle test (k2_settle.go). Swept beside hotRankHeld.
 	k2Settle map[string]*settleMemo
@@ -983,6 +988,7 @@ func NewSaturationAnalyzer(store *capacity.Store) *SaturationAnalyzer {
 		capAtMemory:            true,
 		muAtStepBudget:         true,
 		hotRankHeld:            make(map[string]hotRankMemo),
+		prefillTTFTHeld:        make(map[string]prefillTTFTMemo),
 		decodeOwing:            make(map[string]*decodeOwingMemo),
 		decodeFillReads:        make(map[string]*decodeFillMemo),
 		k2Settle:               make(map[string]*settleMemo),
@@ -1691,6 +1697,11 @@ func (a *SaturationAnalyzer) evictStaleHistory() Evicted {
 		return now.Sub(m.seen) > variantTimeout
 	})
 	evicted.HotRankHolds = held - len(a.hotRankHeld)
+	// Not counted: a model that stops being analysed holds nothing, and the
+	// count would change every recorded eviction.
+	maps.DeleteFunc(a.prefillTTFTHeld, func(_ string, m prefillTTFTMemo) bool {
+		return now.Sub(m.seen) > variantTimeout
+	})
 	// A P/D decode's evidence for SwitchDecodeOwesRouterBacklog: past
 	// decodeOwingMaxAge it is not read, so it goes with the model.
 	maps.DeleteFunc(a.decodeOwing, func(_ string, m *decodeOwingMemo) bool {

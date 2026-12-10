@@ -128,3 +128,74 @@ func TestBucketQuantile(t *testing.T) {
 		t.Error("a histogram with no +Inf bucket read as a figure")
 	}
 }
+
+// holdRouterAt is holdRouter with its p90 at 2 s plus (90 - below) / (100 -
+// below) of the next second: below = 50 reads 2.8 s, below = 75 reads 2.6 s.
+func holdRouterAt(below float64) *domain.RouterLatency {
+	return &domain.RouterLatency{WindowSeconds: 60, TTFTBuckets: []domain.LatencyBucket{
+		{UpperBound: 1, Rate: 0}, {UpperBound: 2, Rate: below}, {UpperBound: 3, Rate: 100}, {UpperBound: math.Inf(1), Rate: 100}}}
+}
+
+// A measured TTFT that moves by its noise does not move the hold. At a 3 s
+// target the fleet of prefillHeldReplicas reads T(2) = 3.15 s at a p90 of
+// 2.8 s and 2.95 s at 2.6 s: without the band the hold went 3, 2, 3, 2 on
+// alternate cycles, a count priced 2 % inside the target. Held at 3, 2 must
+// clear the policy's margin (0.70 / 0.85 of 3 s, 2.47 s), which neither
+// reading does, so it stays at 3.
+func TestPrefillTTFTHold_NoiseAtTheTargetDoesNotMoveIt(t *testing.T) {
+	r := rand.New(rand.NewPCG(1, 2))
+	rig := newPropRig()
+	rig.policy = holdPolicy(3 * time.Second)
+	cycle := 0
+	rig.input = func(in *domain.AnalyzerInput) {
+		in.RouterLatency = holdRouterAt(50)
+		if cycle%2 == 1 {
+			in.RouterLatency = holdRouterAt(75)
+		}
+	}
+	var held []int
+	for ; cycle < 12; cycle++ {
+		res, err := rig.analyze(belowTheKneeCycle(r, 5, 4, 0.25), belowTheKneeStates(5), 4, propCycle)
+		if err != nil {
+			t.Fatal(err)
+		}
+		held = append(held, res.RoleTTFTHold[domain.RolePrefill])
+	}
+	for i, n := range held {
+		if n != 3 {
+			t.Fatalf("cycle %d: the hold is %d, want 3 on every cycle; by cycle %v", i, n, held)
+		}
+	}
+}
+
+// The band holds a count, not a floor: a measured TTFT that falls far enough
+// lets the hold go lower, and one that misses the target raises it at once.
+func TestPrefillTTFTHold_TheBandLetsARealMoveThrough(t *testing.T) {
+	r := rand.New(rand.NewPCG(1, 2))
+	rig := newPropRig()
+	rig.policy = holdPolicy(3 * time.Second)
+	router := holdRouterAt(50)
+	rig.input = func(in *domain.AnalyzerInput) { in.RouterLatency = router }
+	at := func() int {
+		t.Helper()
+		res, err := rig.analyze(belowTheKneeCycle(r, 5, 4, 0.25), belowTheKneeStates(5), 4, propCycle)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.RoleTTFTHold[domain.RolePrefill]
+	}
+	if n := at(); n != 3 {
+		t.Fatalf("at a p90 of 2.8 s the hold is %d, want 3", n)
+	}
+	// A p90 of 1.9 s: T(2) = 2.25 s, under 2.47 s.
+	router = &domain.RouterLatency{WindowSeconds: 60, TTFTBuckets: []domain.LatencyBucket{
+		{UpperBound: 1, Rate: 0}, {UpperBound: 2, Rate: 100}, {UpperBound: math.Inf(1), Rate: 100}}}
+	if n := at(); n != 2 {
+		t.Errorf("at a p90 of 1.9 s the hold is %d, want 2", n)
+	}
+	// Back at 2.8 s, T(2) = 3.15 s misses the target: held at 3 again.
+	router = holdRouterAt(50)
+	if n := at(); n != 3 {
+		t.Errorf("back at a p90 of 2.8 s the hold is %d, want 3", n)
+	}
+}

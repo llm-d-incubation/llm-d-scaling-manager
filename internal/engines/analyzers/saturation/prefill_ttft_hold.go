@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"math"
 	"slices"
+	"time"
 
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/config"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/domain"
@@ -38,11 +39,46 @@ import (
 // gives a job of mean size. The hold is the smallest n at or under n0 whose
 // T(n) meets the target, and n0 itself where the measured TTFT already misses
 // it: the floor and occupancy may still order more, the hold only keeps the
-// role from shrinking below it. Nothing is held without a TTFT objective, a
-// router TTFT histogram, or a prefill row with its rate, time and ranks: the
+// role from shrinking below it.
+//
+// Under the count it held last cycle (none on the first), a count must meet
+// the target with the policy's own margin, scaleDown / scaleUp of it (0.82 at
+// 0.70 / 0.85): the band the composite keeps a count in, read on the TTFT.
+// At or over it the target alone holds. Without the band the hold followed
+// the measurement's noise: replayed on a recorded P/D hour at a 3.1 s p90
+// target, T(2) read 3.01 to 3.09 s from one cycle to the next and the hold
+// moved between 2 and 3 on it, under the planner's minimum of 3, on a count
+// priced 0.3 to 3 % inside the target. A count once held is left only when
+// its T misses the target, or when a lower one clears the margin.
+//
+// Nothing is held without a TTFT objective, a router TTFT histogram, or a
+// prefill row with its rate, time and ranks: the
 // figures stand as before. It never orders a replica the running fleet does
 // not have, so it cannot overshoot; and it moves with the measurement each
 // cycle, so a fleet scaled down to the hold re-anchors there.
+
+// prefillTTFTMemo is the count a model's TTFT hold held prefill at last
+// cycle, and when (SaturationAnalyzer.prefillTTFTHeld).
+type prefillTTFTMemo struct {
+	n    int
+	seen time.Time
+}
+
+// lastPrefillTTFTHold is the count the model's TTFT hold held prefill at last
+// cycle; 0 for none.
+func (a *SaturationAnalyzer) lastPrefillTTFTHold(namespace, modelID string) int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.prefillTTFTHeld[namespace+"|"+modelID].n
+}
+
+// notePrefillTTFTHold remembers n as the count the model's TTFT hold held
+// prefill at this cycle.
+func (a *SaturationAnalyzer) notePrefillTTFTHold(namespace, modelID string, n int) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.prefillTTFTHeld[namespace+"|"+modelID] = prefillTTFTMemo{n: n, seen: a.now()}
+}
 
 // prefillHold is the hold priced for one cycle: n replicas, from what.
 type prefillHold struct {
@@ -53,8 +89,10 @@ type prefillHold struct {
 }
 
 // prefillTTFTHold prices the hold on in's prefill rows (rolesByVariant names
-// the roles) against cfg's TTFT objective. ok is false where nothing is held.
-func prefillTTFTHold(in domain.AnalyzerInput, cfg *config.ScalingPolicy, rolesByVariant map[string]string) (prefillHold, bool) {
+// the roles) against cfg's TTFT objective; last is the count it held last
+// cycle (0 for none), under which a count needs the policy's margin. ok is
+// false where nothing is held.
+func prefillTTFTHold(in domain.AnalyzerInput, cfg *config.ScalingPolicy, rolesByVariant map[string]string, last int) (prefillHold, bool) {
 	if cfg == nil || cfg.SLO == nil || cfg.SLO.TTFT == nil || in.RouterLatency == nil {
 		return prefillHold{}, false
 	}
@@ -95,17 +133,34 @@ func prefillTTFTHold(in domain.AnalyzerInput, cfg *config.ScalingPolicy, rolesBy
 		return h, true
 	}
 	k := -math.Log(1 - q)
+	from := min(last, running)
+	margin := releaseMargin(cfg)
 	for n := 1; n < running; n++ {
 		rho := busy * float64(running) / float64(n)
 		if !(rho < 1) {
 			continue
 		}
-		if t := measured + k*inEngine*((1-busy)/(1-rho)-1); t <= target {
+		limit := target
+		if n < from {
+			limit = target * margin
+		}
+		if t := measured + k*inEngine*((1-busy)/(1-rho)-1); t <= limit {
 			h.n, h.at = n, t
 			break
 		}
 	}
 	return h, true
+}
+
+// releaseMargin is the share of the TTFT target a count under the one held
+// must meet: the policy's scale-down boundary over its scale-up threshold
+// (saturation's), 1 where they do not make a ratio under 1.
+func releaseMargin(cfg *config.ScalingPolicy) float64 {
+	up, down := cfg.AnalyzerThresholds(domain.SaturationAnalyzerName)
+	if m := down / up; m > 0 && m < 1 {
+		return m
+	}
+	return 1
 }
 
 // bucketQuantile is the q-quantile of a cumulative latency histogram, by

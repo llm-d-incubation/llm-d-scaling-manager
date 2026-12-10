@@ -1415,7 +1415,9 @@ func (c *cycle) applyFloorAndHolds(caps []capacity.ReplicaCapacity, d demandPart
 	// meets the policy's objective (prefill_ttft_hold.go). Not while the role
 	// is held above: a held role releases nothing anyway.
 	if _, isHeld := held[domain.RolePrefill]; !isHeld && d.roleDemand != nil {
-		if h, ok := prefillTTFTHold(c.input, c.cfg, c.rolesByVariant); ok {
+		last := c.a.lastPrefillTTFTHold(c.input.Namespace, c.input.ModelID)
+		if h, ok := prefillTTFTHold(c.input, c.cfg, c.rolesByVariant, last); ok {
+			c.a.notePrefillTTFTHold(c.input.Namespace, c.input.ModelID, h.n)
 			_, scaleDown := c.cfg.AnalyzerThresholds(domain.SaturationAnalyzerName)
 			if moved := holdPrefillAtTTFT(d.roleDemand, d.variants, scaleDown, h); moved > 0 {
 				total += moved

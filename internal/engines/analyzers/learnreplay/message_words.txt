@@ -3053,6 +3053,7 @@ prefillPods
 prefillReadySupply
 prefillRefused
 prefillStepsPerToken
+prefillTTFTHeld
 prefillWork
 prefix
 prefix-cache-scorer
