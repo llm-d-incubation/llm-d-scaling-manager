@@ -23,11 +23,11 @@ capacity            req/s     out tok/s   in system   bound by
   decode knee       63.96     12791       unbounded   decode fit top at fill 0.597
                     OUTSIDE VALIDATED REGION (--assume-vp stated, which the run did not price)
   fleet knee        49.97     9993        unbounded   prefill
-  operating (0.85)  42.48     8494        76          0.85 x fleet knee (scaleUpThreshold)
+  operating (0.85)  42.48     8494        77          0.85 x fleet knee (scaleUpThreshold)
   max at SLO        36.60     7319        48          TTFT p90, end to end
 SLO vs load        r/s    TTFT p50/90 ms  TPOT mean/p90 ms           e2e mean (sum)  in system (mean)
   50% of knee      24.99  152.2/621.8     3.35/TPOT bucket too wide  0.91 s          23
-  80% of knee      39.98  405.0/1552.0    4.91/TPOT bucket too wide  1.54 s          61
+  80% of knee      39.98  405.0/1552.0    4.93/TPOT bucket too wide  1.54 s          61
   100% of knee     49.97  saturated       7.14/TPOT bucket too wide  saturated       unbounded
   load seen (40%)  20.00  118.5/539.0     3.03/TPOT bucket too wide  0.81 s          16
   condition: kappa 7.9 at the decode knee, past 4: a 1% error in the ITL line's slope moves the fill there about kappa% and the TPOT as much or more, so these figures rest mostly on the slope

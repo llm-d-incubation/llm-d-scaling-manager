@@ -363,8 +363,11 @@ type VariantState struct {
 	// llm-d-incubation/llm-d-scaling-manager#286). 0 with no floor, or where
 	// a reading's count was not read. BelowBandByCount is the floor kept by
 	// those sequences (whatif.BelowBand.ByCount), the zero Model where it was
-	// not read.
+	// not read. BelowBandMostSequences is the most sequences a replica ran
+	// in those readings (whatif.BelowBand.MostSequences), 0 where
+	// BelowBandLeastSequences is.
 	BelowBandLeastSequences float64
+	BelowBandMostSequences  float64
 	BelowBandByCount        itl.Model
 	// BusiestRankFill says the line, its readings, its band and its rows are
 	// read at the variant's busiest engine rank, not the mean over its ranks:
@@ -1407,7 +1410,7 @@ func newStatesReader(opts *Options, ns, model string, cycle int, early func(n in
 				sn.fit[v.Variant] = lines.fitRows(v)
 				itlSec, fill := lines.leastBelowBand(v.Variant)
 				least, byCount := lines.belowBandLeastSequences(v.Variant)
-				sn.below[v.Variant] = belowBand{itlSec: itlSec, fill: fill, least: least, byCount: byCount}
+				sn.below[v.Variant] = belowBand{itlSec: itlSec, fill: fill, least: least, most: lines.belowBandMostSequences(v.Variant), byCount: byCount}
 				sn.ratios[v.Variant] = lines.busiestRatio(v.Variant)
 				sn.maxFill[v.Variant] = lines.maxFill[v.Variant]
 				sn.sequences[v.Variant] = lines.sequenceLineOf(v.Variant, seqAxis, rowWeighted)
@@ -1438,6 +1441,7 @@ func newStatesReader(opts *Options, ns, model string, cycle int, early func(n in
 			b := sn.below[s.Variants[i].Variant]
 			s.Variants[i].BelowBandITL, s.Variants[i].BelowBandFill = b.itlSec, b.fill
 			s.Variants[i].BelowBandLeastSequences, s.Variants[i].BelowBandByCount = b.least, b.byCount
+			s.Variants[i].BelowBandMostSequences = b.most
 			s.Variants[i].BusiestRankRatio = sn.ratios[s.Variants[i].Variant]
 			s.Variants[i].MaxFill = sn.maxFill[s.Variants[i].Variant]
 			s.Variants[i].SequenceLine = sn.sequences[s.Variants[i].Variant]
@@ -1467,6 +1471,7 @@ func newStatesReader(opts *Options, ns, model string, cycle int, early func(n in
 			st.Variants[i].FitRows = lines.fitRows(st.Variants[i])
 			st.Variants[i].BelowBandITL, st.Variants[i].BelowBandFill = lines.leastBelowBand(st.Variants[i].Variant)
 			st.Variants[i].BelowBandLeastSequences, st.Variants[i].BelowBandByCount = lines.belowBandLeastSequences(st.Variants[i].Variant)
+			st.Variants[i].BelowBandMostSequences = lines.belowBandMostSequences(st.Variants[i].Variant)
 			st.Variants[i].BusiestRankRatio = lines.busiestRatio(st.Variants[i].Variant)
 			st.Variants[i].MaxFill = lines.maxFill[st.Variants[i].Variant]
 			st.Variants[i].SequenceLine = lines.sequenceLineOf(st.Variants[i].Variant, seqAxis, rowWeighted)

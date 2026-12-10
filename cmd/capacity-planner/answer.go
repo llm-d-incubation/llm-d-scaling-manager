@@ -1027,7 +1027,7 @@ func (f *answerFlags) decodeVariants(st *learnreplay.State) ([]pricedVariant, er
 			// A typed B is a guess: the line is not read below the band from
 			// it. A B from the floor puts the line through the floor itself.
 			BelowBand: whatif.BelowBand{Read: !pv.itlB.Applied || pv.itlB.Source == itlBFromFloor, LeastITL: vs.BelowBandITL,
-				LeastSequences: vs.BelowBandLeastSequences, ByCount: vs.BelowBandByCount},
+				LeastSequences: vs.BelowBandLeastSequences, MostSequences: vs.BelowBandMostSequences, ByCount: vs.BelowBandByCount},
 			AssumedB: pv.itlB.Applied,
 			// The line's own error on its window's readings: a TPOT target
 			// within it of the floor is refused (TargetNearFloor), as the

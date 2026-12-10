@@ -121,7 +121,7 @@
           },
           "slots": 222,
           "waitProbability": {
-            "value": 0.48191422978955556
+            "value": 0.48193533728562404
           },
           "kvPull": {
             "utilization": 1.2550919713135922,
@@ -246,11 +246,11 @@
           }
         },
         "maxAtSLO": {
-          "value": 29.72322968218624,
+          "value": 29.723229659691967,
           "unit": "r/s",
           "sensitivity": {
-            "lo": 29.09404524677979,
-            "hi": 29.910421840142295
+            "lo": 29.094045239808175,
+            "hi": 29.91042180956105
           },
           "boundBy": [
             "TTFT p90, end to end"
@@ -267,23 +267,23 @@
             "AssumedA",
             "LineNearGate"
           ],
-          "outputTokensPerSecond": 5944.279691678497,
+          "outputTokensPerSecond": 5944.279687179919,
           "binds": "TTFT p90, end to end",
           "concurrency": {
             "fleet": {
-              "value": 55.76593278795417,
+              "value": 56.80345687582727,
               "unit": "requests"
             },
             "prefill": {
-              "value": 2.9330780297251082,
+              "value": 2.9330780242500616,
               "unit": "requests"
             },
             "decode": {
-              "value": 34.09780713535804,
+              "value": 35.14054536633551,
               "unit": "requests"
             },
             "decodePerPod": {
-              "value": 17.04890356767902,
+              "value": 17.570272683167754,
               "unit": "requests"
             }
           }
@@ -346,7 +346,7 @@
             "value": 0.003932728091146344,
             "unit": "s",
             "band": {
-              "lo": 0.0021770694155397244,
+              "lo": 0.0021863661282811096,
               "hi": 0.00817429792198699,
               "blocks": 31,
               "calibration": {
@@ -361,7 +361,7 @@
               }
             },
             "kappa": 0.7979552532834376,
-            "floor": 0.003072972705812775,
+            "floor": 0.0037518681625127873,
             "flags": [
               "BelowFittedBand",
               "LineNearGate",
@@ -428,7 +428,7 @@
               "value": 0.003932728091146344,
               "unit": "s",
               "band": {
-                "lo": 0.0021770694155397244,
+                "lo": 0.0021863661282811096,
                 "hi": 0.00817429792198699,
                 "blocks": 31,
                 "calibration": {
@@ -443,7 +443,7 @@
                 }
               },
               "kappa": 0.7979552532834376,
-              "floor": 0.003072972705812775,
+              "floor": 0.0037518681625127873,
               "flags": [
                 "BelowFittedBand",
                 "LineNearGate",
@@ -493,7 +493,7 @@
               }
             },
             "kappa": 2.4494678470211295,
-            "floor": 0.003072972705812775,
+            "floor": 0.006530103819589101,
             "flags": [
               "LineNearGate",
               "AssumedShape"
@@ -553,7 +553,7 @@
                 }
               },
               "kappa": 2.4494678470211295,
-              "floor": 0.003072972705812775,
+              "floor": 0.006530103819589101,
               "flags": [
                 "LineNearGate",
                 "AssumedShape"
@@ -601,7 +601,7 @@
                 "calibration": "class"
               }
             },
-            "floor": 0.003072972705812775,
+            "floor": 0.006530103819589101,
             "flags": [
               "LatencyAtLeast",
               "AnsweredRefusal",
@@ -663,7 +663,7 @@
                   "calibration": "class"
                 }
               },
-              "floor": 0.003072972705812775,
+              "floor": 0.006530103819589101,
               "flags": [
                 "LatencyAtLeast",
                 "AnsweredRefusal",
@@ -715,7 +715,7 @@
               }
             },
             "kappa": 6.508594996981164,
-            "floor": 0.003072972705812775,
+            "floor": 0.006530103819589101,
             "flags": [
               "LineNearGate",
               "AssumedShape"
@@ -782,7 +782,7 @@
                 }
               },
               "kappa": 6.508594996981164,
-              "floor": 0.003072972705812775,
+              "floor": 0.006530103819589101,
               "flags": [
                 "LineNearGate",
                 "AssumedShape"

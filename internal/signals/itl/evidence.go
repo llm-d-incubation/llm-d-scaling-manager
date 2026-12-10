@@ -78,6 +78,16 @@ func (e *Evidence) BelowBandByCount() (least float64, byCount Model) {
 	return BelowBandByCount(e.below, e.belowSequences)
 }
 
+// BelowBandSequences is BelowBandByCount with the most sequences a replica
+// ran in the readings below the band, as the package function
+// BelowBandSequences reads them. All three are zero on a nil Evidence.
+func (e *Evidence) BelowBandSequences() (least, most float64, byCount Model) {
+	if e == nil {
+		return 0, 0, Model{}
+	}
+	return BelowBandSequences(e.below, e.belowSequences)
+}
+
 // BelowBand is a copy of the readings below the band, oldest first, and of
 // the sequences each ran, index for index; both nil on a nil Evidence. It is
 // for tests and diagnostics outside the package: the estimates are read by

@@ -118,11 +118,13 @@ func TestLineSamples_TheFloorIsKeptByItsCount(t *testing.T) {
 	assert.InDelta(t, 0.010/36, byCount.A, 1e-12, "the slope through (4, 10 ms) and (40, 20 ms)")
 	assert.InDelta(t, 0.010-4*0.010/36, byCount.B, 1e-12)
 	assert.InDelta(t, 0.010, floorOf(l), 1e-15, "the floor itself is as before")
+	assert.InDelta(t, 40, l.belowBandMostSequences("dec"), 1e-12, "the most sequences read")
 
 	in := repeated(30, running(belowInput(0.010, 0.020), 4, 40))
 	in[20] = running(belowInput(0.010, 0.020), 4, -1)
 	least, byCount = noteCycles(lineT0, in...).belowBandLeastSequences("dec")
 	assert.Zero(t, least, "a count not read")
+	assert.Zero(t, noteCycles(lineT0, in...).belowBandMostSequences("dec"), "no most where no fewest")
 	assert.True(t, byCount.IsZero())
 
 	least, byCount = noteCycles(lineT0, repeated(30, running(belowInput(0.010, 0.011), 5, 6))...).belowBandLeastSequences("dec")

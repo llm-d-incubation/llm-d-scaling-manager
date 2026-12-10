@@ -63,11 +63,11 @@ func TestBelowBandOf_TheEvidencesEstimates(t *testing.T) {
 	}
 	got := BelowBandOf(&e)
 	p, ok := e.BelowBandPoint(math.Inf(1))
-	least, byCount := e.BelowBandByCount()
-	if !ok || got != (BelowBand{Read: true, LeastITL: p.ITLSec, LeastSequences: least, ByCount: byCount}) {
+	least, most, byCount := e.BelowBandSequences()
+	if !ok || got != (BelowBand{Read: true, LeastITL: p.ITLSec, LeastSequences: least, MostSequences: most, ByCount: byCount}) {
 		t.Errorf("got %+v, want the floor %v, %g sequences and %+v", got, p.ITLSec, least, byCount)
 	}
-	if !itl.ValidModel(got.ByCount.A, got.ByCount.B) || got.LeastSequences != 4 {
+	if !itl.ValidModel(got.ByCount.A, got.ByCount.B) || got.LeastSequences != 4 || got.MostSequences != 40 {
 		t.Errorf("premise: a floor by count through two counts, %+v", got)
 	}
 }

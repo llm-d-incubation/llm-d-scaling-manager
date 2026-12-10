@@ -112,16 +112,26 @@ func BelowBandPoint(readings []Observation) (Observation, bool) {
 // the Evidence a BelowBandKeeper keeps; the controller's TTFT decode leaves
 // whatif.Decode.BelowBand unset.
 func BelowBandByCount(readings []Observation, sequences []float64) (least float64, byCount Model) {
+	least, _, byCount = BelowBandSequences(readings, sequences)
+	return least, byCount
+}
+
+// BelowBandSequences is BelowBandByCount with the most sequences a replica
+// ran in readings beside the fewest (whatif.BelowBand.MostSequences): the
+// floor by count is a line through floors read between the two, and does
+// not stand for a count above the most any reading ran. most is 0 wherever
+// least is.
+func BelowBandSequences(readings []Observation, sequences []float64) (least, most float64, byCount Model) {
 	if _, ok := BelowBandPoint(readings); !ok || len(sequences) != len(readings) {
-		return 0, Model{}
+		return 0, 0, Model{}
 	}
 	least = math.Inf(1)
 	groups := map[float64][]Observation{}
 	for i, n := range sequences {
 		if !(n > 0) || math.IsInf(n, 0) {
-			return 0, Model{}
+			return 0, 0, Model{}
 		}
-		least = min(least, n)
+		least, most = min(least, n), max(most, n)
 		g := math.Floor(math.Log2(n))
 		groups[g] = append(groups[g], Observation{K: n, ITLSec: readings[i].ITLSec})
 	}
@@ -132,7 +142,7 @@ func BelowBandByCount(readings []Observation, sequences []float64) (least float6
 		}
 	}
 	byCount, _ = Fit(floors)
-	return least, byCount
+	return least, most, byCount
 }
 
 // FloorIntercept is the intercept B of the line through floor and the mean

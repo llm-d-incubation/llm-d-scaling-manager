@@ -24,7 +24,7 @@ func zeroSixBFold1(kvPerRequest, outputTokens float64) Decode {
 		ReplicaCap:     256,
 		Replicas:       2,
 		Tier:           TierHeld,
-		BelowBand: BelowBand{Read: true, LeastITL: 0.002375, LeastSequences: 14.727,
+		BelowBand: BelowBand{Read: true, LeastITL: 0.002375, LeastSequences: 14.727, MostSequences: 111,
 			ByCount: itl.Model{A: 4.0969367219560485e-05, B: 0.0017510469056899467}},
 	}
 }

@@ -149,10 +149,11 @@ func (l *lineSamples) leastBelowBand(variant string) (itlSec, fill float64) {
 
 // belowBand is a variant's floor below the band as a state reads it: the
 // floor and its fill (leastBelowBand), the fewest sequences its readings ran
-// and the floor kept by them (belowBandLeastSequences).
+// and the floor kept by them (belowBandLeastSequences), and the most
+// sequences they ran (belowBandMostSequences).
 type belowBand struct {
-	itlSec, fill, least float64
-	byCount             itl.Model
+	itlSec, fill, least, most float64
+	byCount                   itl.Model
 }
 
 // belowBandLeastSequences is the fewest sequences a replica ran in the
@@ -161,6 +162,14 @@ type belowBand struct {
 // itl.BelowBandByCount reads them; a reading's count is itl.RowSequences.
 func (l *lineSamples) belowBandLeastSequences(variant string) (least float64, byCount itl.Model) {
 	return l.below.Evidence(variant).BelowBandByCount()
+}
+
+// belowBandMostSequences is the most sequences a replica ran in those
+// readings (whatif.BelowBand.MostSequences), as itl.BelowBandSequences reads
+// them; 0 where the fewest is.
+func (l *lineSamples) belowBandMostSequences(variant string) float64 {
+	_, most, _ := l.below.Evidence(variant).BelowBandSequences()
+	return most
 }
 
 // rows is the variant's rows, of all three.

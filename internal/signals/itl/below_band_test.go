@@ -461,6 +461,9 @@ func TestBelowBandByCount(t *testing.T) {
 	if math.Abs(byCount.A-wantA) > 1e-12 || math.Abs(byCount.B-(0.010-4*wantA)) > 1e-12 {
 		t.Errorf("by count %+v, want the line through (4, 10 ms) and (40, 20 ms)", byCount)
 	}
+	if l, most, m := BelowBandSequences(obs, seqs); l != least || most != 40 || m != byCount {
+		t.Errorf("sequences %g to %g, %+v; want 4 to 40 and the same line", l, most, m)
+	}
 
 	seqs[20] = 0
 	if least, byCount := BelowBandByCount(obs, seqs); least != 0 || !byCount.IsZero() {

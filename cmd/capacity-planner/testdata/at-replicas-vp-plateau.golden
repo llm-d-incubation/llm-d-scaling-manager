@@ -28,7 +28,7 @@ capacity            req/s     out tok/s   in system   bound by
                     OUTSIDE VALIDATED REGION (prefill speed from the occupancy plateau, experimental and never validated)
   operating (0.85)  >=34.16   6831        unbounded   0.85 x fleet knee (scaleUpThreshold); at least: V_P is a lower bound
                     OUTSIDE VALIDATED REGION (prefill speed from the occupancy plateau, experimental and never validated)
-  max at SLO        29.04     5808        53          TTFT p90, end to end
+  max at SLO        29.04     5808        54          TTFT p90, end to end
                     OUTSIDE VALIDATED REGION (prefill speed from the occupancy plateau, experimental and never validated)
 SLO vs load         r/s    TTFT p50/90 ms           TPOT mean/p90 ms            e2e mean (sum)           in system (mean)
   50% of knee       20.09  158.2/748.5              3.76/TPOT bucket too wide   1.04 s                   21

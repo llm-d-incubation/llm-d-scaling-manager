@@ -8,7 +8,7 @@ cell = TTFT p90 ms / TPOT mean ms @ the rate priced, r/s; - refused (the shape's
 mark = the SLO (TTFT p90 2000.0 ms (asked), TPOT mean 30.0 ms (asked)) at that rate: ok met, MISS missed, MISS* missed past the prefill flow-control onset (the router queues) though the figure is within, SAT saturated, ? not judged
 summary                     50%                80%                 5r/s              seen               seen x1.2
   measured                  737/3.9 @21.32 ok  -/7.5 @34.11 SAT    388/2.4 @5.00 ok  -/16.4 @41.64 SAT  -/19.5 @49.97 SAT
-  1k/1k EXTRAPOLATED        139/3.7 @20.34 ok  158/6.4 @32.54 ok   128/3.1 @5.00 ok  -/12.3 @41.64 SAT  -/12.3 @49.97 SAT
+  1k/1k EXTRAPOLATED        139/6.5 @20.34 ok  158/6.5 @32.54 ok   128/3.2 @5.00 ok  -/12.3 @41.64 SAT  -/12.3 @49.97 SAT
   16k/200/0.3 EXTRAPOLATED  725/3.9 @10.46 ok  1344/7.5 @16.73 ok  567/2.8 @5.00 ok  -/19.1 @41.64 SAT  -/19.1 @49.97 SAT
 verdicts
   measured                  UNDER-PROVISIONED: at the p95 less counting noise load of 41.6 r/s, the fleet runs past its operating point of 36.2 r/s (0.85 of its 42.6 r/s knee); needs 3 prefill + 3 decode (has 2 + 2), 5 decode if the decode knee reads 99% high; the same at f 1 to 1.5 (prefill f 1 assumed at 3 pods).
@@ -33,7 +33,7 @@ capacity            req/s     out tok/s   in system   bound by
                     OUTSIDE VALIDATED REGION (--assume-vp stated, which the run did not price)
   fleet knee        42.64     8527        unbounded   decode
   operating (0.85)  36.25     7248        unbounded   0.85 x fleet knee (scaleUpThreshold)
-  max at SLO        29.72     5944        56          TTFT p90, end to end
+  max at SLO        29.72     5944        57          TTFT p90, end to end
 SLO vs load              r/s    TTFT p50/90 ms  TPOT mean/p90 ms            e2e mean (sum)  in system (mean)
   50% of knee            21.32  131.8/737.0     3.93/TPOT bucket too wide   1.07 s          23
   80% of knee            34.11  saturated       7.55/TPOT bucket too wide   saturated       unbounded
@@ -64,9 +64,9 @@ capacity            req/s     out tok/s   in system   bound by
   operating (0.85)  34.58     35409       261         0.85 x fleet knee (scaleUpThreshold)
   max at SLO        39.34     40286       446         TTFT p90, end to end
 SLO vs load              r/s    TTFT p50/90 ms  TPOT mean/p90 ms            e2e mean (sum)  in system (mean)
-  50% of knee            20.34  99.6/138.6      3.71/TPOT bucket too wide   3.91 s          80
-  80% of knee            32.54  117.2/157.7     6.39/TPOT bucket too wide   6.66 s          217
-  5r/s                   5.00   91.0/127.9      3.07/TPOT bucket too wide   3.25 s          16
+  50% of knee            20.34  99.6/138.6      6.53/TPOT bucket too wide   6.79 s          138
+  80% of knee            32.54  117.2/157.7     6.53/TPOT bucket too wide   6.81 s          222
+  5r/s                   5.00   91.0/127.9      3.21/TPOT bucket too wide   3.39 s          17
   load seen (102%)       41.64  saturated       12.29/TPOT bucket too wide  saturated       unbounded
   load seen x1.2 (123%)  49.97  saturated       12.29/TPOT bucket too wide  saturated       unbounded
   condition: kappa 4.6 at the decode knee, past 4: a 1% error in the ITL line's slope moves the fill there about kappa% and the TPOT as much or more, so these figures rest mostly on the slope

@@ -163,7 +163,14 @@ type BelowBand struct {
 	// floor, flagged all the same. The flag is set only where the floor
 	// holds the figure up: a TPOT the line reads above it is the line's.
 	LeastSequences float64
-	ByCount        itl.Model
+	// MostSequences is the most sequences a replica ran in those readings:
+	// ByCount is read between the two, and above MostSequences it is read at
+	// MostSequences, held flat as LeastITL is above the fewest, for a line
+	// through floors does not say how a replica steps at a count no reading
+	// ran. 0 is unknown, and ByCount then raises no floor above
+	// LeastSequences.
+	MostSequences float64
+	ByCount       itl.Model
 }
 
 // BelowBandOf is the floor below the band e's readings give, read (Read):
@@ -180,7 +187,7 @@ func BelowBandOf(e *itl.Evidence) BelowBand {
 	if p, ok := e.BelowBandPoint(math.Inf(1)); ok {
 		b.LeastITL = p.ITLSec
 	}
-	b.LeastSequences, b.ByCount = e.BelowBandByCount()
+	b.LeastSequences, b.MostSequences, b.ByCount = e.BelowBandSequences()
 	return b
 }
 
@@ -317,7 +324,9 @@ func (d Decode) lowestFill() float64 {
 // floor reads above LeastITL: a replica running more sequences steps
 // slower, and the engines' own floors by count say by how much, so the
 // floor rises with the count, never above the line at the band's bottom
-// (LowestFill). Under them it is LowestFill at the floor kept by count at
+// (LowestFill). The floor by count is read no higher than the most
+// sequences its readings ran (BelowBand.MostSequences) and held flat above
+// them; with that count unknown it raises nothing. Under them it is LowestFill at the floor kept by count at
 // k's own sequences, never above LeastITL; a floor by count that reads no
 // positive ITL there holds nothing up, and the line is read from its
 // intercept, fill 0, as it is under any floor below B. extrapolated
@@ -331,8 +340,8 @@ func (d Decode) lowestFillAt(k float64) (fill float64, extrapolated bool) {
 	}
 	n := CappedSequences(k, d.CapacityTokens, d.KVPerRequest, float64(d.ReplicaCap))
 	if !(n < least) {
-		if m := d.BelowBand.ByCount; itl.ValidModel(m.A, m.B) {
-			if f := m.A*n + m.B; Finite(f) && f > d.BelowBand.LeastITL {
+		if m, most := d.BelowBand.ByCount, d.BelowBand.MostSequences; itl.ValidModel(m.A, m.B) && most > 0 && Finite(most) {
+			if f := m.A*min(n, most) + m.B; Finite(f) && f > d.BelowBand.LeastITL {
 				return LowestFill(d.Band, d.Tier, d.Line, f), false
 			}
 		}
