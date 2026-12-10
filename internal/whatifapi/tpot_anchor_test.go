@@ -141,7 +141,7 @@ func TestBucketTPOTScale_OnlyUnderTheKnee(t *testing.T) {
 	// 2 decode replicas, steps s times as long: a knee of 24/s r/s, a mean
 	// TPOT of 5s ms over 1 - rate/knee.
 	bucket := func(rates ...float64) []SeriesSample {
-		var out []SeriesSample
+		out := make([]SeriesSample, 0, len(rates))
 		for i, r := range rates {
 			out = append(out, SeriesSample{At: time.Unix(int64(60*i), 0), Rate: r, Prefill: 1, Decode: 2})
 		}
