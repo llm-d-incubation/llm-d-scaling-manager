@@ -1186,7 +1186,6 @@ crash-looping
 create
 created
 creation
-crept
 critical
 cross-day
 crossed
@@ -1460,6 +1459,7 @@ enforces
 engine
 engine-agnostic
 engine-prefill-timing
+engine-published-band
 engine-roles-from-signals
 engineMeasured
 engineParams
@@ -2015,6 +2015,7 @@ k2-batch-held-at-itl-target
 k2-compute
 k2-decision
 k2-decode-budget-at-computed-prompt
+k2-derived-median-alone
 k2-derived-window-median
 k2-first-reading-waits-for-a-second
 k2-held-dropped

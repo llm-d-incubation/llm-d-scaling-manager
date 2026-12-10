@@ -1402,6 +1402,12 @@ var earlierSeams = withMoves(k2DerivedWindowSeamMoves, withMoves(kvAboveContextS
 	// no learner golden moves. Its unit tests hold it.
 	saturation.SwitchStartKeepsAdmittedStarts: nil,
 
+	// The windowed derived k2 at the window's median alone, without the
+	// lower-of rule's fall window (saturation.SwitchK2DerivedMedianAlone):
+	// off from the constructor, so every golden replay runs it off, and off
+	// alone from all on moves nothing. Its unit tests hold it (heldBy).
+	saturation.SwitchK2DerivedMedianAlone: nil,
+
 	// f at an unlearned prefill pod count read across counts, off in
 	// production (whatif.DefaultImbalanceAcrossCounts), and the KV pull's
 	// work read from each decode row at its request rate (issue
@@ -2978,6 +2984,12 @@ var heldBy = map[string][]heldTest{
 	// refusals on, read at once off).
 	saturation.SwitchK2WaitsAfterRollout: {
 		{"../saturation", "TestK2Rollout_ANewRevisionWaitsAWindow"},
+	},
+	// Each runs the switch on and off and asserts both (the window's median
+	// on; the lower-of rule's price off).
+	saturation.SwitchK2DerivedMedianAlone: {
+		{"../saturation", "TestK2DerivedMedianAlone_ASwingingReadingIsPricedAtTheWindowsMedian"},
+		{"../saturation", "TestK2DerivedMedianAlone_AFallingK2WaitsForTheMedian"},
 	},
 	// ev-shindin/llm-scaling-manager#481: each runs the switch on and off through Analyze and asserts both.
 	throughput.SwitchITLRolloutGuard: {

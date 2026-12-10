@@ -379,6 +379,9 @@ type Engine struct {
 	// the constructor, so an unlabelled variant reads both as before; a
 	// replay or a test turns it on (SetSwitchesForReplay).
 	rolesFromSignals bool
+	// publishedBand is SwitchPublishedBand (sticky_scale_down.go): off from
+	// the constructor; a replay or a test turns it on.
+	publishedBand bool
 	// roles is each unlabelled variant's last role its engine signals
 	// decided, and each labelled one's last disagreement, while
 	// rolesFromSignals is on (role_signals.go). Built on first use.
@@ -2510,11 +2513,16 @@ func (e *Engine) applySaturationDecisions(
 		// so "a descent in flight" (published below running) would be true
 		// for as long as it is passive, and the hold would pin its would-be
 		// count to an old figure.
-		if hasDecision && sticky && !e.variantPassive(va.Namespace, va.GetScaleTargetName()) {
+		//
+		// The band (SwitchPublishedBand) holds a passive variant too: its
+		// published value is the suggestion, which the band anchored at the
+		// running count does not hold while nothing follows it.
+		if hasDecision && (e.publishedBand || sticky) {
+			passive := e.variantPassive(va.Namespace, va.GetScaleTargetName())
 			p, at, ok := published(va.Namespace, va.GetScaleTargetName())
 			var held bool
-			if decision, held = scalingpolicy.HoldPublishedScaleDown(decision, p, at, ok, e.stickyAge(), time.Now()); held {
-				logger.Info("holding the published scale-down against a fresh target that crept back up",
+			if decision, held = e.holdPublished(decision, p, at, ok, sticky, passive, time.Now()); held {
+				logger.Info("holding the published count against a fresh target",
 					"variant", vaName, "published", p, "current", decision.CurrentReplicas,
 					"reason", decision.LastStep().Reason)
 			}

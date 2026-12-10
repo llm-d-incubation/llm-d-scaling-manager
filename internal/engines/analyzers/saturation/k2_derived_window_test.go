@@ -204,3 +204,66 @@ func minMax(v []int64) (lo, hi int64) {
 	}
 	return lo, hi
 }
+
+// newMedianAloneRig is newWindowRig with the window on and
+// SwitchK2DerivedMedianAlone set to alone.
+func newMedianAloneRig(t *testing.T, alone bool) *windowRig {
+	t.Helper()
+	r := newWindowRig(t, true)
+	require.NoError(t, r.a.SetSwitchesForReplay(map[string]bool{SwitchK2DerivedMedianAlone: alone}))
+	return r
+}
+
+// Off from the constructor, and a name the replay accepts.
+func TestK2DerivedMedianAlone_OffFromTheConstructor(t *testing.T) {
+	assert.False(t, NewSaturationAnalyzer(capacity.NewStore()).k2DerivedMedianAlone)
+	assert.Contains(t, ReplaySwitchNames(), SwitchK2DerivedMedianAlone)
+}
+
+// The swinging reading of the window's own test: with the median alone,
+// every cycle is the window's robust median of the cycles before it, a dip
+// of the last minute not followed, and the price moves less than with the
+// lower-of rule (the negative control, the switch off).
+func TestK2DerivedMedianAlone_ASwingingReadingIsPricedAtTheWindowsMedian(t *testing.T) {
+	prompts := []float64{80_000, 60_000, 100_000, 70_000, 90_000, 60_000, 100_000, 80_000, 75_000, 95_000, 65_000, 85_000}
+	raw, lowerOf, alone := newWindowRig(t, false), newMedianAloneRig(t, false), newMedianAloneRig(t, true)
+	rawK2, lowK2, aloneK2 := make([]int64, 0, len(prompts)), make([]int64, 0, len(prompts)), make([]int64, 0, len(prompts))
+	for _, p := range prompts {
+		rawK2 = append(rawK2, raw.price(t, p).ComputeBoundCapacity)
+		lowK2 = append(lowK2, lowerOf.price(t, p).ComputeBoundCapacity)
+		aloneK2 = append(aloneK2, alone.price(t, p).ComputeBoundCapacity)
+	}
+	for i := range aloneK2 {
+		assert.Equal(t, robustMedian(rawK2[:max(i, 1)]), aloneK2[i], "cycle %d: the window's median of the cycles before", i)
+	}
+	lo, hi := minMax(lowK2[4:])
+	aLo, aHi := minMax(aloneK2[4:])
+	assert.Less(t, float64(aHi)/float64(aLo), float64(hi)/float64(lo), "alone swings less than the lower-of rule: %v against %v", aloneK2, lowK2)
+	assert.GreaterOrEqual(t, slices.Min(aloneK2[4:]), slices.Min(lowK2[4:]), "and never prices under it at its low edge")
+}
+
+// A falling k2 is followed as a rising one is: once the new reading holds
+// half the window, not on the cycle it falls (the lower-of rule's, the
+// negative control).
+func TestK2DerivedMedianAlone_AFallingK2WaitsForTheMedian(t *testing.T) {
+	const before, after = 78_000, 60_000
+	off, lowerOf, alone := newWindowRig(t, false), newMedianAloneRig(t, false), newMedianAloneRig(t, true)
+	for range 40 {
+		off.price(t, before)
+		lowerOf.price(t, before)
+		alone.price(t, before)
+	}
+	off.price(t, before)
+	lowerOf.price(t, before)
+	alone.price(t, before)
+	low := off.price(t, after).ComputeBoundCapacity
+	assert.Equal(t, low, lowerOf.price(t, after).ComputeBoundCapacity, "the lower-of rule follows the fall at once")
+	half := int(K2DerivedWindow / 2 / (15 * time.Second))
+	lag := 0
+	for alone.price(t, after).ComputeBoundCapacity > low {
+		lag++
+		require.Less(t, lag, 2*half, "the price never reached the new reading")
+	}
+	assert.GreaterOrEqual(t, lag, half-1, "a fall is smoothed for about half the window")
+	assert.LessOrEqual(t, lag, half+1, "and no longer")
+}
