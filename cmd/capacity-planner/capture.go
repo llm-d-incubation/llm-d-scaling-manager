@@ -79,6 +79,10 @@ type captureFlags struct {
 	// goes through one session.
 	grafana, grafanaDataSource string
 	grafanaClient              *http.Client
+	// grafanaKnown, serve's, is the file the data source resolveGrafana
+	// found is kept in, and read back from where the Grafana session is
+	// refused at start (knownDataSources); empty keeps none.
+	grafanaKnown string
 }
 
 func runCapture(ctx context.Context, args []string, out, warn io.Writer) error {

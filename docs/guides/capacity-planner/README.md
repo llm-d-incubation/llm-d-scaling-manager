@@ -334,8 +334,12 @@ on one file follow each other's rotations.
 it expired or was logged out. The panel says
 `Grafana session ended: paste a fresh cookie`. Sign in to Grafana again, copy
 the new `grafana_session` value, paste it into the file, and press Retry:
-`serve` reads the file again, so there is nothing to restart. The planner
-does not log in by itself. A Grafana service-account token
+`serve` reads the file again, so there is nothing to restart. This holds
+when the session has already ended as `serve` starts, too: it starts on the
+Grafana data source it found last time (kept in its cache directory, names
+only), and the panel shows the same message. Only a first start, with
+`--no-cache` or nothing found before, stops and asks you to start again
+after the paste. The planner does not log in by itself. A Grafana service-account token
 (`--bearer-token-file`, with `--grafana` as above) never rotates and does not
 end with your browser session: use one for a panel that runs for days.
 

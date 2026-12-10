@@ -151,7 +151,7 @@ func runServe(ctx context.Context, args []string, out, warn io.Writer) error {
 	f.tpotFit.register(fs)
 	fs.StringVar(&f.experimentalTPOT, experimentalTPOTFlag, "", "price every backtest, and the main view's TPOT p90 and p95 (plan, size, report), with the experimental per-request TPOT distribution, as if each asked for tpotModel "+whatif.TPOTRenewalLognormal+": "+experimentalTPOTUsage)
 	fs.StringVar(&f.cacheDir, "cache-dir", "", "where the Prometheus windows read are kept, so that a restart reads only the cycles since: "+
-		"owner-only files holding the cluster's metrics as read, never a cookie or token; default capacity-planner/windows in the user's cache directory")
+		"owner-only files holding the cluster's metrics as read, and with --grafana the data source found (so a start on an ended session still serves), never a cookie or token; default capacity-planner/windows in the user's cache directory")
 	fs.BoolVar(&f.noCache, "no-cache", false, "keep no Prometheus window on disk: a restart reads every window in full")
 	fs.StringVar(&f.stateFile, "state-file", "", "a learned state saved with GET /v1/state/export, loaded at start so the live window starts warm: "+
 		"refused, with a line on stderr, when of another planner, Prometheus, model or fleet, or learned from more than 6h ago")
@@ -162,6 +162,7 @@ func runServe(ctx context.Context, args []string, out, warn io.Writer) error {
 		return err
 	}
 	f.inPod = inKubernetesPod()
+	f.window.grafanaKnown = f.knownDataSources()
 	if err := f.window.resolveGrafana(ctx, warn); err != nil {
 		return err
 	}

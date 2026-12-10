@@ -227,6 +227,24 @@ func writePrivateFile(path string, write func(io.Writer) error) (err error) {
 	return os.Rename(tmp.Name(), path)
 }
 
+// knownDataSources is the file serve keeps the Grafana data source it found
+// in (captureFlags.grafanaKnown), in the window cache directory, so that a
+// start on an ended Grafana session still serves: "" without --grafana,
+// with --no-cache, or where the user has no cache directory.
+func (f *serveFlags) knownDataSources() string {
+	if f.window.grafana == "" || f.noCache {
+		return ""
+	}
+	dir := f.cacheDir
+	if dir == "" {
+		var err error
+		if dir, err = defaultWindowCacheDir(); err != nil {
+			return ""
+		}
+	}
+	return filepath.Join(dir, knownDataSourcesFile)
+}
+
 // windowCacheLine is what serve says of its window cache on start: where
 // it is, how many windows it holds and how old the newest is, or that it
 // is off.

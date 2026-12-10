@@ -326,7 +326,22 @@ func (f *captureFlags) resolveGrafana(ctx context.Context, warn io.Writer) error
 	}
 	sources, err := grafanaDataSources(ctx, hc, root)
 	if err != nil {
-		return err
+		if f.grafanaKnown == "" || !errors.Is(err, whatifsource.ErrGrafanaSession) {
+			return err
+		}
+		// A server started on an ended session: the panel says so and a
+		// fresh paste reaches it, but only once it runs, on a data source.
+		ds, ok := knownDataSource(f.grafanaKnown, root, f.grafanaDataSource)
+		if !ok {
+			return fmt.Errorf("%w; serve has not started: it finds the data source through the session, and no earlier start "+
+				"left one in %s to start on, so start it again once the file holds a fresh value", err, f.grafanaKnown)
+		}
+		fmt.Fprintf(warn, "capacity-planner: %s before serve started: serving on the data source found last, %q (uid %s); "+
+			"paste a fresh %s cookie value into %s and the next request reads it, no restart needed\n",
+			grafanaSessionEnded, ds.Name, ds.UID, grafanaSessionCookie, f.cookieFile)
+		f.prometheus = root + grafanaProxyPath + url.PathEscape(ds.UID)
+		f.grafanaClient = hc
+		return nil
 	}
 	ds, err := pickGrafanaDataSource(sources, f.grafanaDataSource, u.Host)
 	if err != nil {
@@ -335,7 +350,60 @@ func (f *captureFlags) resolveGrafana(ctx context.Context, warn io.Writer) error
 	fmt.Fprintf(warn, "capacity-planner: reading Prometheus through Grafana's data source %q (uid %s)\n", ds.Name, ds.UID)
 	f.prometheus = root + grafanaProxyPath + url.PathEscape(ds.UID)
 	f.grafanaClient = hc
+	if f.grafanaKnown != "" {
+		if err := keepDataSource(f.grafanaKnown, root, f.grafanaDataSource, ds); err != nil {
+			fmt.Fprintf(warn, "capacity-planner: %s: the data source found is not kept (%v): a start on an ended session will stop\n", f.grafanaKnown, err)
+		}
+	}
 	return nil
+}
+
+// knownDataSourcesFile is the file in serve's window cache directory that
+// keeps the data source each Grafana and --grafana-datasource last found:
+// names and UIDs, never a cookie or token.
+const knownDataSourcesFile = "grafana-datasources.json"
+
+// knownKey is the key of the data source found at Grafana root for want,
+// --grafana-datasource.
+func knownKey(root, want string) string { return root + " " + want }
+
+// knownDataSource is the data source keepDataSource kept in file for root
+// and want; false where none was, or the file does not read.
+func knownDataSource(file, root, want string) (grafanaDataSource, bool) {
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return grafanaDataSource{}, false
+	}
+	var known map[string]grafanaDataSource
+	if json.Unmarshal(b, &known) != nil {
+		return grafanaDataSource{}, false
+	}
+	ds, ok := known[knownKey(root, want)]
+	return ds, ok && ds.UID != ""
+}
+
+// keepDataSource keeps ds in file as the data source found at root for
+// want, beside the others it holds, owner-only (writePrivateFile).
+func keepDataSource(file, root, want string, ds grafanaDataSource) error {
+	known := map[string]grafanaDataSource{}
+	if b, err := os.ReadFile(file); err == nil {
+		_ = json.Unmarshal(b, &known)
+	}
+	if known == nil {
+		known = map[string]grafanaDataSource{}
+	}
+	if known[knownKey(root, want)] == ds {
+		return nil
+	}
+	known[knownKey(root, want)] = ds
+	b, err := json.Marshal(known)
+	if err != nil {
+		return err
+	}
+	return writePrivateFile(file, func(w io.Writer) error {
+		_, err := w.Write(b)
+		return err
+	})
 }
 
 // grafanaDataSources is the data sources Grafana at root lists, from
