@@ -1769,14 +1769,17 @@ func TestTTFT_AnAssumedTermDoesNotClaimUnmet(t *testing.T) {
 
 // The result is what it was: a prefill variant stays no-data and the role
 // demand gains no prefill, priced or not, so no replica count can move.
+// The pricing only observes here, with SwitchSLOSizes off: on, the priced
+// variant is sized (TestTTFT_TheSizesPrefillSwitch holds that).
 func TestTTFT_TheResultDoesNotMove(t *testing.T) {
 	r := newTTFTRig(ttftEstimate(), append(prefillRows("pre", 4000), decodeRows("dec", 2)...))
 	r.in.VariantStates = append(r.in.VariantStates, decState)
+	require.NoError(t, r.a.SetSwitchesForReplay(map[string]bool{SwitchSLOSizes: false}))
 	on, readings := r.analyze(t)
 	require.Equal(t, constants.SLOTTFTReasonPriced, readings[0].Reason)
 	r2 := newTTFTRig(ttftEstimate(), append(prefillRows("pre", 4000), decodeRows("dec", 2)...))
 	r2.in.VariantStates = append(r2.in.VariantStates, decState)
-	require.NoError(t, r2.a.SetSwitchesForReplay(map[string]bool{SwitchTTFTPrice: false}))
+	require.NoError(t, r2.a.SetSwitchesForReplay(map[string]bool{SwitchTTFTPrice: false, SwitchSLOSizes: false}))
 	off, _ := r2.analyze(t)
 	assert.Equal(t, off, on)
 	assert.NotContains(t, on.RoleDemand, domain.RolePrefill)
