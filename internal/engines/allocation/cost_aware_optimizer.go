@@ -348,11 +348,15 @@ func buildDecisionsWithOptimizer(
 		}
 		if share, ok := variantDemandShare(satNamed.Result.VariantCapacities, vc.VariantName, role); ok {
 			decision.TotalDemand = demand * share
+			if before, held := satNamed.Result.HeldRoleDemand[role]; held && before < demand {
+				decision.DemandBeforeHold, decision.DemandHeld = before*share, true
+			}
 		} else {
 			decision.TotalDemand = domain.DemandUnpriced
 		}
 		decision.PerReplicaCapacity = vc.PerReplicaCapacity
 		decision.ScaleUpThreshold = satNamed.ScaleUpThreshold
+		decision.ScaleDownBoundary = satNamed.ScaleDownBoundary
 
 		decisions = append(decisions, decision)
 	}
