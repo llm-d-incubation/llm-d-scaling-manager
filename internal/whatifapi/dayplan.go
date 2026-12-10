@@ -2031,7 +2031,7 @@ func (q *dayQuestion) plan(ctx context.Context) (*DayPlanResponse, error) {
 		}
 		// A bucket that measured its TPOT holds decode's to it, at the
 		// decode fleet that ran in it (bucketTPOTScale).
-		if s := q.bucketTPOTScale(b.samples, q.measuredTPOT(b.samples[len(b.samples)-1].At, lat), r.Mean, k, models); s > 0 {
+		if s := q.bucketTPOTScale(b.samples, q.measuredTPOT(b.samples, lat), r.Mean, k, models); s > 0 {
 			k.TPOTScale, anchor.tpotScale = s, s
 		}
 		// The bucket is priced on its share of the budget left: this one,

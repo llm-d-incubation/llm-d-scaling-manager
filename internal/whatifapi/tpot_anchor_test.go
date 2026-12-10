@@ -3,11 +3,15 @@ package whatifapi
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/domain"
 )
 
 // A day plan's bucket that measured its TPOT prices decode held to that
@@ -65,4 +69,53 @@ func TestDayPlan_ABucketIsHeldToItsOwnMeasuredTPOT(t *testing.T) {
 		assert.True(t, anchored[b.Actual.Decode], "the bucket at %s held decode at another fleet than the %d decode replicas that ran", b.Start, b.Actual.Decode)
 	}
 	require.Positive(t, sized)
+}
+
+// measuredRouterTPOT is a cycle's router latency at count requests a second
+// over a 300 s window, mean TPOT mean, its per-request TPOT histogram with
+// every request in one bucket from lo to hi seconds.
+func measuredRouterTPOT(count, mean, lo, hi float64) LatencySample {
+	return LatencySample{Router: &domain.RouterLatency{WindowSeconds: 300, TPOTCountRate: count, TPOTSumRate: count * mean,
+		TPOTBuckets: []domain.LatencyBucket{{UpperBound: lo, Rate: 0}, {UpperBound: hi, Rate: count}, {UpperBound: math.Inf(1), Rate: count}}}}
+}
+
+// tpotBucketAt is a bucket of two cycles at 5.4 and 6.1 r/s, the last at
+// at, and a day question with a p90 TPOT target.
+func tpotBucketAt(at time.Time) ([]SeriesSample, *dayQuestion) {
+	samples := []SeriesSample{{At: at.Add(-time.Minute), Rate: 5.4}, {At: at, Rate: 6.1}}
+	return samples, &dayQuestion{sc: Scenario{TPOT: &ResolvedObjective{Statistic: "p90", Target: 0.022}}, k: Knobs{TPOTPercentile: 0.9}}
+}
+
+// A bucket's TPOT is measured at the target's statistic where the router
+// places it, and at its mean where the percentile's histogram bucket is too
+// wide to place it: the scale is of decode's steps, not of a statistic. The
+// negative control is the scale read at the target's statistic alone: a
+// live P/D fleet's p90 fell in the router's 10-15 ms bucket at every
+// cycle, so no p90 bucket held decode to what was measured.
+func TestMeasuredTPOT_AtTheMeanWhereThePercentileIsUnplaced(t *testing.T) {
+	at := time.Unix(1796887800, 0)
+	samples, q := tpotBucketAt(at)
+	m := q.measuredTPOT(samples, map[time.Time]LatencySample{at: measuredRouterTPOT(5.7, 0.0106, 0.010, 0.015)})
+	require.NotNil(t, m, "a p90 in a 10-15 ms bucket: the mean measures the steps")
+	assert.Zero(t, m.statistic)
+	assert.InDelta(t, 0.0106, m.seconds, 1e-12)
+
+	m = q.measuredTPOT(samples, map[time.Time]LatencySample{at: measuredRouterTPOT(5.7, 0.0106, 0.0120, 0.0125)})
+	require.NotNil(t, m)
+	assert.InDelta(t, 0.9, m.statistic, 1e-12, "a p90 the router places is the p90")
+}
+
+// A router window at another load than the bucket's own cycles is no
+// measurement of the bucket. The negative control is a window read
+// whatever load it held: a staircase's last bucket fell to 8.6 r/s while
+// the window still held 32 r/s, and its 20.8 ms TPOT against the model's
+// 2.7 ms at 8.6 r/s held decode to 7.8 times its steps.
+func TestMeasuredTPOT_OnlyAtTheBucketsOwnLoad(t *testing.T) {
+	at := time.Unix(1796887800, 0)
+	samples, q := tpotBucketAt(at)
+	q.k.TPOTPercentile = 0
+	assert.Nil(t, q.measuredTPOT(samples, map[time.Time]LatencySample{at: measuredRouterTPOT(32.3, 0.0208, 0.010, 0.015)}),
+		"the window held another load than the bucket's")
+	assert.NotNil(t, q.measuredTPOT(samples, map[time.Time]LatencySample{at: measuredRouterTPOT(5.7, 0.0106, 0.010, 0.015)}),
+		"a window at the bucket's load")
 }
