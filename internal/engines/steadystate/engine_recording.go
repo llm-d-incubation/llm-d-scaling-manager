@@ -142,15 +142,12 @@ func LearnerReplayPathNames() []string {
 // replay's recorder.
 type LearnerReplay struct {
 	paths map[string]int64
-	// sloSizes is slo.SwitchSLOSizes for the replayed composite: on, its
-	// default, as in the controller.
-	sloSizes bool
 }
 
 // NewLearnerReplay returns an engine replay with its counters at zero. One
 // replay of one recording uses one.
 func NewLearnerReplay() *LearnerReplay {
-	return &LearnerReplay{paths: map[string]int64{}, sloSizes: true}
+	return &LearnerReplay{paths: map[string]int64{}}
 }
 
 // Owns reports whether kind is an engine event this replay applies.
@@ -217,7 +214,9 @@ func (r *LearnerReplay) composite(ctx context.Context, d enginerec.CompositeEven
 		}
 		named = append(named, nr)
 	}
-	eligible := append(eligibleEntries(named, *policy, r.sloSizes), d.Grace...)
+	// The slo analyzer sizes where the replay's own switch says so, as the
+	// engine reads it from its analyzer (Engine.sloSizes).
+	eligible := append(eligibleEntries(named, *policy, replayed.SLOSizes()), d.Grace...)
 	scaleUp, scaleDown := compositeThresholds(*policy)
 	composite, reasons := composeSignal(ctx, named, eligible, scaleUp, scaleDown)
 	in := compositeInputs{namespace: d.Namespace, modelID: d.ModelID, named: named, grace: d.Grace, metadata: metadata}

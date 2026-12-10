@@ -77,6 +77,9 @@ type Replayed interface {
 	// Policy is the policy the model's last saturation Analyze received,
 	// false when none has run.
 	Policy(namespace, modelID string) (*config.ScalingPolicy, bool)
+	// SLOSizes is slo.SwitchSLOSizes on the replay's slo analyzer: whether
+	// the composite sizes from its result. False when the run had none.
+	SLOSizes() bool
 }
 
 // CompositeEvent is one model's composite in one cycle.

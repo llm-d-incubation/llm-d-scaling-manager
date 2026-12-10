@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -124,8 +125,17 @@ func TestGoldens_TTFTPriceReadsTheObservation(t *testing.T) {
 			moved = append(moved, f)
 		}
 	}
-	require.ElementsMatch(t, replaySwitches[slo.SwitchTTFTPrice], moved)
+	// slo.SwitchSLOSizes, on in the goldens, sizes a-off's prefill from the
+	// estimate P1 observes: without it the slo analyzer's prefill need and
+	// variant rows go too, there alone, since the other fixtures price no
+	// prefill ask.
+	want := append(slices.Clone(replaySwitches[slo.SwitchTTFTPrice]),
+		"ttft-staircase-a-off/results.csv", "ttft-staircase-a-off/variant-capacities.csv")
+	require.ElementsMatch(t, want, moved)
 	for _, f := range moved {
+		if path.Base(f) != OutputSLOPublished {
+			continue
+		}
 		committed, err := os.ReadFile(filepath.Join(goldenDir, filepath.FromSlash(f)))
 		require.NoError(t, err)
 		on, without := ttftPublished(t, committed), ttftPublished(t, off[f])
@@ -164,7 +174,9 @@ type shadowCycle struct {
 // shadowReplay replays a golden and, after each saturation Analyze, runs the
 // slo analyzer over the same input with a TTFT target listed, flow control
 // declared off as it was on every run, as the engine does in that order. It
-// returns each cycle. est, when set, stands in for P1.
+// returns each cycle. est, when set, stands in for P1. slo.SwitchSLOSizes is
+// off: it prices a prefill variant with the joint a₀ in place of P1's a, and
+// this replay reads what P1 learns.
 func shadowReplay(t *testing.T, fixture string, target time.Duration, est *prefill.Estimate) []shadowCycle {
 	t.Helper()
 	gz, err := os.ReadFile(filepath.Join(goldenDir, fixture, RecordingName))
@@ -172,7 +184,7 @@ func shadowReplay(t *testing.T, fixture string, target time.Duration, est *prefi
 	raw, err := gunzip(gz)
 	require.NoError(t, err)
 	var cycles []shadowCycle
-	opts := Options{Mode: Normal, stop: func(r *replayer, ev learnrec.RawEvent) bool {
+	opts := Options{Mode: Normal, Switches: map[string]map[string]bool{PackageSLO: {slo.SwitchSLOSizes: false}}, stop: func(r *replayer, ev learnrec.RawEvent) bool {
 		if ev.Kind != saturation.KindAnalyze {
 			return false
 		}

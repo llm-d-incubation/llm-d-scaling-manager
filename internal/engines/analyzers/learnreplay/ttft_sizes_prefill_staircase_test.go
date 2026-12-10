@@ -42,11 +42,13 @@ func csvRows(t *testing.T, b []byte) [][]string {
 }
 
 // replaySizesPrefill replays a staircase recording with
-// slo.SwitchTTFTSizesPrefill set to on.
+// slo.SwitchTTFTSizesPrefill set to on, and slo.SwitchSLOSizes off either
+// way: on, it sizes prefill as the switch does and the composite reads it,
+// and this test holds the switch alone, which only observes.
 func replaySizesPrefill(t *testing.T, raw []byte, on bool) sizesPrefillRun {
 	t.Helper()
 	rep, err := Replay(logr.NewContext(context.Background(), logr.Discard()), raw, Options{Mode: Normal,
-		Switches: map[string]map[string]bool{PackageSLO: {slo.SwitchTTFTSizesPrefill: on}}})
+		Switches: map[string]map[string]bool{PackageSLO: {slo.SwitchTTFTSizesPrefill: on, slo.SwitchSLOSizes: false}}})
 	require.NoError(t, err)
 	require.Empty(t, rep.Failed())
 	run := sizesPrefillRun{reasons: map[string]int{}}

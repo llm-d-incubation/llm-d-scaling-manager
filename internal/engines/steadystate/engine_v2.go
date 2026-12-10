@@ -1621,7 +1621,48 @@ func eligibleEntries(namedResults []allocation.NamedAnalyzerResult, config confi
 	if !config.SaturationListed() {
 		eligible = excludeByName(eligible, domain.SaturationAnalyzerName)
 	}
+	if sloSizes {
+		eligible = sloBesideOthers(eligible)
+	}
 	return eligible
+}
+
+// sloBesideOthers is entries with the slo analyzer's result sizing only the
+// variants another of entries sizes this cycle: every other variant of it is
+// no-data. The slo analyzer raises a count the other sizers read, never
+// stands in for them: where none has a reading the composite holds as
+// before, while an slo need alone (a TTFT or TPOT priced at a light load)
+// would ask a fraction of the running fleet. The slo entry's result is a
+// copy.
+func sloBesideOthers(entries []allocation.NamedAnalyzerResult) []allocation.NamedAnalyzerResult {
+	si := slices.IndexFunc(entries, func(e allocation.NamedAnalyzerResult) bool { return e.Name == domain.SLOAnalyzerName })
+	if si < 0 || entries[si].Result == nil {
+		return entries
+	}
+	sized := func(variant string) bool {
+		for _, e := range entries {
+			if e.Name == domain.SLOAnalyzerName || e.Result == nil || !allocation.Eligible(e) {
+				continue
+			}
+			vc, ok := allocation.FindVariantCapacity(e.Result, variant)
+			if !ok || vc.Reason == allocation.ReasonNoData || vc.Reason == allocation.ReasonError {
+				continue
+			}
+			if n, ok := allocation.TotalReplicas(e.Result, vc); ok && !math.IsNaN(n) && !math.IsInf(n, 0) && n >= 0 {
+				return true
+			}
+		}
+		return false
+	}
+	res := *entries[si].Result
+	res.VariantCapacities = slices.Clone(res.VariantCapacities)
+	for i := range res.VariantCapacities {
+		if !sized(res.VariantCapacities[i].VariantName) {
+			res.VariantCapacities[i].Reason = allocation.ReasonNoData
+		}
+	}
+	entries[si].Result = &res
+	return entries
 }
 
 // compositeThresholds is the scale-up threshold and scale-down boundary the

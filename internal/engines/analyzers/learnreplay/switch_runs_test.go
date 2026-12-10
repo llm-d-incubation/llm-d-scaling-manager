@@ -138,6 +138,10 @@ var replaySwitches = withMoves(staircaseSwitchMoves, map[string][]string{
 	// switch, and all off is the base, where it was off. Alone it moves the
 	// outputs below: a P3 reading priced at its window's median.
 	saturation.SwitchK2DerivedWindowMedian: k2DerivedWindowMoves,
+	// The slo analyzer sizes beside saturation (slo.SwitchSLOSizes), on from
+	// the constructor: every golden replay runs it on, and all off is the
+	// base, where it only observed. Alone it moves the outputs below.
+	slo.SwitchSLOSizes: sloSizesMoves,
 	// The decode term of a TTFT on a decode line. It moves no golden, the
 	// four staircase goldens included: those list slo and price each cycle, but
 	// none of their cycles holds an a, so S1 stops at no-fixed-latency before a
@@ -170,12 +174,6 @@ var replaySwitches = withMoves(staircaseSwitchMoves, map[string][]string{
 	// recording's cycle reaches one. Their unit tests hold them (heldBy).
 	slo.SwitchTTFTPSOnsets:         nil,
 	slo.SwitchTTFTDecodeGateCharge: nil,
-	// f at an unlearned prefill pod count read across counts, off in
-	// production (whatif.DefaultImbalanceAcrossCounts). It moves no golden:
-	// it moves only a priced fleet's f, and no committed recording's cycle
-	// reaches a priced fleet. Its unit tests hold it (heldBy); the CLI's
-	// --imbalance-across-counts is held on the staircase recording.
-	slo.SwitchTTFTImbalanceAcrossCounts: nil,
 	// The decode engine's TTFT read off its calm cycles, off in production
 	// (llm-d-incubation/llm-d-scaling-manager#169). It moves no golden: the
 	// figure prices only a fleet with no decode line, and no committed
@@ -384,12 +382,6 @@ var replaySwitches = withMoves(staircaseSwitchMoves, map[string][]string{
 	// recording prices a line (the decode term's reason, above). Its unit test
 	// holds it (heldBy).
 	slo.SwitchTTFTQuietTransfer: nil,
-
-	// The KV pull's work read from each decode row at its request rate
-	// (issue llm-d-incubation/llm-d-scaling-manager#301). It moves no golden:
-	// no committed recording prices a line in the analyzer (the decode term's
-	// reason, above). Its unit tests hold it (heldBy).
-	slo.SwitchTTFTPullWork: nil,
 
 	// llm-d-incubation/llm-d-scaling-manager#302 on the slo price: off from
 	// the constructor since v0.14.1, and on in the planner (shared knee,
@@ -1409,6 +1401,21 @@ var earlierSeams = withMoves(k2DerivedWindowSeamMoves, withMoves(kvAboveContextS
 	// Planner-only, off; it keeps a copy and moves no analyzer output, so
 	// no learner golden moves. Its unit tests hold it.
 	saturation.SwitchStartKeepsAdmittedStarts: nil,
+
+	// f at an unlearned prefill pod count read across counts, off in
+	// production (whatif.DefaultImbalanceAcrossCounts), and the KV pull's
+	// work read from each decode row at its request rate (issue
+	// llm-d-incubation/llm-d-scaling-manager#301), off from the constructor:
+	// both stay at their constructor's off in all on, as the planner-only
+	// switches above. Since slo.SwitchSLOSizes prices a prefill variant with
+	// the joint a0, the staircases price a fleet, and on together with it
+	// they move ttft-staircase-a-off/slo-published.csv (2 of 128 rows, f
+	// read across counts) and ttft-staircase-b-on/slo-published.csv (28 of
+	// 289 rows, the pull's work), which the goldens, replayed at the
+	// constructor's switches, do not hold. Each alone moves nothing from all
+	// off. Their unit tests hold them (heldBy).
+	slo.SwitchTTFTImbalanceAcrossCounts: nil,
+	slo.SwitchTTFTPullWork:              nil,
 
 	// llm-d-incubation/llm-d-scaling-manager#307: the bands carry the
 	// pinned line's intercept error. Planner-only, off; read by the
@@ -3536,6 +3543,12 @@ var k2DerivedWindowMoves = []string{
 // earlier digest's file with that field added to every row, and nothing
 // else.
 var switchBase = withDigests(staircaseBase, map[string]string{
+	// slo.SwitchSLOSizes' outputs no other switch names, at the base, where
+	// the slo analyzer only observed: no composite held or released there.
+	"ols-sweep-slo-restart/composite-holds.csv":   "978e82e489d5db3ec72a436b754ef9fa57eb72f3363ced51f41630f5ebfe84ad",
+	"ols-sweep-slo-restart/composite-release.csv": "978e82e489d5db3ec72a436b754ef9fa57eb72f3363ced51f41630f5ebfe84ad",
+	"ols-sweep-slo/composite-holds.csv":           "978e82e489d5db3ec72a436b754ef9fa57eb72f3363ced51f41630f5ebfe84ad",
+	"ols-sweep-slo/composite-release.csv":         "978e82e489d5db3ec72a436b754ef9fa57eb72f3363ced51f41630f5ebfe84ad",
 	// The windowed derived k2's outputs that no other switch names, at the
 	// base: feat/k2-smooth-and-recipe-mean-kv 17ca91a3, where it was off
 	// from the constructor.
@@ -4071,4 +4084,29 @@ func replayGolden(rec []byte, name string, sw map[string]bool) (map[string][]byt
 		return nil, fmt.Errorf("%s: the replay failed: %v", name, f)
 	}
 	return Outputs(rep.Recording)
+}
+
+// sloSizesMoves is what slo.SwitchSLOSizes alone moves from all off: the
+// composite of each fixture whose policy lists the slo analyzer with a
+// target, and only where another sizer reads the variant
+// (steadystate sloBesideOthers).
+//
+//   - engine: the slo analyzer joins the contributors of model-01's
+//     variant-01 (composite-variants), and adds analyzer-in-grace:slo to
+//     model-03's holds, which held both ways already (no listed analyzer
+//     sized the role); the demand and the replica counts stay.
+//   - ols-sweep-slo and ols-sweep-slo-restart: decode is sized at the TPOT
+//     target where that asks more than saturation (decode demand +3.2 % on
+//     the first changed cycle of ols-sweep-slo), its variants read
+//     C0-agree, and saturation's held decode demand, replaced by the larger
+//     need, holds the role against scale-down (saturation-holds-role, 13 and
+//     11 cycles) with the release frames to match.
+var sloSizesMoves = []string{
+	"engine/composite-holds.csv", "engine/composite-release.csv", "engine/composite-variants.csv",
+	"ols-sweep-slo-restart/composite-holds.csv", "ols-sweep-slo-restart/composite-release.csv",
+	"ols-sweep-slo-restart/composite-results.csv", "ols-sweep-slo-restart/composite-roles.csv",
+	"ols-sweep-slo-restart/composite-variants.csv", "ols-sweep-slo-restart/warm-pool-pressure.csv",
+	"ols-sweep-slo/composite-holds.csv", "ols-sweep-slo/composite-release.csv",
+	"ols-sweep-slo/composite-results.csv", "ols-sweep-slo/composite-roles.csv",
+	"ols-sweep-slo/composite-variants.csv", "ols-sweep-slo/warm-pool-pressure.csv",
 }

@@ -109,7 +109,8 @@ func staircaseRecording(t *testing.T, fixture string) []byte {
 }
 
 // readGate replays a recording and counts S2's gate from the slo analyzer's
-// own line for each cycle.
+// own line for each cycle, with slo.SwitchSLOSizes off: on, the line's a is
+// the joint a₀ (withJointFixedLatency), and the gate counts P1's.
 func readGate(t *testing.T, raw []byte) staircaseCycles {
 	t.Helper()
 	var lines []string
@@ -118,7 +119,8 @@ func readGate(t *testing.T, raw []byte) staircaseCycles {
 			lines = append(lines, obj)
 		}
 	}, funcr.Options{Verbosity: 10})
-	_, err := Replay(logr.NewContext(context.Background(), logger), raw, Options{Mode: Normal})
+	_, err := Replay(logr.NewContext(context.Background(), logger), raw, Options{Mode: Normal,
+		Switches: map[string]map[string]bool{PackageSLO: {slo.SwitchSLOSizes: false}}})
 	require.NoError(t, err)
 	var got staircaseCycles
 	for _, l := range lines {

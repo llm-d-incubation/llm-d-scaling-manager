@@ -91,6 +91,12 @@ func (r *replayer) Policy(namespace, modelID string) (*config.ScalingPolicy, boo
 	return p, p != nil
 }
 
+// SLOSizes implements enginerec.Replayed: slo.SwitchSLOSizes as the replay
+// set it on its slo analyzer, false when the run had none.
+func (r *replayer) SLOSizes() bool {
+	return r.slo != nil && r.slo.Sizes()
+}
+
 // noteResult keeps an Analyze's result for the engine's events after it; a
 // failed Analyze leaves none.
 func (r *replayer) noteResult(analyzer, namespace, modelID string, res *domain.AnalyzerResult, err error) {

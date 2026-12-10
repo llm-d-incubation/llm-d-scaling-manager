@@ -150,10 +150,13 @@ var reviewed = map[reflect.Type]buckets{
 		// again, as a controller without the switch does. TPOTBelowBand reads
 		// the floor below the band the observed cycles kept for the TPOT mean,
 		// for TPOTBelowBandAt alone. SwitchValues reads the replay switches,
-		// as the saturation analyzer's does.
+		// as the saturation analyzer's does. Sizes reads one of them
+		// (slo.SwitchSLOSizes), which the replay sets as the run did, and
+		// the engine's replayed composite reads it from the replay
+		// (enginerec.Replayed.SLOSizes).
 		readers: []string{"Name", "StateTimeout", "SlopeHoldFor", "Judging", "PathCounts", "TakeLearnerReports",
 			"ReadsModelInputs", "ReadsRouterProcessing", "ObserveModelInputs", "ModelPrefillAsk", "RefitModel", "KeepsModelWindows",
-			"ExportModelWindows", "RestoreModelWindows", "TPOTBelowBand", "SwitchValues"},
+			"ExportModelWindows", "RestoreModelWindows", "TPOTBelowBand", "SwitchValues", "Sizes"},
 		// WithSettleView hands the slo line the engine's settle tracker; the
 		// replay hands it its own, as it does k2's (settle.go).
 		// WithPrefillEstimates hands it the saturation analyzer's prefill
