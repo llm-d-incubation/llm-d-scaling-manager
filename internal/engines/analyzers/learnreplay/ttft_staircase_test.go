@@ -278,17 +278,21 @@ var staircaseSeamMoves = map[string][]string{
 // The prefill TTFT hold (saturation prefill_ttft_hold.go, a fix with no
 // switch) moved every staircase's all-off replay, so these, and the
 // staircase entries of switchBase, are that replay's.
+// The composite-results.csv and results.csv digests are that replay's after
+// fix/panel-client-ready named the hold in the result (RoleTTFTHold, no
+// switch): each is the earlier file with that field added on the cycles the
+// hold fires, and nothing else.
 var staircaseBase = map[string]string{
-	"ttft-staircase-a-off/composite-results.csv": "23446b1d73b2a079241a1618ac44fa168972bde7ae86f9612ecc699c324a7264",
-	"ttft-staircase-a-off/results.csv":           "004a4eaaaab6cd8c17228b4f56be84578110fac9ac0ec7a4de60a0e82a0aaf24",
+	"ttft-staircase-a-off/composite-results.csv": "5ec017d232c199c3c43c4d60dd0eb73514b88937f6bb97fa27fb50855a372791",
+	"ttft-staircase-a-off/results.csv":           "9979795e150b0ffd105f8a70d9c8e33396634ab07d120f54b2e28dac48988797",
 	"ttft-staircase-a-off/slo-published.csv":     "d08ec336ae845d257b51e51a09d824d4dd9ff69e648ea665a26aac271776445f",
-	"ttft-staircase-b-off/composite-results.csv": "1a79761f257676b1df6b20ae91c2190b1995a2f5fe633d76afb2557abc382af3",
-	"ttft-staircase-b-off/results.csv":           "bd0de9c8792a44a81ca585ff70fa01970455665e90842d06ff758f8dc69bf108",
+	"ttft-staircase-b-off/composite-results.csv": "31d9265f02a7a526c4f367f771757edca4f46c90a3179179e95a1afdff63f5bb",
+	"ttft-staircase-b-off/results.csv":           "6af13a8bdacfbff914ee64e6b5188c9ccc8ea5362fe38f20e4f4140cd68b781d",
 	"ttft-staircase-b-off/slo-published.csv":     "b80436315ca91b6be8c58f0f0ada03448c2e16f4258759af1df11cab10ac2beb",
-	"ttft-staircase-b-on/composite-results.csv":  "d2469c26b734abbcd6c7feca447cd20cbf03c64f0ba74da1c6562b07476e3fca",
-	"ttft-staircase-b-on/results.csv":            "bf4e73931a8cb8bc07a8e29204e3bdd205b30a5e502e9e76ffe56a9fff39ae37",
+	"ttft-staircase-b-on/composite-results.csv":  "018dcee9f17e6e1139f96713ca36d99dc7b772ce0f8d3aef763d75a8bbe10f1f",
+	"ttft-staircase-b-on/results.csv":            "36726ee646dbdac125782d1729d0068acd7dbb973a3d1862bcef099949655adc",
 	"ttft-staircase-b-on/slo-published.csv":      "28d8b2aac88fbb33babed2502651640158ccfb65e0ce22e43e6fc942373a1bfa",
-	"ttft-staircase-c-on/composite-results.csv":  "a37cd3b75a7c48d02fc10beaa1868d0dc6f143a47f0e8481f7c949a206148017",
-	"ttft-staircase-c-on/results.csv":            "d7c1e6efb6fa26a3f777ad5c13d95c9bd15126c35d5b68acf9cd22f9d0102cc9",
+	"ttft-staircase-c-on/composite-results.csv":  "75abda9d976e2eb809a9de7e99d80cdd726fefbb9d9a0b65141294a2c0e8b2da",
+	"ttft-staircase-c-on/results.csv":            "a2c948a2d5158031a0f291e56bde3d598649514c3b142a96fee07578ecb8e3e8",
 	"ttft-staircase-c-on/slo-published.csv":      "ad46354cbb452fec5116aadac1cefd387638136226fcf495c25e5bd73c999a6f",
 }

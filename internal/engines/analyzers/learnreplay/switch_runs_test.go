@@ -3707,11 +3707,12 @@ var switchBase = withDigests(staircaseBase, map[string]string{
 	"throughput-sweep/lines.csv":                      "f55781cb4b727f97f56ab8e1611213f0e92f4c11f76a816323877d1ff101e834",
 	"throughput-sweep/variant-capacities.csv":         "4dddae1473f723feaeabe6ce16b5cc8e3cce8e188df255a08ab1ba2a5808db3e",
 	"throughput-sweep/warm-pool-pressure.csv":         "87ea51257f009bbc7fc85aefda7bd014568a94ccdc29093596a4083b455e979b",
-	// Issue ev-shindin/llm-scaling-manager#495's staircase outputs, every switch of replaySwitches off, at bef629924.
-	"ttft-staircase-b-on/composite-results.csv":  "d2469c26b734abbcd6c7feca447cd20cbf03c64f0ba74da1c6562b07476e3fca",
+	// Issue ev-shindin/llm-scaling-manager#495's staircase outputs, every switch of replaySwitches off, at bef629924;
+	// composite-results.csv and results.csv with RoleTTFTHold added since (staircaseBase).
+	"ttft-staircase-b-on/composite-results.csv":  "018dcee9f17e6e1139f96713ca36d99dc7b772ce0f8d3aef763d75a8bbe10f1f",
 	"ttft-staircase-b-on/composite-roles.csv":    "c0999d6fc719769dd88a3fc937fdc5c2d2961d24ccedafaadc24fa068cb4b130",
 	"ttft-staircase-b-on/lines.csv":              "38728de29b3e63458dfdb0c7293dfeef385402fb353ce28cd88df33ba232d22d",
-	"ttft-staircase-b-on/results.csv":            "bf4e73931a8cb8bc07a8e29204e3bdd205b30a5e502e9e76ffe56a9fff39ae37",
+	"ttft-staircase-b-on/results.csv":            "36726ee646dbdac125782d1729d0068acd7dbb973a3d1862bcef099949655adc",
 	"ttft-staircase-b-on/variant-capacities.csv": "09678501f4e7741c4f861742e8a06d04345acf50bf5bb3dd68a8c57e332ee08a",
 
 	// ev-shindin/llm-scaling-manager#495's floor-raises-variants outputs not named above, at main
