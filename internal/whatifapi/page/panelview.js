@@ -2037,8 +2037,8 @@ function pvRenderGrid() {
   const foot = panelFoot();
   const named = Object.assign({}, g, {rows: g.rows.filter(r => r.cand.labels.length)});
   const rows = pvGridRows(named, pv.slo, foot);
-  const cut = panelGridCutWords(g);
-  box.innerHTML = `<table class="ptab small"><caption class="chartnote">each fleet at ${esc(panelNum(g.rate, "r/s"))} r/s, the latest bucket's rate · ` +
+  const cut = panelGridCutWords(g), going = panelGridProgressWords(g);
+  box.innerHTML = (going ? `<p class="chartnote" id="pvgridprogress">${esc(going)}</p>` : "") + `<table class="ptab small"><caption class="chartnote">each fleet at ${esc(panelNum(g.rate, "r/s"))} r/s, the latest bucket's rate · ` +
     `priced by the planner; the controller's own grid is ${esc(PANEL_NOT_ON_SOURCE)}</caption>` +
     `<thead><tr><th>Replicas P / D</th><th>TTFT ${esc(pv.slo.ttftStat)}</th><th>TPOT ${esc(pv.slo.tpotStat)}</th><th>Max r/s at SLO</th><th>Verdict</th></tr></thead><tbody>` +
     rows.map(r => r.error ? `<tr><td>${esc(r.fleet)}</td><td colspan="4">${esc(r.error)}</td></tr>` :

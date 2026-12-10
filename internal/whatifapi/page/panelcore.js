@@ -1203,6 +1203,14 @@ function panelGridFleets(provided, suggested, hasPrefill, planner, budget) {
   return Object.assign(out, {cut: Math.max(0, rest.length - room), total: named + rest.length, budget: cap});
 }
 
+// panelGridProgressWords says how far the grid's pricing has come while it
+// is still pricing ("pricing pairs 4 of 36: ..."), "" once it is done.
+function panelGridProgressWords(grid) {
+  if (!grid || grid.done || !grid.rows) return "";
+  const of = grid.total > 0 ? grid.total - (grid.cut || 0) : null;
+  return `pricing pairs ${grid.rows.length}${of != null ? " of " + of : ""}: the matrix fills in as each plan lands`;
+}
+
 // panelGridCutWords says how many pairs of the matrix the grid left out,
 // "" where it priced them all.
 function panelGridCutWords(grid) {

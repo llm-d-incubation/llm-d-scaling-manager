@@ -270,6 +270,9 @@ try {
   check("grid: a matrix past the budget is cut, the named fleets kept", wide.length === vm.runInContext("typeof PANEL_GRID_BUDGET === 'number' ? PANEL_GRID_BUDGET : -1", ctx) &&
     wide.cut === 11 * 31 - wide.length && ["2/2", "10/30"].every(k => wide.some(x => x.key === k)), `${wide.length} cut ${wide.cut}`);
   check("grid: and the page says how many pairs it left out", new RegExp(`priced ${wide.length} of the ${11 * 31} pairs`).test(cutWords) && /farthest from the suggested fleet/.test(cutWords), cutWords);
+  const gpw = typeof ctx.panelGridProgressWords === "function" ? ctx.panelGridProgressWords : () => "";
+  check("grid: while it prices, the grid says how far it has come", gpw({rows: [1, 2, 3, 4], total: 50, cut: 14, done: false}) === "pricing pairs 4 of 36: the matrix fills in as each plan lands" &&
+    gpw({rows: [1], total: 50, cut: 14, done: true}) === "", gpw({rows: [1, 2, 3, 4], total: 50, cut: 14, done: false}));
   check("grid: a matrix within the budget says nothing", typeof ctx.panelGridCutWords === "function" && ctx.panelGridCutWords(shortCtl) === "");
   const mrow = (p, d, meets, labels) => ({cand: {key: p + "/" + d, fleet: {prefill: p, decode: d}, labels: labels || []}, meets, max: meets ? 12 : 4, maxText: meets ? "12" : "4.0",
     verdict: meets ? "meets" : "misses", limit: {value: meets ? 12 : 4, text: meets ? "12" : "4.0"}});
