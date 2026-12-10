@@ -1894,18 +1894,10 @@ func (q *dayQuestion) plan(ctx context.Context) (*DayPlanResponse, error) {
 	groups := map[groupKey]*dayGroup{}
 	// aggGroups is each aggregated bucket's sizing, one a bucket.
 	var aggGroups []*aggGroup
-	groupFor := func(ctx context.Context, k Knobs, models *experimentalModels, model [2]float64) (*dayGroup, error) {
-		key := groupKey{[2]float64{k.PromptTokens, k.OutputTokens}, k.PrefillComputedTokens, model}
-		if g := groups[key]; g != nil {
-			return g, nil
-		}
-		g, err := q.group(ctx, k, models, &out.Refused)
-		if err != nil {
-			return nil, err
-		}
-		groups[key] = g
-		return g, nil
-	}
+	// works is each bucket that reached pricing, in bucket order: read
+	// first, priced next (priceDayWorks), then taken back in order.
+	var works []*dayWork
+	workKey := map[*dayWork]groupKey{}
 	// shapes counts the buckets with the models by where their shape came
 	// from: their own, or the window's for a flag.
 	shapes := map[string]int{}
@@ -2020,41 +2012,66 @@ func (q *dayQuestion) plan(ctx context.Context) (*DayPlanResponse, error) {
 		if f := ttftSourceFlag(lat[b.samples[len(b.samples)-1].At]); db.MeasuredTTFT != nil && f != "" {
 			db.Flags = appendNew(db.Flags, f)
 		}
-		var g *dayGroup
-		var err error
 		// The bucket is priced on its share of the budget left: this one,
 		// every one after it, and the hours' confirmation.
 		left := len(buckets) - bi + 1
 		if only >= 0 {
 			left = 2
 		}
-		share, done := budgetShare(ctx, left)
-		if q.agg != nil {
-			// Each aggregated bucket is priced at its own step.
-			if g, err = q.aggGroup(b.start.Add(-time.Nanosecond), b.start.Add(q.step-time.Nanosecond), k, a.Decode, rate, &out.Refused); err == nil {
-				aggGroups = append(aggGroups, g.agg)
+		w := &dayWork{at: len(out.Buckets), db: db, k: k, models: models, rate: rate, left: left}
+		works = append(works, w)
+		workKey[w] = groupKey{[2]float64{k.PromptTokens, k.OutputTokens}, k.PrefillComputedTokens, model}
+		out.Buckets = append(out.Buckets, db)
+	}
+	// Each shape's group prices its buckets in order on one goroutine, as
+	// the plan did one bucket after another; groups run side by side
+	// (priceDayWorks). Each aggregated bucket is its own group, priced at its
+	// own step; they run one after another.
+	var lanes [][]*dayWork
+	if q.agg != nil {
+		lanes = append(lanes, works)
+	} else {
+		lane := map[groupKey]int{}
+		for _, w := range works {
+			key := workKey[w]
+			i, ok := lane[key]
+			if !ok {
+				i = len(lanes)
+				lane[key] = i
+				lanes = append(lanes, nil)
 			}
-		} else {
-			g, err = groupFor(share, k, models, model)
+			lanes[i] = append(lanes[i], w)
 		}
-		if err == nil {
-			err = q.sizeBucket(share, g, &db, rate, &out.Refused)
+	}
+	made := q.priceDayWorks(ctx, lanes)
+	for i, g := range made {
+		if g != nil && q.agg == nil {
+			groups[workKey[lanes[i][0]]] = g
 		}
-		done()
-		if shareSpent(err, share, ctx) {
-			budgetSpent(&db, &out.Refused)
-			out.partial, err = true, nil
+	}
+	// Taken back in bucket order: what each refused is added as it would
+	// have been one bucket after another, and the first error stops the
+	// plan, as it did.
+	for _, w := range works {
+		for _, r := range w.refused {
+			addRefusal(&out.Refused, r)
 		}
-		if err != nil {
-			return nil, err
+		if w.aggOK {
+			aggGroups = append(aggGroups, w.g.agg)
 		}
-		if db.Needed != nil {
-			sized[len(out.Buckets)] = sizedBucket{g: g, rate: rate}
+		if w.partial {
+			out.partial = true
+		}
+		if w.err != nil {
+			return nil, w.err
+		}
+		out.Buckets[w.at] = w.db
+		if w.db.Needed != nil {
+			sized[w.at] = sizedBucket{g: w.g, rate: w.rate}
 		}
 		if kept != nil {
-			kept[len(out.Buckets)] = sizedBucket{g: g, rate: rate}
+			kept[w.at] = sizedBucket{g: w.g, rate: w.rate}
 		}
-		out.Buckets = append(out.Buckets, db)
 	}
 	if kept != nil {
 		out.sizing = &daySizing{q: q, kept: kept}
