@@ -19,6 +19,8 @@ import (
 	"github.com/prometheus/client_golang/api"
 	promv1 "github.com/prometheus/client_golang/api/prometheus/v1"
 
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/domain"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/engines/analyzers/learnreplay"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/inferenceengine"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/capacity"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/whatifsource"
@@ -125,6 +127,7 @@ func runCapture(ctx context.Context, args []string, out, warn io.Writer) error {
 	if err != nil {
 		return redactedError(captureError(err), f.prometheus)
 	}
+	warnPrefillArgsBorrowed(warn, opts, sum.Variants)
 	fmt.Fprintf(out, "captured %d steps of %s from %s to %s every %s: %d cycles, %d rows, %d variants, %d range queries, %d samples\n",
 		sum.Steps, opts.Namespace, opts.From.Format(time.RFC3339), opts.To.Format(time.RFC3339), opts.Step,
 		sum.Cycles, sum.Rows, len(sum.Variants), sum.RangeQueries, sum.Samples)
@@ -300,9 +303,6 @@ func (f captureFlags) options(cmd string, warn io.Writer) (whatifsource.Options,
 		fmt.Fprintf(warn, "capacity-planner: warning: no --engine-args: %s's engine fields (tensor parallel, memory share, "+
 			"block, step budget, batch cap, KV connector) are vLLM's defaults, recorded as unresolved; "+
 			"give the engine's arguments to record them\n", roles)
-	} else if opts.Engine == inferenceengine.EngineVLLM && opts.PrefillEngineArgs == nil {
-		fmt.Fprintf(warn, "capacity-planner: warning: no --prefill-engine-args: a prefill role runs --engine-args, "+
-			"the decode role's, and its engine fields are recorded as unresolved; give --prefill-engine-args to record them\n")
 	}
 	if f.batchCap > 0 && hasFlag(opts.EngineArgs, batchFlag) {
 		fmt.Fprintf(warn, "capacity-planner: warning: --batch-cap %d and %s in --engine-args both set the batch cap, "+
@@ -331,6 +331,23 @@ func (f captureFlags) options(cmd string, warn io.Writer) (whatifsource.Options,
 	}
 	opts.Force = f.force
 	return opts, nil
+}
+
+// warnPrefillArgsBorrowed warns, once, when the capture found a prefill
+// variant and gave it the decode role's --engine-args for want of
+// --prefill-engine-args: its engine fields are recorded as unresolved. A
+// fleet with no prefill variant is not warned.
+func warnPrefillArgsBorrowed(warn io.Writer, opts whatifsource.Options, variants []learnreplay.CaptureVariant) {
+	if opts.Engine != inferenceengine.EngineVLLM || opts.PrefillEngineArgs != nil || len(opts.EngineArgs) == 0 {
+		return
+	}
+	for _, v := range variants {
+		if domain.CanonicalRole(v.Role) == domain.RolePrefill {
+			fmt.Fprintf(warn, "capacity-planner: warning: no --prefill-engine-args: prefill variant %s runs --engine-args, "+
+				"the decode role's, and its engine fields are recorded as unresolved; give --prefill-engine-args to record them\n", v.Name)
+			return
+		}
+	}
 }
 
 // hasFlag reports whether args sets flag, as --flag=value or --flag value.

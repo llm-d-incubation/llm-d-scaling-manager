@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -157,6 +158,22 @@ func TestCapture_BatchCapTwiceWarns(t *testing.T) {
 		"--batch-cap", "32", "--engine-args", "--block-size=16")...)
 	require.NoError(t, err)
 	assert.Empty(t, warn)
+}
+
+// A prefill variant given only the decode role's --engine-args is warned
+// about by name; --prefill-engine-args, or a fleet with no prefill variant
+// (TestCapture_BatchCapTwiceWarns), is not.
+func TestCapture_PrefillOnTheDecodeRolesArgsWarns(t *testing.T) {
+	srv := pdServer(t)
+	capture := func(extra ...string) string {
+		args := slices.Concat([]string{"capture"}, pdWindow(srv.URL),
+			[]string{"-o", filepath.Join(t.TempDir(), "c.gz"), "--engine-args", "--block-size=16"}, extra)
+		warn, err := runCLIWarn(context.Background(), args...)
+		require.NoError(t, err)
+		return warn
+	}
+	assert.Contains(t, capture(), "no --prefill-engine-args: prefill variant m-pre runs --engine-args")
+	assert.NotContains(t, capture("--prefill-engine-args", "--block-size=16"), "--prefill-engine-args")
 }
 
 // --role-of selectors whose name prefixes nest exit 2.
