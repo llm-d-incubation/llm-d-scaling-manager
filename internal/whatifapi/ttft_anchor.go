@@ -67,11 +67,37 @@ func (e *inputsEntry) ttftAnchor(q, target, headroom float64) *TTFTAnchor {
 			break
 		}
 	}
-	had := actualOf(b.samples)
-	if !(seconds > 0) || had.Prefill < 1 || had.Decode < 1 {
+	return anchorOver(b.samples, p, o, rate, seconds, headroom)
+}
+
+// bucketAnchor is the TTFT anchor of a day plan's bucket over samples: the
+// TTFT the router measured over the bucket itself at the target's statistic
+// (dayQuestion.measuredTTFT), on the fleet that ran in it, at its shape and
+// its mean rate, read as ttftAnchor reads the window's latest bucket. A
+// bucket of the past is sized against what was measured in it, not at the
+// window's end: priced at its own fleet, the fallback's figure is held to
+// its own measurement there. Nil with no measurement, no shape, no rate, or
+// no fleet of both roles.
+func bucketAnchor(samples []SeriesSample, measured *float64, rate, headroom float64) *TTFTAnchor {
+	if measured == nil {
 		return nil
 	}
-	at := withComputed(readShape(Knobs{Prefill: had.Prefill, Decode: had.Decode, Headroom: headroom}, p, o), b.samples)
+	p, o, _, ok := bucketShape(samples)
+	if !ok || !(rate > 0) || !(p > 0) || !(o > 0) {
+		return nil
+	}
+	return anchorOver(samples, p, o, rate, *measured, headroom)
+}
+
+// anchorOver is the anchor of seconds measured over samples at rate, on the
+// fleet that ran in them (actualOf), at prompt p and output o; nil where
+// seconds is not positive or the fleet lacks a role.
+func anchorOver(samples []SeriesSample, p, o, rate, seconds, headroom float64) *TTFTAnchor {
+	had := actualOf(samples)
+	if !(seconds > 0) || !whatif.Finite(seconds) || had.Prefill < 1 || had.Decode < 1 {
+		return nil
+	}
+	at := withComputed(readShape(Knobs{Prefill: had.Prefill, Decode: had.Decode, Headroom: headroom}, p, o), samples)
 	return &TTFTAnchor{At: at, Rate: rate, Seconds: seconds}
 }
 

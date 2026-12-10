@@ -1885,11 +1885,18 @@ func (q *dayQuestion) plan(ctx context.Context) (*DayPlanResponse, error) {
 	// the models price at its own shape is grouped by that shape too
 	// (model, bucketHists.key): buckets whose histograms agree on the 5% grid
 	// share the first one's, as buckets of nearly one observed shape share
-	// their planner's fleets; zero where the window's shape is priced.
+	// their planner's fleets; zero where the window's shape is priced. A
+	// bucket held to its own measured TTFT (bucketAnchor) is grouped by that
+	// anchor too: zero where it keeps the window's.
+	type anchorKey struct {
+		prefill, decode                         int
+		rate, seconds, prompt, output, computed float64
+	}
 	type groupKey struct {
 		shape    [2]float64
 		computed float64
 		model    [2]float64
+		anchor   anchorKey
 	}
 	groups := map[groupKey]*dayGroup{}
 	// aggGroups is each aggregated bucket's sizing, one a bucket.
@@ -2012,6 +2019,13 @@ func (q *dayQuestion) plan(ctx context.Context) (*DayPlanResponse, error) {
 		if f := ttftSourceFlag(lat[b.samples[len(b.samples)-1].At]); db.MeasuredTTFT != nil && f != "" {
 			db.Flags = appendNew(db.Flags, f)
 		}
+		// A bucket that measured its TTFT is held to it (bucketAnchor); one
+		// that did not keeps the window's latest (inputsEntry.ttftAnchor).
+		var anchor anchorKey
+		if a := bucketAnchor(b.samples, db.MeasuredTTFT, r.Mean, q.k.Headroom); a != nil {
+			k.TTFTAnchor = a
+			anchor = anchorKey{a.At.Prefill, a.At.Decode, a.Rate, a.Seconds, a.At.PromptTokens, a.At.OutputTokens, a.At.PrefillComputedTokens}
+		}
 		// The bucket is priced on its share of the budget left: this one,
 		// every one after it, and the hours' confirmation.
 		left := len(buckets) - bi + 1
@@ -2020,7 +2034,7 @@ func (q *dayQuestion) plan(ctx context.Context) (*DayPlanResponse, error) {
 		}
 		w := &dayWork{at: len(out.Buckets), db: db, k: k, models: models, rate: rate, left: left}
 		works = append(works, w)
-		workKey[w] = groupKey{[2]float64{k.PromptTokens, k.OutputTokens}, k.PrefillComputedTokens, model}
+		workKey[w] = groupKey{[2]float64{k.PromptTokens, k.OutputTokens}, k.PrefillComputedTokens, model, anchor}
 		out.Buckets = append(out.Buckets, db)
 	}
 	// Each shape's group prices its buckets in order on one goroutine, as
