@@ -324,12 +324,20 @@ The file may hold the value alone, `grafana_session=<value>`, or a whole
 The cookie follows the token's rules: sent over https only, only to
 Grafana's host, and never printed. Grafana replaces the session value about
 every 10 minutes. The planner picks up each new value and writes it back to
-the file (readable by you alone), so a restart keeps working.
+the file (readable by you alone), so a restart keeps working. It also reads
+the file again whenever the file changes, so a fresh value pasted into it
+reaches a running `serve` on its next request, with no restart; two planners
+on one file follow each other's rotations.
 
 **If the session is refused**, the planner reports
-`access to Prometheus refused`, `401`, and that the Grafana session expired
-or was logged out. Sign in to Grafana again, copy the new `grafana_session`
-value, and paste it into the file. The planner does not log in by itself.
+`access to Prometheus refused`, `401`, and that the Grafana session ended:
+it expired or was logged out. The panel says
+`Grafana session ended: paste a fresh cookie`. Sign in to Grafana again, copy
+the new `grafana_session` value, paste it into the file, and press Retry:
+`serve` reads the file again, so there is nothing to restart. The planner
+does not log in by itself. A Grafana service-account token
+(`--bearer-token-file`, with `--grafana` as above) never rotates and does not
+end with your browser session: use one for a panel that runs for days.
 
 **From a recording.** Save a window of your fleet with
 [Record a window](../record-for-capacity-planner/), put the `run.jsonl.gz`

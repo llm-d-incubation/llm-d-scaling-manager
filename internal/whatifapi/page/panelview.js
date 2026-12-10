@@ -1321,7 +1321,9 @@ function pvStatus(text, error) {
 // failed on; any other error is its first line, cut at 160 characters.
 function pvErrWords(e) {
   const msg = String((e && e.message) || e || "");
-  if (/\b401\b/.test(msg) && /grafana/i.test(msg)) return {head: "Grafana session expired - paste a fresh cookie", detail: msg, grafana: true};
+  if (/Grafana session ended/.test(msg) || (/\b401\b/.test(msg) && /grafana/i.test(msg))) {
+    return {head: "Grafana session ended: paste a fresh cookie into the cookie file, then Retry (no restart needed)", detail: msg, grafana: true};
+  }
   const first = msg.split("\n")[0];
   return first.length > 160 ? {head: first.slice(0, 157) + "...", detail: msg} : {head: first, detail: first === msg ? "" : msg};
 }

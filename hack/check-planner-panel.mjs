@@ -1276,13 +1276,20 @@ await section("failed load", async () => {
 await section("grafana session", async () => {
   const msg = "POST v1/inputs: 502: grafana query: 401 Unauthorized: {\"message\":\"Unauthorized\",\"traceID\":\"\"} (session cookie refused)";
   const w = fn(ctx, "pvErrWords")(new Error(msg)) || {};
-  check("grafana: a 401 reads as an expired session", w.head === "Grafana session expired - paste a fresh cookie" && w.detail === msg, JSON.stringify(w));
+  check("grafana: a 401 reads as an ended session", w.head === "Grafana session ended: paste a fresh cookie into the cookie file, then Retry (no restart needed)" && w.detail === msg, JSON.stringify(w));
+  // The server names an ended session in words (grafanaSessionEnded), whatever status line wraps it.
+  const ended = "POST v1/inputs: 500: access to Prometheus refused: the Grafana session was refused: grafana.example answered " +
+    "401 Unauthorized (the Grafana session ended: it expired or was logged out; sign in to Grafana again)";
+  const we = fn(ctx, "pvErrWords")(new Error(ended)) || {};
+  check("grafana: the server's ended-session words read as an ended session", we.head === w.head && we.grafana === true, JSON.stringify(we));
+  const other = fn(ctx, "pvErrWords")(new Error("POST v1/inputs: 500: query timed out")) || {};
+  check("grafana: another error is not read as a session", other.grafana !== true && other.head === "POST v1/inputs: 500: query timed out", JSON.stringify(other));
   const d = domContext(async () => { throw new Error(msg); });
   vm.runInContext("pv.tab = 'live'; __p = pvLoad({source: {kind: 'prometheus', namespace: 'ns'}});", d.c);
   await d.c.__p;
   const st = d.doc.els.pvstatus.innerHTML;
   const outside = st.replace(/<details[\s\S]*?<\/details>/g, "");
-  check("grafana: the status says it once, the 401 only behind details", (st.match(/Grafana session expired/g) || []).length === 1 && !/401/.test(outside) &&
+  check("grafana: the status says it once, the 401 only behind details", (st.match(/Grafana session ended/g) || []).length === 1 && !/401/.test(outside) &&
     /<details class="errdetail"><summary>details<\/summary>[^<]*401 Unauthorized/.test(st), st);
   const md = JSON.parse(JSON.stringify(dayPlan));
   const i = md.buckets.findIndex(b => b.actual && b.rate && b.rate.mean > 0);

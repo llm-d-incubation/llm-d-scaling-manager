@@ -341,8 +341,8 @@ func TestGrafanaCookie_AnExpiredSessionSaysSo(t *testing.T) {
 		assert.True(t, errors.Is(err, whatifsource.ErrPrometheusAccess), "%v", err)
 		assert.True(t, errors.Is(err, whatifsource.ErrGrafanaSession), "%v", err)
 		assert.Equal(t, 1, exitCode(err), "%v", err)
-		for _, want := range []string{"access to Prometheus refused", "401 Unauthorized", "session expired or was logged out",
-			"paste a fresh grafana_session cookie value into " + file} {
+		for _, want := range []string{"access to Prometheus refused", "401 Unauthorized", grafanaSessionEnded, "expired or was logged out",
+			"paste a fresh grafana_session cookie value into " + file, "no restart needed"} {
 			assert.Contains(t, err.Error(), want)
 		}
 		assert.NotContains(t, err.Error(), "Viewer role")
@@ -371,4 +371,84 @@ func TestGrafanaCookie_NeverPrinted(t *testing.T) {
 		assert.NotContains(t, s, firstSession)
 		assert.NotContains(t, s, valid)
 	}
+}
+
+// touchCookie writes value to file as a fresh paste does, its modification
+// time moved on so the change is seen whatever the file system's clock
+// resolution.
+func touchCookie(t *testing.T, file, value string) {
+	t.Helper()
+	require.NoError(t, os.WriteFile(file, []byte(value+"\n"), 0o600))
+	later := time.Now().Add(2 * time.Second)
+	require.NoError(t, os.Chtimes(file, later, later))
+}
+
+// A fresh cookie pasted into the file reaches a client that is already
+// running, on its next request: the session that ended is not a restart.
+// The change is said on warn, never the value.
+func TestGrafanaCookie_AFreshPasteReachesARunningClient(t *testing.T) {
+	const live = "the-live-session-value"
+	g := newCookieGrafana(t, sweepServer(t).Config.Handler, live)
+	const stale = "logged-out-session-4321"
+	file := cookieFile(t, stale)
+	var warn bytes.Buffer
+	api := cookieClient(t, g, file, &warn)
+	ctx := context.Background()
+	_, _, _, err := api.Query(ctx, "up", sweepFrom)
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, whatifsource.ErrGrafanaSession), "%v", err)
+	assert.Contains(t, err.Error(), grafanaSessionEnded)
+
+	touchCookie(t, file, "grafana_session="+live)
+	_, _, _, err = api.Query(ctx, "up", sweepFrom)
+	require.NoError(t, err, "the running client kept the value that ended")
+	_, _, seen := g.state()
+	assert.Equal(t, []string{stale, live}, seen)
+	assert.Contains(t, warn.String(), "changed: the next request sends the session it holds now")
+	assert.NotContains(t, warn.String(), live)
+	assert.NotContains(t, warn.String(), stale)
+}
+
+// Two clients on one file follow each other's rotations: the one that did
+// not rotate sends the value the other rotated to, not the one Grafana
+// retired. Without grace, as cookieGrafana answers, the retired value is
+// refused at once.
+func TestGrafanaCookie_TwoClientsOnOneFileFollowEachOther(t *testing.T) {
+	g := newCookieGrafana(t, sweepServer(t).Config.Handler, firstSession)
+	file := cookieFile(t, firstSession)
+	a := cookieClient(t, g, file, &bytes.Buffer{})
+	b := cookieClient(t, g, file, &bytes.Buffer{})
+	ctx := context.Background()
+	g.mu.Lock()
+	g.setOnNext = true
+	g.mu.Unlock()
+	_, _, _, err := a.Query(ctx, "up", sweepFrom)
+	require.NoError(t, err)
+	valid, _, _ := g.state()
+	require.NotEqual(t, firstSession, valid)
+	assertFileHolds(t, file, valid)
+	// The rotation's write may land within the file system's clock
+	// resolution of the first: move its time on, as a later write would.
+	later := time.Now().Add(2 * time.Second)
+	require.NoError(t, os.Chtimes(file, later, later))
+
+	_, _, _, err = b.Query(ctx, "up", sweepFrom)
+	require.NoError(t, err, "the second client sent the value the first one rotated away")
+	_, _, seen := g.state()
+	assert.Equal(t, valid, seen[len(seen)-1])
+}
+
+// A file that holds no value, or is gone, leaves the running session as it
+// is: an editor's empty save is not a session ended.
+func TestGrafanaCookie_AnEmptyOrMissingFileKeepsTheSession(t *testing.T) {
+	g := newCookieGrafana(t, sweepServer(t).Config.Handler, firstSession)
+	file := cookieFile(t, firstSession)
+	api := cookieClient(t, g, file, &bytes.Buffer{})
+	ctx := context.Background()
+	touchCookie(t, file, "")
+	_, _, _, err := api.Query(ctx, "up", sweepFrom)
+	require.NoError(t, err, "an empty file ended the session")
+	require.NoError(t, os.Remove(file))
+	_, _, _, err = api.Query(ctx, "up", sweepFrom)
+	require.NoError(t, err, "a removed file ended the session")
 }

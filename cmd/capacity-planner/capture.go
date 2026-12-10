@@ -498,8 +498,9 @@ func (a accessCheck) refusal(req *http.Request, resp *http.Response) error {
 	if a.cookieFile != "" {
 		hint := "your Grafana user may not query this data source"
 		if resp.StatusCode == http.StatusUnauthorized {
-			hint = fmt.Sprintf("the Grafana session expired or was logged out: sign in to Grafana again, "+
-				"and paste a fresh %s cookie value into %s", grafanaSessionCookie, a.cookieFile)
+			hint = fmt.Sprintf("%s: it expired or was logged out; sign in to Grafana again, "+
+				"and paste a fresh %s cookie value into %s: a running server reads it on its next request, "+
+				"no restart needed", grafanaSessionEnded, grafanaSessionCookie, a.cookieFile)
 		}
 		return fmt.Errorf("%w: %w: %s answered %s%s (%s)", whatifsource.ErrPrometheusAccess, whatifsource.ErrGrafanaSession,
 			req.URL.Host, resp.Status, why, hint)

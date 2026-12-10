@@ -57,7 +57,8 @@ read -rs -p "grafana_session value: " COOKIE && (umask 077 && printf '%s' "${COO
 The session ends when you log out of Grafana or it expires. Grafana
 replaces the value about every 10 minutes; the planner writes each new
 value back to the file, so a restart keeps working while the session
-lives. More in [Without a token: your browser session](README.md#without-a-token-your-browser-session).
+lives. When it ends, paste a fresh value into the same file: a running
+`serve` reads it on its next request, with no restart. More in [Without a token: your browser session](README.md#without-a-token-your-browser-session).
 
 ## 3. Start the planner
 
@@ -131,7 +132,7 @@ Then open `/panel` as in step 4. See
 | What you see | Why | What to do |
 | --- | --- | --- |
 | `access to Prometheus refused`, `401`, with a token | The token expired, was revoked or is mistyped. | Ask for a new token and write it to the file again. |
-| `access to Prometheus refused`, `401`, saying the Grafana session expired or was logged out | You logged out of Grafana, or the session expired. | Sign in again, copy the new `grafana_session` value, and write it to the file. |
+| `access to Prometheus refused`, `401`, saying the Grafana session ended; the panel says `Grafana session ended: paste a fresh cookie` | You logged out of Grafana, or the session expired. | Sign in again, copy the new `grafana_session` value, write it to the file, and press Retry. `serve` reads the file again; no restart. For a run of days, use a token instead: it does not end with your session. |
 | `access to Prometheus refused`, `403` | The account or your user may not query this data source. | Ask a Grafana admin for query access to the data source. |
 | `--grafana ... is not an https URL` | The Grafana address is `http://`. | Use the `https://` address. The planner never sends a credential over http. |
 | `several Prometheus data sources and none is the default` | Grafana has more than one, and the planner will not guess. | Add `--grafana-datasource` with a name or UID from the list it prints. |

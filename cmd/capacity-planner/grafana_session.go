@@ -32,6 +32,12 @@ const grafanaRotatePath = "/api/user/auth-tokens/rotate"
 // and asks again, and so does grafanaSession.
 const grafanaNeedsRotation = "session.token.rotate"
 
+// grafanaSessionEnded is how a refused session is named in its error: a 401
+// that asks for no rotation, or one whose rotation Grafana refused, is a
+// session Grafana no longer knows. The panel reads these words to say what to
+// do (pvErrWords).
+const grafanaSessionEnded = "the Grafana session ended"
+
 // readGrafanaSession reads --grafana-cookie-file: the grafana_session value
 // alone, grafana_session=<value>, or a "Cookie: ..." line that holds it. No
 // error quotes the file's contents.
@@ -82,6 +88,12 @@ func parseGrafanaSession(s string) string {
 // response, and on a 401 that asks for rotation it rotates the session
 // itself and asks again, once. Each new value is used from the next request
 // on and written back to the file, so a restart keeps the session.
+//
+// The file is read again whenever it changes (its size or modification
+// time), before a request is sent: a fresh cookie pasted into it reaches a
+// running server on its next request, with no restart, and a second server
+// on the same file takes the value the first one rotated to, rather than
+// sending the value it retired.
 type grafanaSession struct {
 	base http.RoundTripper
 	host string
@@ -91,11 +103,14 @@ type grafanaSession struct {
 	file      string
 	warn      io.Writer
 
-	// mu guards value and wroteFailed, and is held across the file's
-	// rewrite, so the file always ends with the newest value.
+	// mu guards value, seen and wroteFailed, and is held across the file's
+	// rewrite and its reading, so the file always ends with the newest value.
 	mu          sync.Mutex
 	value       string
 	wroteFailed bool
+	// seen is the file as last read or written (fileStamp): a stamp that
+	// differs is a file someone changed.
+	seen fileStamp
 	// rotating lets one request at a time rotate the session: the others
 	// wait, then ask with the value it got.
 	rotating sync.Mutex
@@ -104,18 +119,58 @@ type grafanaSession struct {
 // newGrafanaSession is a grafanaSession for the Prometheus URL u, holding
 // value, read from file.
 func newGrafanaSession(base http.RoundTripper, u *url.URL, file, value string, warn io.Writer) *grafanaSession {
-	s := &grafanaSession{base: base, host: u.Host, file: file, value: value, warn: warn}
+	s := &grafanaSession{base: base, host: u.Host, file: file, value: value, warn: warn, seen: stampOf(file)}
 	if i := strings.Index(u.Path, "/api/datasources/"); i >= 0 {
 		s.rotateURL = (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path[:i] + grafanaRotatePath}).String()
 	}
 	return s
 }
 
-// current is the session's value now.
+// fileStamp is what says a file changed: its size and modification time.
+type fileStamp struct {
+	size int64
+	mod  time.Time
+	ok   bool
+}
+
+// stampOf is path's stamp; not ok where it cannot be read.
+func stampOf(path string) fileStamp {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return fileStamp{}
+	}
+	return fileStamp{size: fi.Size(), mod: fi.ModTime(), ok: true}
+}
+
+// current is the session's value now: the file's, where it changed since it
+// was last read or written and holds a value (reload).
 func (s *grafanaSession) current() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.reload()
 	return s.value
+}
+
+// reload takes the file's value where the file changed since it was last
+// read or written, and says so once on warn, without the value. A file that
+// is gone, cannot be read or holds no value leaves the session as it is.
+// mu is held.
+func (s *grafanaSession) reload() {
+	st := stampOf(s.file)
+	if !st.ok || st == s.seen {
+		return
+	}
+	b, err := os.ReadFile(s.file)
+	if err != nil {
+		return
+	}
+	s.seen = st
+	v := parseGrafanaSession(string(b))
+	if v == "" || v == s.value {
+		return
+	}
+	s.value = v
+	fmt.Fprintf(s.warn, "capacity-planner: --grafana-cookie-file %s changed: the next request sends the session it holds now\n", s.file)
 }
 
 // RoundTrip implements http.RoundTripper.
@@ -214,6 +269,9 @@ func (s *grafanaSession) update(v string) {
 		_, err := io.WriteString(w, v+"\n")
 		return err
 	})
+	if err == nil {
+		s.seen = stampOf(s.file)
+	}
 	if err != nil && !s.wroteFailed {
 		s.wroteFailed = true
 		fmt.Fprintf(s.warn, "capacity-planner: warning: --grafana-cookie-file %s: Grafana rotated the session, "+

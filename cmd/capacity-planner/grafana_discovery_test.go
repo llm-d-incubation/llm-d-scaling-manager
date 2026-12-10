@@ -248,7 +248,7 @@ func TestGrafana_TheListGoesThroughTheSession(t *testing.T) {
 		require.Error(t, err)
 		assert.True(t, errors.Is(err, whatifsource.ErrGrafanaSession), "%v", err)
 		assert.Equal(t, 1, exitCode(err), "%v", err)
-		assert.Contains(t, err.Error(), "session expired or was logged out")
+		assert.Contains(t, err.Error(), grafanaSessionEnded)
 		for _, s := range []string{err.Error(), out.String(), warn.String()} {
 			assert.NotContains(t, s, stale)
 		}
