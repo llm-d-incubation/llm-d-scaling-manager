@@ -1342,12 +1342,19 @@ var learner4aSeams = map[string][]string{
 	slo.SwitchITLReadsSettle: {
 		"acceptance/slo-published.csv", "acceptance/variant-capacities.csv",
 		"engine/slo-published.csv", "engine/variant-capacities.csv",
+		// With slo-sizes on in all on, the slo count it moves is one the
+		// engine composite reads.
+		"engine/composite-holds.csv", "engine/composite-release.csv", "engine/composite-variants.csv",
 	},
 	slo.SwitchITLWaitsAfterRestart: {
 		"acceptance/slo-published.csv", "acceptance/variant-capacities.csv",
 		"engine/slo-published.csv", "engine/variant-capacities.csv",
 		"mu-paths/slo-published.csv", "mu-paths/variant-capacities.csv",
 		"ols-sweep-slo-restart/slo-published.csv", "ols-sweep-slo-restart/variant-capacities.csv",
+		// With slo-sizes on in all on, the slo count it moves is one the
+		// ols-sweep-slo-restart composite reads.
+		"ols-sweep-slo-restart/composite-holds.csv", "ols-sweep-slo-restart/composite-release.csv",
+		"ols-sweep-slo-restart/composite-variants.csv",
 	},
 	slo.SwitchITLKeepsSettleThroughMissingRow: nil,
 	slo.SwitchITLReadsFinitePodMean:           nil,
