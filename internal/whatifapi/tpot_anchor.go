@@ -42,11 +42,7 @@ func (q *dayQuestion) measuredTPOT(samples []SeriesSample, lat map[time.Time]Lat
 	if !ok || l.Router == nil {
 		return nil
 	}
-	hi := math.Inf(-1)
-	for _, x := range samples {
-		hi = max(hi, x.Rate)
-	}
-	if !(l.Router.TPOTCountRate <= hi) {
+	if !(l.Router.TPOTCountRate <= peakRate(samples)) {
 		return nil
 	}
 	stat := q.k.TPOTPercentile
@@ -59,6 +55,16 @@ func (q *dayQuestion) measuredTPOT(samples []SeriesSample, lat map[time.Time]Lat
 		return nil
 	}
 	return &tpotMeasured{seconds: *v, statistic: stat}
+}
+
+// peakRate is the most any of samples read arriving a second, -Inf with
+// none.
+func peakRate(samples []SeriesSample) float64 {
+	hi := math.Inf(-1)
+	for _, x := range samples {
+		hi = max(hi, x.Rate)
+	}
+	return hi
 }
 
 // routerTPOT is the router's TPOT over l's window at the statistic q, as a
@@ -86,16 +92,37 @@ func routerTPOT(l LatencySample, q float64) *float64 {
 }
 
 // bucketTPOTScale is decode's TPOT scale over a bucket of samples
-// (Knobs.TPOTScale): measured, the TPOT the router measured over it, over
-// the model's own TPOT at the decode fleet that ran in it (actualOf), at
-// k's shape, the measurement's statistic and the bucket's mean rate, priced as the
-// bucket's decode limit prices each count (dayQuestion.decodeLimit). A
-// bucket of the past is sized against what was measured in it: priced at
-// its own fleet, decode's TPOT is the one measured there, and at another
-// count it moves as the model moves it. 0 with no measurement, no rate, no
-// decode replica, or no TPOT the model prices there.
+// (Knobs.TPOTScale): the scale at which the model's TPOT at the decode
+// fleet that ran in it (actualOf), at k's shape, the measurement's
+// statistic and the bucket's mean rate, priced as the bucket's decode limit
+// prices each count (dayQuestion.decodeLimit), is the TPOT the router
+// measured over it. A bucket of the past is sized against what was
+// measured in it: priced at its own fleet, decode's TPOT is the one
+// measured there, and at another count it moves as the model moves it.
+//
+// The scale is solved for, not read off as measured over modelled: steps
+// s times as long hold more sequences at a rate, so the TPOT rises more
+// than s times, the more so near the knee. 3 decode pods measured 5.4 ms
+// at 8.3 r/s where the model read 4.6; scaled by their ratio, 1.17, the
+// model read 7.8 ms at those pods.
+//
+// A scale is of decode's steps, so it is read only where the fleet that ran
+// was priced as taking steps, under its decode knee, before the scale and
+// after it (underKnee). Past the knee a fleet queues, and the TPOT measured
+// is its backlog's: on a staircase 2 decode pods at 41 r/s, past their
+// 40.7 r/s knee, measured 32 ms, and 40 ms in the next bucket draining it;
+// held to those, decode's steps read 2.2 and 9.2 times as long at every
+// count, and the plan asked 6 and 23 decode pods where 3 meet the target
+// under the knee. A scale that puts the load it was read at past the knee
+// it scales contradicts its own measurement, which that fleet served at
+// that TPOT: 3 decode pods measured 19.5 ms at 7.4 r/s while draining an
+// overload, and a scale of 5 cut their knee to 2.3 r/s and asked 15.
+//
+// 0 with no measurement, no rate, no decode replica, no TPOT the model
+// prices there, a fleet at or past its knee unscaled, or no scale under
+// the knee that prices the measured TPOT.
 func (q *dayQuestion) bucketTPOTScale(samples []SeriesSample, measured *tpotMeasured, rate float64, k Knobs, models *experimentalModels) float64 {
-	if measured == nil || !(rate > 0) {
+	if measured == nil || !(rate > 0) || !(measured.seconds > 0) {
 		return 0
 	}
 	had := actualOf(samples)
@@ -103,20 +130,83 @@ func (q *dayQuestion) bucketTPOTScale(samples []SeriesSample, measured *tpotMeas
 		return 0
 	}
 	at := k
-	at.Prefill, at.Decode, at.TTFTAnchor, at.TPOTScale = 1, had.Decode, nil, 0
+	at.Prefill, at.Decode, at.TTFTAnchor = 1, had.Decode, nil
 	at.TPOTPercentile = measured.statistic
-	fl, err := q.e.pricer.Fleet(at)
-	if err != nil {
+	peak := peakRate(samples)
+	// tpot is the model's TPOT at the fleet that ran with its steps s
+	// times as long; +Inf where that fleet is at or past its knee, false
+	// where the model prices none.
+	tpot := func(s float64) (float64, bool) {
+		at.TPOTScale = 0
+		if s != 1 {
+			at.TPOTScale = s
+		}
+		fl, err := q.e.pricer.Fleet(at)
+		if err != nil {
+			return 0, false
+		}
+		fl = models.fleet(fl, at)
+		if !underKnee(fl, peak) {
+			return math.Inf(1), true
+		}
+		mean, pct := fl.TPOTAt(rate)
+		r := mean
+		if at.TPOTPercentile != 0 {
+			r = pct
+		}
+		a, ok := r.(whatif.Answer)
+		if !ok || !(a.Value > 0) || !whatif.Finite(a.Value) {
+			return 0, false
+		}
+		return a.Value, true
+	}
+	v, ok := tpot(1)
+	if !ok || math.IsInf(v, 1) {
 		return 0
 	}
-	mean, pct := models.fleet(fl, at).TPOTAt(rate)
-	r := mean
-	if at.TPOTPercentile != 0 {
-		r = pct
+	met := func(v float64) bool { return math.Abs(v/measured.seconds-1) <= tpotScaleTolerance }
+	if met(v) {
+		return 1
 	}
-	a, ok := r.(whatif.Answer)
-	if !ok || !(a.Value > 0) || !whatif.Finite(a.Value) {
+	// The TPOT rises with s at least as fast as the steps: the scale lies
+	// between 1 and the ratio, the ratio itself where the fill does not
+	// move. Else bisect log s until the model prices the measurement.
+	ratio := measured.seconds / v
+	vr, ok := tpot(ratio)
+	switch {
+	case !ok:
 		return 0
+	case met(vr):
+		return ratio
 	}
-	return measured.seconds / a.Value
+	lo, hi := 0.0, math.Log(ratio)
+	for range tpotScaleSteps {
+		s := math.Exp((lo + hi) / 2)
+		v, ok := tpot(s)
+		switch {
+		case !ok:
+			return 0
+		case met(v):
+			return s
+		case (v > measured.seconds) == (hi > 0):
+			hi = (lo + hi) / 2
+		default:
+			lo = (lo + hi) / 2
+		}
+	}
+	return 0
+}
+
+// The scale's solve: within 1% of the measured TPOT, in at most 16
+// bisections of log s.
+const (
+	tpotScaleTolerance = 0.01
+	tpotScaleSteps     = 16
+)
+
+// underKnee says fl's decode knee lies above rate: where the knee is not
+// priced, nothing says the fleet queued, and it holds.
+func underKnee(fl Fleet, rate float64) bool {
+	knee, ok := valueOf(fl.DecodeKnee())
+	return !ok || rate < knee
 }

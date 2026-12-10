@@ -1,6 +1,7 @@
 package whatifapi
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -57,6 +58,11 @@ type stubResolver struct {
 	gpus *FleetCounts
 	// noPolicyTTFT, when set, is a policy that sets no TTFT target.
 	noPolicyTTFT bool
+	// scaledSteps, when set, prices the mean TPOT Knobs.TPOTScale times
+	// as long. scaledKnee, when set, cuts decode's knee by it too (steps
+	// that much longer serve that much less), and queues the mean TPOT
+	// toward that knee: 5 ms times the scale over 1 - rate/knee.
+	scaledSteps, scaledKnee bool
 }
 
 var pinnedB = whatif.Unanswerable{Reason: whatif.PinnedDefaultB, Detail: "stub: a pinned-b line on the default intercept"}
@@ -157,8 +163,15 @@ func (f *stubFleet) prefillKnee() float64 {
 	return k
 }
 
-// decodeKnee is 12 r/s a replica.
-func (f *stubFleet) decodeKnee() float64 { return 12 * float64(f.k.Decode) }
+// decodeKnee is 12 r/s a replica, over Knobs.TPOTScale where the
+// resolver's scaledKnee is set.
+func (f *stubFleet) decodeKnee() float64 {
+	k := 12 * float64(f.k.Decode)
+	if f.r.scaledKnee && f.k.TPOTScale > 0 {
+		k /= f.k.TPOTScale
+	}
+	return k
+}
 
 func (f *stubFleet) PrefillKnee() whatif.Result {
 	if f.refusePrefill {
@@ -200,6 +213,15 @@ func (f *stubFleet) TPOTAt(rate float64) (mean, percentile whatif.Result) {
 		return u, nil
 	}
 	mean = whatif.Answer{Value: 0.005 + rate/1000, Basis: whatif.Basis{Floor: 0.005}, Band: &whatif.Interval{Lo: 0.004, Hi: 0.02}}
+	switch {
+	case f.r.scaledSteps:
+		a := mean.(whatif.Answer)
+		a.Value *= cmp.Or(f.k.TPOTScale, 1)
+		mean = a
+	case f.r.scaledKnee:
+		s := cmp.Or(f.k.TPOTScale, 1)
+		mean = whatif.Answer{Value: 0.005 * s / (1 - rate/f.decodeKnee())}
+	}
 	if f.k.TPOTPercentile != 0 {
 		percentile = whatif.Unanswerable{Reason: whatif.NoTPOTHistogram, Detail: "no TPOT histogram"}
 		switch {
