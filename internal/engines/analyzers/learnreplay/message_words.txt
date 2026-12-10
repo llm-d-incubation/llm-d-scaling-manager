@@ -831,6 +831,8 @@ arrivingPromptTokens
 arrivingRead
 as
 ascend_fuseep
+askDecode
+askPrefill
 asked
 asks
 assumed
@@ -921,6 +923,7 @@ beta
 better
 between
 between-step
+beyond
 bf16
 bfloat16
 biased
@@ -1264,8 +1267,10 @@ decodeFillReads
 decodeFillSaturatedAt
 decodeFixed
 decodeFromITL
+decodeGPUs
 decodeHeldPrompt
 decodeKvFill
+decodeNeed
 decodeOwing
 decodePerStep
 decodePerToken
@@ -1776,6 +1781,7 @@ held
 held-out
 heldAt
 heldAtFleet
+heldByBand
 heldCycles
 heldSince
 heldUntil
@@ -3057,6 +3063,7 @@ prefillBounds
 prefillDemandAfter
 prefillDemandBefore
 prefillEstimates
+prefillGPUs
 prefillKnown
 prefillObservations
 prefillOnlyRate
@@ -3065,6 +3072,7 @@ prefillReadySupply
 prefillRefused
 prefillStepsPerToken
 prefillTTFTHeld
+prefillVariant
 prefillWork
 prefix
 prefix-cache-scorer
@@ -3127,6 +3135,8 @@ provider
 providersSkipped
 provisional
 pt
+publishDecode
+publishPrefill
 published
 publishedSeconds
 publishes
@@ -3431,6 +3441,8 @@ running-request
 running-requests
 running-sequence
 running-unknown
+runningDecode
+runningPrefill
 runningReplicas
 runs
 rwkv
@@ -3666,6 +3678,7 @@ sizes
 skipped
 skippedWaits
 skipping
+slack
 sliding-window
 sliding_attention
 sliding_window
@@ -3734,8 +3747,10 @@ slo-ttft-ps-by-engine
 slo-ttft-ps-onsets
 slo-ttft-pull-work
 slo-ttft-quiet-transfer
+slo-ttft-roles
 slo-ttft-router-wait
 slo-ttft-router-wait-in-prefill
+slo-ttft-sizes-decode
 slo-ttft-sizes-prefill
 slo-ttft-stream-split
 slo-ttft-tier-kv-wait

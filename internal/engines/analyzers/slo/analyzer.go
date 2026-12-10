@@ -280,6 +280,9 @@ type Analyzer struct {
 	// sloSizes is SwitchSLOSizes (sizes.go): on from the constructor and in
 	// the planner.
 	sloSizes bool
+	// ttftSizesDecode is SwitchTTFTSizesDecode (ttft_role_sizing.go): off
+	// from the constructor; only a replay turns it on.
+	ttftSizesDecode bool
 	// ttftJointInputs is SwitchTTFTJointInputs (ttft_joint.go): on from the
 	// constructor; a replay turns it off (SetSwitchesForReplay).
 	ttftJointInputs bool
@@ -697,9 +700,13 @@ func (a *Analyzer) analyze(ctx context.Context, input domain.AnalyzerInput) (*do
 	// reads its decode variant's line. After the judge: the decode term reads
 	// the router's mean it collected.
 	var asks map[string]int
-	snap.TTFT, asks = a.priceTTFTVariants(logger, input, cfg, fleet, decodeLines, j.Latency, now)
+	var roles *roleInputs
+	snap.TTFT, asks, roles = a.priceTTFTVariants(logger, input, cfg, fleet, decodeLines, j.Latency, now)
 	if a.sizesPrefill() {
 		sizePrefill(result, asks, fleet, modelArrival(input, fleet))
+	}
+	if a.ttftSizesDecode {
+		sizeRoles(logger, input, result, roles, fleet)
 	}
 	if lines != nil {
 		snap.Predicted = a.modelPredictions(input, lines)

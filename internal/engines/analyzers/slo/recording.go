@@ -110,7 +110,7 @@ func (a *Analyzer) SlopeHoldFor() time.Duration { return a.slopeHoldFor }
 // SwitchGateFormAConcurrency, SwitchGateFormB1, SwitchGateFormB3,
 // SwitchTTFTImbalanceAcrossCounts,
 // SwitchTTFTLowLoadDecodeTTFT, SwitchTTFTHopUnqueued, SwitchTTFTHopWindowMeans,
-// SwitchTTFTStreamSplit,
+// SwitchTTFTStreamSplit, SwitchTTFTSizesDecode,
 // SwitchTTFTDecodeSpeculatingHeld, SwitchTTFTJointInputs,
 // SwitchTTFTPromptSupport, SwitchTTFTChunkedTailPS, SwitchTTFTPrefillQueueTail,
 // SwitchTTFTPrefillV3,
@@ -292,6 +292,9 @@ func (a *Analyzer) switchFields() map[string]*bool {
 		// The analyzer sizes beside saturation, on from the constructor
 		// (sizes.go).
 		SwitchSLOSizes: &a.sloSizes,
+		// Each role sized from its own side of the TTFT target, the split
+		// by GPU cost, off by default (ttft_role_sizing.go).
+		SwitchTTFTSizesDecode: &a.ttftSizesDecode,
 		// J1: the joint prefill and decode model's inputs, in shadow
 		// (ttft_joint.go).
 		SwitchTTFTJointInputs: &a.ttftJointInputs,

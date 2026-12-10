@@ -175,6 +175,10 @@ type answerFlags struct {
 	// default, as in the SLO analyzer.
 	psOnsets, chargeDecodeGate bool
 	prefillRunningCap          int
+	// ttftSizesDecode is --ttft-sizes-decode, the TTFT target each role is
+	// sized against (role_sizing.go): 0, the default, is off, as
+	// slo.SwitchTTFTSizesDecode is in the SLO analyzer.
+	ttftSizesDecode time.Duration
 	// router is --router-config and its single-parameter flags
 	// (router_config.go).
 	router routerConfigFlags
@@ -345,6 +349,7 @@ func (f *answerFlags) register(fs *flag.FlagSet) {
 	fs.BoolVar(&f.psOnsets, "ps-onsets", whatif.DefaultPSOnsets, "experimental, unvalidated: place the prefill flow-control onset on the processor-sharing model, the prompts past --prefill-running-cap counted as waiting")
 	fs.IntVar(&f.prefillRunningCap, "prefill-running-cap", 0, "with --ps-onsets, the most prompts a prefill pod computes at once (about max_num_batched_tokens over the prompt); 0 (unknown, the default) takes the lower of processor sharing at 1 and first come")
 	fs.BoolVar(&f.chargeDecodeGate, "charge-decode-gate", whatif.DefaultChargeDecodeGate, "experimental, unvalidated, slo-to-rate only: charge the time the decode flow-control gate is closed below its onset to the rate answer")
+	fs.DurationVar(&f.ttftSizesDecode, "ttft-sizes-decode", 0, "experimental, unvalidated, replicas-to-slo only: at the operating rate, size each role from its own side of this TTFT target (at the TTFT percentile), the split where the GPUs cost least, and say which role binds and any rebalance with its reason; decode is held at its recorded count at least, its TPOT row beside; 0 (the default) is off")
 	f.router.register(fs)
 	fs.StringVar(&f.inputBucket, "input-bucket", "", "not supported: per-bucket answers are the planner's M1")
 	fs.BoolVar(&f.loadAwareRouter, "load-aware-router", whatif.DefaultPlannerLoadAwareRouter, "state that the router scores each pod's queue (llm-d's EPP queue scorer): f is held to the load it was learned at, then falls to 1 at full load, so the prefill knee is the pooled one less the margin and f prices only the latency below it; off by default, because no recording says what the router scores")

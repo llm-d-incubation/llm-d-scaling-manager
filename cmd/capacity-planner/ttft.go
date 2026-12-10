@@ -228,6 +228,10 @@ func (f *answerFlags) checkTTFT() error {
 		return usagef("--prefill-running-cap is read only with --ps-onsets")
 	case f.checkRouterConfig() != nil:
 		return f.router.err
+	case f.ttftSizesDecode < 0:
+		return usagef("--ttft-sizes-decode %s, want 0 (off) or a TTFT target above 0", f.ttftSizesDecode)
+	case f.ttftSizesDecode > 0 && f.question != replicasQuestion:
+		return usagef("--ttft-sizes-decode is read only by %s: it sizes the roles at its operating rate", replicasQuestion)
 	case f.set["charge-decode-gate"] && f.chargeDecodeGate && f.question != rateQuestion:
 		return usagef("--charge-decode-gate is read only by %s: %s prices TTFT at a rate, which the charge does not move", rateQuestion, f.question)
 	case f.ttftFlagged() && f.set["headroom"] && f.question == replicasQuestion && !(f.headroom > 0 && f.headroom < 1):
@@ -248,7 +252,7 @@ func (f *answerFlags) checkTTFT() error {
 // ttftFlagged reports whether any flag asks about TTFT.
 func (f *answerFlags) ttftFlagged() bool {
 	return slices.ContainsFunc([]string{"ttft", "ttft-percentile", "assume-vp", "assume-a", "assume-prompt-cv", "arrival-cv2", "assume-router-hop",
-		"assume-transfer-base", "prefill", "prefill-variant"},
+		"assume-transfer-base", "prefill", "prefill-variant", "ttft-sizes-decode"},
 		func(name string) bool { return f.set[name] })
 }
 
@@ -360,6 +364,8 @@ func parseTTFTPercent(flagName, s string) (float64, error) {
 type pricedFleet struct {
 	// pv is the decode variant; nil with none in the recording.
 	pv *pricedVariant
+	// sizes is --ttft-sizes-decode's question, nil without it (roleSizing).
+	sizes *roleSizingAsk
 	// always is slo.SwitchAlwaysAnswer, as the replay read it: a figure the
 	// model refuses is answered at its band's safe edge (always_answer.go).
 	always bool
@@ -684,6 +690,13 @@ func (f *answerFlags) readFleet(st *learnreplay.State, ps *learnreplay.PrefillSt
 	}
 	pf.flowControl(st, f.flowControl)
 	f.router.gateForms(pf, st.RouterGate)
+	if f.ttftSizesDecode > 0 {
+		pf.sizes = &roleSizingAsk{target: f.ttftSizesDecode.Seconds(), ps: ps,
+			gpus: whatif.RoleCosts{Prefill: float64(variantGPUs(st, ps.Variant))}}
+		if pv != nil {
+			pf.sizes.gpus.Decode = float64(pv.state.GPUsPerReplica)
+		}
+	}
 	f.arrivals(pf)
 	f.onsetNotes(pf)
 	if f.prefillVariant != "" && len(st.Prefill) > 1 {
@@ -1920,6 +1933,7 @@ func (pf *pricedFleet) atOperatingPoint(q ttftQuestion, query whatif.ReplicasQue
 	pf.noteAssumedTerm(o.ttft, price)
 	o.knee = settled(o.knee, pf.kneeValidation(o.knee))
 	o.ttft = pf.answerTTFT(settled(o.ttft, pf.ttftValidation(q.q, o.rate, o.ttft)), o.rate, q.q)
+	pf.roleSizing(o.rate)
 	return o, query
 }
 

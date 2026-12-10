@@ -1,7 +1,9 @@
 # The router gate, read from the router
 
 Status: stage 1 built (reader, recording, provided files, the decode-EPP queue
-feed, panel lines). Stages 2 and 3 are planned below.
+feed, panel lines). Stage 2 (the gate forms) and stage 3 (role-aware TTFT
+sizing) are built behind replay switches, all off. None is scored yet: no
+committed recording carries a gate.
 
 ## The problem
 
@@ -172,18 +174,45 @@ whether `detector_capacity` can exist (v1.1.0 or later).
   and picks its form; no committed recording carries one, so no golden moves.
   The planner equivalent is `--gate-forms` with `--router-config`.
 
-### Stage 3: role-aware TTFT sizing
+### Stage 3: role-aware TTFT sizing (built)
 
-`slo-ttft-sizes-decode`: where the decode gate or the decode-EPP queue binds
-first, the TTFT shortfall is charged to decode replicas, not prefill.
+`slo-ttft-sizes-decode` sizes each role from its own side of the TTFT target.
 
-- **Sizing.** The decode count comes from inverting (a'') or (b2) at the
-  target, and the prefill count from the prefill side alone.
-- **Evidence.** Each reading gets a binding-side share. It counts the windows
-  where the decode gate saturates (detector saturation 1 on the decode stage)
-  before the prefill stage does.
-- **Scoring.** The planner and the controller share the switch, scored per
-  model class on recordings with a gate.
+- **The split.** TTFT is a prefill part (the prefill queue and compute, the
+  pull) plus a decode part (the decode gate in the form stage 2 picks, the
+  decode-EPP queue, the decode admission). Each role's count moves only its
+  own part. `whatif.SizeRoles` searches the pairs of counts and takes the one
+  that meets the target with the fewest GPUs (GPUs per pod from each
+  variant's requests). Ties go to the pair nearest the running one. The
+  search runs over the same fleet builder that prices every other figure, so
+  f, the shares and the gate move with the count. There is no special case
+  for any count.
+- **Rebalance.** A role is cut below its running count only where the pair
+  still meets the target at every corner of its band: the sensitivity
+  corners (V_P and f either way), and the gate at the other edge of its band
+  where the gate's form is assumed. A cheaper pair that meets only on the
+  point figure is reported as held by the band. Decode is never asked under
+  its own need (its demand over its per-replica capacity), and an unread
+  need never lets it shrink.
+- **Controller ordering.** In a rebalance the binding role grows first. The
+  role that shrinks is asked at its running count until the grown role's new
+  pods are Ready, and only then asked down. This is read from the Ready
+  counts every cycle, so the analyzer holds no state for it. The analyzer only
+  observes: it moves its per-role demand and target series, as
+  `slo-ttft-sizes-prefill` does, and takes that switch's prefill ask where
+  both are on. A model with several prefill or decode variants, or with no
+  decode line, is not role-sized.
+- **Planner.** `replicas-to-slo --ttft-sizes-decode <target>` runs the same
+  search at the operating rate. It reports the pair, the binding role, and
+  any rebalance with its reason. Decode is held at its recorded count at
+  least, because its TPOT count is the row beside it.
+- **Not built.** The binding-side share, meaning the windows where the decode
+  detector saturates before the prefill one, waits for recordings that carry
+  detector saturation.
+- **Scoring.** Both switches are off and are scored per model class on
+  recordings with a gate. On the lab's family A, 2+2 measured about the same
+  as 2+1, so a decode answer is never the cheaper one there. The layout this
+  stage is for is the one where decode saturation drives TTFT.
 
 ## RBAC
 

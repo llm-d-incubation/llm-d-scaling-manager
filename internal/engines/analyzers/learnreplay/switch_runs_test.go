@@ -1792,6 +1792,12 @@ var earlierSeams = withMoves(k2DerivedWindowSeamMoves, withMoves(kvAboveContextS
 	// prefill is priced; TestGoldens_TTFTSizesPrefillOnTheStaircases holds
 	// what it moves on the staircases, and its unit tests hold it (heldBy).
 	slo.SwitchTTFTSizesPrefill: nil,
+	// Each role sized from its own side of the TTFT target (stage 3 of
+	// docs/plans/engine/router-config-gate.md), off from the constructor.
+	// It sizes only a model of one prefill and one decode variant priced
+	// with a decode line, and moves only the slo analyzer's own rows, as
+	// SwitchTTFTSizesPrefill does. Its unit tests hold it (heldBy).
+	slo.SwitchTTFTSizesDecode: nil,
 	// llm-d-incubation/llm-d-scaling-manager#169: the online latency learner
 	// (latency_online.go), a figure at the running fleet every cycle and an
 	// ask where the analyzer's own model left a variant no-data. Off from
@@ -2873,6 +2879,17 @@ var heldBy = map[string][]heldTest{
 		{"../slo", "TestTTFT_PrefillAsk"},
 		{"../slo", "TestTTFT_SizePrefill"},
 		{".", "TestGoldens_TTFTSizesPrefillOnTheStaircases"},
+	},
+	// The pair, the grow-first hold, decode's floor and what is written; the
+	// shared search in whatif holds the cost split and the band.
+	slo.SwitchTTFTSizesDecode: {
+		{"../slo", "TestRoles_TheBindingRoleGrowsFirst"},
+		{"../slo", "TestRoles_DecodesOwnNeedIsItsFloor"},
+		{"../slo", "TestRoles_SizeRolesWritesThePublishedPair"},
+		{"../slo", "TestTTFT_TheSizesDecodeOffFromTheConstructor"},
+		{"../../../signals/whatif", "TestSizeRoles_DecodeBindsAndPrefillPaysWhereBeyondItsBand"},
+		{"../../../signals/whatif", "TestSizeRoles_ASlackInsideItsBandIsKept"},
+		{"../../../signals/whatif", "TestSizeRoles_TheSplitFollowsTheGPUCost"},
 	},
 	// The first runs the switch on and off through Analyze and asserts both;
 	// the model row replays the staircase goldens with it on.

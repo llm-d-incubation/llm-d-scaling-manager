@@ -687,14 +687,16 @@ func rowsOf(rows []domain.ReplicaMetrics, variants []string) []domain.ReplicaMet
 // priceTTFTVariants prices every prefill variant of the model against the TTFT
 // target and logs each; nil with no target or the switch off. With
 // SwitchTTFTSizesPrefill on, asks is each priced variant's least pod count
-// the model prices under the target (prefillAsk); nil otherwise.
+// the model prices under the target (prefillAsk); nil otherwise. With
+// SwitchTTFTSizesDecode on, roles is what the model's one prefill variant was
+// priced from, for sizeRoles; nil otherwise.
 //
 // The estimate is read before any lock of this analyzer is taken, and the
 // windows lock a.mu for themselves (prefill_estimates.go, the lock order).
 func (a *Analyzer) priceTTFTVariants(logger logr.Logger, input domain.AnalyzerInput, cfg *config.ScalingPolicy,
-	fleet fleetReading, lines []ttftDecodeLine, router *domain.RouterLatency, now time.Time) ([]metrics.SLOTTFTReading, map[string]int) {
+	fleet fleetReading, lines []ttftDecodeLine, router *domain.RouterLatency, now time.Time) ([]metrics.SLOTTFTReading, map[string]int, *roleInputs) {
 	if !a.ttftPrice || cfg.SLO == nil || cfg.SLO.TTFT == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	var prefills, decodes, both []string
 	readyPrefill := 0
@@ -711,7 +713,7 @@ func (a *Analyzer) priceTTFTVariants(logger logr.Logger, input domain.AnalyzerIn
 	}
 	statistic := cfg.SLO.TTFTStatistic()
 	if len(prefills) == 0 {
-		return aggregatedUnsupported(both, statistic), nil
+		return aggregatedUnsupported(both, statistic), nil, nil
 	}
 	target := whatif.TTFTTarget{Seconds: cfg.SLO.TTFT.Target.Seconds(), Percentile: float64(cfg.SLO.TTFTPercentile()) / 100}
 	flow, mismatch := flowControlState(cfg.SLO, input.FlowControlSeries())
@@ -798,6 +800,7 @@ func (a *Analyzer) priceTTFTVariants(logger logr.Logger, input domain.AnalyzerIn
 	statistics := a.modelObserved(input.Namespace, input.ModelID)
 	var out []metrics.SLOTTFTReading
 	var asks map[string]int
+	var roles *roleInputs
 	for _, v := range prefills {
 		pods := fleet.ready[v]
 		rows := rowsOf(fleet.rows, []string{v})
@@ -842,6 +845,9 @@ func (a *Analyzer) priceTTFTVariants(logger logr.Logger, input domain.AnalyzerIn
 				asks[v] = n
 			}
 		}
+		if a.ttftSizesDecode && len(prefills) == 1 && len(decodes) == 1 && in.decode != nil && fresh && in.base.VP > 0 {
+			roles = &roleInputs{in: in, rate: arrival, target: target, prefill: v, decode: decodes[0]}
+		}
 		reading := metrics.SLOTTFTReading{
 			Variant: v, Statistic: statistic, Predicted: p.published(), PerReplica: p.perReplica,
 			Unmet: p.unmet, VPSource: vpSource(est), Reason: p.reason, Refused: p.currentRefusal(),
@@ -854,7 +860,7 @@ func (a *Analyzer) priceTTFTVariants(logger logr.Logger, input domain.AnalyzerIn
 		logTTFT(logger, input, v, in, p, arrival, target)
 		logJoint(logger, input, v, joint)
 	}
-	return out, asks
+	return out, asks, roles
 }
 
 // aggregatedUnsupported is a TTFT objective's reading on each aggregated
