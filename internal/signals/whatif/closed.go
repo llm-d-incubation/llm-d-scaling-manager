@@ -152,7 +152,9 @@ type BelowBand struct {
 	// was read at, as the line is kept by fill: the line ITL = A n + B
 	// through the floors of those readings grouped by their sequences n
 	// (itl.Model, n in place of the fill). A replica running fewer sequences
-	// steps faster, so LeastITL stands for LeastSequences and more; a TPOT
+	// steps faster, and one running more slower, so LeastITL stands for
+	// LeastSequences and more, raised to the floor ByCount reads at a count
+	// where that is higher (lowestFillAt); a TPOT
 	// priced at fewer is held to the floor ByCount reads at its own count,
 	// never above LeastITL, and flagged ExtrapolatedBelowFloor (issue
 	// llm-d-incubation/llm-d-scaling-manager#286). LeastSequences 0 is
@@ -308,15 +310,20 @@ func (d Decode) lowestFill() float64 {
 	return LowestFill(d.Band, d.Tier, d.Line, d.BelowBand.LeastITL)
 }
 
-// lowestFillAt is the lowest fill d reads its line at for a TPOT at fill k:
-// lowestFill where k holds at least the sequences the floor was read at
-// (BelowBand.LeastSequences); under them, LowestFill at the floor kept by
-// count (BelowBand.ByCount) at k's own sequences, never above LeastITL; a
-// floor by count that reads no positive ITL there holds nothing up, and the
-// line is read from its intercept, fill 0, as it is under any floor below B.
-// extrapolated reports the second: the floor is read below every count it
-// saw. A line whose intercept is a guess is never read below the band's
-// bottom (LowestFill), so it is never extrapolated either.
+// lowestFillAt is the lowest fill d reads its line at for a TPOT at fill k.
+// Where k holds at least the sequences the floor was read at
+// (BelowBand.LeastSequences) it is lowestFill, raised to LowestFill at the
+// floor kept by count (BelowBand.ByCount) at k's own sequences where that
+// floor reads above LeastITL: a replica running more sequences steps
+// slower, and the engines' own floors by count say by how much, so the
+// floor rises with the count, never above the line at the band's bottom
+// (LowestFill). Under them it is LowestFill at the floor kept by count at
+// k's own sequences, never above LeastITL; a floor by count that reads no
+// positive ITL there holds nothing up, and the line is read from its
+// intercept, fill 0, as it is under any floor below B. extrapolated
+// reports the second: the floor is read below every count it saw. A line
+// whose intercept is a guess is never read below the band's bottom
+// (LowestFill), so it is never extrapolated either.
 func (d Decode) lowestFillAt(k float64) (fill float64, extrapolated bool) {
 	least := d.BelowBand.LeastSequences
 	if !d.BelowBand.Read || !(least > 0) || !Finite(least) || !readsFloor(d.Tier, d.Line, d.BelowBand.LeastITL) {
@@ -324,6 +331,11 @@ func (d Decode) lowestFillAt(k float64) (fill float64, extrapolated bool) {
 	}
 	n := CappedSequences(k, d.CapacityTokens, d.KVPerRequest, float64(d.ReplicaCap))
 	if !(n < least) {
+		if m := d.BelowBand.ByCount; itl.ValidModel(m.A, m.B) {
+			if f := m.A*n + m.B; Finite(f) && f > d.BelowBand.LeastITL {
+				return LowestFill(d.Band, d.Tier, d.Line, f), false
+			}
+		}
 		return d.lowestFill(), false
 	}
 	floor := d.BelowBand.LeastITL
@@ -815,19 +827,24 @@ func (d Decode) tpotRead(k float64, r TPOTRatio) float64 {
 }
 
 // fillForTPOTRead is the fill k* at which tpotRead reaches t, the floor read
-// at each count searched. At and above lowestFill no floor by count holds
-// the line up (lowestFillAt never reads above lowestFill), so a target the
-// line meets there is fillForTPOT's, from lowestFill, as before. A target at
-// or under the line at lowestFill is met, if at all, at fewer sequences:
-// tpotRead rises with k, so k* is bisected on [0, lowestFill] and the side
-// below t returned, as fillForTPOT does. Its one caller has refused a
-// target at or under tpotRead(0).
+// at each count searched. A target the line meets above lowestFill is
+// fillForTPOT's, from lowestFill, where the floor at that fill's own count
+// (lowestFillAt) does not hold the line up there. Otherwise it is met, if at
+// all, at fewer sequences: a target at or under the line at lowestFill, or
+// one the floor by count above the fewest sequences holds up. tpotRead
+// rises with k, so k* is bisected on [0, that fill] and the side below t
+// returned, as fillForTPOT does. Its one caller has refused a target at or
+// under tpotRead(0).
 func (d Decode) fillForTPOTRead(t float64, r TPOTRatio) (float64, bool) {
-	lowest := d.lowestFill()
-	if at, _ := d.tpotAtFill(lowest, r); at < t {
-		return d.fillForTPOT(t, r, lowest)
+	hi := d.lowestFill()
+	if at, _ := d.tpotAtFill(hi, r); at < t {
+		k, global := d.fillForTPOT(t, r, hi)
+		if f, _ := d.lowestFillAt(k); !(f > k) {
+			return k, global
+		}
+		hi = k
 	}
-	lo, hi := 0.0, lowest
+	lo := 0.0
 	for range 200 {
 		mid := (lo + hi) / 2
 		if mid == lo || mid == hi {

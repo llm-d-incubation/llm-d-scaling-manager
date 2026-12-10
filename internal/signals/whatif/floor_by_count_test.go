@@ -83,16 +83,26 @@ func TestMeanTPOTBelowTheFloorsCounts_ZeroSixBFold1(t *testing.T) {
 	}
 }
 
-// At the floor's own counts and above, the floor is LeastITL as before; under
-// them it is the floor by count at the TPOT's own count, never above
-// LeastITL, never under the line itself, and with no line by count the
-// lowest-count floor, LeastITL, still flagged.
+// At the floor's own counts and above, the floor is LeastITL, raised to the
+// floor by count where that reads above it; under them it is the floor by
+// count at the TPOT's own count, never above LeastITL, never under the line
+// itself, and with no line by count the lowest-count floor, LeastITL, still
+// flagged.
 func TestMeanTPOTBelowTheFloorsCounts_ReadsTheFloorAtItsCount(t *testing.T) {
 	d := zeroSixBFold1(1500, 500)
-	// 30 sequences a replica: k = 30 * 1500 / C.
+	// 15 sequences a replica, k = 15 * 1500 / C: above the floor's 14.7, the
+	// floor by count reads 2.366 ms, under LeastITL.
+	at15 := 15 * d.KVPerRequest / d.CapacityTokens
+	fill, extrapolated := d.lowestFillAt(at15)
+	near(t, "at 15 sequences, the floor's own fill", fill, d.lowestFill(), 0)
+	if extrapolated {
+		t.Errorf("15 sequences, above the floor's 14.7, flagged")
+	}
+	// 30 sequences: the floor by count reads 2.98 ms, over LeastITL, and
+	// holds the line up at its own count.
 	at30 := 30 * d.KVPerRequest / d.CapacityTokens
-	fill, extrapolated := d.lowestFillAt(at30)
-	near(t, "at 30 sequences, the floor's own fill", fill, d.lowestFill(), 0)
+	fill, extrapolated = d.lowestFillAt(at30)
+	near(t, "at 30 sequences, the floor by count", d.Line.ITLAt(fill), d.BelowBand.ByCount.A*30+d.BelowBand.ByCount.B, 1e-12)
 	if extrapolated {
 		t.Errorf("30 sequences, above the floor's 14.7, flagged")
 	}
