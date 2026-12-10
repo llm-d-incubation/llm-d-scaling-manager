@@ -24,12 +24,16 @@ type tpotMeasured struct {
 //
 // The router reads over its own window, which need not be the bucket's
 // load: on a staircase's last bucket the load fell to 8.6 r/s while the
-// window still held the 32 r/s before it, and its 20.8 ms TPOT, set against
-// the model's 2.7 ms at 8.6 r/s, held decode to 7.8 times its steps. So a
-// measurement counts only where the requests the router measured a second
-// lie within the rates the bucket's own cycles read. Nil with no TPOT
-// target, no router latency on that cycle, a window at another load, or no
-// figure measured.
+// window still held the requests of the load before it, 32.3 a second
+// where no cycle of the bucket read more than 24.6, and its 20.8 ms TPOT,
+// set against the model's 2.7 ms at 8.6 r/s, held decode to 7.8 times its
+// steps. So a measurement counts only where the requests the router
+// measured a second are no more than the most any of the bucket's cycles
+// read arriving: more completed than arrived is a backlog of an earlier
+// load draining. Fewer is no sign of one: not every request reports a TPOT
+// (on a live P/D fleet the router counted 0.7 to 0.9 of the arrivals).
+// Nil with no TPOT target, no router latency on that cycle, a window
+// draining another load, or no figure measured.
 func (q *dayQuestion) measuredTPOT(samples []SeriesSample, lat map[time.Time]LatencySample) *tpotMeasured {
 	if q.sc.TPOT == nil || !(q.sc.TPOT.Target > 0) || len(samples) == 0 {
 		return nil
@@ -38,11 +42,11 @@ func (q *dayQuestion) measuredTPOT(samples []SeriesSample, lat map[time.Time]Lat
 	if !ok || l.Router == nil {
 		return nil
 	}
-	lo, hi := math.Inf(1), math.Inf(-1)
+	hi := math.Inf(-1)
 	for _, x := range samples {
-		lo, hi = min(lo, x.Rate), max(hi, x.Rate)
+		hi = max(hi, x.Rate)
 	}
-	if r := l.Router.TPOTCountRate; !(r >= lo && r <= hi) {
+	if !(l.Router.TPOTCountRate <= hi) {
 		return nil
 	}
 	stat := q.k.TPOTPercentile

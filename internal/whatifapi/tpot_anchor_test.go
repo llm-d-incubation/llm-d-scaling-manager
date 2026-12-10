@@ -105,17 +105,21 @@ func TestMeasuredTPOT_AtTheMeanWhereThePercentileIsUnplaced(t *testing.T) {
 	assert.InDelta(t, 0.9, m.statistic, 1e-12, "a p90 the router places is the p90")
 }
 
-// A router window at another load than the bucket's own cycles is no
-// measurement of the bucket. The negative control is a window read
-// whatever load it held: a staircase's last bucket fell to 8.6 r/s while
-// the window still held 32 r/s, and its 20.8 ms TPOT against the model's
-// 2.7 ms at 8.6 r/s held decode to 7.8 times its steps.
+// A router window that completed more requests a second than any of the
+// bucket's cycles saw arrive is draining an earlier load, and no
+// measurement of the bucket; fewer is a window where not every request
+// reports a TPOT, as on a live P/D fleet. The negative control is a window
+// read whatever it completed: a staircase's last bucket fell to 8.6 r/s
+// while the window still completed 32 a second, and its 20.8 ms TPOT
+// against the model's 2.7 ms at 8.6 r/s held decode to 7.8 times its steps.
 func TestMeasuredTPOT_OnlyAtTheBucketsOwnLoad(t *testing.T) {
 	at := time.Unix(1796887800, 0)
 	samples, q := tpotBucketAt(at)
 	q.k.TPOTPercentile = 0
 	assert.Nil(t, q.measuredTPOT(samples, map[time.Time]LatencySample{at: measuredRouterTPOT(32.3, 0.0208, 0.010, 0.015)}),
-		"the window held another load than the bucket's")
+		"the window drained another load than the bucket's")
 	assert.NotNil(t, q.measuredTPOT(samples, map[time.Time]LatencySample{at: measuredRouterTPOT(5.7, 0.0106, 0.010, 0.015)}),
 		"a window at the bucket's load")
+	assert.NotNil(t, q.measuredTPOT(samples, map[time.Time]LatencySample{at: measuredRouterTPOT(4.3, 0.0106, 0.010, 0.015)}),
+		"a window where fewer requests reported a TPOT than arrived")
 }
