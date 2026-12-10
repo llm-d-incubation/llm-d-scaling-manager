@@ -161,6 +161,7 @@ func (a *SaturationAnalyzer) analyze(ctx context.Context, input domain.AnalyzerI
 		RoleDemand:        d.roleDemand,
 		HeldRoleDemand:    held,
 		HotRankDemand:     hotRank,
+		RoleTTFTHold:      c.ttftHeld,
 		RoleSplitDemand:   split,
 		RoleStartSeconds:  roleStart,
 		RoleStartSeeded:   roleSeeded,
@@ -231,6 +232,11 @@ type cycle struct {
 	// priceReplicas: how many decode replicas have read idle for
 	// IdleSettledFor (settledIdleDecode), found once every row is priced.
 	settledIdleDecode int
+
+	// ttftHeld is, per role the measured-point TTFT hold raised this cycle,
+	// the count it held the role at (AnalyzerResult.RoleTTFTHold); nil when
+	// it raised none.
+	ttftHeld map[string]int
 
 	// observeFleetShape: the one shape the fleet is serving, and the tracker's
 	// view of whether it just changed.
@@ -1413,6 +1419,7 @@ func (c *cycle) applyFloorAndHolds(caps []capacity.ReplicaCapacity, d demandPart
 			_, scaleDown := c.cfg.AnalyzerThresholds(domain.SaturationAnalyzerName)
 			if moved := holdPrefillAtTTFT(d.roleDemand, d.variants, scaleDown, h); moved > 0 {
 				total += moved
+				c.ttftHeld = map[string]int{domain.RolePrefill: h.n}
 				c.logger.Info("prefill-ttft-hold",
 					"modelID", c.input.ModelID, "namespace", c.input.Namespace,
 					"holdReplicas", h.n, "runningReplicas", h.running, "measuredTTFT", h.measured,

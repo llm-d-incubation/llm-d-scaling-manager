@@ -75,6 +75,7 @@ func TestBuildCompositeKeepsEverySaturationField(t *testing.T) {
 			Utilization:                1,
 		}},
 		HeldRoleDemand:          map[string]float64{domain.RolePrefill: 380},
+		RoleTTFTHold:            map[string]int{domain.RolePrefill: 3},
 		RoleSplitDemand:         map[string]float64{domain.RoleDecode: 600},
 		RoleStartSeconds:        map[string]float64{domain.RolePrefill: 120},
 		VariantBusiestQueueLoad: map[string]float64{"p": 7},
@@ -89,6 +90,12 @@ func TestBuildCompositeKeepsEverySaturationField(t *testing.T) {
 	assert.Equal(t, allocation.CompositeSignalName, got.AnalyzerName)
 	assert.Equal(t, want.RoleDemand, got.RoleDemand)
 	assert.Equal(t, want.HeldRoleDemand, got.HeldRoleDemand)
+	assert.Equal(t, want.RoleTTFTHold, got.RoleTTFTHold)
+	// The replay names the TTFT hold beside the decision path: saturation
+	// alone is the contributor, and the TTFT target set the count.
+	sizedBy, paths := compositeSizing(composite, "p")
+	assert.Equal(t, []string{domain.SaturationAnalyzerName}, sizedBy)
+	assert.Equal(t, []string{string(allocation.DecisionSingle), ReplayPathTTFTHold}, paths)
 	assert.Equal(t, want.RoleSplitDemand, got.RoleSplitDemand)
 	assert.Equal(t, want.RoleStartSeconds, got.RoleStartSeconds)
 	assert.Equal(t, want.VariantBusiestQueueLoad, got.VariantBusiestQueueLoad)
@@ -102,10 +109,12 @@ func TestBuildCompositeKeepsEverySaturationField(t *testing.T) {
 
 	// Nothing aliases saturation's own result.
 	got.HeldRoleDemand[domain.RolePrefill] = 0
+	got.RoleTTFTHold[domain.RolePrefill] = 0
 	got.RoleSplitDemand[domain.RoleDecode] = 0
 	got.RoleDemand[domain.RoleDecode] = 0
 	got.VariantCapacities[0].PendingAges[0] = 0
 	assert.Equal(t, 380.0, sat.Result.HeldRoleDemand[domain.RolePrefill])
+	assert.Equal(t, 3, sat.Result.RoleTTFTHold[domain.RolePrefill])
 	assert.Equal(t, 600.0, sat.Result.RoleSplitDemand[domain.RoleDecode])
 	assert.Equal(t, 900.0, sat.Result.RoleDemand[domain.RoleDecode])
 	assert.Equal(t, 30.0, sat.Result.VariantCapacities[0].PendingAges[0])

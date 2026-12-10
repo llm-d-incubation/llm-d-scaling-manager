@@ -206,6 +206,14 @@ type AnalyzerResult struct {
 	// role in HeldRoleDemand cannot.
 	HotRankDemand map[string]float64
 
+	// RoleTTFTHold is, for each role the measured-point TTFT hold raised this
+	// cycle (the saturation analyzer's prefill hold under a TTFT objective),
+	// the replica count it kept the role from going below (nil when it raised
+	// none). RoleDemand and TotalDemand carry the raise; this says the TTFT
+	// target, not the load, set it. Left out of a recording while nil
+	// (omitzero), so a recording made before it reads back unchanged.
+	RoleTTFTHold map[string]int `learnrec:"omitzero"`
+
 	// RoleSplitDemand is, for each role whose engine queue is growing and
 	// was charged in full, the demand with each engine queue capped at what
 	// its replica drains over the drain horizon: RoleDemand (TotalDemand,

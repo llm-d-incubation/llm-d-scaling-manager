@@ -29,6 +29,19 @@ func holdPolicy(target time.Duration) func(*config.ScalingPolicy) {
 // capacity at the scale-down boundary: the count the release test keeps.
 func prefillHeldReplicas(t *testing.T, router *domain.RouterLatency, policy func(*config.ScalingPolicy)) float64 {
 	t.Helper()
+	res := prefillHoldResult(t, router, policy)
+	for _, vc := range res.VariantCapacities {
+		if vc.VariantName == "p" && vc.PerReplicaCapacity > 0 {
+			return res.RoleDemand[domain.RolePrefill] / vc.PerReplicaCapacity / 0.7
+		}
+	}
+	t.Fatal("no prefill variant capacity in the result")
+	return 0
+}
+
+// prefillHoldResult is the last of prefillHeldReplicas' 13 cycles' results.
+func prefillHoldResult(t *testing.T, router *domain.RouterLatency, policy func(*config.ScalingPolicy)) *domain.AnalyzerResult {
+	t.Helper()
 	r := rand.New(rand.NewPCG(1, 2))
 	rig := newPropRig()
 	rig.policy = policy
@@ -40,13 +53,7 @@ func prefillHeldReplicas(t *testing.T, router *domain.RouterLatency, policy func
 			t.Fatal(err)
 		}
 	}
-	for _, vc := range res.VariantCapacities {
-		if vc.VariantName == "p" && vc.PerReplicaCapacity > 0 {
-			return res.RoleDemand[domain.RolePrefill] / vc.PerReplicaCapacity / 0.7
-		}
-	}
-	t.Fatal("no prefill variant capacity in the result")
-	return 0
+	return res
 }
 
 // The throughput floor alone prices this fleet at about one replica (4 r/s
@@ -60,6 +67,20 @@ func TestPrefillIsNotReleasedBelowTheMeasuredTTFT(t *testing.T) {
 	got := prefillHeldReplicas(t, holdRouter(), holdPolicy(3*time.Second))
 	if !(got > 2 && got <= 3) {
 		t.Errorf("prefill demand holds %.2f replicas at the scale-down boundary, want above 2 and at most 3", got)
+	}
+}
+
+// The result says the TTFT hold set prefill's count, and at what count
+// (AnalyzerResult.RoleTTFTHold): the demand alone reads as load, and the
+// panel named saturation as what sized prefill on every cycle the TTFT
+// target moved it. Where nothing is held, it says nothing.
+func TestPrefillTTFTHoldIsNamedInTheResult(t *testing.T) {
+	held := prefillHoldResult(t, holdRouter(), holdPolicy(3*time.Second))
+	if got := held.RoleTTFTHold[domain.RolePrefill]; got != 3 {
+		t.Errorf("RoleTTFTHold = %v, want prefill held at 3", held.RoleTTFTHold)
+	}
+	if free := prefillHoldResult(t, holdRouter(), nil); free.RoleTTFTHold != nil {
+		t.Errorf("RoleTTFTHold = %v with no TTFT objective, want nil", free.RoleTTFTHold)
 	}
 }
 

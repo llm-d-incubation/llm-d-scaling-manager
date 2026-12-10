@@ -109,7 +109,8 @@ type ControllerReplayRole struct {
 	Short map[string]int
 	// SizedBy is the analyzers whose need the composite chose the
 	// replicas from (domain.VariantCapacity.Contributors), and Paths the
-	// decision paths that chose it (allocation.DecisionPath), each sorted
+	// decision paths that chose it (allocation.DecisionPath, and
+	// ReplayPathTTFTHold where the TTFT hold raised it), each sorted
 	// and over the role's variants; nil where the composite named none.
 	SizedBy, Paths []string
 }
@@ -424,8 +425,15 @@ func addRole(a, b ControllerReplayRole) ControllerReplayRole {
 	return a
 }
 
+// ReplayPathTTFTHold is the decision path a replayed role reads where the
+// saturation analyzer's measured-point TTFT hold raised it
+// (domain.AnalyzerResult.RoleTTFTHold): the TTFT target, not the load, set
+// the count.
+const ReplayPathTTFTHold = "ttft-hold"
+
 // compositeSizing is the analyzers and the decision path the composite chose
-// variant's need from (domain.VariantCapacity.Contributors, Reason); nil
+// variant's need from (domain.VariantCapacity.Contributors, Reason), and
+// ReplayPathTTFTHold where the TTFT hold raised the variant's role; nil
 // where the composite does not hold the variant.
 func compositeSizing(composite allocation.NamedAnalyzerResult, variant string) (sizedBy, paths []string) {
 	if composite.Result == nil {
@@ -437,6 +445,12 @@ func compositeSizing(composite allocation.NamedAnalyzerResult, variant string) (
 		}
 		if vc.Reason != "" {
 			paths = []string{vc.Reason}
+		}
+		// The TTFT hold sets the count inside saturation's own need, so the
+		// contributors name saturation alone; the path says the TTFT target
+		// set it.
+		if n := composite.Result.RoleTTFTHold[domain.RoleOfVC(vc)]; n > 0 {
+			paths = append(paths, ReplayPathTTFTHold)
 		}
 		return slices.Clone(vc.Contributors), paths
 	}

@@ -147,6 +147,7 @@ func composeSignal(
 	result.RoleDemand = maps.Clone(sat.Result.RoleDemand)
 	result.HeldRoleDemand = maps.Clone(sat.Result.HeldRoleDemand)
 	result.HotRankDemand = maps.Clone(sat.Result.HotRankDemand)
+	result.RoleTTFTHold = maps.Clone(sat.Result.RoleTTFTHold)
 	result.RoleSplitDemand = maps.Clone(sat.Result.RoleSplitDemand)
 	result.RoleStartSeconds = maps.Clone(sat.Result.RoleStartSeconds)
 	result.RoleStartSeeded = maps.Clone(sat.Result.RoleStartSeeded)
@@ -441,6 +442,9 @@ func priceRole(result *domain.AnalyzerResult, role string, dSat float64, vs []va
 	target := chosen.demand
 	delete(result.HeldRoleDemand, role)
 	delete(result.HotRankDemand, role)
+	// The TTFT hold is a floor in saturation's frame; another frame sized
+	// the role past it.
+	delete(result.RoleTTFTHold, role)
 	// The split claim is saturation's queue cap on saturation's demand; in
 	// another analyzer's frame the role's demand is that frame's.
 	delete(result.RoleSplitDemand, role)
