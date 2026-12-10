@@ -90,7 +90,8 @@ const (
 var wiStart = time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
 
 // wiArgs is the engine arguments of every variant, on the Deployment the
-// engine parses and on the capture's command line.
+// engine parses and on the capture's command line, given for each role:
+// a prefill variant without --prefill-engine-args reads as unresolved.
 var wiArgs = []string{"--max-num-seqs=64", "--block-size=16"}
 
 // wiVariant is one variant of the round trip's fleet.
@@ -586,7 +587,7 @@ func generateWindow(t *testing.T, prom promv1.API, points int, roleOf ...string)
 	policy := wiPolicy(t)
 	opts := whatifsource.Options{
 		Prometheus: prom, Namespace: wiNS, From: wiStart, To: wiStart.Add((wiSteps - 1) * wiStep), Step: wiStep,
-		KubeStateMetrics: true, Policy: &policy, EngineArgs: wiArgs, RangeQueryPoints: points,
+		KubeStateMetrics: true, Policy: &policy, EngineArgs: wiArgs, PrefillEngineArgs: wiArgs, RangeQueryPoints: points,
 	}
 	for _, r := range roleOf {
 		parsed, err := whatifsource.ParseRoleOf(r)
