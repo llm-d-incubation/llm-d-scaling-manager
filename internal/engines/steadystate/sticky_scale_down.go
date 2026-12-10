@@ -3,6 +3,7 @@ package steadystate
 import (
 	"time"
 
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/domain"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/scalingpolicy"
 
 	"k8s.io/apimachinery/pkg/types"
@@ -26,6 +27,31 @@ func (e *Engine) pruneLastDecided(maxAge time.Duration, now time.Time) {
 			delete(e.lastDecided, key)
 		}
 	}
+}
+
+// SwitchPublishedBand is the engine switch for the hysteresis anchored at the
+// count last published (scalingpolicy.HoldPublishedBand) in place of the
+// one-sided sticky scale-down, and for a passive variant too: the count a
+// passive model publishes is the suggestion an operator reads, and with the
+// fleet never following it, the band anchored at the running count never
+// holds it. Off from the constructor until a run with the fleet following
+// it says what it does to a scale-up's timing; a replay or a test turns it
+// on (SetSwitchesForReplay).
+const SwitchPublishedBand = "engine-published-band"
+
+// holdPublished is what the engine publishes of d against the count last
+// published, p (decided at at, ok when there is one): the band
+// (SwitchPublishedBand) for every variant, else the sticky scale-down
+// (sticky) for a variant that is not passive. It reports whether it
+// changed d.
+func (e *Engine) holdPublished(d domain.VariantDecision, p int, at time.Time, ok, sticky, passive bool, now time.Time) (domain.VariantDecision, bool) {
+	switch {
+	case e.publishedBand:
+		return scalingpolicy.HoldPublishedBand(d, p, at, ok, e.stickyAge(), now)
+	case sticky && !passive:
+		return scalingpolicy.HoldPublishedScaleDown(d, p, at, ok, e.stickyAge(), now)
+	}
+	return d, false
 }
 
 // stickyAgeCycles is how many optimize cycles the bound covers at least: a

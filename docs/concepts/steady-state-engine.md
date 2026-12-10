@@ -349,7 +349,9 @@ SpareCapacity     = max(0, TotalSupply  − TotalDemand / scaleDownBoundary)    
   keeping it wide is the main defence against flapping. A published scale-down is also held
   across cycles (`LLMSM_STICKY_SCALE_DOWN`, on by default). The HPA takes the maximum published
   inside its scale-down window, so one noisy sample would otherwise pin the fleet. The hold is
-  counted in cycles, not seconds.
+  counted in cycles, not seconds. It judges the published count on the load, not on a hold:
+  a shape change that keeps the running count keeps a descent, but does not order the
+  running count back.
 
 > The engine also reports `utilization = TotalDemand / TotalSupply`, but only for observability.
 > The decision uses `RequiredCapacity`/`SpareCapacity`, **not** that ratio against the

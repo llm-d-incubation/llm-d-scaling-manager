@@ -135,6 +135,16 @@ type VariantDecision struct {
 	TotalDemand        float64
 	PerReplicaCapacity float64
 	ScaleUpThreshold   float64
+	// DemandBeforeHold is TotalDemand from before a hold raised it
+	// (AnalyzerResult.HeldRoleDemand), at the same share, where DemandHeld
+	// says a hold raised the role's demand. A hold keeps a count, it does not
+	// order one: a stage asking whether a count is short reads
+	// LoadDemand, a stage asking whether it may be released reads
+	// TotalDemand. ScaleDownBoundary is the resolved boundary that priced
+	// SpareCapacity.
+	DemandBeforeHold  float64
+	DemandHeld        bool
+	ScaleDownBoundary float64
 	// ScaleTargetRef references the Deployment/StatefulSet for scheduling constraints
 	ScaleTargetRef *autoscalingv2.CrossVersionObjectReference
 
@@ -227,6 +237,16 @@ func (d *VariantDecision) LastStep() *DecisionStep {
 		return nil
 	}
 	return &d.DecisionSteps[len(d.DecisionSteps)-1]
+}
+
+// LoadDemand is the demand the load puts on the variant: TotalDemand, or
+// where a hold raised it (DemandHeld), the lower figure from before the
+// hold. It is the figure that says whether a replica count is short.
+func (d *VariantDecision) LoadDemand() float64 {
+	if d.DemandHeld && d.DemandBeforeHold < d.TotalDemand {
+		return d.DemandBeforeHold
+	}
+	return d.TotalDemand
 }
 
 // SetDecisionReason sets both the typed reason category and detailed reason string.

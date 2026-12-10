@@ -749,6 +749,34 @@ disagreement is logged at Info once when it starts, at debug after.
 scale-from-zero engine reads labels only (`candidates.go`, `model_group.go`):
 it runs at zero replicas, where there is no engine to read.
 
+### A hold is not load
+
+A shape change (`holdFleetFloorAs`, `shape_change.go`) and the prefill hold
+on decode's backlog raise a role's demand to keep the running count, and
+report the demand from before the hold in `AnalyzerResult.HeldRoleDemand`.
+The optimizer copies it to `VariantDecision.DemandBeforeHold` and
+`DemandHeld`; `VariantDecision.LoadDemand` is the lower of the two. The
+sticky scale-down (`scalingpolicy.HoldPublishedScaleDown`) judges the
+published count on `LoadDemand`, so a hold keeps a descent but does not
+order the running count back. Where the load alone is short at the
+published count, it orders `ceil(LoadDemand / (capacity x scaleUpThreshold))`,
+not the held target. Replayed on a P/D hour at steady load, that took
+prefill's suggestion from 11.3 to 6.6 reversals an hour and decode's from
+21.7 to 18.9 (`TestControllerReplay_AShapeHoldDoesNotOrderTheRunningCount`).
+
+Two switches, both off by default, damp what is left:
+
+- `SwitchPublishedBand` (`engine-published-band`, `steadystate`, replay
+  only; `scalingpolicy.HoldPublishedBand`): the published count holds while
+  the load at it stays inside the no-change band, up and down, passive or
+  not. Above the band it orders what the load needs; below it releases.
+- `SwitchK2DerivedMedianAlone` (`k2-derived-median-alone`, `saturation`):
+  the windowed derived k2 at the window's median alone, without the
+  lower-of rule's one-minute fall window.
+
+On the same hour, both on took decode to 7.6 reversals an hour and its
+range from 5-19 to 5-15 replicas.
+
 ### Which roles fit a line
 
 `itlLineRole` (`itl_aggregated.go`) decides which variants fit a line:

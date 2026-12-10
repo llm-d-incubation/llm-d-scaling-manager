@@ -65,6 +65,32 @@ import (
 // way up only, and its reversal figure is not yet measured again.
 const SwitchK2DerivedWindowMedian = "k2-derived-window-median"
 
+// SwitchK2DerivedMedianAlone is the replay switch that prices the windowed
+// derived k2 (SwitchK2DerivedWindowMedian) at the window's robust median
+// alone: not at the lower of it and the median of the last
+// K2DerivedFallWindow, and a reading under the fall window's not followed at
+// once. A fall is followed as a rise is, once it holds half the window.
+//
+// The lower-of rule follows every dip in the readings and smooths only the
+// way back up, so on a steady load whose readings spread it prices the
+// variant at the low edge of the spread, and moves it each time a minute of
+// readings dips. On a P/D window at a steady 5-7 req/s, decode's measured ITL
+// flat at 30-32 ms a step through the hour, the decode P3 readings of one
+// cycle spread from 0.6M to 21M tokens, the computed prompt per request
+// (decodeStepBudget) moving from 2,100 to 11,500 tokens; the lower-of price
+// moved from 1.85M to 8.3M, and decode's suggestion from 5 to 19 and back,
+// 18.9 reversals an hour once a shape hold no longer orders the running
+// count (scalingpolicy.HoldPublishedScaleDown). At the median alone the
+// suggestion moves from 5 to 15 and reverses 13.2 times an hour; with
+// steadystate.SwitchPublishedBand on as well, 7.6.
+//
+// What it costs is the lag the lower-of rule removed: a real fall in the
+// fleet's capacity, a ramp to longer prompts, reaches the price after half
+// the window, five minutes, instead of at once; occupancy orders meanwhile,
+// at the old price. Off from the constructor until a replay of a ramp says
+// what the lag costs.
+const SwitchK2DerivedMedianAlone = "k2-derived-median-alone"
+
 // K2DerivedWindow is how far back SwitchK2DerivedWindowMedian reads P3
 // readings: the shortest trailing window whose median moved by at most 1%
 // from one cycle to the next at the 95th percentile, on the decode k2 of a
@@ -145,6 +171,9 @@ func (a *SaturationAnalyzer) windowedDerivedK2(historyKey, args string, k2 int64
 	// group of readings the variant already holds opens none.
 	if m, limit := hampel(last); upTo < len(w.at) && k2 < slices.Min(last) && (limit <= 0 || float64(k2) < float64(m)-limit) {
 		w.fallAt = now
+	}
+	if a.k2DerivedMedianAlone {
+		return robustMedian(read)
 	}
 	price := min(robustMedian(read), robustMedian(last))
 	if !w.fallAt.IsZero() && now.Sub(w.fallAt) <= K2DerivedFallWindow {

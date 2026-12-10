@@ -21,7 +21,6 @@ import (
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/engines/allocation"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/engines/analyzers/saturation"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/engines/analyzers/slo"
-	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/scalingpolicy"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/capacity"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/learn"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/utils"
@@ -325,8 +324,8 @@ func (r *ControllerReplay) Step(ctx context.Context, at time.Time, in domain.Ana
 		for _, d := range decisions {
 			k := utils.GetNamespacedKey(d.Namespace, d.VariantName)
 			// Not for a passive model, as the controller's cycle skips it.
-			if last, have := r.published[k]; have && !req.Passive && e.Config.StickyScaleDownEnabled() {
-				d, _ = scalingpolicy.HoldPublishedScaleDown(d, last.n, last.at, have, e.stickyAge(), at)
+			if last, have := r.published[k]; have {
+				d, _ = e.holdPublished(d, last.n, last.at, have, e.Config.StickyScaleDownEnabled(), req.Passive, at)
 			}
 			r.published[k] = replayPublished{n: d.TargetReplicas, at: at}
 			g := plan.gap(&d, d.TargetReplicas)

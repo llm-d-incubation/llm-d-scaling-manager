@@ -61,6 +61,10 @@ const (
 // pipeline step and the log line.
 const stickyReason = "held the published scale-down: the fresh target crept back up while utilization at the published count stays under the scale-up threshold"
 
+// stickyHeldReason is the reason of a held descent the load ends: raised to
+// the count the load needs, not to the running count a hold kept.
+const stickyHeldReason = "raised the published scale-down to what the load needs: a hold kept the running count, which the load does not need"
+
 // HoldPublishedScaleDown keeps a scale-down that scaling manager has already published
 // from being cancelled by demand noise, so the fleet actually descends.
 //
@@ -160,7 +164,7 @@ func HoldPublishedScaleDown(d domain.VariantDecision, published int, publishedAt
 	// no figure that is not a number reaches the price.
 	if !(d.PerReplicaCapacity > 0) || math.IsInf(d.PerReplicaCapacity, 1) ||
 		!(d.ScaleUpThreshold > 0) || math.IsInf(d.ScaleUpThreshold, 1) ||
-		!(d.TotalDemand >= 0) || math.IsInf(d.TotalDemand, 1) {
+		!(d.TotalDemand >= 0) || math.IsInf(d.TotalDemand, 1) || !(d.LoadDemand() >= 0) {
 		return d, false // nothing to price the published count with
 	}
 	if d.ReasonCategory() == domain.DecisionReasonUtilizationShare {
@@ -176,9 +180,35 @@ func HoldPublishedScaleDown(d domain.VariantDecision, published int, publishedAt
 		// already priced; it stands down.
 		return d, false
 	}
-	utilAtPublished := d.TotalDemand / (float64(published) * d.PerReplicaCapacity)
+	// The load's demand, not a hold's: a hold (the shape-change floor, the
+	// prefill hold on decode's backlog) keeps the RUNNING count from being
+	// released, at the scale-down boundary of the running supply, and read
+	// at the published count it reads as a fleet that is short. It ordered
+	// the running count back for as long as it held, a step up that no
+	// analyzer asked for, and down again when it ended: on a P/D window at
+	// steady load the suggestion went 5 -> 11 -> 6 decode, and 3 -> 5 -> 3
+	// prefill, every ten minutes, each time the arriving prompt length moved
+	// past the shape tracker's tolerance.
+	// Where the published count is short, it is the load that says by how
+	// much: a fresh target the hold priced is the running count, and on a
+	// load that needs one replica more than published it ordered the whole
+	// running fleet back.
+	utilAtPublished := d.LoadDemand() / (float64(published) * d.PerReplicaCapacity)
 	if !(utilAtPublished < d.ScaleUpThreshold) {
-		return d, false // the published count would be saturated: let the fresh target stand
+		if !d.DemandHeld {
+			return d, false // the published count would be saturated: let the fresh target stand
+		}
+		need := int(math.Ceil(d.LoadDemand() / (d.PerReplicaCapacity * d.ScaleUpThreshold)))
+		if need < published || need >= d.TargetReplicas {
+			return d, false
+		}
+		fresh := d.TargetReplicas
+		d.TargetReplicas = need
+		d.SetDecisionReason(domain.ActionScaleDown, d.ReasonCategory(), stickyHeldReason)
+		d.AddDecisionStep(stickyStepName, fmt.Sprintf(
+			"published %d is short of the load (utilization %.2f, over the scale-up threshold %.2f): %d, not the held fresh target of %d",
+			published, utilAtPublished, d.ScaleUpThreshold, need, fresh), true)
+		return d, true
 	}
 	crept := d.TargetReplicas
 	d.TargetReplicas = published

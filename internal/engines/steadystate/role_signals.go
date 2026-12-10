@@ -55,16 +55,20 @@ func (e *Engine) sloSizes() bool {
 }
 
 // SetSwitchesForReplay sets the engine's switches by name:
-// SwitchRolesFromSignals. A name it does not know is an error, and sets
+// SwitchRolesFromSignals and SwitchPublishedBand. A name it does not know is an error, and sets
 // nothing.
 func (e *Engine) SetSwitchesForReplay(switches map[string]bool) error {
 	rest := maps.Clone(switches)
 	delete(rest, SwitchRolesFromSignals)
+	delete(rest, SwitchPublishedBand)
 	if err := learnrec.UnknownSwitches("steadystate", rest); err != nil {
 		return err
 	}
 	if on, ok := switches[SwitchRolesFromSignals]; ok {
 		e.rolesFromSignals = on
+	}
+	if on, ok := switches[SwitchPublishedBand]; ok {
+		e.publishedBand = on
 	}
 	return nil
 }
