@@ -543,9 +543,9 @@ func newEngine(client client.Client, apiReader client.Reader, scheme *runtime.Sc
 			// policy lists it under analyzers:, and its router queries run only
 			// for such a model, so registering it costs nothing elsewhere, and
 			// enabling it needs no restart. Its result is
-			// published and, unlike the other listed analyzers, never sizes a
-			// model: the composite leaves it out (docs/proposals/slo-tiers.md,
-			// phase 0).
+			// published, and sizes the model beside the others under
+			// slo.SwitchSLOSizes (on by default); off, the composite leaves it
+			// out (docs/proposals/slo-tiers.md, phase 0).
 			analyzerEntry{name: domain.SLOAnalyzerName, analyzer: sloAnalyzer},
 		),
 		analyzerSwitchesSet:      switchesSet,

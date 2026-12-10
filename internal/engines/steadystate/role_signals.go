@@ -48,6 +48,12 @@ const SwitchRolesFromSignals = "engine-roles-from-signals"
 // variant not decided again within it reads the default again.
 const roleMemoryTTL = 30 * time.Minute
 
+// sloSizes is slo.SwitchSLOSizes on the engine's slo analyzer: false where
+// the engine has none.
+func (e *Engine) sloSizes() bool {
+	return e.sloAnalyzer != nil && e.sloAnalyzer.Sizes()
+}
+
 // SetSwitchesForReplay sets the engine's switches by name:
 // SwitchRolesFromSignals. A name it does not know is an error, and sets
 // nothing.

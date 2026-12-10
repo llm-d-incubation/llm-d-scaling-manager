@@ -1000,6 +1000,8 @@ func PlannerSwitches() map[string]map[string]bool {
 		saturation.SwitchDecodeFallbackBandByClass: true,
 		saturation.SwitchDecodeClassPrior:          true,
 	}, PackageSLO: {
+		// The slo analyzer sizes beside saturation, as in the controller.
+		slo.SwitchSLOSizes:                  true,
 		slo.SwitchTTFTHopUnqueued:           true,
 		slo.SwitchTTFTStreamSplit:           true,
 		slo.SwitchTTFTDecodeSpeculatingHeld: true,

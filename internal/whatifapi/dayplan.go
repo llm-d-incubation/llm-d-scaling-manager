@@ -235,6 +235,10 @@ type DayPlanRequest struct {
 	// reached (DayBucket.ControllerReplayed), and how far it has
 	// (DayPlanResponse.ControllerReplay). Empty asks for none.
 	ControllerReplay string `json:"controllerReplay,omitempty"`
+	// ControllerReplaySLOSource says where the plan's SLO came from on the
+	// page (ControllerSLOSources): echoed on DayControllerReplay.SLOSource,
+	// so the replay's answer says which SLO it was replayed at. Optional.
+	ControllerReplaySLOSource string `json:"controllerReplaySLOSource,omitempty"`
 	// KeepSizing keeps each bucket's sizing on the response, so that any
 	// replica count can be priced again at the bucket with the group that
 	// sized it (DayPlanResponse.PriceAt). Never on the wire.
@@ -658,6 +662,10 @@ func (s *Server) handleDayPlan(w http.ResponseWriter, r *http.Request) {
 	if !s.readLongJSON(w, r, &req, maxBody) {
 		return
 	}
+	if err := checkControllerSLOSource(req.ControllerReplaySLOSource); err != nil {
+		writeErr(w, err)
+		return
+	}
 	if err := checkControllerSet(req.ControllerReplay); err != nil {
 		writeErr(w, err)
 		return
@@ -667,7 +675,7 @@ func (s *Server) handleDayPlan(w http.ResponseWriter, r *http.Request) {
 		// After the cache: the plan is the same as the replay advances,
 		// what the replayed controller has reached is not.
 		if e, ok := s.inputs.get(req.InputsID); ok {
-			body, err = s.withReplayedController(r.Context(), body, e, req.ControllerReplay)
+			body, err = s.withReplayedController(r.Context(), body, e, req.ControllerReplay, req.ControllerReplaySLOSource)
 		}
 	}
 	if err != nil {

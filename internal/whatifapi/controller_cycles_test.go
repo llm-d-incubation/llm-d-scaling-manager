@@ -66,7 +66,7 @@ func replayedCycles(t *testing.T) ([]map[string]any, map[string]any) {
 		step := 5 * time.Minute
 		body, err := marshal(DayPlanResponse{Step: step.Seconds(), Buckets: []DayBucket{{Start: playT0}, {Start: playT0.Add(step)}}})
 		require.NoError(t, err)
-		out, err := s.withReplayedController(context.Background(), body, e, ControllerAsShipped)
+		out, err := s.withReplayedController(context.Background(), body, e, ControllerAsShipped, "")
 		require.NoError(t, err)
 		return out
 	}
@@ -136,7 +136,7 @@ func TestControllerReplay_NoSetNoCycles(t *testing.T) {
 	s.playback.replayer = &swingReplayer{n: 40}
 	body, err := marshal(DayPlanResponse{Step: 300, Buckets: []DayBucket{{Start: playT0}}})
 	require.NoError(t, err)
-	out, err := s.withReplayedController(context.Background(), body, dayEntry(), "")
+	out, err := s.withReplayedController(context.Background(), body, dayEntry(), "", "")
 	require.NoError(t, err)
 	assert.NotContains(t, string(out), "controllerCycles")
 }

@@ -35,16 +35,17 @@ func TestCompositeNamesItsContributors(t *testing.T) {
 	assert.Nil(t, sat.Result.VariantCapacities[0].Contributors, "saturation's own result is not touched")
 }
 
-// The analyzers a policy lists to size the model: never the observe-only slo
-// analyzer, saturation only where listed.
+// The analyzers a policy lists to size the model: the slo analyzer only
+// where it sizes (slo.SwitchSLOSizes), saturation only where listed.
 func TestListedSizers(t *testing.T) {
 	on := true
 	off := false
 	p := config.ScalingPolicy{Analyzers: []config.AnalyzerScoreConfig{
 		{Name: domain.SaturationAnalyzerName, Enabled: &on}, {Name: "throughput"}, {Name: domain.SLOAnalyzerName}, {Name: "external", Enabled: &off}}}
-	assert.Equal(t, []string{domain.SaturationAnalyzerName, "throughput"}, listedSizers(p))
+	assert.Equal(t, []string{domain.SaturationAnalyzerName, "throughput"}, listedSizers(p, false))
+	assert.Equal(t, []string{domain.SaturationAnalyzerName, domain.SLOAnalyzerName, "throughput"}, listedSizers(p, true))
 	p.Analyzers[0].Enabled = &off
-	assert.Equal(t, []string{"throughput"}, listedSizers(p))
+	assert.Equal(t, []string{"throughput"}, listedSizers(p, false))
 }
 
 // A listed analyzer that stops sizing the model is said at Info, with why,
@@ -59,7 +60,7 @@ func TestReportCompositeContributors_SaysWhenAListedAnalyzerDropsOut(t *testing.
 	cycle := func(eligible ...allocation.NamedAnalyzerResult) {
 		lines = nil
 		c := buildComposite(ctx, []allocation.NamedAnalyzerResult{sat, tp}, eligible, 0.85, 0.7)
-		e.reportCompositeContributors(ctx, "ns", "m", p, eligible, c)
+		e.reportCompositeContributors(ctx, "ns", "m", p, eligible, c, false)
 	}
 	said := func(msg string) []string {
 		var out []string

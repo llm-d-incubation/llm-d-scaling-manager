@@ -168,15 +168,17 @@ func TestControllerReplay_TheSLOAnalyzerJudgesWhatTheRecordedOneJudged(t *testin
 // Served the router's latency, the replayed slo analyzer reads the TTFT
 // target: with the planner's switches its online learner sizes prefill
 // against it, the analyzer is live on those cycles, and what it asks moves
-// with the target. The controller's X does not: its composite sizes nothing
-// from the slo analyzer, which only observes (eligibleEntries), so prefill
-// X is the saturation analyzer's at every TTFT target, as the live
-// controller's is.
+// with the target. With slo.SwitchSLOSizes on (the default) the composite
+// sizes from it beside saturation
+// (TestControllerReplay_TheSLOAnalyzerSizesPrefill); off, the analyzer only
+// observes (eligibleEntries), so prefill X is the saturation analyzer's at
+// every TTFT target.
 func TestControllerReplay_TheSLOAnalyzerReadsTheTTFTTarget(t *testing.T) {
 	ttft := func(d time.Duration) *config.SLOPolicy {
 		return &config.SLOPolicy{TTFT: &config.SLOObjective{Target: config.SLODuration{Duration: d}, Percentile: 90}}
 	}
 	planner := learnreplay.PlannerSwitches()
+	planner[ReplayPackageSLO][slo.SwitchSLOSizes] = false
 	tight := replaySLO(t, "ttft-three-pods", planner, ttft(100*time.Millisecond))
 	loose := replaySLO(t, "ttft-three-pods", planner, ttft(10*time.Second))
 	t.Logf("TTFT 100ms: live on %d of %d cycles, prefill asked %d, prefill X %d, judged %v",
@@ -194,5 +196,39 @@ func TestControllerReplay_TheSLOAnalyzerReadsTheTTFTTarget(t *testing.T) {
 	}
 	if tight.prefillX != loose.prefillX {
 		t.Errorf("prefill X %d at TTFT 100ms and %d at 10s: the composite sized from the slo analyzer", tight.prefillX, loose.prefillX)
+	}
+}
+
+// With slo.SwitchSLOSizes on, its default, the composite sizes prefill from
+// the slo analyzer beside saturation, in the controller's switches and the
+// planner's: the TTFT target moves the prefill count, and no target asks
+// fewer than saturation alone (the switch off). A target no count within
+// the search bound meets is refused (prefillAsk), so the variant falls back
+// to saturation there: a tighter target is not always more replicas.
+func TestControllerReplay_TheSLOAnalyzerSizesPrefill(t *testing.T) {
+	ttft := func(d time.Duration) *config.SLOPolicy {
+		return &config.SLOPolicy{TTFT: &config.SLOObjective{Target: config.SLODuration{Duration: d}, Percentile: 90}}
+	}
+	for name, switches := range map[string]func() map[string]map[string]bool{
+		"controller": func() map[string]map[string]bool { return map[string]map[string]bool{ReplayPackageSLO: {}} },
+		"planner":    learnreplay.PlannerSwitches,
+	} {
+		t.Run(name, func(t *testing.T) {
+			off := switches()
+			off[ReplayPackageSLO][slo.SwitchSLOSizes] = false
+			alone := replaySLO(t, "ttft-three-pods", off, ttft(time.Second))
+			x := map[time.Duration]int{}
+			for _, d := range []time.Duration{time.Second, 10 * time.Second} {
+				got := replaySLO(t, "ttft-three-pods", switches(), ttft(d))
+				t.Logf("TTFT %v: prefill X %d over %d cycles, slo live on %d; saturation alone %d", d, got.prefillX, got.cycles, got.live, alone.prefillX)
+				if got.prefillX <= alone.prefillX {
+					t.Errorf("TTFT %v: prefill X %d, saturation alone %d: the slo analyzer sized nothing", d, got.prefillX, alone.prefillX)
+				}
+				x[d] = got.prefillX
+			}
+			if x[time.Second] == x[10*time.Second] {
+				t.Errorf("prefill X %d at TTFT 1s and at 10s: the target moved no count", x[time.Second])
+			}
+		})
 	}
 }

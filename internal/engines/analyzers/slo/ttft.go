@@ -804,7 +804,7 @@ func (a *Analyzer) priceTTFTVariants(logger logr.Logger, input domain.AnalyzerIn
 		est, fresh := a.prefillEstimate(input.Namespace, input.ModelID, v, now)
 		est = withInvertedVP(est, joint)
 		var aFromJoint bool
-		if a.ttftSizesPrefill {
+		if a.sizesPrefill() {
 			est, aFromJoint = withJointFixedLatency(est, joint)
 		}
 		var estimateAt time.Time
@@ -833,7 +833,7 @@ func (a *Analyzer) priceTTFTVariants(logger logr.Logger, input domain.AnalyzerIn
 		if onTTFTPriced != nil {
 			onTTFTPriced(in, arrival, target)
 		}
-		if a.ttftSizesPrefill && p.reason == constants.SLOTTFTReasonPriced {
+		if a.sizesPrefill() && p.reason == constants.SLOTTFTReasonPriced {
 			if n, ok := prefillAsk(in, arrival, target); ok {
 				if asks == nil {
 					asks = map[string]int{}

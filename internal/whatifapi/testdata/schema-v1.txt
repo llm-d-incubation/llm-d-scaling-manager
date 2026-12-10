@@ -1288,6 +1288,7 @@ dayPlan.controllerReplay.slo.ttft.seconds number
 dayPlan.controllerReplay.slo.ttft.statistic string
 dayPlan.controllerReplay.slo.unstated array
 dayPlan.controllerReplay.slo.unstated[] string
+dayPlan.controllerReplay.sloSource string
 dayPlan.controllerReplay.status string
 dayPlan.controllerReplay.through string
 dayPlan.controllerReplay.warmUpCycles number
@@ -1870,6 +1871,7 @@ dayPlanRequest.assume.tpotRatio number
 dayPlanRequest.assume.vp number
 dayPlanRequest.classicModels boolean
 dayPlanRequest.controllerReplay string
+dayPlanRequest.controllerReplaySLOSource string
 dayPlanRequest.experimentalModels boolean
 dayPlanRequest.headroom number
 dayPlanRequest.inputsId string

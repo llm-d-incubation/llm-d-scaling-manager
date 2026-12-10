@@ -301,6 +301,9 @@ type DayControllerReplay struct {
 	// controller's policy states it (ControllerSLO); absent where no
 	// replay runs.
 	SLO *ControllerSLO `json:"slo,omitempty"`
+	// SLOSource is the request's ControllerReplaySLOSource: where the page
+	// took the SLO from. Empty where the request said nothing.
+	SLOSource string `json:"sloSource,omitempty"`
 	// Status is "replaying" (it follows the cursor), "done", "failed"
 	// (Detail says why) or "unavailable" (Detail says why: no replay of
 	// this source). Where cycles replayed ran with no ScaledObject floor or
@@ -359,6 +362,19 @@ const (
 	ControllerFailed      = "failed"
 	ControllerUnavailable = "unavailable"
 )
+
+// ControllerSLOSources is where a page's SLO can come from: the measured
+// window, the policy, the server's flags, the page's default (also while
+// the source loads), or edited on the page.
+var ControllerSLOSources = []string{"measured", "policy", "server", "page", "loading", "edited"}
+
+// checkControllerSLOSource refuses an SLO source not in ControllerSLOSources.
+func checkControllerSLOSource(source string) error {
+	if source == "" || slices.Contains(ControllerSLOSources, source) {
+		return nil
+	}
+	return InputErrorf("controllerReplaySLOSource %q, want one of %v", source, ControllerSLOSources)
+}
 
 // checkControllerSet refuses a switch set no replay runs.
 func checkControllerSet(set string) error {
@@ -437,9 +453,9 @@ func (p *playback) controllerCycles(e *inputsEntry, set string, slo ControllerSL
 // recording played back or, on a live source, over its window
 // (liveControllerCycles), ordered on each
 // bucket it has reached (DayBucket.ControllerReplayed) and its state
-// (DayPlanResponse.ControllerReplay). A plan asked for no set is body
-// unchanged.
-func (s *Server) withReplayedController(ctx context.Context, body []byte, e *inputsEntry, set string) ([]byte, error) {
+// (DayPlanResponse.ControllerReplay), which echoes sloSource, where the
+// page took the SLO from. A plan asked for no set is body unchanged.
+func (s *Server) withReplayedController(ctx context.Context, body []byte, e *inputsEntry, set, sloSource string) ([]byte, error) {
 	if set == "" {
 		return body, nil
 	}
@@ -455,6 +471,7 @@ func (s *Server) withReplayedController(ctx context.Context, body []byte, e *inp
 	} else {
 		cycles, st = s.playback.controllerCycles(e, set, slo)
 	}
+	st.SLOSource = sloSource
 	out.ControllerReplay = &st
 	step := time.Duration(out.Step * float64(time.Second))
 	if n := len(out.Buckets); n > 0 {
