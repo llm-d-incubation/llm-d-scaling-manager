@@ -258,7 +258,7 @@ func (s *grafanaSession) postRotate(ctx context.Context, sent string) error {
 // sent nothing, and Grafana retired the unrotated session within the hour.
 var grafanaKeepAliveEvery = 5 * time.Minute
 
-// keepAlive rotates the session every every until ctx ends, so a server
+// keepAlive rotates the session once each interval every until ctx ends, so a server
 // nothing asks with keeps its session; each new value is written back to
 // the file (update). It rotates the value the file holds now (current), so
 // a fresh paste, or a value another server rotated to, is the one kept
