@@ -1353,7 +1353,7 @@
       "measuredTTFTOver": 16
     }
   },
-  "searched": 5,
+  "searched": 69,
   "ttftModel": {
     "model": "rank-mixture",
     "experimental": true,
