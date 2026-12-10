@@ -2035,13 +2035,71 @@ function pvRenderGrid() {
   if (!g) { box.innerHTML = `<p class="chartnote">pricing the candidate fleets after the check...</p>`; return; }
   if (g.rate == null) { box.innerHTML = `<p class="chartnote">No bucket of the window served traffic: nothing to price the fleets at.</p>`; return; }
   const foot = panelFoot();
-  const rows = pvGridRows(g, pv.slo, foot);
+  const named = Object.assign({}, g, {rows: g.rows.filter(r => r.cand.labels.length)});
+  const rows = pvGridRows(named, pv.slo, foot);
+  const cut = panelGridCutWords(g);
   box.innerHTML = `<table class="ptab small"><caption class="chartnote">each fleet at ${esc(panelNum(g.rate, "r/s"))} r/s, the latest bucket's rate · ` +
     `priced by the planner; the controller's own grid is ${esc(PANEL_NOT_ON_SOURCE)}</caption>` +
     `<thead><tr><th>Replicas P / D</th><th>TTFT ${esc(pv.slo.ttftStat)}</th><th>TPOT ${esc(pv.slo.tpotStat)}</th><th>Max r/s at SLO</th><th>Verdict</th></tr></thead><tbody>` +
     rows.map(r => r.error ? `<tr><td>${esc(r.fleet)}</td><td colspan="4">${esc(r.error)}</td></tr>` :
       `<tr><td>${esc(r.fleet)}</td><td class="${r.ttftTone}">${r.ttft}</td><td class="${r.tpotTone}">${r.tpot}</td><td${r.maxTitle ? ` title="${esc(r.maxTitle)}"` : ""}>${esc(r.max)}</td>` +
-      `<td class="${r.verdictTone}" title="${esc(r.title)}">${esc(r.verdict)}</td></tr>`).join("") + `</tbody></table>` + foot.html();
+      `<td class="${r.verdictTone}" title="${esc(r.title)}">${esc(r.verdict)}</td></tr>`).join("") + `</tbody></table>` +
+    pvGridMatrix(g, pv.inputs) + (cut ? `<p class="chartnote" id="pvgridcut">${esc(cut)}</p>` : "") + foot.html();
+}
+
+// pvGridCost is a fleet's cost: its GPUs where the inputs state both
+// roles' GPUs per replica, else its replicas.
+function pvGridCost(fleet, inputs) {
+  const f = (inputs && inputs.fleet) || {};
+  const gp = f.prefill && f.prefill.gpusPerReplica, gd = f.decode && f.decode.gpusPerReplica;
+  const gpus = gd > 0 && (!fleet.prefill || gp > 0);
+  return {value: gpus ? fleet.prefill * (gp || 0) + fleet.decode * gd : fleet.prefill + fleet.decode, unit: gpus ? "GPUs" : "replicas"};
+}
+
+// pvGridCheapest is the key of the cheapest fleet of the grid that meets
+// the SLO at its rate (pvGridCost; ties to fewer prefill), "" where none.
+function pvGridCheapest(grid, inputs) {
+  let best = null;
+  for (const r of grid.rows || []) {
+    if (r.error || !r.meets) continue;
+    const c = pvGridCost(r.cand.fleet, inputs).value;
+    if (!best || c < best.c || (c === best.c && r.cand.fleet.prefill < best.r.cand.fleet.prefill)) best = {c, r};
+  }
+  return best ? best.r.cand.key : "";
+}
+
+// pvGridMatrix is the grid's fleets as a prefill-by-decode matrix: each cell
+// says meets or misses and the most it serves at the SLO, the labelled
+// fleets are tagged, the cheapest fleet that meets is marked, and a pair
+// not priced (left out by the budget, or not landed yet) is a dot.
+function pvGridMatrix(grid, inputs) {
+  const rows = (grid.rows || []).filter(r => r.cand && r.cand.fleet);
+  if (rows.length < 2) return "";
+  const ps = [...new Set(rows.map(r => r.cand.fleet.prefill))].sort((a, b) => b - a);
+  const ds = [...new Set(rows.map(r => r.cand.fleet.decode))].sort((a, b) => a - b);
+  const pAll = ps.length ? Array.from({length: ps[0] - ps[ps.length - 1] + 1}, (_, i) => ps[0] - i) : [];
+  const dAll = ds.length ? Array.from({length: ds[ds.length - 1] - ds[0] + 1}, (_, i) => ds[0] + i) : [];
+  const at = new Map(rows.map(r => [r.cand.key, r]));
+  const cheapest = pvGridCheapest(grid, inputs);
+  const tag = {provided: "R", suggested: "S", [PANEL_GRID_PLANNER]: "PL"};
+  const cell = (p, d) => {
+    const r = at.get(p + "/" + d);
+    if (!r) return `<td class="muted" title="${esc(p + " / " + d)}: not priced">·</td>`;
+    const tags = r.cand.labels.map(l => tag[l] || l).join(" ");
+    const cost = pvGridCost(r.cand.fleet, inputs);
+    if (r.error) return `<td class="bad" title="${esc(r.cand.key + ": could not price: " + r.error)}">?</td>`;
+    const word = r.meets ? "meets" : r.max == null ? "no figure" : "misses";
+    const most = r.limit && r.limit.value != null ? r.limit.text : r.maxText;
+    const best = r.cand.key === cheapest;
+    return `<td class="${r.meets ? "good" : "bad"}${best ? " gridbest" : ""}" data-fleet="${esc(r.cand.key)}" title="${esc(p + " prefill / " + d + " decode · " + cost.value + " " + cost.unit + " · " + r.verdict + (r.cand.labels.length ? " · " + r.cand.labels.join(", ") : "") + (best ? " · the cheapest that meets" : ""))}">` +
+      `${best ? "★ " : ""}${esc(word === "meets" ? "✓" : word === "misses" ? "✗" : "–")} ${esc(most || "")}${tags ? ` <span class="tiny">${esc(tags)}</span>` : ""}</td>`;
+  };
+  const head = (grid.rows.some(r => r.cand.fleet.prefill > 0) ? "P \\ D" : "pods");
+  return `<div class="gridwrap"><table class="ptab small gridmatrix" id="pvgridmatrix"><caption class="chartnote">every pair around the provided (R), suggested (S) and planner's (PL) fleets: ` +
+    `✓ meets or ✗ misses the SLO at the rate, with the most r/s it serves there; ★ the cheapest that meets` +
+    (cheapest ? ` (${esc(cheapest)}, ${esc(String(pvGridCost(at.get(cheapest).cand.fleet, inputs).value))} ${esc(pvGridCost(at.get(cheapest).cand.fleet, inputs).unit)})` : ": none meets") + `</caption>` +
+    `<thead><tr><th>${esc(head)}</th>${dAll.map(d => `<th>${d}</th>`).join("")}</tr></thead><tbody>` +
+    pAll.map(p => `<tr><th>${p}</th>${dAll.map(d => cell(p, d)).join("")}</tr>`).join("") + `</tbody></table></div>`;
 }
 
 // pvShowCross puts the crosshair at t on every Live chart (null hides it),

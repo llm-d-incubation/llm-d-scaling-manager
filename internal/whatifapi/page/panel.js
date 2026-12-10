@@ -107,7 +107,8 @@ function renderLiveGrid() {
     m += `<tr class="${r.meets ? "pmeets" : "pmisses"}"><td>${name}</td><td>${panelFigureHTML(r.ttft, foot)}</td><td>${r.tpot ? panelFigureHTML(r.tpot, foot) : "no TPOT asked"}</td>` +
       `<td>${esc(r.maxText)}</td><td>${esc(r.verdict)}</td></tr>`;
   }
-  box.innerHTML = m + "</tbody></table>" + foot.html();
+  const cut = panelGridCutWords(g);
+  box.innerHTML = m + "</tbody></table>" + (cut ? `<p class="hint">${esc(cut)}</p>` : "") + foot.html();
 }
 
 // wireCrosshair makes one crosshair across every Live chart: a pointer

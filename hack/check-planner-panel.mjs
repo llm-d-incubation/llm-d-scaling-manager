@@ -250,7 +250,7 @@ try {
 
   // The grid: each candidate once, the provided and suggested named.
   const same = panelGridFleets({prefill: 2, decode: 4}, {prefill: 2, decode: 4}, true);
-  check("provided = suggested is one row with both names", same[0].labels.join(",") === "provided,suggested" && same.length === 5, JSON.stringify(same));
+  check("provided = suggested is one row with both names", same[0].labels.join(",") === "provided,suggested" && same.length === 9, JSON.stringify(same));
   const withPlanner = panelGridFleets({prefill: 5, decode: 11}, {prefill: 5, decode: 5}, true, {prefill: 5, decode: 6});
   check("the planner's fleet at the SLO is a row of its own beside the controller's", withPlanner.some(x => x.key === "5/6" && x.labels.includes("planner at this SLO")) &&
     withPlanner.some(x => x.key === "5/5" && x.labels.includes("suggested")), JSON.stringify(withPlanner));
@@ -258,6 +258,28 @@ try {
   check("where they agree it is one row with both names", agree.filter(x => x.key === "5/5").length === 1 && agree.find(x => x.key === "5/5").labels.join(",") === "suggested,planner at this SLO", JSON.stringify(agree));
   const one = panelGridFleets({prefill: 1, decode: 1}, {prefill: 1, decode: 1}, true);
   check("no fleet under one replica", one.every(x => x.fleet.prefill >= 1 && x.fleet.decode >= 1), JSON.stringify(one));
+  // The matrix: every pair from one under the least of the named fleets to
+  // one over the most, per role, so a rebalance is priced and a short
+  // controller's decode count reaches the planner's.
+  check("grid: a diagonal pair is priced (a prefill fewer, a decode more)", ["1/5", "3/3", "1/3", "3/5"].every(k => same.some(x => x.key === k)), JSON.stringify(same.map(x => x.key)));
+  const shortCtl = panelGridFleets({prefill: 5, decode: 5}, {prefill: 5, decode: 5}, true, {prefill: 5, decode: 11});
+  check("grid: decode reaches the planner's count, every count between", [4, 5, 6, 7, 8, 9, 10, 11, 12].every(d => shortCtl.some(x => x.key === "5/" + d)) && !(shortCtl.cut > 0),
+    JSON.stringify(shortCtl.map(x => x.key)));
+  const wide = panelGridFleets({prefill: 2, decode: 2}, {prefill: 2, decode: 2}, true, {prefill: 10, decode: 30});
+  const cutWords = typeof ctx.panelGridCutWords === "function" ? ctx.panelGridCutWords(wide) : "";
+  check("grid: a matrix past the budget is cut, the named fleets kept", wide.length === vm.runInContext("typeof PANEL_GRID_BUDGET === 'number' ? PANEL_GRID_BUDGET : -1", ctx) &&
+    wide.cut === 11 * 31 - wide.length && ["2/2", "10/30"].every(k => wide.some(x => x.key === k)), `${wide.length} cut ${wide.cut}`);
+  check("grid: and the page says how many pairs it left out", new RegExp(`priced ${wide.length} of the ${11 * 31} pairs`).test(cutWords) && /farthest from the suggested fleet/.test(cutWords), cutWords);
+  check("grid: a matrix within the budget says nothing", typeof ctx.panelGridCutWords === "function" && ctx.panelGridCutWords(shortCtl) === "");
+  const mrow = (p, d, meets, labels) => ({cand: {key: p + "/" + d, fleet: {prefill: p, decode: d}, labels: labels || []}, meets, max: meets ? 12 : 4, maxText: meets ? "12" : "4.0",
+    verdict: meets ? "meets" : "misses", limit: {value: meets ? 12 : 4, text: meets ? "12" : "4.0"}});
+  const mgrid = {rate: 10, rows: [mrow(2, 4, true, ["suggested"]), mrow(1, 6, true), mrow(1, 4, false), mrow(2, 6, true)]};
+  const gpm = typeof ctx.pvGridMatrix === "function" ? ctx.pvGridMatrix : null;
+  const mGPU = gpm ? gpm(mgrid, {fleet: {prefill: {gpusPerReplica: 4}, decode: {gpusPerReplica: 1}}}) : "";
+  check("grid: the matrix marks the cheapest pair that meets, by GPUs", /data-fleet="1\/6"[^>]*>★/.test(mGPU) && !/data-fleet="2\/4"[^>]*>★/.test(mGPU) && /\(1\/6, 10 GPUs\)/.test(mGPU), mGPU.slice(0, 400));
+  const mRep = gpm ? gpm(mgrid, {}) : "";
+  check("grid: by replicas where the GPUs per replica are not known", /data-fleet="2\/4"[^>]*>★/.test(mRep) && /\(2\/4, 6 replicas\)/.test(mRep), mRep.slice(0, 400));
+  check("grid: each cell says meets or misses and the most it serves; an unpriced pair is a dot", /data-fleet="1\/4"[^>]*>✗ 4\.0/.test(mGPU) && /data-fleet="2\/6"[^>]*>✓ 12/.test(mGPU) && /title="2 \/ 5: not priced">·</.test(mGPU), mGPU);
   const row = panelGridRow(same[0], {ttft: {line: {atRate: {figure: {value: 0.5}}}}, tpot: {atRate: {figure: {value: 0.02}}}, limits: {fleet: {value: 3}}}, 4, {});
   check("a fleet short of the rate misses", !row.meets && /misses/.test(row.verdict), row.verdict);
   const refusedRow = panelGridRow(same[0], {ttft: {line: {atRate: {figure: {refused: {reason: "Saturated"}}}}}, limits: {fleet: {refused: {reason: "NoPrefillCapacity"}}}}, 4, {});

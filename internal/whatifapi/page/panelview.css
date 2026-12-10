@@ -258,6 +258,9 @@ svg .now { fill: var(--amber); stroke: var(--panel); stroke-width: 2; }
 .ptab .good { color: var(--good); }
 .ptab .amber { color: var(--amber); }
 .ptab .muted { color: var(--muted); }
+.gridwrap { overflow-x: auto; }
+.gridmatrix td, .gridmatrix th { text-align: center; white-space: nowrap; }
+.gridmatrix td.gridbest { outline: 2px solid var(--sel-line); outline-offset: -2px; font-weight: 600; }
 .kv { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; font-size: 13px; }
 .kv > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; }
 .kv > div > span:first-child { color: var(--text2); }

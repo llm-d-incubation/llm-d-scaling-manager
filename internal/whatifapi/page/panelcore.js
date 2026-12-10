@@ -1144,33 +1144,71 @@ function panelWhy(live, role) {
   return live.controller ? "no bucket of the window has the controller's figure" : "no bucket of the window was sized";
 }
 
+// PANEL_GRID_BUDGET is the most fleets the grid prices: one plan each, from
+// 0.5 s (small fleets) to 2.2 s (large) the first time a fleet is priced on
+// a live window, measured on the panel review, so a full matrix lands in
+// about a minute behind its labelled rows. Past it the farthest pairs from
+// the suggested fleet are left out, and the grid says how many
+// (panelGridFleets' cut).
+const PANEL_GRID_BUDGET = 36;
+
 // panelGridFleets is the candidate fleets the grid prices: the provided
-// one, the suggested one, the planner's at the SLO where the suggested one
-// is the controller's (planner, else null), and the suggested one a
-// replica either side of each role, each once. The planner's is its own
-// row because the controller sizes at the SLO it is configured for, which
-// need not be the one on screen: its fleet can miss a target the planner's
-// meets, and the grid then shows both.
-function panelGridFleets(provided, suggested, hasPrefill, planner) {
-  const out = [], seen = new Set();
-  const add = (p, d, label) => {
-    if (!(d >= 1) || (hasPrefill && !(p >= 1))) return;
-    const f = {prefill: hasPrefill ? p : 0, decode: d};
+// one, the suggested one and the planner's at the SLO where the suggested
+// one is the controller's (planner, else null), labelled, then every pair
+// of the matrix around them: each prefill count from one under the least
+// of the three to one over the most, by each decode count the same way
+// (a count at least 1). So a rebalance (one prefill fewer, one decode
+// more) is priced, and every decode count between a short controller's and
+// the planner's. The planner's is its own row because the controller sizes
+// at the SLO it is configured for, which need not be the one on screen: its
+// fleet can miss a target the planner's meets, and the grid then shows
+// both. The unlabelled pairs are taken nearest the suggested fleet first,
+// up to budget fleets in all; the list's cut is how many pairs were left
+// out, and total how many the matrix holds.
+function panelGridFleets(provided, suggested, hasPrefill, planner, budget) {
+  const cap = budget > 0 ? budget : PANEL_GRID_BUDGET;
+  const out = [];
+  const fleetOf = (p, d) => (d >= 1 && (!hasPrefill || p >= 1)) ? {prefill: hasPrefill ? p : 0, decode: d} : null;
+  const add = (f, label) => {
     const key = f.prefill + "/" + f.decode;
     const had = out.find(x => x.key === key);
     if (had) { if (label && !had.labels.includes(label)) had.labels.push(label); return; }
-    if (seen.size >= 8) return;
-    seen.add(key);
     out.push({key, fleet: f, labels: label ? [label] : []});
   };
   const pv = provided || {}, sv = suggested || provided || {};
-  add(pv.prefill, pv.decode, "provided");
-  add(sv.prefill, sv.decode, "suggested");
-  if (planner) add(planner.prefill, planner.decode, PANEL_GRID_PLANNER);
-  if (hasPrefill) { add(sv.prefill - 1, sv.decode); add(sv.prefill + 1, sv.decode); }
-  add(sv.prefill, sv.decode - 1);
-  add(sv.prefill, sv.decode + 1);
-  return out;
+  for (const [c, label] of [[pv, "provided"], [sv, "suggested"], [planner, PANEL_GRID_PLANNER]]) {
+    const f = c ? fleetOf(c.prefill, c.decode) : null;
+    if (f) add(f, label);
+  }
+  const named = out.length;
+  if (!named) return Object.assign(out, {cut: 0, total: 0});
+  const span = role => {
+    const v = out.map(x => x.fleet[role]);
+    return [Math.max(1, Math.min(...v) - 1), Math.max(...v) + 1];
+  };
+  const [p0, p1] = hasPrefill ? span("prefill") : [0, 0];
+  const [d0, d1] = span("decode");
+  const centre = fleetOf(sv.prefill, sv.decode) || out[0].fleet;
+  const rest = [];
+  for (let p = p0; p <= p1; p++) {
+    for (let d = d0; d <= d1; d++) {
+      const f = fleetOf(p, d);
+      if (f && !out.some(x => x.fleet.prefill === f.prefill && x.fleet.decode === f.decode)) rest.push(f);
+    }
+  }
+  const dist = f => Math.abs(f.prefill - centre.prefill) + Math.abs(f.decode - centre.decode);
+  rest.sort((a, b) => dist(a) - dist(b) || (a.prefill + a.decode) - (b.prefill + b.decode) || a.prefill - b.prefill);
+  const room = Math.max(0, cap - named);
+  for (const f of rest.slice(0, room)) add(f, "");
+  return Object.assign(out, {cut: Math.max(0, rest.length - room), total: named + rest.length, budget: cap});
+}
+
+// panelGridCutWords says how many pairs of the matrix the grid left out,
+// "" where it priced them all.
+function panelGridCutWords(grid) {
+  if (!grid || !(grid.cut > 0)) return "";
+  return `priced ${grid.total - grid.cut} of the ${grid.total} pairs (the grid prices at most ${grid.budget || PANEL_GRID_BUDGET}): ` +
+    `the ${grid.cut} farthest from the suggested fleet are not priced`;
 }
 
 // PANEL_GRID_PLANNER labels the planner's fleet at the SLO in the grid.
@@ -1648,6 +1686,10 @@ async function panelReadGrid(o, live) {
   }
   const rows = [];
   const cands = panelGridFleets(last.provided, last.suggested, o.hasPrefill, live.controller ? last.planner : null);
+  const shape = {cut: cands.cut, total: cands.total, budget: cands.budget};
+  // One plan at a time, the labelled fleets first: the server prices them
+  // one after another anyway (three at once took 1.9 s a pair against 2.2 s
+  // one by one, and held the first row back five seconds).
   for (let i = 0; i < cands.length; i++) {
     const cand = cands[i];
     try {
@@ -1658,7 +1700,7 @@ async function panelReadGrid(o, live) {
       if (!o.current()) return false;
       rows.push({cand, error: e.message});
     }
-    o.grid({rate: last.lambda, rows, at: last, key, done: i === cands.length - 1});
+    o.grid(Object.assign({rate: last.lambda, rows, at: last, key, done: i === cands.length - 1}, shape));
   }
   return true;
 }
