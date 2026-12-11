@@ -77,7 +77,11 @@ func (d Decode) atRate(rate float64) Decode {
 // (MeasuredIntercept). The scale is kept (StepScale): a scale under 1
 // moves the latency, never the capacity (the knee, the fill a rate sets,
 // the admission chain: capacity), which stays the unscaled one's; a scale
-// over 1 lowers both.
+// over 1 lowers both. s is to be finite and positive: Scaled does not check
+// it. A scale at or under 0, or NaN, gives steps of 0 or NaN that the knee
+// and capacity do not hold to the unscaled ones (they read a StepScale of
+// at most 0, or NaN, as none), so callers check s first, as the planner's
+// TPOT anchor does.
 func (d Decode) Scaled(s float64) Decode {
 	if d.onDefaultB() {
 		return d

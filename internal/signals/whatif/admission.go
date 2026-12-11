@@ -117,7 +117,9 @@ func DecodeAdmission(d Decode, rate float64) Result {
 		return refuse(Saturated, fmt.Sprintf("%.4g r/s at or above the knee %.4g r/s%s", rate, knee, d.boundWords()))
 	}
 	c := int(p.slots)
-	ch, ok := birthDeath(rate/float64(d.Replicas), func(m int) float64 { return d.chainMu(float64(m)) }, c)
+	// The chain reads capacity's steps (chainMu); taken once, not per state.
+	cd := d.capacity()
+	ch, ok := birthDeath(rate/float64(d.Replicas), func(m int) float64 { return cd.chainMu(float64(m)) }, c)
 	if !ok {
 		return refuse(Saturated, fmt.Sprintf("%.4g r/s per replica: the chain has no stationary state", rate/float64(d.Replicas)))
 	}

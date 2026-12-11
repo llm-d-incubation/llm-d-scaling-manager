@@ -1723,7 +1723,8 @@ func decodeScoreTail(d Decode, rate, qt, kt float64) float64 {
 		return 1
 	}
 	c := int(p.slots)
-	w, ok := solveChain(rate/float64(d.Replicas), func(m int) float64 { return d.chainMu(float64(m)) }, c)
+	cd := d.capacity()
+	w, ok := solveChain(rate/float64(d.Replicas), func(m int) float64 { return cd.chainMu(float64(m)) }, c)
 	if !ok {
 		return 1
 	}
