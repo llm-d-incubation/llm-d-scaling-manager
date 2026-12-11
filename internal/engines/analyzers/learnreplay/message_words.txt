@@ -1406,6 +1406,7 @@ dwell
 e
 e.g
 e2e
+e2e.mean
 e2e.percentile
 e2e.target
 e2eAtTarget
@@ -3911,6 +3912,7 @@ suggested
 sum
 summing
 supply
+supported
 sustainFor
 swap
 swap-pending
@@ -4066,6 +4068,7 @@ tp_size
 tpot
 tpot-distribution
 tpot-ratio-censored
+tpot.mean
 tpot.percentile
 tpot.target
 tpotAsk
@@ -4097,6 +4100,7 @@ ttft-fallback
 ttft-fallback-law
 ttft-hold
 ttft-mixture
+ttft.mean
 ttft.percentile
 ttft.target
 ttftAsk
