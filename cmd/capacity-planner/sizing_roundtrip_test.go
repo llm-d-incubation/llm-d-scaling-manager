@@ -1150,14 +1150,12 @@ func fallbackPricedAt(plan *whatifapi.DayPlanResponse, at time.Time) bool {
 
 // provisionalAt is why role's count at the plan's bucket that starts at is
 // sized on the safe side of a provisional figure, "" where it is not: decode
-// on the fallback line or the class prior (fallbackPricedAt), prefill on the
-// TTFT fallback (whatif.TTFTFallback), sized at its band's upper side.
+// on the fallback line or the class prior (fallbackPricedAt), and either role
+// on the TTFT fallback (whatif.TTFTFallback), sized at its band's upper side:
+// the decode pods' KV pull is in the TTFT, so decode is sized there too.
 func provisionalAt(plan *whatifapi.DayPlanResponse, at time.Time, role string) string {
-	if role == roleDecodeRT {
-		if fallbackPricedAt(plan, at) {
-			return "provisional decode line"
-		}
-		return ""
+	if role == roleDecodeRT && fallbackPricedAt(plan, at) {
+		return "provisional decode line"
 	}
 	if slices.ContainsFunc(plan.Buckets, func(b whatifapi.DayBucket) bool {
 		return b.Start.Equal(at) && slices.Contains(b.Flags, string(whatif.TTFTFallback))

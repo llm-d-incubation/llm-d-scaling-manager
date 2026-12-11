@@ -3,24 +3,24 @@ scale-up lead: prefill 3m36s (learned), decode 3m6s (learned); held = the need a
 SLO: TTFT p95 190ms; headroom 0.85. TTFT model UNVALIDATED. Not a bound, and which way it errs depends on the prompt spread. At the assumed cv 2 (flags AssumedPromptSpread, SpreadBeyondProcessorSharing) it reads high: over the router at 13 of 14 points, worst 3.15x at p90 and 4.13x at p95. At the spread actually sent it reads low: under at 9 of 14, worst 33% under.
 Experimental TTFT model v2nl-line: abstained (the experimental TTFT model rank-mixture-nl-line fits against the router's measured TTFT mean and p90 and the prefill ranks' own rates on stationary steps: of the fit window's 16 steps, 16 read no router TTFT, 0 no prefill rank's rate and 0 were not stationary); the planner's own prices every bucket
 
-REFUSED prefill's TTFT (NoFixedLatency), in 16 buckets: P1 refused a: TooFewLowLoadMinutes; pass --assume-a for a flagged answer
-  what to do: The source learned no fixed prefill latency a (too few low-load minutes). Assume one: --assume-a, or on the page Assume a term, a.
+REFUSED prefill's TTFT (TargetBelowFloor), in 9 buckets: target 0.19 s: no rate meets it on the fallback (the TTFT fallback, in place of NoFixedLatency: P1 refused a: TooFewLowLoadMinutes; pass --assume-a for a flagged answer)
+  what to do: The TTFT target is under the TTFT at zero load: no replica count meets it. Raise the TTFT target above the floor in the detail.
   what the plan did: Prefill is not sized: decode is sized alone, on its knee times headroom.
 
 each hour: a fleet that holds every bucket in it (priced again at each), the busiest bucket's own fleet, the fewest pods it had, and the fleet it had judged whole at each bucket's rate
 hour (UTC)        rate mean  rate p95 need P need D busiest    held  had P  had D  
-2026-11-06 02:00      25.81     34.52      -    >=2    D>=2    D>=2      2      2  decode only: ok
+2026-11-06 02:00      25.81     34.52    >=3    >=3    D>=2   >=3+3      2      2  UNDER (SLO risk)
 2026-11-06 03:00      37.64     42.50      -    >=3    D>=3    D>=3      2      2  UNDER (SLO risk), decode only
 
-buckets: 16 sized (5 under, 2 over, 9 match; 13 for the p95 less counting noise, 3 for the mean, 0 for the max), 0 beyond the bound, 0 refused, 0 too little data, 0 no data
-needed: to hold every bucket at least 3 decode (prefill not priced); the busiest bucket alone at least 3 decode (prefill not priced), the quietest at least 1 decode (prefill not priced) (each the fewest replicas in all; another mix may serve too)
-replica-hours over the 16 sized buckets: needed 2.92 decode (prefill not priced in 16 of the 16), had 2.67 decode (prefill not priced in 16 of the 16)
-replica-hours held with the scale-up lead, each scale-up's replicas from one lead before their bucket: 3.02 decode (prefill not priced in 16 of the 16)
+buckets: 16 sized (12 under, 2 over, 2 match; 13 for the p95 less counting noise, 3 for the mean, 0 for the max), 0 beyond the bound, 0 refused, 0 too little data, 0 no data
+needed: to hold every bucket at least 3 prefill + 3 decode (prefill not priced in some buckets); the busiest bucket alone at least 3 decode (prefill not priced), the quietest at least 1 decode (prefill not priced) (each the fewest replicas in all; another mix may serve too)
+replica-hours over the 16 sized buckets: needed 3.50 decode (prefill not priced in 9 of the 16), had 2.67 decode (prefill not priced in 9 of the 16)
+replica-hours held with the scale-up lead, each scale-up's replicas from one lead before their bucket: 3.65 decode (prefill not priced in 9 of the 16)
 had over every bucket with data: 2.67 prefill + 2.67 decode replica-hours, 5.33 GPU-hours (GPUs per replica: 1 prefill, 1 decode)
-hours under (SLO risk): 03:00
+hours under (SLO risk): 02:00, 03:00
 hours over (waste): none
 measured TTFT over its target (p95 190.0 ms): 16 of the 16 buckets the router measured
-flags: RateFromDecodeRows, FewCyclesForP95, PrefillNotPriced, LineNearGate, AssumedShape
+flags: RateFromDecodeRows, FewCyclesForP95, PrefillNotPriced, LineNearGate, AssumedShape, UnvalidatedTTFT, VPLowerBound, SinglePromptBound, AssumedImbalance, AssumedPromptSpread, RouterHopAssumed, SpreadBeyondProcessorSharing, BelowFittedBand, TTFTFallback, FallbackForNoFixedLatency, FallbackSlopeUncertain, FallbackSinglePrompt, FallbackAnchored, AssumedPoissonArrivals
 note: Steady state: each bucket is sized as if its rate held. A replica must be Ready when its bucket starts, so it starts one lead time before (prefill 216 s: 15 s to detect, 141 s to start (the p90 of the starts learned), 60 s before its readings count, decode 186 s: 15 s to detect, 110 s to start (the p90 of the starts learned), 60 s before its readings count): held is each role's most need over the bucket and every bucket that starts within its lead after it ends, and the held replica-hours count each scale-up's replicas from one lead before their bucket. The verdicts judge the need, not the held fleet.
 note: Each bucket is sized for the p95 less counting noise (the p95 less a steady one-minute rate's Poisson spread, var - share x mean/60, the share of it readings closer than a minute hold) of its cycles' rates. A p95 needs 20 cycles in the bucket; with fewer the bucket is sized for its mean, which is less conservative (FewCyclesForP95).
 note: Needed is the fewest replicas whose fleet limit, at the SLO and headroom 0.85, reaches the rate: the fewest in all, ties to fewer decode (POST /v1/size's search, whatifapi.SmallestFleet). Another mix may serve the rate too. The fleet the bucket had is judged as one fleet at the same rate: under when its limit falls short, over when one replica fewer of either role would still serve it.

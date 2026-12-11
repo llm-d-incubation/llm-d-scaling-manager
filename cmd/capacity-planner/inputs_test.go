@@ -207,7 +207,10 @@ func TestPromptCV_TheNoteQuotesTheTableAtItsOwnCV(t *testing.T) {
 // (too few low-load minutes) with no flag for it. (Run 4 refused V_P here
 // before the planner took a never-queued pod's served peak as a lower bound,
 // prefill-vp-served-unqueued: it now prices its knee and refuses its TTFT
-// later, in the price.)
+// later, in the price.) Since the fallback reads a law of one prompt size,
+// its TTFT is refused Saturated in the price, by the KV pull, which no
+// stated Ca^2 moves: the refusal keeps only what its term rests on, so the
+// stated Ca^2 is in the assumed row and the note, not on the refusal.
 func TestInputs_ARefusedFleetKeepsTheStatedInputs(t *testing.T) {
 	refusedRun := stair("ttft-staircase-b-on")
 	args := []string{"replicas-to-slo", "--recording", refusedRun, "--assume-prompt-cv", "1", "-o", "json"}
@@ -223,7 +226,7 @@ func TestInputs_ARefusedFleetKeepsTheStatedInputs(t *testing.T) {
 	w = decodeOutput(t, out)
 	assert.Contains(t, w.Note, "the P2 recordings never checked it at a stated Ca^2")
 	assert.Contains(t, out, "arrivals Ca^2 4 (--arrival-cv2)")
-	assert.Contains(t, out, string(assumedArrivalCV2))
+	assert.Contains(t, out, "the pull's knee", "the Saturated refusal names the knee it rests on")
 }
 
 // A floor refusal keeps what the floor rests on: the stated cv sets I_q, and

@@ -743,8 +743,9 @@ and a wider band. `--ttft-computed-hit` nets a stated whole prompt
 actually computed in the recording, not by the GPU prefix-cache hit alone.
 `--ttft-fallback-below-floor` prices a TTFT target that sits under a floor
 read from a lower bound of V_P on the TTFT fallback. `--prefill-law-short-gate`
-lets the fallback read the engine's timing from 10 minutes instead of 30,
-and from one prompt size. `--decode-class-prior-stacked` prices decode on
+lets the fallback read the engine's timing from 10 minutes instead of 30.
+Without it, 30 minutes of one prompt size are read too, priced on the side that
+costs more off that size (`SinglePromptBound`). `--decode-class-prior-stacked` prices decode on
 its model class's prior where the readings sit at one fill.
 `--always-answer` answers what the model still refuses. A rate is
 answered at the safe edge: 0 where the target is below the floor at that pod

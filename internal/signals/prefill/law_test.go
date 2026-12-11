@@ -66,7 +66,8 @@ func TestLaw_KeepsAnUncertainSlopeMarked(t *testing.T) {
 }
 
 // Where the minutes kept stop identifying the law, the last one read stands,
-// held; a key that never read one has none.
+// held. A key that never read one reads its minutes of one prompt size as the
+// line through the origin and their mean (the always-answer rule), not held.
 func TestLaw_HoldsTheLastLawRead(t *testing.T) {
 	narrow := func(n int) []domain.ReplicaMetrics {
 		out := make([]domain.ReplicaMetrics, n)
@@ -77,7 +78,10 @@ func TestLaw_HoldsTheLastLawRead(t *testing.T) {
 	}
 	never := run(NewObserver(), timedCycles(narrow(40)...)...)
 	require.NotNil(t, never.Law)
-	assert.Equal(t, NoPromptSpread, never.Law.Refused)
+	assert.Empty(t, never.Law.Refused, "one prompt size, no earlier law: read, not refused")
+	assert.True(t, never.Law.SinglePrompt)
+	assert.Zero(t, never.Law.S0)
+	assert.Zero(t, never.Law.ShortOf)
 	assert.False(t, never.Law.Held)
 
 	// The spread minutes, then more than Retention of narrow ones on the

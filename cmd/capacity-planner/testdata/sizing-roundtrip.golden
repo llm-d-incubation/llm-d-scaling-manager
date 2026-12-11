@@ -1,7 +1,7 @@
 # The sizing round trip's ratchet (cmd/capacity-planner/sizing_roundtrip_test.go). Written by
 # go test ./cmd/capacity-planner -run TestSizingRoundTrip -update; never by hand.
 anchor acceptance/model-01/variant-01 - - priced=2 within20=0 median=1.38 source=engine validated=false
-anchor acceptance/model-02/- - - priced=0 within20=0 median=0.00 source=none validated=false
+anchor acceptance/model-02/- - - priced=1 within20=0 median=1.92 source=engine validated=false
 anchor acceptance/model-03/variant-04 - - priced=2 within20=0 median=0.56 source=engine validated=false
 anchor acceptance/model-03/variant-05 - - priced=2 within20=0 median=1.22 source=engine validated=false
 anchor e1-tuned/model-02/- - - priced=0 within20=0 median=0.00 source=none validated=false
@@ -9,7 +9,7 @@ anchor e1-tuned/model-03/- - - priced=0 within20=0 median=0.00 source=none valid
 anchor e1/model-02/- - - priced=0 within20=0 median=0.00 source=none validated=false
 anchor e1/model-03/- - - priced=0 within20=0 median=0.00 source=none validated=false
 anchor engine/model-01/variant-01 - - priced=2 within20=0 median=1.38 source=engine validated=false
-anchor engine/model-02/- - - priced=0 within20=0 median=0.00 source=none validated=false
+anchor engine/model-02/- - - priced=1 within20=0 median=1.92 source=engine validated=false
 anchor engine/model-03/variant-04 - - priced=2 within20=0 median=0.56 source=engine validated=false
 anchor engine/model-03/variant-05 - - priced=2 within20=0 median=1.22 source=engine validated=false
 anchor mu-paths/-/variant-01 - - priced=3 within20=0 median=0.48 source=engine validated=false
@@ -38,7 +38,7 @@ measured acceptance/model-01/variant-01 ctl-shipped decode ok=0 over=0 under=0 n
 measured acceptance/model-01/variant-01 planner decode ok=0 over=0 under=0 none=2 counts=10
 measured acceptance/model-02/- ctl-planner decode ok=0 over=0 under=0 none=0 counts=1
 measured acceptance/model-02/- ctl-shipped decode ok=0 over=0 under=0 none=0 counts=1
-measured acceptance/model-02/- planner decode ok=0 over=0 under=0 none=1 counts=1
+measured acceptance/model-02/- planner decode ok=1 over=0 under=0 none=0 counts=1
 measured acceptance/model-03/variant-04 ctl-planner decode ok=0 over=0 under=0 none=2 counts=10
 measured acceptance/model-03/variant-04 ctl-shipped decode ok=0 over=0 under=0 none=2 counts=10
 measured acceptance/model-03/variant-04 planner decode ok=0 over=0 under=0 none=2 counts=10
@@ -62,7 +62,7 @@ measured engine/model-01/variant-01 ctl-shipped decode ok=1 over=1 under=0 none=
 measured engine/model-01/variant-01 planner decode ok=0 over=0 under=0 none=2 counts=9
 measured engine/model-02/- ctl-planner decode ok=0 over=0 under=0 none=0 counts=1
 measured engine/model-02/- ctl-shipped decode ok=0 over=0 under=0 none=0 counts=1
-measured engine/model-02/- planner decode ok=0 over=0 under=0 none=1 counts=1
+measured engine/model-02/- planner decode ok=1 over=0 under=0 none=0 counts=1
 measured engine/model-03/variant-04 ctl-planner decode ok=2 over=0 under=0 none=0 counts=10
 measured engine/model-03/variant-04 ctl-shipped decode ok=2 over=0 under=0 none=0 counts=10
 measured engine/model-03/variant-04 planner decode ok=0 over=0 under=0 none=2 counts=10
@@ -110,7 +110,7 @@ measured ttft-staircase-b-off/-/- ctl-shipped decode ok=11 over=0 under=0 none=3
 measured ttft-staircase-b-off/-/- planner decode ok=6 over=4 under=0 none=5 counts=2
 measured ttft-staircase-b-on/-/- ctl-planner decode ok=6 over=5 under=0 none=0 counts=2
 measured ttft-staircase-b-on/-/- ctl-shipped decode ok=13 over=2 under=0 none=0 counts=2
-measured ttft-staircase-b-on/-/- planner decode ok=7 over=5 under=0 none=4 counts=2
+measured ttft-staircase-b-on/-/- planner decode ok=2 over=12 under=0 none=2 counts=2
 measured ttft-staircase-c-on/-/- ctl-planner decode ok=4 over=0 under=0 none=3 counts=2
 measured ttft-staircase-c-on/-/- ctl-shipped decode ok=10 over=0 under=0 none=3 counts=2
 measured ttft-staircase-c-on/-/- planner decode ok=6 over=4 under=0 none=5 counts=2
@@ -122,7 +122,7 @@ shares acceptance/model-01/variant-01 ctl-shipped decode consistent=0 over=2 und
 shares acceptance/model-01/variant-01 planner decode consistent=2 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=- atRefused=- asserted=false
 shares acceptance/model-02/- ctl-planner decode consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=- atRefused=- asserted=false
 shares acceptance/model-02/- ctl-shipped decode consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=- atRefused=- asserted=false
-shares acceptance/model-02/- planner decode consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=TPOT:AggregatedTPOTNotPriced:1 atRefused=32:1 asserted=false
+shares acceptance/model-02/- planner decode consistent=1 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=- atRefused=- asserted=false
 shares acceptance/model-03/variant-04 ctl-planner decode consistent=0 over=2 under=0 under2=0 maxOver=7 maxUnder=0 unpriced=- atRefused=- asserted=false
 shares acceptance/model-03/variant-04 ctl-planner prefill consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=PrefillNotPriced:NoPrefillCapacity:2 atRefused=1:2 asserted=false
 shares acceptance/model-03/variant-04 ctl-shipped decode consistent=0 over=2 under=0 under2=0 maxOver=7 maxUnder=0 unpriced=- atRefused=- asserted=false
@@ -152,7 +152,7 @@ shares engine/model-01/variant-01 ctl-shipped decode consistent=0 over=2 under=0
 shares engine/model-01/variant-01 planner decode consistent=2 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=- atRefused=- asserted=false
 shares engine/model-02/- ctl-planner decode consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=- atRefused=- asserted=false
 shares engine/model-02/- ctl-shipped decode consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=- atRefused=- asserted=false
-shares engine/model-02/- planner decode consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=TPOT:AggregatedTPOTNotPriced:1 atRefused=32:1 asserted=false
+shares engine/model-02/- planner decode consistent=1 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=- atRefused=- asserted=false
 shares engine/model-03/variant-04 ctl-planner decode consistent=0 over=2 under=0 under2=0 maxOver=9 maxUnder=0 unpriced=- atRefused=- asserted=false
 shares engine/model-03/variant-04 ctl-planner prefill consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=PrefillNotPriced:NoPrefillCapacity:2 atRefused=1:2 asserted=false
 shares engine/model-03/variant-04 ctl-shipped decode consistent=0 over=2 under=0 under2=0 maxOver=9 maxUnder=0 unpriced=- atRefused=- asserted=false
@@ -239,31 +239,31 @@ shares ttft-saturated/-/- ctl-planner prefill consistent=7 over=0 under=3 under2
 shares ttft-saturated/-/- ctl-shipped decode consistent=0 over=10 under=0 under2=0 maxOver=1 maxUnder=0 unpriced=- atRefused=- asserted=true
 shares ttft-saturated/-/- ctl-shipped prefill consistent=7 over=0 under=3 under2=0 maxOver=0 maxUnder=1 unpriced=- atRefused=- asserted=true
 shares ttft-saturated/-/- planner decode consistent=10 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=- atRefused=- asserted=true
-shares ttft-saturated/-/- planner prefill consistent=5 over=5 under=0 under2=0 maxOver=10 maxUnder=0 unpriced=- atRefused=- asserted=true
+shares ttft-saturated/-/- planner prefill consistent=5 over=5 under=0 under2=0 maxOver=5 maxUnder=0 unpriced=- atRefused=- asserted=true
 shares ttft-staircase-a-off/-/- ctl-planner decode consistent=1 over=3 under=0 under2=0 maxOver=2 maxUnder=0 unpriced=- atRefused=- asserted=true
-shares ttft-staircase-a-off/-/- ctl-planner prefill consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=PrefillNotPriced:NoFixedLatency:4 atRefused=2:4 asserted=true
+shares ttft-staircase-a-off/-/- ctl-planner prefill consistent=0 over=4 under=0 under2=0 maxOver=1 maxUnder=0 unpriced=- atRefused=- asserted=true
 shares ttft-staircase-a-off/-/- ctl-shipped decode consistent=6 over=1 under=0 under2=0 maxOver=1 maxUnder=0 unpriced=- atRefused=- asserted=true
-shares ttft-staircase-a-off/-/- ctl-shipped prefill consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=PrefillNotPriced:NoFixedLatency:7 atRefused=2:7 asserted=true
+shares ttft-staircase-a-off/-/- ctl-shipped prefill consistent=0 over=7 under=0 under2=0 maxOver=1 maxUnder=0 unpriced=- atRefused=- asserted=true
 shares ttft-staircase-a-off/-/- planner decode consistent=5 over=2 under=0 under2=0 maxOver=1 maxUnder=0 unpriced=- atRefused=- asserted=true
-shares ttft-staircase-a-off/-/- planner prefill consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=PrefillNotPriced:NoFixedLatency:7 atRefused=1:7 asserted=true
+shares ttft-staircase-a-off/-/- planner prefill consistent=1 over=6 under=0 under2=0 maxOver=1 maxUnder=0 unpriced=- atRefused=- asserted=true
 shares ttft-staircase-b-off/-/- ctl-planner decode consistent=7 over=3 under=0 under2=0 maxOver=3 maxUnder=0 unpriced=- atRefused=- asserted=true
-shares ttft-staircase-b-off/-/- ctl-planner prefill consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=PrefillNotPriced:NoFixedLatency:10 atRefused=2:10 asserted=true
+shares ttft-staircase-b-off/-/- ctl-planner prefill consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=PrefillNotPriced:TargetBelowFloor:10 atRefused=2:10 asserted=true
 shares ttft-staircase-b-off/-/- ctl-shipped decode consistent=9 over=5 under=0 under2=0 maxOver=3 maxUnder=0 unpriced=- atRefused=- asserted=true
-shares ttft-staircase-b-off/-/- ctl-shipped prefill consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=PrefillNotPriced:NoFixedLatency:14 atRefused=2:14 asserted=true
+shares ttft-staircase-b-off/-/- ctl-shipped prefill consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=PrefillNotPriced:TargetBelowFloor:14 atRefused=2:14 asserted=true
 shares ttft-staircase-b-off/-/- planner decode consistent=11 over=4 under=0 under2=0 maxOver=1 maxUnder=0 unpriced=- atRefused=- asserted=true
-shares ttft-staircase-b-off/-/- planner prefill consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=PrefillNotPriced:NoFixedLatency:15 atRefused=1:15 asserted=true
+shares ttft-staircase-b-off/-/- planner prefill consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=PrefillNotPriced:TargetBelowFloor:15 atRefused=1:15 asserted=true
 shares ttft-staircase-b-on/-/- ctl-planner decode consistent=4 over=7 under=0 under2=0 maxOver=1 maxUnder=0 unpriced=- atRefused=- asserted=true
-shares ttft-staircase-b-on/-/- ctl-planner prefill consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=PrefillNotPriced:NoFixedLatency:11 atRefused=2:11 asserted=true
+shares ttft-staircase-b-on/-/- ctl-planner prefill consistent=2 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=PrefillNotPriced:TargetBelowFloor:9 atRefused=2:9 asserted=true
 shares ttft-staircase-b-on/-/- ctl-shipped decode consistent=9 over=6 under=0 under2=0 maxOver=1 maxUnder=0 unpriced=- atRefused=- asserted=true
-shares ttft-staircase-b-on/-/- ctl-shipped prefill consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=PrefillNotPriced:NoFixedLatency:15 atRefused=2:15 asserted=true
-shares ttft-staircase-b-on/-/- planner decode consistent=11 over=5 under=0 under2=0 maxOver=1 maxUnder=0 unpriced=- atRefused=- asserted=true
-shares ttft-staircase-b-on/-/- planner prefill consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=PrefillNotPriced:NoFixedLatency:16 atRefused=1:16 asserted=true
+shares ttft-staircase-b-on/-/- ctl-shipped prefill consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=PrefillNotPriced:TargetBelowFloor:9,Unmeetable:6 atRefused=2:15 asserted=true
+shares ttft-staircase-b-on/-/- planner decode consistent=4 over=12 under=0 under2=0 maxOver=2 maxUnder=0 unpriced=- atRefused=- asserted=true
+shares ttft-staircase-b-on/-/- planner prefill consistent=6 over=1 under=0 under2=0 maxOver=1 maxUnder=0 unpriced=PrefillNotPriced:TargetBelowFloor:9 atRefused=1:9 asserted=true
 shares ttft-staircase-c-on/-/- ctl-planner decode consistent=5 over=2 under=0 under2=0 maxOver=7 maxUnder=0 unpriced=- atRefused=- asserted=true
-shares ttft-staircase-c-on/-/- ctl-planner prefill consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=PrefillNotPriced:NoFixedLatency:7 atRefused=2:5,4:2 asserted=true
+shares ttft-staircase-c-on/-/- ctl-planner prefill consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=PrefillNotPriced:TargetBelowFloor:7 atRefused=2:5,4:2 asserted=true
 shares ttft-staircase-c-on/-/- ctl-shipped decode consistent=9 over=4 under=0 under2=0 maxOver=7 maxUnder=0 unpriced=- atRefused=- asserted=true
-shares ttft-staircase-c-on/-/- ctl-shipped prefill consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=PrefillNotPriced:NoFixedLatency:13 atRefused=2:11,4:2 asserted=true
+shares ttft-staircase-c-on/-/- ctl-shipped prefill consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=PrefillNotPriced:TargetBelowFloor:13 atRefused=2:11,4:2 asserted=true
 shares ttft-staircase-c-on/-/- planner decode consistent=11 over=4 under=0 under2=0 maxOver=1 maxUnder=0 unpriced=- atRefused=- asserted=true
-shares ttft-staircase-c-on/-/- planner prefill consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=PrefillNotPriced:NoFixedLatency:15 atRefused=1:15 asserted=true
+shares ttft-staircase-c-on/-/- planner prefill consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=PrefillNotPriced:TargetBelowFloor:15 atRefused=1:15 asserted=true
 shares ttft-three-pods/-/- ctl-planner decode consistent=0 over=8 under=0 under2=0 maxOver=2 maxUnder=0 unpriced=- atRefused=- asserted=false
 shares ttft-three-pods/-/- ctl-planner prefill consistent=1 over=7 under=0 under2=0 maxOver=2 maxUnder=0 unpriced=- atRefused=- asserted=false
 shares ttft-three-pods/-/- ctl-shipped decode consistent=3 over=7 under=0 under2=0 maxOver=2 maxUnder=0 unpriced=- atRefused=- asserted=false

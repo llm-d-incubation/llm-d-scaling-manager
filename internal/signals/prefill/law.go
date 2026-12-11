@@ -52,7 +52,12 @@ import "time"
 // often), the last law the key read stands, marked held (Law.Held, from
 // Law.HeldAt, with the refusal that held it in Law.HeldBecause), kept past
 // Retention as the best peak under a queue is. A key that never read one
-// has none.
+// has none, but for want of a spread alone: its minutes of one prompt size
+// are then read as the short gate reads them (Law.SinglePrompt), never
+// kept as the key's last law, and the fallback prices them at that prompt
+// as measured and elsewhere on the split that costs more
+// (whatif.SinglePromptBound). The always-answer rule: a fleet that ran one
+// prompt size all day measured what a request of it costs.
 
 // SourceFallbackLaw is V_P from the TTFT fallback's law: never set on an
 // Estimate the analyzers learn, only on the copy the fallback prices
@@ -124,6 +129,16 @@ func fitLaw(ks *keyState, now time.Time, short bool) Law {
 		g.minMinutes, g.singlePrompt = MinLawMinutesShort, true
 	}
 	ln, n, refused, se := fitLine(ks, g)
+	single := false
+	if refused == NoPromptSpread && !ks.lastLawOK {
+		// Answer, never refuse, for want of a spread: with no earlier law
+		// to hold, the minutes of one prompt size are read as the line
+		// through the origin and their mean, as the short gate reads them.
+		// It is not kept as the key's last law: a later spread reads its
+		// own, and a later stretch of one size is read afresh.
+		g.singlePrompt, single = true, true
+		ln, n, refused, se = fitLine(ks, g)
+	}
 	if refused != "" {
 		if !ks.lastLawOK {
 			return Law{Minutes: n, Refused: refused}
@@ -149,6 +164,8 @@ func fitLaw(ks *keyState, now time.Time, short bool) Law {
 	if len(over) > 0 {
 		l.Overhead, l.OverheadKnown = median(over), true
 	}
-	ks.lastLaw, ks.lastLawAt, ks.lastLawOK = l, now, true
+	if !single {
+		ks.lastLaw, ks.lastLawAt, ks.lastLawOK = l, now, true
+	}
 	return l
 }

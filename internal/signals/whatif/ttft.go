@@ -151,6 +151,14 @@ type Prefill struct {
 	// measured, and V_P is one token rate at every prompt, as before. An
 	// assumed V_P never reads it.
 	VPRequestSeconds float64
+	// VPSinglePrompt says V_P is the TTFT fallback's law read from minutes
+	// of one prompt size, I_vp (prefill.Estimate.VPSinglePrompt): a
+	// request's work there, I_vp/V_P, was measured, but not its split into
+	// a fixed and a per-token part. shapedVP prices it on the split that
+	// costs more: all of it fixed at a shorter prompt (the work held at
+	// I_vp/V_P), all of it per token at a longer one (V_P held), and every
+	// figure carries SinglePromptBound. An assumed V_P never reads it.
+	VPSinglePrompt bool
 	// PrefixAttention prices the attention over a prefix hit's cached
 	// tokens in the curve's rescale (shapedVP): off, I_eff stands for the
 	// context, as if no token were cached. The replay switch
@@ -817,6 +825,17 @@ func (pl prefillPlan) atRate(rate float64) prefillPlan {
 // growth leaves the work under the one-rate figure, and the knee rises.
 func (p Prefill) shapedVP() (float64, Flag) {
 	vp, flag := p.tokenRateVP()
+	if p.VPSinglePrompt && !p.VPAssumed && p.VPPromptTokens > 0 && p.PromptTokens > 0 {
+		// One prompt size measured (Prefill.VPSinglePrompt): shorter, the
+		// work stays I_vp/V_P a request, as if all of it were fixed; longer,
+		// V_P is held, as if all of it were per token. The longer side keeps
+		// tokenRateVP's flag: per-token cost that grows with the span is not
+		// in the held V_P either.
+		if i, ivp := p.PromptTokens, p.VPPromptTokens; i < ivp {
+			return p.VP * i / ivp, ""
+		}
+		return p.VP, flag
+	}
 	r, ok := p.requestSplit()
 	if !ok {
 		return vp, flag
@@ -1055,7 +1074,7 @@ func (p Prefill) check() (prefillPlan, *Unanswerable) {
 			f  Flag
 		}{
 			{p.VPAssumed, AssumedVP}, {p.VPLowerBound, VPLowerBound}, {p.VPAboveSlopeBound, VPAboveSlopeBound},
-			{p.VPFromPlateau, VPFromPlateau}, {p.ExperimentalTTFT, ExperimentalTTFT}, {shape != "", shape}, {shape != VPShapeMoved && p.prefixMoved(), VPShapeMoved},
+			{p.VPFromPlateau, VPFromPlateau}, {p.VPSinglePrompt && !p.VPAssumed, SinglePromptBound}, {p.ExperimentalTTFT, ExperimentalTTFT}, {shape != "", shape}, {shape != VPShapeMoved && p.prefixMoved(), VPShapeMoved},
 			{p.promptNotCovered(), VPPromptNotCovered},
 			{p.ImbalanceAssumed, AssumedImbalance}, {p.PromptCVAssumed, AssumedPromptSpread},
 			{p.TransferSecondsPerToken == 0, TransferOmitted},

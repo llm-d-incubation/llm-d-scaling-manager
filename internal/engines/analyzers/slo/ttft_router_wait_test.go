@@ -130,6 +130,7 @@ var notOnTheTTFTPath = map[string]string{
 	"FallbackInterceptClamped":      "planner only: slo-ttft-fallback-band is off from the analyzer's constructor",
 	"FallbackLawShort":              "planner only: prefill-law-short-gate is off from the analyzer's constructor",
 	"FallbackSinglePrompt":          "planner only: prefill-law-short-gate is off from the analyzer's constructor",
+	"SinglePromptBound":             "planner only: a V_P from the TTFT fallback's law, and slo-ttft-fallback-band is off from the analyzer's constructor",
 	"AssumedShape":                  "decode question: the shape assumed",
 	"AnalyticTPOTTail":              "TPOT: a percentile priced on the analytic tail (slo-tpot-analytic-tail)",
 	"AssumedTPOTRatio":              "TPOT",

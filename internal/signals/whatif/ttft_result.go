@@ -157,6 +157,12 @@ const (
 	// work (Prefill.VPRequestSeconds), in place of VPShapeMoved: the
 	// per-request part held, the rest per token.
 	VPScaledToPrompt Flag = "VPScaledToPrompt"
+	// SinglePromptBound is a V_P from the TTFT fallback's law read on
+	// minutes of one prompt size (Prefill.VPSinglePrompt): at that prompt
+	// priced as measured, at any other on the split of a request's work that
+	// costs more (all fixed below it, all per token above it), so off it the
+	// capacity reads low, the safe side.
+	SinglePromptBound Flag = "SinglePromptBound"
 	// PrefixHitAtCount is a prefill figure priced at fewer prefill pods than
 	// the prefix hit was read on, whose priced hit moved from the read one
 	// by more than MaterialPrefixHitMove/2 (prefill.HitAtCountOf; the

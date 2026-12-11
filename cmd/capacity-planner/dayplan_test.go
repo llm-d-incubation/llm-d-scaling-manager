@@ -169,26 +169,40 @@ func dayJSON(t *testing.T, args ...string) (*whatifapi.DayPlanResponse, int) {
 // bound, with no prefill figure, and a refused decode knee leaves nothing
 // to bound decode: each bucket is answered at the bound, flagged
 // NothingKnown and SLOUnmetAtMax, the plan names why and exits 3 (nothing
-// known).
+// known). The b-on phase ran one prompt size and never ran quiet: its
+// prefill is priced on the fallback's law of that size (SinglePromptBound)
+// where the target is above the floor, and refused TargetBelowFloor where
+// it is not, a true answer (the router measured the TTFT over the target in
+// every bucket).
 func TestDayPlanStaircaseRefusals(t *testing.T) {
 	pinnedLineOff(t)
 	onlyDecode, code := dayJSON(t, "--recording", stair("ttft-staircase-b-on"))
 	assert.Equal(t, 3, code)
 	require.Len(t, onlyDecode.Refused, 1)
-	// Its prefill pod never queued: V_P is the served peak, a lower bound
-	// (prefill-vp-served-unqueued), and the refusal is a, too few low-load
-	// minutes.
-	assert.Equal(t, "NoFixedLatency", onlyDecode.Refused[0].Reason)
-	assert.Contains(t, onlyDecode.Refused[0].Hint, "--assume-a")
+	// Its prefill pod never queued and never ran quiet: V_P and a come from
+	// the fallback's law, read on one prompt size; under the floor the
+	// target is refused.
+	assert.Equal(t, "TargetBelowFloor", onlyDecode.Refused[0].Reason)
+	assert.Contains(t, onlyDecode.Refused[0].Hint, "Raise the TTFT target")
 	assert.Zero(t, onlyDecode.Summary.Counts.Unmet, "a refusal of the source is no bucket's")
 	assert.Positive(t, onlyDecode.Summary.Counts.Sized)
+	var priced, alone int
 	for _, b := range onlyDecode.Buckets {
-		if b.Needed != nil {
-			assert.Nil(t, b.Needed.Prefill, "%s: prefill sized without V_P", b.Start)
-			assert.True(t, b.Needed.AtLeast, "%s: decode alone is a lower bound", b.Start)
-			assert.Contains(t, b.Flags, whatifapi.FlagPrefillNotPriced)
+		if b.Needed == nil {
+			continue
 		}
+		if b.Needed.Prefill != nil {
+			priced++
+			assert.Contains(t, b.Flags, string(whatif.SinglePromptBound), "%s", b.Start)
+			assert.Contains(t, b.Flags, string(whatif.TTFTFallback), "%s", b.Start)
+			continue
+		}
+		alone++
+		assert.True(t, b.Needed.AtLeast, "%s: decode alone is a lower bound", b.Start)
+		assert.Contains(t, b.Flags, whatifapi.FlagPrefillNotPriced)
 	}
+	assert.Positive(t, priced, "prefill priced where the target is above the floor")
+	assert.Positive(t, alone, "and refused, decode alone, where it is not")
 	assert.Nil(t, onlyDecode.Summary.NeededGPUHours, "half a fleet's GPUs are not set beside a whole fleet's")
 	assert.Nil(t, onlyDecode.Summary.NeededReplicaHours.Prefill)
 
@@ -216,7 +230,10 @@ func TestDayPlanStaircaseRefusals(t *testing.T) {
 		assert.NotEmpty(t, r.Hint)
 		assert.Positive(t, r.Buckets, r.Term)
 	}
-	assert.Equal(t, []string{"ttft:NoFixedLatency", "decodeKnee:PinnedDefaultB"}, reasons)
+	// Its prefill is priced on the law of its one prompt size now, so the
+	// TTFT refuses on the decode side it rests on, the pinned decode line
+	// (item 3: pinned-line decode), not on a.
+	assert.Equal(t, []string{"ttft:DecodeTTFTUnderLoad", "decodeKnee:PinnedDefaultB"}, reasons)
 
 	full, code := dayJSON(t, slices.Concat([]string{"--recording", stair("ttft-staircase-b-on")}, dayStairAssumed)...)
 	assert.Equal(t, 0, code)

@@ -239,7 +239,7 @@
             "fleet": {
               "refused": {
                 "reason": "Saturated",
-                "detail": "the mean TTFT is refused as saturated (the KV pull saturates the 2 decode pods at 36.25 r/s (utilization 1.09)): requests queue without bound, so no mean concurrency holds"
+                "detail": "the mean TTFT is refused as saturated (the KV pull saturates the 2 decode pods at 36.25 r/s (utilization 1.09; the pull's knee 33.18 r/s)): requests queue without bound, so no mean concurrency holds"
               }
             },
             "unbounded": true
@@ -463,14 +463,14 @@
               "statistic": "p50",
               "refused": {
                 "reason": "Saturated",
-                "detail": "the KV pull saturates the 2 decode pods at 34.12 r/s (utilization 1.03)"
+                "detail": "the KV pull saturates the 2 decode pods at 34.12 r/s (utilization 1.03; the pull's knee 33.18 r/s)"
               }
             },
             {
               "statistic": "p90",
               "refused": {
                 "reason": "Saturated",
-                "detail": "the KV pull saturates the 2 decode pods at 34.12 r/s (utilization 1.03)"
+                "detail": "the KV pull saturates the 2 decode pods at 34.12 r/s (utilization 1.03; the pull's knee 33.18 r/s)"
               }
             }
           ],
@@ -513,14 +513,14 @@
           "e2eMeanSum": {
             "refused": {
               "reason": "Saturated",
-              "detail": "the KV pull saturates the 2 decode pods at 34.12 r/s (utilization 1.03)"
+              "detail": "the KV pull saturates the 2 decode pods at 34.12 r/s (utilization 1.03; the pull's knee 33.18 r/s)"
             }
           },
           "concurrency": {
             "fleet": {
               "refused": {
                 "reason": "Saturated",
-                "detail": "the mean TTFT is refused as saturated (the KV pull saturates the 2 decode pods at 34.12 r/s (utilization 1.03)): requests queue without bound, so no mean concurrency holds"
+                "detail": "the mean TTFT is refused as saturated (the KV pull saturates the 2 decode pods at 34.12 r/s (utilization 1.03; the pull's knee 33.18 r/s)): requests queue without bound, so no mean concurrency holds"
               }
             },
             "unbounded": true
@@ -530,7 +530,7 @@
               "statistic": "p90",
               "refused": {
                 "reason": "Saturated",
-                "detail": "the KV pull saturates the 2 decode pods at 34.12 r/s (utilization 1.03)"
+                "detail": "the KV pull saturates the 2 decode pods at 34.12 r/s (utilization 1.03; the pull's knee 33.18 r/s)"
               }
             },
             "tpot": {

@@ -575,6 +575,7 @@ Set
 SetRecordedValue
 SetUsed
 Settings
+SinglePromptBound
 SingularFit
 Skipping
 SlopeUncertain

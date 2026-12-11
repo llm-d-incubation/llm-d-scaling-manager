@@ -409,6 +409,13 @@ type Estimate struct {
 	// (whatif.Prefill.VPRequestSeconds). The service line sets it
 	// (serviceline.go).
 	VPRequestSeconds float64
+	// VPSinglePrompt says V_P is the TTFT fallback's law read from minutes of
+	// one prompt size (Law.SinglePrompt), where the fixed and per-token parts
+	// of a request's work are not told apart: priced at that prompt as
+	// measured and elsewhere on the split that costs more
+	// (whatif.Prefill.VPSinglePrompt). Set only on the copy the fallback
+	// prices (whatif.FallbackEstimate).
+	VPSinglePrompt bool
 
 	// A is the fixed latency in seconds: the low-load fit's intercept plus
 	// the least overhead (AvgTTFT - AvgServiceTime) seen at low load, the

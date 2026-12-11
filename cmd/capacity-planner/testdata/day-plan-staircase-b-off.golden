@@ -3,8 +3,8 @@ scale-up lead: prefill 3m36s (learned), decode 3m6s (learned); held = the need a
 SLO: TTFT p95 190ms; headroom 0.85. TTFT model UNVALIDATED. Not a bound, and which way it errs depends on the prompt spread. At the assumed cv 2 (flags AssumedPromptSpread, SpreadBeyondProcessorSharing) it reads high: over the router at 13 of 14 points, worst 3.15x at p90 and 4.13x at p95. At the spread actually sent it reads low: under at 9 of 14, worst 33% under.
 Experimental TTFT model v2nl-line: abstained (the experimental TTFT model rank-mixture-nl-line fits against the router's measured TTFT mean and p90 and the prefill ranks' own rates on stationary steps: of the fit window's 16 steps, 14 read no router TTFT, 0 no prefill rank's rate and 2 were not stationary); the planner's own prices every bucket
 
-REFUSED prefill's TTFT (NoFixedLatency), in 15 buckets: P1 refused a: TooFewLowLoadMinutes; pass --assume-a for a flagged answer
-  what to do: The source learned no fixed prefill latency a (too few low-load minutes). Assume one: --assume-a, or on the page Assume a term, a.
+REFUSED prefill's TTFT (TargetBelowFloor), in 15 buckets: target 0.121 s at or below the TTFT floor 1.615 s (the TTFT fallback, in place of NoFixedLatency: P1 refused a: TooFewLowLoadMinutes; pass --assume-a for a flagged answer)
+  what to do: The TTFT target is under the TTFT at zero load: no replica count meets it. Raise the TTFT target above the floor in the detail.
   what the plan did: Prefill is not sized: decode is sized alone, on its knee times headroom.
 
 each hour: a fleet that holds every bucket in it (priced again at each), the busiest bucket's own fleet, the fewest pods it had, and the fleet it had judged whole at each bucket's rate

@@ -21,6 +21,7 @@ const FLAG_WORDS = {
   FallbackInterceptClamped: ["The fallback's timing law had an intercept below zero, held at 0.", "timed minutes over a spread of prompt sizes"],
   FallbackLawShort: ["The fallback's timing law rests on fewer timed minutes than its gate, so its band is widened by the shortfall.", "more timed minutes of prefill"],
   FallbackSinglePrompt: ["The fallback's timing law ran one prompt size, so its a is the pod's overhead alone, a lower bound.", "timed minutes over a spread of prompt sizes"],
+  SinglePromptBound: ["The prefill was timed at one prompt size: at that size it is priced as measured, at any other on the side that costs more.", "timed minutes over a spread of prompt sizes"],
   FallbackAnchored: ["The fallback's band is held against the TTFT measured at the operating point: up to the prefill work per pod measured there, its upper side is what the measurement says, widening back to the full band by twice that work.", "a measured TTFT at a load nearer this one"],
   LatencyUnbounded: ["The latency has no upper bound here (past capacity, or nothing known): it misses every target.", "fewer requests a second or more replicas"],
   MeasuredTTFTOverTarget: ["The model finds a replica to spare, but the router measured the TTFT over its target here: a fleet that missed its TTFT target has nothing to spare, so no verdict is given.", "a TTFT within its target as measured"],

@@ -117,7 +117,8 @@ const (
 	FallbackLawShort Flag = "FallbackLawShort"
 	// FallbackSinglePrompt is a fallback whose law's minutes ran one
 	// prompt size (prefill.Law.SinglePrompt): its a is the pod's overhead
-	// alone, a lower bound.
+	// alone, and a V_P from the law is priced on the split that costs more
+	// off that prompt (SinglePromptBound).
 	FallbackSinglePrompt Flag = "FallbackSinglePrompt"
 	// FallbackAnchored is a fallback figure or rate whose band's upper side
 	// is held against a TTFT measured at the fleet's operating point
@@ -364,6 +365,7 @@ func FallbackEstimate(est prefill.Estimate) (prefill.Estimate, []Flag, bool) {
 			}
 			out.VPWholePromptTokens, out.VPPromptHitRate = 0, 0
 			out.VPRequestSeconds = law.S0 / float64(max(law.Ranks, 1))
+			out.VPSinglePrompt = law.SinglePrompt
 		}
 	}
 	if aMissing {
@@ -416,6 +418,7 @@ func (p Prefill) withFallback(from Prefill) Prefill {
 	out.FixedLatency, out.FixedOverhead = from.FixedLatency, from.FixedOverhead
 	out.VPPromptTokens, out.VPWholePromptTokens, out.VPPromptHitRate = from.VPPromptTokens, from.VPWholePromptTokens, from.VPPromptHitRate
 	out.VPPromptLow, out.VPPromptHigh, out.VPRequestSeconds = from.VPPromptLow, from.VPPromptHigh, from.VPRequestSeconds
+	out.VPSinglePrompt = from.VPSinglePrompt
 	out.CurveSlope, out.CurveCurvature = from.CurveSlope, from.CurveCurvature
 	return out
 }

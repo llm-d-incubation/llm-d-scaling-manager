@@ -272,8 +272,10 @@ func (pl prefillPlan) psStages(rate float64, decodePods int, pooled bool) (stage
 	if decodePods > 0 && pl.pull > 0 {
 		es2, lam2 = i*pl.pull, rate/float64(decodePods)
 		if !(lam2*es2 < 1) {
-			u := refuse(Saturated, fmt.Sprintf("the KV pull saturates the %d decode pods at %.4g r/s (utilization %.3g)",
-				decodePods, rate, lam2*es2))
+			// The pull's own knee goes with it: the rate the decode pods
+			// pull at capacity, the answer a Saturated verdict rests on.
+			u := refuse(Saturated, fmt.Sprintf("the KV pull saturates the %d decode pods at %.4g r/s (utilization %.3g; the pull's knee %.4g r/s)",
+				decodePods, rate, lam2*es2, float64(decodePods)/es2))
 			return stageMix{}, psParts{}, &u
 		}
 	}

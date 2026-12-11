@@ -98,7 +98,8 @@ func TestLaw_ShortGateReadsFewerMinutes(t *testing.T) {
 
 // With the short gate, minutes of one prompt size read the line through the
 // origin and their mean: the capacity they measured at that prompt, s0 read
-// as 0, marked. Off, they do not spread, and are refused.
+// as 0, marked. Off, the short gate's fewer minutes are refused; at the
+// full gate one prompt size is read the same way (the always-answer rule).
 func TestLaw_ShortGateReadsOnePromptSize(t *testing.T) {
 	rows := make([]domain.ReplicaMetrics, 15)
 	for i := range rows {
@@ -114,7 +115,9 @@ func TestLaw_ShortGateReadsOnePromptSize(t *testing.T) {
 	}
 	wide := run(NewObserver(), lawCycles(false, full...)...)
 	require.NotNil(t, wide.Law)
-	assert.Equal(t, NoPromptSpread, wide.Law.Refused, "off, one prompt size is refused")
+	assert.Empty(t, wide.Law.Refused, "off, one prompt size at the full gate is read")
+	assert.True(t, wide.Law.SinglePrompt)
+	assert.Zero(t, wide.Law.ShortOf)
 
 	on := run(NewObserver(), lawCycles(true, rows...)...)
 	require.NotNil(t, on.Law)
