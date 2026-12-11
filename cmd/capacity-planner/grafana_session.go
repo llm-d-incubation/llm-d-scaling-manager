@@ -245,10 +245,10 @@ func (s *grafanaSession) postRotate(ctx context.Context, sent string) error {
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	_ = resp.Body.Close()
-	switch {
-	case resp.StatusCode == http.StatusOK:
+	switch resp.StatusCode {
+	case http.StatusOK:
 		return nil
-	case resp.StatusCode == http.StatusUnauthorized:
+	case http.StatusUnauthorized:
 		return fmt.Errorf("%w: the rotate endpoint answered %s", errGrafanaRotateRefused, resp.Status)
 	}
 	return fmt.Errorf("the rotate endpoint answered %s", resp.Status)

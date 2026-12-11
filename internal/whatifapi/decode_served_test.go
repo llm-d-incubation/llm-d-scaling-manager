@@ -19,7 +19,7 @@ import (
 // target of 22 ms; measured is the router's p90 over the bucket, 20 ms.
 func servedBucket() ([]SeriesSample, *dayQuestion, *tpotMeasured) {
 	at := time.Unix(1_800_000_000, 0)
-	var samples []SeriesSample
+	samples := make([]SeriesSample, 0, 3)
 	for i, r := range []float64{7.8, 7.5, 8.0} {
 		samples = append(samples, SeriesSample{At: at.Add(time.Duration(i) * time.Minute), Rate: r, RateKnown: true, EngineRate: r,
 			Decode: 2, DecodeReplicas: 2, DecodePreemptionKnown: true})
@@ -47,11 +47,11 @@ func TestBucketServedRate_OnlyWhereTheBucketServedStably(t *testing.T) {
 		"router queued":     func(s []SeriesSample, m *tpotMeasured) *tpotMeasured { s[0].RouterQueued = true; return m },
 		"a pod not serving": func(s []SeriesSample, m *tpotMeasured) *tpotMeasured { s[0].DecodeNotServing = 1; return m },
 		"the count moved":   func(s []SeriesSample, m *tpotMeasured) *tpotMeasured { s[2].Decode = 3; return m },
-		"TPOT over target": func(s []SeriesSample, m *tpotMeasured) *tpotMeasured {
+		"TPOT over target": func(_ []SeriesSample, _ *tpotMeasured) *tpotMeasured {
 			return &tpotMeasured{seconds: 0.0225, statistic: 0.9}
 		},
-		"mean, no ratio": func(s []SeriesSample, m *tpotMeasured) *tpotMeasured { return &tpotMeasured{seconds: 0.017} },
-		"no measurement": func(s []SeriesSample, m *tpotMeasured) *tpotMeasured { return nil },
+		"mean, no ratio": func(_ []SeriesSample, _ *tpotMeasured) *tpotMeasured { return &tpotMeasured{seconds: 0.017} },
+		"no measurement": func(_ []SeriesSample, _ *tpotMeasured) *tpotMeasured { return nil },
 	} {
 		s, q, m := servedBucket()
 		m = mut(s, m)

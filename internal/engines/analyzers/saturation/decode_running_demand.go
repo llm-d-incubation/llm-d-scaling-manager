@@ -35,7 +35,7 @@ import (
 const SwitchDecodeDemandAtRunning = "decode-demand-at-running"
 
 // decodeRunningDemand is the resident KV SwitchDecodeDemandAtRunning charges
-// rm, a decode replica charged charged as shipped: its running sequences at
+// rm, a decode replica charged as shipped with charged: its running sequences at
 // their mean context, held to at most charged. charged stands where the
 // running count or the mean prompt was not read.
 func decodeRunningDemand(rm domain.ReplicaMetrics, charged int64) int64 {

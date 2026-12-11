@@ -64,7 +64,7 @@ func (c *cycle) itlAnchorScale(variant string, m itl.Model, busiest bool, lo, hi
 	var sum, chargedSum float64
 	n, nCharged := 0, 0
 	for _, rm := range c.input.ReplicaMetrics {
-		if rm.VariantName != variant || !rm.Ready || !(rm.KvUsageMeanKnown || rm.KvUsageInstantKnown) {
+		if rm.VariantName != variant || !rm.Ready || (!rm.KvUsageMeanKnown && !rm.KvUsageInstantKnown) {
 			continue
 		}
 		// The fill an ITL reading pairs with, as the line is fitted.
