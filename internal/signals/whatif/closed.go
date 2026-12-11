@@ -38,6 +38,11 @@ type Decode struct {
 	// (FleetKneeOf), where that is under the knee the slots give. Nil prices
 	// the knee as before.
 	Resources []ResourceModel
+	// Served is a rate a fleet of the variant was measured to serve stably
+	// (ServedRate). The knee at any count is at least that count's share of
+	// it, and past the line's own knee the figures are flagged
+	// DecodeServedFloor (servedFloor). The zero value holds none.
+	Served ServedRate
 	// KVPerRequest is KVreq, the KV tokens one in-flight request holds on
 	// average (shape.Shape.KVreq).
 	KVPerRequest float64
@@ -541,7 +546,20 @@ func (d Decode) steps() float64 {
 // admission chain's state m completes at chainMu(min(m, c)), and the knee is
 // N_d * chainMu(c): one formula, so the chain and the knee saturate at the
 // same rate by construction.
+//
+// A served rate (Decode.Served) holds it to at least the rate the fleet that
+// ran completed requests at (servedMu): only near the full state, where the
+// line's residence is longer than that fleet's could have been.
 func (d Decode) chainMu(m float64) float64 {
+	mu := d.lineChainMu(m)
+	if f := d.servedMu(m, d.full().slots); f > mu {
+		return f
+	}
+	return mu
+}
+
+// lineChainMu is chainMu on the line alone, with no served rate.
+func (d Decode) lineChainMu(m float64) float64 {
 	k, _ := d.readFill(m * d.KVPerRequest / d.CapacityTokens)
 	k = min(k, d.Band.Hi)
 	return m / d.residence(d.itlAt(k))
@@ -568,18 +586,22 @@ func (d Decode) boundWords() string {
 
 // kneeBound is the knee and what set it: the slots' bound (full), or the
 // resource whose row's fleet knee is under it (Resources, FleetKneeOf), the
-// resource then named alone.
+// resource then named alone; either held to at least the rate a fleet of
+// the variant served stably (servedKnee), BoundServed where that is over
+// it.
 func (d Decode) kneeBound() (float64, []Bound) {
 	p := d.full()
-	k := float64(d.Replicas) * d.chainMu(p.slots)
-	if len(d.Resources) == 0 {
-		return k, []Bound{p.by}
+	k, by := float64(d.Replicas)*d.lineChainMu(p.slots), p.by
+	if len(d.Resources) > 0 {
+		n := max(d.Replicas, 1)
+		if r := FleetKneeOf(d.Resources, RowsAt(d.Resources, k, n), n); r.OK && r.Value < k {
+			k, by = r.Value, r.By
+		}
 	}
-	n := max(d.Replicas, 1)
-	if r := FleetKneeOf(d.Resources, RowsAt(d.Resources, k, n), n); r.OK && r.Value < k {
-		return r.Value, []Bound{r.By}
+	if f := d.servedKnee(); f > k {
+		return f, []Bound{BoundServed}
 	}
-	return k, []Bound{p.by}
+	return k, []Bound{by}
 }
 
 // fillAtReplicaRate is the closed-form fill one replica runs at while it
@@ -601,6 +623,26 @@ func (d Decode) kneeBound() (float64, []Bound) {
 // single-sequence share (SingleStepShare) the intercept depends on the fill,
 // and the closed form is iterated to its fixed point (fillAtStepShare).
 func (d Decode) fillAtReplicaRate(lam float64) (k float64, ok bool) {
+	k, ok, _ = d.servedFillAtReplicaRate(lam)
+	return k, ok
+}
+
+// servedFillAtReplicaRate is fillAtReplicaRate, and whether the fill is the
+// served rate's (servedFill): past the line's own knee, where a fleet of the
+// variant was measured to carry lam a replica, the replica is read with its
+// slots full.
+func (d Decode) servedFillAtReplicaRate(lam float64) (k float64, ok, served bool) {
+	if k, ok = d.lineFillAtReplicaRate(lam); ok {
+		return k, true, false
+	}
+	if k, ok = d.servedFill(lam); ok {
+		return k, true, true
+	}
+	return 0, false, false
+}
+
+// lineFillAtReplicaRate is fillAtReplicaRate on the line alone.
+func (d Decode) lineFillAtReplicaRate(lam float64) (k float64, ok bool) {
 	if !d.Batch.IsZero() {
 		return d.fillAtReplicaRateBisected(lam)
 	}
@@ -651,7 +693,11 @@ func KneeRate(d Decode) Result {
 func (d Decode) kneeAnswer() Answer {
 	p := d.full()
 	knee, by := d.kneeBound()
-	return Answer{Value: knee, Flags: p.flags(), Basis: Basis{Fill: p.fill, KneeRate: knee, BoundBy: by, Tier: d.Tier, Kappa: d.kappaAt(knee)}}
+	flags := p.flags()
+	if by[0] == BoundServed {
+		flags = append(flags, DecodeServedFloor)
+	}
+	return Answer{Value: knee, Flags: flags, Basis: Basis{Fill: p.fill, KneeRate: knee, BoundBy: by, Tier: d.Tier, Kappa: d.kappaAt(knee)}}
 }
 
 // checkRate refuses a rate that is not a finite, non-negative number of
@@ -685,11 +731,15 @@ func (d Decode) fillAtRate(rate float64) Result {
 	if rate >= knee {
 		return refuse(Saturated, fmt.Sprintf("rate %.4g r/s at or above the knee %.4g r/s%s", rate, knee, d.boundWords()))
 	}
-	k, ok := d.fillAtReplicaRate(rate / float64(d.Replicas))
+	k, ok, served := d.servedFillAtReplicaRate(rate / float64(d.Replicas))
 	if !ok {
 		return refuse(Saturated, fmt.Sprintf("no fill carries %.4g r/s", rate))
 	}
-	return Answer{Value: k, Basis: Basis{Fill: k, KneeRate: knee, Tier: d.Tier, Kappa: d.kappaAt(rate)}}
+	var flags []Flag
+	if served {
+		flags = []Flag{DecodeServedFloor}
+	}
+	return Answer{Value: k, Flags: flags, Basis: Basis{Fill: k, KneeRate: knee, Tier: d.Tier, Kappa: d.kappaAt(rate)}}
 }
 
 // TPOTTarget is a TPOT service level: the mean, or a percentile over requests
@@ -1093,7 +1143,7 @@ func SLOAtReplicas(d Decode, q ReplicasQuery) DecodeSLO {
 	switch v := res.(type) {
 	case Answer:
 		k = v.Value
-		out.Rate = Answer{Value: rate, Basis: Basis{Fill: k, KneeRate: knee, BoundBy: rateBy, Tier: d.Tier, Kappa: kappa()}}
+		out.Rate = Answer{Value: rate, Flags: v.Flags, Basis: Basis{Fill: k, KneeRate: knee, BoundBy: rateBy, Tier: d.Tier, Kappa: kappa()}}
 	case Unanswerable:
 		if v.Reason != Saturated {
 			return every(out, v)

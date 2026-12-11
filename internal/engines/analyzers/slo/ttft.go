@@ -724,6 +724,7 @@ func (a *Analyzer) priceTTFTVariants(logger logr.Logger, input domain.AnalyzerIn
 	decodeVariant := "none"
 	if decode != nil {
 		decodeVariant = lines[0].state.VariantName
+		decode.Served = decodeServed(input, cfg.SLO, router, servingRows(input, decodeVariant), decode.Replicas)
 	}
 
 	prefillRows := rowsOf(fleet.rows, prefills)

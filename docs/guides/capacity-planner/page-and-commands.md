@@ -1725,7 +1725,14 @@ alone. A higher `--ttft` sizes them.
   under waste), and the summary says it is not a fleet recommendation. A
   bucket the model calls over whose TTFT the router measured over its target
   gets no verdict and the flag `MeasuredTTFTOverTarget`: a fleet that missed
-  its target has nothing to spare.
+  its target has nothing to spare. A bucket whose decode pods served its
+  load stably is flagged `DecodeServedFloor`: one decode count throughout,
+  every pod serving, at least 98% of the arrivals served, no sequence
+  preempted, and the TPOT the router measured within the target. Its decode
+  knee, at every count, is then at least the rate those pods served,
+  scaled by the count. The decode line alone can read the knee under the
+  rate the fleet carried, and every prefill count would then be refused
+  `Saturated`. The TPOT is never priced lower for it.
   Had counts what served. Replicas asked for and not serving, those that
   exist and are not ready (starting, unschedulable, or held by an admission
   gate such as Kueue's; a rolling update's surge pods count too), show

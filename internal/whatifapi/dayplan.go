@@ -80,6 +80,12 @@ type SeriesSample struct {
 	// (learnreplay.CycleSample): what DecodeKVSpreadOf reads.
 	DecodeKVBusiest, DecodeKVMean float64
 	DecodeKVPods                  int
+	// DecodePreemptionRate is the sequences the decode rows' engines
+	// preempted a second at the cycle, summed over the rows DecodeKVBusiest
+	// reads; DecodePreemptionKnown says every one of those rows published
+	// it (vLLM does, SGLang does not), so a zero is a measured zero.
+	DecodePreemptionRate  float64
+	DecodePreemptionKnown bool
 }
 
 // The day plan's defaults and bounds.
@@ -184,6 +190,11 @@ const (
 	// variant other than the priced ones served: the rate is the model's,
 	// and part of it went to pods Actual does not count.
 	FlagOtherVariantsServed = "OtherVariantsServed"
+	// FlagDecodeServedFloor is a bucket whose decode knee is held to at
+	// least the rate the decode fleet that ran in it served stably
+	// (Knobs.DecodeServed): figures past the knee decode's line reads on
+	// its own carry whatif.DecodeServedFloor.
+	FlagDecodeServedFloor = "DecodeServedFloor"
 	// FlagMeasuredTTFTOverTarget is a bucket the model would call over
 	// (a replica to spare) whose TTFT, as the router measured it in the
 	// bucket, was over its target: it is given no verdict, since a fleet
@@ -1913,6 +1924,7 @@ func (q *dayQuestion) plan(ctx context.Context) (*DayPlanResponse, error) {
 		prefill, decode                         int
 		rate, seconds, prompt, output, computed float64
 		tpotScale, tpotRatio                    float64
+		served                                  whatif.ServedRate
 	}
 	type groupKey struct {
 		shape    [2]float64
@@ -2046,7 +2058,7 @@ func (q *dayQuestion) plan(ctx context.Context) (*DayPlanResponse, error) {
 		var anchor anchorKey
 		if a := bucketAnchor(b.samples, db.MeasuredTTFT, r.Mean, q.k.Headroom); a != nil {
 			k.TTFTAnchor = a
-			anchor = anchorKey{a.At.Prefill, a.At.Decode, a.Rate, a.Seconds, a.At.PromptTokens, a.At.OutputTokens, a.At.PrefillComputedTokens, 0, 0}
+			anchor = anchorKey{a.At.Prefill, a.At.Decode, a.Rate, a.Seconds, a.At.PromptTokens, a.At.OutputTokens, a.At.PrefillComputedTokens, 0, 0, whatif.ServedRate{}}
 		}
 		// A bucket that measured its TPOT holds decode's to it, at the
 		// decode fleet that ran in it (bucketTPOTScale), and a percentile
@@ -2058,6 +2070,13 @@ func (q *dayQuestion) plan(ctx context.Context) (*DayPlanResponse, error) {
 			if m.ratio > 0 {
 				k.TPOTRatioAnchor, anchor.tpotRatio = m.ratio, m.ratio
 			}
+		}
+		// And its decode knee to the rate that fleet served stably
+		// (bucketServedRate), set after the scale: the scale is read
+		// under the line's own knee.
+		if sv := q.bucketServedRate(b.samples, m); sv.Replicas > 0 {
+			k.DecodeServed, anchor.served = sv, sv
+			db.Flags = appendNew(db.Flags, FlagDecodeServedFloor)
 		}
 		// The bucket is priced on its share of the budget left: this one,
 		// every one after it, and the hours' confirmation.

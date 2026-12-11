@@ -97,6 +97,7 @@ const FLAG_WORDS = {
   GlobalTPOTRatio: ["Too few windows were read at this fill: R_q is the one read over every fill.", "readings at this load"],
   BelowFittedBand: ["The fill is below the band the ITL line was fitted over: TPOT is read at the band's bottom, a safe floor.", "readings at lower fill"],
   KVBoundSlots: ["Decode slots are set by KV capacity, an approximation.", "nothing: a property of the fleet"],
+  DecodeServedFloor: ["Decode's knee is held to at least the rate the decode pods served stably (every request served, none preempted, TPOT within target), scaled by the count: the line alone read it lower. Past the line's own knee the fill is the slots' full one; no TPOT is read lower.", "nothing: a measurement of the fleet"],
   BorrowedLine: ["The ITL line was borrowed from another variant with the same engine configuration.", "this variant's own readings"],
   TTFTFallback: ["The TTFT model refused for want of an input it reads only under a capacity queue or at low load: the TTFT is priced with V_P and a from the per-rank request-time law, with a calibrated band; rates are sized on the band's upper side.", "a V_P read under a capacity queue and a fixed latency read at low load"],
   FallbackForNoPrefillCapacity: ["The TTFT fallback stands in for a refused V_P: the pods never queued for capacity, so V_P is the law's capacity (or the served peak where higher).", "minutes queued for capacity"],

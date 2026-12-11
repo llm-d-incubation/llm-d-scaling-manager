@@ -607,7 +607,8 @@ func seriesSamplesOf(cycles []learnreplay.CycleSample) []whatifapi.SeriesSample 
 			DecodeReplicas: c.DecodeReplicas, RouterQueued: c.RouterQueued,
 			PrefillNotServing: c.PrefillNotServing, DecodeNotServing: c.DecodeNotServing,
 			Controller:      seriesControllerOf(c.Controller),
-			DecodeKVBusiest: c.DecodeKVBusiest, DecodeKVMean: c.DecodeKVMean, DecodeKVPods: c.DecodeKVPods}
+			DecodeKVBusiest: c.DecodeKVBusiest, DecodeKVMean: c.DecodeKVMean, DecodeKVPods: c.DecodeKVPods,
+			DecodePreemptionRate: c.DecodePreemptionRate, DecodePreemptionKnown: c.DecodePreemptionKnown}
 	}
 	return out
 }

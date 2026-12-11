@@ -118,6 +118,7 @@ func TestTTFT_TheRouterWaitSwitch(t *testing.T) {
 // whatif flag must go on constants.SLOTTFTFlags or here, with its reason.
 var notOnTheTTFTPath = map[string]string{
 	"AnsweredRefusal":               "always answer: the published TTFT series reads the model's own figure (priceTTFT); the asks read the answer",
+	"DecodeServedFloor":             "a decode knee or fill answer's flag (KneeRate, FillAtRate); a TTFT answer does not carry it",
 	"AtLeastFromKnee":               "always answer: a rate answered for a refusal, never published",
 	"NothingKnown":                  "always answer: a figure answered for a refusal, never published",
 	"SLOBelowFloor":                 "always answer: a rate answered for a refusal, never published",

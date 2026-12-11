@@ -97,6 +97,12 @@ type CycleSample struct {
 	// llm-d-incubation/llm-d-scaling-manager#483).
 	DecodeKVBusiest, DecodeKVMean float64
 	DecodeKVPods                  int
+	// DecodePreemptionRate is the sequences the decode rows' engines
+	// preempted a second at the cycle, summed over the rows DecodeKVBusiest
+	// reads; DecodePreemptionKnown says every one of those rows published
+	// it (vLLM does, SGLang does not), so a zero is a measured zero.
+	DecodePreemptionRate  float64
+	DecodePreemptionKnown bool
 }
 
 // SeriesVariants names the variants a series counts: the prefill and the
@@ -278,6 +284,14 @@ func sampleOf(in domain.AnalyzerInput, at time.Time, v SeriesVariants) CycleSamp
 	}
 	if d, ok := balance.Measure(decodeRows, asDecode, balance.Thresholds{}, at)[domain.RoleDecode]; ok {
 		s.DecodeKVBusiest, s.DecodeKVMean, s.DecodeKVPods = d.MaxKvUsage, d.MeanKvUsage, d.Ready
+	}
+	s.DecodePreemptionKnown = len(decodeRows) > 0
+	for _, rm := range decodeRows {
+		if !rm.PreemptionRateKnown || !whatif.Finite(rm.PreemptionRate) || rm.PreemptionRate < 0 {
+			s.DecodePreemptionKnown, s.DecodePreemptionRate = false, 0
+			break
+		}
+		s.DecodePreemptionRate += rm.PreemptionRate
 	}
 	if pooled := whatif.PoolComputedBuckets(nil, prompted); len(pooled) > 0 {
 		s.PromptBuckets = pooled

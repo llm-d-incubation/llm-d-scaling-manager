@@ -197,6 +197,13 @@ type Knobs struct {
 	// the window, unless one is assumed. Set only beside TPOTScale, under
 	// the knee. 0 prices the learned one. A backtest never sets it.
 	TPOTRatioAnchor float64
+	// DecodeServed is a decode rate the fleet that ran served stably at the
+	// fleet's operating point (bucketServedRate): the engine holds decode's
+	// knee at every count to at least that count's share of it
+	// (whatif.Decode.Served), so a rate the fleet was measured to carry is
+	// not priced Saturated. The zero value holds none. A backtest never
+	// sets it.
+	DecodeServed whatif.ServedRate
 	// PromptTokens and OutputTokens are stated mean lengths, priced in place
 	// of the observed ones (the CLI's --assume-input-tokens and
 	// --assume-output-tokens, flagged AssumedShape); 0 is the observed one.
