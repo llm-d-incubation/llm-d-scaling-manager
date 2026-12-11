@@ -141,8 +141,10 @@ func servedOne(t *testing.T, recording string) http.Handler {
 // prior through that floor (DecodeClassPrior), where it once refused
 // NoLine: slo-to-rate answers the fleet, flagged, never above prefill's
 // limit, with no decode row (no TPOT asked and the knee priced), and exits
-// 0; /v1/plan starts at the operating point and prices the fleet's limit,
-// flagged.
+// 0; /v1/plan starts at the operating point and prices the fleet's limit.
+// The fleet's TTFT prices decode's part on the decode engine's measured
+// TTFT (DecodeEngineMeasured), not on the prior's line: a measurement
+// wins over the prior where one was read.
 func TestFleetLimitPricesAMissingDecodeLineOnTheClassPrior(t *testing.T) {
 	pinnedLineOff(t)
 	path := stair("ttft-saturated")
@@ -153,7 +155,7 @@ func TestFleetLimitPricesAMissingDecodeLineOnTheClassPrior(t *testing.T) {
 	require.NotNil(t, fleet.Answer, "the fleet is answered: %+v", fleet.Refused)
 	require.NotNil(t, pre.Answer)
 	assert.False(t, slices.ContainsFunc(w.Roles, func(r wireRole) bool { return r.Role == roleDecode }), "a decode row is a refusal of its knee")
-	assert.Contains(t, fleet.Answer.Flags, string(whatif.DecodeClassPrior))
+	assert.Contains(t, fleet.Answer.Flags, string(whatif.DecodeEngineMeasured))
 	assert.LessOrEqual(t, fleet.Answer.Value, pre.Answer.Value, "the fleet's limit is never above prefill's")
 
 	h := servedOne(t, path)
@@ -163,6 +165,6 @@ func TestFleetLimitPricesAMissingDecodeLineOnTheClassPrior(t *testing.T) {
 	assert.Equal(t, whatifapi.RateSourceOperatingPoint, plan.Limits.Chosen.RateSource)
 	assert.NotNil(t, plan.Limits.Fleet.Value, "the fleet limit: %+v", plan.Limits.Fleet.Refused)
 	assert.Nil(t, plan.Limits.Decode, "no TPOT asked and the decode knee priced: no decode limit, as no decode row")
-	assert.Contains(t, plan.Limits.Fleet.Flags, string(whatif.DecodeClassPrior))
+	assert.Contains(t, plan.Limits.Fleet.Flags, string(whatif.DecodeEngineMeasured))
 	assert.NotNil(t, plan.Limits.Prefill.Value)
 }
