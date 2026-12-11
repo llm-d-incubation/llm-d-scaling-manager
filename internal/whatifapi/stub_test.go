@@ -63,6 +63,12 @@ type stubResolver struct {
 	// that much longer serve that much less), and queues the mean TPOT
 	// toward that knee: 5 ms times the scale over 1 - rate/knee.
 	scaledSteps, scaledKnee bool
+	// tpotFloor, when set, refuses decode's TPOT limit with this reason
+	// (TargetNearFloor, TargetBelowFloor) at fewer decode replicas than
+	// tpotFloorUnder: a target the line prices and those counts cannot
+	// meet, the sequences a replica holds there raising the floor.
+	tpotFloor      whatif.Reason
+	tpotFloorUnder int
 }
 
 var pinnedB = whatif.Unanswerable{Reason: whatif.PinnedDefaultB, Detail: "stub: a pinned-b line on the default intercept"}
@@ -267,6 +273,9 @@ func (f *stubFleet) PlainLimits(ttftSeconds, tpotSeconds, headroom float64) (dec
 	case tpotSeconds > 0:
 		decode = whatif.Answer{Value: min(headroom*f.decodeKnee(), (tpotSeconds-0.005)*1000),
 			Basis: whatif.Basis{BoundBy: []whatif.Bound{whatif.BoundTPOT}, Uncapped: (tpotSeconds - 0.005) * 1000}}
+	}
+	if tpotSeconds > 0 && f.r.tpotFloor != "" && f.k.Decode < f.r.tpotFloorUnder {
+		decode = whatif.Unanswerable{Reason: f.r.tpotFloor, Detail: fmt.Sprintf("stub: the TPOT target is at the floor at %d decode replicas", f.k.Decode)}
 	}
 	if f.r.pinnedLine {
 		// With a TPOT target or none: the line prices neither TPOT nor the

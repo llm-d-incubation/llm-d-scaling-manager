@@ -1506,7 +1506,8 @@ func refusalHint(term string, reason whatif.Reason) string {
 }
 
 // group probes k's fleet once, at one replica a role, and builds its
-// sizing: a TPOT term that refuses is dropped, a TTFT term that refuses
+// sizing: a TPOT term that refuses is dropped, unless it refuses the target
+// as at its floor at that count (atFloor), a TTFT term that refuses
 // leaves decode sized alone, and a decode knee that refuses sizes nothing,
 // since then no rule bounds decode. Each refusal is added to refused once.
 func (q *dayQuestion) group(ctx context.Context, k Knobs, models *experimentalModels, refused *[]DayRefusal) (*dayGroup, error) {
@@ -1529,7 +1530,7 @@ func (q *dayQuestion) group(ctx context.Context, k Knobs, models *experimentalMo
 	if err != nil {
 		return nil, err
 	}
-	if sc.TPOT != nil && isRefusal(v.decode) {
+	if sc.TPOT != nil && isRefusal(v.decode) && !atFloor(v.decode) {
 		tpot := v.decode
 		g.flags = append(g.flags, FlagTPOTNotPriced)
 		sc.TPOT = nil
@@ -1544,7 +1545,7 @@ func (q *dayQuestion) group(ctx context.Context, k Knobs, models *experimentalMo
 		add(dayRefusalOf(roleDecode, termTPOT, tpot, effect))
 	}
 	if !isRefusal(v.prefill) {
-		if isRefusal(v.decode) {
+		if isRefusal(v.decode) && !atFloor(v.decode) {
 			// With no TPOT, the sizer sets decode's limit only to the
 			// decode knee's refusal: no rule bounds decode then, and a count
 			// sized on prefill's limit alone would be unbounded. Nothing is
@@ -1565,11 +1566,23 @@ func (q *dayQuestion) group(ctx context.Context, k Knobs, models *experimentalMo
 	if err != nil {
 		return nil, err
 	}
-	if isRefusal(lim) {
+	if isRefusal(lim) && !atFloor(lim) {
 		add(dayRefusalOf(roleDecode, termDecodeKnee, lim, "Nothing is sized: decode's own limit is refused too."))
 		g.refused = true
 	}
 	return g, nil
+}
+
+// atFloor reports whether r refuses a TPOT target as at or under decode's
+// floor at the count priced (TargetNearFloor, TargetBelowFloor): a target
+// the line prices that this count cannot meet, not one it cannot price.
+// More decode replicas hold fewer sequences each, under a lower floor, so a
+// larger count may meet it: the target stays, and the search goes on to the
+// counts that meet it, or answers none does. Dropping it sized decode on
+// its knee alone, under the count that met the target.
+func atFloor(r whatif.Result) bool {
+	u, ok := r.(whatif.Unanswerable)
+	return ok && (u.Reason == whatif.TargetNearFloor || u.Reason == whatif.TargetBelowFloor)
 }
 
 // howKnee is decode sized alone on its knee, in words.
@@ -1580,7 +1593,8 @@ const howKnee = "its knee times headroom"
 // TTFT target. That is no refusal (the plan says so in a note): nothing
 // asked was refused. A TPOT target decode's line cannot price is dropped for
 // the knee times headroom, and refused; a knee that refuses too sizes
-// nothing.
+// nothing. A target at its floor at one replica (atFloor) is priced, not
+// dropped: more replicas may meet it.
 func (q *dayQuestion) decodeGroup(ctx context.Context, g *dayGroup, refused *[]DayRefusal) (*dayGroup, error) {
 	add := func(r DayRefusal) { addRefusal(refused, r) }
 	how := howKnee
@@ -1593,7 +1607,7 @@ func (q *dayQuestion) decodeGroup(ctx context.Context, g *dayGroup, refused *[]D
 	if err != nil {
 		return nil, err
 	}
-	if g.z.sc.TPOT != nil && isRefusal(lim) {
+	if g.z.sc.TPOT != nil && isRefusal(lim) && !atFloor(lim) {
 		tpot := lim
 		g.flags = append(g.flags, FlagTPOTNotPriced)
 		g.z.sc.TPOT = nil
@@ -1609,7 +1623,7 @@ func (q *dayQuestion) decodeGroup(ctx context.Context, g *dayGroup, refused *[]D
 		add(dayRefusalOf(roleDecode, termTPOT, tpot, effect))
 	}
 	g.noTTFTHow = how
-	if isRefusal(lim) {
+	if isRefusal(lim) && !atFloor(lim) {
 		add(dayRefusalOf(roleDecode, termDecodeKnee, lim, "Nothing is sized: decode's own limit is refused too."))
 		g.refused = true
 	}
@@ -1683,6 +1697,11 @@ func (q *dayQuestion) sizeBucket(ctx context.Context, g *dayGroup, db *DayBucket
 			db.Status, db.UnmetRole, db.Verdict, db.Scope = BucketUnmet, roleDecode, DayVerdictUnder, ScopeDecodeOnly
 			db.Unmet = &Refusal{Reason: ReasonReplicaBound, Detail: fmt.Sprintf("At %d decode replicas, the bound, decode's limit is %.4g r/s, short of %.4g r/s",
 				q.bound.Decode, x, rate)}
+			if fig := figureOf(r, unitRate, false); fig.Refused != nil {
+				// Refused at the bound too (a TPOT target at its floor
+				// there): the refusal says why, not a rate of 0.
+				db.Unmet = fig.Refused
+			}
 			return nil
 		}
 		lim := figureOf(g.limits[d], unitRate, false)
