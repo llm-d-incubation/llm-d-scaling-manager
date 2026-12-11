@@ -304,6 +304,12 @@ func roundTrip(t *testing.T, f roundTripFleet) *roundTripResult {
 	require.NoError(t, err)
 	require.Equal(t, res.Inputs.Fleet.Prefill == nil, plan.Aggregated != nil,
 		"a fleet with no prefill role is planned on the aggregated models, and only such a fleet")
+	// The planner always answers: no bucket of any fleet is refused, whatever
+	// its models price (whatifapi's answerRefusedBucket answers each, flagged).
+	for _, b := range plan.Buckets {
+		assert.NotEqual(t, whatifapi.BucketRefused, b.Status, "%s: bucket %s refused, flags %v",
+			f.name(), b.Start.UTC().Format(time.RFC3339), b.Flags)
+	}
 	step := time.Duration(plan.Step * float64(time.Second))
 	p := &roundTripPricer{ctx: ctx, t: t, plan: plan, cache: map[roundTripKey]whatifapi.BucketPoint{}}
 	measured := measuredByBucket(plan, res.Latency, step)
@@ -707,6 +713,13 @@ func (p *roundTripPricer) planner(out *roundTripResult) {
 		by[b.Start] = n
 		at, ok := p.at(b.Start, n, whatifapi.PriceAtSized)
 		require.True(t, ok, "%s: bucket %s is sized but the plan kept no group for it", out.fleet, b.Start)
+		if slices.Contains(b.Flags, string(whatif.NothingKnown)) {
+			// Answered at the largest count searched, nothing bounding the
+			// pods: there is no limit of its own to meet, and the
+			// self-consistency below has nothing to read.
+			require.Contains(t, b.Flags, string(whatif.AnsweredRefusal), "%s %s", out.fleet, b.Start)
+			continue
+		}
 		if !at.MeetsLimit {
 			t.Errorf("%s %s: the planner's %d/%d misses its own limit at %.4g r/s (limit %s)", out.fleet, b.Start.Format(time.TimeOnly),
 				n.Prefill, n.Decode, at.Rate, figureWords(at.Limit))
@@ -749,6 +762,20 @@ func (p *roundTripPricer) planner(out *roundTripResult) {
 				less.Decode--
 			}
 			capOver := max(1, int(math.Ceil(float64(m)/p.plan.Headroom-1e-9))-m)
+			// An over-ask on the safe side of a provisional figure is
+			// reported, not asserted; an under-ask is asserted everywhere.
+			// Decode priced on the fallback line or the class prior is such a
+			// figure. So is a TTFT the TTFT fallback priced: the plan sizes
+			// prefill where the fallback's band's upper side meets the
+			// target (whatif.RateForTTFT on the fallback, widened past the
+			// prefill work the pods were seen to serve), while the latency
+			// minimum here reads its central figure (MeetsTTFT).
+			over := t.Errorf
+			if why := provisionalAt(p.plan, b.Start, role); why != "" {
+				over = func(format string, args ...any) {
+					t.Logf(format+": reported, not asserted ("+why+")", args...)
+				}
+			}
 			switch {
 			case got < m:
 				t.Errorf("%s %s: the planner's %s %d misses the latency targets the forward models price at %.4g r/s; %d meets them",
@@ -756,11 +783,11 @@ func (p *roundTripPricer) planner(out *roundTripResult) {
 			case got > m && got-m <= capOver:
 				pt, _ := p.at(b.Start, less, whatifapi.PriceAtSized)
 				if !figureReachesRate(pt.LimitNoHeadroom, at.Rate) {
-					t.Errorf("%s %s: the planner's %s %d is %d over the latency minimum %d, and the knee cap does not bind there "+
+					over("%s %s: the planner's %s %d is %d over the latency minimum %d, and the knee cap does not bind there "+
 						"(limit at headroom 1 %s, rate %.4g r/s)", out.fleet, b.Start.Format(time.TimeOnly), role, got, got-m, m, figureWords(pt.LimitNoHeadroom), at.Rate)
 				}
 			case got > m:
-				t.Errorf("%s %s: the planner's %s %d is %d over the latency minimum %d at %.4g r/s, more than the %d the knee cap at headroom %.2f buys",
+				over("%s %s: the planner's %s %d is %d over the latency minimum %d at %.4g r/s, more than the %d the knee cap at headroom %.2f buys",
 					out.fleet, b.Start.Format(time.TimeOnly), role, got, got-m, m, at.Rate, capOver, p.plan.Headroom)
 			}
 		}
@@ -1119,6 +1146,25 @@ func fallbackPricedAt(plan *whatifapi.DayPlanResponse, at time.Time) bool {
 		return b.Start.Equal(at) && (slices.Contains(b.Flags, string(whatif.DecodeFallbackLine)) ||
 			slices.Contains(b.Flags, string(whatif.DecodeClassPrior)))
 	})
+}
+
+// provisionalAt is why role's count at the plan's bucket that starts at is
+// sized on the safe side of a provisional figure, "" where it is not: decode
+// on the fallback line or the class prior (fallbackPricedAt), prefill on the
+// TTFT fallback (whatif.TTFTFallback), sized at its band's upper side.
+func provisionalAt(plan *whatifapi.DayPlanResponse, at time.Time, role string) string {
+	if role == roleDecodeRT {
+		if fallbackPricedAt(plan, at) {
+			return "provisional decode line"
+		}
+		return ""
+	}
+	if slices.ContainsFunc(plan.Buckets, func(b whatifapi.DayBucket) bool {
+		return b.Start.Equal(at) && slices.Contains(b.Flags, string(whatif.TTFTFallback))
+	}) {
+		return "TTFT fallback, sized at its band's upper side"
+	}
+	return ""
 }
 
 // assumedB says a bucket of plan is priced on the planner's decode line with
