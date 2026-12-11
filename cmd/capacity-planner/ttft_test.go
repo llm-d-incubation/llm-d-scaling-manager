@@ -1159,6 +1159,11 @@ func TestFleetRateHoldsAtTheKneesSafeEdge(t *testing.T) {
 		"refused, a served rate":    {whatif.Unanswerable{Reason: whatif.NoLine}, 3, 3 / whatif.AlwaysAnswerFactor / whatif.AlwaysAnswerFactor, whatif.AtLeastFromKnee},
 		"no finite positive rate":   {whatif.Answer{Value: math.Inf(1)}, 0, 0, whatif.NothingKnown},
 		"a knee of 0, a served one": {whatif.Answer{Value: 0}, 3, 3 / whatif.AlwaysAnswerFactor / whatif.AlwaysAnswerFactor, whatif.AtLeastFromKnee},
+		// A band clamped to 0 on its safe side: the knee is not known
+		// there, so it is held as a refused one, never at its point (5).
+		"a band to 0, nothing served": {whatif.Answer{Value: 5, Band: &whatif.Interval{Lo: 0, Hi: 7}}, 0, 0, whatif.NothingKnown},
+		"a band to 0, a served one":   {whatif.Answer{Value: 5, Band: &whatif.Interval{Lo: 0, Hi: 7}}, 3, 3 / whatif.AlwaysAnswerFactor / whatif.AlwaysAnswerFactor, whatif.AtLeastFromKnee},
+		"a band to NaN":               {whatif.Answer{Value: 5, Band: &whatif.Interval{Lo: math.NaN(), Hi: 7}}, 0, 0, whatif.NothingKnown},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := kneeHold(c.knee, c.served)
@@ -1172,6 +1177,10 @@ func TestFleetRateHoldsAtTheKneesSafeEdge(t *testing.T) {
 			assert.True(t, got.HasFlag(c.flag), "%v", got.Flags)
 		})
 	}
+	// The band at 0 keeps the knee's own flags beside the refusal's.
+	h = kneeHold(whatif.Answer{Value: 5, Band: &whatif.Interval{Lo: 0, Hi: 7}, Flags: []whatif.Flag{whatif.BelowFittedBand}}, 0)
+	assert.True(t, h.answered)
+	assert.Subset(t, h.flags, []whatif.Flag{whatif.BelowFittedBand, whatif.RefusedReason(whatif.NoCapacity), whatif.NothingKnown})
 	// A knee refused for a reason that stands is the fleet's refusal.
 	stands := whatif.Unanswerable{Reason: whatif.InvalidInput}
 	assert.Equal(t, stands, fleetRate(q, 0.85, nil, kneeHold(stands, 3), ttft))

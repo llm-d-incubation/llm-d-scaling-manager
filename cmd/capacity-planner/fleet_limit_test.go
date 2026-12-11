@@ -158,7 +158,7 @@ func TestFleetLimitHoldsANoTPOTFleetUnderTheDecodeKnee(t *testing.T) {
 		require.True(t, k.HasFlag(whatif.DecodeClassPrior), "decode %d", d)
 		// The prior's line is not bootstrapped (onLine), so its knee carries
 		// no resample band: the safe edge is the point.
-		safe := kneeSafeEdge(k)
+		safe := kneeSafeEdge(t, k)
 		_, pre, plain := fl.PlainLimits(10, 0, headroom)
 		ls := fl.Limits(10, 0, headroom)
 		for name, c := range map[string]struct {
@@ -222,7 +222,7 @@ func TestFleetLimitHoldsAScaledFleetUnderItsOwnKnee(t *testing.T) {
 					assert.InDelta(t, served, own.Value, 1e-9*served, "the served rate lifts the knee")
 				}
 				require.Less(t, own.Value, read.Value, "the knee priced is under the knee as read")
-				safe := kneeSafeEdge(own)
+				safe := kneeSafeEdge(t, own)
 				_, _, plain := fl.PlainLimits(10, 0, headroom)
 				ls := fl.Limits(10, 0, headroom)
 				for name, c := range map[string]struct {
@@ -255,10 +255,15 @@ func saturatedPricer(t *testing.T) whatifapi.Pricer {
 }
 
 // kneeSafeEdge is a knee's band's lower edge where it is under the point,
-// else the point: the rate holdFor holds a fleet with no TPOT asked at.
-func kneeSafeEdge(k whatif.Answer) float64 {
-	if k.Band != nil && k.Band.Lo > 0 && k.Band.Lo < k.Value {
-		return k.Band.Lo
+// else the point: the rate holdFor holds a fleet with no TPOT asked at. A
+// band whose lower edge is not a finite positive rate under the point has
+// no safe edge (the fleet is then held as under a refused knee), and fails
+// the test: read as the point, it would agree with a hold that under-asks.
+func kneeSafeEdge(t *testing.T, k whatif.Answer) float64 {
+	t.Helper()
+	if b := k.Band; b != nil && !(b.Lo >= k.Value) {
+		require.True(t, whatif.Finite(b.Lo) && b.Lo > 0, "the knee's band %+v below its point %g has no safe edge", *b, k.Value)
+		return b.Lo
 	}
 	return k.Value
 }

@@ -335,31 +335,51 @@ func holdFor(pv pricedVariant) decodeHold {
 }
 
 // kneeHold is holdFor on a knee k as priced, served the fleet's share of
-// the rate a fleet of the variant was measured to serve, 0 with none.
+// the rate a fleet of the variant was measured to serve, 0 with none. A
+// knee whose band reaches 0 (or no finite rate) on its safe side is a knee
+// not known there, held as a refused one: held at its point, the fleet
+// would be asked too few pods.
 func kneeHold(k whatif.Result, served float64) decodeHold {
-	if a, ok := k.(whatif.Answer); ok && whatif.Finite(a.Value) && a.Value > 0 {
-		v := a.Value
-		if b := a.Band; b != nil && whatif.Finite(b.Lo) && b.Lo > 0 && b.Lo < v {
-			v = b.Lo
-		}
+	a, v, detail := kneeSafeRate(k)
+	if detail == "" {
 		return decodeHold{rate: v, flags: a.Flags, set: true, band: a.Basis.DecodeBand}
 	}
 	u, ok := k.(whatif.Unanswerable)
 	if !ok {
-		u = whatif.Unanswerable{Reason: whatif.NoCapacity, Detail: "the decode knee reads no finite positive rate"}
-		if a, ok := k.(whatif.Answer); ok {
-			u.Flags = a.Flags
-		}
+		u = whatif.Unanswerable{Reason: whatif.NoCapacity, Detail: detail, Flags: a.Flags}
 	}
-	a, ok := whatif.AnswerRefused(u, served, false).(whatif.Answer)
+	r, ok := whatif.AnswerRefused(u, served, false).(whatif.Answer)
 	if !ok {
 		return decodeHold{set: true, refused: &u}
 	}
-	v := a.Value
-	if a.Band != nil {
-		v = min(v, a.Band.Lo)
+	v = r.Value
+	if r.Band != nil {
+		v = min(v, r.Band.Lo)
 	}
-	return decodeHold{rate: v, flags: a.Flags, set: true, answered: true}
+	return decodeHold{rate: v, flags: r.Flags, set: true, answered: true}
+}
+
+// kneeSafeRate is k's safe edge: its band's lower edge where that is under
+// the point, else the point, and k as an Answer (the zero Answer where it
+// is none). detail is "" where that edge is a finite positive rate, else
+// why it is not: k refused, its point no finite positive rate, or its band
+// reaching 0 or no finite rate below the point.
+func kneeSafeRate(k whatif.Result) (a whatif.Answer, rate float64, detail string) {
+	a, ok := k.(whatif.Answer)
+	switch {
+	case !ok:
+		return a, 0, "the decode knee is refused"
+	case !whatif.Finite(a.Value) || !(a.Value > 0):
+		return a, 0, "the decode knee reads no finite positive rate"
+	}
+	rate = a.Value
+	if b := a.Band; b != nil && !(b.Lo >= rate) {
+		if !whatif.Finite(b.Lo) || !(b.Lo > 0) {
+			return a, 0, fmt.Sprintf("the decode knee's band reaches %g r/s below its point %.4g r/s: its safe edge is not known", b.Lo, a.Value)
+		}
+		rate = b.Lo
+	}
+	return a, rate, ""
 }
 
 // wireTTFT is the answer's prefill and fleet roles, none with no TTFT asked.
