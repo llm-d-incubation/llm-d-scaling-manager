@@ -604,7 +604,7 @@ func seriesSamplesOf(cycles []learnreplay.CycleSample) []whatifapi.SeriesSample 
 			PrefixHitRate: c.PrefixHitRate, HasShape: c.HasShape, OutputTokensSquared: c.OutputTokensSquared, OtherPods: c.OtherPods,
 			PromptComputedRate: c.PromptComputedRate, PromptRequestRate: c.PromptRequestRate, PromptBuckets: c.PromptBuckets,
 			FlowControlSeries: c.FlowControlSeries, EngineRate: c.EngineRate, PrefillReplicas: c.PrefillReplicas,
-			DecodeReplicas: c.DecodeReplicas, RouterQueued: c.RouterQueued,
+			DecodeReplicas: c.DecodeReplicas, RouterQueued: c.RouterQueued, RouterQueue: c.RouterQueue,
 			PrefillNotServing: c.PrefillNotServing, DecodeNotServing: c.DecodeNotServing,
 			Controller:      seriesControllerOf(c.Controller),
 			DecodeKVBusiest: c.DecodeKVBusiest, DecodeKVMean: c.DecodeKVMean, DecodeKVPods: c.DecodeKVPods,

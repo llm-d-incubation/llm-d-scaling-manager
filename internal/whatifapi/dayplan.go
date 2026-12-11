@@ -64,10 +64,12 @@ type SeriesSample struct {
 	// replicas as their states give them, 0 where none is stated, and
 	// RouterQueued a cycle whose router queue held requests
 	// (learnreplay.CycleSample): what EngineRowsShort compares the rows
-	// with.
+	// with. RouterQueue is how many it held, what bucketServedRate
+	// reads.
 	EngineRate                      float64
 	PrefillReplicas, DecodeReplicas int
 	RouterQueued                    bool
+	RouterQueue                     int64
 	// PrefillNotServing and DecodeNotServing are the priced variants'
 	// replicas asked for and not serving (learnreplay.CycleSample).
 	PrefillNotServing, DecodeNotServing int

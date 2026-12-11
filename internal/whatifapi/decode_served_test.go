@@ -31,7 +31,7 @@ func servedBucket() ([]SeriesSample, *dayQuestion, *tpotMeasured) {
 // A bucket served stably holds decode's knee to the least rate it served at
 // the count that ran; any sign it was not served stably holds none: a
 // sequence preempted, preemptions unread, under 98% of the arrivals served,
-// the router queueing, a pod not serving, the decode count moving, the TPOT
+// the router queueing over 20 or growing, a pod not serving, the decode count moving, the TPOT
 // over its target, or a percentile that fell back to the mean with no ratio
 // of the router's to hold it to.
 func TestBucketServedRate_OnlyWhereTheBucketServedStably(t *testing.T) {
@@ -44,7 +44,16 @@ func TestBucketServedRate_OnlyWhereTheBucketServedStably(t *testing.T) {
 		"preempted":         func(s []SeriesSample, m *tpotMeasured) *tpotMeasured { s[1].DecodePreemptionRate = 0.2; return m },
 		"preemption unread": func(s []SeriesSample, m *tpotMeasured) *tpotMeasured { s[1].DecodePreemptionKnown = false; return m },
 		"under 98% served":  func(s []SeriesSample, m *tpotMeasured) *tpotMeasured { s[2].EngineRate = 0.95 * s[2].Rate; return m },
-		"router queued":     func(s []SeriesSample, m *tpotMeasured) *tpotMeasured { s[0].RouterQueued = true; return m },
+		"router queue over 20": func(s []SeriesSample, m *tpotMeasured) *tpotMeasured {
+			s[0].RouterQueued, s[0].RouterQueue = true, 21
+			return m
+		},
+		"router queue growing": func(s []SeriesSample, m *tpotMeasured) *tpotMeasured {
+			for i, n := range []int64{1, 4, 8} {
+				s[i].RouterQueued, s[i].RouterQueue = true, n
+			}
+			return m
+		},
 		"a pod not serving": func(s []SeriesSample, m *tpotMeasured) *tpotMeasured { s[0].DecodeNotServing = 1; return m },
 		"the count moved":   func(s []SeriesSample, m *tpotMeasured) *tpotMeasured { s[2].Decode = 3; return m },
 		"TPOT over target": func(_ []SeriesSample, _ *tpotMeasured) *tpotMeasured {
@@ -57,6 +66,40 @@ func TestBucketServedRate_OnlyWhereTheBucketServedStably(t *testing.T) {
 		m = mut(s, m)
 		assert.Zero(t, q.bucketServedRate(s, m), name)
 	}
+}
+
+// A router queue that holds a few requests and does not grow is the flow
+// control's own hold, not arrivals running ahead of the engines: the bucket
+// still served its rate stably. This is the lab's C3/C4 shape: 20 cycles at
+// 2 decode pods, the router holding 0 to 17 requests, flat. A queue past 20
+// at any cycle, or one whose last third's mean is more than 2 over its
+// first third's, holds no served rate.
+func TestBucketServedRate_ASmallStableRouterQueueStillServes(t *testing.T) {
+	_, q, m := servedBucket()
+	at := time.Unix(1_800_000_000, 0)
+	bucket := func(queue []int64) []SeriesSample {
+		out := make([]SeriesSample, len(queue))
+		for i, n := range queue {
+			r := 7.5 + 0.05*float64(i%4)
+			out[i] = SeriesSample{At: at.Add(time.Duration(i) * 15 * time.Second), Rate: r, RateKnown: true, EngineRate: r,
+				Decode: 2, DecodeReplicas: 2, DecodePreemptionKnown: true, RouterQueued: n > 0, RouterQueue: n}
+		}
+		return out
+	}
+	flat := []int64{0, 4, 17, 2, 0, 6, 11, 3, 0, 9, 16, 1, 0, 5, 12, 2, 0, 7, 10, 3}
+	got := q.bucketServedRate(bucket(flat), m)
+	assert.Equal(t, whatif.ServedRate{Replicas: 2, Rate: 7.5}, got, "a queue of 0 to 17, flat")
+
+	over := slices.Clone(flat)
+	over[10] = 21
+	assert.Zero(t, q.bucketServedRate(bucket(over), m), "21 at one cycle")
+
+	rising := make([]int64, 21)
+	for i := range rising {
+		rising[i] = int64(i) / 2
+	}
+	// First third 0-3 (mean 1.29), last 7-10 (mean 8.29): rising.
+	assert.Zero(t, q.bucketServedRate(bucket(rising), m), "a queue growing by 7")
 }
 
 // The day plan prices a bucket served stably with its decode knee held to

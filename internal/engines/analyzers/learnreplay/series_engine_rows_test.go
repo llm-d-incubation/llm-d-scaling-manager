@@ -40,6 +40,7 @@ func TestSampleOfKeepsTheEngineRateAndTheReplicas(t *testing.T) {
 	assert.Equal(t, 5, s.DecodeReplicas, "8 less the 3 starting")
 	assert.Equal(t, 11.0, s.EngineRate, "the unsplit row's 2 r/s too")
 	assert.True(t, s.RouterQueued)
+	assert.Equal(t, int64(4), s.RouterQueue, "the requests it held")
 
 	in.VariantStates[0].Role = domain.RoleDecode
 	assert.Zero(t, sampleOf(in, at, SeriesVariants{Prefill: "p1", Decode: "d1"}).PrefillReplicas, "no prefill variant stated")

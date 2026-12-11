@@ -72,7 +72,10 @@ type CycleSample struct {
 	PrefillReplicas, DecodeReplicas int
 	// RouterQueued says the router's flow-control queue held requests at
 	// the cycle: arrivals then run ahead of what the engines complete.
+	// RouterQueue is how many it held (SchedulerQueueMetrics.QueueSize),
+	// 0 where the cycle read no queue.
 	RouterQueued bool
+	RouterQueue  int64
 	// PrefillNotServing and DecodeNotServing are the counted variants'
 	// replicas asked for and not serving at the cycle: replicas that exist
 	// and are not ready (PendingReplicas: the workload's status.replicas
@@ -197,6 +200,9 @@ func seriesScan(src Source, q StateQuery, v SeriesVariants, withLatency bool) ([
 func sampleOf(in domain.AnalyzerInput, at time.Time, v SeriesVariants) CycleSample {
 	s := CycleSample{At: at, ArrivalRate: in.ArrivalRate, FlowControlSeries: in.FlowControlSeries(),
 		RouterQueued: in.SchedulerQueue != nil && in.SchedulerQueue.QueueSize > 0}
+	if in.SchedulerQueue != nil {
+		s.RouterQueue = max(in.SchedulerQueue.QueueSize, 0)
+	}
 	roles := rolesOf(in)
 	counted := func(variant, role string) bool {
 		switch role {
