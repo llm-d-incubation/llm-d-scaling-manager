@@ -857,6 +857,11 @@ type pricedVariant struct {
 	// measured, put at fill 0 (measuredTPOTFloor); its band is widened by
 	// the line's rise over the whole fill.
 	priorOnTPOT bool
+	// priorTPOTShort is how many cycles the TPOT the prior's line runs
+	// through was read from where they were fewer than a floor needs
+	// (itl.BelowBandMinReadings): the figure is then their largest, not
+	// a floor. 0 where it is a floor.
+	priorTPOTShort int
 	// decodeBand is the band a figure on the fallback line or the prior
 	// carries where it was chosen by class (whatif.Basis.DecodeBand), nil
 	// for whatif.DecodeFallbackBand.
@@ -994,7 +999,7 @@ func (f *answerFlags) decodeVariants(st *learnreplay.State) ([]pricedVariant, er
 			api: f.hintSource() == hintAPIRecording || f.hintSource() == hintAPIPrometheus, always: st.AlwaysAnswer}
 		f.assumeIntercept(&pv)
 		if st.DecodeFallbackLine || st.DecodeClassPrior {
-			pv.applyFallbackLine(st.DecodeFallbackLine, st.DecodeFallbackBandByClass, st.DecodeClassPrior, st.DecodeClassPriorStacked, measuredTPOTFloor(st))
+			pv.applyFallbackLine(st.DecodeFallbackLine, st.DecodeFallbackBandByClass, st.DecodeClassPrior, st.DecodeClassPriorStacked, measuredTPOT(st))
 		}
 		vs = pv.state
 		il, ol := vs.Shape.InputTokens, vs.Shape.OutputTokens

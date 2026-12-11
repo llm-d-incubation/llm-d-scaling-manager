@@ -215,3 +215,43 @@ func TestDecodeFallback_TheAcceptanceAggregatedFleetPricesOnItsMeasuredITL(t *te
 	assert.True(t, pv.priorOnTPOT)
 	assert.InDelta(t, floor, pv.decode.Line.B, 1e-12)
 }
+
+// model-02's aggregated variant read its engines' mean ITL on 4 cycles,
+// under the itl.BelowBandMinReadings a floor needs: it is priced on its
+// class's prior through the largest of the 4, flagged, and says how few.
+func TestDecodeFallback_TooFewMeanITLCyclesPriceOnTheirLargest(t *testing.T) {
+	f := answerFlags{recording: "../../internal/engines/analyzers/learnreplay/testdata/goldens/acceptance/recording.jsonl.gz",
+		model: "model-02", cycle: "last", window: captureFlags{}}
+	st, err := f.readState(t.Context())
+	require.NoError(t, err)
+	require.NotEmpty(t, st.EngineITLMeans)
+	require.Less(t, len(st.EngineITLMeans), itl.BelowBandMinReadings)
+	require.Zero(t, measuredTPOTFloor(st), "too few for a floor")
+	got := measuredTPOT(st)
+	assert.Equal(t, len(st.EngineITLMeans), got.short)
+	assert.InDelta(t, slices.Max(st.EngineITLMeans), got.sec, 1e-12)
+	vs, err := f.decodeVariants(st)
+	require.NoError(t, err)
+	require.NotEmpty(t, vs)
+	pv := vs[0]
+	require.NotNil(t, pv.prior, "priced on the class prior")
+	assert.True(t, pv.priorOnTPOT)
+	assert.Equal(t, got.short, pv.priorTPOTShort)
+	assert.InDelta(t, got.sec, pv.decode.Line.B, 1e-12)
+	assert.Contains(t, pv.fallbackWords(), "under the 10 a floor needs")
+}
+
+// measuredTPOT: a floor where a source read enough cycles; else the largest
+// of the source that read the most; else nothing.
+func TestMeasuredTPOT_TheLargestOfTooFew(t *testing.T) {
+	st := &learnreplay.State{EngineITLMeans: []float64{0.012, 0.015, 0.013}}
+	assert.Equal(t, tpotFigure{sec: 0.015, short: 3}, measuredTPOT(st))
+	st.TPOTWindows = []whatif.TPOTWindow{{Count: 2, Sum: 0.04}, {Count: 1, Sum: 0.03}, {Count: 4, Sum: 0.1}, {Count: 1, Sum: 0.02}}
+	assert.Equal(t, tpotFigure{sec: 0.03, short: 4}, measuredTPOT(st), "the source that read the most")
+	assert.Equal(t, tpotFigure{}, measuredTPOT(&learnreplay.State{}))
+	for range 10 {
+		st.EngineITLMeans = append(st.EngineITLMeans, 0.014)
+	}
+	assert.Equal(t, tpotFigure{sec: measuredTPOTFloor(st)}, measuredTPOT(st), "a floor where one is read")
+	assert.Positive(t, measuredTPOT(st).sec)
+}

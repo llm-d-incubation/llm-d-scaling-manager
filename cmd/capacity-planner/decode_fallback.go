@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/domain"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/engines/analyzers/learnreplay"
@@ -47,7 +48,11 @@ import (
 // fill, and the line through it at fill 0 lies at or above the variant's
 // own at every fill, the safe end. The band is the prior's, widened by the
 // line's rise from empty to full (1 + Ratio), the fill the TPOT was
-// measured at being unknown. With no engine config there is no class to
+// measured at being unknown. Where every source read fewer cycles than a
+// floor needs (itl.BelowBandMinReadings) the line runs through the largest
+// of the most it read (measuredTPOT): each is at or above the engine's
+// floor, so the largest is the safe end, and the answer says how few it
+// was read from (pricedVariant.priorTPOTShort). With no engine config there is no class to
 // read a prior for, and the bucket is answered at the bound
 // (whatifapi's answerRefusedBucket).
 //
@@ -62,7 +67,7 @@ import (
 // A line the caller stated B for (--assume-itl-b) is priced as stated, an
 // aggregated variant's line carries the prefill it interleaves and is left
 // as it is, and a variant whose window reads no line either stays refused.
-func (pv *pricedVariant) applyFallbackLine(fallback, byClass, classPrior, stacked bool, tpotFloor float64) {
+func (pv *pricedVariant) applyFallbackLine(fallback, byClass, classPrior, stacked bool, tpot tpotFigure) {
 	vs := &pv.state
 	role := domain.CanonicalRole(vs.Role)
 	agg := role == domain.RoleBoth
@@ -111,7 +116,7 @@ func (pv *pricedVariant) applyFallbackLine(fallback, byClass, classPrior, stacke
 	}
 	onTPOT := false
 	if !ok && vs.Params != nil {
-		anchor = itl.Observation{ITLSec: tpotFloor}
+		anchor = itl.Observation{ITLSec: tpot.sec}
 		m, ok = itl.PriorLine(p.Ratio, anchor)
 		onTPOT = ok
 	}
@@ -122,6 +127,9 @@ func (pv *pricedVariant) applyFallbackLine(fallback, byClass, classPrior, stacke
 	pv.prior, pv.priorAnchor, pv.priorStacked = &p, anchor, stacked
 	_, _, fromReadings := whatif.DecodeClassPriorLine(p, vs.Readings.All)
 	pv.priorOnFloor, pv.priorOnTPOT = !fromReadings && !onTPOT, onTPOT
+	if onTPOT {
+		pv.priorTPOTShort = tpot.short
+	}
 	b := p.Rate
 	if onTPOT {
 		b.Factor *= 1 + p.Ratio
@@ -151,6 +159,50 @@ func measuredTPOTFloor(st *learnreplay.State) float64 {
 		}
 	}
 	return itl.BelowBandFloor(st.EngineITLMeans)
+}
+
+// tpotFigure is the per-request TPOT the class prior's line runs through
+// where a window read no ITL at a fill: sec, in seconds, and short, how
+// many cycles it was read from where they were fewer than a floor needs.
+type tpotFigure struct {
+	sec   float64
+	short int
+}
+
+// measuredTPOT is measuredTPOTFloor where a source read enough cycles for
+// one; else the largest of the cycles' means of the source that read the
+// most (router windows, then the decode engines', then the engines' mean
+// ITL), short being how many. Each mean is at or above the engine's floor,
+// so the largest is the safe end of so few. Zero where no source read one.
+func measuredTPOT(st *learnreplay.State) tpotFigure {
+	if f := measuredTPOTFloor(st); f > 0 {
+		return tpotFigure{sec: f}
+	}
+	var best []float64
+	for _, ws := range [][]whatif.TPOTWindow{st.TPOTWindows, st.EngineTPOTWindows} {
+		var means []float64
+		for _, w := range ws {
+			if w.Count > 0 && w.Sum > 0 && whatif.Finite(w.Sum/w.Count) {
+				means = append(means, w.Sum/w.Count)
+			}
+		}
+		if len(means) > len(best) {
+			best = means
+		}
+	}
+	var itls []float64
+	for _, x := range st.EngineITLMeans {
+		if x > 0 && whatif.Finite(x) {
+			itls = append(itls, x)
+		}
+	}
+	if len(itls) > len(best) {
+		best = itls
+	}
+	if len(best) == 0 {
+		return tpotFigure{}
+	}
+	return tpotFigure{sec: slices.Max(best), short: len(best)}
 }
 
 // onLine puts the variant on line m, a line its tracker did not fit
@@ -187,6 +239,11 @@ func (pv pricedVariant) fallbackWords() string {
 		case pv.priorOnTPOT:
 			why = "the window read no ITL at a fill, so the line runs through the floor of the TPOT it measured, put at fill 0, and the band is widened by the line's rise to a full cache"
 			through = "the measured TPOT's floor"
+			if n := pv.priorTPOTShort; n > 0 {
+				why = fmt.Sprintf("the window read no ITL at a fill, and only %d cycles of TPOT, under the %d a floor needs, so the line runs through the largest of them, put at fill 0, and the band is widened by the line's rise to a full cache",
+					n, itl.BelowBandMinReadings)
+				through = "the largest TPOT measured"
+			}
 		}
 		return fmt.Sprintf("decode line B %s, slope %s per unit of fill, from the class prior (%s, slope over intercept %.3g) through %s (%s at fill %.2f); "+
 			"%s; every decode figure on it is provisional, %s",
