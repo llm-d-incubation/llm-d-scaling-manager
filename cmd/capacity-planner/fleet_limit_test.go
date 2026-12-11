@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -245,18 +246,21 @@ func saturatedPricer(t *testing.T) whatifapi.Pricer {
 	return recordingPricer(t, "ttft-saturated")
 }
 
-// kneeSafeEdge is a knee's band's lower edge where it is under the point,
-// else the point: the rate holdFor holds a fleet with no TPOT asked at. A
-// band whose lower edge is not a finite positive rate under the point has
-// no safe edge (the fleet is then held as under a refused knee), and fails
-// the test: read as the point, it would agree with a hold that under-asks.
+// kneeSafeEdge is the rate holdFor holds a fleet with no TPOT asked at,
+// read off the knee by hand, not through kneeSafeRate: the point with no
+// band, else k.Band.Lo, never above the point. A band whose lower edge is
+// 0, NaN or infinite has no safe edge (the fleet is then held as under a
+// refused knee), and fails the test: read as the point, it would agree with
+// a hold that under-asks.
 func kneeSafeEdge(t *testing.T, k whatif.Answer) float64 {
 	t.Helper()
-	if b := k.Band; b != nil && !(b.Lo >= k.Value) {
-		require.True(t, whatif.Finite(b.Lo) && b.Lo > 0, "the knee's band %+v below its point %g has no safe edge", *b, k.Value)
-		return b.Lo
+	require.False(t, math.IsNaN(k.Value) || math.IsInf(k.Value, 0) || k.Value <= 0, "the knee %g is no rate", k.Value)
+	if k.Band == nil {
+		return k.Value
 	}
-	return k.Value
+	lo := k.Band.Lo
+	require.False(t, math.IsNaN(lo) || math.IsInf(lo, 0) || lo <= 0, "the knee's band %+v has no safe edge", *k.Band)
+	return math.Min(lo, k.Value)
 }
 
 // A recording that learned no decode line (ttft-saturated), whose window

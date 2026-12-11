@@ -1164,6 +1164,10 @@ func TestFleetRateHoldsAtTheKneesSafeEdge(t *testing.T) {
 		"a band to 0, nothing served": {whatif.Answer{Value: 5, Band: &whatif.Interval{Lo: 0, Hi: 7}}, 0, 0, whatif.NothingKnown},
 		"a band to 0, a served one":   {whatif.Answer{Value: 5, Band: &whatif.Interval{Lo: 0, Hi: 7}}, 3, 3 / whatif.AlwaysAnswerFactor / whatif.AlwaysAnswerFactor, whatif.AtLeastFromKnee},
 		"a band to NaN":               {whatif.Answer{Value: 5, Band: &whatif.Interval{Lo: math.NaN(), Hi: 7}}, 0, 0, whatif.NothingKnown},
+		// A lower edge of +Inf is no edge: it says nothing of the safe
+		// side, which read as the point (5) would agree with any knee.
+		"a band from +Inf, nothing served": {whatif.Answer{Value: 5, Band: &whatif.Interval{Lo: math.Inf(1), Hi: math.Inf(1)}}, 0, 0, whatif.NothingKnown},
+		"a band from +Inf, a served one":   {whatif.Answer{Value: 5, Band: &whatif.Interval{Lo: math.Inf(1), Hi: math.Inf(1)}}, 3, 3 / whatif.AlwaysAnswerFactor / whatif.AlwaysAnswerFactor, whatif.AtLeastFromKnee},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := kneeHold(c.knee, c.served)
