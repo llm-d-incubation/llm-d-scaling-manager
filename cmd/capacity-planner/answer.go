@@ -1325,6 +1325,14 @@ func (pv pricedVariant) qualify(r whatif.Result) whatif.Result {
 	return a
 }
 
+// bandedKnee is decode's knee as the model priced it, banded over the
+// line's resamples (band) and qualified; a refusal as it stands. It is
+// the one knee the report judges a fleet against (modelDecodeKnee) and the
+// one a fleet with no TPOT asked is held under (holdFor).
+func (pv pricedVariant) bandedKnee() whatif.Result {
+	return pv.qualify(pv.band(whatif.KneeRate(pv.decode), whatif.KneeRate))
+}
+
 // band bands an answer by rerunning value on every resampled line.
 func (pv pricedVariant) band(r whatif.Result, value func(whatif.Decode) whatif.Result) whatif.Result {
 	a, ok := r.(whatif.Answer)

@@ -920,7 +920,7 @@ func (sf *servedFleet) DecodeKnee() whatif.Result {
 // (reporter.evaluateAt), since a knee stood in at 0 is no capacity to
 // divide a load by; its needed fleet answers the refusal (reporter.needed).
 func (sf *servedFleet) modelDecodeKnee() whatif.Result {
-	return sf.pv.qualify(sf.pv.band(whatif.KneeRate(sf.pv.decode), whatif.KneeRate))
+	return sf.pv.bandedKnee()
 }
 
 // Onsets is the fleet's flow-control onsets; nil with flow control off, or a
@@ -990,7 +990,7 @@ func (sf *servedFleet) PlainLimits(ttftSeconds, tpotSeconds, headroom float64) (
 		return whatif.RateForTTFT(fl, whatif.TTFTTarget{Seconds: t.seconds, Percentile: t.q})
 	}))
 	a := rateAnswer{pv: sf.pv, fleet: sf.pf, result: decode, ttft: prefill}
-	return decode, prefill, a.answerFleet(fleetRate(t, headroom, decode, sf.pf.decodeKnee(), prefill), decode)
+	return decode, prefill, a.answerFleet(fleetRate(t, headroom, decode, a.decodeHold(), prefill), decode)
 }
 
 // TPOTRatio is R_q as the percentile asked resolved it.

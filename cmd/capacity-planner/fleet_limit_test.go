@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -140,29 +141,24 @@ func servedOne(t *testing.T, recording string) http.Handler {
 // A cold start on the class prior (ttft-saturated: no decode line learned,
 // the floor read below the band) asked no TPOT, with prefill made cheap
 // (V_P assumed at 1e9 tokens/s on 400 pods): the fleet's limit is held at
-// headroom times decode's knee, named the operating-point cap and flagged
-// DecodeClassPrior, at every decode count, with headroom and without. Its
-// TTFT prices decode's part on the decode engine's measured TTFT
-// (DecodeEngineMeasured), so the TTFT's knee holds only prefill's; before,
-// nothing held the fleet under decode's knee, and 1 decode pod read a limit
-// of 6.1 million r/s, 30 000 times its knee.
+// headroom times the safe (lower) edge of decode's knee band (bandedKnee),
+// named the operating-point cap and flagged DecodeClassPrior, at every decode count,
+// with headroom and without. Its TTFT prices decode's part on the decode
+// engine's measured TTFT (DecodeEngineMeasured), so the TTFT's knee holds
+// only prefill's; before, nothing held the fleet under decode's knee.
 func TestFleetLimitHoldsANoTPOTFleetUnderTheDecodeKnee(t *testing.T) {
-	dir := t.TempDir()
-	b, err := os.ReadFile(stair("ttft-saturated"))
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "run.jsonl.gz"), b, 0o600))
-	src := &servedSources{recordings: dir, warn: io.Discard}
-	res, err := src.Resolve(context.Background(), whatifapi.InputsRequest{
-		Source: &whatifapi.SourceRequest{Kind: whatifapi.SourceRecording, Name: "run.jsonl.gz"}})
-	require.NoError(t, err)
+	pricer := saturatedPricer(t)
 	const headroom = 0.85
 	for _, d := range []int{1, 2, 4} {
-		fl, err := res.Pricer.Fleet(whatifapi.Knobs{Headroom: headroom, Prefill: 400, Decode: d,
+		fl, err := pricer.Fleet(whatifapi.Knobs{Headroom: headroom, Prefill: 400, Decode: d,
 			Assume: whatifapi.Assume{A: fp(0.02), VP: fp(1e9)}})
 		require.NoError(t, err)
 		k, ok := fl.DecodeKnee().(whatif.Answer)
 		require.True(t, ok, "decode %d: the knee prices on the prior", d)
 		require.True(t, k.HasFlag(whatif.DecodeClassPrior), "decode %d", d)
+		// The prior's line is not bootstrapped (onLine), so its knee carries
+		// no resample band: the safe edge is the point.
+		safe := kneeSafeEdge(k)
 		_, pre, plain := fl.PlainLimits(10, 0, headroom)
 		ls := fl.Limits(10, 0, headroom)
 		for name, c := range map[string]struct {
@@ -171,7 +167,7 @@ func TestFleetLimitHoldsANoTPOTFleetUnderTheDecodeKnee(t *testing.T) {
 		}{"plain": {plain, headroom}, "limits": {ls.Fleet, headroom}, "without headroom": {ls.WithoutHeadroom, 1}} {
 			a, ok := c.r.(whatif.Answer)
 			require.True(t, ok, "decode %d %s: %+v", d, name, c.r)
-			assert.InDelta(t, c.h*k.Value, a.Value, 1e-9*k.Value, "decode %d %s: the fleet at headroom times decode's knee", d, name)
+			assert.InDelta(t, c.h*safe, a.Value, 1e-9*safe, "decode %d %s: the fleet at headroom times the knee's safe edge", d, name)
 			assert.Contains(t, a.Basis.BoundBy, whatif.BoundOperatingPoint, "decode %d %s", d, name)
 			assert.True(t, a.HasFlag(whatif.DecodeClassPrior), "decode %d %s: the prior bounds it", d, name)
 			assert.True(t, a.HasFlag(whatif.DecodeEngineMeasured), "decode %d %s", d, name)
@@ -180,6 +176,87 @@ func TestFleetLimitHoldsANoTPOTFleetUnderTheDecodeKnee(t *testing.T) {
 			assert.Greater(t, p.Value, headroom*k.Value, "decode %d: prefill alone would carry more", d)
 		}
 	}
+}
+
+// A fleet asked no TPOT is held under the knee of the decode it is priced
+// on: scaled to a TPOT anchor over 1 (Knobs.TPOTScale), which lowers the
+// knee, and held to a served rate (Knobs.DecodeServed), which lifts it.
+// The fleet's limit is headroom times the safe edge of that decode's knee,
+// the one DecodeKnee reports, never the knee of the decode as read: that
+// one is higher, and the fleet would be asked too few pods.
+func TestFleetLimitHoldsAScaledFleetUnderItsOwnKnee(t *testing.T) {
+	pricer := saturatedPricer(t)
+	const headroom, scale = 0.85, 2.0
+	knobs := func(d int) whatifapi.Knobs {
+		return whatifapi.Knobs{Headroom: headroom, Prefill: 400, Decode: d, Assume: whatifapi.Assume{A: fp(0.02), VP: fp(1e9)}}
+	}
+	knee := func(t *testing.T, k whatifapi.Knobs) whatif.Answer {
+		t.Helper()
+		fl, err := pricer.Fleet(k)
+		require.NoError(t, err)
+		a, ok := fl.DecodeKnee().(whatif.Answer)
+		require.True(t, ok, "%+v", fl.DecodeKnee())
+		return a
+	}
+	for _, d := range []int{1, 3} {
+		read := knee(t, knobs(d))
+		k := knobs(d)
+		k.TPOTScale = scale
+		scaled := knee(t, k)
+		require.Less(t, scaled.Value, read.Value, "decode %d: a scale over 1 lowers the knee", d)
+		for name, served := range map[string]float64{"no served rate": 0, "a served rate": (scaled.Value + read.Value) / 2} {
+			t.Run(fmt.Sprintf("decode %d %s", d, name), func(t *testing.T) {
+				k := k
+				if served > 0 {
+					k.DecodeServed = whatif.ServedRate{Replicas: d, Rate: served}
+				}
+				fl, err := pricer.Fleet(k)
+				require.NoError(t, err)
+				own, ok := fl.DecodeKnee().(whatif.Answer)
+				require.True(t, ok)
+				if served > 0 {
+					assert.InDelta(t, served, own.Value, 1e-9*served, "the served rate lifts the knee")
+				}
+				require.Less(t, own.Value, read.Value, "the knee priced is under the knee as read")
+				safe := kneeSafeEdge(own)
+				_, _, plain := fl.PlainLimits(10, 0, headroom)
+				ls := fl.Limits(10, 0, headroom)
+				for name, c := range map[string]struct {
+					r whatif.Result
+					h float64
+				}{"plain": {plain, headroom}, "limits": {ls.Fleet, headroom}, "without headroom": {ls.WithoutHeadroom, 1}} {
+					a, ok := c.r.(whatif.Answer)
+					require.True(t, ok, "%s: %+v", name, c.r)
+					assert.LessOrEqual(t, a.Value, c.h*own.Value*(1+1e-9), "%s: under headroom times the knee priced", name)
+					assert.InDelta(t, c.h*safe, a.Value, 1e-9*safe, "%s: headroom times its safe edge", name)
+				}
+			})
+		}
+	}
+}
+
+// saturatedPricer is the API's pricer on ttft-saturated, a cold start on
+// the class prior: no decode line learned, the floor read below the band.
+func saturatedPricer(t *testing.T) whatifapi.Pricer {
+	t.Helper()
+	dir := t.TempDir()
+	b, err := os.ReadFile(stair("ttft-saturated"))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "run.jsonl.gz"), b, 0o600))
+	src := &servedSources{recordings: dir, warn: io.Discard}
+	res, err := src.Resolve(context.Background(), whatifapi.InputsRequest{
+		Source: &whatifapi.SourceRequest{Kind: whatifapi.SourceRecording, Name: "run.jsonl.gz"}})
+	require.NoError(t, err)
+	return res.Pricer
+}
+
+// kneeSafeEdge is a knee's band's lower edge where it is under the point,
+// else the point: the rate holdFor holds a fleet with no TPOT asked at.
+func kneeSafeEdge(k whatif.Answer) float64 {
+	if k.Band != nil && k.Band.Lo > 0 && k.Band.Lo < k.Value {
+		return k.Band.Lo
+	}
+	return k.Value
 }
 
 // A recording that learned no decode line (ttft-saturated), whose window

@@ -1950,17 +1950,21 @@ func (o *operatingTTFT) decodeNote() string {
 
 // fleetRate is question 1's fleet row: the smaller of the roles' rates and
 // the operating point of the lower knee. decode is nil when no TPOT was
-// asked and decode's knee prices (kneeRefusal); knee is then decode's knee,
-// and the operating point is headroom times the lower of it and the TTFT's
-// knee. The TTFT's knee holds decode's only where the TTFT prices decode's
-// part on the line: on the decode engine's measured TTFT
-// (whatif.DecodeEngineMeasured) it is prefill's alone, and without decode's
-// knee nothing would hold the fleet under it (a decode on its class prior
-// with no TPOT asked read 1 replica in every bucket of a day plan). A
-// role's refusal is the fleet's, decode's first.
-func fleetRate(q ttftQuestion, headroom float64, decode, knee, ttft whatif.Result) whatif.Result {
+// asked and decode's knee prices (kneeRefusal); hold is then what decode's
+// knee holds the fleet under (holdFor), and the operating point is
+// headroom times the lower of it and the TTFT's knee. The TTFT's knee holds
+// decode's only where the TTFT prices decode's part on the line: on the
+// decode engine's measured TTFT (whatif.DecodeEngineMeasured) it is
+// prefill's alone, and without decode's knee nothing would hold the fleet
+// under it. A hold that stands in for a refused knee carries its flags
+// whether or not it binds. A role's refusal is the fleet's, decode's first.
+func fleetRate(q ttftQuestion, headroom float64, decode whatif.Result, hold decodeHold, ttft whatif.Result) whatif.Result {
 	if u, ok := decode.(whatif.Unanswerable); ok {
 		return u
+	}
+	d, decodePriced := decode.(whatif.Answer)
+	if !decodePriced && hold.refused != nil {
+		return *hold.refused
 	}
 	t, ok := ttft.(whatif.Answer)
 	if !ok {
@@ -1973,15 +1977,20 @@ func fleetRate(q ttftQuestion, headroom float64, decode, knee, ttft whatif.Resul
 	bounds := []bound{{headroom * t.Basis.TTFT.KneeRate, whatif.BoundOperatingPoint},
 		{t.Value, whatif.Bound(q.label() + ", end to end")}}
 	flags := slices.Clone(t.Flags)
-	if k, ok := knee.(whatif.Answer); ok && decode == nil && whatif.Finite(k.Value) && k.Value > 0 && headroom*k.Value < bounds[0].rate {
-		bounds[0].rate = headroom * k.Value
-		for _, fl := range k.Flags {
-			if !slices.Contains(flags, fl) {
-				flags = append(flags, fl)
+	if !decodePriced && hold.set {
+		binds := headroom*hold.rate < bounds[0].rate
+		if binds {
+			bounds[0].rate = headroom * hold.rate
+		}
+		if binds || hold.answered {
+			for _, fl := range hold.flags {
+				if !slices.Contains(flags, fl) {
+					flags = append(flags, fl)
+				}
 			}
 		}
 	}
-	if d, ok := decode.(whatif.Answer); ok {
+	if decodePriced {
 		bounds = append(bounds, bound{d.Value, whatif.Bound("decode " + boundText(d.Basis.BoundBy))})
 		for _, fl := range d.Flags {
 			if !slices.Contains(flags, fl) {

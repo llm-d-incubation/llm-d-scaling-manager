@@ -173,7 +173,8 @@
           "FallbackSinglePrompt",
           "FallbackAnchored",
           "AssumedShape",
-          "AssumedPoissonArrivals"
+          "AssumedPoissonArrivals",
+          "LineNearGate"
         ]
       },
       "held": {
@@ -200,7 +201,8 @@
           "FallbackSinglePrompt",
           "FallbackAnchored",
           "AssumedShape",
-          "AssumedPoissonArrivals"
+          "AssumedPoissonArrivals",
+          "LineNearGate"
         ]
       },
       "actual": {
@@ -224,7 +226,8 @@
         "FallbackSinglePrompt",
         "FallbackAnchored",
         "AssumedShape",
-        "AssumedPoissonArrivals"
+        "AssumedPoissonArrivals",
+        "LineNearGate"
       ]
     },
     {
@@ -270,7 +273,8 @@
           "FallbackSinglePrompt",
           "FallbackAnchored",
           "AssumedShape",
-          "AssumedPoissonArrivals"
+          "AssumedPoissonArrivals",
+          "LineNearGate"
         ]
       },
       "held": {
@@ -297,7 +301,8 @@
           "FallbackSinglePrompt",
           "FallbackAnchored",
           "AssumedShape",
-          "AssumedPoissonArrivals"
+          "AssumedPoissonArrivals",
+          "LineNearGate"
         ]
       },
       "actual": {
@@ -320,7 +325,8 @@
         "FallbackSinglePrompt",
         "FallbackAnchored",
         "AssumedShape",
-        "AssumedPoissonArrivals"
+        "AssumedPoissonArrivals",
+        "LineNearGate"
       ]
     },
     {
@@ -366,7 +372,8 @@
           "FallbackSinglePrompt",
           "FallbackAnchored",
           "AssumedShape",
-          "AssumedPoissonArrivals"
+          "AssumedPoissonArrivals",
+          "LineNearGate"
         ]
       },
       "held": {
@@ -393,7 +400,8 @@
           "FallbackSinglePrompt",
           "FallbackAnchored",
           "AssumedShape",
-          "AssumedPoissonArrivals"
+          "AssumedPoissonArrivals",
+          "LineNearGate"
         ]
       },
       "actual": {
@@ -416,7 +424,8 @@
         "FallbackSinglePrompt",
         "FallbackAnchored",
         "AssumedShape",
-        "AssumedPoissonArrivals"
+        "AssumedPoissonArrivals",
+        "LineNearGate"
       ]
     },
     {
@@ -463,7 +472,8 @@
           "FallbackSinglePrompt",
           "FallbackAnchored",
           "AssumedShape",
-          "AssumedPoissonArrivals"
+          "AssumedPoissonArrivals",
+          "LineNearGate"
         ]
       },
       "held": {
@@ -490,7 +500,8 @@
           "FallbackSinglePrompt",
           "FallbackAnchored",
           "AssumedShape",
-          "AssumedPoissonArrivals"
+          "AssumedPoissonArrivals",
+          "LineNearGate"
         ]
       },
       "actual": {
@@ -514,7 +525,8 @@
         "FallbackSinglePrompt",
         "FallbackAnchored",
         "AssumedShape",
-        "AssumedPoissonArrivals"
+        "AssumedPoissonArrivals",
+        "LineNearGate"
       ]
     },
     {
@@ -560,7 +572,8 @@
           "FallbackSinglePrompt",
           "FallbackAnchored",
           "AssumedShape",
-          "AssumedPoissonArrivals"
+          "AssumedPoissonArrivals",
+          "LineNearGate"
         ]
       },
       "held": {
@@ -587,7 +600,8 @@
           "FallbackSinglePrompt",
           "FallbackAnchored",
           "AssumedShape",
-          "AssumedPoissonArrivals"
+          "AssumedPoissonArrivals",
+          "LineNearGate"
         ]
       },
       "actual": {
@@ -610,7 +624,8 @@
         "FallbackSinglePrompt",
         "FallbackAnchored",
         "AssumedShape",
-        "AssumedPoissonArrivals"
+        "AssumedPoissonArrivals",
+        "LineNearGate"
       ]
     },
     {
@@ -656,7 +671,8 @@
           "FallbackSinglePrompt",
           "FallbackAnchored",
           "AssumedShape",
-          "AssumedPoissonArrivals"
+          "AssumedPoissonArrivals",
+          "LineNearGate"
         ]
       },
       "held": {
@@ -683,7 +699,8 @@
           "FallbackSinglePrompt",
           "FallbackAnchored",
           "AssumedShape",
-          "AssumedPoissonArrivals"
+          "AssumedPoissonArrivals",
+          "LineNearGate"
         ]
       },
       "actual": {
@@ -706,7 +723,8 @@
         "FallbackSinglePrompt",
         "FallbackAnchored",
         "AssumedShape",
-        "AssumedPoissonArrivals"
+        "AssumedPoissonArrivals",
+        "LineNearGate"
       ]
     },
     {
@@ -751,7 +769,8 @@
           "FallbackSinglePrompt",
           "FallbackAnchored",
           "AssumedShape",
-          "AssumedPoissonArrivals"
+          "AssumedPoissonArrivals",
+          "LineNearGate"
         ]
       },
       "held": {
@@ -778,7 +797,8 @@
           "FallbackSinglePrompt",
           "FallbackAnchored",
           "AssumedShape",
-          "AssumedPoissonArrivals"
+          "AssumedPoissonArrivals",
+          "LineNearGate"
         ]
       },
       "actual": {
@@ -800,7 +820,8 @@
         "FallbackSinglePrompt",
         "FallbackAnchored",
         "AssumedShape",
-        "AssumedPoissonArrivals"
+        "AssumedPoissonArrivals",
+        "LineNearGate"
       ]
     },
     {

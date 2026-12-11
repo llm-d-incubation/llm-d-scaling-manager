@@ -241,7 +241,9 @@ func (a *rateAnswer) fleetAtLeast() float64 {
 	}
 	v := p.Value
 	if a.fleet.pv != nil {
-		if d := decodeAtLeast(*a.fleet.pv); d > 0 {
+		// a.pv, not a.fleet.pv: the decode the fleet is priced on, scaled
+		// to a TPOT anchor and held to a served rate (servedState.Fleet).
+		if d := decodeAtLeast(a.pv); d > 0 {
 			v = min(v, d)
 		}
 	}
@@ -272,21 +274,83 @@ func (a *rateAnswer) priceTTFTRate(t ttftQuestion) []whatif.Result {
 // fleetAt is the fleet's rate at headroom, from decode's rate (nil with no
 // TPOT asked) and the prefill role's, spanned over the prefill role's corners.
 func (a *rateAnswer) fleetAt(t ttftQuestion, headroom float64, decode whatif.Result, corners []whatif.Result) whatif.Result {
-	knee := a.fleet.decodeKnee()
+	hold := a.decodeHold()
 	spans := make([]whatif.Result, len(corners))
 	for i, c := range corners {
-		spans[i] = fleetRate(t, headroom, decode, knee, c)
+		spans[i] = fleetRate(t, headroom, decode, hold, c)
 	}
-	return withSpan(fleetRate(t, headroom, decode, knee, a.ttft), spans)
+	return withSpan(fleetRate(t, headroom, decode, hold, a.ttft), spans)
 }
 
-// decodeKnee is the decode knee fleetRate holds a fleet under where no TPOT
-// is asked, qualified as the knee's row is; nil with no decode variant.
-func (pf *pricedFleet) decodeKnee() whatif.Result {
-	if pf == nil || pf.pv == nil {
-		return nil
+// decodeHold is the rate decode's knee holds a fleet under where no TPOT is
+// asked (fleetRate), before headroom, and the flags that rate carries. The
+// zero value holds nothing: there is no decode variant.
+type decodeHold struct {
+	// rate is the knee band's safe (lower) edge, in requests a second.
+	rate float64
+	// flags are the knee's, or the refusal's it stands in for.
+	flags []whatif.Flag
+	// set says a decode variant holds the fleet at rate.
+	set bool
+	// answered says rate stands in for a knee refused or read at no
+	// finite positive rate (whatif.AnsweredRefusal): its flags are the
+	// fleet's whether or not it binds.
+	answered bool
+	// refused is a refusal of the knee that stands (whatif.Stands): the
+	// fleet's.
+	refused *whatif.Unanswerable
+}
+
+// decodeHold is the fleet's decodeHold on a.pv, the decode the fleet is
+// priced on (scaled to a TPOT anchor, held to a served rate:
+// servedState.Fleet); none with no decode variant.
+func (a *rateAnswer) decodeHold() decodeHold {
+	if a.fleet == nil || a.fleet.pv == nil {
+		return decodeHold{}
 	}
-	return pf.pv.qualify(whatif.KneeRate(pf.pv.decode))
+	return holdFor(a.pv)
+}
+
+// holdFor is pv's decodeHold: the safe edge of its banded knee
+// (bandedKnee). A knee refused, or read at no finite positive rate, is
+// answered as always answer answers a refusal (whatif.AnswerRefused), at
+// the rate a fleet of the variant was measured to serve (whatif.ServedRate)
+// where one was, else at 0 (whatif.NothingKnown): the fleet is never left
+// unbounded for want of a knee.
+func holdFor(pv pricedVariant) decodeHold {
+	served := 0.0
+	if s := pv.decode.Served; s.Replicas > 0 && whatif.Finite(s.Rate) && s.Rate > 0 {
+		served = s.Rate * float64(pv.decode.Replicas) / float64(s.Replicas)
+	}
+	return kneeHold(pv.bandedKnee(), served)
+}
+
+// kneeHold is holdFor on a knee k as priced, served the fleet's share of
+// the rate a fleet of the variant was measured to serve, 0 with none.
+func kneeHold(k whatif.Result, served float64) decodeHold {
+	if a, ok := k.(whatif.Answer); ok && whatif.Finite(a.Value) && a.Value > 0 {
+		v := a.Value
+		if b := a.Band; b != nil && whatif.Finite(b.Lo) && b.Lo > 0 && b.Lo < v {
+			v = b.Lo
+		}
+		return decodeHold{rate: v, flags: a.Flags, set: true}
+	}
+	u, ok := k.(whatif.Unanswerable)
+	if !ok {
+		u = whatif.Unanswerable{Reason: whatif.NoCapacity, Detail: "the decode knee reads no finite positive rate"}
+		if a, ok := k.(whatif.Answer); ok {
+			u.Flags = a.Flags
+		}
+	}
+	a, ok := whatif.AnswerRefused(u, served, false).(whatif.Answer)
+	if !ok {
+		return decodeHold{set: true, refused: &u}
+	}
+	v := a.Value
+	if a.Band != nil {
+		v = min(v, a.Band.Lo)
+	}
+	return decodeHold{rate: v, flags: a.Flags, set: true, answered: true}
 }
 
 // wireTTFT is the answer's prefill and fleet roles, none with no TTFT asked.
