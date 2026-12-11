@@ -5,17 +5,19 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/whatifapi"
 )
 
 // With no TPOT asked, decode's knee is all that bounds decode. A recording
-// whose decode line is pinned on the default intercept (ttft-three-pods) or
-// missing (ttft-saturated) prices no knee, so decode's limit and the fleet's
+// whose decode line is pinned on the default intercept (ttft-three-pods)
+// prices no knee, so decode's limit and the fleet's
 // are that refusal, never prefill's rate alone: slo-to-rate refuses both rows
 // and exits 3, and /v1/plan refuses limits.decode, limits.fleet (with and
 // without headroom), both +1 steps and the operating-point cap, while the
@@ -30,7 +32,6 @@ func TestFleetLimitRefusesAnUnpricedDecodeKnee(t *testing.T) {
 	pinnedLineOff(t)
 	for name, c := range map[string]struct{ recording, reason string }{
 		"pinned line": {"ttft-three-pods", "PinnedDefaultB"},
-		"no line":     {"ttft-saturated", "NoLine"},
 	} {
 		path := stair(c.recording)
 		t.Run(name+"/slo-to-rate", func(t *testing.T) {
@@ -133,4 +134,35 @@ func servedOne(t *testing.T, recording string) http.Handler {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "run.jsonl.gz"), b, 0o644))
 	src := &servedSources{recordings: dir, warn: io.Discard}
 	return whatifapi.New(whatifapi.Config{Resolver: src, WhatifSchema: "schema-v3"}).Handler()
+}
+
+// A recording that learned no decode line (ttft-saturated), whose window
+// read decode's floor below the band, prices decode's knee on its class
+// prior through that floor (DecodeClassPrior), where it once refused
+// NoLine: slo-to-rate answers the fleet, flagged, never above prefill's
+// limit, with no decode row (no TPOT asked and the knee priced), and exits
+// 0; /v1/plan starts at the operating point and prices the fleet's limit,
+// flagged.
+func TestFleetLimitPricesAMissingDecodeLineOnTheClassPrior(t *testing.T) {
+	pinnedLineOff(t)
+	path := stair("ttft-saturated")
+	out, code := runCmd(t, "slo-to-rate", "--recording", path, "--assume-a", "20ms", "--ttft", "2s@p90", "-o", "json")
+	assert.Equal(t, 0, code, out)
+	w := decodeOutput(t, out)
+	fleet, pre := role(t, w, "fleet").Results.Rate, role(t, w, rolePrefill).Results.Rate
+	require.NotNil(t, fleet.Answer, "the fleet is answered: %+v", fleet.Refused)
+	require.NotNil(t, pre.Answer)
+	assert.False(t, slices.ContainsFunc(w.Roles, func(r wireRole) bool { return r.Role == roleDecode }), "a decode row is a refusal of its knee")
+	assert.Contains(t, fleet.Answer.Flags, string(whatif.DecodeClassPrior))
+	assert.LessOrEqual(t, fleet.Answer.Value, pre.Answer.Value, "the fleet's limit is never above prefill's")
+
+	h := servedOne(t, path)
+	in, _ := apiInputs(t, h, "run.jsonl.gz", "")
+	plan, _ := apiPlan(t, h, whatifapi.PlanRequest{InputsID: in.InputsID, Assume: &whatifapi.Assume{A: fp(0.02)},
+		SLO: &whatifapi.SLORequest{TTFT: &whatifapi.Objective{Statistic: "p90", Target: fp(2)}, TPOT: &whatifapi.Objective{Statistic: "none"}}})
+	assert.Equal(t, whatifapi.RateSourceOperatingPoint, plan.Limits.Chosen.RateSource)
+	assert.NotNil(t, plan.Limits.Fleet.Value, "the fleet limit: %+v", plan.Limits.Fleet.Refused)
+	assert.Nil(t, plan.Limits.Decode, "no TPOT asked and the decode knee priced: no decode limit, as no decode row")
+	assert.Contains(t, plan.Limits.Fleet.Flags, string(whatif.DecodeClassPrior))
+	assert.NotNil(t, plan.Limits.Prefill.Value)
 }

@@ -385,17 +385,20 @@ const (
 	ExitInternal = 1
 	// ExitUsage is a usage or input error: some result is InvalidInput.
 	ExitUsage = 2
-	// ExitRefused is a refusal: some result is Unanswerable for a reason the
-	// data gave, and none is InvalidInput. The output is still printed.
+	// ExitRefused is nothing known: some result is Unanswerable for a reason
+	// the data gave, or an answer stands at its safe edge with nothing known
+	// (NothingKnown), and none is InvalidInput. An answer on a prior or a
+	// fallback, flagged, is an answer. The output is still printed.
 	ExitRefused = 3
 )
 
 // ExitCode is the exit code the planner ends with for these results, so the
 // CLI applies the contract rather than re-deriving it: ExitUsage if any is
 // InvalidInput (a question asked wrongly outranks what the data says), else
-// ExitRefused if any is refused, else ExitAnswered. A nil result is a question
-// not asked (DecodeSLO.PercentileTPOT) and is skipped; with nothing left the
-// code is ExitInternal.
+// ExitRefused if any is refused or answered flagged NothingKnown, else
+// ExitAnswered, whatever else the answers are flagged. A nil result is a
+// question not asked (DecodeSLO.PercentileTPOT) and is skipped; with
+// nothing left the code is ExitInternal.
 func ExitCode(results ...Result) int {
 	asked, refused := false, false
 	for _, r := range results {
@@ -407,6 +410,9 @@ func ExitCode(results ...Result) int {
 			if u.Reason == InvalidInput {
 				return ExitUsage
 			}
+			refused = true
+		}
+		if a, ok := r.(Answer); ok && a.HasFlag(NothingKnown) {
 			refused = true
 		}
 	}

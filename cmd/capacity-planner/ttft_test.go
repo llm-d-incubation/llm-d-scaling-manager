@@ -17,6 +17,7 @@ import (
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/config"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/domain"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/engines/analyzers/learnreplay"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/engines/analyzers/saturation"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/inferenceengine"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/prefill"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
@@ -81,22 +82,26 @@ func TestTTFTGolden(t *testing.T) {
 			"--assume-prompt-cv", "1", "--arrival-cv2", "1.5"), 0},
 		{"ttft-replicas-stated-inputs-json", slices.Concat(workedTTFT("replicas-to-slo", "--ttft-percentile", "90",
 			"--assume-prompt-cv", "1", "--arrival-cv2", "1.5"), []string{"-o", "json"}), 0},
-		// Run 4: a learned, V_P assumed, no decode line, so the decode
-		// engine's TTFT in its place. Decode's TPOT refuses, and so exit 3.
-		{"ttft-replicas-short", []string{"replicas-to-slo", "--recording", shortRun, "--assume-vp", "130000"}, 3},
-		{"ttft-replicas-short-json", []string{"replicas-to-slo", "--recording", shortRun, "--assume-vp", "130000", "-o", "json"}, 3},
+		// Run 4: a learned, V_P assumed, no decode line: decode is priced
+		// on its class prior through the floor read below the band
+		// (DecodeClassPrior), and TTFT's decode part on that line. Every
+		// term is answered, flagged, and so exit 0.
+		{"ttft-replicas-short", []string{"replicas-to-slo", "--recording", shortRun, "--assume-vp", "130000"}, 0},
+		{"ttft-replicas-short-json", []string{"replicas-to-slo", "--recording", shortRun, "--assume-vp", "130000", "-o", "json"}, 0},
 		// No TPOT asked, and the recording learned no decode line: the
-		// prefill rate prices, but the decode knee does not, so decode and
-		// the fleet are refused.
-		{"ttft-rate-short", []string{"slo-to-rate", "--recording", shortRun, "--assume-vp", "130000", "--ttft", "1s@p90"}, 3},
+		// prefill rate prices, and the decode knee on the class prior, so
+		// the fleet is answered, flagged DecodeClassPrior.
+		{"ttft-rate-short", []string{"slo-to-rate", "--recording", shortRun, "--assume-vp", "130000", "--ttft", "1s@p90"}, 0},
 		// Saturated: at the knee, a refusal and not a number.
 		{"ttft-replicas-saturated", []string{"replicas-to-slo", "--recording", shortRun, "--assume-vp", "130000",
 			"--rate", "1000"}, 3},
 		{"ttft-rate-below-floor", []string{"slo-to-rate", "--recording", shortRun, "--assume-vp", "130000", "--ttft", "1ms"}, 3},
-		// Run 4 refuses V_P, and run 2 a: each names the input.
+		// Run 4 refuses V_P (a lower bound: exit 3), and run 2 a, which
+		// the TTFT fallback answers, flagged, beside decode on its class
+		// prior (exit 0): each names the input.
 		{"ttft-no-vp", []string{"replicas-to-slo", "--recording", shortRun, "--ttft-percentile", "90"}, 3},
 		{"ttft-no-vp-json", []string{"slo-to-rate", "--recording", shortRun, "--ttft", "1s", "-o", "json"}, 3},
-		{"ttft-no-a", []string{"replicas-to-slo", "--recording", saturatedRun, "--ttft-percentile", "95"}, 3},
+		{"ttft-no-a", []string{"replicas-to-slo", "--recording", saturatedRun, "--ttft-percentile", "95"}, 0},
 		// The KV pull as its own stage, end to end: a decode line, the
 		// recording's measured transfer (held from a quiet cycle), D held
 		// from a quiet row, two prefill pods at an assumed f, and a narrow
@@ -402,9 +407,20 @@ func TestTTFT_TheAssumedRouterHop(t *testing.T) {
 //
 // so 4.755796 s, and the floor a + q90(O) + D is 0.457128 s. The agreement is
 // the arithmetic's: it says nothing of a real pod.
+//
+// The planner prices a decode with no line of its own on its class prior
+// (saturation.SwitchDecodeClassPrior): the arithmetic above holds with that
+// switch off, decode refused NoLine (exit 3). On, decode is answered, flagged
+// DecodeClassPrior (exit 0), and TTFT's decode part is priced on that line
+// in place of the decode engine's measured TTFT: never under the figure the
+// measured one gives.
 func TestTTFT_HandComputedAtCV2(t *testing.T) {
 	firstCome(t)
-	out, code := runCmd(t, "replicas-to-slo", "--recording", shortRun, "--assume-vp", "130000", "-o", "json")
+	q := []string{"replicas-to-slo", "--recording", shortRun, "--assume-vp", "130000", "-o", "json"}
+	onPrior, code := runCmd(t, q...)
+	require.Equal(t, 0, code, onPrior)
+	lineSwitches(t, map[string]bool{saturation.SwitchDecodeClassPrior: false})
+	out, code := runCmd(t, q...)
 	require.Equal(t, 3, code, out)
 	w := decodeOutput(t, out)
 	i := slices.IndexFunc(w.Roles, func(r wireRole) bool { return r.Role == rolePrefill })
@@ -421,6 +437,21 @@ func TestTTFT_HandComputedAtCV2(t *testing.T) {
 	near(t, "TTFT p90", ans.Value, 4.755796, 1e-5)
 	near(t, "floor", ans.Basis.Floor, 0.457128, 1e-5)
 	near(t, "rho", ans.Parts.PrefillUtilization, 0.85, 1e-9)
+
+	wp := decodeOutput(t, onPrior)
+	for _, r := range wp.Roles {
+		switch r.Role {
+		case roleDecode:
+			require.NotNil(t, r.Results.MeanTPOT.Answer, onPrior)
+			assert.Contains(t, r.Results.MeanTPOT.Answer.Flags, string(whatif.DecodeClassPrior))
+		case rolePrefill:
+			a := r.Results.TTFT.Answer
+			require.NotNil(t, a, onPrior)
+			assert.NotContains(t, a.Flags, string(whatif.DecodeEngineMeasured), "the decode term is priced on the line, not the measured TTFT")
+			assert.GreaterOrEqual(t, a.Value, ans.Value, "on the prior, TTFT is never under the measured decode TTFT's figure")
+			assert.GreaterOrEqual(t, a.Basis.Floor, ans.Basis.Floor)
+		}
+	}
 }
 
 // workedState is the worked example's state, at the recording's last cycle.
@@ -781,8 +812,17 @@ func TestTTFT_SaturatedIsARefusal(t *testing.T) {
 
 	text, code := runCmd(t, "replicas-to-slo", "--recording", shortRun, "--assume-vp", "130000", "--rate", "1000")
 	require.Equal(t, 3, code, text)
-	assert.Contains(t, text, "refused: Saturated")
-	assert.NotContains(t, text, " ms   ", "a TTFT row at the knee")
+	var row string
+	for line := range strings.SplitSeq(text, "\n") {
+		if strings.HasPrefix(line, "TTFT p90") {
+			row = line
+		}
+	}
+	assert.Contains(t, row, "refused: Saturated", text)
+	assert.NotContains(t, row, " ms", "a TTFT figure at the knee")
+	// Decode, on its class prior below the decode knee, still answers.
+	assert.Contains(t, text, "mean TPOT ", text)
+	assert.Contains(t, text, string(whatif.DecodeClassPrior))
 }
 
 // Question 2's operating rate is the fleet's: the prefill knee sets it where
@@ -878,8 +918,9 @@ func TestTTFT_PromptSpreadAbovePeak(t *testing.T) {
 	assert.False(t, flagged(0.95))
 	assert.False(t, flagged(0), "a mean has no peak")
 
+	// Every term answered (decode on its class prior, flagged): exit 0.
 	out, code := runCmd(t, "replicas-to-slo", "--recording", shortRun, "--assume-vp", "130000", "--ttft-percentile", "80")
-	require.Equal(t, 3, code, out)
+	require.Equal(t, 0, code, out)
 	assert.Contains(t, out, string(promptSpreadAbovePeak))
 }
 
@@ -978,8 +1019,11 @@ func TestTTFT_NoVPOnTheTextPath(t *testing.T) {
 	require.Equal(t, 3, code, text)
 	assert.Contains(t, text, "prefill  refused: NoPrefillCapacity")
 	// The recording learned no decode line either, and no TPOT is asked:
-	// decode's knee refusal is the fleet's, named first, as at-replicas does.
-	assert.Contains(t, text, "fleet    refused: NoLine")
+	// decode's knee is priced on its class prior, flagged, so the fleet's
+	// refusal is prefill's.
+	assert.Contains(t, text, "fleet    refused: NoPrefillCapacity")
+	assert.NotContains(t, text, "NoLine")
+	assert.Contains(t, text, "from the class prior")
 }
 
 // The fleet row is the smallest of the role rates and the operating point of

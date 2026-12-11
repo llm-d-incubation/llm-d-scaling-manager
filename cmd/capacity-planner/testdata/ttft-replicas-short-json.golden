@@ -25,14 +25,29 @@
       "variant": "variant-01",
       "inputs": {
         "line": {
-          "a": 0,
-          "b": 0,
-          "tier": "",
+          "a": 0.004602229761095984,
+          "b": 0.0016433013501021153,
+          "tier": "fallback",
           "readings": 0,
           "fromCycle": 0,
           "toCycle": 0,
           "resamples": 0,
-          "tierChanges": 0
+          "tierChanges": 0,
+          "check": {
+            "status": "not-run",
+            "compared": 0,
+            "onRamp": 0,
+            "aboveBand": 0,
+            "tooOld": 0,
+            "past": 0,
+            "medianErrorPct": 0,
+            "worstErrorPct": 0,
+            "signedErrorPct": 0,
+            "fromCycle": 0,
+            "toCycle": 0,
+            "rowKVPerRequest": 0,
+            "otherShape": false
+          }
         },
         "fillBand": {
           "lo": 0.15,
@@ -74,21 +89,94 @@
       },
       "results": {
         "knee": {
-          "refused": {
-            "reason": "NoLine",
-            "detail": "no ITL line learned by cycle 105; the line needs a window in which decode's KV-cache use spans 0.30 or more between 0.15 and 0.80 full: record a busier window"
+          "answer": {
+            "value": 1042.9930982177116,
+            "unit": "r/s",
+            "kappa": 2.233504529774104,
+            "basis": {
+              "fill": 0.7975092943562463,
+              "kneeRate": 1042.9930982177116,
+              "floor": 0,
+              "uncapped": 0,
+              "boundBy": [
+                "band top"
+              ],
+              "tier": "fallback"
+            },
+            "flags": [
+              "DecodeClassPrior"
+            ],
+            "validation": {
+              "validated": false,
+              "label": "OUTSIDE VALIDATED REGION (--assume-vp stated, which the run did not price)",
+              "outside": "--assume-vp stated, which the run did not price"
+            }
           }
         },
         "operatingRate": {
-          "refused": {
-            "reason": "NoLine",
-            "detail": "no ITL line learned by cycle 105; the line needs a window in which decode's KV-cache use spans 0.30 or more between 0.15 and 0.80 full: record a busier window"
+          "answer": {
+            "value": 6.917093122652196,
+            "unit": "r/s",
+            "kappa": 0.004602031679613226,
+            "basis": {
+              "fill": 0.0016432306218714654,
+              "kneeRate": 1042.9930982177116,
+              "floor": 0,
+              "uncapped": 0,
+              "boundBy": [],
+              "tier": "fallback"
+            },
+            "flags": [
+              "DecodeClassPrior",
+              "UnvalidatedTTFT",
+              "AssumedVP",
+              "AssumedPromptSpread"
+            ],
+            "sensitivity": {
+              "lo": 5.879529154254366,
+              "hi": 7.954657091050025
+            }
           }
         },
         "meanTPOT": {
-          "refused": {
-            "reason": "NoLine",
-            "detail": "no ITL line learned by cycle 105; the line needs a window in which decode's KV-cache use spans 0.30 or more between 0.15 and 0.80 full: record a busier window"
+          "answer": {
+            "value": 0.0016508638749744365,
+            "unit": "s",
+            "band": {
+              "lo": 0.0010269556145805316,
+              "hi": 0.0026538162847561855,
+              "calibration": {
+                "cell": "M=unknown",
+                "statistic": "mean",
+                "logQuantile": 0.4747,
+                "coverage": 0.8,
+                "heldOutCoverage": 0.801,
+                "clusters": 16,
+                "figures": 610,
+                "calibration": "class"
+              }
+            },
+            "kappa": 0.004602031679613226,
+            "basis": {
+              "fill": 0.0016432306218714654,
+              "kneeRate": 1042.9930982177116,
+              "floor": 0.0016461738362767541,
+              "uncapped": 0,
+              "boundBy": [],
+              "tier": "fallback"
+            },
+            "flags": [
+              "BelowFittedBand",
+              "DecodeClassPrior",
+              "UnvalidatedTTFT",
+              "AssumedVP",
+              "AssumedPromptSpread"
+            ],
+            "validation": {
+              "validated": false,
+              "label": "OUTSIDE VALIDATED REGION (arrivals not measured (Poisson assumed), measured at Ca^2 0.8 to 1.25)",
+              "outside": "arrivals not measured (Poisson assumed), measured at Ca^2 0.8 to 1.25"
+            }
           }
         }
       }
@@ -130,18 +218,29 @@
         "promptCV": 2,
         "promptCVSource": "assumed",
         "arrivalsSource": "assumed",
-        "transferSource": "decode engine",
-        "decodeSide": "decode engine",
-        "decodeTTFTSeconds": 0.07385067939758301,
-        "decodeTTFTPromptTokens": 16607.714285714283,
+        "transferSecondsPerToken": 0.0000024343202918095803,
+        "transferSource": "held by the decode term, not priced",
+        "decodeSide": "line",
+        "decodeTermRefused": "NoStepSpread",
+        "routerHopRefused": "NoRouterMean",
+        "decodeBaseSeconds": 0.07315725088119507,
+        "decodeHeldPromptTokens": 16457.875,
+        "decodeFromITLSeconds": 0.002128489551287663,
+        "routerHopBaseSeconds": 0.02,
+        "decodeTermSource": "assumed",
+        "routerHopSource": "assumed",
+        "decodePerStep": 10,
         "flowControl": "off, inferred",
         "fallbackLaw": {
           "refused": "TooFewTimedMinutes",
           "minutes": 22
         },
         "assumed": [
+          "decode line B 1.6 ms, slope 4.6 ms per unit of fill, from the class prior (class M=unknown, slope over intercept 2.8) through the floor read below the band (1.6 ms at fill 0.00); too few readings for the fallback line; every decode figure on it is provisional, within a factor of 1.92 either way (-48% to +92%; calibrated on class M=unknown, 2460 held-out decode figures on 33 recordings in 20 recording clusters, of which it held 90%, 88% with each cluster left out in turn)",
           "V_P 130000 tok/s (--assume-vp)",
           "prompt cv 2 (no computed-prompt histogram)",
+          "decode TTFT 73.2 ms held from a quiet row, slope 10 on ITL above 2.13 ms (no fit: NoStepSpread)",
+          "router hop 20 ms (no fit: NoRouterMean); --assume-router-hop supplies one",
           "flow control off (no queue series)",
           "Poisson arrivals"
         ]
@@ -179,48 +278,53 @@
         },
         "ttft": {
           "answer": {
-            "value": 4.755795503476914,
+            "value": 4.789319156643374,
             "unit": "s",
             "basis": {
               "fill": 0,
               "kneeRate": 8.137756614884937,
-              "floor": 0.4571280443473739,
+              "floor": 0.5542718653105488,
               "uncapped": 0,
               "boundBy": [],
-              "tier": ""
+              "tier": "fallback"
             },
             "flags": [
               "UnvalidatedTTFT",
               "AssumedVP",
               "AssumedPromptSpread",
-              "DecodeEngineMeasured",
+              "DecodeStepSlopeAssumed",
+              "RouterHopAssumed",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
-              "AssumedPoissonArrivals"
+              "BelowFittedBand",
+              "KVBoundSlots",
+              "AssumedPoissonArrivals",
+              "TransferHeld",
+              "DecodeClassPrior"
             ],
             "parts": {
-              "independent": 4.755795503476914,
-              "pooled": 4.611787308969436,
-              "decodeShare": 0,
+              "independent": 4.789319156643374,
+              "pooled": 4.64592313695452,
+              "decodeShare": 1.2516975153812039e-169,
               "engineWait": 1.7408565206723094,
               "kvPullWait": 0,
               "kvPullUtilization": 0,
-              "ownPrefill": 0.13731627472914967,
-              "decodeWait": 0,
+              "ownPrefill": 0.176204343383894,
+              "decodeWait": 1.2081136028880057e-172,
               "firstStep": 0,
-              "decodeEngine": 0.07385067939758301,
-              "routerHop": 0,
+              "decodeEngine": 0.034269182226450715,
+              "routerHop": 0.02,
               "prefillUtilization": 0.85,
               "vpMarginApplied": 0,
               "waitScale": 2.1156705925274877,
               "waitOffset": 0,
-              "decodeWaitProbability": 0,
+              "decodeWaitProbability": 1.2516975153812039e-169,
               "prefillKnee": 8.137756614884937,
-              "decodeKnee": 0
+              "decodeKnee": 1042.9930982177116
             },
             "sensitivity": {
-              "lo": 2.3991459118952614,
-              "hi": 4.755795503476914,
+              "lo": 2.44673654598948,
+              "hi": 4.789319156643374,
               "refused": "Saturated"
             },
             "validation": {
@@ -233,6 +337,6 @@
       }
     }
   ],
-  "exitCode": 3,
+  "exitCode": 0,
   "note": "estimate from no readings of the line's own of a 105-cycle recording, not a guarantee; see basis (-o json); TTFT is not a bound, and is validated only where its figure says so: at the assumed prompt cv 2 it read 1.2x to 4.1x the router's percentile on the P2 recordings; at the sent spread (cv 0.06) up to 33% under it. V_P ASSUMED."
 }

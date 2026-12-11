@@ -122,6 +122,8 @@ func TestExitCode(t *testing.T) {
 		{"one answer", []Result{answered}, ExitAnswered},
 		{"answers, admission and a not-asked percentile", []Result{answered, admitted, nil}, ExitAnswered},
 		{"a refusal", []Result{answered, refused}, ExitRefused},
+		{"an answer on a prior, flagged", []Result{answered, Answer{Value: 1, Flags: []Flag{DecodeClassPrior, AnsweredRefusal}}}, ExitAnswered},
+		{"an answer at its safe edge, nothing known", []Result{answered, Answer{Flags: []Flag{AnsweredRefusal, NothingKnown}}}, ExitRefused},
 		{"every data reason refuses", reasonsExcept(InvalidInput), ExitRefused},
 		{"a usage error", []Result{answered, usage}, ExitUsage},
 		{"a usage error outranks a refusal", []Result{refused, usage, answered}, ExitUsage},

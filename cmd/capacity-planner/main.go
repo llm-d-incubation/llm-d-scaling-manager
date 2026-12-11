@@ -75,8 +75,10 @@
 // serve runs the capacity planner's HTTP API on the same code paths
 // (serve.go, internal/whatifapi; docs/developer-guide/capacity-planner-serve.md).
 //
-// Exit codes: 0 done, and every role answered; 3 a role refused (the
-// output is still printed); 4 at-replicas answered, and its self-check
+// Exit codes (exitCodesHelp): 0 done, and every term answered, a figure on
+// a prior or a fallback, flagged, included; 3 nothing known for some term (a
+// refusal that stands, or a day-plan bucket answered at the bound flagged
+// NothingKnown; the output is still printed); 4 at-replicas answered, and its self-check
 // found the figures a verdict rests on inconsistent (whatifapi.ExitUntrusted;
 // 3 takes precedence); 2 a usage or input error (a bad flag, an
 // unreadable or malformed capture or recording, overlapping --role-of
@@ -287,13 +289,28 @@ var commandHelp = []struct{ name, what string }{
 	{"version", "print the release and commit"},
 }
 
-// helpText is the usage and every command with what it does.
+// exitCodesHelp is what each exit code means, as help prints it.
+const exitCodesHelp = `exit codes:
+  0   every term answered; a figure on a prior or a fallback is an answer, and its flags say so
+  1   an internal error (a failed Prometheus query, a replay that fails)
+  2   a usage or input error
+  3   nothing known for some term: a refusal that stands (a rate at or above a knee, a V_P that is
+      a lower bound, a TTFT target under its floor), a day-plan bucket answered at the largest
+      count searched, flagged NothingKnown, or a role a day plan could not price; an at-replicas
+      verdict NOT JUDGED; the output is still printed
+  4   at-replicas or day-plan answered, and the self-check found a verdict's figures inconsistent
+  130 or 143: stopped by SIGINT or SIGTERM
+`
+
+// helpText is the usage, every command with what it does, and the exit
+// codes.
 func helpText() string {
 	var b strings.Builder
 	b.WriteString(usage + "\n\ncommands:\n")
 	for _, c := range commandHelp {
 		fmt.Fprintf(&b, "  %-16s%s\n", c.name, c.what)
 	}
+	b.WriteString("\n" + exitCodesHelp)
 	return b.String()
 }
 

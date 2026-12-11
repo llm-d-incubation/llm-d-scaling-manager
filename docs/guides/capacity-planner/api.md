@@ -695,22 +695,33 @@ source with no prefill variant is sized too, its pods counted in
 | `latest` | false | Size only the latest complete bucket: the latest with traffic and at least 0.8 of the median cycles a bucket. It is sized as the whole window's plan sizes it, and `from` and `to` are that bucket's. A note starting `LATEST:` says so. The panel asks for it first. |
 
 A term the source cannot price at any rate is not a bucket's refusal. The plan
-probes each shape once at one replica a role: a TPOT it cannot price
-(`PinnedDefaultB`, `NoLine`) is dropped and decode is sized on the fleet
-limit; a TTFT it cannot price (`NoPrefillCapacity`, `NoFixedLatency`, a
-target under the zero-load floor) leaves prefill unsized and decode sized
-alone, on its knee times headroom (and its TPOT, where that prices); when
-decode's knee is refused too, nothing is sized. Each lands in `refused`. Only a
-rate no fleet within `maxReplicas` serves is a bucket's own `unmet`.
+probes each shape once at one replica a role. A decode with no line of its
+own (`NoLine`) is priced on its model class's prior, through the floor its
+window read below the band, flagged `DecodeClassPrior`: that is an answer,
+not a refusal. A TPOT it cannot price (`PinnedDefaultB`) is dropped and
+decode is sized on the fleet limit; a TTFT it cannot price
+(`NoPrefillCapacity`, `NoFixedLatency`, a target under the zero-load floor)
+leaves prefill unsized and decode sized alone, on its knee times headroom
+(and its TPOT, where that prices). When decode's knee is refused too,
+nothing bounds decode: each bucket is answered at the largest count
+searched (`maxReplicas`), flagged `NothingKnown` and `SLOUnmetAtMax`. Each
+refused term lands in `refused`. Only a rate no fleet within `maxReplicas`
+serves is a bucket's own `unmet`.
 When any gap of 2 minutes or more has a cycle on either side of it in the
 busiest sized bucket (the one of the highest sized rate: the gap cuts into
-it, or covers a bucket beside it), that bucket is refused `WindowGapAtPeak`
-(term `window`, flag `WindowGapAtPeak`): the gap could hide busier minutes
-than it read. The next busiest bucket takes its place, and is refused too
-while a gap borders it. The CLI
-exits 3 when `refused` is not empty, a bucket is unmet, or no bucket was
-sized; else 4 when a bucket is not trusted (`summary.counts.untrusted`). A
-bucket not covered changes no exit code. It prints the plan either way.
+it, or covers a bucket beside it), the plan refuses the window there (term
+`window`, flag `WindowGapAtPeak`): the gap could hide busier minutes than it
+read. That bucket is still answered, its need kept as a lower bound
+(`needed.atLeast`), flagged `AnsweredRefusal` and `RefusedWindowGapAtPeak`.
+
+The CLI exits 0 when every bucket is answered, including on a prior or a
+fallback, flagged. It exits 3 only when the plan knows nothing for some
+part of the question, so a script can tell that apart: a bucket answered at
+the bound flagged `NothingKnown`, a bucket unmet or refused (`unmet`, or
+its pricing past its budget), a TTFT or TPOT term the source refused, which
+leaves a role or decode's TPOT unpriced, or no bucket sized at all. Else it
+exits 4 when a bucket is not trusted (`summary.counts.untrusted`). A bucket
+not covered changes no exit code. It prints the plan either way.
 
 Each bucket is priced at its own observed prompt and output length (rounded
 to a 5% grid, so buckets of nearly one shape share their priced fleets), or

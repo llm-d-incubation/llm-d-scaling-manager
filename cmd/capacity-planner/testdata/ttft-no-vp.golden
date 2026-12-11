@@ -1,10 +1,13 @@
-decode          refused: NoLine (no ITL line learned by cycle 105; the line needs a window in which decode's KV-cache use spans 0.30 or more between 0.15 and 0.80 full: record a busier window)
-shape           IL 10770 OL 16 (measured, cycles 83-102), output spread D 1.000 (measured)
-engine          vLLM release not recorded
+knee            1042.99 r/s decode, band top binds at fill 0.798; OUTSIDE VALIDATED REGION (DecodeClassPrior: an input the run did not price)
+operating rate  0.66 r/s    [0.66 .. 0.66]   0.85 x prefill knee (scaleUpThreshold); prefill knee OUTSIDE VALIDATED REGION (arrivals not measured (Poisson assumed), measured at Ca^2 0.8 to 1.25)
+mean TPOT       1.65 ms     [1.02 .. 2.65]   line fallback; at the prefill knee's rate; OUTSIDE VALIDATED REGION (arrivals not measured (Poisson assumed), measured at Ca^2 0.8 to 1.25)
 prefill knee    >=0.78 r/s  [0.78 .. 0.78]   prefill work served: the 12466 computed tokens/s the prefill pods sustained over 5 min, backlog steady / 15975 tokens; OUTSIDE VALIDATED REGION (arrivals not measured (Poisson assumed), measured at Ca^2 0.8 to 1.25); at least: V_P is a lower bound
 TTFT p90        refused: NoPrefillCapacity (V_P 11338 tokens/s is only the rate a prefill pod was seen to compute (it never queued for capacity): no TTFT is priced from it; pass --assume-vp for a flagged answer)
-ttft inputs     V_P 11338 learned (served-peak, at 4001 tokens); a 14.43 ms learned; f 1 (one pod); N_p 1 (recording); prompt 15975 tokens (measured, cycles 83-102); decode engine TTFT 73.9 ms at 16608 tokens, measured
-assumed         V_P 11338 tokens/s is only the rate a prefill pod was seen to compute: the pods never queued for capacity, so the prefill knee is at least the rate it gives and no TTFT is priced from it; --assume-vp states one; prompt cv 2 (no computed-prompt histogram); flow control off (no queue series); Poisson arrivals
-flags: UnvalidatedTTFT; VPLowerBound; VPScaledToPrompt; AssumedPromptSpread; KneeAtServedWork
+ttft inputs     V_P 11338 learned (served-peak, at 4001 tokens); a 14.43 ms learned; f 1 (one pod); N_p 1 (recording); prompt 15975 tokens (measured, cycles 83-102); decode by its line, term assumed, hop assumed
+assumed         decode line B 1.6 ms, slope 4.6 ms per unit of fill, from the class prior (class M=unknown, slope over intercept 2.8) through the floor read below the band (1.6 ms at fill 0.00); too few readings for the fallback line; every decode figure on it is provisional, within a factor of 1.92 either way (-48% to +92%; calibrated on class M=unknown, 2460 held-out decode figures on 33 recordings in 20 recording clusters, of which it held 90%, 88% with each cluster left out in turn); V_P 11338 tokens/s is only the rate a prefill pod was seen to compute: the pods never queued for capacity, so the prefill knee is at least the rate it gives and no TTFT is priced from it; --assume-vp states one; prompt cv 2 (no computed-prompt histogram); decode TTFT 73.2 ms held from a quiet row, slope 10 on ITL above 2.13 ms (no fit: NoStepSpread); router hop 20 ms (no fit: NoRouterMean); --assume-router-hop supplies one; flow control off (no queue series); Poisson arrivals
+shape           IL 10770 OL 16 (measured, cycles 83-102), output spread D 1.000 (measured)
+engine          vLLM release not recorded
+line check      not run: 0 rows to compare at fill 0.30 to 0.80, want 5 (0 on a ramp, 0 above the band, 0 older than 30m0s)
+flags: DecodeClassPrior; UnvalidatedTTFT; VPLowerBound; VPScaledToPrompt; AssumedPromptSpread; KneeAtServedWork; ExtrapolatedBelowFloor; BelowFittedBand
 estimate from no readings of the line's own of a 105-cycle recording, not a guarantee; see basis (-o json)
 TTFT is not a bound, and is validated only where its figure says so: at the assumed prompt cv 2 it read 1.2x to 4.1x the router's percentile on the P2 recordings; at the sent spread (cv 0.06) up to 33% under it.

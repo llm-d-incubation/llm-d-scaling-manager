@@ -1,12 +1,15 @@
-decode          refused: NoLine (no ITL line learned by cycle 105; the line needs a window in which decode's KV-cache use spans 0.30 or more between 0.15 and 0.80 full: record a busier window)
+knee            1042.99 r/s decode, band top binds at fill 0.798; OUTSIDE VALIDATED REGION (--assume-vp stated, which the run did not price)
+operating rate  6.92 r/s    [5.88 .. 7.95]   0.85 x prefill knee (scaleUpThreshold); prefill knee OUTSIDE VALIDATED REGION (arrivals not measured (Poisson assumed), measured at Ca^2 0.8 to 1.25); V_P ASSUMED
+mean TPOT       1.65 ms     [1.03 .. 2.65]   line fallback; at the prefill knee's rate; OUTSIDE VALIDATED REGION (arrivals not measured (Poisson assumed), measured at Ca^2 0.8 to 1.25)
+prefill knee    8.14 r/s    [6.92 .. 9.36]   N_p 1 x V_P 130000 / (f 1 x 15975 tokens); OUTSIDE VALIDATED REGION (arrivals not measured (Poisson assumed), measured at Ca^2 0.8 to 1.25); V_P ASSUMED
+TTFT p90        4789.3 ms   [2446.7 .. Saturated] end to end; OUTSIDE VALIDATED REGION (prompt spread not measured (cv 2 assumed), measured at cv 0.0462 to 0.0721); V_P ASSUMED
+                (bands: V_P +-15%, a sweep, not a confidence interval)
+                (floor 554.3 ms, pooled 4645.9 ms, worst pod utilization 0.850)
+ttft inputs     V_P 130000 ASSUMED, learned 11338; a 14.43 ms learned; f 1 (one pod); N_p 1 (recording); prompt 15975 tokens (measured, cycles 83-102); decode by its line, term assumed, hop assumed
+assumed         decode line B 1.6 ms, slope 4.6 ms per unit of fill, from the class prior (class M=unknown, slope over intercept 2.8) through the floor read below the band (1.6 ms at fill 0.00); too few readings for the fallback line; every decode figure on it is provisional, within a factor of 1.92 either way (-48% to +92%; calibrated on class M=unknown, 2460 held-out decode figures on 33 recordings in 20 recording clusters, of which it held 90%, 88% with each cluster left out in turn); V_P 130000 tok/s (--assume-vp); prompt cv 2 (no computed-prompt histogram); decode TTFT 73.2 ms held from a quiet row, slope 10 on ITL above 2.13 ms (no fit: NoStepSpread); router hop 20 ms (no fit: NoRouterMean); --assume-router-hop supplies one; flow control off (no queue series); Poisson arrivals
 shape           IL 10770 OL 16 (measured, cycles 83-102), output spread D 1.000 (measured)
 engine          vLLM release not recorded
-prefill knee    8.14 r/s    [6.92 .. 9.36]   N_p 1 x V_P 130000 / (f 1 x 15975 tokens); OUTSIDE VALIDATED REGION (arrivals not measured (Poisson assumed), measured at Ca^2 0.8 to 1.25); V_P ASSUMED
-TTFT p90        4755.8 ms   [2399.1 .. Saturated] end to end; OUTSIDE VALIDATED REGION (prompt spread not measured (cv 2 assumed), measured at cv 0.0462 to 0.0721); V_P ASSUMED
-                (bands: V_P +-15%, a sweep, not a confidence interval)
-                (floor 457.1 ms, pooled 4611.8 ms, worst pod utilization 0.850)
-ttft inputs     V_P 130000 ASSUMED, learned 11338; a 14.43 ms learned; f 1 (one pod); N_p 1 (recording); prompt 15975 tokens (measured, cycles 83-102); decode engine TTFT 73.9 ms at 16608 tokens, measured
-assumed         V_P 130000 tok/s (--assume-vp); prompt cv 2 (no computed-prompt histogram); flow control off (no queue series); Poisson arrivals
-flags: UnvalidatedTTFT; AssumedVP; AssumedPromptSpread; DecodeEngineMeasured; SpreadBeyondProcessorSharing; FlowControlInferredOff; AssumedPoissonArrivals
+line check      not run: 0 rows to compare at fill 0.30 to 0.80, want 5 (0 on a ramp, 0 above the band, 0 older than 30m0s)
+flags: DecodeClassPrior; UnvalidatedTTFT; AssumedVP; AssumedPromptSpread; BelowFittedBand; DecodeStepSlopeAssumed; RouterHopAssumed; SpreadBeyondProcessorSharing; FlowControlInferredOff; KVBoundSlots; AssumedPoissonArrivals; TransferHeld
 estimate from no readings of the line's own of a 105-cycle recording, not a guarantee; see basis (-o json)
 TTFT is not a bound, and is validated only where its figure says so: at the assumed prompt cv 2 it read 1.2x to 4.1x the router's percentile on the P2 recordings; at the sent spread (cv 0.06) up to 33% under it. V_P ASSUMED.

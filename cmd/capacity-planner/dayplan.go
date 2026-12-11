@@ -261,13 +261,16 @@ func experimentalHours(p *whatifapi.DayPlanResponse) map[int64]bool {
 	return out
 }
 
-// dayPlanExit is the day plan's exit: 3 when the source refused a term, a
-// bucket's rate is beyond the bound, or no bucket was sized at all, as a
-// refused role exits elsewhere; else whatifapi.ExitUntrusted when a
-// bucket's verdict rests on figures the self-check found inconsistent, as
-// at-replicas exits; the output is printed either way.
+// dayPlanExit is the day plan's exit: 3 only where the plan knows nothing
+// to answer with (whatifapi.DayPlanResponse.KnowsNothing: a bucket at the
+// bound flagged NothingKnown, a bucket left unsized, a role the source left
+// unpriced, or no bucket sized), so that a script tells "nothing known"
+// apart; a bucket answered on a prior or a fallback, flagged, exits 0.
+// Else whatifapi.ExitUntrusted when a bucket's verdict rests on figures the
+// self-check found inconsistent, as at-replicas exits; the output is
+// printed either way.
 func dayPlanExit(p *whatifapi.DayPlanResponse) error {
-	if len(p.Refused) > 0 || p.Summary.Counts.Unmet > 0 || p.Summary.Counts.Sized == 0 {
+	if p.KnowsNothing() {
 		return exitStatus(3)
 	}
 	if p.Summary.Counts.Untrusted > 0 {

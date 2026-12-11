@@ -60,6 +60,8 @@ func TestRun_HelpIsNotAnError(t *testing.T) {
 			out, err := runCLI(h)
 			require.NoError(t, err)
 			require.Contains(t, out, "usage: capacity-planner at-replicas|")
+			require.Contains(t, out, "exit codes:\n  0   every term answered; a figure on a prior or a fallback is an answer")
+			require.Contains(t, out, "flagged NothingKnown")
 		})
 	}
 	out, err := runCLI("help", "day-plan")

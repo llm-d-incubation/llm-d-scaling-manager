@@ -177,6 +177,15 @@ func spanWant(s *wireSensitivity, worseIsHigh bool) *whatifapi.Span {
 func sameFigure(t *testing.T, what string, want whatifapi.Figure, got whatifapi.Figure) {
 	t.Helper()
 	got.Unit = ""
+	// The API's estimate moves nothing (whatifapi.Figure.Estimate), and the
+	// CLI writes none: on a figure priced (a decode on its class prior), it
+	// is the figure's own value with its band.
+	if e := got.Estimate; e != nil {
+		if got.Value != nil && e.Value != nil {
+			assert.InDelta(t, *got.Value, *e.Value, 1e-9*max(1, *got.Value), "%s: the estimate is the figure's own", what)
+		}
+		got.Estimate = nil
+	}
 	if len(want.Flags) == 0 {
 		want.Flags = nil
 	}

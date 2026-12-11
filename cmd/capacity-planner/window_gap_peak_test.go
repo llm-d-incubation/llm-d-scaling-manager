@@ -157,9 +157,11 @@ func TestBusiestStretch(t *testing.T) {
 	assert.InDelta(t, 5, r.Peak, 1e-9)
 }
 
-// A day whose busiest minutes fall in a scrape gap: the buckets beside the
-// gap that are the busiest are refused (WindowGapAtPeak), the plan exits 3,
-// and the busiest need is read from the buckets left.
+// A day whose busiest minutes fall in a scrape gap: the plan refuses the
+// window there (WindowGapAtPeak) and answers the busiest buckets beside the
+// gap anyway, each keeping the need it priced as a lower bound (AtLeast),
+// flagged AnsweredRefusal and RefusedWindowGapAtPeak. Every bucket is
+// answered, so the plan exits 0.
 func TestDayPlan_RefusesAGapAtThePeak(t *testing.T) {
 	res, err := olsRes()
 	require.NoError(t, err)
@@ -176,9 +178,8 @@ func TestDayPlan_RefusesAGapAtThePeak(t *testing.T) {
 	p, err := whatifapi.DayPlan(t.Context(), &r, dayRequest(), "schema-v3")
 	require.NoError(t, err)
 	require.NotNil(t, p.Gaps)
-	exit := dayPlanExit(p)
-	require.Error(t, exit, "the plan exits 3")
-	assert.Equal(t, 3, exitCode(exit))
+	require.NoError(t, dayPlanExit(p), "every bucket is answered: exit 0")
+	assert.False(t, p.KnowsNothing())
 	var refusal *whatifapi.DayRefusal
 	for i := range p.Refused {
 		if p.Refused[i].Reason == whatifapi.ReasonWindowGapAtPeak {
@@ -194,8 +195,12 @@ func TestDayPlan_RefusesAGapAtThePeak(t *testing.T) {
 			continue
 		}
 		refused++
-		assert.Equal(t, whatifapi.BucketRefused, b.Status)
-		assert.Nil(t, b.Needed)
+		assert.Equal(t, whatifapi.BucketSized, b.Status)
+		if assert.NotNil(t, b.Needed, "%s: answered", b.Start) {
+			assert.True(t, b.Needed.AtLeast, "%s: the gap may hide busier minutes", b.Start)
+		}
+		assert.Contains(t, b.Flags, string(whatif.AnsweredRefusal))
+		assert.Contains(t, b.Flags, string(whatif.RefusedReason(whatif.Reason(whatifapi.ReasonWindowGapAtPeak))))
 		assert.True(t, b.Start.Equal(time.Date(2026, 11, 1, 15, 45, 0, 0, time.UTC)) || b.Start.Equal(time.Date(2026, 11, 1, 16, 20, 0, 0, time.UTC)),
 			"a refused bucket borders the gap: %s", b.Start)
 	}

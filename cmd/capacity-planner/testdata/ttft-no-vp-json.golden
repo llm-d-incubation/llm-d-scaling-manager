@@ -21,65 +21,6 @@
   },
   "roles": [
     {
-      "role": "decode",
-      "variant": "variant-01",
-      "inputs": {
-        "line": {
-          "a": 0,
-          "b": 0,
-          "tier": "",
-          "readings": 0,
-          "fromCycle": 0,
-          "toCycle": 0,
-          "resamples": 0,
-          "tierChanges": 0
-        },
-        "fillBand": {
-          "lo": 0.15,
-          "hi": 0.8
-        },
-        "capacityTokens": 1162240,
-        "kvPerRequest": 10777.874445030275,
-        "kvPerRequestSource": "context, no resident reading",
-        "shape": {
-          "inputTokens": 10770.115567753704,
-          "inputSource": "measured",
-          "outputTokens": 15.517663533820823,
-          "outputSource": "measured",
-          "outputDispersion": 1.0000058655298978,
-          "prefixHitRate": 0,
-          "fromCycle": 83,
-          "toCycle": 102,
-          "cycles": 20
-        },
-        "batchCap": 256,
-        "batchCapSource": "flags",
-        "ranks": 1,
-        "replicas": 1,
-        "replicasFrom": "recording",
-        "headroom": 0.85,
-        "engine": {
-          "engine": "vllm",
-          "stepBudget": 8192,
-          "stepBudgetSource": "not recorded",
-          "gpuMemoryUtilization": 0.9,
-          "gpuMemoryUtilizationSource": "not recorded",
-          "blockSize": 128,
-          "blockSizeSource": "not recorded",
-          "attention": "unknown",
-          "moe": "unknown"
-        }
-      },
-      "results": {
-        "rate": {
-          "refused": {
-            "reason": "NoLine",
-            "detail": "no ITL line learned by cycle 105; the line needs a window in which decode's KV-cache use spans 0.30 or more between 0.15 and 0.80 full: record a busier window"
-          }
-        }
-      }
-    },
-    {
       "role": "prefill",
       "variant": "variant-02",
       "ttft": {
@@ -117,18 +58,29 @@
         "promptCV": 2,
         "promptCVSource": "assumed",
         "arrivalsSource": "assumed",
-        "transferSource": "decode engine",
-        "decodeSide": "decode engine",
-        "decodeTTFTSeconds": 0.07385067939758301,
-        "decodeTTFTPromptTokens": 16607.714285714283,
+        "transferSecondsPerToken": 0.0000024343202918095803,
+        "transferSource": "held by the decode term, not priced",
+        "decodeSide": "line",
+        "decodeTermRefused": "NoStepSpread",
+        "routerHopRefused": "NoRouterMean",
+        "decodeBaseSeconds": 0.07315725088119507,
+        "decodeHeldPromptTokens": 16457.875,
+        "decodeFromITLSeconds": 0.002128489551287663,
+        "routerHopBaseSeconds": 0.02,
+        "decodeTermSource": "assumed",
+        "routerHopSource": "assumed",
+        "decodePerStep": 10,
         "flowControl": "off, inferred",
         "fallbackLaw": {
           "refused": "TooFewTimedMinutes",
           "minutes": 22
         },
         "assumed": [
+          "decode line B 1.6 ms, slope 4.6 ms per unit of fill, from the class prior (class M=unknown, slope over intercept 2.8) through the floor read below the band (1.6 ms at fill 0.00); too few readings for the fallback line; every decode figure on it is provisional, within a factor of 1.92 either way (-48% to +92%; calibrated on class M=unknown, 2460 held-out decode figures on 33 recordings in 20 recording clusters, of which it held 90%, 88% with each cluster left out in turn)",
           "V_P 11338 tokens/s is only the rate a prefill pod was seen to compute: the pods never queued for capacity, so the prefill knee is at least the rate it gives and no TTFT is priced from it; --assume-vp states one",
           "prompt cv 2 (no computed-prompt histogram)",
+          "decode TTFT 73.2 ms held from a quiet row, slope 10 on ITL above 2.13 ms (no fit: NoStepSpread)",
+          "router hop 20 ms (no fit: NoRouterMean); --assume-router-hop supplies one",
           "flow control off (no queue series)",
           "Poisson arrivals"
         ]
@@ -151,8 +103,11 @@
       "results": {
         "rate": {
           "refused": {
-            "reason": "NoLine",
-            "detail": "no ITL line learned by cycle 105; the line needs a window in which decode's KV-cache use spans 0.30 or more between 0.15 and 0.80 full: record a busier window"
+            "reason": "NoPrefillCapacity",
+            "detail": "V_P 11338 tokens/s is only the rate a prefill pod was seen to compute (it never queued for capacity): no TTFT is priced from it; pass --assume-vp for a flagged answer",
+            "flags": [
+              "VPLowerBound"
+            ]
           }
         }
       }

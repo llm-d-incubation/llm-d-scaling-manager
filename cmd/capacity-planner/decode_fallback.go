@@ -168,7 +168,7 @@ func (pv pricedVariant) fallbackWords() string {
 			through = "the measured TPOT's floor"
 		}
 		return fmt.Sprintf("decode line B %s, slope %s per unit of fill, from the class prior (%s, slope over intercept %.3g) through %s (%s at fill %.2f); "+
-			"%s; every decode figure on it is provisional, within %s",
+			"%s; every decode figure on it is provisional, %s",
 			ms(pv.state.Line.B), ms(pv.state.Line.A), cell, p.Ratio, through, ms(pv.priorAnchor.ITLSec), pv.priorAnchor.K, why, band.Words())
 	}
 	f := pv.fallback
@@ -181,6 +181,6 @@ func (pv pricedVariant) fallbackWords() string {
 		from = fmt.Sprintf("the least-squares line of %d readings, no floor below the band giving one", f.Readings)
 	}
 	return fmt.Sprintf("decode line B %s, slope %s per unit of fill (standard error %s), %s over a fill spread of %.2f, under the %.2f a full fit needs; "+
-		"every decode figure on it is provisional, within %s",
+		"every decode figure on it is provisional, %s",
 		ms(f.Model.B), ms(f.Model.A), ms(f.SlopeError), from, f.Spread, itl.DefaultMinKSpread, band.Words())
 }

@@ -1681,11 +1681,13 @@ alone. A higher `--ttft` sizes them.
   it did not learn, a TTFT target under the TTFT at zero load, or a decode line
   it did not fit refuses every rate alike. The plan says so at the top, with
   what to do, and sizes what does price: decode alone when prefill is refused,
-  decode without its TPOT when the TPOT is refused. When the decode knee is
-  refused (a decode line it did not fit, or no KV capacity or batch cap),
-  nothing bounds decode, so, as when nothing prices, no bucket is sized and
-  no figure of a need is printed, as `at-replicas` refuses the same fleet. It
-  then exits 3.
+  decode without its TPOT when the TPOT is refused. A decode with no line of
+  its own is priced on its model class's prior, through the floor its window
+  read, flagged `DecodeClassPrior`: an answer. When the decode knee is
+  refused (a line pinned on the default intercept, or no KV capacity or
+  batch cap), nothing bounds decode: each bucket is answered at the largest
+  count searched, flagged `NothingKnown` and `SLOUnmetAtMax`, as
+  `at-replicas` refuses the same fleet. It then exits 3.
 - **Beyond the bound.** A bucket whose rate no fleet within `--max-prefill`
   and `--max-decode` (32 each) serves is not sized; its hour is UNDER. It
   also exits 3.
@@ -1699,9 +1701,15 @@ alone. A higher `--ttft` sizes them.
   one a gap cuts into is sized from the cycles present: a gap over the
   busiest hours sizes them low. Capture again over the busy hours. When any
   gap of 2 minutes or more borders the busiest sized bucket (it cuts into
-  it, or covers a bucket beside it), that bucket is refused,
-  `WindowGapAtPeak`, the busiest need is read from the buckets left, and
-  the plan exits 3.
+  it, or covers a bucket beside it), the plan says so (`WindowGapAtPeak`)
+  and answers that bucket anyway, its need a lower bound (`at least`),
+  flagged `AnsweredRefusal`.
+- **Exit codes.** `day-plan` exits 0 when every bucket is answered,
+  including on a prior or a fallback, flagged. It exits 3 only where it
+  knows nothing for some part of the question: a bucket answered at the
+  bound flagged `NothingKnown`, a bucket beyond the bound, a role or a TPOT
+  the source could not price, or no bucket sized. A script can tell
+  "nothing known" apart from a flagged answer by that code.
 - **Self-check.** As with `at-replicas`, a bucket's verdict that rests on
   figures the self-check found inconsistent says `not trusted` beside its
   hour, with a line under the buckets saying how many, and the plan exits 4

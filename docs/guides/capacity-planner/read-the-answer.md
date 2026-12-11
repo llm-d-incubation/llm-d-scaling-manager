@@ -291,8 +291,10 @@ or read loosely. [Troubleshooting](troubleshooting.md#refused-figures) and
 the page's **Flags** drawer say what each means and what clears it. `not
 validated` lists the figures no measured run has checked.
 
-The command exits 0: it answered. It exits 3 when a verdict is NOT JUDGED,
-and 4 when the self-check found a verdict's figures inconsistent.
+The command exits 0: it answered. A figure priced on a prior or a fallback
+is an answer too: its flags say so, and the command still exits 0. It exits
+3 when a verdict is NOT JUDGED, and 4 when the self-check found a verdict's
+figures inconsistent.
 
 ## Verdicts: UNDER, OVER, RIGHT-SIZED, NOT JUDGED
 

@@ -1,6 +1,10 @@
 package whatifapi
 
-import "github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
+import (
+	"slices"
+
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
+)
 
 // answerRefusedBucket is the day plan's always-answer rule, whatif's
 // (whatif.AnswerRefused) on a bucket: db, a bucket the plan could not size
@@ -44,3 +48,28 @@ func (q *dayQuestion) answerRefusedBucket(db *DayBucket, reason string, prefill 
 // a bucket's pods (answerRefusedBucket), in words.
 const nothingBoundsEffect = "Nothing the models price bounds the pods: each such bucket is answered at the largest count searched, " +
 	"flagged NothingKnown and SLOUnmetAtMax, its band from one replica to that count."
+
+// KnowsNothing reports whether the plan left a question it was asked with
+// nothing known to answer it, which the CLI's day-plan exits 3 on: a bucket
+// answered at the bound flagged whatif.NothingKnown, a bucket left unsized
+// (beyond the bound, or refused: its pricing ran past its budget), a term
+// the source refused that left a role or its TPOT unpriced, or no bucket
+// sized at all. A bucket answered on a prior or a fallback, flagged, is
+// known, and so is one whose need a gap makes a lower bound.
+func (p *DayPlanResponse) KnowsNothing() bool {
+	c := p.Summary.Counts
+	if c.Sized == 0 || c.Unmet > 0 || c.Refused > 0 {
+		return true
+	}
+	for _, r := range p.Refused {
+		if r.Term == termTTFT || r.Term == termTPOT {
+			return true
+		}
+	}
+	for _, b := range p.Buckets {
+		if slices.Contains(b.Flags, string(whatif.NothingKnown)) {
+			return true
+		}
+	}
+	return false
+}

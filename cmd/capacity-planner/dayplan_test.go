@@ -166,8 +166,10 @@ func dayJSON(t *testing.T, args ...string) (*whatifapi.DayPlanResponse, int) {
 
 // On real P/D staircases a refusal is the source's, not a bucket's: no
 // bucket is unmet, a refused prefill leaves decode sized alone, a lower
-// bound, with no prefill figure, and a refused decode knee sizes nothing,
-// names why and exits 3.
+// bound, with no prefill figure, and a refused decode knee leaves nothing
+// to bound decode: each bucket is answered at the bound, flagged
+// NothingKnown and SLOUnmetAtMax, the plan names why and exits 3 (nothing
+// known).
 func TestDayPlanStaircaseRefusals(t *testing.T) {
 	pinnedLineOff(t)
 	onlyDecode, code := dayJSON(t, "--recording", stair("ttft-staircase-b-on"))
@@ -192,13 +194,22 @@ func TestDayPlanStaircaseRefusals(t *testing.T) {
 
 	none, code := dayJSON(t, "--recording", stair("ttft-staircase-b-off"))
 	assert.Equal(t, 3, code)
-	assert.Zero(t, none.Summary.Counts.Sized)
+	assert.True(t, none.KnowsNothing())
+	assert.Positive(t, none.Summary.Counts.Sized)
 	assert.Zero(t, none.Summary.Counts.Unmet)
-	assert.Positive(t, none.Summary.Counts.Refused)
-	assert.Nil(t, none.Summary.PeakNeeded)
-	assert.Nil(t, none.Summary.NeededReplicaHours, "no need is printed as 0")
-	assert.Empty(t, none.Summary.UnderHours)
-	assert.NotEmpty(t, none.Summary.RefusedHours)
+	assert.Zero(t, none.Summary.Counts.Refused, "every bucket is answered")
+	assert.Empty(t, none.Summary.RefusedHours)
+	for _, b := range none.Buckets {
+		if b.Status != whatifapi.BucketSized {
+			continue
+		}
+		require.NotNil(t, b.Needed, "%s", b.Start)
+		assert.Equal(t, none.MaxReplicas.Decode, b.Needed.Decode, "%s: nothing bounds decode: the bound", b.Start)
+		assert.True(t, b.Needed.AtLeast, "%s", b.Start)
+		assert.Nil(t, b.Needed.Prefill, "%s: prefill sized without a", b.Start)
+		assert.Contains(t, b.Flags, string(whatif.NothingKnown), "%s", b.Start)
+		assert.Contains(t, b.Flags, whatifapi.FlagSLOUnmetAtMax, "%s", b.Start)
+	}
 	reasons := make([]string, 0, len(none.Refused))
 	for _, r := range none.Refused {
 		reasons = append(reasons, r.Term+":"+r.Reason)
@@ -217,13 +228,14 @@ func TestDayPlanStaircaseRefusals(t *testing.T) {
 	}
 }
 
-// A decode line the planner refuses prices neither TPOT nor the decode knee.
-// With a assumed, prefill prices on these recordings, but no rule bounds
-// decode: no bucket is sized and no hour is judged, and the plan names the
-// decode knee, as at-replicas refuses the same fleet ("the decode knee is
-// not priced"). Sized on prefill's limit alone, decode read 1 replica in
-// every bucket (three-pods: 17 prefill + 1 decode at the busiest). Asked
-// with no TPOT, the same.
+// A decode line the planner refuses (pinned on the default intercept)
+// prices neither TPOT nor the decode knee. With a assumed, prefill prices
+// on these recordings, but no rule bounds decode: every bucket is answered
+// at the bound, flagged NothingKnown and SLOUnmetAtMax, never on prefill's
+// limit alone (which read 1 decode replica in every bucket: three-pods, 17
+// prefill + 1 decode at the busiest), the plan names the decode knee, as
+// at-replicas refuses the same fleet ("the decode knee is not priced"),
+// and it exits 3 (nothing known). Asked with no TPOT, the same.
 func TestDayPlanUnpricedDecodeSizesNothing(t *testing.T) {
 	pinnedLineOff(t)
 	for name, c := range map[string]struct {
@@ -232,22 +244,27 @@ func TestDayPlanUnpricedDecodeSizesNothing(t *testing.T) {
 	}{
 		"pinned line":         {stair("ttft-three-pods"), "30ms", []string{"tpot:PinnedDefaultB", "decodeKnee:PinnedDefaultB"}},
 		"pinned line no tpot": {stair("ttft-three-pods"), "none", []string{"decodeKnee:PinnedDefaultB"}},
-		"no line":             {stair("ttft-saturated"), "30ms", []string{"tpot:NoLine", "decodeKnee:NoLine"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p, code := dayJSON(t, "--recording", c.recording, "--assume-a", "20ms", "--ttft", "2s@p90", "--tpot", c.tpot)
 			assert.Equal(t, 3, code)
-			assert.Zero(t, p.Summary.Counts.Sized)
-			assert.Positive(t, p.Summary.Counts.Refused)
-			assert.Nil(t, p.Summary.PeakNeeded)
+			assert.True(t, p.KnowsNothing())
+			assert.Positive(t, p.Summary.Counts.Sized)
+			assert.Zero(t, p.Summary.Counts.Refused, "every bucket is answered")
 			require.NotEmpty(t, p.Buckets)
 			for _, b := range p.Buckets {
-				assert.Nil(t, b.Needed, "%s: a decode count no rule bounds", b.Start)
+				if b.Status != whatifapi.BucketSized {
+					continue
+				}
+				require.NotNil(t, b.Needed, "%s", b.Start)
+				assert.Equal(t, p.MaxReplicas.Decode, b.Needed.Decode, "%s: a decode count no rule bounds is the bound", b.Start)
+				assert.True(t, b.Needed.AtLeast, "%s", b.Start)
+				assert.Contains(t, b.Flags, string(whatif.NothingKnown), "%s", b.Start)
 			}
-			assert.NotEmpty(t, p.Summary.RefusedHours)
 			for _, h := range p.Hours {
-				assert.Nil(t, h.Needed, "%s", h.Start)
-				assert.Contains(t, []string{whatifapi.DayVerdictRefused, ""}, h.Verdict, "%s: judged with decode unpriced", h.Start)
+				if h.Needed != nil {
+					assert.Equal(t, p.MaxReplicas.Decode, h.Needed.Decode, "%s", h.Start)
+				}
 			}
 			reasons := make([]string, 0, len(p.Refused))
 			for _, r := range p.Refused {
@@ -257,13 +274,42 @@ func TestDayPlanUnpricedDecodeSizesNothing(t *testing.T) {
 			}
 			assert.Equal(t, c.want, reasons)
 			require.NotEmpty(t, p.Refused)
-			assert.Contains(t, p.Refused[len(p.Refused)-1].Effect, "the decode knee is not priced")
+			assert.Contains(t, p.Refused[len(p.Refused)-1].Effect, "Nothing the models price bounds the pods")
 
 			// at-replicas says the same of the fleet the recording had.
 			out, _ := runCmd(t, "at-replicas", "--recording", c.recording, "--assume-a", "20ms", "--ttft", "2s@p90", "--tpot", "30ms")
 			assert.Contains(t, out, "the decode knee is not priced")
 		})
 	}
+}
+
+// A recording that learned no decode line (ttft-saturated), whose window
+// read decode's floor below the band, prices decode on its class prior
+// through that floor, where it once refused NoLine: every bucket is sized,
+// prefill and decode, flagged DecodeClassPrior, no term is refused, and
+// the plan exits 0. at-replicas prices the same knee.
+func TestDayPlanMissingDecodeLineSizesOnTheClassPrior(t *testing.T) {
+	pinnedLineOff(t)
+	path := stair("ttft-saturated")
+	p, code := dayJSON(t, "--recording", path, "--assume-a", "20ms", "--ttft", "2s@p90", "--tpot", "30ms")
+	assert.Equal(t, 0, code)
+	assert.False(t, p.KnowsNothing())
+	assert.Empty(t, p.Refused)
+	assert.Positive(t, p.Summary.Counts.Sized)
+	assert.Zero(t, p.Summary.Counts.Refused)
+	for _, b := range p.Buckets {
+		if b.Status != whatifapi.BucketSized {
+			continue
+		}
+		require.NotNil(t, b.Needed, "%s", b.Start)
+		require.NotNil(t, b.Needed.Prefill, "%s", b.Start)
+		assert.Positive(t, b.Needed.Decode, "%s", b.Start)
+		assert.Less(t, b.Needed.Decode, p.MaxReplicas.Decode, "%s: priced, not the bound", b.Start)
+		assert.Contains(t, b.Flags, string(whatif.DecodeClassPrior), "%s", b.Start)
+		assert.NotContains(t, b.Flags, string(whatif.NothingKnown), "%s", b.Start)
+	}
+	out, _ := runCmd(t, "at-replicas", "--recording", path, "--assume-a", "20ms", "--ttft", "2s@p90", "--tpot", "30ms")
+	assert.NotContains(t, out, "the decode knee is not priced")
 }
 
 // A plan that sizes no bucket exits 3, even with nothing refused and no rate

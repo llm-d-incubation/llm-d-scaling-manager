@@ -1,12 +1,15 @@
-decode          refused: NoLine (no ITL line learned by cycle 193; the line needs a window in which decode's KV-cache use spans 0.30 or more between 0.15 and 0.80 full: record a busier window)
+knee            412.86 r/s  decode, band top binds at fill 0.789; OUTSIDE VALIDATED REGION (--assume-a stated, which the run did not price)
+operating rate  2.94 r/s    [2.50 .. 3.39]   0.85 x prefill knee (scaleUpThreshold); prefill knee OUTSIDE VALIDATED REGION (arrivals not measured (Poisson assumed), measured at Ca^2 0.8 to 1.25); a ASSUMED
+mean TPOT       2.51 ms     [1.56 .. 4.04]   line fallback; at the prefill knee's rate; OUTSIDE VALIDATED REGION (arrivals not measured (Poisson assumed), measured at Ca^2 0.8 to 1.25)
+prefill knee    3.46 r/s    [2.94 .. 3.98]   N_p 1 x V_P 134775 x (1 - 0.05 margin) / (f 1 x 36966 tokens); OUTSIDE VALIDATED REGION (arrivals not measured (Poisson assumed), measured at Ca^2 0.8 to 1.25); a ASSUMED
+TTFT p95        14708.6 ms  [7559.6 .. Saturated] end to end; OUTSIDE VALIDATED REGION (prompt spread not measured (cv 2 assumed), measured at cv 0.0462 to 0.0721); a ASSUMED
+                (bands: V_P +-15%, a sweep, not a confidence interval)
+                (floor 2068.8 ms, pooled 14262.5 ms, worst pod utilization 0.850)
+ttft inputs     V_P 134775 learned (busy-minutes, at 31816 tokens); a 11.00 ms ASSUMED; f 1 (one pod); N_p 1 (recording); prompt 36966 tokens (measured, cycles 170-189); decode by its line, term assumed, hop assumed
+assumed         decode line B 2.4 ms, slope 6.8 ms per unit of fill, from the class prior (class M=unknown, slope over intercept 2.8) through the floor read below the band (2.5 ms at fill 0.01); too few readings for the fallback line; every decode figure on it is provisional, within a factor of 1.92 either way (-48% to +92%; calibrated on class M=unknown, 2460 held-out decode figures on 33 recordings in 20 recording clusters, of which it held 90%, 88% with each cluster left out in turn); a 11ms (--assume-a); prompt cv 2 (no computed-prompt histogram); decode TTFT 214.4 ms held from a quiet row, slope 10 on ITL above 2.70 ms (no fit: NoStepSpread); router hop 20 ms (no fit: NoRouterMean); --assume-router-hop supplies one; flow control off (no queue series); Poisson arrivals
 shape           IL 36661 OL 16 (measured, cycles 171-190), output spread D 1.000 (measured)
 engine          vLLM release not recorded
-prefill knee    3.46 r/s    [2.94 .. 3.98]   N_p 1 x V_P 134775 x (1 - 0.05 margin) / (f 1 x 36966 tokens); OUTSIDE VALIDATED REGION (arrivals not measured (Poisson assumed), measured at Ca^2 0.8 to 1.25); a ASSUMED
-TTFT p95        14634.2 ms  [7423.9 .. Saturated] end to end; OUTSIDE VALIDATED REGION (prompt spread not measured (cv 2 assumed), measured at cv 0.0462 to 0.0721); a ASSUMED
-                (bands: V_P +-15%, a sweep, not a confidence interval)
-                (floor 1550.0 ms, pooled 14185.8 ms, worst pod utilization 0.850)
-ttft inputs     V_P 134775 learned (busy-minutes, at 31816 tokens); a 11.00 ms ASSUMED; f 1 (one pod); N_p 1 (recording); prompt 36966 tokens (measured, cycles 170-189); decode engine TTFT 211.2 ms at 36925 tokens, measured
-assumed         a 11ms (--assume-a); prompt cv 2 (no computed-prompt histogram); flow control off (no queue series); Poisson arrivals
-flags: UnvalidatedTTFT; AssumedPromptSpread; DecodeEngineMeasured; SpreadBeyondProcessorSharing; FlowControlInferredOff; AssumedPoissonArrivals; AssumedA
+line check      not run: 0 rows to compare at fill 0.30 to 0.80, want 5 (0 on a ramp, 0 above the band, 0 older than 30m0s)
+flags: DecodeClassPrior; UnvalidatedTTFT; AssumedPromptSpread; BelowFittedBand; DecodeStepSlopeAssumed; RouterHopAssumed; SpreadBeyondProcessorSharing; FlowControlInferredOff; KVBoundSlots; AssumedPoissonArrivals; AssumedA
 estimate from no readings of the line's own of a 193-cycle recording, not a guarantee; see basis (-o json)
 TTFT is not a bound, and is validated only where its figure says so: at the assumed prompt cv 2 it read 1.2x to 4.1x the router's percentile on the P2 recordings; at the sent spread (cv 0.06) up to 33% under it. a ASSUMED.

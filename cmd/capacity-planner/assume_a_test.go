@@ -17,12 +17,15 @@ import (
 // NoFixedLatency: run 2 sent 30k and 37k prompts under load. The TTFT
 // fallback stands in for it, on the per-rank law held through the origin
 // (its intercept read below 0). --assume-a gives the model a flagged answer
-// instead.
+// instead. The run learned no decode line either: decode is priced on its
+// class prior, flagged, so every term is answered and the command exits 0.
 func TestAssumeA_AnswersWhatARefusalLeftOpen(t *testing.T) {
 	q := []string{"replicas-to-slo", "--recording", saturatedRun, "--ttft-percentile", "95"}
 
 	fallback, code := runCmd(t, q...)
-	require.Equal(t, 3, code, fallback)
+	require.Equal(t, 0, code, fallback)
+	assert.Contains(t, fallback, "flags: "+string(whatif.DecodeClassPrior)+";", "decode on its class prior, flagged")
+	assert.NotContains(t, fallback, "refused:")
 	assert.Contains(t, fallback, string(whatif.FallbackForNoFixedLatency))
 	assert.Contains(t, fallback, string(whatif.FallbackInterceptClamped))
 
@@ -120,8 +123,10 @@ func TestAssumeA_UsageAndAsking(t *testing.T) {
 func TestAssumeA_Golden(t *testing.T) {
 	q2 := []string{"replicas-to-slo", "--recording", saturatedRun, "--ttft-percentile", "95", "--assume-a", "11ms"}
 	q1 := []string{"slo-to-rate", "--recording", saturatedRun, "--ttft", "10s@p95", "--assume-a", "11ms"}
-	checkGolden(t, "ttft-assume-a", 3, q2)
-	checkGolden(t, "ttft-assume-a-json", 3, append(slices.Clone(q2), "-o", "json"))
-	// No TPOT asked and no decode line: decode and the fleet are refused.
-	checkGolden(t, "ttft-assume-a-rate", 3, q1)
+	// No decode line: decode is priced on its class prior, flagged
+	// DecodeClassPrior, and every term is answered (exit 0).
+	checkGolden(t, "ttft-assume-a", 0, q2)
+	checkGolden(t, "ttft-assume-a-json", 0, append(slices.Clone(q2), "-o", "json"))
+	// No TPOT asked: the decode knee on the class prior bounds the fleet.
+	checkGolden(t, "ttft-assume-a-rate", 0, q1)
 }
