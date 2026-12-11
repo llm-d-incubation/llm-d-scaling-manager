@@ -193,6 +193,11 @@ func replicasAt(pv pricedVariant, fleet *pricedFleet, ttft *ttftQuestion, query 
 	var at *operatingTTFT
 	if ttft != nil {
 		var o operatingTTFT
+		// Decode's point knee, not its banded safe edge (holdFor): the
+		// operating rate is where at-replicas reads the TTFT and TPOTs of
+		// the replicas asked, not a limit a fleet is held under. A latency
+		// rises with the rate, so the point's higher rate reads them on the
+		// safe side; the safe edge's lower one would read them low.
 		o, query = fleet.atOperatingPoint(*ttft, query, given, h, whatif.KneeRate(pv.decode))
 		at = &o
 		priced = append(priced, o.results()...)
