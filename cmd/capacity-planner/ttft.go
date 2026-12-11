@@ -37,6 +37,10 @@ const (
 // sourceEngineTiming is an a P1 fitted from the engine's prefill timing.
 const sourceEngineTiming = "learned from engine prefill timing"
 
+// sourceRouterAtFleet is an R_q the router measured at the fleet that ran
+// in a day plan's bucket (whatifapi.Knobs.TPOTRatioAnchor).
+const sourceRouterAtFleet = "router, at the fleet that ran"
+
 // The flags S1 raises beside P3's, under S1's names.
 const (
 	// assumedPoisson is Poisson arrivals: P3 has no flag for them.

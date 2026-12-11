@@ -63,6 +63,10 @@ type stubResolver struct {
 	// that much longer serve that much less), and queues the mean TPOT
 	// toward that knee: 5 ms times the scale over 1 - rate/knee.
 	scaledSteps, scaledKnee bool
+	// tpotJumpAt, when set with scaledSteps, prices the mean TPOT
+	// tpotJumpBy times longer again from this scale on: a model whose TPOT
+	// jumps across a measurement as the scale moves.
+	tpotJumpAt, tpotJumpBy float64
 	// tpotFloor, when set, refuses decode's TPOT limit with this reason
 	// (TargetNearFloor, TargetBelowFloor) at fewer decode replicas than
 	// tpotFloorUnder: a target the line prices and those counts cannot
@@ -223,6 +227,9 @@ func (f *stubFleet) TPOTAt(rate float64) (mean, percentile whatif.Result) {
 	case f.r.scaledSteps:
 		a := mean.(whatif.Answer)
 		a.Value *= cmp.Or(f.k.TPOTScale, 1)
+		if j := f.r.tpotJumpAt; j > 0 && cmp.Or(f.k.TPOTScale, 1) >= j {
+			a.Value *= f.r.tpotJumpBy
+		}
 		mean = a
 	case f.r.scaledKnee:
 		s := cmp.Or(f.k.TPOTScale, 1)
@@ -235,6 +242,10 @@ func (f *stubFleet) TPOTAt(rate float64) (mean, percentile whatif.Result) {
 			percentile = whatif.Answer{Value: f.model.Value * (0.005 + rate/1000), Flags: []whatif.Flag{f.model.Flag}}
 		case f.k.Assume.TPOTRatio != nil:
 			percentile = whatif.Answer{Value: *f.k.Assume.TPOTRatio * (0.005 + rate/1000), Flags: []whatif.Flag{whatif.AssumedTPOTRatio}}
+		case f.k.TPOTRatioAnchor > 0:
+			// The router's R_q at the fleet that ran, times the mean as
+			// priced (scaled or not).
+			percentile = whatif.Answer{Value: f.k.TPOTRatioAnchor * mean.(whatif.Answer).Value}
 		}
 	}
 	return mean, percentile
@@ -270,6 +281,10 @@ func (f *stubFleet) PlainLimits(ttftSeconds, tpotSeconds, headroom float64) (dec
 		at := (tpotSeconds/f.model.Value - 0.005) * 1000
 		decode = whatif.Answer{Value: min(headroom*f.decodeKnee(), at), Flags: []whatif.Flag{f.model.Flag},
 			Basis: whatif.Basis{BoundBy: []whatif.Bound{whatif.BoundTPOT}, Uncapped: at}}
+	case tpotSeconds > 0 && f.k.TPOTRatioAnchor > 0 && f.k.TPOTPercentile != 0 && f.k.Assume.TPOTRatio == nil:
+		// The mean's limit at the target over the router's R_q.
+		at := (tpotSeconds/f.k.TPOTRatioAnchor - 0.005) * 1000
+		decode = whatif.Answer{Value: min(headroom*f.decodeKnee(), at), Basis: whatif.Basis{BoundBy: []whatif.Bound{whatif.BoundTPOT}, Uncapped: at}}
 	case tpotSeconds > 0:
 		decode = whatif.Answer{Value: min(headroom*f.decodeKnee(), (tpotSeconds-0.005)*1000),
 			Basis: whatif.Basis{BoundBy: []whatif.Bound{whatif.BoundTPOT}, Uncapped: (tpotSeconds - 0.005) * 1000}}
@@ -289,7 +304,7 @@ func (f *stubFleet) PlainLimits(ttftSeconds, tpotSeconds, headroom float64) (dec
 		return decode, prefill, u
 	}
 	// A percentile with no ratio refuses decode's limit, and the fleet's.
-	if tpotSeconds > 0 && f.k.TPOTPercentile != 0 && f.k.Assume.TPOTRatio == nil && f.model == nil {
+	if tpotSeconds > 0 && f.k.TPOTPercentile != 0 && f.k.Assume.TPOTRatio == nil && f.model == nil && !(f.k.TPOTRatioAnchor > 0) {
 		u := whatif.Unanswerable{Reason: whatif.NoTPOTHistogram, Detail: "no TPOT histogram"}
 		return u, prefill, u
 	}

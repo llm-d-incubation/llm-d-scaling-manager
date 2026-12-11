@@ -9,9 +9,11 @@ import (
 )
 
 // tpotMeasured is a TPOT the router measured over a bucket: seconds, at
-// statistic (0 the mean, else a percentile in (0, 1)).
+// statistic (0 the mean, else a percentile in (0, 1)), and ratio, R_q as
+// the router measured it there where the percentile asked fell back to the
+// mean (routerTPOTRatio), 0 where none was read.
 type tpotMeasured struct {
-	seconds, statistic float64
+	seconds, statistic, ratio float64
 }
 
 // measuredTPOT is the TPOT the router measured over a bucket of samples,
@@ -47,14 +49,45 @@ func (q *dayQuestion) measuredTPOT(samples []SeriesSample, lat map[time.Time]Lat
 	}
 	stat := q.k.TPOTPercentile
 	v := routerTPOT(l, stat)
+	ratio := 0.0
 	if v == nil && stat != 0 {
+		ratio = routerTPOTRatio(l, stat)
 		stat = 0
 		v = routerTPOT(l, stat)
 	}
 	if v == nil {
 		return nil
 	}
-	return &tpotMeasured{seconds: *v, statistic: stat}
+	return &tpotMeasured{seconds: *v, statistic: stat, ratio: ratio}
+}
+
+// routerTPOTRatio is R_q at the percentile q as the router measured it over
+// l's window: its q-quantile, read inside the histogram's bucket as a
+// backtest reads it (measuredOf), over its mean. Where the bucket is too
+// wide to place the quantile (routerTPOT), the ratio the planner learns
+// over the window reads it at the bucket's edge: a live P/D fleet's p90
+// fell in the router's 10-15 ms bucket at every cycle, and R_q read 1.43
+// where the router's own p90 over its mean was 1.10, so no decode count
+// met the p90 the fleet measured at the 11 pods it ran. Held to the
+// router's ratio at the fleet that ran, decode's p90 there is the one
+// measured. 0 with too few requests for q (minRequestsFor), no mean, a
+// quantile above the histogram's top, or a ratio under 1 (R_q is at least
+// 1: whatif.TPOTTarget).
+func routerTPOTRatio(l LatencySample, q float64) float64 {
+	i := slices.Index(backtestStats, q)
+	if i <= 0 || l.Router == nil {
+		return 0
+	}
+	m := measuredOf(l, MeasuredRouter, measureWindowOf(l, MeasuredRouter), false)
+	p, mean := m.tpot[i], m.tpot[0]
+	if p == nil || mean == nil || !(*mean > 0) || m.tpotRequests < minRequestsFor(q) {
+		return 0
+	}
+	r := *p / *mean
+	if !whatif.Finite(r) || !(r >= 1) {
+		return 0
+	}
+	return r
 }
 
 // peakRate is the most any of samples read arriving a second, -Inf with
@@ -120,7 +153,8 @@ func routerTPOT(l LatencySample, q float64) *float64 {
 //
 // 0 with no measurement, no rate, no decode replica, no TPOT the model
 // prices there, a fleet at or past its knee unscaled, or no scale under
-// the knee that prices the measured TPOT.
+// the knee that prices the measured TPOT (within 1%, or at most 10% above
+// it at the upper side of a jump the model takes across it).
 func (q *dayQuestion) bucketTPOTScale(samples []SeriesSample, measured *tpotMeasured, rate float64, k Knobs, models *experimentalModels) float64 {
 	if measured == nil || !(rate > 0) || !(measured.seconds > 0) {
 		return 0
@@ -179,6 +213,19 @@ func (q *dayQuestion) bucketTPOTScale(samples []SeriesSample, measured *tpotMeas
 	case met(vr):
 		return ratio
 	}
+	// above is the scale whose TPOT, the nearest above the measured one,
+	// the bisection has priced, and upper is that TPOT: where the model's TPOT
+	// jumps across the measurement as the scale moves (the floor by count
+	// taking over from the line), no scale prices it within 1%, and the
+	// scale at the jump's upper side holds decode to a TPOT no lower than
+	// measured. A live P/D bucket measured 10.13 ms where its model jumped
+	// from 9.83 to 10.32 ms at a scale of 0.9904: unscaled, its p90 kept the
+	// R_q read at a coarse bucket's edge, and no decode count met the p90
+	// measured at the 11 pods that ran.
+	above, upper := 0.0, math.Inf(1)
+	if vr > measured.seconds && whatif.Finite(vr) {
+		above, upper = ratio, vr
+	}
 	lo, hi := 0.0, math.Log(ratio)
 	for range tpotScaleSteps {
 		s := math.Exp((lo + hi) / 2)
@@ -188,11 +235,17 @@ func (q *dayQuestion) bucketTPOTScale(samples []SeriesSample, measured *tpotMeas
 			return 0
 		case met(v):
 			return s
-		case (v > measured.seconds) == (hi > 0):
+		case v > measured.seconds && v < upper:
+			above, upper = s, v
+		}
+		if (v > measured.seconds) == (hi > 0) {
 			hi = (lo + hi) / 2
-		default:
+		} else {
 			lo = (lo + hi) / 2
 		}
+	}
+	if above > 0 && upper <= measured.seconds*(1+tpotScaleGap) {
+		return above
 	}
 	return 0
 }
@@ -202,6 +255,9 @@ func (q *dayQuestion) bucketTPOTScale(samples []SeriesSample, measured *tpotMeas
 const (
 	tpotScaleTolerance = 0.01
 	tpotScaleSteps     = 16
+	// tpotScaleGap is the most the TPOT at a jump's upper side may read
+	// over the measured one for its scale to hold decode (bucketTPOTScale).
+	tpotScaleGap = 0.10
 )
 
 // underKnee says fl's decode knee lies above rate: where the knee is not

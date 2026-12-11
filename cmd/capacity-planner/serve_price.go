@@ -786,6 +786,12 @@ func (s *servedState) fleetAtImbalance(k whatifapi.Knobs, fixedF float64) (*serv
 		assumed: slices.Clone(fleets[0].in.Assumed)}
 	if k.TPOTPercentile != 0 {
 		sf.ratio = f.ratioFor(s.st, k.TPOTPercentile)
+		if r := k.TPOTRatioAnchor; r >= 1 && whatif.Finite(r) && !sf.ratio.ratio.Assumed {
+			// The router's own R_q at the fleet that ran, in place of the
+			// learned one, which a coarse bucket reads at its edge; an
+			// assumed R_q is the operator's and governs.
+			sf.ratio, sf.ratioAnchored = resolvedRatio{ratio: whatif.TPOTRatio{Value: r}}, true
+		}
 	}
 	if s := k.TPOTScale; s > 0 && whatif.Finite(s) && s != 1 {
 		sf.pv = sf.pv.scaled(s)
@@ -859,6 +865,9 @@ type servedFleet struct {
 	// model is the experimental model's R_q priced in place of the fleet's
 	// own (WithTPOTRatio); nil prices the fleet's.
 	model *whatifapi.ModelRatio
+	// ratioAnchored says ratio is the router's R_q at the fleet that ran
+	// (Knobs.TPOTRatioAnchor), not the learned one.
+	ratioAnchored bool
 	// assumed is the fleet's assumed row as read, before any figure added to
 	// it.
 	assumed []string
@@ -873,7 +882,7 @@ type servedFleet struct {
 func (sf *servedFleet) WithTPOTRatio(r whatifapi.ModelRatio) whatifapi.Fleet {
 	c := *sf
 	c.ratio = resolvedRatio{ratio: whatif.TPOTRatio{Value: r.Value}, flags: append([]whatif.Flag{r.Flag}, r.More...)}
-	c.model = &r
+	c.model, c.ratioAnchored = &r, false
 	c.assumed = append(slices.Clone(sf.assumed), r.Assumed)
 	return &c
 }
@@ -990,6 +999,8 @@ func (sf *servedFleet) TPOTRatio() whatifapi.Ratio {
 	case sf.ratio.ratio.Assumed:
 		out.Source = shapeAssumed
 		out.Flags = append(out.Flags, string(whatif.AssumedTPOTRatio))
+	case sf.ratioAnchored:
+		out.Source = sourceRouterAtFleet
 	case sf.f.engineTPOT:
 		out.Source = "engine histogram"
 	}

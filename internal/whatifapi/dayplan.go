@@ -1908,11 +1908,11 @@ func (q *dayQuestion) plan(ctx context.Context) (*DayPlanResponse, error) {
 	// bucket held to its own measured TTFT (bucketAnchor) is grouped by that
 	// anchor too: zero where it keeps the window's. A bucket whose decode is
 	// held to its own measured TPOT (bucketTPOTScale) is grouped by that
-	// scale: zero where none is.
+	// scale, and by the R_q it is held to: zero where none is.
 	type anchorKey struct {
 		prefill, decode                         int
 		rate, seconds, prompt, output, computed float64
-		tpotScale                               float64
+		tpotScale, tpotRatio                    float64
 	}
 	type groupKey struct {
 		shape    [2]float64
@@ -2046,12 +2046,18 @@ func (q *dayQuestion) plan(ctx context.Context) (*DayPlanResponse, error) {
 		var anchor anchorKey
 		if a := bucketAnchor(b.samples, db.MeasuredTTFT, r.Mean, q.k.Headroom); a != nil {
 			k.TTFTAnchor = a
-			anchor = anchorKey{a.At.Prefill, a.At.Decode, a.Rate, a.Seconds, a.At.PromptTokens, a.At.OutputTokens, a.At.PrefillComputedTokens, 0}
+			anchor = anchorKey{a.At.Prefill, a.At.Decode, a.Rate, a.Seconds, a.At.PromptTokens, a.At.OutputTokens, a.At.PrefillComputedTokens, 0, 0}
 		}
 		// A bucket that measured its TPOT holds decode's to it, at the
-		// decode fleet that ran in it (bucketTPOTScale).
-		if s := q.bucketTPOTScale(b.samples, q.measuredTPOT(b.samples, lat), r.Mean, k, models); s > 0 {
+		// decode fleet that ran in it (bucketTPOTScale), and a percentile
+		// asked to the router's R_q there (Knobs.TPOTRatioAnchor), under
+		// the knee where the scale is read.
+		m := q.measuredTPOT(b.samples, lat)
+		if s := q.bucketTPOTScale(b.samples, m, r.Mean, k, models); s > 0 {
 			k.TPOTScale, anchor.tpotScale = s, s
+			if m.ratio > 0 {
+				k.TPOTRatioAnchor, anchor.tpotRatio = m.ratio, m.ratio
+			}
 		}
 		// The bucket is priced on its share of the budget left: this one,
 		// every one after it, and the hours' confirmation.

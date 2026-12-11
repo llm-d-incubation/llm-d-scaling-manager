@@ -190,6 +190,13 @@ type Knobs struct {
 	// (whatif.Decode.Scaled). 0 prices them as they stand. A backtest never
 	// sets it: its steps are what it checks.
 	TPOTScale float64
+	// TPOTRatioAnchor is R_q at TPOTPercentile as the router measured it at
+	// the fleet's operating point, where its histogram's bucket was too
+	// wide to place the percentile (routerTPOTRatio): the engine prices the
+	// percentile at the mean times it, in place of the R_q it learned over
+	// the window, unless one is assumed. Set only beside TPOTScale, under
+	// the knee. 0 prices the learned one. A backtest never sets it.
+	TPOTRatioAnchor float64
 	// PromptTokens and OutputTokens are stated mean lengths, priced in place
 	// of the observed ones (the CLI's --assume-input-tokens and
 	// --assume-output-tokens, flagged AssumedShape); 0 is the observed one.

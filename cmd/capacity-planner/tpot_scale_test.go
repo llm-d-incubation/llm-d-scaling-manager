@@ -51,3 +51,54 @@ func TestServeTPOTScaleHoldsDecodesSteps(t *testing.T) {
 		near("the held band's high side", g.Band.Hi, w.Band.Hi/s)
 	}
 }
+
+// A fleet held to the router's R_q at the fleet that ran
+// (Knobs.TPOTRatioAnchor) prices its TPOT percentile at its mean times
+// that ratio, named as the router's, in place of the R_q learned over the
+// window; an assumed R_q is the operator's and governs. The negative
+// control is the anchor dropped by the server: the percentile is priced on
+// the learned R_q, which a live P/D fleet read at the edge of the router's
+// 10-15 ms bucket (1.43 against the 1.10 measured), so no decode count met
+// the p90 measured at the 11 pods that ran.
+func TestServeTPOTRatioAnchorPricesThePercentile(t *testing.T) {
+	_, src := servedAPI(t)
+	res, err := src.Resolve(context.Background(), whatifapi.InputsRequest{Model: "model-02",
+		Source: &whatifapi.SourceRequest{Kind: whatifapi.SourceRecording, Name: "ols-sweep.jsonl.gz"}})
+	require.NoError(t, err)
+	k := whatifapi.Knobs{Prefill: 2, Decode: 3, PromptTokens: 1024, OutputTokens: 1000, Headroom: 0.85, TPOTPercentile: 0.9}
+	plain, err := res.Pricer.Fleet(k)
+	require.NoError(t, err)
+	knee, ok := plain.DecodeKnee().(whatif.Answer)
+	require.True(t, ok, "decode's knee: %+v", plain.DecodeKnee())
+	rate := 0.9 * knee.Value
+
+	const r = 1.1
+	k.TPOTRatioAnchor = r
+	held, err := res.Pricer.Fleet(k)
+	require.NoError(t, err)
+	mean, pct := held.TPOTAt(rate)
+	m, ok := mean.(whatif.Answer)
+	require.True(t, ok, "the mean TPOT: %+v", mean)
+	p, ok := pct.(whatif.Answer)
+	require.True(t, ok, "the p90 TPOT on the router's ratio: %+v", pct)
+	assert.InDelta(t, r*m.Value, p.Value, 1e-9*p.Value, "the p90 is the mean times the router's R_q")
+	ratio := held.TPOTRatio()
+	require.NotNil(t, ratio.Value)
+	assert.InDelta(t, r, *ratio.Value, 1e-12)
+	assert.Equal(t, sourceRouterAtFleet, ratio.Source)
+	assert.NotEqual(t, sourceRouterAtFleet, plain.TPOTRatio().Source, "unheld, the ratio is the learned one")
+
+	// Decode's limit at a p90 target is the mean's at the target over R.
+	got, _, _ := held.PlainLimits(100, r*m.Value, 1)
+	g, ok := got.(whatif.Answer)
+	require.True(t, ok, "the held limit at the p90 target: %+v", got)
+	assert.InDelta(t, rate, g.Basis.Uncapped, 0.01*rate, "the p90 the fleet prices at a rate is met up to that rate")
+
+	assumed := 1.6
+	k.Assume.TPOTRatio = &assumed
+	op, err := res.Pricer.Fleet(k)
+	require.NoError(t, err)
+	v := op.TPOTRatio()
+	require.NotNil(t, v.Value)
+	assert.InDelta(t, assumed, *v.Value, 1e-12, "an assumed R_q governs")
+}
