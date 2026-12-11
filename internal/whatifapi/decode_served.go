@@ -6,10 +6,19 @@ import (
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
 )
 
-// servedShareMin is the least share of the arrivals a bucket's decode rows
-// must have served, every cycle, for the rate to count as served stably
-// (bucketServedRate).
-const servedShareMin = 0.98
+// The share of the arrivals a bucket's decode rows must have served for
+// the rate to count as served stably (bucketServedRate): servedShareMin of
+// them over the bucket (its mean engine rate over its mean arrival rate),
+// and servedShareCycleMin at every cycle. The engines' rate and the
+// arrivals' are read over different windows, so one cycle reads a few
+// percent either side of the other where every request is served: a lab
+// window with the router holding 0 to 10 requests, every request at its
+// TPOT target, read 0.97 at two cycles. The bucket's mean is what a
+// backlog moves; a cycle far under it is one the engines fell behind in.
+const (
+	servedShareMin      = 0.98
+	servedShareCycleMin = 0.90
+)
 
 // A router queue a bucket served stably beside (routerQueueStable): it
 // held at most routerQueueStableMax requests at any cycle, and the mean of
@@ -24,10 +33,11 @@ const (
 // stably (Knobs.DecodeServed): its decode count and the least rate any of
 // its cycles read arriving. Stably is every cycle at one decode count, all
 // of it serving, with the router's queue small and not growing
-// (routerQueueStable), the decode rows serving
-// at least servedShareMin of the arrivals and preempting no sequence (a
-// measured zero: rows that publish no preemptions count as unknown, not as
-// none), and the TPOT the router measured over the bucket within the TPOT
+// (routerQueueStable), the decode rows serving at least servedShareMin of
+// the arrivals over the bucket and servedShareCycleMin at every cycle, and
+// preempting no sequence (a measured zero: rows that publish no
+// preemptions count as unknown, not as none), and the TPOT the router
+// measured over the bucket within the TPOT
 // target, at the target's statistic or the mean times the router's own R_q
 // where the percentile fell back to the mean.
 //
@@ -55,15 +65,18 @@ func (q *dayQuestion) bucketServedRate(samples []SeriesSample, measured *tpotMea
 		return whatif.ServedRate{}
 	}
 	n, least := samples[0].Decode, math.Inf(1)
+	arrived, served := 0.0, 0.0
 	for _, x := range samples {
 		if x.Decode != n || n < 1 || x.DecodeNotServing != 0 || !x.RateKnown || !(x.Rate > 0) ||
-			!whatif.Finite(x.Rate) || !(x.EngineRate >= servedShareMin*x.Rate) ||
+			!whatif.Finite(x.Rate) || !whatif.Finite(x.EngineRate) || !(x.EngineRate >= servedShareCycleMin*x.Rate) ||
 			!x.DecodePreemptionKnown || x.DecodePreemptionRate != 0 {
 			return whatif.ServedRate{}
 		}
 		least = min(least, x.Rate)
+		arrived += x.Rate
+		served += x.EngineRate
 	}
-	if !routerQueueStable(samples) {
+	if !(served >= servedShareMin*arrived) || !routerQueueStable(samples) {
 		return whatif.ServedRate{}
 	}
 	return whatif.ServedRate{Replicas: n, Rate: least}

@@ -3,6 +3,7 @@ package whatifapi
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"slices"
 	"sync"
 	"testing"
@@ -30,8 +31,9 @@ func servedBucket() ([]SeriesSample, *dayQuestion, *tpotMeasured) {
 
 // A bucket served stably holds decode's knee to the least rate it served at
 // the count that ran; any sign it was not served stably holds none: a
-// sequence preempted, preemptions unread, under 98% of the arrivals served,
-// the router queueing over 20 or growing, a pod not serving, the decode count moving, the TPOT
+// sequence preempted, preemptions unread, under 98% of the arrivals served
+// over the bucket, under 90% at one cycle, the router queueing over 20 or
+// growing, a pod not serving, the decode count moving, the TPOT
 // over its target, or a percentile that fell back to the mean with no ratio
 // of the router's to hold it to.
 func TestBucketServedRate_OnlyWhereTheBucketServedStably(t *testing.T) {
@@ -43,7 +45,14 @@ func TestBucketServedRate_OnlyWhereTheBucketServedStably(t *testing.T) {
 	for name, mut := range map[string]func([]SeriesSample, *tpotMeasured) *tpotMeasured{
 		"preempted":         func(s []SeriesSample, m *tpotMeasured) *tpotMeasured { s[1].DecodePreemptionRate = 0.2; return m },
 		"preemption unread": func(s []SeriesSample, m *tpotMeasured) *tpotMeasured { s[1].DecodePreemptionKnown = false; return m },
-		"under 98% served":  func(s []SeriesSample, m *tpotMeasured) *tpotMeasured { s[2].EngineRate = 0.95 * s[2].Rate; return m },
+		"under 98% served over the bucket": func(s []SeriesSample, m *tpotMeasured) *tpotMeasured {
+			for i := range s {
+				s[i].EngineRate = 0.97 * s[i].Rate
+			}
+			return m
+		},
+		"under 90% at one cycle": func(s []SeriesSample, m *tpotMeasured) *tpotMeasured { s[2].EngineRate = 0.89 * s[2].Rate; return m },
+		"an engine rate unread":  func(s []SeriesSample, m *tpotMeasured) *tpotMeasured { s[1].EngineRate = math.NaN(); return m },
 		"router queue over 20": func(s []SeriesSample, m *tpotMeasured) *tpotMeasured {
 			s[0].RouterQueued, s[0].RouterQueue = true, 21
 			return m
@@ -100,6 +109,45 @@ func TestBucketServedRate_ASmallStableRouterQueueStillServes(t *testing.T) {
 	}
 	// First third 0-3 (mean 1.29), last 7-10 (mean 8.29): rising.
 	assert.Zero(t, q.bucketServedRate(bucket(rising), m), "a queue growing by 7")
+}
+
+// The share served is the bucket's: the engines' rate and the arrivals' are
+// read over different windows, so a quiet C3/C4-like window (20 cycles, the
+// router holding 0 to 10 requests, every request at its TPOT target) reads
+// a cycle or two a few percent under the arrivals and the next ones over.
+// Two short cycles at 0.97 hold the served rate; a backlog, the engines
+// completing 96% of the arrivals cycle after cycle, holds none, and nor
+// does one cycle at 0.85, however the rest read.
+func TestBucketServedRate_TheShareServedIsTheWindows(t *testing.T) {
+	_, q, m := servedBucket()
+	at := time.Unix(1_800_000_000, 0)
+	queue := []int64{0, 4, 10, 2, 0, 6, 9, 3, 0, 8, 10, 1, 0, 5, 9, 2, 0, 7, 10, 3}
+	window := func(share func(i int) float64) []SeriesSample {
+		out := make([]SeriesSample, len(queue))
+		for i, n := range queue {
+			r := 7.5 + 0.05*float64(i%4)
+			out[i] = SeriesSample{At: at.Add(time.Duration(i) * 15 * time.Second), Rate: r, RateKnown: true, EngineRate: share(i) * r,
+				Decode: 2, DecodeReplicas: 2, DecodePreemptionKnown: true, RouterQueued: n > 0, RouterQueue: n}
+		}
+		return out
+	}
+	quiet := func(i int) float64 {
+		switch i {
+		case 6, 13:
+			return 0.97 // the two short cycles
+		case 7, 14:
+			return 1.03 // the next cycle reads what the short one missed
+		}
+		return 1
+	}
+	assert.Equal(t, whatif.ServedRate{Replicas: 2, Rate: 7.5}, q.bucketServedRate(window(quiet), m), "two cycles at 0.97 in a quiet window")
+	assert.Zero(t, q.bucketServedRate(window(func(int) float64 { return 0.96 }), m), "a backlog: 96% served at every cycle")
+	assert.Zero(t, q.bucketServedRate(window(func(i int) float64 {
+		if i == 9 {
+			return 0.85
+		}
+		return 1.01
+	}), m), "one cycle at 0.85")
 }
 
 // The day plan prices a bucket served stably with its decode knee held to
