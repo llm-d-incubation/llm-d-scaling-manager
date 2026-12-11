@@ -102,3 +102,43 @@ func TestServeTPOTRatioAnchorPricesThePercentile(t *testing.T) {
 	require.NotNil(t, v.Value)
 	assert.InDelta(t, assumed, *v.Value, 1e-12, "an assumed R_q governs")
 }
+
+// A TPOT anchor's scale over 1 slows the decode the TTFT prices its decode
+// part on, as it slows the decode priced: that part reads the steps measured,
+// not the faster ones learned, so the fleet's TTFT at a rate is never under
+// the unscaled fleet's. Under 1 the TTFT keeps the unscaled steps, the
+// slower ones. Before, the TTFT's decode was never scaled, and under a
+// scale of 2 its decode part read twice as fast as decode's own figures.
+func TestServeTPOTScaleSlowsTheTTFTsDecode(t *testing.T) {
+	pricer := recordingPricer(t, "ttft-staircase-b-on")
+	knobs := func(s float64) whatifapi.Knobs {
+		return whatifapi.Knobs{Headroom: 0.85, Prefill: 400, Decode: 1, TPOTScale: s,
+			Assume: whatifapi.Assume{A: fp(0.02), VP: fp(1e9)}}
+	}
+	sfOf := func(s float64) *servedFleet {
+		fl, err := pricer.Fleet(knobs(s))
+		require.NoError(t, err)
+		sf, ok := fl.(*servedFleet)
+		require.True(t, ok, "%T", fl)
+		require.NotNil(t, sf.pf.fleet.Decode, "the TTFT prices decode's part")
+		return sf
+	}
+	plain := sfOf(0)
+	for _, s := range []float64{0.25, 2} {
+		sf := sfOf(s)
+		want := plain.pf.fleet.Decode.Line
+		if s > 1 {
+			want = sf.pv.decode.Line
+		}
+		assert.Equal(t, want, sf.pf.fleet.Decode.Line, "scale %g: the TTFT's decode line", s)
+	}
+	knee, ok := plain.DecodeKnee().(whatif.Answer)
+	require.True(t, ok, "%+v", plain.DecodeKnee())
+	// Under the scaled knee (half the unscaled one at a scale of 2).
+	rate := 0.25 * knee.Value
+	at, ok := plain.TTFTAt(rate).(whatif.TTFT)
+	require.True(t, ok, "%+v", plain.TTFTAt(rate))
+	scaled, ok := sfOf(2).TTFTAt(rate).(whatif.TTFT)
+	require.True(t, ok, "%+v", sfOf(2).TTFTAt(rate))
+	assert.Greater(t, scaled.Seconds, at.Seconds, "the TTFT at %.4g r/s under a scale of 2", rate)
+}

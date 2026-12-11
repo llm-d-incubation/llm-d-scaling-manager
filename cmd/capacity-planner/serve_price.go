@@ -795,6 +795,14 @@ func (s *servedState) fleetAtImbalance(k whatifapi.Knobs, fixedF float64) (*serv
 	}
 	if s := k.TPOTScale; s > 0 && whatif.Finite(s) && s != 1 {
 		sf.pv = sf.pv.scaled(s)
+		// The decode the TTFT prices its decode part on takes a scale over
+		// 1 too: its steps measured slower, that part would read fast.
+		// Under 1 it keeps the unscaled steps, the slower of the two, as
+		// capacity does (whatif.Decode.StepScale).
+		if d := sf.pf.fleet.Decode; d != nil && s > 1 {
+			c := d.Scaled(s)
+			sf.pf.fleet.Decode = &c
+		}
 	}
 	if sv := k.DecodeServed; sv.Replicas > 0 {
 		// The rate the fleet that ran served stably holds decode's knee,
