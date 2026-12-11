@@ -199,3 +199,27 @@ func TestPrefillTTFTHold_TheBandLetsARealMoveThrough(t *testing.T) {
 		t.Errorf("back at a p90 of 2.8 s the hold is %d, want 3", n)
 	}
 }
+
+// A mean objective is held at the router's mean TTFT, its histogram's sum
+// over its count (1.8 s here), with k = 1: at two replicas the busy share of
+// 0.5 adds 0.25 s x 0.6 to 1.95 s, over a 1.9 s mean target; at three it
+// reads 1.85 s. So the role is held at three. Read at the default p90 (2.8 s,
+// over the target) it would be held at the five it runs.
+func TestPrefillTTFTHold_AMeanObjectiveIsHeldAtTheMean(t *testing.T) {
+	router := holdRouter()
+	router.TTFTSumRate, router.TTFTCountRate = 180, 100
+	mean := func(p *config.ScalingPolicy) {
+		p.SLO = &config.SLOPolicy{TTFT: &config.SLOObjective{Target: config.SLODuration{Duration: 1900 * time.Millisecond}, Mean: true}}
+	}
+	got := prefillHeldReplicas(t, router, mean)
+	if !(got > 2 && got <= 3) {
+		t.Errorf("prefill demand holds %.2f replicas at the scale-down boundary, want above 2 and at most 3", got)
+	}
+	if held := prefillHoldResult(t, router, mean).RoleTTFTHold[domain.RolePrefill]; held != 3 {
+		t.Errorf("RoleTTFTHold prefill = %d, want 3", held)
+	}
+	router.TTFTSumRate, router.TTFTCountRate = 0, 0
+	if got := prefillHeldReplicas(t, router, mean); got > 2 {
+		t.Errorf("no router mean: prefill demand holds %.2f replicas, want the floor's, at most 2", got)
+	}
+}

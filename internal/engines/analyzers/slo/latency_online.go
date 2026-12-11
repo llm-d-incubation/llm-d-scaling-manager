@@ -543,6 +543,9 @@ func observeAnchors(m *onlineModel, out *onlineCycle, fleet fleetReading, rl *do
 		out.ttftTarget, out.ttftRunning = true, fleet.ready[out.ttftVariant]
 		p := slo.TTFTPercentile()
 		s := onlineStat{"p" + strconv.Itoa(p), float64(p) / 100}
+		if slo.TTFTMean() {
+			s = onlineStat{constants.SLOStatisticMean, 0}
+		}
 		if asks(constants.SLOObjectiveTTFT, out.ttftVariant, s) {
 			out.ttftAsk, out.ttftReason = m.ask(constants.SLOObjectiveTTFT, s, slo.TTFT.Target.Seconds(), out.ttftRunning, now)
 		}

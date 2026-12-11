@@ -46,8 +46,8 @@ func TestServeSLO_ThePolicyWins(t *testing.T) {
 }
 
 // The replayed controller gets what a controller's policy can state of the
-// server's targets: a TPOT mean and a TTFT at a whole percentile from p50
-// to p99. A TPOT percentile, or a TTFT one the policy cannot hold, is left
+// server's targets: a TPOT mean and a TTFT as a mean or at a whole
+// percentile from p50 to p99. A TPOT percentile, or a TTFT one the policy cannot hold, is left
 // out, and no target at all is no SLO.
 func TestServeSLO_TheControllersTargets(t *testing.T) {
 	ttft := &whatifapi.PolicyObjective{Statistic: "p90", Seconds: 8, From: whatifapi.PolicyFromServer}
@@ -68,4 +68,13 @@ func TestServeSLO_TheControllersTargets(t *testing.T) {
 	require.NotNil(t, s)
 	assert.Nil(t, s.TTFT, "p40 is under the policy's p50")
 	assert.Nil(t, controllerSLO(nil, nil))
+
+	s = controllerSLO(&whatifapi.PolicyObjective{Statistic: "mean", Seconds: 1.9}, tpot)
+	require.NotNil(t, s)
+	require.NotNil(t, s.TTFT, "a TTFT mean is carried, as the planner prices it")
+	assert.True(t, s.TTFT.Mean)
+	assert.Equal(t, 1900*time.Millisecond, s.TTFT.Target.Duration)
+	assert.Equal(t, 0, s.TTFTPercentile())
+	assert.Equal(t, "mean", s.TTFTStatistic())
+	require.NoError(t, s.Validate())
 }

@@ -25,6 +25,28 @@ var _ = Describe("SLOPolicy", func() {
 		Expect(p.SLO.Validate()).To(Succeed())
 	})
 
+	It("reads a TTFT mean, and refuses it beside a percentile or on e2e", func() {
+		p, err := parse("slo:\n  ttft: {target: 2s, mean: true}\n")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(p.SLO.TTFTMean()).To(BeTrue())
+		Expect(p.SLO.TTFTPercentile()).To(Equal(0))
+		Expect(p.SLO.TTFTStatistic()).To(Equal("mean"))
+		Expect(p.SLO.Validate()).To(Succeed())
+		Expect(p.SLOSummary()).To(ContainSubstring("ttft mean<=2s"))
+
+		p, err = parse("slo:\n  ttft: {target: 2s}\n")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(p.SLO.TTFTMean()).To(BeFalse())
+		Expect(p.SLO.TTFTStatistic()).To(Equal("p90"))
+
+		p, err = parse("slo:\n  ttft: {target: 2s, mean: true, percentile: 95}\n")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(p.SLO.Validate()).To(MatchError(ContainSubstring("state one")))
+		p, err = parse("slo:\n  ttft: {target: 2s}\n  e2e: {target: 9s, mean: true}\n")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(p.SLO.Validate()).To(MatchError(ContainSubstring("e2e.mean")))
+	})
+
 	It("refuses a target with no unit rather than reading it as nanoseconds", func() {
 		_, err := parse("slo:\n  tpot: {target: 100}\n")
 		Expect(err).To(MatchError(ContainSubstring("use a unit")))

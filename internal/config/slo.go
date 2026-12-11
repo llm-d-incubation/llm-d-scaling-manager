@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -31,7 +32,10 @@ const DefaultTTFTPercentile = 90
 //     analytic tail (switch slo-tpot-analytic-tail); with that switch off it
 //     is priced as a mean of its target.
 //   - TTFT is a PERCENTILE. It is dominated by queueing and has a long tail, so a
-//     mean says little about it.
+//     mean says little about it. A TTFT mean may still be stated
+//     (ttft.mean): it is judged on the router's mean TTFT, the
+//     histogram's sum over its count, so the controller can be asked the
+//     planner's mean-TTFT question.
 //
 // See docs/proposals/slo-tiers.md.
 type SLOPolicy struct {
@@ -70,6 +74,10 @@ type SLOObjective struct {
 	// For TTFT and E2E zero means DefaultTTFTPercentile; for TPOT zero means
 	// the mean (SLOPolicy.TPOTPercentile).
 	Percentile SLOPercentile `yaml:"percentile,omitempty"`
+	// Mean judges a TTFT target at the mean, not a percentile
+	// (SLOPolicy.TTFTMean). Refused beside a percentile, and on E2E. On
+	// TPOT it states the default.
+	Mean bool `yaml:"mean,omitempty" learnrec:"omitzero"`
 }
 
 // SLOPercentile is a percentile in whole percent. A fraction is refused: the
@@ -125,15 +133,32 @@ func (s *SLOPolicy) E2EPercentile() int {
 }
 
 // TTFTPercentile is the TTFT objective's percentile with its default applied,
-// or 0 when there is no TTFT objective.
+// or 0 when there is no TTFT objective or it is a mean (TTFTMean).
 func (s *SLOPolicy) TTFTPercentile() int {
-	if s == nil || s.TTFT == nil {
+	if s == nil || s.TTFT == nil || s.TTFT.Mean {
 		return 0
 	}
 	if s.TTFT.Percentile == 0 {
 		return DefaultTTFTPercentile
 	}
 	return int(s.TTFT.Percentile)
+}
+
+// TTFTMean reports whether the TTFT objective is a mean (SLOObjective.Mean).
+func (s *SLOPolicy) TTFTMean() bool {
+	return s != nil && s.TTFT != nil && s.TTFT.Mean
+}
+
+// TTFTStatistic is the TTFT objective's statistic in words, "mean" or
+// "p90", "" with no TTFT objective.
+func (s *SLOPolicy) TTFTStatistic() string {
+	switch {
+	case s == nil || s.TTFT == nil:
+		return ""
+	case s.TTFT.Mean:
+		return "mean"
+	}
+	return "p" + strconv.Itoa(s.TTFTPercentile())
 }
 
 // TPOTPercentile is the TPOT objective's percentile, or 0 for a mean
@@ -159,6 +184,9 @@ func (s *SLOPolicy) Validate() error {
 		if p := s.TPOT.Percentile; p != 0 && (p < 50 || p > 99) {
 			return fmt.Errorf("tpot.percentile must be between 50 and 99, got %d", p)
 		}
+		if s.TPOT.Mean && s.TPOT.Percentile != 0 {
+			return errors.New("tpot.mean and tpot.percentile are both set: state one")
+		}
 	}
 	if s.TTFT != nil {
 		if s.TTFT.Target.Duration <= 0 {
@@ -167,6 +195,9 @@ func (s *SLOPolicy) Validate() error {
 		if p := s.TTFT.Percentile; p != 0 && (p < 50 || p > 99) {
 			return fmt.Errorf("ttft.percentile must be between 50 and 99, got %d", p)
 		}
+		if s.TTFT.Mean && s.TTFT.Percentile != 0 {
+			return errors.New("ttft.mean and ttft.percentile are both set: state one")
+		}
 	}
 	if s.E2E != nil {
 		if s.E2E.Target.Duration <= 0 {
@@ -174,6 +205,9 @@ func (s *SLOPolicy) Validate() error {
 		}
 		if p := s.E2E.Percentile; p != 0 && (p < 50 || p > 99) {
 			return fmt.Errorf("e2e.percentile must be between 50 and 99, got %d", p)
+		}
+		if s.E2E.Mean {
+			return errors.New("e2e.mean is not supported: an end-to-end target is a percentile")
 		}
 	}
 	switch s.FlowControl {
@@ -281,7 +315,7 @@ func (c ScalingPolicy) SLOSummary() string {
 		}
 	}
 	if c.SLO != nil && c.SLO.TTFT != nil {
-		parts = append(parts, fmt.Sprintf("ttft p%d<=%s", c.SLO.TTFTPercentile(), c.SLO.TTFT.Target))
+		parts = append(parts, fmt.Sprintf("ttft %s<=%s", c.SLO.TTFTStatistic(), c.SLO.TTFT.Target))
 	}
 	if c.SLO != nil && c.SLO.E2E != nil {
 		parts = append(parts, fmt.Sprintf("e2e p%d<=%s (non-streamed)", c.SLO.E2EPercentile(), c.SLO.E2E.Target))

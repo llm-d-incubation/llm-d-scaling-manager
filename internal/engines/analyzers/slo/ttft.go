@@ -3,7 +3,6 @@ package slo
 import (
 	"math"
 	"slices"
-	"strconv"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -710,7 +709,7 @@ func (a *Analyzer) priceTTFTVariants(logger logr.Logger, input domain.AnalyzerIn
 			both = append(both, vs.VariantName)
 		}
 	}
-	statistic := "p" + strconv.Itoa(cfg.SLO.TTFTPercentile())
+	statistic := cfg.SLO.TTFTStatistic()
 	if len(prefills) == 0 {
 		return aggregatedUnsupported(both, statistic), nil
 	}

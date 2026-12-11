@@ -76,7 +76,7 @@ func controllerSLOOf(ttft, tpot *ResolvedObjective) ControllerSLO {
 	}
 	if ttft != nil && ttft.Target > 0 {
 		p, err := strconv.Atoi(strings.TrimPrefix(ttft.Statistic, "p"))
-		if err == nil && strings.HasPrefix(ttft.Statistic, "p") && p >= 50 && p <= 99 {
+		if ttft.Statistic == statisticMean || (err == nil && strings.HasPrefix(ttft.Statistic, "p") && p >= 50 && p <= 99) {
 			s.TTFT = &PolicyObjective{Statistic: ttft.Statistic, Seconds: ttft.Target}
 		} else {
 			s.Unstated = append(s.Unstated, "TTFT "+ttft.Statistic)

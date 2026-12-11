@@ -36,7 +36,9 @@ import (
 //
 // with P0 the rate-weighted mean time in the engine and k the quantile q of an
 // exponential response (2.30 at p90), the tail a processor-sharing server
-// gives a job of mean size. The hold is the smallest n at or under n0 whose
+// gives a job of mean size. A mean objective (config.SLOObjective.Mean) is
+// held the same way at its mean: T0 the router's mean TTFT, its histogram's
+// sum over its count, and k = 1, the mean of that exponential. The hold is the smallest n at or under n0 whose
 // T(n) meets the target, and n0 itself where the measured TTFT already misses
 // it: the floor and occupancy may still order more, the hold only keeps the
 // role from shrinking below it.
@@ -97,11 +99,10 @@ func prefillTTFTHold(in domain.AnalyzerInput, cfg *config.ScalingPolicy, rolesBy
 		return prefillHold{}, false
 	}
 	target := cfg.SLO.TTFT.Target.Seconds()
-	q := float64(cfg.SLO.TTFTPercentile()) / 100
-	if !finitePositive(target) || !(q > 0 && q < 1) {
+	if !finitePositive(target) {
 		return prefillHold{}, false
 	}
-	measured, ok := bucketQuantile(in.RouterLatency.TTFTBuckets, q)
+	measured, k, ok := holdMeasured(in.RouterLatency, cfg.SLO)
 	if !ok {
 		return prefillHold{}, false
 	}
@@ -132,7 +133,6 @@ func prefillTTFTHold(in domain.AnalyzerInput, cfg *config.ScalingPolicy, rolesBy
 		// Saturated, or missing already: no shrink.
 		return h, true
 	}
-	k := -math.Log(1 - q)
 	from := min(last, running)
 	margin := releaseMargin(cfg)
 	for n := 1; n < running; n++ {
@@ -150,6 +150,26 @@ func prefillTTFTHold(in domain.AnalyzerInput, cfg *config.ScalingPolicy, rolesBy
 		}
 	}
 	return h, true
+}
+
+// holdMeasured is the router's TTFT at slo's TTFT statistic and the factor
+// k of the exponential tail at it: at a percentile q, the histogram's q
+// quantile and -ln(1 - q); at a mean, the sum over the count and 1. ok is
+// false where the statistic is not read.
+func holdMeasured(rl *domain.RouterLatency, slo *config.SLOPolicy) (measured, k float64, ok bool) {
+	if slo.TTFTMean() {
+		if !(rl.TTFTCountRate > 0) {
+			return 0, 0, false
+		}
+		m := rl.TTFTSumRate / rl.TTFTCountRate
+		return m, 1, finitePositive(m)
+	}
+	q := float64(slo.TTFTPercentile()) / 100
+	if !(q > 0 && q < 1) {
+		return 0, 0, false
+	}
+	m, ok := bucketQuantile(rl.TTFTBuckets, q)
+	return m, -math.Log(1 - q), ok
 }
 
 // releaseMargin is the share of the TTFT target a count under the one held

@@ -1085,7 +1085,7 @@ func (a *Analyzer) judge(ctx context.Context, input domain.AnalyzerInput, slo *c
 	if slo.TTFT != nil {
 		p := slo.TTFTPercentile()
 		r := metrics.SLOObjectiveReading{
-			Objective: constants.SLOObjectiveTTFT, Statistic: "p" + strconv.Itoa(p),
+			Objective: constants.SLOObjectiveTTFT, Statistic: slo.TTFTStatistic(),
 			TargetSeconds: slo.TTFT.Target.Seconds(), Observed: math.NaN(), Attainment: math.NaN(),
 			ObjectiveRatio: float64(p) / 100, Requests: math.NaN(),
 		}
@@ -1093,7 +1093,15 @@ func (a *Analyzer) judge(ctx context.Context, input domain.AnalyzerInput, slo *c
 			r.WindowSeconds = rl.WindowSeconds
 			if h, ok := newHistogram(rl.TTFTBuckets); ok {
 				r.Requests = h.total * rl.WindowSeconds
-				if r.Requests >= minSamples(p) {
+				switch {
+				case r.Requests < minSamples(p):
+				case slo.TTFTMean():
+					// A mean of 0 is no reading: it would count as met.
+					if rl.TTFTCountRate > 0 && rl.TTFTSumRate > 0 {
+						r.Observed = rl.TTFTSumRate / rl.TTFTCountRate
+					}
+					r.Attainment, _ = h.fractionWithin(r.TargetSeconds)
+				default:
 					r.Observed = h.quantile(float64(p) / 100)
 					r.Attainment, _ = h.fractionWithin(r.TargetSeconds)
 				}

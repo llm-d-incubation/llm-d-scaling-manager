@@ -399,18 +399,24 @@ func TestControllerReplay_KeepsABoundedNumberOfSLOs(t *testing.T) {
 }
 
 // A plan's targets are carried as far as a controller's policy states them:
-// a TTFT at a whole percentile from p50 to p99, a TPOT as a mean; any other
-// is named as left out, and two plans alike in what is carried share a key.
+// a TTFT as a mean or at a whole percentile from p50 to p99, a TPOT as a
+// mean; any other is named as left out, and two plans alike in what is
+// carried share a key.
 func TestControllerSLOOf(t *testing.T) {
 	got := controllerSLOOf(&ResolvedObjective{Statistic: "p90", Target: 1}, &ResolvedObjective{Statistic: statisticMean, Target: 0.05})
 	require.NotNil(t, got.TTFT)
 	require.NotNil(t, got.TPOT)
 	assert.Empty(t, got.Unstated)
-	odd := controllerSLOOf(&ResolvedObjective{Statistic: statisticMean, Target: 1}, &ResolvedObjective{Statistic: "p90", Target: 0.05})
+	mean := controllerSLOOf(&ResolvedObjective{Statistic: statisticMean, Target: 1}, &ResolvedObjective{Statistic: "p90", Target: 0.05})
+	require.NotNil(t, mean.TTFT, "a TTFT mean is carried")
+	assert.Equal(t, statisticMean, mean.TTFT.Statistic)
+	assert.Nil(t, mean.TPOT)
+	assert.Equal(t, []string{"TPOT p90"}, mean.Unstated)
+	odd := controllerSLOOf(&ResolvedObjective{Statistic: "p99.9", Target: 1}, &ResolvedObjective{Statistic: "p90", Target: 0.05})
 	assert.Nil(t, odd.TTFT)
 	assert.Nil(t, odd.TPOT)
-	assert.Equal(t, []string{"TPOT p90", "TTFT mean"}, odd.Unstated)
-	other := controllerSLOOf(&ResolvedObjective{Statistic: statisticMean, Target: 2}, &ResolvedObjective{Statistic: "p95", Target: 0.07})
+	assert.Equal(t, []string{"TPOT p90", "TTFT p99.9"}, odd.Unstated)
+	other := controllerSLOOf(&ResolvedObjective{Statistic: "p40", Target: 2}, &ResolvedObjective{Statistic: "p95", Target: 0.07})
 	assert.Equal(t, odd.key(), other.key(), "nothing carried: one replay, at the recording's own SLO")
 	assert.NotEqual(t, got.key(), odd.key())
 	none := controllerSLOOf(nil, nil)

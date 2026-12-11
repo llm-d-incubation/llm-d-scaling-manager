@@ -212,7 +212,7 @@ func policyOf(f *answerFlags, st *learnreplay.State, pf *pricedFleet) whatifapi.
 		return p
 	}
 	if t := st.Policy.SLO.TTFT; t != nil {
-		p.TTFT = &whatifapi.PolicyObjective{Statistic: fmt.Sprintf("p%d", st.Policy.SLO.TTFTPercentile()), Seconds: t.Target.Seconds()}
+		p.TTFT = &whatifapi.PolicyObjective{Statistic: st.Policy.SLO.TTFTStatistic(), Seconds: t.Target.Seconds()}
 	}
 	if t := st.Policy.SLO.TPOT; t != nil {
 		p.TPOT = &whatifapi.PolicyObjective{Statistic: "mean", Seconds: t.Target.Seconds()}

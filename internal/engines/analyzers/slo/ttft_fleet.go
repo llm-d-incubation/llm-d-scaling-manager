@@ -245,7 +245,8 @@ func ttftFleet(in ttftInputs, pods int) (whatif.TTFTFleet, []whatif.Flag) {
 	if in.transferHeld && in.decode != nil {
 		flags = append(flags, whatif.TransferHeld)
 	}
-	if in.spread.CV > whatif.PromptCVPeak(float64(in.percent)/100) {
+	// A mean is linear in the prompt: its spread prices no longer prompt.
+	if in.percent > 0 && in.spread.CV > whatif.PromptCVPeak(float64(in.percent)/100) {
 		flags = append(flags, PromptSpreadAbovePeak)
 	}
 	if _, transient := in.routing(); transient && pods == in.pods {
