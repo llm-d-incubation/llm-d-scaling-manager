@@ -2202,7 +2202,7 @@ var heldBy = map[string][]heldTest{
 		{"../saturation", "TestPlannerSwitches_OffFromTheConstructor"},
 		{"../../../signals/itl", "TestReadingsSpread_SpansTheUsableReadings"},
 		{"../../../../cmd/capacity-planner", "TestDecodeFallback_ThePriorStandsInForStackedReadings"},
-		{"../../../../cmd/capacity-planner", "TestDecodeFallback_TheStackedPriorAnchorsOnTheFloor"},
+		{"../../../../cmd/capacity-planner", "TestDecodeFallback_ThePriorAnchorsOnTheFloor"},
 	},
 	slo.SwitchTTFTFallbackBelowFloor: {
 		{"../slo", "TestTTFT_TheFallbackBelowFloorOffFromTheConstructor"},
