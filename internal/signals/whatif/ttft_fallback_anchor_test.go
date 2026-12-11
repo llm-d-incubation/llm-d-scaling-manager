@@ -67,9 +67,10 @@ func TestRateForTTFT_FallbackAnchoredAtTheMeasuredPoint(t *testing.T) {
 	assert.LessOrEqual(t, got.Value, central.Value*(1+1e-9))
 }
 
-// The anchor's upper side: the measurement's ratio up to the measured
-// work, never under 1, back to the band's factor at twice the work; a
-// measurement over the figure raises it.
+// The anchor's upper side, as a factor of the unheld figure: the
+// measurement's ratio up to the measured work, back to the band's factor at
+// twice the work; a measurement over the figure raises it, one under it
+// lowers it (the figure is held down, figureScale).
 func TestFallbackAnchor_UpperFactor(t *testing.T) {
 	const rate = 0.5
 	fl, at := anchoredFallbackFleet(t, rate)
@@ -78,8 +79,9 @@ func TestFallbackAnchor_UpperFactor(t *testing.T) {
 		name           string
 		ratio, x, want float64
 	}{
-		{"model reads high, at the point", 0.8, 1, 1},
-		{"model reads high, under the point", 0.8, 0.5, 1},
+		{"model reads high, at the point", 0.8, 1, 0.8},
+		{"model reads high, under the point", 0.8, 0.5, 0.8},
+		{"model reads high, halfway out", 0.8, 1.5, 0.8 + (f-0.8)/2},
 		{"halfway out", 1, 1.5, 1 + (f-1)/2},
 		{"twice the work", 1, 2, f},
 		{"past twice", 1, 3, f},
@@ -101,4 +103,42 @@ func TestFallbackAnchor_UpperFactor(t *testing.T) {
 	assert.False(t, ok)
 	_, ok = AnchorAt(fl.Prefill, rate, at, 0)
 	assert.False(t, ok)
+}
+
+// A figure that reads high at the measured point is held to the
+// measurement there: at the fleet's operating point the figure is what was
+// measured, its upper side the figure; at twice the work it is its own
+// again. A target at the measurement is met at the measured rate, where
+// the unheld figure meets it only at a lower one (the fixed point: a plan
+// at the SLO the running fleet measured asks for that fleet).
+func TestRateForTTFT_AFigureThatReadsHighIsHeldToTheMeasurement(t *testing.T) {
+	fl, _ := anchoredFallbackFleet(t, 0)
+	top, ok := RateForTTFT(fl.fallbackFleet(), TTFTTarget{Seconds: 1000, Percentile: 0.9}).(Answer)
+	require.True(t, ok)
+	rate := 0.4 * top.Value
+	fl, at := anchoredFallbackFleet(t, rate)
+	measured := 0.7 * at.Seconds
+	a, ok := AnchorAt(fl.Prefill, rate, at, measured)
+	require.True(t, ok)
+	anchored := fl
+	c := *fl.Fallback
+	c.Anchor = &a
+	anchored.Fallback = &c
+
+	there := mustTTFT(t, TTFTAt(anchored, rate, 0.9))
+	assert.InDelta(t, measured, there.Seconds, 1e-9*measured, "held to the measurement at the point")
+	assert.InDelta(t, 1, there.Fallback.HiFactor, 1e-9)
+	assert.Contains(t, there.Flags, FallbackAnchored)
+	far := mustTTFT(t, TTFTAt(anchored, 2*rate, 0.9))
+	unheld := mustTTFT(t, TTFTAt(fl, 2*rate, 0.9))
+	assert.InDelta(t, unheld.Seconds, far.Seconds, 1e-9*unheld.Seconds, "its own figure at twice the work")
+
+	tg := TTFTTarget{Seconds: measured * (1 + 1e-9), Percentile: 0.9}
+	got, ok := RateForTTFT(anchored, tg).(Answer)
+	require.True(t, ok, "%v", RateForTTFT(anchored, tg))
+	assert.True(t, got.HasFlag(FallbackAnchored), "%v", got.Flags)
+	assert.InDelta(t, rate, got.Value, 1e-6*rate, "the measured rate meets the measured TTFT")
+	plain, ok := RateForTTFT(fl.fallbackFleet(), tg).(Answer)
+	require.True(t, ok)
+	assert.Less(t, plain.Value, 0.95*rate, "the unheld figure meets it only lower")
 }

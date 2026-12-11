@@ -190,14 +190,20 @@ type FallbackPrefill struct {
 // anchor-at-the-live-measurement rule. The band's factor is the error of a
 // figure no measurement has checked; where one has, the error there is the
 // measurement's. So at a pod's prefill work at or under the anchor's, the
-// upper side is Ratio, held at 1 at least (a figure is never sized under
-// itself); above it the side returns to the band's factor in a straight
-// line, reached at twice the anchor's work, where the measurement says
-// nothing any more. Above the served peak it widens as before
-// (FallbackAboveServed). The anchor is the caller's to measure (the
-// planner's latest complete bucket, the controller's live cycle); it moves
-// the upper side only, so a figure, its verdict and the rate sized on it
-// read one model.
+// upper side is Ratio; above it the side returns to the band's factor in a
+// straight line, reached at twice the anchor's work, where the measurement
+// says nothing any more. Above the served peak it widens as before
+// (FallbackAboveServed). Where the figure reads high (Ratio under 1), the
+// figure itself is held to the measurement (figureScale): scaled by Ratio
+// at or under the anchor's work, back to itself at twice it, so at the
+// fleet that ran the figure is what was measured and its upper side is the
+// figure. Holding the upper side at the figure instead (as before) sized
+// every count past the measured point on a figure the measurement had
+// refused: replayed on a recorded P/D hour with the SLO at the p95 TTFT
+// measured at the 5 prefill pods that ran (figure 1.5 x measured there),
+// the plan asked for 15. The anchor is the caller's to measure (the
+// planner's bucket, the controller's live cycle); a figure, its verdict and
+// the rate sized on it read one model.
 type FallbackAnchor struct {
 	// Work is the busiest prefill pod's work at the measured point, tokens
 	// a second, as aboveServed reads it: rate x prompt x max(f, 1) over the
@@ -244,14 +250,43 @@ func (fb FallbackPrefill) upperFactor(p Prefill, rate float64) float64 {
 	if a == nil || !(a.Work > 0) || !(a.Ratio > 0) || !Finite(a.Ratio) {
 		return f * above
 	}
-	base := max(a.Ratio, 1)
+	base := a.Ratio
 	full := max(f, base)
-	w, ok := podWork(p, rate)
+	d, ok := fb.anchorReach(p, rate)
 	if !ok {
 		return full * above
 	}
-	d := min(max((w-a.Work)/a.Work, 0), 1)
 	return (base + (full-base)*d) * above
+}
+
+// anchorReach is how far rate on p is past the anchor's work, from 0 at or
+// under it to 1 at twice it; false with no anchor or no pod work.
+func (fb FallbackPrefill) anchorReach(p Prefill, rate float64) (float64, bool) {
+	a := fb.Anchor
+	if a == nil || !(a.Work > 0) {
+		return 0, false
+	}
+	w, ok := podWork(p, rate)
+	if !ok {
+		return 0, false
+	}
+	return min(max((w-a.Work)/a.Work, 0), 1), true
+}
+
+// figureScale is the factor the fallback's figure at rate on p is held to
+// the anchor by (FallbackAnchor): Ratio where it is under 1, at or under the
+// anchor's work, back to 1 in a straight line at twice it; 1 with no anchor,
+// or one the figure reads at or under.
+func (fb FallbackPrefill) figureScale(p Prefill, rate float64) float64 {
+	a := fb.Anchor
+	if a == nil || !(a.Ratio > 0) || !(a.Ratio < 1) {
+		return 1
+	}
+	d, ok := fb.anchorReach(p, rate)
+	if !ok {
+		return 1
+	}
+	return a.Ratio + (1-a.Ratio)*d
 }
 
 // TTFTFallbackBasis is what a TTFT the fallback priced rests on.
@@ -454,7 +489,14 @@ func (fl TTFTFleet) ttftFallbackAt(rate, q float64, u Unanswerable) Result {
 		return fallbackRefused(r, u)
 	}
 	b := fb.band()
+	raw := t.Seconds
 	hi := fb.upperFactor(fl.Prefill, rate)
+	if s := fb.figureScale(fl.Prefill, rate); s < 1 {
+		// Held to the measurement: the figure, and its upper side as a
+		// factor of it.
+		t.Seconds, hi = raw*s, hi/s
+		t.Flags = addFlags(t.Flags, FallbackAnchored)
+	}
 	t.Flags = fb.fallbackFlags(t.Flags, u)
 	if fb.aboveServed(fl.Prefill, rate) > 1 {
 		t.Flags = addFlags(t.Flags, FallbackAboveServed)
@@ -500,20 +542,28 @@ func (fl TTFTFleet) rateFallback(t TTFTTarget, u Unanswerable) Result {
 }
 
 // rateFallbackAnchored is rateFallback with an anchor (FallbackAnchor): the
-// largest rate, at or under the one the figure itself meets the target at,
-// whose figure times the upper factor there (upperFactor) meets it. The
-// factor moves with the rate, so the rate is bisected on it.
+// largest rate whose figure times the upper factor there (upperFactor)
+// meets the target. The factor moves with the rate, so the rate is bisected
+// on it, under the one the figure meets the target at times the anchor's
+// least factor: the figure itself, or where it reads high (Ratio under 1)
+// the figure held down to the measurement, whose own floor may sit over the
+// target where the held one meets it.
 func (fl TTFTFleet) rateFallbackAnchored(t TTFTTarget, u Unanswerable) Result {
 	fb := *fl.Fallback
-	c, ok := RateForTTFT(fl.fallbackFleet(), t).(Answer)
+	holds := func(rate float64) bool {
+		tt, ok := TTFTAt(fl.fallbackFleet(), rate, t.Percentile).(TTFT)
+		return ok && tt.Seconds*fb.upperFactor(fl.Prefill, rate) <= t.Seconds
+	}
+	held := t
+	if r := fb.Anchor.Ratio; r < 1 {
+		held.Seconds = t.Seconds / r
+	}
+	c, ok := RateForTTFT(fl.fallbackFleet(), held).(Answer)
 	if !ok || !(c.Value > 0) {
 		return fl.rateFallbackCentral(t, u, refuse(TargetBelowFloor,
 			fmt.Sprintf("target %.4g s: no rate meets it on the fallback", t.Seconds)))
 	}
-	lo, _ := bisectRate(c.Value, func(rate float64) bool {
-		tt, ok := TTFTAt(fl.fallbackFleet(), rate, t.Percentile).(TTFT)
-		return ok && tt.Seconds*fb.upperFactor(fl.Prefill, rate) <= t.Seconds
-	})
+	lo, _ := bisectRate(c.Value, holds)
 	if !(lo > 0) {
 		return fl.rateFallbackCentral(t, u, refuse(TargetBelowFloor,
 			fmt.Sprintf("target %.4g s: no rate meets it on the anchored fallback's upper side", t.Seconds)))
