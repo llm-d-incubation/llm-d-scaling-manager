@@ -1952,9 +1952,11 @@ func (o *operatingTTFT) decodeNote() string {
 
 // fleetRate is question 1's fleet row: the smaller of the roles' rates and
 // the operating point of the lower knee. decode is nil when no TPOT was
-// asked and decode's knee prices (kneeRefusal); hold is then what decode's
-// knee holds the fleet under (holdFor), and the operating point is
-// headroom times the lower of it and the TTFT's knee. The TTFT's knee holds
+// asked and decode's knee prices (kneeRefusal). hold is what decode's knee
+// holds the fleet under (holdFor), with a TPOT asked or not, and the
+// operating point is headroom times the lower of it and the TTFT's knee:
+// decode's own rate is capped at headroom times its point knee, and the
+// hold at its banded safe edge. The TTFT's knee holds
 // decode's only where the TTFT prices decode's part on the line: on the
 // decode engine's measured TTFT (whatif.DecodeEngineMeasured) it is
 // prefill's alone, and without decode's knee nothing would hold the fleet
@@ -1982,7 +1984,10 @@ func fleetRate(q ttftQuestion, headroom float64, decode whatif.Result, hold deco
 	// band is decode's calibrated band (decodeHold.band), carried with its
 	// flags so the fleet's figure shows the knee's uncertainty.
 	var band *whatif.FallbackBand
-	if !decodePriced && hold.set {
+	// The hold applies with a TPOT asked too: decode's rate is capped at
+	// headroom times the point knee (RateForTPOT), over headroom times the
+	// band's safe edge where the band reaches under the point.
+	if hold.set && hold.refused == nil {
 		binds := headroom*hold.rate < bounds[0].rate
 		if binds {
 			bounds[0].rate = headroom * hold.rate

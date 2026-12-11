@@ -1092,12 +1092,13 @@ func TestFleetRate(t *testing.T) {
 		{"the cap", nil, decodeHold{}, ttft(9.5, 10), 8.5, []string{"operating-point cap"}},
 		{"decode", decode, decodeHold{}, ttft(9.5, 20), 9, []string{"decode TPOT"}},
 		{"a tie", nil, decodeHold{}, ttft(8.5, 10), 8.5, []string{"operating-point cap", "TTFT p95, end to end"}},
-		// No TPOT asked: a decode knee under the TTFT's knee lowers the cap
-		// (the TTFT priced decode's part on the measured TTFT); one above it,
-		// or a TPOT asked, leaves the cap as it was.
+		// A decode knee under the TTFT's knee lowers the cap (the TTFT priced
+		// decode's part on the measured TTFT), with a TPOT asked or not; one
+		// above it leaves the cap as it was.
 		{"decode's knee", nil, prior(5), ttft(9.5, 10), 4.25, []string{"operating-point cap"}},
 		{"decode's knee above", nil, prior(20), ttft(9.5, 10), 8.5, []string{"operating-point cap"}},
-		{"a TPOT asked", decode, prior(5), ttft(9.5, 20), 9, []string{"decode TPOT"}},
+		{"a TPOT asked", decode, prior(5), ttft(9.5, 20), 4.25, []string{"operating-point cap"}},
+		{"a TPOT asked, decode's knee above", decode, prior(20), ttft(9.5, 20), 9, []string{"decode TPOT"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got, ok := fleetRate(q, 0.85, c.decode, c.hold, c.ttft).(whatif.Answer)
@@ -1109,7 +1110,7 @@ func TestFleetRate(t *testing.T) {
 			}
 			assert.Equal(t, c.by, by)
 			assert.True(t, got.HasFlag(whatif.UnvalidatedTTFT))
-			assert.Equal(t, c.name == "decode's knee", got.HasFlag(whatif.DecodeClassPrior), "the knee's flags where it binds")
+			assert.Equal(t, c.name == "decode's knee" || c.name == "a TPOT asked", got.HasFlag(whatif.DecodeClassPrior), "the knee's flags where it binds")
 		})
 	}
 	u := whatif.Unanswerable{Reason: whatif.NoLine}

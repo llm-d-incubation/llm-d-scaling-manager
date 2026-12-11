@@ -149,9 +149,23 @@ func firstRefusal(points []Point, fallback whatif.Result) whatif.Result {
 	return fallback
 }
 
+// capKnee is the knee the operating-point cap is headroom times: the lower
+// knee, decode's read at its resampled band's lower edge where that is a
+// finite positive rate under its point, as the fleet's limit holds a fleet
+// at decode's safe edge (the planner's fleetRate). A band with no such edge
+// leaves decode's point: the limit is then held as under a refused knee,
+// which the cap does not price.
+func (cs *curveSet) capKnee() float64 {
+	k := cs.lowerKnee
+	if a, ok := cs.decodeKnee.(whatif.Answer); ok && a.Band != nil && whatif.Finite(a.Band.Lo) && a.Band.Lo > 0 {
+		k = min(k, a.Band.Lo)
+	}
+	return k
+}
+
 // markers are a curve set's markers at headroom: the cap is headroom times the
-// lower knee, as the CLI's fleet row caps it, and the refused knee's refusal
-// where one is (capRefused).
+// lower knee at decode's safe edge (capKnee), as the CLI's fleet row caps
+// it, and the refused knee's refusal where one is (capRefused).
 func (cs *curveSet) markers(headroom float64) Markers {
 	m := Markers{}
 	pk, dk := figureOf(cs.prefillKnee, unitRate, false), figureOf(cs.decodeKnee, unitRate, false)
@@ -161,7 +175,7 @@ func (cs *curveSet) markers(headroom float64) Markers {
 		c := noFloor(cs.capRefused)
 		m.OperatingCap = &c
 	case cs.kneeOK:
-		m.OperatingCap = &Figure{Value: ptr(headroom * cs.lowerKnee), Unit: unitRate}
+		m.OperatingCap = &Figure{Value: ptr(headroom * cs.capKnee()), Unit: unitRate}
 	default:
 		c := noFloor(cs.prefillKnee)
 		m.OperatingCap = &c

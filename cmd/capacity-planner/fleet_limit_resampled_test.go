@@ -98,3 +98,38 @@ func TestFleetLimitHoldsAResampledKneeUnderAScale(t *testing.T) {
 		}
 	}
 }
+
+// A fleet asked a loose TPOT is held at headroom times decode's banded safe
+// edge, as one asked none is: decode's own rate is capped at headroom times
+// its point knee (RateForTPOT), and before, that cap was all that held the
+// fleet with a TPOT asked, so it read 0.85 times the point (9.061 r/s on
+// one decode pod at a scale of 2) where the hold is 0.85 times the band's
+// lower edge (8.955 r/s).
+func TestFleetLimitWithATPOTHoldsAtTheBandsSafeEdge(t *testing.T) {
+	const headroom, ttft, tpot = 0.85, 1000.0, 1.0
+	pricer := recordingPricer(t, "ttft-staircase-b-on")
+	for _, d := range []int{1, 3} {
+		for _, s := range []float64{0, 2} {
+			t.Run(fmt.Sprintf("decode %d scale %g", d, s), func(t *testing.T) {
+				fl, err := pricer.Fleet(whatifapi.Knobs{Headroom: headroom, Prefill: 400, Decode: d, TPOTScale: s,
+					Assume: whatifapi.Assume{A: fp(0.02), VP: fp(1e9)}})
+				require.NoError(t, err)
+				own, ok := fl.DecodeKnee().(whatif.Answer)
+				require.True(t, ok, "%+v", fl.DecodeKnee())
+				require.NotNil(t, own.Band, "the knee is banded over the line's resamples")
+				safe := kneeSafeEdge(t, own)
+				require.Less(t, safe, own.Value, "a resampled lower edge under the point")
+				ls := fl.Limits(ttft, tpot, headroom)
+				dr, ok := ls.Decode.(whatif.Answer)
+				require.True(t, ok, "decode at a 1 s TPOT: %+v", ls.Decode)
+				t.Logf("decode %.6g r/s, knee %.6g, safe edge %.6g", dr.Value, own.Value, safe)
+				_, _, plain := fl.PlainLimits(ttft, tpot, headroom)
+				for name, r := range map[string]whatif.Result{"limits": ls.Fleet, "plain": plain} {
+					a, ok := r.(whatif.Answer)
+					require.True(t, ok, "%s: %+v", name, r)
+					assert.LessOrEqual(t, a.Value, headroom*safe*(1+1e-9), "%s: %.6g r/s over headroom times the safe edge %.6g", name, a.Value, headroom*safe)
+				}
+			})
+		}
+	}
+}
