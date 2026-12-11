@@ -1055,7 +1055,7 @@ func RateForTPOT(d Decode, q RateQuery) Result {
 	if clamped {
 		below = p.belowBand
 	}
-	knee := d.kneeRate()
+	knee, kneeBy := d.kneeBound()
 	// The target sets the fill on the scaled steps (the latency); the rate
 	// that fill carries is read on the steps capacity is read on, so a
 	// scale under 1 never reads a rate past the knee it is held to.
@@ -1067,11 +1067,25 @@ func RateForTPOT(d Decode, q RateQuery) Result {
 	// A headroom of 1 is no cap: the knee bounds the rate, and the
 	// operating point is not named (NotSeen). The cap is given first, so on
 	// a tie it is named first and the rate stays the one the target set.
+	// The knee is given last: the target's fill k_full carries the slots'
+	// knee, but a resource row can set the knee under it (kneeBound), and
+	// at a headroom of 1 nothing else holds the rate there. On a tie the
+	// rate stays the target's.
 	op := NotSeen(BoundOperatingPoint)
 	if q.Headroom < 1 {
 		op.Value = q.Headroom * knee
 	}
-	if m := LeastOf(op, Limit{By: by[0], Value: rate}); m.By == BoundOperatingPoint {
+	m := LeastOf(op, Limit{By: by[0], Value: rate}, Limit{By: kneeBy[0], Value: knee})
+	switch {
+	case m.Value < rate && m.By != BoundOperatingPoint:
+		// The knee under the target's rate: the fill its rate holds
+		// (saturationFill), the slots' own where they set it.
+		rate, k, by = knee, d.saturationFill(), m.BoundBy
+		below = d.seenFill(k) < d.Band.Lo
+		if k == p.fill {
+			below = p.belowBand
+		}
+	case m.By == BoundOperatingPoint:
 		// A cap under the rate sets it alone; one equal to it is a tie, and
 		// both are named.
 		if len(m.BoundBy) == 1 {

@@ -91,3 +91,36 @@ func TestKneeRate_AScaleUnderOneNamesTheUnscaledBound(t *testing.T) {
 		t.Errorf("bound by %v, want the unscaled knee's %v", k.Basis.BoundBy, base.Basis.BoundBy)
 	}
 }
+
+// At a headroom of 1 the rate a TPOT target allows is held to the knee where
+// a resource row sets the knee under the slots': a target met past k_full
+// reads the slots' rate there, twice the cpu row's knee, and nothing else
+// held it. The answer is the knee's, named by the row, at the fill the
+// knee's rate holds; the target's own rate stays Basis.Uncapped.
+func TestRateForTPOT_AtHeadroomOneHeldToAResourceKnee(t *testing.T) {
+	for _, n := range []int{1, 3} {
+		t.Run(fmt.Sprintf("%d replicas", n), func(t *testing.T) {
+			d := olsSweep()
+			d.Replicas = n
+			base := mustAnswer(t, KneeRate(d))
+			d.Resources = []ResourceModel{cpuRow(0.5*base.Value, n)}
+			knee := mustAnswer(t, KneeRate(d))
+			if !slices.Equal(knee.Basis.BoundBy, []Bound{BoundCPU}) {
+				t.Fatalf("knee by %v, want cpu", knee.Basis.BoundBy)
+			}
+			target := 2 * d.Line.ITLAt(d.full().fill)
+			a := mustAnswer(t, RateForTPOT(d, RateQuery{Target: TPOTTarget{Seconds: target}, Headroom: 1}))
+			if a.Value > knee.Value*(1+1e-12) {
+				t.Errorf("rate %.6g r/s, past the knee %.6g r/s [cpu]", a.Value, knee.Value)
+			}
+			near(t, "rate", a.Value, knee.Value, 1e-9*knee.Value)
+			if !slices.Equal(a.Basis.BoundBy, []Bound{BoundCPU}) {
+				t.Errorf("bound by %v, want cpu", a.Basis.BoundBy)
+			}
+			near(t, "fill at the knee's rate", a.Basis.Fill, d.saturationFill(), 1e-12)
+			if !(a.Basis.Uncapped > knee.Value) {
+				t.Errorf("uncapped %.6g r/s, want the target's own rate past the knee %.6g", a.Basis.Uncapped, knee.Value)
+			}
+		})
+	}
+}
