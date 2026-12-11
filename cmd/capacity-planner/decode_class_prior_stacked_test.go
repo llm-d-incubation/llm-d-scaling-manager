@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/engines/analyzers/learnreplay"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/capacity"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/itl"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
 )
@@ -66,9 +67,12 @@ func TestDecodeFallback_ThePriorStandsInForStackedReadings(t *testing.T) {
 	assert.Nil(t, vs[0].prior, "spread over %.2f of fill: not stacked", itl.ReadingsSpread(d.Readings.All))
 }
 
-// Where no reading has a fill, the stacked prior is anchored on the floor
-// read below the band.
-func TestDecodeFallback_TheStackedPriorAnchorsOnTheFloor(t *testing.T) {
+// Where no reading has a fill (a window that read decode's floor below the
+// band and nothing else: NoLine), the prior is anchored on that floor, with
+// the stacked switch on or off: decode is priced, flagged DecodeClassPrior,
+// within the prior's band, and its words say it runs through the floor. The
+// planner always answers.
+func TestDecodeFallback_ThePriorAnchorsOnTheFloor(t *testing.T) {
 	classTables(t, nil, []whatif.DecodePrior{{Cell: "", Ratio: 3, Rate: whatif.FallbackBand{Factor: 2.2, Clusters: 6}}})
 	for _, stacked := range []bool{false, true} {
 		st := stackedState(stacked)
@@ -79,12 +83,61 @@ func TestDecodeFallback_TheStackedPriorAnchorsOnTheFloor(t *testing.T) {
 		d.BelowBandFill, d.BelowBandITL = 0.08, 0.0136
 		vs, err := (&answerFlags{}).decodeVariants(st)
 		require.NoError(t, err)
-		if !stacked {
-			assert.Nil(t, vs[0].prior, "off: no reading to anchor the prior on")
-			continue
-		}
-		require.NotNil(t, vs[0].prior)
-		assert.Equal(t, itl.Observation{K: 0.08, ITLSec: 0.0136}, vs[0].priorAnchor)
-		assert.InDelta(t, 0.0136, vs[0].decode.Line.ITLAt(0.08), 1e-12, "the line runs through the floor")
+		pv := vs[0]
+		require.NotNil(t, pv.prior, "stacked %v: the floor anchors the prior", stacked)
+		assert.Equal(t, itl.Observation{K: 0.08, ITLSec: 0.0136}, pv.priorAnchor)
+		assert.InDelta(t, 0.0136, pv.decode.Line.ITLAt(0.08), 1e-12, "the line runs through the floor")
+		assert.InDelta(t, 3, pv.decode.Line.A/pv.decode.Line.B, 1e-9, "the class's ratio")
+		a, ok := pv.qualify(rateAt(pv, 20)).(whatif.Answer)
+		require.True(t, ok, "stacked %v: decode is priced", stacked)
+		assert.True(t, slices.Contains(a.Flags, whatif.DecodeClassPrior), "flags %v", a.Flags)
+		assert.Contains(t, pv.fallbackWords(), "through the floor read below the band")
 	}
+}
+
+// A window that read no ITL at a fill at all, neither a reading nor a
+// floor, but measured its requests' TPOT, is priced on the prior through
+// that TPOT's floor put at fill 0, where its engine config was read: the
+// line lies at or above the true one, its band widened by the line's rise
+// to a full cache. With no engine config it stays unpriced (the day plan
+// answers it at the bound).
+func TestDecodeFallback_NoReadingPricesThePriorOnTheMeasuredTPOT(t *testing.T) {
+	classTables(t, nil, []whatif.DecodePrior{{Cell: "", Ratio: 3, Rate: whatif.FallbackBand{Factor: 2.2, Clusters: 6}}})
+	state := func(params bool) *learnreplay.State {
+		st := stackedState(false)
+		d := &st.Variants[0]
+		d.Readings.All = nil
+		if params {
+			d.Params = &capacity.EngineParams{}
+		}
+		// Twelve cycles' TPOT, 12 ms to 23 ms a token: the floor is the
+		// second least, 13 ms (itl.BelowBandQuantile of twelve).
+		for i := range 12 {
+			st.TPOTWindows = append(st.TPOTWindows, whatif.TPOTWindow{Sum: float64(100 * (12 + i)), Count: 100 * 1000})
+		}
+		return st
+	}
+	require.InDelta(t, 0.013, measuredTPOTFloor(state(true)), 1e-12)
+
+	none, err := (&answerFlags{}).decodeVariants(state(false))
+	require.NoError(t, err)
+	assert.Nil(t, none[0].prior, "no engine config: no class to read a prior for")
+	_, refused := none[0].qualify(rateAt(none[0], 20)).(whatif.Unanswerable)
+	assert.True(t, refused)
+
+	vs, err := (&answerFlags{}).decodeVariants(state(true))
+	require.NoError(t, err)
+	pv := vs[0]
+	require.NotNil(t, pv.prior)
+	assert.True(t, pv.priorOnTPOT)
+	assert.False(t, pv.priorOnFloor)
+	assert.Equal(t, itl.Observation{ITLSec: 0.013}, pv.priorAnchor)
+	assert.InDelta(t, 0.013, pv.decode.Line.B, 1e-12, "the measured floor at fill 0")
+	assert.InDelta(t, 3, pv.decode.Line.A/pv.decode.Line.B, 1e-9, "the class's ratio")
+	require.NotNil(t, pv.decodeBand)
+	assert.InDelta(t, 2.2*4, pv.decodeBand.Factor, 1e-9, "widened by 1 + ratio")
+	a, ok := pv.qualify(rateAt(pv, 20)).(whatif.Answer)
+	require.True(t, ok, "decode is priced")
+	assert.True(t, slices.Contains(a.Flags, whatif.DecodeClassPrior), "flags %v", a.Flags)
+	assert.Contains(t, pv.fallbackWords(), "the measured TPOT's floor")
 }

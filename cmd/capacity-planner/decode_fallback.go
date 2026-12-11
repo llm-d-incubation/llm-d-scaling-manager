@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/domain"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/engines/analyzers/learnreplay"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/itl"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
 )
@@ -32,13 +33,28 @@ import (
 // stacked (saturation.SwitchDecodeClassPriorStacked) a window whose readings
 // stack at one fill (itl.ReadingsSpread under itl.FallbackStackedSpread)
 // is not such evidence: their spread says nothing of a slope, so the prior
-// stands in there too, anchored on the floor below the band where no
-// reading gives an anchor (whatif.DecodeClassPriorLineOr).
+// stands in there too. Wherever no reading gives an anchor -- a cold start
+// that read none, or readings stacked at one fill -- the prior runs through
+// the floor read below the band (whatif.DecodeClassPriorLineOr), so that a
+// decode whose window read its floor and nothing else is still priced,
+// flagged, within the prior's band: the planner always answers.
+//
+// A window that read no ITL at a fill at all -- not a reading, not a floor:
+// a decode that ran its sequences too short, or too few, for the tracker
+// to read one -- still measured its requests' TPOT (tpotFloor,
+// measuredTPOTFloor). Where its engine config was read (vs.Params) the
+// prior runs through that floor put at fill 0: each reading is at some
+// fill, and the line through it at fill 0 lies at or above the variant's
+// own at every fill, the safe end. The band is the prior's, widened by the
+// line's rise from empty to full (1 + Ratio), the fill the TPOT was
+// measured at being unknown. With no engine config there is no class to
+// read a prior for, and the bucket is answered at the bound
+// (whatifapi's answerRefusedBucket).
 //
 // A line the caller stated B for (--assume-itl-b) is priced as stated, an
 // aggregated variant's line carries the prefill it interleaves and is left
 // as it is, and a variant whose window reads no line either stays refused.
-func (pv *pricedVariant) applyFallbackLine(fallback, byClass, classPrior, stacked bool) {
+func (pv *pricedVariant) applyFallbackLine(fallback, byClass, classPrior, stacked bool, tpotFloor float64) {
 	vs := &pv.state
 	switch {
 	case domain.CanonicalRole(vs.Role) != domain.RoleDecode, pv.itlB.Applied:
@@ -70,17 +86,50 @@ func (pv *pricedVariant) applyFallbackLine(fallback, byClass, classPrior, stacke
 	// Its Ratio pooled over the windows a seed carried (C39), as the
 	// controller's (saturation.SaturationAnalyzer.PooledClassPrior).
 	p, _ = whatif.PooledDecodePrior(p, vs.PriorWindows, vs.Hardware, vs.PriorRun)
-	m, anchor, ok := whatif.DecodeClassPriorLine(p, vs.Readings.All)
-	if !ok && stacked {
-		m, anchor, ok = whatif.DecodeClassPriorLineOr(p, vs.Readings.All, itl.Observation{K: vs.BelowBandFill, ITLSec: vs.BelowBandITL})
+	// Where the readings give no anchor (a cold start that read none), the
+	// prior runs through the floor read below the band: the planner always
+	// answers, and the floor is the variant's own measurement.
+	m, anchor, ok := whatif.DecodeClassPriorLineOr(p, vs.Readings.All, itl.Observation{K: vs.BelowBandFill, ITLSec: vs.BelowBandITL})
+	onTPOT := false
+	if !ok && vs.Params != nil {
+		anchor = itl.Observation{ITLSec: tpotFloor}
+		m, ok = itl.PriorLine(p.Ratio, anchor)
+		onTPOT = ok
 	}
 	if !ok {
 		return
 	}
 	pv.onLine(m)
 	pv.prior, pv.priorAnchor, pv.priorStacked = &p, anchor, stacked
+	_, _, fromReadings := whatif.DecodeClassPriorLine(p, vs.Readings.All)
+	pv.priorOnFloor, pv.priorOnTPOT = !fromReadings && !onTPOT, onTPOT
 	b := p.Rate
+	if onTPOT {
+		b.Factor *= 1 + p.Ratio
+	}
 	pv.decodeBand = &b
+}
+
+// measuredTPOTFloor is the floor of the per-request TPOT st's window
+// measured, in seconds: the itl.BelowBandFloor of each cycle's mean, read
+// off the router's windows, else the decode engines' (as
+// learnreplay.State.TPOTWindows falls back). A TPOT is the mean ITL of a
+// request's decode, so its low quantile is an upper bound on the engine's
+// floor, as the floor below the band is. 0 with fewer than
+// itl.BelowBandMinReadings windows that counted a request.
+func measuredTPOTFloor(st *learnreplay.State) float64 {
+	for _, ws := range [][]whatif.TPOTWindow{st.TPOTWindows, st.EngineTPOTWindows} {
+		means := make([]float64, 0, len(ws))
+		for _, w := range ws {
+			if w.Count > 0 && w.Sum > 0 && whatif.Finite(w.Sum/w.Count) {
+				means = append(means, w.Sum/w.Count)
+			}
+		}
+		if f := itl.BelowBandFloor(means); f > 0 {
+			return f
+		}
+	}
+	return 0
 }
 
 // onLine puts the variant on line m, a line its tracker did not fit
@@ -110,9 +159,17 @@ func (pv pricedVariant) fallbackWords() string {
 		if pv.priorStacked {
 			why = fmt.Sprintf("the readings stack at one fill (spread under %.2f), so the fallback line reads no slope", itl.FallbackStackedSpread)
 		}
-		return fmt.Sprintf("decode line B %s, slope %s per unit of fill, from the class prior (%s, slope over intercept %.3g) through the latest readings (%s at fill %.2f); "+
+		through := "the latest readings"
+		switch {
+		case pv.priorOnFloor:
+			through = "the floor read below the band"
+		case pv.priorOnTPOT:
+			why = "the window read no ITL at a fill, so the line runs through the floor of the TPOT it measured, put at fill 0, and the band is widened by the line's rise to a full cache"
+			through = "the measured TPOT's floor"
+		}
+		return fmt.Sprintf("decode line B %s, slope %s per unit of fill, from the class prior (%s, slope over intercept %.3g) through %s (%s at fill %.2f); "+
 			"%s; every decode figure on it is provisional, within %s",
-			ms(pv.state.Line.B), ms(pv.state.Line.A), cell, p.Ratio, ms(pv.priorAnchor.ITLSec), pv.priorAnchor.K, why, band.Words())
+			ms(pv.state.Line.B), ms(pv.state.Line.A), cell, p.Ratio, through, ms(pv.priorAnchor.ITLSec), pv.priorAnchor.K, why, band.Words())
 	}
 	f := pv.fallback
 	if f == nil {

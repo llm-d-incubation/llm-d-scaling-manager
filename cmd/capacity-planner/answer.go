@@ -849,6 +849,14 @@ type pricedVariant struct {
 	// refused on readings stacked at one fill
 	// (saturation.SwitchDecodeClassPriorStacked).
 	priorStacked bool
+	// priorOnFloor says the prior's line runs through the floor read below
+	// the band, the readings giving no anchor.
+	priorOnFloor bool
+	// priorOnTPOT says the window read no ITL at a fill at all, and the
+	// prior's line runs through the floor of the per-request TPOT it
+	// measured, put at fill 0 (measuredTPOTFloor); its band is widened by
+	// the line's rise over the whole fill.
+	priorOnTPOT bool
 	// decodeBand is the band a figure on the fallback line or the prior
 	// carries where it was chosen by class (whatif.Basis.DecodeBand), nil
 	// for whatif.DecodeFallbackBand.
@@ -986,7 +994,7 @@ func (f *answerFlags) decodeVariants(st *learnreplay.State) ([]pricedVariant, er
 			api: f.hintSource() == hintAPIRecording || f.hintSource() == hintAPIPrometheus, always: st.AlwaysAnswer}
 		f.assumeIntercept(&pv)
 		if st.DecodeFallbackLine || st.DecodeClassPrior {
-			pv.applyFallbackLine(st.DecodeFallbackLine, st.DecodeFallbackBandByClass, st.DecodeClassPrior, st.DecodeClassPriorStacked)
+			pv.applyFallbackLine(st.DecodeFallbackLine, st.DecodeFallbackBandByClass, st.DecodeClassPrior, st.DecodeClassPriorStacked, measuredTPOTFloor(st))
 		}
 		vs = pv.state
 		il, ol := vs.Shape.InputTokens, vs.Shape.OutputTokens
