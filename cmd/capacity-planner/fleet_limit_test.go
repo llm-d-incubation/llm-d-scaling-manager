@@ -171,7 +171,11 @@ func TestFleetLimitHoldsANoTPOTFleetUnderTheDecodeKnee(t *testing.T) {
 			assert.Contains(t, a.Basis.BoundBy, whatif.BoundOperatingPoint, "decode %d %s", d, name)
 			assert.True(t, a.HasFlag(whatif.DecodeClassPrior), "decode %d %s: the prior bounds it", d, name)
 			assert.True(t, a.HasFlag(whatif.DecodeEngineMeasured), "decode %d %s", d, name)
+			// Held at the point, the prior's calibrated band rides along
+			// so the fleet's figure shows the knee's uncertainty.
+			assert.Equal(t, k.Basis.DecodeBand, a.Basis.DecodeBand, "decode %d %s: the prior's band", d, name)
 		}
+		require.NotNil(t, k.Basis.DecodeBand, "decode %d: the prior's knee carries its class band", d)
 		if p, ok := pre.(whatif.Answer); assert.True(t, ok) {
 			assert.Greater(t, p.Value, headroom*k.Value, "decode %d: prefill alone would carry more", d)
 		}

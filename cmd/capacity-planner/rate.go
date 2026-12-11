@@ -290,6 +290,15 @@ type decodeHold struct {
 	rate float64
 	// flags are the knee's, or the refusal's it stands in for.
 	flags []whatif.Flag
+	// band is the calibrated band of a knee on the class prior or the
+	// fallback line where the planner chose it by class
+	// (whatif.Basis.DecodeBand); nil otherwise. The hold stays at the
+	// point (its rate): the band is not applied, which would about double
+	// the decode a plan asks, and a stable window never scales down. It is
+	// carried to the fleet's answer so the wire shows the knee's
+	// uncertainty (the figure's estimate band, with DecodeClassPrior or
+	// DecodeFallbackLine).
+	band *whatif.FallbackBand
 	// set says a decode variant holds the fleet at rate.
 	set bool
 	// answered says rate stands in for a knee refused or read at no
@@ -333,7 +342,7 @@ func kneeHold(k whatif.Result, served float64) decodeHold {
 		if b := a.Band; b != nil && whatif.Finite(b.Lo) && b.Lo > 0 && b.Lo < v {
 			v = b.Lo
 		}
-		return decodeHold{rate: v, flags: a.Flags, set: true}
+		return decodeHold{rate: v, flags: a.Flags, set: true, band: a.Basis.DecodeBand}
 	}
 	u, ok := k.(whatif.Unanswerable)
 	if !ok {

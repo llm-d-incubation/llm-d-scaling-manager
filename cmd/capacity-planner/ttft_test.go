@@ -1134,6 +1134,21 @@ func TestFleetRateHoldsAtTheKneesSafeEdge(t *testing.T) {
 	assert.Equal(t, 2.0, got.Value, "headroom times the safe edge")
 	assert.True(t, got.HasFlag(whatif.DecodeClassPrior))
 
+	// A knee on the class prior carries no resample band: the fleet is held
+	// at the point, not at the calibrated band's lower edge, and the band
+	// rides on the fleet's answer so its figure shows the uncertainty.
+	cls := whatif.FallbackBand{Factor: 2.2, Clusters: 6}
+	prior := whatif.Answer{Value: 5, Flags: []whatif.Flag{whatif.DecodeClassPrior}, Basis: whatif.Basis{DecodeBand: &cls}}
+	got, ok = fleetRate(q, 0.5, nil, kneeHold(prior, 0), ttft).(whatif.Answer)
+	require.True(t, ok)
+	assert.Equal(t, 2.5, got.Value, "headroom times the point, the band not applied")
+	if assert.NotNil(t, got.Basis.DecodeBand) {
+		assert.Equal(t, 2.2, got.Basis.DecodeBand.Factor)
+	}
+	got, ok = fleetRate(q, 0.5, nil, kneeHold(whatif.Answer{Value: 50, Basis: prior.Basis, Flags: prior.Flags}, 0), ttft).(whatif.Answer)
+	require.True(t, ok)
+	assert.Nil(t, got.Basis.DecodeBand, "a hold that does not bind says nothing of decode")
+
 	for name, c := range map[string]struct {
 		knee   whatif.Result
 		served float64

@@ -1977,6 +1977,9 @@ func fleetRate(q ttftQuestion, headroom float64, decode whatif.Result, hold deco
 	bounds := []bound{{headroom * t.Basis.TTFT.KneeRate, whatif.BoundOperatingPoint},
 		{t.Value, whatif.Bound(q.label() + ", end to end")}}
 	flags := slices.Clone(t.Flags)
+	// band is decode's calibrated band (decodeHold.band), carried with its
+	// flags so the fleet's figure shows the knee's uncertainty.
+	var band *whatif.FallbackBand
 	if !decodePriced && hold.set {
 		binds := headroom*hold.rate < bounds[0].rate
 		if binds {
@@ -1988,6 +1991,7 @@ func fleetRate(q ttftQuestion, headroom float64, decode whatif.Result, hold deco
 					flags = append(flags, fl)
 				}
 			}
+			band = hold.band
 		}
 	}
 	if decodePriced {
@@ -1997,12 +2001,17 @@ func fleetRate(q ttftQuestion, headroom float64, decode whatif.Result, hold deco
 				flags = append(flags, fl)
 			}
 		}
+		band = d.Basis.DecodeBand
 	}
 	lowest := bounds[0].rate
 	for _, b := range bounds[1:] {
 		lowest = min(lowest, b.rate)
 	}
 	a := whatif.Answer{Value: lowest, Flags: flags}
+	if band != nil {
+		b := *band
+		a.Basis.DecodeBand = &b
+	}
 	for _, b := range bounds {
 		if b.rate == lowest {
 			a.Basis.BoundBy = append(a.Basis.BoundBy, b.by)
