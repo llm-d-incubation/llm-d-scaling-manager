@@ -371,14 +371,19 @@ func TestDayPlanNoTPOTHoldsDecodeUnderItsKnee(t *testing.T) {
 
 // A decode pinned on the default intercept is priced on its class prior
 // (the fallback line and the gate on the slope's error off, the prior on),
-// where it was refused and every bucket answered at the bound: on the
-// b-off staircase, with a TPOT and without, no decode term is refused, no
-// bucket is answered at the bound for want of a decode rule, and no bucket
-// asks fewer decode pods than the same plan on the recording's own line.
+// where it was refused and every bucket answered at the bound: on
+// ttft-three-pods asked a TPOT, and on the b-off staircase with a TPOT and
+// without, no decode term is refused, no bucket is answered at the bound
+// for want of a decode rule, and no bucket asks fewer decode pods than the
+// same plan on the recording's own line. On three-pods the bucket's TPOT
+// anchor (Knobs.TPOTScale) held the prior's line, 8.7 times the TPOT
+// measured at the 3 pods that ran, to about a quarter of its steps, and the
+// knee rose by the inverse: 18:45 asked 1 decode pod where the default line
+// asks 3. A scale moves the latency, never the knee (whatif.Decode.KneeCap).
 // The refusal with the prior off is TestDayPlanUnpricedDecodeSizesNothing's.
 func TestDayPlanPinnedDecodeOnThePrior(t *testing.T) {
 	for _, c := range []struct{ recording, tpot string }{
-		{"ttft-staircase-b-off", "30ms"}, {"ttft-staircase-b-off", "none"},
+		{"ttft-three-pods", "30ms"}, {"ttft-staircase-b-off", "30ms"}, {"ttft-staircase-b-off", "none"},
 	} {
 		t.Run(c.recording+"/"+c.tpot, func(t *testing.T) {
 			args := []string{"--recording", stair(c.recording), "--assume-a", "20ms", "--ttft", "2s@p90", "--tpot", c.tpot}

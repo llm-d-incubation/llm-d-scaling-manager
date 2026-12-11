@@ -43,6 +43,17 @@ type Decode struct {
 	// it, and past the line's own knee the figures are flagged
 	// DecodeServedFloor (servedFloor). The zero value holds none.
 	Served ServedRate
+	// KneeCap is the most one replica's knee may read, in requests a
+	// second: the knee of the steps as measured, where Scaled stretched or
+	// shrank them to a TPOT measured at one fleet. A TPOT anchor moves the
+	// latency level, never the capacity the fill measured against the rate:
+	// a scale under 1 would raise the knee by its inverse (3 decode pods at
+	// 0.25 read 4 times their knee), so the knee is held to the unscaled
+	// one. The rule is asymmetric, on the safe side: a scale under 1 never
+	// raises the knee, a scale over 1 may lower it (longer steps fill the
+	// slots at a lower rate, and an under-ask is the worse error). 0 holds
+	// none.
+	KneeCap float64
 	// KVPerRequest is KVreq, the KV tokens one in-flight request holds on
 	// average (shape.Shape.KVreq).
 	KVPerRequest float64
@@ -597,6 +608,9 @@ func (d Decode) kneeBound() (float64, []Bound) {
 		if r := FleetKneeOf(d.Resources, RowsAt(d.Resources, k, n), n); r.OK && r.Value < k {
 			k, by = r.Value, r.By
 		}
+	}
+	if c := float64(d.Replicas) * d.KneeCap; c > 0 && c < k {
+		k = c
 	}
 	if f := d.servedKnee(); f > k {
 		return f, []Bound{BoundServed}

@@ -107,7 +107,7 @@ measured ttft-staircase-a-off/-/- ctl-shipped decode ok=6 over=0 under=0 none=1 
 measured ttft-staircase-a-off/-/- planner decode ok=6 over=0 under=0 none=1 counts=2
 measured ttft-staircase-b-off/-/- ctl-planner decode ok=8 over=0 under=0 none=2 counts=2
 measured ttft-staircase-b-off/-/- ctl-shipped decode ok=11 over=0 under=0 none=3 counts=2
-measured ttft-staircase-b-off/-/- planner decode ok=6 over=4 under=0 none=5 counts=2
+measured ttft-staircase-b-off/-/- planner decode ok=8 over=4 under=0 none=3 counts=2
 measured ttft-staircase-b-on/-/- ctl-planner decode ok=6 over=5 under=0 none=0 counts=2
 measured ttft-staircase-b-on/-/- ctl-shipped decode ok=13 over=2 under=0 none=0 counts=2
 measured ttft-staircase-b-on/-/- planner decode ok=2 over=12 under=0 none=2 counts=2
@@ -250,7 +250,7 @@ shares ttft-staircase-b-off/-/- ctl-planner decode consistent=7 over=3 under=0 u
 shares ttft-staircase-b-off/-/- ctl-planner prefill consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=PrefillNotPriced:TargetBelowFloor:10 atRefused=2:10 asserted=true
 shares ttft-staircase-b-off/-/- ctl-shipped decode consistent=9 over=5 under=0 under2=0 maxOver=3 maxUnder=0 unpriced=- atRefused=- asserted=true
 shares ttft-staircase-b-off/-/- ctl-shipped prefill consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=PrefillNotPriced:TargetBelowFloor:14 atRefused=2:14 asserted=true
-shares ttft-staircase-b-off/-/- planner decode consistent=11 over=4 under=0 under2=0 maxOver=1 maxUnder=0 unpriced=- atRefused=- asserted=true
+shares ttft-staircase-b-off/-/- planner decode consistent=9 over=6 under=0 under2=0 maxOver=1 maxUnder=0 unpriced=- atRefused=- asserted=true
 shares ttft-staircase-b-off/-/- planner prefill consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=PrefillNotPriced:TargetBelowFloor:15 atRefused=1:15 asserted=true
 shares ttft-staircase-b-on/-/- ctl-planner decode consistent=4 over=7 under=0 under2=0 maxOver=1 maxUnder=0 unpriced=- atRefused=- asserted=true
 shares ttft-staircase-b-on/-/- ctl-planner prefill consistent=2 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=PrefillNotPriced:TargetBelowFloor:9 atRefused=2:9 asserted=true
