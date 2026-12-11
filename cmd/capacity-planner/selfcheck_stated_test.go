@@ -87,7 +87,7 @@ func TestSelfCheckReplaysTheStatedPromptCV(t *testing.T) {
 // left 5, and the check was not run. Either way the steps it scored, and the
 // line's lead, show the stated B replayed.
 func TestSelfCheckReplaysTheStatedITLB(t *testing.T) {
-	pinnedLineOff(t)
+	pinnedLineNoPrior(t)
 	withSelfCheck(t)
 	recording := stair("ttft-staircase-b-on")
 	plain := selfCheckOf(t, "at-replicas", "--recording", recording)

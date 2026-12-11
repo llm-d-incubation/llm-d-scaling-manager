@@ -96,8 +96,8 @@ func decodeFallbackEstimate(a whatif.Answer, unit string) *Estimate {
 	reason := "priced on the decode fallback line: no full ITL line fits the window, so the line runs through the floor " +
 		"read below the band with the readings' slope about it; provisional, "
 	if prior {
-		reason = "priced on the decode class prior: too few readings for any line of the variant's own, so the line runs " +
-			"through the latest readings at the slope over intercept its model class holds; provisional, "
+		reason = "priced on the decode class prior: the variant's readings give no line of its own that prices (too few of them, " +
+			"or none with a positive slope), so the line runs through them at the slope over intercept its model class holds; provisional, "
 	}
 	clusters := b.Recordings
 	if b.Clusters > 0 {

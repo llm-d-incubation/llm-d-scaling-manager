@@ -30,8 +30,10 @@ func stackedState(stacked bool) *learnreplay.State {
 
 // With saturation.SwitchDecodeClassPriorStacked, readings stacked at one
 // fill are no evidence against a line: the class prior stands in through
-// their anchor, and says why. Off, they stay refused, as a flat
-// window does; a window that spreads over the fill stays refused either way.
+// their anchor, and says why. Off, the prior stands in too, as for any
+// window whose fallback line gives none (the planner always answers), but
+// its words say the fallback line gave none, not that the readings stack;
+// a window that spreads over the fill is not stacked, on or off.
 func TestDecodeFallback_ThePriorStandsInForStackedReadings(t *testing.T) {
 	classTables(t, nil, []whatif.DecodePrior{{Cell: "", Ratio: 3, Rate: whatif.FallbackBand{Factor: 2.2, Clusters: 6}}})
 	require.Less(t, 0.009, itl.FallbackStackedSpread, "premise: the readings stack")
@@ -39,9 +41,13 @@ func TestDecodeFallback_ThePriorStandsInForStackedReadings(t *testing.T) {
 	off, err := (&answerFlags{}).decodeVariants(stackedState(false))
 	require.NoError(t, err)
 	assert.Nil(t, off[0].fallback, "premise: no fallback line")
-	assert.Nil(t, off[0].prior, "off: ten readings are evidence against a line")
-	_, refused := off[0].qualify(rateAt(off[0], 20)).(whatif.Unanswerable)
-	assert.True(t, refused)
+	require.NotNil(t, off[0].prior, "off: priced on the prior")
+	assert.False(t, off[0].priorStacked, "off: not marked stacked")
+	oa, ok := off[0].qualify(rateAt(off[0], 20)).(whatif.Answer)
+	require.True(t, ok, "off, decode is priced")
+	assert.True(t, slices.Contains(oa.Flags, whatif.DecodeClassPrior), "flags %v", oa.Flags)
+	assert.NotContains(t, off[0].fallbackWords(), "stack at one fill")
+	assert.Contains(t, off[0].fallbackWords(), "the fallback line gave none")
 
 	on, err := (&answerFlags{}).decodeVariants(stackedState(true))
 	require.NoError(t, err)
@@ -55,7 +61,8 @@ func TestDecodeFallback_ThePriorStandsInForStackedReadings(t *testing.T) {
 	assert.True(t, slices.Contains(a.Flags, whatif.DecodeClassPrior), "flags %v", a.Flags)
 	assert.Contains(t, pv.fallbackWords(), "stack at one fill")
 
-	// A flat window spread over the fill is evidence against a line, on too.
+	// A flat window spread over the fill is not stacked, on too: priced on
+	// the prior, not marked stacked.
 	flat := narrowFleetState(itl.Model{}, "", true)
 	flat.DecodeClassPrior, flat.DecodeClassPriorStacked = true, true
 	d := &flat.Variants[0]
@@ -65,7 +72,8 @@ func TestDecodeFallback_ThePriorStandsInForStackedReadings(t *testing.T) {
 	}
 	vs, err := (&answerFlags{}).decodeVariants(flat)
 	require.NoError(t, err)
-	assert.Nil(t, vs[0].prior, "spread over %.2f of fill: not stacked", itl.ReadingsSpread(d.Readings.All))
+	require.NotNil(t, vs[0].prior, "spread over %.2f of fill: priced on the prior", itl.ReadingsSpread(d.Readings.All))
+	assert.False(t, vs[0].priorStacked, "spread over %.2f of fill: not stacked", itl.ReadingsSpread(d.Readings.All))
 }
 
 // Where no reading has a fill (a window that read decode's floor below the

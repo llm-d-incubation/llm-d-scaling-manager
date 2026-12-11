@@ -30,7 +30,7 @@ var pinnedRecording = stair("ttft-three-pods")
 // JSON say what was assumed. A B above that floor contradicts the readings and
 // is not used. Before #225 no flag priced it.
 func TestAssumeITLB_PricesALineOnTheDefaultIntercept(t *testing.T) {
-	pinnedLineOff(t)
+	pinnedLineNoPrior(t)
 	out, code := runCmd(t, "replicas-to-slo", "--recording", pinnedRecording, "-o", "json")
 	before := role(t, decodeOutput(t, out), roleDecode)
 	require.NotNil(t, before.Results.Knee.Refused, "the default intercept is refused")
@@ -94,6 +94,32 @@ func TestAssumeITLB_PricesALineOnTheDefaultIntercept(t *testing.T) {
 	require.NotNil(t, above.Inputs.Line.AssumedB)
 	assert.False(t, above.Inputs.Line.AssumedB.Applied)
 	assert.NotContains(t, above.Results.Knee.Refused.Flags, string(assumedITLB))
+}
+
+// With the class prior on, the line pinned on the default intercept is
+// priced on the prior, flagged DecodeClassPrior, where it was refused: the
+// planner always answers. Its knee still names --assume-itl-b nowhere it
+// need not, and a B the caller states wins over the prior: the line is the
+// stated one, flagged AssumedITLB and not DecodeClassPrior.
+func TestAssumeITLB_WinsOverTheClassPrior(t *testing.T) {
+	pinnedLineOff(t)
+	out, code := runCmd(t, "replicas-to-slo", "--recording", pinnedRecording, "-o", "json")
+	prior := role(t, decodeOutput(t, out), roleDecode)
+	knee := prior.Results.Knee.Answer
+	require.NotNil(t, knee, "the prior prices the knee: %+v", prior.Results.Knee.Refused)
+	assert.Contains(t, knee.Flags, string(whatif.DecodeClassPrior))
+	assert.NotContains(t, knee.Flags, string(assumedITLB))
+	assert.NotEqual(t, 3, code, out)
+
+	out, _ = runCmd(t, "replicas-to-slo", "--recording", pinnedRecording, "--assume-itl-b", "2ms", "-o", "json")
+	stated := role(t, decodeOutput(t, out), roleDecode)
+	sk := stated.Results.Knee.Answer
+	require.NotNil(t, sk, "the stated B prices the knee: %+v", stated.Results.Knee.Refused)
+	assert.Contains(t, sk.Flags, string(assumedITLB))
+	assert.NotContains(t, sk.Flags, string(whatif.DecodeClassPrior), "the stated line, not the prior")
+	assert.InDelta(t, 0.002, stated.Inputs.Line.B, 1e-12)
+	require.NotNil(t, stated.Inputs.Line.AssumedB)
+	assert.True(t, stated.Inputs.Line.AssumedB.Applied)
 }
 
 // A Decode whose B the caller stated is priced even on the default
@@ -183,7 +209,7 @@ func TestAssumeITLB_LeavesOtherLines(t *testing.T) {
 // at once, or a B past a second, is a 400. The inputs name the B the floor
 // gives where the line is refused.
 func TestAssumeITLB_API(t *testing.T) {
-	pinnedLineOff(t)
+	pinnedLineNoPrior(t)
 	h := servedOne(t, pinnedRecording)
 	in, _ := apiInputs(t, h, "run.jsonl.gz", "")
 	i := slices.IndexFunc(in.Terms, func(t whatifapi.Term) bool { return t.Name == "itlLine" })

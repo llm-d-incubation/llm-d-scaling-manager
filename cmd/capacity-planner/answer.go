@@ -849,6 +849,13 @@ type pricedVariant struct {
 	// refused on readings stacked at one fill
 	// (saturation.SwitchDecodeClassPriorStacked).
 	priorStacked bool
+	// priorReadings is how many usable readings the window held where they
+	// were enough for the fallback line (itl.FallbackMinReadings) and it gave
+	// none, or was off; 0 where they were too few.
+	priorReadings int
+	// priorFallbackOff says the fallback line was off
+	// (saturation.SwitchDecodeFallbackLine) where priorReadings is set.
+	priorFallbackOff bool
 	// priorOnFloor says the prior's line runs through the floor read below
 	// the band, the readings giving no anchor.
 	priorOnFloor bool

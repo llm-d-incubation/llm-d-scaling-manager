@@ -206,6 +206,10 @@ func TestDayPlanStaircaseRefusals(t *testing.T) {
 	assert.Nil(t, onlyDecode.Summary.NeededGPUHours, "half a fleet's GPUs are not set beside a whole fleet's")
 	assert.Nil(t, onlyDecode.Summary.NeededReplicaHours.Prefill)
 
+	// b-off's decode, pinned, with no prior to price it on: refused, and
+	// nothing bounds decode. With the prior on it is priced
+	// (TestDayPlanPinnedDecodeOnThePrior).
+	pinnedLineNoPrior(t)
 	none, code := dayJSON(t, "--recording", stair("ttft-staircase-b-off"))
 	assert.Equal(t, 3, code)
 	assert.True(t, none.KnowsNothing())
@@ -254,7 +258,7 @@ func TestDayPlanStaircaseRefusals(t *testing.T) {
 // at-replicas refuses the same fleet ("the decode knee is not priced"),
 // and it exits 3 (nothing known). Asked with no TPOT, the same.
 func TestDayPlanUnpricedDecodeSizesNothing(t *testing.T) {
-	pinnedLineOff(t)
+	pinnedLineNoPrior(t)
 	for name, c := range map[string]struct {
 		recording, tpot string
 		want            []string
@@ -352,11 +356,55 @@ func TestDayPlanNoTPOTHoldsDecodeUnderItsKnee(t *testing.T) {
 	require.Equal(t, threePodsDefaultDecode, got, "the default line's plan")
 
 	pinnedLineOff(t)
-	p, _ := dayJSON(t, "--recording", stair("ttft-three-pods"), "--assume-a", "20ms", "--ttft", "2s@p90", "--tpot", "none")
+	p, code := dayJSON(t, "--recording", stair("ttft-three-pods"), "--assume-a", "20ms", "--ttft", "2s@p90", "--tpot", "none")
+	assert.Equal(t, 0, code)
+	assert.Empty(t, p.Refused)
 	require.Len(t, p.Buckets, len(threePodsDefaultDecode))
 	for i, b := range p.Buckets {
 		require.NotNil(t, b.Needed, "%s", b.Start)
 		assert.GreaterOrEqual(t, b.Needed.Decode, threePodsDefaultDecode[i], "%s: decode under the default line's", b.Start)
+		assert.Less(t, b.Needed.Decode, p.MaxReplicas.Decode, "%s: priced, not the bound", b.Start)
+		assert.Contains(t, b.Flags, string(whatif.DecodeClassPrior), "%s", b.Start)
+		assert.NotContains(t, b.Flags, string(whatif.NothingKnown), "%s", b.Start)
+	}
+}
+
+// A decode pinned on the default intercept is priced on its class prior
+// (the fallback line and the gate on the slope's error off, the prior on),
+// where it was refused and every bucket answered at the bound: on the
+// b-off staircase, with a TPOT and without, no decode term is refused, no
+// bucket is answered at the bound for want of a decode rule, and no bucket
+// asks fewer decode pods than the same plan on the recording's own line.
+// The refusal with the prior off is TestDayPlanUnpricedDecodeSizesNothing's.
+func TestDayPlanPinnedDecodeOnThePrior(t *testing.T) {
+	for _, c := range []struct{ recording, tpot string }{
+		{"ttft-staircase-b-off", "30ms"}, {"ttft-staircase-b-off", "none"},
+	} {
+		t.Run(c.recording+"/"+c.tpot, func(t *testing.T) {
+			args := []string{"--recording", stair(c.recording), "--assume-a", "20ms", "--ttft", "2s@p90", "--tpot", c.tpot}
+			testReplaySwitches = nil
+			def, _ := dayJSON(t, args...)
+			pinnedLineOff(t)
+			p, _ := dayJSON(t, args...)
+			for _, r := range p.Refused {
+				assert.NotEqual(t, "decodeKnee", r.Term, "%s: %s", r.Reason, r.Detail)
+				assert.NotEqual(t, "tpot", r.Term, "%s: %s", r.Reason, r.Detail)
+			}
+			require.Len(t, p.Buckets, len(def.Buckets))
+			priced := 0
+			for i, b := range p.Buckets {
+				d := def.Buckets[i]
+				if b.Needed == nil || d.Needed == nil {
+					continue
+				}
+				priced++
+				assert.GreaterOrEqual(t, b.Needed.Decode, d.Needed.Decode, "%s: decode under the default line's", b.Start)
+				assert.Less(t, b.Needed.Decode, p.MaxReplicas.Decode, "%s: priced, not the bound", b.Start)
+				assert.Contains(t, b.Flags, string(whatif.DecodeClassPrior), "%s", b.Start)
+				assert.NotContains(t, b.Flags, whatifapi.FlagSLOUnmetAtMax, "%s", b.Start)
+			}
+			assert.Positive(t, priced)
+		})
 	}
 }
 

@@ -34,6 +34,17 @@ func pinnedLineOff(t *testing.T) {
 	lineSwitches(t, map[string]bool{saturation.SwitchDecodeFallbackLine: false, saturation.SwitchITLLineMeanFillSEGate: false})
 }
 
+// pinnedLineNoPrior is pinnedLineOff with saturation.SwitchDecodeClassPrior
+// off too: a test of the refusal a decode pinned on the default intercept
+// gives with no prior to price it on, the path the --assume-itl-b workflow
+// and the PinnedDefaultB hint rest on. With the prior on, the same decode is
+// priced on the prior (applyFallbackLine).
+func pinnedLineNoPrior(t *testing.T) {
+	t.Helper()
+	lineSwitches(t, map[string]bool{saturation.SwitchDecodeFallbackLine: false, saturation.SwitchITLLineMeanFillSEGate: false,
+		saturation.SwitchDecodeClassPrior: false})
+}
+
 // spreadGateLine runs t with saturation.SwitchITLLineMeanFillSEGate off: the
 // decode line gated on the fill's spread, as before the switch.
 func spreadGateLine(t *testing.T) {
@@ -195,22 +206,45 @@ func TestDecodeFallback_TheClassPriorWhereTheFallbackRefuses(t *testing.T) {
 	}
 }
 
-// Enough readings that give no line with a positive slope are evidence
-// against any line: the prior does not overrule them, and decode stays
-// refused.
-func TestDecodeFallback_ThePriorDoesNotOverruleAFlatWindow(t *testing.T) {
+// Enough readings that give no line with a positive slope (a flat window)
+// are priced on the class prior through them, flagged DecodeClassPrior: the
+// planner always answers, and a refusal at the bound is no answer. The
+// words name the real reason, the fallback line giving none from its ten
+// readings, not too few of them; with the fallback line off, that it is
+// off. With the prior off (saturation.SwitchDecodeClassPrior) the window
+// stays refused, as before.
+func TestDecodeFallback_ThePriorPricesAFlatWindow(t *testing.T) {
 	classTables(t, nil, []whatif.DecodePrior{{Cell: "", Ratio: 3, Rate: whatif.FallbackBand{Factor: 2.2, Clusters: 6}}})
-	st := narrowFleetState(itl.Model{}, "", true)
-	st.DecodeClassPrior = true
-	d := &st.Variants[0]
-	d.BelowBandITL, d.BelowBandFill = 0, 0
-	for i := range d.Readings.All {
-		d.Readings.All[i].ITLSec = 0.02
+	flat := func(fallback, prior bool) pricedVariant {
+		st := narrowFleetState(itl.Model{}, "", fallback)
+		st.DecodeClassPrior = prior
+		d := &st.Variants[0]
+		d.BelowBandITL, d.BelowBandFill = 0, 0
+		for i := range d.Readings.All {
+			d.Readings.All[i].ITLSec = 0.02
+		}
+		vs, err := (&answerFlags{}).decodeVariants(st)
+		require.NoError(t, err)
+		return vs[0]
 	}
-	vs, err := (&answerFlags{}).decodeVariants(st)
-	require.NoError(t, err)
-	assert.Nil(t, vs[0].fallback, "premise: a flat window gives no fallback line")
-	assert.Nil(t, vs[0].prior, "a flat window of ten readings priced on the prior")
-	_, refused := vs[0].qualify(rateAt(vs[0], 20)).(whatif.Unanswerable)
-	assert.True(t, refused)
+	pv := flat(true, true)
+	assert.Nil(t, pv.fallback, "premise: a flat window gives no fallback line")
+	require.NotNil(t, pv.prior, "a flat window of ten readings is priced on the prior")
+	assert.False(t, pv.priorStacked)
+	assert.InDelta(t, 3, pv.decode.Line.A/pv.decode.Line.B, 1e-9, "the class's ratio")
+	a, ok := pv.qualify(rateAt(pv, 20)).(whatif.Answer)
+	require.True(t, ok, "decode is priced")
+	assert.Contains(t, a.Flags, whatif.DecodeClassPrior)
+	words := pv.fallbackWords()
+	assert.Contains(t, words, "the fallback line gave none from its 10 readings")
+	assert.NotContains(t, words, "too few readings")
+
+	off := flat(false, true)
+	require.NotNil(t, off.prior)
+	assert.Contains(t, off.fallbackWords(), "no line of its own prices from its 10 readings, and the fallback line is off")
+
+	none := flat(true, false)
+	assert.Nil(t, none.prior, "the prior off")
+	_, refused := none.qualify(rateAt(none, 20)).(whatif.Unanswerable)
+	assert.True(t, refused, "the prior off: refused, as before")
 }
