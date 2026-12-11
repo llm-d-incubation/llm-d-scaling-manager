@@ -138,7 +138,14 @@ func TestRateForTTFT_AFigureThatReadsHighIsHeldToTheMeasurement(t *testing.T) {
 	require.True(t, ok, "%v", RateForTTFT(anchored, tg))
 	assert.True(t, got.HasFlag(FallbackAnchored), "%v", got.Flags)
 	assert.InDelta(t, rate, got.Value, 1e-6*rate, "the measured rate meets the measured TTFT")
-	plain, ok := RateForTTFT(fl.fallbackFleet(), tg).(Answer)
-	require.True(t, ok)
-	assert.Less(t, plain.Value, 0.95*rate, "the unheld figure meets it only lower")
+	// The unheld figure meets it only at a lower rate, or, where its floor
+	// already reads over the measurement, at none.
+	switch plain := RateForTTFT(fl.fallbackFleet(), tg).(type) {
+	case Answer:
+		assert.Less(t, plain.Value, 0.95*rate, "the unheld figure meets it only lower")
+	case Unanswerable:
+		assert.Equal(t, TargetBelowFloor, plain.Reason, "the unheld figure meets it at no rate: %s", plain.Detail)
+	default:
+		t.Fatalf("the unheld figure: %#v", plain)
+	}
 }
