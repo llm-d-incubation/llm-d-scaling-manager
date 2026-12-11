@@ -245,11 +245,19 @@ func (s *grafanaSession) postRotate(ctx context.Context, sent string) error {
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("the rotate endpoint answered %s", resp.Status)
+	switch {
+	case resp.StatusCode == http.StatusOK:
+		return nil
+	case resp.StatusCode == http.StatusUnauthorized:
+		return fmt.Errorf("%w: the rotate endpoint answered %s", errGrafanaRotateRefused, resp.Status)
 	}
-	return nil
+	return fmt.Errorf("the rotate endpoint answered %s", resp.Status)
 }
+
+// errGrafanaRotateRefused is a rotation Grafana refused the session: a 401,
+// the session revoked or expired. Only it ends a session; any other
+// failure (a network error, a timeout, a 5xx) says nothing of the session.
+var errGrafanaRotateRefused = errors.New("the session was refused (revoked or expired)")
 
 // grafanaKeepAliveEvery is how often serve rotates its Grafana session
 // whether or not anything asks with it: under Grafana's
@@ -258,43 +266,82 @@ func (s *grafanaSession) postRotate(ctx context.Context, sent string) error {
 // sent nothing, and Grafana retired the unrotated session within the hour.
 var grafanaKeepAliveEvery = 5 * time.Minute
 
+// grafanaRotateTimeout bounds one keep-alive rotation. The rotation is sent
+// on the transport, under no client timeout: on a connection a network blip
+// left dead it would otherwise wait for the operating system to give up.
+var grafanaRotateTimeout = 30 * time.Second
+
+// grafanaRetryFirst is the wait before the first retry of a keep-alive
+// rotation that failed with the session kept; each retry waits twice the
+// last, up to the keep-alive interval. A short first wait catches a
+// rotation Grafana took whose answer was lost, while Grafana still accepts
+// the value it retired.
+var grafanaRetryFirst = 5 * time.Second
+
 // keepAlive rotates the session once each interval every until ctx ends, so a server
 // nothing asks with keeps its session; each new value is written back to
 // the file (update). It rotates the value the file holds now (current), so
 // a fresh paste, or a value another server rotated to, is the one kept
-// alive. It says once on warn that it runs and once per run of refusals
-// that Grafana refused it, never with the value. A session with no rotate
-// endpoint is left as it is.
+// alive. A session with no rotate endpoint is left as it is.
+//
+// Only a rotation Grafana refuses (errGrafanaRotateRefused: a 401) ends the
+// session. Any other failure, a network error or a timeout or a 5xx, keeps
+// it, and the rotation is retried with backoff (grafanaRetryFirst, doubling,
+// up to every). It says once on warn that it runs, and once per run of
+// failures of one kind, never with the value.
 func (s *grafanaSession) keepAlive(ctx context.Context, every time.Duration) {
 	if s.rotateURL == "" || every <= 0 {
 		return
 	}
 	fmt.Fprintf(s.warn, "capacity-planner: keeping the Grafana session alive: it is rotated every %v and each new value written to %s\n",
 		every, s.file)
-	t := time.NewTicker(every)
+	t := time.NewTimer(every)
 	defer t.Stop()
-	refused := false
+	said := "" // the kind of failure said last: "" after a rotation, "ended" or "kept"
+	retry := time.Duration(0)
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
 		}
-		s.rotating.Lock()
-		err := s.postRotate(ctx, s.current())
-		s.rotating.Unlock()
-		switch {
-		case ctx.Err() != nil:
+		err := s.keepAliveOnce(ctx)
+		if ctx.Err() != nil {
 			return
-		case err == nil:
-			refused = false
-		case !refused:
-			refused = true
-			fmt.Fprintf(s.warn, "capacity-planner: %s: rotating it to keep it alive failed (%v); "+
-				"paste a fresh %s cookie value into %s and the next rotation takes it\n",
-				grafanaSessionEnded, err, grafanaSessionCookie, s.file)
 		}
+		wait := every
+		switch {
+		case err == nil:
+			said, retry = "", 0
+		case errors.Is(err, errGrafanaRotateRefused):
+			retry = 0
+			if said != "ended" {
+				said = "ended"
+				fmt.Fprintf(s.warn, "capacity-planner: %s: rotating it to keep it alive failed (%v); "+
+					"paste a fresh %s cookie value into %s and the next rotation takes it\n",
+					grafanaSessionEnded, err, grafanaSessionCookie, s.file)
+			}
+		default:
+			retry = min(every, max(grafanaRetryFirst, 2*retry))
+			wait = retry
+			if said != "kept" {
+				said = "kept"
+				fmt.Fprintf(s.warn, "capacity-planner: rotating the Grafana session to keep it alive failed (%v); "+
+					"the session is kept, and the rotation retried, first in %v\n", err, wait)
+			}
+		}
+		t.Reset(wait)
 	}
+}
+
+// keepAliveOnce is one keep-alive rotation of the value the file holds
+// now, under grafanaRotateTimeout.
+func (s *grafanaSession) keepAliveOnce(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, grafanaRotateTimeout)
+	defer cancel()
+	s.rotating.Lock()
+	defer s.rotating.Unlock()
+	return s.postRotate(ctx, s.current())
 }
 
 // grafanaSessionOf is the session hc signs in with (capture's httpClient):

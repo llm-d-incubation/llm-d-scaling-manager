@@ -97,6 +97,7 @@ func TestGrafanaSession_KeepAliveSaysOnceWhenRefusedAndTakesAPaste(t *testing.T)
 	_, rotations, _ := g.state()
 	assert.Zero(t, rotations, "Grafana rotates no ended session")
 	assert.Equal(t, 1, strings.Count(warn.String(), grafanaSessionEnded+": rotating it to keep it alive failed"), "said once: %s", warn.String())
+	assert.NotContains(t, warn.String(), keptLine, "a 401 ends the session; it is not kept")
 
 	// A paste of another size, so the file's stamp moves however coarse the
 	// file system's clock.
@@ -114,6 +115,59 @@ func TestGrafanaSession_KeepAliveSaysOnceWhenRefusedAndTakesAPaste(t *testing.T)
 	assert.True(t, strings.HasPrefix(parseGrafanaSession(string(b)), "rotated-session-"), "the file holds a value rotated to")
 	assert.Equal(t, 1, strings.Count(warn.String(), keepAliveLine), "said once: %s", warn.String())
 	for _, v := range []string{live, stale, "rotated-session-"} {
+		assert.NotContains(t, warn.String(), v)
+	}
+}
+
+// keptLine is what keepAlive says once when a rotation fails with the
+// session kept.
+const keptLine = "the session is kept, and the rotation retried"
+
+// A rotation that times out, or that Grafana answers with a 5xx, says
+// nothing of the session: the keep-alive keeps it, retries, and keeps
+// rotating once Grafana answers, and never says the session ended. Seen
+// live: a rotation's dial timed out in a network blip, the server said the
+// session ended, and nothing rotated for 50 minutes.
+func TestGrafanaSession_KeepAliveRetriesATimeoutAndKeepsTheSession(t *testing.T) {
+	timeout, first := grafanaRotateTimeout, grafanaRetryFirst
+	grafanaRotateTimeout, grafanaRetryFirst = 100*time.Millisecond, 10*time.Millisecond
+	t.Cleanup(func() { grafanaRotateTimeout, grafanaRetryFirst = timeout, first })
+	const live = "the-live-session-value"
+	g := newCookieGrafana(t, http.NotFoundHandler(), live)
+	g.mu.Lock()
+	g.failRotate = []rotateFailure{{hang: 10 * time.Second}, {status: http.StatusServiceUnavailable}, {status: http.StatusBadGateway}}
+	g.mu.Unlock()
+	file := cookieFile(t, live)
+	var warn safeBuffer
+	f := captureFlags{cookieFile: file, caFile: caFile(t, g.Server), timeout: 10 * time.Second}
+	hc, err := f.httpClient(g.URL+grafanaPrefix, &warn)
+	require.NoError(t, err)
+	s := grafanaSessionOf(hc)
+	require.NotNil(t, s)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.keepAlive(ctx, 50*time.Millisecond)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+
+	require.Eventually(t, func() bool {
+		_, n, _ := g.state()
+		return n >= 2
+	}, 3*time.Second, 10*time.Millisecond, "rotations go on after a timeout and two 5xx: %s", warn.String())
+	cancel()
+	<-done
+	b, err := os.ReadFile(file)
+	require.NoError(t, err)
+	held := parseGrafanaSession(string(b))
+	assert.True(t, strings.HasPrefix(held, "rotated-session-"), "the file holds a value rotated to")
+	assert.NotContains(t, warn.String(), grafanaSessionEnded)
+	assert.Equal(t, 1, strings.Count(warn.String(), keptLine), "said once: %s", warn.String())
+	for _, v := range []string{live, "rotated-session-"} {
 		assert.NotContains(t, warn.String(), v)
 	}
 }

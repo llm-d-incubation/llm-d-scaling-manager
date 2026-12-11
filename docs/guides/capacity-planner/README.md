@@ -327,7 +327,11 @@ every 10 minutes. The planner picks up each new value and writes it back to
 the file (readable by you alone), so a restart keeps working. Grafana
 rotates a session only when it is used, and ends one left unused, so
 `serve` rotates its session itself every 5 minutes: a panel nobody is
-looking at keeps its session. It says so once on stderr. It also reads
+looking at keeps its session. It says so once on stderr. A rotation that
+fails on the network (a timeout, a VPN drop) or on a Grafana 5xx leaves the
+session as it is: `serve` says once that it retries, and tries again within
+seconds, then less often, up to every 5 minutes. Only a `401` ends the
+session. It also reads
 the file again whenever the file changes, so a fresh value pasted into it
 reaches a running `serve` on its next request, with no restart; two planners
 on one file follow each other's rotations.

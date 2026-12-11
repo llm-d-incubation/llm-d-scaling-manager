@@ -51,6 +51,16 @@ type cookieGrafana struct {
 	born        time.Time
 	// seen is every cookie value a data-source request carried, in order.
 	seen []string
+	// failRotate fails the next rotations, one entry each, in order.
+	failRotate []rotateFailure
+}
+
+// rotateFailure is one rotation cookieGrafana fails: it waits hang (or
+// until the client gives up), then answers status, where one is set,
+// rotating nothing.
+type rotateFailure struct {
+	hang   time.Duration
+	status int
 }
 
 func newCookieGrafana(t *testing.T, prom http.Handler, value string) *cookieGrafana {
@@ -63,6 +73,20 @@ func newCookieGrafana(t *testing.T, prom http.Handler, value string) *cookieGraf
 		}
 		g.mu.Lock()
 		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == grafanaRotatePath && len(g.failRotate) > 0 {
+			f := g.failRotate[0]
+			g.failRotate = g.failRotate[1:]
+			g.mu.Unlock()
+			select {
+			case <-time.After(f.hang):
+			case <-r.Context().Done():
+				return
+			}
+			if f.status != 0 {
+				w.WriteHeader(f.status)
+			}
+			return
+		}
 		if r.URL.Path == grafanaRotatePath {
 			if r.Method != http.MethodPost || !g.live(got) {
 				g.mu.Unlock()
