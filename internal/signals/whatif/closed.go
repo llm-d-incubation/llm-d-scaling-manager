@@ -43,17 +43,20 @@ type Decode struct {
 	// it, and past the line's own knee the figures are flagged
 	// DecodeServedFloor (servedFloor). The zero value holds none.
 	Served ServedRate
-	// KneeCap is the most one replica's knee may read, in requests a
-	// second: the knee of the steps as measured, where Scaled stretched or
-	// shrank them to a TPOT measured at one fleet. A TPOT anchor moves the
-	// latency level, never the capacity the fill measured against the rate:
-	// a scale under 1 would raise the knee by its inverse (3 decode pods at
-	// 0.25 read 4 times their knee), so the knee is held to the unscaled
-	// one. The rule is asymmetric, on the safe side: a scale under 1 never
-	// raises the knee, a scale over 1 may lower it (longer steps fill the
-	// slots at a lower rate, and an under-ask is the worse error). 0 holds
-	// none.
-	KneeCap float64
+	// StepScale is the factor Scaled stretched or shrank the steps by (the
+	// product, where it scaled more than once), to meet a TPOT measured at
+	// one fleet; 0 or 1 where they are as measured. The knee is the lower
+	// of the knee the scaled steps read and the knee the same Decode reads
+	// with its steps unscaled (kneeBound): an asymmetric rule, by design. A
+	// scale under 1 never raises the knee: the anchor moves the latency
+	// level, not the capacity the fill measured against the rate, and
+	// otherwise 3 decode pods at 0.25 would read 4 times their knee. A scale
+	// over 1 lowers it: longer steps fill the slots at a lower rate, and an
+	// under-ask is the worse error. The unscaled knee is read off the
+	// Decode as it stands, so it follows a later change of Replicas,
+	// Prefill, Served or Line (a band's resample) as the scaled one does,
+	// each Decode held to its own unscaled knee.
+	StepScale float64
 	// KVPerRequest is KVreq, the KV tokens one in-flight request holds on
 	// average (shape.Shape.KVreq).
 	KVPerRequest float64
@@ -599,8 +602,25 @@ func (d Decode) boundWords() string {
 // resource whose row's fleet knee is under it (Resources, FleetKneeOf), the
 // resource then named alone; either held to at least the rate a fleet of
 // the variant served stably (servedKnee), BoundServed where that is over
-// it.
+// it. Steps Scaled under 1 are held first to the knee the same Decode reads
+// unscaled (StepScale).
 func (d Decode) kneeBound() (float64, []Bound) {
+	k, by := d.lineKneeBound()
+	if s := d.StepScale; s > 0 && s != 1 && Finite(s) {
+		u := d.stepsTimes(1 / s)
+		if c, _ := u.lineKneeBound(); c < k {
+			k = c
+		}
+	}
+	if f := d.servedKnee(); f > k {
+		return f, []Bound{BoundServed}
+	}
+	return k, []Bound{by}
+}
+
+// lineKneeBound is kneeBound on the steps as they stand: no served rate,
+// no unscaled knee.
+func (d Decode) lineKneeBound() (float64, Bound) {
 	p := d.full()
 	k, by := float64(d.Replicas)*d.lineChainMu(p.slots), p.by
 	if len(d.Resources) > 0 {
@@ -609,13 +629,7 @@ func (d Decode) kneeBound() (float64, []Bound) {
 			k, by = r.Value, r.By
 		}
 	}
-	if c := float64(d.Replicas) * d.KneeCap; c > 0 && c < k {
-		k = c
-	}
-	if f := d.servedKnee(); f > k {
-		return f, []Bound{BoundServed}
-	}
-	return k, []Bound{by}
+	return k, by
 }
 
 // fillAtReplicaRate is the closed-form fill one replica runs at while it

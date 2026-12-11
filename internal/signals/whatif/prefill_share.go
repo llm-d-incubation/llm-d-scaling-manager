@@ -74,20 +74,18 @@ func (d Decode) atRate(rate float64) Decode {
 // it prices is s times the one d prices at the same fill. A line on the
 // default intercept (OnDefaultB) is d as it stands: its B is a guess, not
 // a step measured, and scaled it would read as measured
-// (MeasuredIntercept). Its knee is held to d's (KneeCap): the scale moves
-// the latency, not the capacity.
+// (MeasuredIntercept). The scale is kept (StepScale): a scale under 1
+// moves the latency, never the knee, which stays at the unscaled one; a
+// scale over 1 lowers both.
 func (d Decode) Scaled(s float64) Decode {
 	if d.onDefaultB() {
 		return d
 	}
-	k := d.kneeRate()
-	if !d.Prefill.IsZero() {
-		k = d.shareKnee()
+	out, prev := d.stepsTimes(s), d.StepScale
+	if !(prev > 0) {
+		prev = 1
 	}
-	out := d.stepsTimes(s)
-	if n := float64(max(d.Replicas, 1)); Finite(k) && k > 0 && (out.KneeCap == 0 || k/n < out.KneeCap) {
-		out.KneeCap = k / n
-	}
+	out.StepScale = s * prev
 	return out
 }
 

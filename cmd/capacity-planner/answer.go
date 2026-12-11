@@ -1347,8 +1347,10 @@ func (pv pricedVariant) band(r whatif.Result, value func(whatif.Decode) whatif.R
 
 // scaled is pv with decode's steps s times as long (whatif.Decode.Scaled):
 // its line, floors and batch term, and each resample's line the band reads
-// (band), so the band stays the point's. A line Scaled leaves as it stands
-// (on the default intercept) keeps its resamples as they stand too.
+// (band), so the band stays the point's. Each resample keeps the scale
+// (whatif.Decode.StepScale), so its knee is held to its own unscaled knee,
+// not the point's. A line Scaled leaves as it stands (on the default
+// intercept) keeps its resamples as they stand too.
 func (pv pricedVariant) scaled(s float64) pricedVariant {
 	d := pv.decode.Scaled(s)
 	if d.Line == pv.decode.Line {
