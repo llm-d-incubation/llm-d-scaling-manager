@@ -130,14 +130,27 @@ type itlBatchBound struct {
 	// divided by where fill is a busiest rank's (cycle.busiestRatio); 0 or
 	// 1 for a line read on the mean.
 	busiestRatio float64
+	// anchor is the scale the line was held to the router's measured TPOT
+	// by at the fill the fleet runs at (cycle.itlAnchorScale); 0 where it
+	// was read as fitted.
+	anchor float64
+	// charged is the fleet's charged fill (a minute's peak) over the fill
+	// its line pairs with, where the line is anchored: the KV the bound
+	// allows is the fill's times it (kvAt). 0 or 1 reads the fill's KV.
+	charged float64
 }
 
 // kvAt is the KV, of kvTokens in all, a replica holds where its line reads
 // b's fill: the fill times kvTokens, over the busiest/mean ratio where the
 // fill is the busiest rank's. The ranks hold their mean then, the fill over
 // the ratio, as the planner's busiestRankCapacity prices them.
+// Where the line is anchored it is also times the fleet's charged fill over
+// the fill its line pairs with (charged, k2_itl_anchor.go).
 func (b itlBatchBound) kvAt(kvTokens int64) float64 {
 	kv := b.fill * float64(kvTokens)
+	if b.charged > 1 {
+		kv *= b.charged
+	}
 	if b.busiestRatio > 1 {
 		kv /= b.busiestRatio
 	}
@@ -204,9 +217,20 @@ func (c *cycle) k2ITLBoundAt(variant string, tpot float64) itlBatchBound {
 		return itlBatchBound{on: true, why: itlBoundPerStep}
 	}
 	lo, hi := c.cfg.ITLBand()
-	b := itlBoundFor(c.itlModels[variant], tpot, lo, hi)
-	if r, ok := c.busiestRatio(variant, params); ok {
-		b.busiestRatio = r
+	m := c.itlModels[variant]
+	// Read through the operating point, where the router measures it
+	// (k2_itl_anchor.go).
+	busiestRatio, busiest := c.busiestRatio(variant, params)
+	s, charged, anchored := c.itlAnchorScale(variant, m, busiest, lo, hi)
+	if anchored {
+		m = itl.Model{A: m.A * s, B: m.B * s}
+	}
+	b := itlBoundFor(m, tpot, lo, hi)
+	if anchored {
+		b.anchor, b.charged = s, charged
+	}
+	if busiest {
+		b.busiestRatio = busiestRatio
 	}
 	return b
 }
@@ -326,7 +350,7 @@ func logITLBound(logger logr.Logger, modelID, namespace, variant string, priorit
 			nITL = b.kvAt(kvTokens) / float64(max(ranks, 1)) / kvReq
 		}
 		kv = append(kv, "nITL", nITL, "itlTargetSource", b.source, "itlTargetFill", b.fill,
-			"itlTargetSec", b.target, "itlTargetClamp", b.clamp)
+			"itlTargetSec", b.target, "itlTargetClamp", b.clamp, "itlAnchorScale", b.anchor)
 	}
 	logger.V(perReplicaLogLevel).Info("k2-itl-bound", kv...)
 }
