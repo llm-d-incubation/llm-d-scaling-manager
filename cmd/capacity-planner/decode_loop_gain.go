@@ -42,8 +42,8 @@ func (pv pricedVariant) withLoopGain(r whatif.Result, rate float64) whatif.Resul
 		return r
 	}
 	a.Basis.LoopGain = &g
-	if g.High() && !slices.Contains(a.Flags, whatif.DecodeLoopGain) {
-		a.Flags = append(slices.Clone(a.Flags), whatif.DecodeLoopGain)
+	if g.High() {
+		a.Flags = mergeFlags(slices.Clone(a.Flags), []whatif.Flag{whatif.DecodeLoopGain})
 	}
 	return a
 }

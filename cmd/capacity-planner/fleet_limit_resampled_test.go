@@ -34,8 +34,9 @@ func recordingPricer(t *testing.T, name string) whatifapi.Pricer {
 // banded over the line's resamples, not on the class prior), a fleet asked
 // no TPOT is held at the knee band's resampled lower edge (holdFor), and
 // its limit, with headroom and without, is never above headroom times it,
-// as read and with the decode scaled to a TPOT anchor under 1. The scale moves the latency only: the knee and its band
-// are the ones the decode reads unscaled, never 4 times them. Asked a TPOT
+// as read and with the decode scaled to a TPOT anchor under 1. The scale
+// moves the latency only: the knee and its band are the ones the decode
+// reads unscaled, never 4 times them. Asked a TPOT
 // at headroom 1, decode's rate is never past the knee either: at a scale
 // of 0.25 the rate a fill carries, read on the scaled steps, was about 4
 // times the knee, and the fleet's limit with it.

@@ -1298,12 +1298,7 @@ func (pv pricedVariant) qualify(r whatif.Result) whatif.Result {
 		}
 		return r
 	}
-	flags := slices.Clone(a.Flags)
-	for _, fl := range pv.flags {
-		if !slices.Contains(flags, fl) {
-			flags = append(flags, fl)
-		}
-	}
+	flags := mergeFlags(slices.Clone(a.Flags), pv.flags)
 	// The line is read at the fill a request sees, above Basis.Fill where
 	// arrivals cluster (decode-burst-fill), so that is the fill checked.
 	if top, ok := pv.observedFillMax(); ok && pv.decode.SeenFill(a.Basis.Fill) > top && !slices.Contains(flags, whatif.ExtrapolatedFill) {
@@ -1312,9 +1307,7 @@ func (pv pricedVariant) qualify(r whatif.Result) whatif.Result {
 	// The batch at that fill, against the most the line's fit rows held:
 	// the figure is printed as priced, and flagged.
 	if b, ok := pv.beyondFit(pv.decode.SeenFill(a.Basis.Fill)); ok {
-		if !slices.Contains(flags, batchBeyondFit) {
-			flags = append(flags, batchBeyondFit)
-		}
+		flags = mergeFlags(flags, []whatif.Flag{batchBeyondFit})
 		a.Basis.Batch = &b
 	}
 	a.Flags = flags
@@ -1555,11 +1548,7 @@ func onRatio(r whatif.Result, ratio whatif.TPOTRatio, flags []whatif.Flag) whati
 		if ratio.Assumed {
 			add = append(add, whatif.AssumedTPOTRatio)
 		}
-		for _, fl := range add {
-			if !slices.Contains(v.Flags, fl) {
-				v.Flags = append(slices.Clone(v.Flags), fl)
-			}
-		}
+		v.Flags = mergeFlags(slices.Clone(v.Flags), add)
 		return v
 	}
 	return r

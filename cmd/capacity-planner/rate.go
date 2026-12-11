@@ -288,18 +288,20 @@ func (a *rateAnswer) fleetAt(t ttftQuestion, headroom float64, decode whatif.Res
 // asked (fleetRate), before headroom, and the flags that rate carries. The
 // zero value holds nothing: there is no decode variant.
 type decodeHold struct {
-	// rate is the knee band's safe (lower) edge, in requests a second.
+	// rate is the safe (lower) edge of the knee's resampled band
+	// (kneeSafeRate), in requests a second: the point where the knee has
+	// no resampled band, as on the class prior.
 	rate float64
 	// flags are the knee's, or the refusal's it stands in for.
 	flags []whatif.Flag
 	// band is the calibrated band of a knee on the class prior or the
 	// fallback line where the planner chose it by class
-	// (whatif.Basis.DecodeBand); nil otherwise. The hold stays at the
-	// point (its rate): the band is not applied, which would about double
-	// the decode a plan asks, and a stable window never scales down. It is
-	// carried to the fleet's answer so the wire shows the knee's
-	// uncertainty (the figure's estimate band, with DecodeClassPrior or
-	// DecodeFallbackLine).
+	// (whatif.Basis.DecodeBand); nil otherwise. It is not applied to rate,
+	// which would about double the decode a plan asks, and a stable window
+	// never scales down: a knee on the prior or the fallback line holds at
+	// its point. It is carried to the fleet's answer so the wire shows the
+	// knee's uncertainty (the figure's estimate band, with DecodeClassPrior
+	// or DecodeFallbackLine).
 	band *whatif.FallbackBand
 	// set says a decode variant holds the fleet at rate.
 	set bool
