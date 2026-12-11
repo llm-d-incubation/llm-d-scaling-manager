@@ -619,6 +619,10 @@ type SaturationAnalyzer struct {
 	// k2DerivedMedianAlone is SwitchK2DerivedMedianAlone
 	// (k2_derived_window.go): off from the constructor and in the planner.
 	k2DerivedMedianAlone bool
+	// decodeDemandAtRunning is SwitchDecodeDemandAtRunning
+	// (decode_running_demand.go): off from the constructor and in the
+	// planner.
+	decodeDemandAtRunning bool
 	// k2DerivedWindow is each k2 key's P3 readings within K2DerivedWindow,
 	// kept only while SwitchK2DerivedWindowMedian is on.
 	k2DerivedWindow map[string]*k2DerivedReadings

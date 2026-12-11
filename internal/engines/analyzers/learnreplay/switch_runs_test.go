@@ -1415,6 +1415,13 @@ var earlierSeams = withMoves(k2DerivedWindowSeamMoves, withMoves(kvAboveContextS
 	// alone from all on moves nothing. Its unit tests hold it (heldBy).
 	saturation.SwitchK2DerivedMedianAlone: nil,
 
+	// A decode replica charged its running sequences at their mean context
+	// where that is less than its busiest rank's peak scaled
+	// (saturation.SwitchDecodeDemandAtRunning): off from the constructor and
+	// in the planner, so every golden replay runs it off, and off alone from
+	// all on moves nothing. Its unit tests hold it (heldBy).
+	saturation.SwitchDecodeDemandAtRunning: nil,
+
 	// f at an unlearned prefill pod count read across counts, off in
 	// production (whatif.DefaultImbalanceAcrossCounts), and the KV pull's
 	// work read from each decode row at its request rate (issue
@@ -2997,6 +3004,12 @@ var heldBy = map[string][]heldTest{
 	saturation.SwitchK2DerivedMedianAlone: {
 		{"../saturation", "TestK2DerivedMedianAlone_ASwingingReadingIsPricedAtTheWindowsMedian"},
 		{"../saturation", "TestK2DerivedMedianAlone_AFallingK2WaitsForTheMedian"},
+	},
+	// Each prices a decode replica with the switch on and off and asserts both
+	// (the running sequences' context on; the peak, as shipped, off).
+	saturation.SwitchDecodeDemandAtRunning: {
+		{"../saturation", "TestDecodeDemandAtRunning_ChargedTheSequencesItRuns"},
+		{"../saturation", "TestDecodeDemandAtRunning_OnlyLowers"},
 	},
 	// ev-shindin/llm-scaling-manager#481: each runs the switch on and off through Analyze and asserts both.
 	throughput.SwitchITLRolloutGuard: {

@@ -1237,6 +1237,7 @@ decode-at-planner-fill
 decode-burst-fill
 decode-class-prior
 decode-class-prior-stacked
+decode-demand-at-running
 decode-fallback-band-class
 decode-fallback-line
 decode-fill-mean-kv

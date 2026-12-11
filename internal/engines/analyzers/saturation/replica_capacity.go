@@ -122,6 +122,11 @@ func (a *SaturationAnalyzer) computeReplicaCapacity(
 	if planner.capacity > 0 && a.decodeFillMeanKV {
 		residentDemand = decodeMeanKVDemand(rm, residentDemand)
 	}
+	// SwitchDecodeDemandAtRunning charges a decode replica its running
+	// sequences at their mean context, where less (decodeRunningDemand).
+	if a.decodeDemandAtRunning && domain.CanonicalRole(role) == domain.RoleDecode {
+		residentDemand = decodeRunningDemand(rm, residentDemand)
+	}
 	replicaDemand := residentDemand + localQueueDemand
 
 	// k1: memory-bound capacity

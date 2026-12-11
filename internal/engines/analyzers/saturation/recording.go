@@ -157,8 +157,8 @@ func (a *SaturationAnalyzer) WithRecorder(rec *learnrec.Recorder) *SaturationAna
 // SwitchPlannerKVAtSaturation, SwitchCapAtMemory, SwitchCapAtCPU, SwitchCapAtKVTransfer, SwitchPlannerKVTransfer, SwitchStepBudgetPromptReading,
 // SwitchStepBudgetDecodeReading, SwitchStartKeepsAdmittedStarts,
 // SwitchRoleWiseScaleDown, SwitchDecodeAtPlannerFill,
-// SwitchK2DerivedWindowMedian, SwitchK2DerivedMedianAlone and
-// SwitchDecodeFillMeanKV; a name
+// SwitchK2DerivedWindowMedian, SwitchK2DerivedMedianAlone,
+// SwitchDecodeFillMeanKV and SwitchDecodeDemandAtRunning; a name
 // it does not know is an error, and sets nothing. Never called on a
 // production path; a test holds that.
 func (a *SaturationAnalyzer) SetSwitchesForReplay(switches map[string]bool) error {
@@ -538,6 +538,11 @@ func (a *SaturationAnalyzer) switchFields() map[string]*bool {
 		// fall followed once the window holds it (k2_derived_window.go).
 		// Off from the constructor and in the planner.
 		SwitchK2DerivedMedianAlone: &a.k2DerivedMedianAlone,
+		// A decode replica charged its running sequences at their mean
+		// context where that is less than its busiest rank's peak scaled
+		// (decode_running_demand.go). Off from the constructor and in the
+		// planner.
+		SwitchDecodeDemandAtRunning: &a.decodeDemandAtRunning,
 	}
 }
 
