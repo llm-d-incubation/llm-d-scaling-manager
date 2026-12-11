@@ -1,0 +1,100 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/whatifapi"
+)
+
+// recordingPricer is the API's pricer on a staircase golden recording.
+func recordingPricer(t *testing.T, name string) whatifapi.Pricer {
+	t.Helper()
+	dir := t.TempDir()
+	b, err := os.ReadFile(stair(name))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "run.jsonl.gz"), b, 0o600))
+	src := &servedSources{recordings: dir, warn: io.Discard}
+	res, err := src.Resolve(context.Background(), whatifapi.InputsRequest{
+		Source: &whatifapi.SourceRequest{Kind: whatifapi.SourceRecording, Name: "run.jsonl.gz"}})
+	require.NoError(t, err)
+	return res.Pricer
+}
+
+// On a recording whose decode line was learned and bootstrapped (its knee
+// banded over the line's resamples, not on the class prior), a fleet asked
+// no TPOT is held at the knee band's resampled lower edge (holdFor), and
+// its limit, with headroom and without, is never above headroom times it,
+// as read and with the decode scaled to a TPOT anchor under 1. The scale moves the latency only: the knee and its band
+// are the ones the decode reads unscaled, never 4 times them. Asked a TPOT
+// at headroom 1, decode's rate is never past the knee either: at a scale
+// of 0.25 the rate a fill carries, read on the scaled steps, was about 4
+// times the knee, and the fleet's limit with it.
+func TestFleetLimitHoldsAResampledKneeUnderAScale(t *testing.T) {
+	const headroom, ttft = 0.85, 1000.0
+	pricer := recordingPricer(t, "ttft-staircase-b-on")
+	knobs := func(d int, s float64) whatifapi.Knobs {
+		return whatifapi.Knobs{Headroom: headroom, Prefill: 400, Decode: d, TPOTScale: s,
+			Assume: whatifapi.Assume{A: fp(0.02), VP: fp(1e9)}}
+	}
+	for _, d := range []int{1, 3} {
+		read, err := pricer.Fleet(knobs(d, 0))
+		require.NoError(t, err)
+		base, ok := read.DecodeKnee().(whatif.Answer)
+		require.True(t, ok, "decode %d: %+v", d, read.DecodeKnee())
+		for _, s := range []float64{0, 0.25} {
+			t.Run(fmt.Sprintf("decode %d scale %g", d, s), func(t *testing.T) {
+				fl, err := pricer.Fleet(knobs(d, s))
+				require.NoError(t, err)
+				own, ok := fl.DecodeKnee().(whatif.Answer)
+				require.True(t, ok, "%+v", fl.DecodeKnee())
+				require.False(t, own.HasFlag(whatif.DecodeClassPrior), "the recording's own line, not the prior")
+				require.NotNil(t, own.Band, "the knee is banded over the line's resamples")
+				require.Less(t, own.Band.Lo, own.Value, "a resampled lower edge under the point")
+				require.Positive(t, own.Band.Lo)
+				assert.InDelta(t, base.Value, own.Value, 1e-9*base.Value, "the knee is the one read unscaled")
+				assert.InDelta(t, base.Band.Lo, own.Band.Lo, 1e-9*base.Band.Lo, "the band's lower edge is the one read unscaled")
+				safe := kneeSafeEdge(t, own)
+				sf, ok := fl.(*servedFleet)
+				require.True(t, ok, "%T", fl)
+				hold := (&rateAnswer{pv: sf.pv, fleet: sf.pf}).fleetHold()
+				require.True(t, hold.set)
+				assert.False(t, hold.answered)
+				assert.InDelta(t, safe, hold.rate, 1e-9*safe, "the fleet is held at the resampled lower edge")
+				_, _, plain := fl.PlainLimits(ttft, 0, headroom)
+				ls := fl.Limits(ttft, 0, headroom)
+				for name, c := range map[string]struct {
+					r whatif.Result
+					h float64
+				}{"plain": {plain, headroom}, "limits": {ls.Fleet, headroom}, "without headroom": {ls.WithoutHeadroom, 1}} {
+					a, ok := c.r.(whatif.Answer)
+					require.True(t, ok, "%s: %+v", name, c.r)
+					// Here the TTFT's end-to-end rate binds under the hold
+					// (decode's own TTFT part); the fleet is never above it.
+					assert.LessOrEqual(t, a.Value, c.h*safe*(1+1e-9), "%s: over headroom times the resampled lower edge", name)
+					if slices.Contains(a.Basis.BoundBy, whatif.BoundOperatingPoint) {
+						assert.InDelta(t, c.h*safe, a.Value, 1e-9*safe, "%s: the cap is headroom times the resampled lower edge", name)
+					}
+				}
+				// A TPOT met at every fill (1 s), at headroom 1: the rate the
+				// target allows is held to the knee it is read against.
+				tl := fl.Limits(ttft, 1, 1)
+				dr, ok := tl.Decode.(whatif.Answer)
+				require.True(t, ok, "decode at a 1 s TPOT: %+v", tl.Decode)
+				assert.LessOrEqual(t, dr.Value, own.Value*(1+1e-9), "decode's rate at headroom 1 past the knee (%.3gx)", dr.Value/own.Value)
+				if f, ok := tl.WithoutHeadroom.(whatif.Answer); assert.True(t, ok, "%+v", tl.WithoutHeadroom) {
+					assert.LessOrEqual(t, f.Value, own.Value*(1+1e-9), "the fleet's limit at headroom 1 past decode's knee")
+				}
+			})
+		}
+	}
+}

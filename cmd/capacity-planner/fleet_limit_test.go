@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -243,15 +242,7 @@ func TestFleetLimitHoldsAScaledFleetUnderItsOwnKnee(t *testing.T) {
 // the class prior: no decode line learned, the floor read below the band.
 func saturatedPricer(t *testing.T) whatifapi.Pricer {
 	t.Helper()
-	dir := t.TempDir()
-	b, err := os.ReadFile(stair("ttft-saturated"))
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "run.jsonl.gz"), b, 0o600))
-	src := &servedSources{recordings: dir, warn: io.Discard}
-	res, err := src.Resolve(context.Background(), whatifapi.InputsRequest{
-		Source: &whatifapi.SourceRequest{Kind: whatifapi.SourceRecording, Name: "run.jsonl.gz"}})
-	require.NoError(t, err)
-	return res.Pricer
+	return recordingPricer(t, "ttft-saturated")
 }
 
 // kneeSafeEdge is a knee's band's lower edge where it is under the point,
