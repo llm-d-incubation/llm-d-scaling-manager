@@ -990,7 +990,7 @@ func (sf *servedFleet) PlainLimits(ttftSeconds, tpotSeconds, headroom float64) (
 		return whatif.RateForTTFT(fl, whatif.TTFTTarget{Seconds: t.seconds, Percentile: t.q})
 	}))
 	a := rateAnswer{pv: sf.pv, fleet: sf.pf, result: decode, ttft: prefill}
-	return decode, prefill, a.answerFleet(fleetRate(t, headroom, decode, a.decodeHold(), prefill), decode)
+	return decode, prefill, a.answerFleet(fleetRate(t, headroom, decode, a.fleetHold(), prefill), decode)
 }
 
 // TPOTRatio is R_q as the percentile asked resolved it.

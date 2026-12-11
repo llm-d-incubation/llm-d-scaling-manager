@@ -1745,24 +1745,26 @@ func (pf *pricedFleet) qualify(r whatif.Result) whatif.Result {
 // withFlags is r with each of add it does not carry; a refusal keeps only what
 // its term rests on (Unanswerable.Flags).
 func withFlags(r whatif.Result, add []whatif.Flag) whatif.Result {
-	merged := func(flags []whatif.Flag) []whatif.Flag {
-		flags = slices.Clone(flags)
-		for _, fl := range add {
-			if !slices.Contains(flags, fl) {
-				flags = append(flags, fl)
-			}
-		}
-		return flags
-	}
 	switch v := r.(type) {
 	case whatif.Answer:
-		v.Flags = merged(v.Flags)
+		v.Flags = mergeFlags(slices.Clone(v.Flags), add)
 		return v
 	case whatif.TTFT:
-		v.Flags = merged(v.Flags)
+		v.Flags = mergeFlags(slices.Clone(v.Flags), add)
 		return v
 	}
 	return r
+}
+
+// mergeFlags is flags with each of add it does not carry appended, in
+// add's order. It appends to flags: clone a slice another result shares.
+func mergeFlags(flags, add []whatif.Flag) []whatif.Flag {
+	for _, fl := range add {
+		if !slices.Contains(flags, fl) {
+			flags = append(flags, fl)
+		}
+	}
+	return flags
 }
 
 // knee is the prefill knee, or the refusal of its inputs.
@@ -1986,21 +1988,13 @@ func fleetRate(q ttftQuestion, headroom float64, decode whatif.Result, hold deco
 			bounds[0].rate = headroom * hold.rate
 		}
 		if binds || hold.answered {
-			for _, fl := range hold.flags {
-				if !slices.Contains(flags, fl) {
-					flags = append(flags, fl)
-				}
-			}
+			flags = mergeFlags(flags, hold.flags)
 			band = hold.band
 		}
 	}
 	if decodePriced {
 		bounds = append(bounds, bound{d.Value, whatif.Bound("decode " + boundText(d.Basis.BoundBy))})
-		for _, fl := range d.Flags {
-			if !slices.Contains(flags, fl) {
-				flags = append(flags, fl)
-			}
-		}
+		flags = mergeFlags(flags, d.Flags)
 		band = d.Basis.DecodeBand
 	}
 	lowest := bounds[0].rate

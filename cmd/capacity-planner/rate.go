@@ -276,7 +276,7 @@ func (a *rateAnswer) priceTTFTRate(t ttftQuestion) []whatif.Result {
 // fleetAt is the fleet's rate at headroom, from decode's rate (nil with no
 // TPOT asked) and the prefill role's, spanned over the prefill role's corners.
 func (a *rateAnswer) fleetAt(t ttftQuestion, headroom float64, decode whatif.Result, corners []whatif.Result) whatif.Result {
-	hold := a.decodeHold()
+	hold := a.fleetHold()
 	spans := make([]whatif.Result, len(corners))
 	for i, c := range corners {
 		spans[i] = fleetRate(t, headroom, decode, hold, c)
@@ -312,10 +312,10 @@ type decodeHold struct {
 	refused *whatif.Unanswerable
 }
 
-// decodeHold is the fleet's decodeHold on a.pv, the decode the fleet is
+// fleetHold is the fleet's decodeHold on a.pv, the decode the fleet is
 // priced on (scaled to a TPOT anchor, held to a served rate:
 // servedState.Fleet); none with no decode variant.
-func (a *rateAnswer) decodeHold() decodeHold {
+func (a *rateAnswer) fleetHold() decodeHold {
 	if a.fleet == nil || a.fleet.pv == nil {
 		return decodeHold{}
 	}

@@ -31,7 +31,7 @@ import (
 // controller's cold start prices on the same prior. A window of enough
 // readings whose fallback line refuses, or is off, is priced on the prior
 // through those readings as well, with classPrior set: a refusal answered
-// at the bound sizes nothing. With stacked
+// at the bound sizes nothing. With markStacked
 // (saturation.SwitchDecodeClassPriorStacked) a window whose readings stack
 // at one fill (itl.ReadingsSpread under itl.FallbackStackedSpread) is
 // marked so (pricedVariant.priorStacked): their spread says nothing of a
@@ -68,7 +68,7 @@ import (
 // A line the caller stated B for (--assume-itl-b) is priced as stated, an
 // aggregated variant's line carries the prefill it interleaves and is left
 // as it is, and a variant whose window reads no line either stays refused.
-func (pv *pricedVariant) applyFallbackLine(fallback, byClass, classPrior, stacked bool, tpot tpotFigure) {
+func (pv *pricedVariant) applyFallbackLine(fallback, byClass, classPrior, markStacked bool, tpot tpotFigure) {
 	vs := &pv.state
 	role := domain.CanonicalRole(vs.Role)
 	agg := role == domain.RoleBoth
@@ -93,7 +93,7 @@ func (pv *pricedVariant) applyFallbackLine(fallback, byClass, classPrior, stacke
 			return
 		}
 	}
-	stacked = stacked && itl.ReadingsSpread(vs.Readings.All) < itl.FallbackStackedSpread
+	stacked := markStacked && itl.ReadingsSpread(vs.Readings.All) < itl.FallbackStackedSpread
 	if !classPrior {
 		return
 	}

@@ -52,11 +52,13 @@ func spreadGateLine(t *testing.T) {
 	lineSwitches(t, map[string]bool{saturation.SwitchITLLineMeanFillSEGate: false})
 }
 
-// lineSwitches runs t with the saturation replay switches set.
+// lineSwitches runs t with the saturation replay switches set, and restores
+// the switches t found when it ends.
 func lineSwitches(t *testing.T, set map[string]bool) {
 	t.Helper()
+	saved := testReplaySwitches
 	testReplaySwitches = map[string]map[string]bool{learnreplay.PackageSaturation: set}
-	t.Cleanup(func() { testReplaySwitches = nil })
+	t.Cleanup(func() { testReplaySwitches = saved })
 }
 
 // narrowFleetState is a P/D decode held at fills 0.16 to 0.27 on a true line
