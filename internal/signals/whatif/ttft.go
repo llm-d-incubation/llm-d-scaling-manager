@@ -828,13 +828,14 @@ func (p Prefill) shapedVP() (float64, Flag) {
 	if p.VPSinglePrompt && !p.VPAssumed && p.VPPromptTokens > 0 && p.PromptTokens > 0 {
 		// One prompt size measured (Prefill.VPSinglePrompt): shorter, the
 		// work stays I_vp/V_P a request, as if all of it were fixed; longer,
-		// V_P is held, as if all of it were per token. The longer side keeps
-		// tokenRateVP's flag: per-token cost that grows with the span is not
-		// in the held V_P either.
+		// the token rate is held, as if all of it were per token: tokenRateVP's,
+		// with its flag, so a prefill curve's rescale to the longer prompt
+		// (VPScaledToPrompt) stands. Held at V_P, the longer prompt's
+		// per-token cost would be priced at I_vp's.
 		if i, ivp := p.PromptTokens, p.VPPromptTokens; i < ivp {
 			return p.VP * i / ivp, ""
 		}
-		return p.VP, flag
+		return vp, flag
 	}
 	r, ok := p.requestSplit()
 	if !ok {

@@ -80,3 +80,18 @@ func TestTTFTAt_OnePromptSizeIsAnswered(t *testing.T) {
 	assert.True(t, got.HasFlag(Flag("SinglePromptBound")), "%v", got.Flags)
 	assert.GreaterOrEqual(t, got.Parts.OwnPrefill, 0.65/4+0.05-1e-9, "a request's measured time on the row, and the overhead")
 }
+
+// A law of one prompt size on a prefill curve holds the token rate at a
+// longer prompt as the curve rescales it (tokenRateVP, VPScaledToPrompt),
+// not the V_P read at I_vp: at twice I_vp the curve's per-token cost is
+// s(2 I_vp)/s(I_vp) = 2.6/1.8 times I_vp's, and V_P read as it stands priced
+// the longer prompt at I_vp's cost, a knee 1.44 times too high.
+func TestShapedVP_OnePromptSizeOnACurveHoldsTheRescaledTokenRate(t *testing.T) {
+	vp := singlePromptEstimate().Law.VP
+	p := Prefill{VP: vp, VPPromptTokens: 8000, PromptTokens: 16000, VPSinglePrompt: true,
+		CurveSlope: 1e-5, CurveCurvature: 1e-9}
+	want := vp * (1e-5 + 1e-9*8000) / (1e-5 + 1e-9*16000)
+	got, flag := p.shapedVP()
+	assert.InDelta(t, want, got, 1e-9*want, "V_P %.6g at I_vp", vp)
+	assert.Equal(t, VPScaledToPrompt, flag)
+}
