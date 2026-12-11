@@ -272,11 +272,21 @@ func (a *rateAnswer) priceTTFTRate(t ttftQuestion) []whatif.Result {
 // fleetAt is the fleet's rate at headroom, from decode's rate (nil with no
 // TPOT asked) and the prefill role's, spanned over the prefill role's corners.
 func (a *rateAnswer) fleetAt(t ttftQuestion, headroom float64, decode whatif.Result, corners []whatif.Result) whatif.Result {
+	knee := a.fleet.decodeKnee()
 	spans := make([]whatif.Result, len(corners))
 	for i, c := range corners {
-		spans[i] = fleetRate(t, headroom, decode, c)
+		spans[i] = fleetRate(t, headroom, decode, knee, c)
 	}
-	return withSpan(fleetRate(t, headroom, decode, a.ttft), spans)
+	return withSpan(fleetRate(t, headroom, decode, knee, a.ttft), spans)
+}
+
+// decodeKnee is the decode knee fleetRate holds a fleet under where no TPOT
+// is asked, qualified as the knee's row is; nil with no decode variant.
+func (pf *pricedFleet) decodeKnee() whatif.Result {
+	if pf == nil || pf.pv == nil {
+		return nil
+	}
+	return pf.pv.qualify(whatif.KneeRate(pf.pv.decode))
 }
 
 // wireTTFT is the answer's prefill and fleet roles, none with no TTFT asked.

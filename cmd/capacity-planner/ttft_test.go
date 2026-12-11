@@ -1077,20 +1077,29 @@ func TestFleetRate(t *testing.T) {
 			Basis: whatif.Basis{TTFT: &whatif.TTFTBasis{KneeRate: knee}}}
 	}
 	decode := whatif.Answer{Value: 9, Flags: []whatif.Flag{whatif.HeldLine}, Basis: whatif.Basis{BoundBy: []whatif.Bound{whatif.BoundTPOT}}}
+	prior := func(v float64) whatif.Result {
+		return whatif.Answer{Value: v, Flags: []whatif.Flag{whatif.DecodeClassPrior}}
+	}
 	for _, c := range []struct {
-		name   string
-		decode whatif.Result
-		ttft   whatif.Answer
-		want   float64
-		by     []string
+		name         string
+		decode, knee whatif.Result
+		ttft         whatif.Answer
+		want         float64
+		by           []string
 	}{
-		{"the target", nil, ttft(4, 10), 4, []string{"TTFT p95, end to end"}},
-		{"the cap", nil, ttft(9.5, 10), 8.5, []string{"operating-point cap"}},
-		{"decode", decode, ttft(9.5, 20), 9, []string{"decode TPOT"}},
-		{"a tie", nil, ttft(8.5, 10), 8.5, []string{"operating-point cap", "TTFT p95, end to end"}},
+		{"the target", nil, nil, ttft(4, 10), 4, []string{"TTFT p95, end to end"}},
+		{"the cap", nil, nil, ttft(9.5, 10), 8.5, []string{"operating-point cap"}},
+		{"decode", decode, nil, ttft(9.5, 20), 9, []string{"decode TPOT"}},
+		{"a tie", nil, nil, ttft(8.5, 10), 8.5, []string{"operating-point cap", "TTFT p95, end to end"}},
+		// No TPOT asked: a decode knee under the TTFT's knee lowers the cap
+		// (the TTFT priced decode's part on the measured TTFT); one above it,
+		// or a TPOT asked, leaves the cap as it was.
+		{"decode's knee", nil, prior(5), ttft(9.5, 10), 4.25, []string{"operating-point cap"}},
+		{"decode's knee above", nil, prior(20), ttft(9.5, 10), 8.5, []string{"operating-point cap"}},
+		{"a TPOT asked", decode, prior(5), ttft(9.5, 20), 9, []string{"decode TPOT"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			got, ok := fleetRate(q, 0.85, c.decode, c.ttft).(whatif.Answer)
+			got, ok := fleetRate(q, 0.85, c.decode, c.knee, c.ttft).(whatif.Answer)
 			require.True(t, ok)
 			assert.Equal(t, c.want, got.Value)
 			by := make([]string, 0, len(got.Basis.BoundBy))
@@ -1099,11 +1108,12 @@ func TestFleetRate(t *testing.T) {
 			}
 			assert.Equal(t, c.by, by)
 			assert.True(t, got.HasFlag(whatif.UnvalidatedTTFT))
+			assert.Equal(t, c.name == "decode's knee", got.HasFlag(whatif.DecodeClassPrior), "the knee's flags where it binds")
 		})
 	}
 	u := whatif.Unanswerable{Reason: whatif.NoLine}
-	assert.Equal(t, u, fleetRate(q, 0.85, u, ttft(4, 10)))
-	assert.Equal(t, u, fleetRate(q, 0.85, decode, u))
+	assert.Equal(t, u, fleetRate(q, 0.85, u, nil, ttft(4, 10)))
+	assert.Equal(t, u, fleetRate(q, 0.85, decode, nil, u))
 }
 
 // The percentile of question 2: the flag, else the policy's, else 90.

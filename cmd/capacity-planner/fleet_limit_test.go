@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"os"
@@ -134,6 +135,51 @@ func servedOne(t *testing.T, recording string) http.Handler {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "run.jsonl.gz"), b, 0o644))
 	src := &servedSources{recordings: dir, warn: io.Discard}
 	return whatifapi.New(whatifapi.Config{Resolver: src, WhatifSchema: "schema-v3"}).Handler()
+}
+
+// A cold start on the class prior (ttft-saturated: no decode line learned,
+// the floor read below the band) asked no TPOT, with prefill made cheap
+// (V_P assumed at 1e9 tokens/s on 400 pods): the fleet's limit is held at
+// headroom times decode's knee, named the operating-point cap and flagged
+// DecodeClassPrior, at every decode count, with headroom and without. Its
+// TTFT prices decode's part on the decode engine's measured TTFT
+// (DecodeEngineMeasured), so the TTFT's knee holds only prefill's; before,
+// nothing held the fleet under decode's knee, and 1 decode pod read a limit
+// of 6.1 million r/s, 30 000 times its knee.
+func TestFleetLimitHoldsANoTPOTFleetUnderTheDecodeKnee(t *testing.T) {
+	dir := t.TempDir()
+	b, err := os.ReadFile(stair("ttft-saturated"))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "run.jsonl.gz"), b, 0o600))
+	src := &servedSources{recordings: dir, warn: io.Discard}
+	res, err := src.Resolve(context.Background(), whatifapi.InputsRequest{
+		Source: &whatifapi.SourceRequest{Kind: whatifapi.SourceRecording, Name: "run.jsonl.gz"}})
+	require.NoError(t, err)
+	const headroom = 0.85
+	for _, d := range []int{1, 2, 4} {
+		fl, err := res.Pricer.Fleet(whatifapi.Knobs{Headroom: headroom, Prefill: 400, Decode: d,
+			Assume: whatifapi.Assume{A: fp(0.02), VP: fp(1e9)}})
+		require.NoError(t, err)
+		k, ok := fl.DecodeKnee().(whatif.Answer)
+		require.True(t, ok, "decode %d: the knee prices on the prior", d)
+		require.True(t, k.HasFlag(whatif.DecodeClassPrior), "decode %d", d)
+		_, pre, plain := fl.PlainLimits(10, 0, headroom)
+		ls := fl.Limits(10, 0, headroom)
+		for name, c := range map[string]struct {
+			r whatif.Result
+			h float64
+		}{"plain": {plain, headroom}, "limits": {ls.Fleet, headroom}, "without headroom": {ls.WithoutHeadroom, 1}} {
+			a, ok := c.r.(whatif.Answer)
+			require.True(t, ok, "decode %d %s: %+v", d, name, c.r)
+			assert.InDelta(t, c.h*k.Value, a.Value, 1e-9*k.Value, "decode %d %s: the fleet at headroom times decode's knee", d, name)
+			assert.Contains(t, a.Basis.BoundBy, whatif.BoundOperatingPoint, "decode %d %s", d, name)
+			assert.True(t, a.HasFlag(whatif.DecodeClassPrior), "decode %d %s: the prior bounds it", d, name)
+			assert.True(t, a.HasFlag(whatif.DecodeEngineMeasured), "decode %d %s", d, name)
+		}
+		if p, ok := pre.(whatif.Answer); assert.True(t, ok) {
+			assert.Greater(t, p.Value, headroom*k.Value, "decode %d: prefill alone would carry more", d)
+		}
+	}
 }
 
 // A recording that learned no decode line (ttft-saturated), whose window

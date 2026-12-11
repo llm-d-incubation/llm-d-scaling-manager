@@ -329,6 +329,37 @@ func TestDayPlanMissingDecodeLineSizesOnTheClassPrior(t *testing.T) {
 	assert.NotContains(t, out, "the decode knee is not priced")
 }
 
+// threePodsDefaultDecode is ttft-three-pods' decode per bucket on its own
+// line (the default switches), asked --assume-a 20ms --ttft 2s@p90 with no
+// TPOT: the floor a plan on a weaker decode line may not ask under.
+var threePodsDefaultDecode = []int{1, 3, 3, 4, 4, 5, 5, 5, 3, 4, 3}
+
+// A decode pinned on the default intercept (ttft-three-pods, the fallback
+// line and the gate on the slope's error off) asked no TPOT is held under
+// its knee: no bucket asks fewer decode pods than the same plan on the
+// recording's own line. The TTFT prices decode's part on the decode
+// engine's measured TTFT, whose knee holds none of decode's; before, the
+// fleet's only cap was headroom times that knee, and a decode on the class
+// prior read 1 pod in every bucket.
+func TestDayPlanNoTPOTHoldsDecodeUnderItsKnee(t *testing.T) {
+	def, code := dayJSON(t, "--recording", stair("ttft-three-pods"), "--assume-a", "20ms", "--ttft", "2s@p90", "--tpot", "none")
+	require.Equal(t, 0, code)
+	got := make([]int, 0, len(def.Buckets))
+	for _, b := range def.Buckets {
+		require.NotNil(t, b.Needed, "%s", b.Start)
+		got = append(got, b.Needed.Decode)
+	}
+	require.Equal(t, threePodsDefaultDecode, got, "the default line's plan")
+
+	pinnedLineOff(t)
+	p, _ := dayJSON(t, "--recording", stair("ttft-three-pods"), "--assume-a", "20ms", "--ttft", "2s@p90", "--tpot", "none")
+	require.Len(t, p.Buckets, len(threePodsDefaultDecode))
+	for i, b := range p.Buckets {
+		require.NotNil(t, b.Needed, "%s", b.Start)
+		assert.GreaterOrEqual(t, b.Needed.Decode, threePodsDefaultDecode[i], "%s: decode under the default line's", b.Start)
+	}
+}
+
 // A plan that sizes no bucket exits 3, even with nothing refused and no rate
 // beyond the bound: every bucket has too little data.
 func TestDayPlanNothingSizedExits3(t *testing.T) {
