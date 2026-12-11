@@ -412,7 +412,9 @@ func ExitCode(results ...Result) int {
 			}
 			refused = true
 		}
-		if a, ok := r.(Answer); ok && a.HasFlag(NothingKnown) {
+		// An answer, a rate's or a TTFT's, at its safe edge with nothing
+		// known.
+		if a, ok := r.(interface{ HasFlag(Flag) bool }); ok && a.HasFlag(NothingKnown) {
 			refused = true
 		}
 	}

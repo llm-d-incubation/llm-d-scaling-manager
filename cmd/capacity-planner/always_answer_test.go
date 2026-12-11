@@ -83,7 +83,10 @@ func answeredEverywhere(t *testing.T, name string, w wireOutput) int {
 // slo-to-rate and replicas-to-slo: with always answer no question the
 // planner refuses returns a refusal; every figure carries a value and a
 // band, flagged AnsweredRefusal and the reason it stands in for. Without it
-// each refuses (exit 3), so always answer is what answers it.
+// each refuses (exit 3), so always answer is what answers it. With it, the
+// command exits 0, but 3 where some figure stands at its safe edge with
+// nothing known (NothingKnown: a prefill knee and TTFT with no a and no
+// fallback to bound them), so that a script tells that apart.
 func TestAlwaysAnswer_NoQuestionRefusesWithoutAFigureAndABand(t *testing.T) {
 	base := func(cmd string, extra ...string) []string {
 		return slices.Concat([]string{cmd, "--recording", olsSweep}, workedShape, extra, []string{"-o", "json"})
@@ -100,14 +103,21 @@ func TestAlwaysAnswer_NoQuestionRefusesWithoutAFigureAndABand(t *testing.T) {
 		"replicas: a prefill knee with no a": {"replicas-to-slo", "--recording", stair("ttft-staircase-b-on"),
 			"--ttft-percentile", "95", "-o", "json"},
 	}
+	exits := map[int]int{}
 	for name, args := range questions {
 		out, code := runCmd(t, args...)
 		require.Equal(t, 3, code, "%s refuses without always answer: %s", name, out)
 
 		out, code = runCmd(t, slices.Concat(args, []string{alwaysOn})...)
-		require.Equal(t, 0, code, "%s: %s", name, out)
+		want := 0
+		if strings.Contains(out, `"`+string(whatif.NothingKnown)+`"`) {
+			want = 3
+		}
+		require.Equal(t, want, code, "%s: %s", name, out)
+		exits[code]++
 		assert.Positive(t, answeredEverywhere(t, name, decodeOutput(t, out)), "%s: some figure stood in for a refusal", name)
 	}
+	assert.Positive(t, exits[0], "a question answered with something known exits 0: %v", exits)
 }
 
 // A TTFT whose target is under the floor at this count answers 0, the safe

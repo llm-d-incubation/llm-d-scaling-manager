@@ -25,8 +25,9 @@ func sequenceAxis(t *testing.T, on bool) {
 // learned, and with the sequence axis turned on the planner prices the mean
 // TPOT of every judged step from the line by running sequences, flagged
 // ITLSequenceAxis, within 20% of measured at the median. The negative
-// control is the switch off, the planner's default: every step refused
-// NoLine (TestAggregatedBacktest_RefusesTPOTNamingTheFill).
+// control is the switch off, the planner's default: no line by sequences,
+// every step priced on the class prior instead
+// (TestAggregatedBacktest_PricesTPOTOnThePriorWithNoLineByFill).
 func TestSequenceAxis_PricesAnAggregatedFleetUnderTheBand(t *testing.T) {
 	sequenceAxis(t, true)
 	r := backtestOf(t, "--recording", aggregatedRecording(t, q32Recording, 0.1), "--split", "50%")

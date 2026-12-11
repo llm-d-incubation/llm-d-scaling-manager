@@ -134,12 +134,15 @@ func lastError(t *testing.T, args ...string) string {
 
 // A backtest of an aggregated recording runs (issue #512): each step's TTFT
 // is refused as aggregated, and its TPOT is the decode line's. The warm-up
-// served under the band's bottom learns no line: with the sequence axis off
-// (saturation.SwitchITLSequenceAxis), every judged step's TPOT is refused
-// NoLine naming the highest fill read, and the verdict says so in the same
-// terms, not "fit on more". With it on, the line by sequences prices them
+// served under the band's bottom learns no line by fill: with the sequence
+// axis off (saturation.SwitchITLSequenceAxis), the aggregated pods have no
+// line of their own, and every judged step's TPOT, once refused NoLine, is
+// priced on the class prior through the floor of the mean ITL the engines
+// measured (State.EngineITLMeans), flagged DecodeClassPrior, never under
+// that measured floor. The verdict is not "fit on more". With the axis on,
+// the line by sequences prices them
 // (TestSequenceAxis_PricesAnAggregatedFleetUnderTheBand).
-func TestAggregatedBacktest_RefusesTPOTNamingTheFill(t *testing.T) {
+func TestAggregatedBacktest_PricesTPOTOnThePriorWithNoLineByFill(t *testing.T) {
 	sequenceAxis(t, false)
 	r := backtestOf(t, "--recording", aggregatedRecording(t, q32Recording, 0.1), "--split", "50%")
 	judged := 0
@@ -151,13 +154,15 @@ func TestAggregatedBacktest_RefusesTPOTNamingTheFill(t *testing.T) {
 		require.NotEmpty(t, st.TTFT)
 		require.NotNil(t, st.TTFT[0].Predicted.Refused)
 		assert.Equal(t, string(whatif.NoPrefillReplicas), st.TTFT[0].Predicted.Refused.Reason)
-		ref := st.TPOT[0].Predicted.Refused
-		require.NotNil(t, ref, "no line by fill: TPOT refused")
-		assert.Equal(t, string(whatif.NoLine), ref.Reason)
-		assert.Contains(t, ref.Detail, "KV fill never reached the band's bottom: the highest steady fill read was 0.0")
+		p := st.TPOT[0].Predicted
+		require.Nil(t, p.Refused, "no line by fill: TPOT on the class prior, not refused")
+		require.NotNil(t, p.Value)
+		assert.Contains(t, p.Flags, string(whatif.DecodeClassPrior))
+		if m := st.TPOT[0].Measured; m != nil {
+			t.Logf("%s: TPOT %s %.2f ms predicted, %.2f ms measured", st.Start.Format("15:04"), st.TPOT[0].Statistic, 1e3**p.Value, 1e3**m)
+		}
 	}
 	require.Positive(t, judged, "steps judged: %s", r.Excluded)
-	assert.Contains(t, r.Verdict, "the aggregated pods learned no ITL line by KV fill")
 	assert.NotContains(t, r.Verdict, "too few busy minutes")
 }
 
