@@ -249,7 +249,7 @@ func TestWeightedQuantile_SignedZeroGroupIsAmbiguous(t *testing.T) {
 	for big := 1; big <= 6; big++ {
 		for zeros := 2; zeros <= 5; zeros++ {
 			for first := range 2 {
-				var ps []drawPoint
+				ps := make([]drawPoint, 0, big+zeros)
 				for range big {
 					ps = append(ps, drawPoint{1, 0.1})
 				}
@@ -274,7 +274,7 @@ func TestSortedQuantiles_DrawOrderIsLoadBearing(t *testing.T) {
 	differ := 0
 	for big := 1; big <= 6; big++ {
 		for zeros := 2; zeros <= 5; zeros++ {
-			var ps []drawPoint
+			ps := make([]drawPoint, 0, big+zeros)
 			for range big {
 				ps = append(ps, drawPoint{1, 0.1})
 			}

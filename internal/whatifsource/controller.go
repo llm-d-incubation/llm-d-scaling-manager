@@ -422,7 +422,7 @@ func matchControllerVariants(c controllerReadings, targets scalerTargets, varian
 	type key struct{ scaler, variant, by, why string }
 	steps := map[key]int{}
 	for at, readings := range c.at {
-		var ms []matchedReading
+		ms := make([]matchedReading, 0, len(readings))
 		for scaler, r := range readings {
 			m := matchedReading{scaler: scaler, r: r}
 			t, hasTarget := targets.of(at, scaler)

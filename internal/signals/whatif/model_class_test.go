@@ -195,7 +195,12 @@ func TestClassAxes_AreTheClassifiers(t *testing.T) {
 // of that class. A cell on an outcome axis parses but is refused by the
 // table: no fleet is in it before it is priced.
 func TestParseClassCell_EveryStudyCellResolves(t *testing.T) {
-	cells := []string{"R=pd,L=long", "R=pd,L=short"}
+	n := 2
+	for _, a := range ClassAxes {
+		n += len(ClassAxisValues[a])
+	}
+	cells := make([]string, 0, n)
+	cells = append(cells, "R=pd,L=long", "R=pd,L=short")
 	for _, a := range ClassAxes {
 		for _, v := range ClassAxisValues[a] {
 			cells = append(cells, a+"="+v)

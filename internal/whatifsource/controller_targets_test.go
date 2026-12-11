@@ -71,8 +71,9 @@ func loadKindSeries(t *testing.T) map[string][]scrapedSample {
 func serveKindSeries(t *testing.T, srv *promtest.Server, raw map[string][]scrapedSample) (target, scaler string) {
 	t.Helper()
 	for _, s := range ControllerSeries {
-		var series []promtest.Series
-		for labels, v := range evalControllerQuery(t, ControllerQuery(testNS, s), raw[s]) {
+		values := evalControllerQuery(t, ControllerQuery(testNS, s), raw[s])
+		series := make([]promtest.Series, 0, len(values))
+		for labels, v := range values {
 			l := map[string]string{}
 			for _, kv := range strings.Split(labels, ",") {
 				if k, val, ok := strings.Cut(kv, "="); ok {
@@ -258,7 +259,7 @@ func TestMatchControllerVariants(t *testing.T) {
 					r.Suggested, r.SuggestedSet = 3, true
 				}
 			}
-			var variants []learnreplay.CaptureVariant
+			variants := make([]learnreplay.CaptureVariant, 0, len(tc.variants))
 			for _, v := range tc.variants {
 				variants = append(variants, learnreplay.CaptureVariant{Name: v})
 			}

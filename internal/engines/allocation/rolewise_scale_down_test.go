@@ -109,7 +109,7 @@ func TestRoleWiseScaleDown_RepeatedCyclesConverge(t *testing.T) {
 		{"floor 6", &floor, []int{8, 7, 6, 6}},
 	} {
 		for name, opt := range map[string]ScalingOptimizer{"cost-aware": NewCostAwareOptimizer(), "greedy": NewGreedyByScoreOptimizer()} {
-			decode, got := 11, []int{}
+			decode, got := 11, make([]int, 0, len(c.want))
 			for range c.want {
 				req := growingPrefillRequestAt(true, "H200", decode, decode-4)
 				req.VariantStates[1].MinReplicas = c.floor

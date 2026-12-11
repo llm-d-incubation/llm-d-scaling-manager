@@ -118,8 +118,9 @@ func evalControllerQuery(t *testing.T, q string, samples []scrapedSample) map[st
 	sels := promSelector.FindAllStringSubmatch(q, -1)
 	require.NotEmpty(t, sels, "no selector in %s", q)
 	for _, sel := range sels {
-		var ms [][3]string
-		for _, part := range strings.Split(sel[2], ",") {
+		matchers := strings.Split(sel[2], ",")
+		ms := make([][3]string, 0, len(matchers))
+		for _, part := range matchers {
 			m := promMatcher.FindStringSubmatch(part)
 			require.NotNil(t, m, "matcher %q of %s", part, q)
 			require.Equal(t, "=", m[2], "only equality matchers are evaluated: %s", q)
@@ -142,8 +143,9 @@ func evalControllerQuery(t *testing.T, q string, samples []scrapedSample) map[st
 	require.NotEmpty(t, aggs, "no aggregation in %s", q)
 	vec := selected
 	for i := len(aggs) - 1; i >= 0; i-- {
-		var by []string
-		for _, l := range strings.Split(aggs[i][2], ",") {
+		labels := strings.Split(aggs[i][2], ",")
+		by := make([]string, 0, len(labels))
+		for _, l := range labels {
 			by = append(by, strings.TrimSpace(l))
 		}
 		groups := map[string]*scrapedSample{}
@@ -177,7 +179,7 @@ func evalControllerQuery(t *testing.T, q string, samples []scrapedSample) map[st
 	}
 	out := map[string]float64{}
 	for _, s := range vec {
-		var parts []string
+		parts := make([]string, 0, len(s.labels))
 		for k, v := range s.labels {
 			parts = append(parts, k+"="+v)
 		}
