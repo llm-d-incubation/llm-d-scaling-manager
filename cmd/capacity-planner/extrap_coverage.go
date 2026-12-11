@@ -21,8 +21,8 @@ import (
 //     (slo.SwitchTTFTFallbackBelowFloor).
 //   - --prefill-law-short-gate: the fallback's law from fewer timed minutes
 //     and from one prompt size (saturation.SwitchPrefillLawShortGate).
-//   - --decode-class-prior-stacked: the decode class prior where the
-//     fallback line's readings stack at one fill
+//   - --decode-class-prior-stacked: words that name readings stacked at one
+//     fill as why a decode is on its class prior; no figure changes
 //     (saturation.SwitchDecodeClassPriorStacked).
 //   - --always-answer: a figure the model still refuses answered at its
 //     band's safe edge, the refusal a flag (slo.SwitchAlwaysAnswer); a size
@@ -46,7 +46,8 @@ var extrapSwitches = []extrapSwitch{
 		"experimental, off by default: read the TTFT fallback's law from fewer timed minutes, its band widened by the shortfall " +
 			"(FallbackLawShort), and from one prompt size, its a is a lower bound (FallbackSinglePrompt)"},
 	{"decode-class-prior-stacked", learnreplay.PackageSaturation, saturation.SwitchDecodeClassPriorStacked,
-		"experimental, off by default: price a decode whose fallback line refuses on readings stacked at one fill on its class's prior"},
+		"experimental, off by default: say that a decode priced on its class's prior has readings stacked at one fill " +
+			"(the words only; the figures are the same)"},
 	{alwaysAnswerFlag, learnreplay.PackageSLO, slo.SwitchAlwaysAnswer, alwaysAnswerUsage},
 }
 

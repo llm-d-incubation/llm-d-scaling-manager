@@ -31,7 +31,8 @@ func stackedState(stacked bool) *learnreplay.State {
 // With saturation.SwitchDecodeClassPriorStacked, readings stacked at one
 // fill are no evidence against a line: the class prior stands in through
 // their anchor, and says why. Off, the prior stands in too, as for any
-// window whose fallback line gives none (the planner always answers), but
+// window whose fallback line gives none (with the prior on, such a decode
+// is priced, not refused), but
 // its words say the fallback line gave none, not that the readings stack;
 // a window that spreads over the fill is not stacked, on or off.
 func TestDecodeFallback_ThePriorStandsInForStackedReadings(t *testing.T) {

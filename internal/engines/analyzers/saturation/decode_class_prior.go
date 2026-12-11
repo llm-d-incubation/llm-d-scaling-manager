@@ -47,14 +47,14 @@ const SwitchDecodeFallbackBandByClass = "decode-fallback-band-class"
 const SwitchDecodeClassPrior = "decode-class-prior"
 
 // SwitchDecodeClassPriorStacked is the replay switch for the capacity
-// planner's class prior where the decode fallback line refuses on readings
+// planner's words where the decode fallback line refuses on readings
 // stacked at one fill (learnreplay.State.DecodeClassPriorStacked): their
-// fill spread under itl.FallbackStackedSpread. Such a window says nothing
-// for or against a slope, so the class's slope stands in, as at a cold
-// start. Off from the constructor, planner-only; the analyzer does not
-// read it. A window with no reading but the floor read below the band is
-// priced on the prior through that floor whatever this switch says: the
-// planner always answers.
+// fill spread under itl.FallbackStackedSpread. It now changes only the
+// wording. With SwitchDecodeClassPrior on, the planner prices every window
+// whose fallback line refuses on the class prior, stacked or not, and this
+// switch only names the stacking as the reason (such a window says nothing
+// for or against a slope) in place of the fallback line giving none. Off
+// from the constructor, planner-only; the analyzer does not read it.
 const SwitchDecodeClassPriorStacked = "decode-class-prior-stacked"
 
 // itlBoundClassPrior is why k2 is not held at the TPOT target on a decode

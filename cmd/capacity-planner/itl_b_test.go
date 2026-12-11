@@ -97,8 +97,8 @@ func TestAssumeITLB_PricesALineOnTheDefaultIntercept(t *testing.T) {
 }
 
 // With the class prior on, the line pinned on the default intercept is
-// priced on the prior, flagged DecodeClassPrior, where it was refused: the
-// planner always answers. Its knee still names --assume-itl-b nowhere it
+// priced on the prior, flagged DecodeClassPrior, where it was refused. Its
+// knee still names --assume-itl-b nowhere it
 // need not, and a B the caller states wins over the prior: the line is the
 // stated one, flagged AssumedITLB and not DecodeClassPrior.
 func TestAssumeITLB_WinsOverTheClassPrior(t *testing.T) {

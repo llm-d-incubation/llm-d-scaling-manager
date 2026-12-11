@@ -343,8 +343,7 @@ var threePodsDefaultDecode = []int{1, 3, 3, 4, 4, 5, 5, 5, 3, 4, 3}
 // its knee: no bucket asks fewer decode pods than the same plan on the
 // recording's own line. The TTFT prices decode's part on the decode
 // engine's measured TTFT, whose knee holds none of decode's; before, the
-// fleet's only cap was headroom times that knee, and a decode on the class
-// prior read 1 pod in every bucket.
+// fleet's only cap was headroom times that knee, and nothing held decode.
 func TestDayPlanNoTPOTHoldsDecodeUnderItsKnee(t *testing.T) {
 	def, code := dayJSON(t, "--recording", stair("ttft-three-pods"), "--assume-a", "20ms", "--ttft", "2s@p90", "--tpot", "none")
 	require.Equal(t, 0, code)
@@ -376,37 +375,57 @@ func TestDayPlanNoTPOTHoldsDecodeUnderItsKnee(t *testing.T) {
 // without, no decode term is refused, no bucket is answered at the bound
 // for want of a decode rule, and no bucket asks fewer decode pods than the
 // same plan on the recording's own line. On three-pods the bucket's TPOT
-// anchor (Knobs.TPOTScale) held the prior's line, 8.7 times the TPOT
-// measured at the 3 pods that ran, to about a quarter of its steps, and the
-// knee rose by the inverse: 18:45 asked 1 decode pod where the default line
-// asks 3. A scale moves the latency, never the knee (whatif.Decode.KneeCap).
-// The refusal with the prior off is TestDayPlanUnpricedDecodeSizesNothing's.
+// anchor (Knobs.TPOTScale) scales the prior's line under 1, and a knee
+// that rose by the inverse would ask fewer decode pods than the default
+// line: a scale under 1 moves the latency, never the knee
+// (whatif.Decode.StepScale). Every bucket either sizes on both lines or on
+// neither, for the same want of data; none is refused or unmet on the
+// prior. The refusal with the prior off is
+// TestDayPlanUnpricedDecodeSizesNothing's.
 func TestDayPlanPinnedDecodeOnThePrior(t *testing.T) {
-	for _, c := range []struct{ recording, tpot string }{
-		{"ttft-three-pods", "30ms"}, {"ttft-staircase-b-off", "30ms"}, {"ttft-staircase-b-off", "none"},
+	// b-off's prefill is refused (NoPrefillCapacity: V_P only a lower
+	// bound), on either line, so that plan exits 3 with decode sized alone.
+	for _, c := range []struct {
+		recording, tpot string
+		code            int
+	}{
+		{"ttft-three-pods", "30ms", 0}, {"ttft-three-pods", "none", 0}, {"ttft-staircase-b-off", "30ms", 3}, {"ttft-staircase-b-off", "none", 3},
 	} {
 		t.Run(c.recording+"/"+c.tpot, func(t *testing.T) {
 			args := []string{"--recording", stair(c.recording), "--assume-a", "20ms", "--ttft", "2s@p90", "--tpot", c.tpot}
+			saved := testReplaySwitches
+			t.Cleanup(func() { testReplaySwitches = saved })
 			testReplaySwitches = nil
-			def, _ := dayJSON(t, args...)
+			def, code := dayJSON(t, args...)
+			require.Equal(t, c.code, code, "the default line's plan")
 			pinnedLineOff(t)
-			p, _ := dayJSON(t, args...)
+			p, code := dayJSON(t, args...)
+			require.Equal(t, c.code, code, "the plan on the prior")
 			for _, r := range p.Refused {
+				assert.Equal(t, "prefill", r.Role, "%s %s: %s", r.Term, r.Reason, r.Detail)
 				assert.NotEqual(t, "decodeKnee", r.Term, "%s: %s", r.Reason, r.Detail)
 				assert.NotEqual(t, "tpot", r.Term, "%s: %s", r.Reason, r.Detail)
 			}
+			assert.Equal(t, c.code == 3, len(p.Refused) > 0, "a refusal exactly where the plan exits 3")
 			require.Len(t, p.Buckets, len(def.Buckets))
 			priced := 0
 			for i, b := range p.Buckets {
 				d := def.Buckets[i]
-				if b.Needed == nil || d.Needed == nil {
+				require.Equal(t, d.Start, b.Start)
+				assert.NotContains(t, []string{whatifapi.BucketRefused, whatifapi.BucketUnmet}, b.Status, "%s: on the prior", b.Start)
+				if d.Needed == nil {
+					assert.Nil(t, b.Needed, "%s: sized on the prior, not on the default line (%s)", b.Start, d.Status)
+					assert.Equal(t, d.Status, b.Status, "%s: unsized for the same reason", b.Start)
+					assert.Contains(t, []string{whatifapi.BucketNoData, whatifapi.BucketTooLittleData}, b.Status, "%s", b.Start)
 					continue
 				}
+				require.NotNil(t, b.Needed, "%s: sized on the default line (%s), not on the prior (%s)", b.Start, d.Status, b.Status)
 				priced++
 				assert.GreaterOrEqual(t, b.Needed.Decode, d.Needed.Decode, "%s: decode under the default line's", b.Start)
 				assert.Less(t, b.Needed.Decode, p.MaxReplicas.Decode, "%s: priced, not the bound", b.Start)
 				assert.Contains(t, b.Flags, string(whatif.DecodeClassPrior), "%s", b.Start)
 				assert.NotContains(t, b.Flags, whatifapi.FlagSLOUnmetAtMax, "%s", b.Start)
+				assert.NotContains(t, b.Flags, string(whatif.NothingKnown), "%s", b.Start)
 			}
 			assert.Positive(t, priced)
 		})

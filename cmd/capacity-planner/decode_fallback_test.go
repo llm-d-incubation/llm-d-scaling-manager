@@ -207,8 +207,8 @@ func TestDecodeFallback_TheClassPriorWhereTheFallbackRefuses(t *testing.T) {
 }
 
 // Enough readings that give no line with a positive slope (a flat window)
-// are priced on the class prior through them, flagged DecodeClassPrior: the
-// planner always answers, and a refusal at the bound is no answer. The
+// are priced on the class prior through them, flagged DecodeClassPrior,
+// with the prior on: a refusal answered at the bound sizes nothing. The
 // words name the real reason, the fallback line giving none from its ten
 // readings, not too few of them; with the fallback line off, that it is
 // off. With the prior off (saturation.SwitchDecodeClassPrior) the window

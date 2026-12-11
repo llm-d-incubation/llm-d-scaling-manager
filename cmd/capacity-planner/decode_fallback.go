@@ -30,8 +30,8 @@ import (
 // flagged whatif.DecodeClassPrior with the prior's rate band: the
 // controller's cold start prices on the same prior. A window of enough
 // readings whose fallback line refuses, or is off, is priced on the prior
-// through those readings as well: the planner always answers, and a
-// refusal at the bound is no answer. With stacked
+// through those readings as well, with classPrior set: a refusal answered
+// at the bound sizes nothing. With stacked
 // (saturation.SwitchDecodeClassPriorStacked) a window whose readings stack
 // at one fill (itl.ReadingsSpread under itl.FallbackStackedSpread) is
 // marked so (pricedVariant.priorStacked): their spread says nothing of a
@@ -126,8 +126,12 @@ func (pv *pricedVariant) applyFallbackLine(fallback, byClass, classPrior, stacke
 	}
 	pv.onLine(m)
 	pv.prior, pv.priorAnchor, pv.priorStacked = &p, anchor, stacked
-	if n := itl.UsableReadings(vs.Readings.All); n >= itl.FallbackMinReadings && !stacked {
-		pv.priorReadings, pv.priorFallbackOff = n, !fallback || agg
+	// An aggregated variant is never on the fallback line (it reads decode's
+	// own steps), and its prior runs through the TPOT's floor, whose words
+	// say so (priorOnTPOT): neither "too few" nor "the fallback line is off"
+	// is its reason.
+	if n := itl.UsableReadings(vs.Readings.All); n >= itl.FallbackMinReadings && !stacked && !agg {
+		pv.priorReadings, pv.priorFallbackOff = n, !fallback
 	}
 	_, _, fromReadings := whatif.DecodeClassPriorLine(p, vs.Readings.All)
 	pv.priorOnFloor, pv.priorOnTPOT = !fromReadings && !onTPOT, onTPOT
@@ -237,7 +241,7 @@ func (pv pricedVariant) fallbackWords() string {
 		case pv.priorReadings > 0 && pv.priorFallbackOff:
 			why = fmt.Sprintf("no line of its own prices from its %d readings, and the fallback line is off", pv.priorReadings)
 		case pv.priorReadings > 0:
-			why = fmt.Sprintf("the fallback line gave none from its %d readings: no line through them with a positive slope and intercept", pv.priorReadings)
+			why = fmt.Sprintf("the fallback line gave none from its %d readings", pv.priorReadings)
 		}
 		if pv.priorStacked {
 			why = fmt.Sprintf("the readings stack at one fill (spread under %.2f), so the fallback line reads no slope", itl.FallbackStackedSpread)

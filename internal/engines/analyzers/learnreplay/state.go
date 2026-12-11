@@ -125,9 +125,9 @@ type State struct {
 	// (saturation.SwitchDecodeClassPrior, whatif.DecodeClassPriorLine),
 	// flagged whatif.DecodeClassPrior.
 	DecodeClassPrior bool
-	// DecodeClassPriorStacked says the class prior stands in too where the
-	// fallback line refuses on readings stacked at one fill, anchored on
-	// the floor below the band where no reading has a fill
+	// DecodeClassPriorStacked says the words of a decode on the class prior
+	// name readings stacked at one fill as the reason the fallback line
+	// refused; it changes no figure
 	// (saturation.SwitchDecodeClassPriorStacked).
 	DecodeClassPriorStacked bool
 	// AlwaysAnswer says a rate the model refuses is answered at its band's
