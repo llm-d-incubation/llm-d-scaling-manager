@@ -1,0 +1,67 @@
+package whatif
+
+import (
+	"fmt"
+	"testing"
+)
+
+// A TPOT anchor's scale under 1 moves the TPOT, not the rate a fill
+// carries: at a scale of 0.25 and a headroom of 1, the rate a TPOT target
+// allows is never past the knee it is held to. Read on the scaled steps
+// the fill's rate is about 4 times the knee, and the planner would read a
+// fleet as carrying 4 times what it does. A target the scaled line meets
+// below k_full sets the same fill, and a rate no higher than the unscaled
+// steps carry there.
+func TestRateForTPOT_AScaleUnderOneNeverPassesTheKnee(t *testing.T) {
+	for _, n := range []int{1, 3} {
+		d := olsSweep()
+		d.Replicas = n
+		low := d.Scaled(0.25)
+		knee := mustAnswer(t, KneeRate(low)).Value
+		top := low.full().fill
+		for name, target := range map[string]float64{
+			"met past k_full":  2 * low.Line.ITLAt(top),
+			"met under k_full": low.Line.ITLAt(top / 2),
+		} {
+			t.Run(fmt.Sprintf("%d replicas %s", n, name), func(t *testing.T) {
+				a := mustAnswer(t, RateForTPOT(low, RateQuery{Target: TPOTTarget{Seconds: target}, Headroom: 1}))
+				if a.Value > knee*(1+1e-9) {
+					t.Errorf("rate %.6g r/s, past the knee %.6g r/s (%.3gx)", a.Value, knee, a.Value/knee)
+				}
+				if a.Basis.Uncapped > knee*(1+1e-9) {
+					t.Errorf("uncapped %.6g r/s, past the knee %.6g r/s", a.Basis.Uncapped, knee)
+				}
+				want := float64(n) * d.replicaRate(a.Basis.Fill)
+				near(t, "rate at the answer's fill, unscaled steps", a.Value, want, 1e-9*want)
+			})
+		}
+	}
+}
+
+// Capacity under a TPOT anchor's scale is one figure: at the knee the
+// closed-form fill (FillAtRate, fillAtReplicaRate) is the knee's own fill
+// (Basis.Fill), and the admission chain's full state completes at the
+// knee's rate, for a scale under 1 (read on the unscaled steps) and over 1
+// (read on the scaled, slower ones).
+func TestScaledCapacityAgreesWithTheKnee(t *testing.T) {
+	for _, s := range []float64{0.25, 2} {
+		for _, n := range []int{1, 3} {
+			t.Run(fmt.Sprintf("scale %g, %d replicas", s, n), func(t *testing.T) {
+				d := olsSweep()
+				d.Replicas = n
+				d = d.Scaled(s)
+				k := mustAnswer(t, KneeRate(d))
+				lam := k.Value / float64(n)
+				fill, ok := d.fillAtReplicaRate(lam)
+				if !ok {
+					t.Fatalf("no fill at the knee's replica rate %.6g", lam)
+				}
+				near(t, "fill at the knee", fill, k.Basis.Fill, 1e-9)
+				f := mustAnswer(t, FillAtRate(d, k.Value*(1-1e-12)))
+				near(t, "FillAtRate just under the knee", f.Value, k.Basis.Fill, 1e-9)
+				near(t, "the chain's full state", float64(n)*d.chainMu(d.full().slots), k.Value, 1e-9*k.Value)
+				near(t, "saturation fill", d.saturationFill(), k.Basis.Fill, 1e-9)
+			})
+		}
+	}
+}

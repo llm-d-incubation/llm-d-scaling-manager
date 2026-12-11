@@ -55,7 +55,9 @@ type Decode struct {
 	// under-ask is the worse error. The unscaled knee is read off the
 	// Decode as it stands, so it follows a later change of Replicas,
 	// Prefill, Served or Line (a band's resample) as the scaled one does,
-	// each Decode held to its own unscaled knee.
+	// each Decode held to its own unscaled knee. The fill a rate sets, the
+	// admission chain and the rate a TPOT target allows are read on the
+	// same slower steps (capacity); only the TPOT is read on the scaled ones.
 	StepScale float64
 	// KVPerRequest is KVreq, the KV tokens one in-flight request holds on
 	// average (shape.Shape.KVreq).
@@ -564,8 +566,11 @@ func (d Decode) steps() float64 {
 // A served rate (Decode.Served) holds it to at least the rate the fleet that
 // ran completed requests at (servedMu): only near the full state, where the
 // line's residence is longer than that fleet's could have been.
+//
+// It is read on the steps capacity is read on (capacity), so the chain
+// saturates at the knee under a TPOT anchor's scale too.
 func (d Decode) chainMu(m float64) float64 {
-	mu := d.lineChainMu(m)
+	mu := d.capacity().lineChainMu(m)
 	if f := d.servedMu(m, d.full().slots); f > mu {
 		return f
 	}
@@ -618,6 +623,21 @@ func (d Decode) kneeBound() (float64, []Bound) {
 	return k, []Bound{by}
 }
 
+// capacity is d on the steps its capacity is read on: the slower of its
+// steps as scaled and as measured (StepScale). A scale under 1 moves the
+// latency only, so the fill a rate sets, the admission chain and the
+// gate's share are read on the unscaled steps, as the knee is
+// (kneeBound); a scale over 1 is read as it stands, the safe side. The
+// TPOT at that fill stays the scaled steps' (tpotAt). The result carries
+// no scale, so it is its own capacity.
+func (d Decode) capacity() Decode {
+	if s := d.StepScale; s > 0 && s < 1 && Finite(s) {
+		d = d.stepsTimes(1 / s)
+		d.StepScale = 1
+	}
+	return d
+}
+
 // lineKneeBound is kneeBound on the steps as they stand: no served rate,
 // no unscaled knee.
 func (d Decode) lineKneeBound() (float64, Bound) {
@@ -658,8 +678,10 @@ func (d Decode) fillAtReplicaRate(lam float64) (k float64, ok bool) {
 // servedFillAtReplicaRate is fillAtReplicaRate, and whether the fill is the
 // served rate's (servedFill): past the line's own knee, where a fleet of the
 // variant was measured to carry lam a replica, the replica is read with its
-// slots full.
+// slots full. The fill is read on the steps capacity is read on
+// (capacity): a TPOT anchor's scale under 1 does not lower it.
 func (d Decode) servedFillAtReplicaRate(lam float64) (k float64, ok, served bool) {
+	d = d.capacity()
 	if k, ok = d.lineFillAtReplicaRate(lam); ok {
 		return k, true, false
 	}
@@ -1034,7 +1056,10 @@ func RateForTPOT(d Decode, q RateQuery) Result {
 		below = p.belowBand
 	}
 	knee := d.kneeRate()
-	uncapped := float64(d.Replicas) * d.replicaRate(k)
+	// The target sets the fill on the scaled steps (the latency); the rate
+	// that fill carries is read on the steps capacity is read on, so a
+	// scale under 1 never reads a rate past the knee it is held to.
+	uncapped := float64(d.Replicas) * d.capacity().replicaRate(k)
 	if !Finite(uncapped) || !(uncapped > 0) {
 		return refuse(NoLine, fmt.Sprintf("the line prices no rate at fill %g", k))
 	}

@@ -75,13 +75,15 @@ func (d Decode) atRate(rate float64) Decode {
 // default intercept (OnDefaultB) is d as it stands: its B is a guess, not
 // a step measured, and scaled it would read as measured
 // (MeasuredIntercept). The scale is kept (StepScale): a scale under 1
-// moves the latency, never the knee, which stays at the unscaled one; a
-// scale over 1 lowers both.
+// moves the latency, never the capacity (the knee, the fill a rate sets,
+// the admission chain: capacity), which stays the unscaled one's; a scale
+// over 1 lowers both.
 func (d Decode) Scaled(s float64) Decode {
 	if d.onDefaultB() {
 		return d
 	}
 	out, prev := d.stepsTimes(s), d.StepScale
+	// !(prev > 0), not prev <= 0: a NaN scale reads as none, deliberately.
 	if !(prev > 0) {
 		prev = 1
 	}
