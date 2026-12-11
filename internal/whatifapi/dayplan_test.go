@@ -155,11 +155,11 @@ func TestDayPlanDecodeAloneIsALowerBound(t *testing.T) {
 }
 
 // A decode line pinned on the default intercept prices neither TPOT nor
-// decode's knee: dropping TPOT leaves no rule that bounds decode, so nothing
-// is sized and the hour is refused, naming both terms, as at-replicas
-// refuses the fleet. Sized on prefill's limit alone it read 1 prefill and 1
-// decode for 6 r/s, whatever decode could carry. Asked with no TPOT, the
-// same.
+// decode's knee: dropping TPOT leaves no rule that bounds decode. Sized on
+// prefill's limit alone it read 1 prefill and 1 decode for 6 r/s, whatever
+// decode could carry. The bucket is answered at the largest count searched
+// (answerRefusedBucket), a lower bound flagged NothingKnown, naming both
+// terms; it is never refused. Asked with no TPOT, the same.
 func TestDayPlanPinnedDecodeLineSizesNothing(t *testing.T) {
 	for name, tpot := range map[string]*Objective{"tpot asked": nil, "no tpot": {Statistic: statisticNone}} {
 		t.Run(name, func(t *testing.T) {
@@ -174,15 +174,18 @@ func TestDayPlanPinnedDecodeLineSizesNothing(t *testing.T) {
 			p, err := DayPlan(t.Context(), res, DayPlanRequest{SLO: &SLORequest{TPOT: tpot}}, "schema-v3")
 			require.NoError(t, err)
 			b := p.Buckets[0]
-			assert.Nil(t, b.Needed, "a decode count no rule bounds")
-			assert.Equal(t, BucketRefused, b.Status)
-			assert.Equal(t, DayVerdictRefused, b.Verdict)
-			require.Len(t, p.Hours, 1)
-			assert.Nil(t, p.Hours[0].Needed)
-			assert.Equal(t, DayVerdictRefused, p.Hours[0].Verdict)
-			assert.Zero(t, p.Summary.Counts.Sized)
-			assert.Equal(t, 1, p.Summary.Counts.Refused)
-			assert.Nil(t, p.Summary.PeakNeeded)
+			require.NotNil(t, b.Needed, "answered")
+			assert.Equal(t, defaultSizeBound, b.Needed.Decode, "the largest count searched")
+			require.NotNil(t, b.Needed.Prefill)
+			assert.Equal(t, defaultSizeBound, *b.Needed.Prefill)
+			assert.True(t, b.Needed.AtLeast)
+			assert.Equal(t, BucketSized, b.Status)
+			assert.Equal(t, DayVerdictUnder, b.Verdict)
+			for _, f := range []string{string(whatif.AnsweredRefusal), "Refused" + string(whatif.PinnedDefaultB), string(whatif.NothingKnown), FlagSLOUnmetAtMax} {
+				assert.Contains(t, b.Flags, f)
+			}
+			assert.Equal(t, 1, p.Summary.Counts.Sized)
+			assert.Zero(t, p.Summary.Counts.Refused)
 			terms := make([]string, 0, len(p.Refused))
 			for _, x := range p.Refused {
 				terms = append(terms, x.Term+":"+x.Reason)
@@ -196,7 +199,7 @@ func TestDayPlanPinnedDecodeLineSizesNothing(t *testing.T) {
 			assert.Equal(t, want, terms)
 			require.NotEmpty(t, p.Refused)
 			knee := p.Refused[len(p.Refused)-1]
-			assert.Contains(t, knee.Effect, "the decode knee is not priced")
+			assert.Contains(t, knee.Effect, "largest count searched")
 		})
 	}
 }
@@ -224,12 +227,13 @@ func TestDecodeKneeHintIsReasonAgnostic(t *testing.T) {
 func TestDayPlanRefusalAtMoreReplicas(t *testing.T) {
 	p := stubDay(t, &stubResolver{refuseFrom2: whatif.NoImbalance}, 20, 6, FleetCounts{Prefill: 2, Decode: 2})
 	assert.Zero(t, p.Summary.Counts.Unmet, "no rate is beyond the bound")
-	assert.Equal(t, 1, p.Summary.Counts.Refused)
+	assert.Zero(t, p.Summary.Counts.Refused, "answered, not refused")
 	require.Len(t, p.Refused, 1)
 	assert.Equal(t, termFleet, p.Refused[0].Term)
 	assert.Equal(t, string(whatif.NoImbalance), p.Refused[0].Reason)
 	assert.Equal(t, 1, p.Refused[0].Buckets)
-	assert.Equal(t, BucketRefused, p.Buckets[0].Status)
+	assert.Equal(t, BucketSized, p.Buckets[0].Status, "answered at the largest count searched")
+	assert.Contains(t, p.Buckets[0].Flags, string(whatif.NothingKnown))
 
 	// The same at 4 r/s, which one prefill replica serves: sized.
 	low := stubDay(t, &stubResolver{refuseFrom2: whatif.NoImbalance}, 20, 4, FleetCounts{Prefill: 2, Decode: 2})
@@ -326,9 +330,10 @@ func TestDayQuestionRefusals(t *testing.T) {
 	}
 }
 
-// The busiest sized bucket is refused while the window's largest gap borders
-// it, and the next busiest takes its place; a gap away from it refuses
-// nothing.
+// The busiest sized bucket a gap in the window borders is answered with its
+// need as a lower bound (the gap may hide busier minutes), flagged, and so
+// on down to the first bucket no gap borders; a gap away from it answers
+// every bucket as sized. No bucket is refused (answerRefusedBucket).
 func TestRefuseGapAtPeak(t *testing.T) {
 	t0 := time.Date(2026, 11, 1, 16, 0, 0, 0, time.UTC)
 	step := 5 * time.Minute
@@ -356,16 +361,21 @@ func TestRefuseGapAtPeak(t *testing.T) {
 	}
 
 	// Bucket 6 is the busiest and bucket 3 the next: both border the gap and
-	// are refused; bucket 7 is then the busiest and stands.
+	// are answered as lower bounds; bucket 7 is then the busiest and stands.
 	p := plan([]float64{1, 2, 3, 8, 0, 0, 9, 7, 5, 4, 3, 2})
-	for _, i := range []int{3, 6} {
+	for i, want := range map[int]int{3: 8, 6: 9} {
 		b := p.Buckets[i]
-		assert.Equal(t, BucketRefused, b.Status, "bucket %d", i)
-		assert.Equal(t, DayVerdictRefused, b.Verdict)
-		assert.Nil(t, b.Needed)
+		assert.Equal(t, BucketSized, b.Status, "bucket %d", i)
+		require.NotNil(t, b.Needed, "bucket %d", i)
+		assert.Equal(t, want, b.Needed.Decode, "bucket %d keeps its need", i)
+		assert.True(t, b.Needed.AtLeast, "bucket %d: a lower bound", i)
 		assert.Contains(t, b.Flags, FlagWindowGapAtPeak)
+		assert.Contains(t, b.Flags, string(whatif.AnsweredRefusal))
+		assert.Contains(t, b.Flags, "Refused"+ReasonWindowGapAtPeak)
 	}
 	assert.Equal(t, BucketSized, p.Buckets[7].Status)
+	assert.False(t, p.Buckets[7].Needed.AtLeast)
+	assert.NotContains(t, p.Buckets[7].Flags, FlagWindowGapAtPeak)
 	require.Len(t, p.Refused, 2)
 	assert.Zero(t, p.Refused[0].Buckets, "a bucket refused for a gap is not the decode knee's")
 	r := p.Refused[1]
@@ -374,6 +384,7 @@ func TestRefuseGapAtPeak(t *testing.T) {
 	assert.Equal(t, 2, r.Buckets)
 	assert.Contains(t, r.Detail, "10m0s from 16:19 to 16:30Z")
 	assert.NotEmpty(t, r.Hint)
+	assert.Contains(t, r.Effect, "lower bound")
 
 	// The busiest bucket is away from the gap: nothing is refused.
 	p = plan([]float64{1, 2, 3, 4, 0, 0, 5, 7, 9, 4, 3, 2})

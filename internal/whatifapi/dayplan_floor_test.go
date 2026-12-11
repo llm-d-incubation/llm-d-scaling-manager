@@ -43,8 +43,8 @@ func TestDayPlan_ATPOTTargetAtItsFloorAtOneReplicaIsStillPriced(t *testing.T) {
 }
 
 // A TPOT target at its floor at every count searched is not met at any:
-// the bucket is not sized (refused or unmet, saying why), never sized on the
-// knee with the target dropped. The negative control sized it at 1 decode
+// the bucket is unmet, saying why, or answered at the largest count searched
+// and flagged, never sized on the knee with the target dropped. The negative control sized it at 1 decode
 // replica, flagged TPOTNotPriced.
 func TestDayPlan_ATPOTTargetAtItsFloorEverywhereSizesNoCount(t *testing.T) {
 	for name, r := range map[string]*stubResolver{
@@ -58,8 +58,18 @@ func TestDayPlan_ATPOTTargetAtItsFloorEverywhereSizesNoCount(t *testing.T) {
 			require.Len(t, p.Buckets, 1)
 			b := p.Buckets[0]
 			assert.NotContains(t, b.Flags, FlagTPOTNotPriced)
-			assert.Nil(t, b.Needed, "no count meets the target")
-			assert.Contains(t, []string{BucketRefused, BucketUnmet}, b.Status)
+			assert.Contains(t, []string{BucketSized, BucketUnmet}, b.Status, "never refused")
+			if b.Status == BucketSized {
+				// A refusal the probe at one replica did not see is answered
+				// at the largest count searched (answerRefusedBucket).
+				require.NotNil(t, b.Needed)
+				assert.Equal(t, defaultSizeBound, b.Needed.Decode, "no count meets the target: the bound")
+				assert.True(t, b.Needed.AtLeast)
+				assert.Contains(t, b.Flags, "Refused"+string(whatif.TargetBelowFloor))
+				assert.Contains(t, b.Flags, FlagSLOUnmetAtMax)
+			} else {
+				assert.Nil(t, b.Needed, "no count meets the target")
+			}
 			if b.Unmet != nil {
 				assert.Equal(t, string(whatif.TargetBelowFloor), b.Unmet.Reason, "the refusal at the bound says why")
 			}

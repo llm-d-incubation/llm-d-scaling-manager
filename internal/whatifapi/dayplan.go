@@ -1445,8 +1445,11 @@ func addRefusal(refused *[]DayRefusal, r DayRefusal) {
 // knee refused too).
 type dayGroup struct {
 	z *sizer
-	// decodeOnly sizes decode alone, on decodeLimit; refused sizes nothing.
+	// decodeOnly sizes decode alone, on decodeLimit; refused sizes nothing
+	// the models price, and refusedFor is the reason its buckets are
+	// answered for (answerRefusedBucket).
 	decodeOnly, refused bool
+	refusedFor          string
 	// flags are the day plan's own flags every bucket of the group carries.
 	flags []string
 	// limits is decode's own limit by replica count, priced once.
@@ -1563,8 +1566,8 @@ func (q *dayQuestion) group(ctx context.Context, k Knobs, models *experimentalMo
 			// decode knee's refusal: no rule bounds decode then, and a count
 			// sized on prefill's limit alone would be unbounded. Nothing is
 			// sized, as at-replicas refuses the fleet.
-			add(dayRefusalOf(roleDecode, termDecodeKnee, v.decode, "Nothing is sized: the decode knee is not priced, so no rule bounds decode."))
-			g.refused = true
+			add(dayRefusalOf(roleDecode, termDecodeKnee, v.decode, nothingBoundsEffect))
+			g.refused, g.refusedFor = true, reasonOf(v.decode)
 		}
 		return g, nil
 	}
@@ -1580,8 +1583,8 @@ func (q *dayQuestion) group(ctx context.Context, k Knobs, models *experimentalMo
 		return nil, err
 	}
 	if isRefusal(lim) && !atFloor(lim) {
-		add(dayRefusalOf(roleDecode, termDecodeKnee, lim, "Nothing is sized: decode's own limit is refused too."))
-		g.refused = true
+		add(dayRefusalOf(roleDecode, termDecodeKnee, lim, nothingBoundsEffect))
+		g.refused, g.refusedFor = true, reasonOf(lim)
 	}
 	return g, nil
 }
@@ -1637,8 +1640,8 @@ func (q *dayQuestion) decodeGroup(ctx context.Context, g *dayGroup, refused *[]D
 	}
 	g.noTTFTHow = how
 	if isRefusal(lim) && !atFloor(lim) {
-		add(dayRefusalOf(roleDecode, termDecodeKnee, lim, "Nothing is sized: decode's own limit is refused too."))
-		g.refused = true
+		add(dayRefusalOf(roleDecode, termDecodeKnee, lim, nothingBoundsEffect))
+		g.refused, g.refusedFor = true, reasonOf(lim)
 	}
 	return g, nil
 }
@@ -1683,7 +1686,7 @@ func (q *dayQuestion) sizeBucket(ctx context.Context, g *dayGroup, db *DayBucket
 	db.Flags = appendNew(db.Flags, g.flags...)
 	switch {
 	case g.refused:
-		db.Status, db.Verdict = BucketRefused, DayVerdictRefused
+		q.answerRefusedBucket(db, g.refusedFor, !g.decodeOnly)
 		return nil
 	case g.decodeOnly:
 		d, ok, err := smallest(1, q.bound.Decode, func(d int) (bool, error) {
@@ -1746,9 +1749,9 @@ func (q *dayQuestion) sizeBucket(ctx context.Context, g *dayGroup, db *DayBucket
 			}
 			addRefusal(refused, DayRefusal{Role: u.Role, Term: termFleet, Reason: u.Refused.Reason, Detail: u.Refused.Detail,
 				Hint:   hint,
-				Effect: "These buckets are not sized: the source refuses the fleet's limit at more replicas than one."})
-			db.Status, db.Verdict = BucketRefused, DayVerdictRefused
+				Effect: "These buckets are answered at the largest count searched, flagged: the source refuses the fleet's limit at more replicas than one."})
 			db.Flags = appendNew(db.Flags, FlagFleetRefused)
+			q.answerRefusedBucket(db, u.Refused.Reason, !g.decodeOnly)
 			return nil
 		}
 		db.Status, db.Unmet, db.UnmetRole, db.Verdict = BucketUnmet, &u.Refused, u.Role, DayVerdictUnder
@@ -2494,7 +2497,7 @@ func (q *dayQuestion) countRefused(out *DayPlanResponse) {
 			flag = FlagTTFTNotPriced
 		}
 		for _, b := range out.Buckets {
-			if (flag != "" && slices.Contains(b.Flags, flag)) || (r.Term == termDecodeKnee && b.Status == BucketRefused && !slices.Contains(b.Flags, FlagWindowGapAtPeak) &&
+			if (flag != "" && slices.Contains(b.Flags, flag)) || (r.Term == termDecodeKnee && (b.Status == BucketRefused || slices.Contains(b.Flags, string(whatif.RefusedReason(whatif.Reason(r.Reason))))) && !slices.Contains(b.Flags, FlagWindowGapAtPeak) &&
 				!slices.Contains(b.Flags, FlagBucketBudgetExceeded)) {
 				r.Buckets++
 			}
@@ -2513,7 +2516,7 @@ func (q *dayQuestion) refuseGapAtPeak(out *DayPlanResponse) {
 	for {
 		var peak *DayBucket
 		for i := range out.Buckets {
-			if peakBucket(out.Buckets[i], peak, false) {
+			if !slices.Contains(out.Buckets[i].Flags, FlagWindowGapAtPeak) && peakBucket(out.Buckets[i], peak, false) {
 				peak = &out.Buckets[i]
 			}
 		}
@@ -2524,9 +2527,8 @@ func (q *dayQuestion) refuseGapAtPeak(out *DayPlanResponse) {
 		if gap == "" {
 			break
 		}
-		peak.Status, peak.Verdict = BucketRefused, DayVerdictRefused
-		peak.Needed, peak.Limit, peak.HadLimit = nil, nil, nil
 		peak.Flags = appendNew(peak.Flags, FlagWindowGapAtPeak)
+		q.answerRefusedBucket(peak, ReasonWindowGapAtPeak, peak.Needed.Prefill != nil)
 		gaps = appendNew(gaps, gap)
 	}
 	if len(gaps) == 0 {
@@ -2537,8 +2539,8 @@ func (q *dayQuestion) refuseGapAtPeak(out *DayPlanResponse) {
 			strings.Join(gaps, "; ")),
 		Hint: "Capture the window again so that it holds the gap's minutes, or, from Prometheus, plan a window without the gap " +
 			"(--from and --to; in the API, the inputs request's source.from and source.to).",
-		Effect: "Each busiest bucket a gap borders is not sized, down to the first that none borders; the busiest need is read " +
-			"from the buckets left, and may read low."})
+		Effect: "Each busiest bucket a gap borders, down to the first that none borders, is answered with its need as a lower bound " +
+			"(flagged): the busiest need may read low."})
 }
 
 // appendNew appends each of xs not already in s.

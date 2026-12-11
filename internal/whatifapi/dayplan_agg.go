@@ -400,8 +400,8 @@ func (q *dayQuestion) aggGroup(from, to time.Time, k Knobs, pods int, rate float
 		addRefusal(refused, DayRefusal{Role: role, Term: termDecodeKnee, Reason: ReasonAggregatedNothingPriced,
 			Detail: "neither TTFT nor TPOT is priced, and no knee is read: nothing bounds the pods",
 			Hint:   "Record a window in which the pods' load varies, so that a decode line or the aggregated models can be fitted.",
-			Effect: "Nothing is sized."})
-		g.refused = true
+			Effect: nothingBoundsEffect})
+		g.refused, g.refusedFor = true, ReasonAggregatedNothingPriced
 	}
 	return g, nil
 }
@@ -718,14 +718,9 @@ func (q *dayQuestion) aggAtLeast(a *aggGroup) bool {
 func (q *dayQuestion) sizeAggBucket(ctx context.Context, g *dayGroup, db *DayBucket, rate float64) error {
 	a := g.agg
 	db.Flags = appendNew(db.Flags, g.flags...)
-	if g.refused && alwaysAnswers(q.e.pricer) {
-		// Nothing bounds the pods: the largest count searched, nothing known.
-		db.Status, db.Needed, db.Verdict = BucketSized, &DayNeeded{Decode: q.bound.Decode, AtLeast: true}, DayVerdictUnder
-		db.Flags = appendNew(db.Flags, FlagSLOUnmetAtMax, string(whatif.NothingKnown))
-		return nil
-	}
 	if g.refused {
-		db.Status, db.Verdict = BucketRefused, DayVerdictRefused
+		// Nothing bounds the pods: the largest count searched, nothing known.
+		q.answerRefusedBucket(db, g.refusedFor, false)
 		return nil
 	}
 	n, ok, err := smallest(1, q.bound.Decode, func(n int) (bool, error) {
