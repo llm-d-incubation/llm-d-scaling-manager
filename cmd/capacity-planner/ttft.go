@@ -1288,7 +1288,10 @@ const sideOmitted = "omitted"
 
 // decodeSide is decode's part of the TTFT: the decode variant's line when
 // it prices, else the decode engine's measured TTFT, which holds the KV pull
-// (TTFTFleet.DecodeTTFT), else nothing, flagged by P3.
+// (TTFTFleet.DecodeTTFT), else nothing, flagged by P3. A line from the class
+// prior (pricedVariant.prior) is no measurement of this decode: where its
+// engine's TTFT was read, idle (no request waiting on decode capacity), that
+// reading prices decode's part, and the prior's line only where none was.
 func (pf *pricedFleet) decodeSide() {
 	pf.in.TransferSecondsPerToken = pf.fleet.Prefill.TransferSecondsPerToken
 	pf.in.TransferSource = shapeMeasured
@@ -1296,7 +1299,9 @@ func (pf *pricedFleet) decodeSide() {
 		pf.in.TransferSource = sideOmitted
 	}
 	if pf.pv != nil {
-		if _, ok := whatif.KneeRate(pf.pv.decode).(whatif.Answer); ok {
+		et := pf.pv.state.DecodeTTFT.EngineTTFT
+		measured := et.Seconds > 0 && et.Waiting == 0
+		if _, ok := whatif.KneeRate(pf.pv.decode).(whatif.Answer); ok && (pf.pv.prior == nil || !measured) {
 			d := pf.pv.decode
 			pf.fleet.Decode = &d
 			pf.in.DecodeSide = "line"

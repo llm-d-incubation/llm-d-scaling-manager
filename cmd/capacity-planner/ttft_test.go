@@ -411,9 +411,9 @@ func TestTTFT_TheAssumedRouterHop(t *testing.T) {
 // The planner prices a decode with no line of its own on its class prior
 // (saturation.SwitchDecodeClassPrior): the arithmetic above holds with that
 // switch off, decode refused NoLine (exit 3). On, decode is answered, flagged
-// DecodeClassPrior (exit 0), and TTFT's decode part is priced on that line
-// in place of the decode engine's measured TTFT: never under the figure the
-// measured one gives.
+// DecodeClassPrior (exit 0), and TTFT's decode part stays the decode engine's
+// measured TTFT: a prior line is no measurement, so the TTFT is the hand
+// figure on either side of the switch.
 func TestTTFT_HandComputedAtCV2(t *testing.T) {
 	firstCome(t)
 	q := []string{"replicas-to-slo", "--recording", shortRun, "--assume-vp", "130000", "-o", "json"}
@@ -447,9 +447,9 @@ func TestTTFT_HandComputedAtCV2(t *testing.T) {
 		case rolePrefill:
 			a := r.Results.TTFT.Answer
 			require.NotNil(t, a, onPrior)
-			assert.NotContains(t, a.Flags, string(whatif.DecodeEngineMeasured), "the decode term is priced on the line, not the measured TTFT")
-			assert.GreaterOrEqual(t, a.Value, ans.Value, "on the prior, TTFT is never under the measured decode TTFT's figure")
-			assert.GreaterOrEqual(t, a.Basis.Floor, ans.Basis.Floor)
+			assert.Contains(t, a.Flags, string(whatif.DecodeEngineMeasured), "the decode term is the measured TTFT, not the prior's line")
+			near(t, "TTFT p90 on the prior", a.Value, 4.755796, 1e-5)
+			near(t, "floor on the prior", a.Basis.Floor, 0.457128, 1e-5)
 		}
 	}
 }
@@ -670,6 +670,48 @@ func TestTTFT_DecodeSide(t *testing.T) {
 	require.IsType(t, whatif.TTFT{}, got)
 	assert.Contains(t, got.(whatif.TTFT).Flags, whatif.DecodeSideOmitted)
 	assert.Contains(t, got.(whatif.TTFT).Flags, whatif.DecodeTTFTUnmeasured)
+}
+
+// A line from the class prior is no measurement: the decode engine's TTFT,
+// read idle, prices decode's part in its place, and the prior's line only
+// where none was read, or where it was read with requests waiting.
+func TestTTFT_DecodeSideMeasuredOverThePrior(t *testing.T) {
+	st := workedState(t)
+	f := answerFlags{set: map[string]bool{"assume-vp": true}, assumeVP: 30000}
+	variants, err := f.decodeVariants(st)
+	require.NoError(t, err)
+	ps, err := f.prefillState(st)
+	require.NoError(t, err)
+	onPrior := variants[0]
+	p, ok := whatif.DecodeClassPriorFor("")
+	require.True(t, ok)
+	onPrior.prior = &p
+	_, ok = whatif.KneeRate(onPrior.decode).(whatif.Answer)
+	require.True(t, ok, "the line prices")
+
+	onPrior.state.DecodeTTFT.EngineTTFT = whatif.DecodeTTFT{Seconds: 0.03, PromptTokens: 1000}
+	pf := f.fleetFor(st, ps, ttftQuestion{q: 0.9}, &onPrior)
+	assert.Nil(t, pf.fleet.Decode, "measured: the prior's line does not price")
+	assert.Equal(t, "decode engine", pf.in.DecodeSide)
+	got := pf.priced(func(fl whatif.TTFTFleet) whatif.Result { return whatif.TTFTAt(fl, 1, 0.9) })
+	require.IsType(t, whatif.TTFT{}, got)
+	assert.Contains(t, got.(whatif.TTFT).Flags, whatif.DecodeEngineMeasured)
+
+	onPrior.state.DecodeTTFT.EngineTTFT = whatif.DecodeTTFT{Seconds: 0.03, PromptTokens: 1000, Waiting: 2}
+	pf = f.fleetFor(st, ps, ttftQuestion{q: 0.9}, &onPrior)
+	assert.Equal(t, "line", pf.in.DecodeSide, "read under load: the prior's line")
+	require.NotNil(t, pf.fleet.Decode)
+
+	onPrior.state.DecodeTTFT.EngineTTFT = whatif.DecodeTTFT{}
+	pf = f.fleetFor(st, ps, ttftQuestion{q: 0.9}, &onPrior)
+	assert.Equal(t, "line", pf.in.DecodeSide, "unmeasured: the prior's line")
+	require.NotNil(t, pf.fleet.Decode)
+
+	// A line of the variant's own still prices over the measured TTFT.
+	own := variants[0]
+	own.state.DecodeTTFT.EngineTTFT = whatif.DecodeTTFT{Seconds: 0.03, PromptTokens: 1000}
+	pf = f.fleetFor(st, ps, ttftQuestion{q: 0.9}, &own)
+	assert.Equal(t, "line", pf.in.DecodeSide)
 }
 
 // The prompt: assumed, else what the prefill pods computed, else the decode

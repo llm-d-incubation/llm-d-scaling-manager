@@ -218,18 +218,10 @@
         "promptCV": 2,
         "promptCVSource": "assumed",
         "arrivalsSource": "assumed",
-        "transferSecondsPerToken": 0.0000024343202918095803,
-        "transferSource": "held by the decode term, not priced",
-        "decodeSide": "line",
-        "decodeTermRefused": "NoStepSpread",
-        "routerHopRefused": "NoRouterMean",
-        "decodeBaseSeconds": 0.07315725088119507,
-        "decodeHeldPromptTokens": 16457.875,
-        "decodeFromITLSeconds": 0.002128489551287663,
-        "routerHopBaseSeconds": 0.02,
-        "decodeTermSource": "assumed",
-        "routerHopSource": "assumed",
-        "decodePerStep": 10,
+        "transferSource": "decode engine",
+        "decodeSide": "decode engine",
+        "decodeTTFTSeconds": 0.07385067939758301,
+        "decodeTTFTPromptTokens": 16607.714285714283,
         "flowControl": "off, inferred",
         "fallbackLaw": {
           "refused": "TooFewTimedMinutes",
@@ -239,8 +231,6 @@
           "decode line B 1.6 ms, slope 4.6 ms per unit of fill, from the class prior (class M=unknown, slope over intercept 2.8) through the floor read below the band (1.6 ms at fill 0.00); too few readings for the fallback line; every decode figure on it is provisional, within a factor of 1.92 either way (-48% to +92%; calibrated on class M=unknown, 2460 held-out decode figures on 33 recordings in 20 recording clusters, of which it held 90%, 88% with each cluster left out in turn)",
           "V_P 130000 tok/s (--assume-vp)",
           "prompt cv 2 (no computed-prompt histogram)",
-          "decode TTFT 73.2 ms held from a quiet row, slope 10 on ITL above 2.13 ms (no fit: NoStepSpread)",
-          "router hop 20 ms (no fit: NoRouterMean); --assume-router-hop supplies one",
           "flow control off (no queue series)",
           "Poisson arrivals"
         ]
@@ -278,53 +268,48 @@
         },
         "ttft": {
           "answer": {
-            "value": 4.789319156643374,
+            "value": 4.755795503476914,
             "unit": "s",
             "basis": {
               "fill": 0,
               "kneeRate": 8.137756614884937,
-              "floor": 0.5542718653105488,
+              "floor": 0.4571280443473739,
               "uncapped": 0,
               "boundBy": [],
-              "tier": "fallback"
+              "tier": ""
             },
             "flags": [
               "UnvalidatedTTFT",
               "AssumedVP",
               "AssumedPromptSpread",
-              "DecodeStepSlopeAssumed",
-              "RouterHopAssumed",
+              "DecodeEngineMeasured",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
-              "BelowFittedBand",
-              "KVBoundSlots",
-              "AssumedPoissonArrivals",
-              "TransferHeld",
-              "DecodeClassPrior"
+              "AssumedPoissonArrivals"
             ],
             "parts": {
-              "independent": 4.789319156643374,
-              "pooled": 4.64592313695452,
-              "decodeShare": 1.2516975153812039e-169,
+              "independent": 4.755795503476914,
+              "pooled": 4.611787308969436,
+              "decodeShare": 0,
               "engineWait": 1.7408565206723094,
               "kvPullWait": 0,
               "kvPullUtilization": 0,
-              "ownPrefill": 0.176204343383894,
-              "decodeWait": 1.2081136028880057e-172,
+              "ownPrefill": 0.13731627472914967,
+              "decodeWait": 0,
               "firstStep": 0,
-              "decodeEngine": 0.034269182226450715,
-              "routerHop": 0.02,
+              "decodeEngine": 0.07385067939758301,
+              "routerHop": 0,
               "prefillUtilization": 0.85,
               "vpMarginApplied": 0,
               "waitScale": 2.1156705925274877,
               "waitOffset": 0,
-              "decodeWaitProbability": 1.2516975153812039e-169,
+              "decodeWaitProbability": 0,
               "prefillKnee": 8.137756614884937,
-              "decodeKnee": 1042.9930982177116
+              "decodeKnee": 0
             },
             "sensitivity": {
-              "lo": 2.44673654598948,
-              "hi": 4.789319156643374,
+              "lo": 2.3991459118952614,
+              "hi": 4.755795503476914,
               "refused": "Saturated"
             },
             "validation": {

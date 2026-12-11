@@ -1,8 +1,8 @@
 role     est. rate at SLO   bound by                                 basis
-prefill  refused: TargetBelowFloor (target 0.001 s at or below the TTFT floor 0.2305 s)
-         inputs V_P 130000 ASSUMED, learned 11338; a 14.43 ms learned; f 1 (one pod); N_p 1 (recording); prompt 15975 tokens (measured, cycles 83-102); decode by its line, term assumed, hop assumed
-         assumed decode line B 1.6 ms, slope 4.6 ms per unit of fill, from the class prior (class M=unknown, slope over intercept 2.8) through the floor read below the band (1.6 ms at fill 0.00); too few readings for the fallback line; every decode figure on it is provisional, within a factor of 1.92 either way (-48% to +92%; calibrated on class M=unknown, 2460 held-out decode figures on 33 recordings in 20 recording clusters, of which it held 90%, 88% with each cluster left out in turn); V_P 130000 tok/s (--assume-vp); prompt cv 2 (no computed-prompt histogram); decode TTFT 73.2 ms held from a quiet row, slope 10 on ITL above 2.13 ms (no fit: NoStepSpread); router hop 20 ms (no fit: NoRouterMean); --assume-router-hop supplies one; flow control off (no queue series); Poisson arrivals
-fleet    refused: TargetBelowFloor (target 0.001 s at or below the TTFT floor 0.2305 s)
-flags: DecodeStepSlopeAssumed; RouterHopAssumed; AssumedVP; AssumedPromptSpread
+prefill  refused: TargetBelowFloor (target 0.001 s at or below the TTFT floor 0.2112 s)
+         inputs V_P 130000 ASSUMED, learned 11338; a 14.43 ms learned; f 1 (one pod); N_p 1 (recording); prompt 15975 tokens (measured, cycles 83-102); decode engine TTFT 73.9 ms at 16608 tokens, measured
+         assumed decode line B 1.6 ms, slope 4.6 ms per unit of fill, from the class prior (class M=unknown, slope over intercept 2.8) through the floor read below the band (1.6 ms at fill 0.00); too few readings for the fallback line; every decode figure on it is provisional, within a factor of 1.92 either way (-48% to +92%; calibrated on class M=unknown, 2460 held-out decode figures on 33 recordings in 20 recording clusters, of which it held 90%, 88% with each cluster left out in turn); V_P 130000 tok/s (--assume-vp); prompt cv 2 (no computed-prompt histogram); flow control off (no queue series); Poisson arrivals
+fleet    refused: TargetBelowFloor (target 0.001 s at or below the TTFT floor 0.2112 s)
+flags: AssumedVP; AssumedPromptSpread
 estimate from no readings of the line's own of a 105-cycle recording, not a guarantee; see basis (-o json)
 TTFT is not a bound, and is validated only where its figure says so: at the assumed prompt cv 2 it read 1.2x to 4.1x the router's percentile on the P2 recordings; at the sent spread (cv 0.06) up to 33% under it. V_P ASSUMED.

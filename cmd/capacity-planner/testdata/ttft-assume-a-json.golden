@@ -219,18 +219,10 @@
         "promptCV": 2,
         "promptCVSource": "assumed",
         "arrivalsSource": "assumed",
-        "transferSecondsPerToken": 0.0000034919049409882733,
-        "transferSource": "held by the decode term, not priced",
-        "decodeSide": "line",
-        "decodeTermRefused": "NoStepSpread",
-        "routerHopRefused": "NoRouterMean",
-        "decodeBaseSeconds": 0.21436677350626365,
-        "decodeHeldPromptTokens": 37049.76623376623,
-        "decodeFromITLSeconds": 0.002698527710535626,
-        "routerHopBaseSeconds": 0.02,
-        "decodeTermSource": "assumed",
-        "routerHopSource": "assumed",
-        "decodePerStep": 10,
+        "transferSource": "decode engine",
+        "decodeSide": "decode engine",
+        "decodeTTFTSeconds": 0.21115248976082635,
+        "decodeTTFTPromptTokens": 36924.74545454545,
         "flowControl": "off, inferred",
         "fallbackLaw": {
           "minutes": 40,
@@ -242,8 +234,6 @@
           "decode line B 2.4 ms, slope 6.8 ms per unit of fill, from the class prior (class M=unknown, slope over intercept 2.8) through the floor read below the band (2.5 ms at fill 0.01); too few readings for the fallback line; every decode figure on it is provisional, within a factor of 1.92 either way (-48% to +92%; calibrated on class M=unknown, 2460 held-out decode figures on 33 recordings in 20 recording clusters, of which it held 90%, 88% with each cluster left out in turn)",
           "a 11ms (--assume-a)",
           "prompt cv 2 (no computed-prompt histogram)",
-          "decode TTFT 214.4 ms held from a quiet row, slope 10 on ITL above 2.70 ms (no fit: NoStepSpread)",
-          "router hop 20 ms (no fit: NoRouterMean); --assume-router-hop supplies one",
           "flow control off (no queue series)",
           "Poisson arrivals"
         ]
@@ -280,52 +270,48 @@
         },
         "ttft": {
           "answer": {
-            "value": 14.708608935475752,
+            "value": 14.6342393952102,
             "unit": "s",
             "basis": {
               "fill": 0,
               "kneeRate": 3.4636023685040676,
-              "floor": 2.068752012134943,
+              "floor": 1.5500372500603328,
               "uncapped": 0,
               "boundBy": [],
-              "tier": "fallback"
+              "tier": ""
             },
             "flags": [
               "UnvalidatedTTFT",
               "AssumedPromptSpread",
-              "DecodeStepSlopeAssumed",
-              "RouterHopAssumed",
+              "DecodeEngineMeasured",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
-              "BelowFittedBand",
-              "KVBoundSlots",
               "AssumedPoissonArrivals",
-              "AssumedA",
-              "DecodeClassPrior"
+              "AssumedA"
             ],
             "parts": {
-              "independent": 14.708608935475752,
-              "pooled": 14.262526704912265,
-              "decodeShare": 1.5403222136891656e-49,
+              "independent": 14.6342393952102,
+              "pooled": 14.185800739014345,
+              "decodeShare": 0,
               "engineWait": 4.090153880101791,
               "kvPullWait": 0,
               "kvPullUtilization": 0,
-              "ownPrefill": 0.4287996259780202,
-              "decodeWait": 7.515297324042536e-52,
+              "ownPrefill": 0.2997167444777735,
+              "decodeWait": 0,
               "firstStep": 0,
-              "decodeEngine": 0.08528389200601699,
-              "routerHop": 0.02,
+              "decodeEngine": 0.21139024181667684,
+              "routerHop": 0,
               "prefillUtilization": 0.85,
               "vpMarginApplied": 0.05,
               "waitScale": 4.970782014649694,
               "waitOffset": 0,
-              "decodeWaitProbability": 1.5403222136891656e-49,
+              "decodeWaitProbability": 0,
               "prefillKnee": 3.4636023685040676,
-              "decodeKnee": 412.8605689121503
+              "decodeKnee": 0
             },
             "sensitivity": {
-              "lo": 7.559622145311282,
-              "hi": 14.708608935475752,
+              "lo": 7.423901727165035,
+              "hi": 14.6342393952102,
               "refused": "Saturated"
             },
             "validation": {
