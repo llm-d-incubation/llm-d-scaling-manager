@@ -203,6 +203,7 @@ DecodeEngineMeasured
 DecodeFallbackLine
 DecodeLoopGain
 DecodeOnsetUnchecked
+DecodeServedFloor
 DecodeSideOmitted
 DecodeStepSlopeAssumed
 DecodeTTFTUnderLoad
