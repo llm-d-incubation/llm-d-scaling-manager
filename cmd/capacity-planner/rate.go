@@ -250,11 +250,13 @@ func (a *rateAnswer) fleetAtLeast() float64 {
 	return v
 }
 
-// decodeAtLeast is decode's at-least rate on pv: its knee where the knee
-// prices, 0 otherwise.
+// decodeAtLeast is decode's at-least rate on pv: the rate its knee holds a
+// fleet under (holdFor), the safe edge of the banded knee, where the knee
+// prices there; 0 where it does not, rather than the rate holdFor answers
+// a refused knee at, which AnswerRefused would discount a second time.
 func decodeAtLeast(pv pricedVariant) float64 {
-	if k, ok := whatif.KneeRate(pv.decode).(whatif.Answer); ok && whatif.Finite(k.Value) && k.Value > 0 {
-		return k.Value
+	if h := holdFor(pv); h.set && !h.answered && h.refused == nil {
+		return h.rate
 	}
 	return 0
 }
