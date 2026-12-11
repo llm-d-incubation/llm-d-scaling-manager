@@ -608,13 +608,13 @@ func (d Decode) boundWords() string {
 // resource then named alone; either held to at least the rate a fleet of
 // the variant served stably (servedKnee), BoundServed where that is over
 // it. Steps Scaled under 1 are held first to the knee the same Decode reads
-// unscaled (StepScale).
+// unscaled (StepScale), named by what set that knee.
 func (d Decode) kneeBound() (float64, []Bound) {
 	k, by := d.lineKneeBound()
-	if s := d.StepScale; s > 0 && s != 1 && Finite(s) {
+	if s := d.StepScale; s > 0 && s < 1 {
 		u := d.stepsTimes(1 / s)
-		if c, _ := u.lineKneeBound(); c < k {
-			k = c
+		if c, cb := u.lineKneeBound(); c < k {
+			k, by = c, cb
 		}
 	}
 	if f := d.servedKnee(); f > k {
@@ -628,10 +628,10 @@ func (d Decode) kneeBound() (float64, []Bound) {
 // latency only, so the fill a rate sets, the admission chain and the
 // gate's share are read on the unscaled steps, as the knee is
 // (kneeBound); a scale over 1 is read as it stands, the safe side. The
-// TPOT at that fill stays the scaled steps' (tpotAt). The result carries
-// no scale, so it is its own capacity.
+// TPOT at that fill stays the scaled steps' (tpotAt). The result of a
+// scale under 1 carries none; capacity is idempotent.
 func (d Decode) capacity() Decode {
-	if s := d.StepScale; s > 0 && s < 1 && Finite(s) {
+	if s := d.StepScale; s > 0 && s < 1 {
 		d = d.stepsTimes(1 / s)
 		d.StepScale = 1
 	}

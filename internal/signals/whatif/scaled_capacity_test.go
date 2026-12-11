@@ -2,6 +2,7 @@ package whatif
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 )
 
@@ -63,5 +64,30 @@ func TestScaledCapacityAgreesWithTheKnee(t *testing.T) {
 				near(t, "saturation fill", d.saturationFill(), k.Basis.Fill, 1e-9)
 			})
 		}
+	}
+}
+
+// cpuRow is a measured cpu row whose onset sets a fleet knee of at fleet
+// requests a second on n replicas (one core a request a second).
+func cpuRow(at float64, n int) ResourceModel {
+	return ResourceModel{Component: ComponentEngine, Resource: BoundCPU, Unit: "cores",
+		Full:  Limit{By: BoundCPU, Value: 32, Source: LimitStated},
+		Onset: Limit{By: BoundCPU, Value: at / float64(n), Source: LimitMeasured},
+		Fit:   UseFit{Base: 0, PerRate: 1, OK: true, Points: 20}}
+}
+
+// A knee held to the one its steps read unscaled is named by what set that
+// knee. At a scale of 0.25 the scaled slots' knee is past a cpu row at twice
+// the unscaled knee, which the scaled steps read as their bound; the
+// unscaled slots' knee is under the row and sets the knee, so the slots name
+// it, not the cpu.
+func TestKneeRate_AScaleUnderOneNamesTheUnscaledBound(t *testing.T) {
+	d := olsSweep()
+	base := mustAnswer(t, KneeRate(d))
+	d.Resources = []ResourceModel{cpuRow(2*base.Value, d.Replicas)}
+	k := mustAnswer(t, KneeRate(d.Scaled(0.25)))
+	near(t, "knee", k.Value, base.Value, 1e-9*base.Value)
+	if !slices.Equal(k.Basis.BoundBy, base.Basis.BoundBy) {
+		t.Errorf("bound by %v, want the unscaled knee's %v", k.Basis.BoundBy, base.Basis.BoundBy)
 	}
 }
