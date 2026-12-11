@@ -89,6 +89,13 @@ type State struct {
 	// every cycle up to Cycle that recorded one, pooled over the rows, oldest
 	// first (engineTPOTWindow): the fall-back for TPOTWindows.
 	EngineTPOTWindows []whatif.TPOTWindow
+	// EngineITLMeans is the decode engines' mean inter-token latency of
+	// every cycle up to Cycle that read one, oldest first: the
+	// CycleLatency.EngineITLMean a backtest scores against (latencyOf),
+	// weighted by the pods' request rates. It is the fall-back of both TPOT
+	// windows where the engines publish no per-request TPOT histogram (an
+	// aggregated fleet's): the per-token mean a TPOT is. Read, not fed back.
+	EngineITLMeans []float64
 	// TPOTRatioCensored says R_q is read from TPOTWindows by
 	// interval-censored maximum likelihood (saturation.SwitchTPOTRatioCensored,
 	// whatif.TPOTRatioCensored), not at the q bucket's upper edge.
@@ -1191,6 +1198,7 @@ func stateOptions(opts *Options, start *learnrec.Start) {
 type snap struct {
 	st                       *State
 	windows, engine, arrived int
+	itlMeans                 int
 	rows, fit                map[string][]whatif.LineRow
 	below                    map[string]belowBand
 	ratios                   map[string]float64
@@ -1224,6 +1232,7 @@ func newStatesReader(opts *Options, ns, model string, cycle int, early func(n in
 		firstAt  time.Time
 		windows  []whatif.TPOTWindow
 		engine   []whatif.TPOTWindow
+		itlMeans []float64
 		shapes   = map[string][]shapeSample{}
 		resident = map[string][]residentSample{}
 		satTally = map[string]whatif.SaturationTally{}
@@ -1327,6 +1336,9 @@ func newStatesReader(opts *Options, ns, model string, cycle int, early func(n in
 			itlStepsFor(r.store, in), maxAccepted(r.store, in, acceptedAtMostK)); ok {
 			engine = append(engine, withFill(w, fill, fillOK))
 		}
+		if l := latencyOf(in, ev.Now, SeriesVariants{}); l.EngineITLMean > 0 && whatif.Finite(l.EngineITLMean) {
+			itlMeans = append(itlMeans, l.EngineITLMean)
+		}
 		noteShapes(shapes, in.ReplicaMetrics, n)
 		noteRanges(ranges, shapes, n)
 		noteSeries(series, shapes, n)
@@ -1401,7 +1413,7 @@ func newStatesReader(opts *Options, ns, model string, cycle int, early func(n in
 				st = s
 				return true
 			}
-			sn := &snap{st: s, windows: len(windows), engine: len(engine), arrived: len(arrivals),
+			sn := &snap{st: s, windows: len(windows), engine: len(engine), itlMeans: len(itlMeans), arrived: len(arrivals),
 				rows: map[string][]whatif.LineRow{}, fit: map[string][]whatif.LineRow{}, below: map[string]belowBand{}, ratios: map[string]float64{},
 				maxFill: map[string]float64{}, sequences: map[string]itl.SequenceLine{}}
 			for _, v := range s.Variants {
@@ -1426,6 +1438,7 @@ func newStatesReader(opts *Options, ns, model string, cycle int, early func(n in
 		s := sn.st
 		s.FirstAt, s.Cycles = firstAt, total
 		s.TPOTWindows, s.EngineTPOTWindows = slices.Clone(windows[:sn.windows]), slices.Clone(engine[:sn.engine])
+		s.EngineITLMeans = slices.Clone(itlMeans[:sn.itlMeans])
 		s.ArrivalRates = slices.Clone(arrivals[:sn.arrived])
 		s.ServingReplicas = servingUpTo(serving, sn.arrived)
 		s.TPOTRatioCensored, s.DecodeResidencePull, s.DecodeBurstFill = censored, residence, burst
@@ -1459,6 +1472,7 @@ func newStatesReader(opts *Options, ns, model string, cycle int, early func(n in
 			return nil, nil, fmt.Errorf("learnreplay: the replay ended after %d of the %d cycles of %s/%s", n, cycle, ns, model)
 		}
 		st.FirstAt, st.TPOTWindows, st.EngineTPOTWindows, st.Cycles = firstAt, windows, engine, total
+		st.EngineITLMeans = itlMeans
 		st.ArrivalRates, st.ServingReplicas = arrivals, servingUpTo(serving, len(arrivals))
 		st.CycleTimes, st.TPOTRatioCensored, st.DecodeResidencePull, st.DecodeBurstFill = times, censored, residence, burst
 		st.StepOutputDispersion, st.DecodeFallbackLine = stepSpread, fallback

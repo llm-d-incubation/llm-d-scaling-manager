@@ -51,19 +51,31 @@ import (
 // read a prior for, and the bucket is answered at the bound
 // (whatifapi's answerRefusedBucket).
 //
+// An aggregated variant (RoleBoth) with no line at all -- its engines read
+// no ITL at a fill, and publish no TPOT histogram -- takes that last path
+// alone: the prior through the floor of the mean ITL its engines measured
+// (measuredTPOTFloor, State.EngineITLMeans), which holds the prefill its
+// steps interleave, so it is priced on its class's prior where it was
+// answered at the bound. The fallback line and a prior through readings
+// read decode's own steps, which an aggregated variant does not have.
+//
 // A line the caller stated B for (--assume-itl-b) is priced as stated, an
 // aggregated variant's line carries the prefill it interleaves and is left
 // as it is, and a variant whose window reads no line either stays refused.
 func (pv *pricedVariant) applyFallbackLine(fallback, byClass, classPrior, stacked bool, tpotFloor float64) {
 	vs := &pv.state
+	role := domain.CanonicalRole(vs.Role)
+	agg := role == domain.RoleBoth
 	switch {
-	case domain.CanonicalRole(vs.Role) != domain.RoleDecode, pv.itlB.Applied:
+	case role != domain.RoleDecode && !agg, pv.itlB.Applied:
+		return
+	case agg && !vs.Line.IsZero():
 		return
 	case !vs.Line.IsZero() && !whatif.OnDefaultB(vs.Tier, vs.Line):
 		return
 	}
 	moe := whatif.MoEClassName(vs.Params.MoEClass())
-	if fallback {
+	if fallback && !agg {
 		floor := itl.Observation{K: vs.BelowBandFill, ITLSec: vs.BelowBandITL}
 		if fit, ok := itl.FallbackLine(floor, vs.Readings.All); ok {
 			pv.onLine(fit.Model)
@@ -89,7 +101,14 @@ func (pv *pricedVariant) applyFallbackLine(fallback, byClass, classPrior, stacke
 	// Where the readings give no anchor (a cold start that read none), the
 	// prior runs through the floor read below the band: the planner always
 	// answers, and the floor is the variant's own measurement.
-	m, anchor, ok := whatif.DecodeClassPriorLineOr(p, vs.Readings.All, itl.Observation{K: vs.BelowBandFill, ITLSec: vs.BelowBandITL})
+	var (
+		m      itl.Model
+		anchor itl.Observation
+	)
+	ok = false
+	if !agg {
+		m, anchor, ok = whatif.DecodeClassPriorLineOr(p, vs.Readings.All, itl.Observation{K: vs.BelowBandFill, ITLSec: vs.BelowBandITL})
+	}
 	onTPOT := false
 	if !ok && vs.Params != nil {
 		anchor = itl.Observation{ITLSec: tpotFloor}
@@ -113,10 +132,12 @@ func (pv *pricedVariant) applyFallbackLine(fallback, byClass, classPrior, stacke
 // measuredTPOTFloor is the floor of the per-request TPOT st's window
 // measured, in seconds: the itl.BelowBandFloor of each cycle's mean, read
 // off the router's windows, else the decode engines' (as
-// learnreplay.State.TPOTWindows falls back). A TPOT is the mean ITL of a
-// request's decode, so its low quantile is an upper bound on the engine's
-// floor, as the floor below the band is. 0 with fewer than
-// itl.BelowBandMinReadings windows that counted a request.
+// learnreplay.State.TPOTWindows falls back), else the engines' mean ITL of
+// each cycle (State.EngineITLMeans: an aggregated fleet's engines publish
+// no TPOT histogram). A TPOT is the mean ITL of a request's decode, so its
+// low quantile is an upper bound on the engine's floor, as the floor below
+// the band is. 0 with fewer than itl.BelowBandMinReadings cycles of any
+// one source.
 func measuredTPOTFloor(st *learnreplay.State) float64 {
 	for _, ws := range [][]whatif.TPOTWindow{st.TPOTWindows, st.EngineTPOTWindows} {
 		means := make([]float64, 0, len(ws))
@@ -129,7 +150,7 @@ func measuredTPOTFloor(st *learnreplay.State) float64 {
 			return f
 		}
 	}
-	return 0
+	return itl.BelowBandFloor(st.EngineITLMeans)
 }
 
 // onLine puts the variant on line m, a line its tracker did not fit

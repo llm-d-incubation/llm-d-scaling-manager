@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/domain"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/engines/analyzers/learnreplay"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/capacity"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/itl"
@@ -140,4 +141,77 @@ func TestDecodeFallback_NoReadingPricesThePriorOnTheMeasuredTPOT(t *testing.T) {
 	require.True(t, ok, "decode is priced")
 	assert.True(t, slices.Contains(a.Flags, whatif.DecodeClassPrior), "flags %v", a.Flags)
 	assert.Contains(t, pv.fallbackWords(), "the measured TPOT's floor")
+}
+
+// An aggregated variant (its role both) whose engines read no ITL at a
+// fill and publish no TPOT histogram is priced on its class prior through
+// the floor of the mean ITL they measured (State.EngineITLMeans, the
+// figure learnreplay.CycleLatency reads), flagged DecodeClassPrior, where it
+// was left with no line and answered at the bound. With an ITL line of its
+// own it is left as it is, and with no mean ITL read it stays unpriced.
+func TestDecodeFallback_AnAggregatedVariantPricesOnItsMeasuredITL(t *testing.T) {
+	classTables(t, nil, []whatif.DecodePrior{{Cell: "", Ratio: 3, Rate: whatif.FallbackBand{Factor: 2.2, Clusters: 6}}})
+	state := func(means int) *learnreplay.State {
+		st := stackedState(false)
+		d := &st.Variants[0]
+		d.Role, d.Readings.All, d.Params = string(domain.RoleBoth), nil, &capacity.EngineParams{}
+		d.BelowBandITL, d.BelowBandFill = 0, 0
+		// Mean ITL 12 ms to 23 ms a cycle: the floor is the second least,
+		// 13 ms (itl.BelowBandQuantile of twelve).
+		for i := range means {
+			st.EngineITLMeans = append(st.EngineITLMeans, 0.001*float64(12+i))
+		}
+		return st
+	}
+	require.InDelta(t, 0.013, measuredTPOTFloor(state(12)), 1e-12)
+
+	vs, err := (&answerFlags{}).decodeVariants(state(12))
+	require.NoError(t, err)
+	pv := vs[0]
+	require.NotNil(t, pv.prior, "an aggregated variant priced on its class prior")
+	assert.Nil(t, pv.fallback, "no fallback line: an aggregated variant has no steps of decode's own")
+	assert.True(t, pv.priorOnTPOT)
+	assert.InDelta(t, 0.013, pv.decode.Line.B, 1e-12, "the measured mean ITL's floor at fill 0")
+	assert.InDelta(t, 3, pv.decode.Line.A/pv.decode.Line.B, 1e-9)
+	require.NotNil(t, pv.decodeBand)
+	assert.InDelta(t, 2.2*4, pv.decodeBand.Factor, 1e-9, "widened by 1 + ratio")
+	a, ok := pv.qualify(rateAt(pv, 20)).(whatif.Answer)
+	require.True(t, ok, "decode is priced")
+	assert.True(t, slices.Contains(a.Flags, whatif.DecodeClassPrior), "flags %v", a.Flags)
+
+	none, err := (&answerFlags{}).decodeVariants(state(0))
+	require.NoError(t, err)
+	assert.Nil(t, none[0].prior, "no mean ITL read: nothing to anchor on")
+
+	lined := state(12)
+	lined.Variants[0].Line = itl.Model{A: 0.02, B: 0.01}
+	vs, err = (&answerFlags{}).decodeVariants(lined)
+	require.NoError(t, err)
+	assert.Nil(t, vs[0].prior, "an aggregated line carries its prefill: left as it is")
+	assert.InDelta(t, 0.01, vs[0].decode.Line.B, 1e-12)
+}
+
+// On the acceptance recording, model-01's one variant is aggregated, reads
+// no ITL at a fill and publishes no TPOT histogram, but its engines' mean
+// ITL is read every cycle (State.EngineITLMeans): it is priced on its
+// class's prior through that floor, flagged, not answered at the bound.
+func TestDecodeFallback_TheAcceptanceAggregatedFleetPricesOnItsMeasuredITL(t *testing.T) {
+	f := answerFlags{recording: "../../internal/engines/analyzers/learnreplay/testdata/goldens/acceptance/recording.jsonl.gz",
+		model: "model-01", cycle: "last", window: captureFlags{}}
+	st, err := f.readState(t.Context())
+	require.NoError(t, err)
+	require.NotEmpty(t, st.Variants)
+	assert.Empty(t, st.TPOTWindows)
+	assert.Empty(t, st.EngineTPOTWindows)
+	require.NotEmpty(t, st.EngineITLMeans, "the engines' mean ITL, as learnreplay.CycleLatency reads it")
+	floor := measuredTPOTFloor(st)
+	require.Positive(t, floor)
+	vs, err := f.decodeVariants(st)
+	require.NoError(t, err)
+	require.NotEmpty(t, vs)
+	pv := vs[0]
+	assert.Equal(t, domain.RoleBoth, domain.CanonicalRole(pv.state.Role))
+	require.NotNil(t, pv.prior, "priced on the class prior")
+	assert.True(t, pv.priorOnTPOT)
+	assert.InDelta(t, floor, pv.decode.Line.B, 1e-12)
 }
