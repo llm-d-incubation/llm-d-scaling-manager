@@ -328,7 +328,9 @@ func TestPlanCapReadsDecodesSafeEdge(t *testing.T) {
 	const served = 15.0
 	held := served / whatif.AlwaysAnswerFactor / whatif.AlwaysAnswerFactor
 	nan := whatif.Answer{Value: math.NaN(), Band: &whatif.Interval{Lo: 8, Hi: 14}}
-	answered := whatif.AnswerRefused(pinnedB, 0, false)
+	// answered is the knee always answer gives in place of pinnedB with nothing
+	// known, its flags written out by hand.
+	answered := whatif.Answer{Value: 0, Band: &whatif.Interval{}, Flags: []whatif.Flag{"AnsweredRefusal", "RefusedPinnedDefaultB", "NothingKnown"}}
 	for name, c := range map[string]struct {
 		band   *whatif.Interval
 		knee   whatif.Result // in place of decode's 12 r/s, banded
