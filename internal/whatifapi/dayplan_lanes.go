@@ -48,6 +48,9 @@ type dayWork struct {
 func (q *dayQuestion) priceDayWorks(ctx context.Context, lanes [][]*dayWork) []*dayGroup {
 	made := make([]*dayGroup, len(lanes))
 	slots := make(chan struct{}, max(1, runtime.GOMAXPROCS(0)))
+	// The buckets priced at once, which their shares of the budget are
+	// split by (budgetShare).
+	atOnce := min(cap(slots), len(lanes))
 	var wg sync.WaitGroup
 	for i, lane := range lanes {
 		wg.Add(1)
@@ -55,7 +58,7 @@ func (q *dayQuestion) priceDayWorks(ctx context.Context, lanes [][]*dayWork) []*
 		go func() {
 			defer wg.Done()
 			defer func() { <-slots }()
-			made[i] = q.priceLane(ctx, lane)
+			made[i] = q.priceLane(ctx, lane, atOnce)
 		}()
 	}
 	wg.Wait()
@@ -64,11 +67,11 @@ func (q *dayQuestion) priceDayWorks(ctx context.Context, lanes [][]*dayWork) []*
 
 // priceLane prices lane's buckets in order, stopping at the first error
 // (the plan stops there too), and returns the group they share; nil for an
-// aggregated lane.
-func (q *dayQuestion) priceLane(ctx context.Context, lane []*dayWork) *dayGroup {
+// aggregated lane. atOnce is the lanes priced side by side.
+func (q *dayQuestion) priceLane(ctx context.Context, lane []*dayWork, atOnce int) *dayGroup {
 	var g *dayGroup
 	for _, w := range lane {
-		share, done := budgetShare(ctx, w.left)
+		share, done := budgetShare(ctx, w.left, atOnce)
 		var err error
 		if q.agg != nil {
 			if w.g, err = q.aggGroup(w.db.Start.Add(-time.Nanosecond), w.db.Start.Add(q.step-time.Nanosecond), w.k, w.db.Actual.Decode, w.rate, &w.refused); err == nil {

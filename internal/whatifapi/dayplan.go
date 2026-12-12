@@ -1415,20 +1415,28 @@ const (
 // with (budgetShare).
 var errBucketBudget = errors.New("the bucket's share of the plan budget ran out")
 
-// budgetShare is ctx with its share of the time ctx has left, split evenly
-// among left parts, ending with errBucketBudget: a bucket that runs past it
-// is flagged and the plan goes on to the next (budgetSpent), so that one
-// costly bucket does not cost the plan every other. A share a part leaves
-// unused falls to the parts after it. ctx with no deadline (the CLI's day
-// plan) is not shared.
-func budgetShare(ctx context.Context, left int) (context.Context, context.CancelFunc) {
+// budgetShare is ctx with its share of the time ctx has left, ending with
+// errBucketBudget: a bucket that runs past it is flagged and the plan goes
+// on to the next (budgetSpent), so that one costly bucket does not cost the
+// plan every other. left is the parts still to price, the last of them the
+// hours' confirmation, which runs alone after the buckets; the buckets are
+// priced atOnce at a time (priceDayWorks), so the time left is split evenly
+// among the rounds they take, not among the buckets. Split among the
+// buckets, the first of a recorded P/D hour's 16 got 17 s of a 5-minute
+// budget, ran 17.0 s and was refused, in a plan that answered in 69 s. A
+// share a part leaves unused falls to the parts after it. ctx with no
+// deadline (the CLI's day plan) is not shared.
+func budgetShare(ctx context.Context, left, atOnce int) (context.Context, context.CancelFunc) {
 	d, ok := ctx.Deadline()
 	if !ok || left < 1 {
 		return ctx, func() {}
 	}
+	atOnce = max(atOnce, 1)
+	// The confirmation's round, and the buckets' rounds before it.
+	rounds := 1 + (left-1+atOnce-1)/atOnce
 	// A twentieth is kept back, so that the plan's own budget never ends
 	// first.
-	return context.WithTimeoutCause(ctx, time.Until(d)*19/20/time.Duration(left), errBucketBudget)
+	return context.WithTimeoutCause(ctx, time.Until(d)*19/20/time.Duration(rounds), errBucketBudget)
 }
 
 // shareSpent reports whether err is share's own end: its share of the
@@ -2241,7 +2249,7 @@ func (q *dayQuestion) plan(ctx context.Context) (*DayPlanResponse, error) {
 	if q.lead.any() {
 		heldOf(out, q.step, gpus)
 	}
-	share, done := budgetShare(ctx, 1)
+	share, done := budgetShare(ctx, 1, 1)
 	err := q.confirmHolding(share, out, sized)
 	done()
 	if shareSpent(err, share, ctx) {

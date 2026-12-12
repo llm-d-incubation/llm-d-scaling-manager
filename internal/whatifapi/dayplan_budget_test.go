@@ -2,7 +2,9 @@ package whatifapi
 
 import (
 	"context"
+	"runtime"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -51,6 +53,41 @@ func TestDayPlanBucketPastItsShareIsFlagged(t *testing.T) {
 	assert.Equal(t, 1, p.Refused[i].Buckets)
 	assert.True(t, p.partial, "a flagged plan is not one to cache")
 	assert.Equal(t, 2, p.Summary.Counts.Sized)
+}
+
+// Buckets priced side by side share the budget by the rounds they take, not
+// one by one. On the stub, 8 buckets of their own shapes each take 200 ms,
+// 4 at a time, in a 1.2 s budget: split among the buckets, the first got
+// 127 ms (1.14 s over 9 parts) and was refused in a plan that answered in
+// about 0.4 s; split among the rounds, each gets 380 ms or more.
+func TestDayPlanBucketsPricedAtOnceShareTheBudgetByRounds(t *testing.T) {
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(4))
+	var slept sync.Map
+	r := &stubResolver{onFleet: func(k Knobs) {
+		if _, done := slept.LoadOrStore(k.PromptTokens, true); !done {
+			time.Sleep(200 * time.Millisecond)
+		}
+	}}
+	res, err := r.Resolve(t.Context(), InputsRequest{})
+	require.NoError(t, err)
+	t0 := time.Date(2026, 11, 17, 10, 0, 0, 0, time.UTC)
+	res.Series = nil
+	for i := range 8 {
+		res.Series = append(res.Series, shaped(t0.Add(time.Duration(i)*5*time.Minute), 2, float64(1000+100*i))...)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 1200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	p, err := DayPlan(ctx, res, DayPlanRequest{}, "schema-v3")
+	t.Logf("answered in %s of a 1.2 s budget", time.Since(start))
+	require.NoError(t, err)
+	require.Len(t, p.Buckets, 8)
+	for _, b := range p.Buckets {
+		assert.Equal(t, BucketSized, b.Status, "%s", b.Start)
+		assert.NotContains(t, b.Flags, FlagBucketBudgetExceeded, "%s", b.Start)
+	}
+	assert.False(t, slices.ContainsFunc(p.Refused, func(x DayRefusal) bool { return x.Term == termBudget }), "%+v", p.Refused)
+	assert.False(t, p.partial)
 }
 
 // A plan with no deadline (the CLI's) is not shared out: every bucket is
