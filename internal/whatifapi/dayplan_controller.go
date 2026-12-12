@@ -166,7 +166,7 @@ func mediansOf(by map[string][]float64) map[string]float64 {
 }
 
 // DayControllerCycle is one cycle of the replayed controller: what it
-// recommended for each role and what was running then. In passive mode the
+// recommended for each role and what was serving then. In passive mode the
 // recommendation is never applied, so Running stays where it was while
 // Recommended moves.
 type DayControllerCycle struct {
@@ -189,8 +189,9 @@ type DayControllerCycle struct {
 	// reaches the fleet. Absent where no cycle in the window recommended.
 	Applied *FleetCounts `json:"applied,omitempty"`
 	Needed  *FleetCounts `json:"needed,omitempty"`
-	// Running is the replicas serving at the cycle, as the source's own
-	// cycle at or before it gives them; absent where the source has none.
+	// Running is the replicas serving at the cycle (ServingAt): the median
+	// over the source's cycles in the ServingWindow up to it, the count a
+	// day plan bucket's Actual is; absent where the source has none.
 	Running *FleetCounts `json:"running,omitempty"`
 	// Short, SizedBy and Paths are why, by role, as the controller said at
 	// this cycle: each reason Recommended is below Needed
@@ -202,9 +203,28 @@ type DayControllerCycle struct {
 	Paths   map[string][]string `json:"paths,omitempty"`
 }
 
+// ServingWindow is the span ServingAt reads the serving replicas over: one
+// day plan bucket at its default step.
+const ServingWindow = DefaultDayPlanStep
+
+// ServingAt is each role's serving replicas at at: the median over series'
+// samples (sorted by time) in (at - ServingWindow, at], as a day plan
+// bucket's Actual is the median over its cycles, so the planner, the
+// controller replay and the panel read one count. One cycle that read a
+// group not serving does not move it. false where no sample is in the
+// window.
+func ServingAt(series []SeriesSample, at time.Time) (FleetCounts, bool) {
+	hi := sort.Search(len(series), func(i int) bool { return series[i].At.After(at) })
+	lo := sort.Search(hi, func(i int) bool { return series[i].At.After(at.Add(-ServingWindow)) })
+	if lo >= hi {
+		return FleetCounts{}, false
+	}
+	return actualOf(series[lo:hi]), true
+}
+
 // controllerCyclesOf is each replayed cycle in [from, to), in order, with
-// the replicas running at it read from series (sorted by time); nil for
-// none.
+// the replicas serving at it read from series (sorted by time, ServingAt);
+// nil for none.
 func controllerCyclesOf(cycles []ReplayedCycle, series []SeriesSample, from, to time.Time) []DayControllerCycle {
 	var out []DayControllerCycle
 	applied := appliedCounts(cycles)
@@ -237,11 +257,8 @@ func controllerCyclesOf(cycles []ReplayedCycle, series []SeriesSample, from, to 
 				dc.Short[role] = reasons
 			}
 		}
-		// The source's last cycle at or before this one.
-		i := sort.Search(len(series), func(i int) bool { return series[i].At.After(c.At) })
-		if i > 0 {
-			s := series[i-1]
-			dc.Running = &FleetCounts{Prefill: s.Prefill, Decode: s.Decode}
+		if n, ok := ServingAt(series, c.At); ok {
+			dc.Running = &n
 		}
 		out = append(out, dc)
 	}

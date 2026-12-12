@@ -376,7 +376,7 @@ try {
   check("controller latency: offered where the source carries it", cll.controllerLatency && panelLinesOffered(cll, "lat").some(l => l.key === "controllerLat"));
   const ctlLine = panelLatLines(cll, "tpot", "p90", panelLineState(panelChoosePreset("all")), {}).find(l => l.key === "controllerLat");
   check("controller latency: drawn at its statistic", ctlLine && ctlLine.pts.some(p => p[1] === 0.03), ctlLine && JSON.stringify(ctlLine.pts.slice(0, 3)));
-  check("controller latency: the label says at Running", /at Running/.test(panelLineLabel("controllerLat", cll, "recording")));
+  check("controller latency: the label says at Serving", /at Serving/.test(panelLineLabel("controllerLat", cll, "recording")));
   // The planner priced nothing (no step judged, no figure of its own in any
   // bucket): the controller's recorded prediction is still drawn, on the
   // default preset, and its chip says it is the controller's, recorded.
@@ -394,7 +394,7 @@ try {
 
   // The presets and the toggles.
   const act = panelLineState(panelChoosePreset("act"));
-  check("act: Running, Planned, measured, at Running, at Planned and the target on",
+  check("act: Serving, Planned, measured, at Serving, at Planned and the target on",
     ["running", "planned", "measured", "atRunning", "atPlanned", "target"].every(k => act[k] === "on"), JSON.stringify(act));
   check("act: Needed and at Needed on auto", act.needed === "auto" && act.atNeeded === "auto");
   check("act: the band off, the controller's latency on", act.band === "off" && act.controllerLat === "on");
@@ -450,7 +450,7 @@ try {
   for (const b of noCause.buckets) if (b.controller) delete b.controller.short;
   check("no cause given: after share/limits", panelRepMarks(panelLive(noCause, bt, {}), "decode")[0].cause === "after share/limits");
   const shade = panelRepShade(cl, "decode");
-  check("the gap between Running and Planned is shaded short", shade.length === carried && shade.every(s => s.kind === "short" && s.n === 2), JSON.stringify(shade[0]));
+  check("the gap between Serving and Planned is shaded short", shade.length === carried && shade.every(s => s.kind === "short" && s.n === 2), JSON.stringify(shade[0]));
   check("short reads short by n", panelShadeText(shade[0]) === "short by 2" && panelShadeText({kind: "spare", n: 1}) === "1 to spare");
 
   // The latency at Running, Planned and Needed: Running priced at every
@@ -482,7 +482,7 @@ try {
   check("Needed > Planned: at Needed drawn (auto)", drawn(lat, "atNeeded") === carried, drawn(lat, "atNeeded"));
   check("Needed = Planned: one line, at Planned, no at Needed", drawn(panelLatLines(eq, "tpot", "p90", every, fakeAt), "atNeeded") === 0 &&
     drawn(panelLatLines(eq, "tpot", "p90", every, fakeAt), "atPlanned") === carried);
-  check("Running = Planned: only at Running", drawn(panelLatLines(run, "tpot", "p90", every, fakeAt), "atPlanned") === 0 &&
+  check("Serving = Planned: only at Serving", drawn(panelLatLines(run, "tpot", "p90", every, fakeAt), "atPlanned") === 0 &&
     drawn(panelLatLines(run, "tpot", "p90", every, fakeAt), "atNeeded") === 0 && drawn(panelLatLines(run, "tpot", "p90", every, fakeAt), "atRunning") > 0);
   const lowDay = JSON.parse(JSON.stringify(ctl));
   for (const b of lowDay.buckets) if (b.controller) b.controller.needed = {prefill: b.controller.planned.prefill, decode: b.controller.planned.decode - 1};
@@ -500,8 +500,8 @@ try {
   const eqTip = panelTooltip(eq, tRow.t, {chart: "rep", role: "decode", state: act, sourceKind: "recording"});
   check("tooltip: Needed = Planned is said, Needed hidden", eqTip.notes.includes("Needed = Planned") && eqTip.items.find(i => i.key === "needed").hidden, JSON.stringify(eqTip));
   const latTip = panelTooltip(run, tRow.t, {chart: "lat", kind: "tpot", stat: "p90", state: act, at: fakeAt, target: 0.03, sourceKind: "recording"});
-  check("tooltip: Running = Planned on the latency chart", latTip.notes.includes("Running = Planned") &&
-    /Running = Planned/.test(latTip.items.find(i => i.key === "atPlanned").value), JSON.stringify(latTip.items.find(i => i.key === "atPlanned")));
+  check("tooltip: Serving = Planned on the latency chart", latTip.notes.includes("Serving = Planned") &&
+    /Serving = Planned/.test(latTip.items.find(i => i.key === "atPlanned").value), JSON.stringify(latTip.items.find(i => i.key === "atPlanned")));
   const latTip2 = panelTooltip(cl, tRow.t, {chart: "lat", kind: "tpot", stat: "p90", state: chk, at: fakeAt, target: 0.03, sourceKind: "recording"});
   const hiddenPlanned = latTip2.items.find(i => i.key === "atPlanned");
   check("tooltip: at Planned listed while hidden, with its value", hiddenPlanned.hidden && hiddenPlanned.value === panelSec(0.02), JSON.stringify(hiddenPlanned));
@@ -558,7 +558,7 @@ try {
     JSON.stringify(pl.traffic.map(r => r.ctlFrom)));
 
   // The existing rules hold on the replay: Needed only where it is above
-  // Planned on act, the prediction at Running on in every preset.
+  // Planned on act, the prediction at Serving on in every preset.
   const above = rl.traffic.filter(r => r.needed && r.planned && r.needed.decode > r.planned.decode).length;
   check("replayed: auto Needed only where it is above Planned", above > 0 && drawn(panelRepLines(rl, "decode", act), "needed") === above,
     `${drawn(panelRepLines(rl, "decode", act), "needed")} vs ${above}`);
@@ -1364,7 +1364,7 @@ await section("passive recommendations", async () => {
   check("passive: moves and reversals", s && s.moves === 19 && s.reversals === 18, JSON.stringify(s));
   check("passive: the least and most recommended", s && s.min === 11 && s.max === 13, JSON.stringify(s));
   const txt = textOf(s) || "";
-  check("passive: the summary in words", txt === "at running on 48 % of 21 cycles · 19 moves · 18 reversals · recommended 11–13 · 2 warm-up cycles left out", txt);
+  check("passive: the summary in words", txt === "at serving on 48 % of 21 cycles · 19 moves · 18 reversals · recommended 11–13 · 2 warm-up cycles left out", txt);
   const flat = sumOf(rowsOf(dayP, "prefill") || []) || null;
   check("passive: a flat role never moves and sits at running", flat && flat.moves === 0 && flat.reversals === 0 && flat.atRunning === 1 &&
     textOf(flat).includes("recommended 5 "), flat && textOf(flat));
@@ -1384,7 +1384,7 @@ await section("passive recommendations", async () => {
   check("passive: running is the flat reference", ys(pathOf("running")).size === 1, pathOf("running").slice(0, 120));
   check("passive: each move is marked, its reasons on hover", (box.match(/class="cycmove"/g) || []).length === 20 &&
     /recommended 11 → 13 \(asked 14\), running 11 · max-replicas, C1-single/.test(box), (box.match(/class="cycmove"/g) || []).length);
-  check("passive: the summary under the chart", /data-cycles="decode">at running on 48 %/.test(box));
+  check("passive: the summary under the chart", /data-cycles="decode">at serving on 48 %/.test(box));
   check("passive: the bucket medians are still drawn", /data-chart="rep" data-role="decode"/.test(d.doc.els["pvrep-decode"].innerHTML));
   const d2 = domContext();
   d2.c.__in = measuredIn;
@@ -1683,7 +1683,7 @@ const viewCSS = fs.readFileSync(view.replace(/panelview\.js$/, "panelview.css"),
 
 // 1. Every "now" card reads one bucket, the last complete one, and says
 // which: the KPI card read "Prefill 5 → 2" while the replica note and the
-// Why card read the newest, partial bucket's "Running 5, Planned 5".
+// Why card read the newest, partial bucket's "Serving 5, Planned 5".
 await section("one bucket on every card", async () => {
   const t0 = Date.parse("2026-01-05T10:00:00Z") / 1000;
   const row = (i, n, plan, ctl) => ({t: t0 + i * 300, lambda: 7.6, samples: n, provided: {prefill: 5, decode: 11}, running: {prefill: 5, decode: 11},
@@ -1700,7 +1700,7 @@ await section("one bucket on every card", async () => {
   const rate = cards.find(c => c.label === "Request rate") || {};
   check("bucket: the rate card names it, in words", rate.note === "measured, 10:05–10:10 UTC", rate.note);
   const note = fn(ctx, "pvRepNote")(live, "prefill") || "";
-  check("bucket: the replica chart's note reads the same bucket", /^At 10:05–10:10 UTC: Running 5, Planned 2: /.test(note), note);
+  check("bucket: the replica chart's note reads the same bucket", /^At 10:05–10:10 UTC: Serving 5, Planned 2: /.test(note), note);
   const why = fn(ctx, "pvWhy")(live, {fleet: {prefill: {replicas: 5}, decode: {replicas: 11}}}) || [];
   const wpre = (why.find(r => r.k === "Prefill") || {}).v || "", wb = (why.find(r => r.k === "Bucket") || {}).v || "";
   check("bucket: the Why card's role reads the same bucket", wpre === note, wpre + " | " + note);

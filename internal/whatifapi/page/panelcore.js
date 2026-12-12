@@ -431,7 +431,7 @@ function panelLive(day, bt, win) {
   const pending = !anyOwn && !!replay && replay.status === "replaying" && replay.caughtUp === false;
   // Needed and Planned are the controller's (X and Y) where the source
   // carries them, and the planner's figure for both only where it carries
-  // none of the controller's. Running is what served (provided).
+  // none of the controller's. Serving is what served (provided).
   const controller = pending || traffic.some(r => r.controller != null || r.ctlNeeded != null);
   for (const r of traffic) {
     r.running = r.provided;
@@ -464,8 +464,8 @@ function panelSuggestedLabel(live) { return live && live.controller ? PANEL_SUGG
 
 // PANEL_LINES are the lines of the Live replica (rep) and latency (lat)
 // charts: the key, the chip's label and the style class. Each style means
-// one thing: solid is measured (Running, Measured), dashed is the model at
-// today's count (predicted at Running), dotted is the model at the
+// one thing: solid is measured (Serving, Measured), dashed is the model at
+// today's count (predicted at Serving), dotted is the model at the
 // controller's count (predicted at Planned), and Needed, the count before
 // the share and limits, is light dotted on both charts. Planned is the
 // solid accent line. The three predictions at a count are one plan each
@@ -474,13 +474,13 @@ function panelSuggestedLabel(live) { return live && live.controller ? PANEL_SUGG
 // /v1/backtest) is fitted on part of the window and judged against what
 // was measured: its own line, with its band, never drawn as a count's.
 const PANEL_LINES = [
-  {key: "running", chart: "rep", label: "Running", cls: "ln-running"},
+  {key: "running", chart: "rep", label: "Serving", cls: "ln-running"},
   {key: "planned", chart: "rep", label: "Planned", cls: "ln-planned"},
   {key: "needed", chart: "rep", label: "Needed", cls: "ln-needed"},
   {key: "planner", chart: "rep", label: "planner's figure", cls: "ln-planner"},
   {key: "measured", chart: "lat", label: "Measured", cls: "ln-measured"},
   {key: "check", chart: "lat", label: "planner's check (part of the window)", cls: "ln-check"},
-  {key: "atRunning", chart: "lat", label: "predicted at Running", cls: "ln-atrunning"},
+  {key: "atRunning", chart: "lat", label: "predicted at Serving", cls: "ln-atrunning"},
   {key: "atPlanned", chart: "lat", label: "predicted at Planned", cls: "ln-atplanned"},
   {key: "atNeeded", chart: "lat", label: "predicted at Needed", cls: "ln-needed"},
   {key: "band", chart: "lat", label: "± band of the check", cls: "ln-band"},
@@ -491,7 +491,7 @@ const PANEL_LINES = [
 // PANEL_PRESETS are the three presets above the charts: the lines each
 // turns on, and those it shows only where they say something (auto):
 // Needed, and the latency at Needed, where Needed is above Planned, that
-// is where the share or the limits cut it. The prediction at Running is on
+// is where the share or the limits cut it. The prediction at Serving is on
 // in every preset, beside what was measured, and so is the controller's own
 // prediction wherever the source records it: it is the one predicted line
 // left when the planner prices nothing. The planner's figure is on
@@ -728,7 +728,7 @@ function panelCycleSummary(rows) {
 function panelCycleText(s) {
   if (!s) return "no cycle past the warm-up recommended a count";
   const n = (k, w) => k + " " + w + (k === 1 ? "" : "s");
-  return (s.atRunning != null ? "at running on " + Math.round(s.atRunning * 100) + " % of " + n(s.withRun, "cycle") : n(s.cycles, "cycle") + ", running not known") +
+  return (s.atRunning != null ? "at serving on " + Math.round(s.atRunning * 100) + " % of " + n(s.withRun, "cycle") : n(s.cycles, "cycle") + ", serving not known") +
     " · " + n(s.moves, "move") + " · " + n(s.reversals, "reversal") +
     " · recommended " + (s.min === s.max ? String(s.min) : s.min + "–" + s.max) +
     (s.warmUp ? " · " + n(s.warmUp, "warm-up cycle") + " left out" : "");
@@ -739,7 +739,7 @@ function panelCycleText(s) {
 function panelLineLabel(key, live, sourceKind) {
   const l = panelLine(key);
   if (key === "planned" || key === "needed") return l.label + " · " + panelControllerSource(live, sourceKind);
-  if (key === "controllerLat") return l.label + " · " + (sourceKind === "prometheus" ? "controller" : "controller (recorded)") + ", at Running";
+  if (key === "controllerLat") return l.label + " · " + (sourceKind === "prometheus" ? "controller" : "controller (recorded)") + ", at Serving";
   return l.label;
 }
 
@@ -818,9 +818,9 @@ function panelRepMarks(live, role) {
   return out;
 }
 
-// panelRepShade is the gap between Running and Planned per bucket of a
+// panelRepShade is the gap between Serving and Planned per bucket of a
 // role: [{t, lo, hi, kind, n}], kind "short" where Planned is above
-// Running, "spare" where below; none where they agree.
+// Serving, "spare" where below; none where they agree.
 function panelRepShade(live, role) {
   const out = [];
   for (const r of live.traffic) {
@@ -889,15 +889,15 @@ function panelLatLines(live, kind, stat, state, at) {
   return out;
 }
 
-// panelEqualNotes says which of a bucket's counts are the same: "Running =
-// Planned", "Needed = Planned", "Running = Needed" (role "fleet": both
+// panelEqualNotes says which of a bucket's counts are the same: "Serving =
+// Planned", "Needed = Planned", "Serving = Needed" (role "fleet": both
 // roles).
 function panelEqualNotes(r, role) {
   if (!r) return [];
   const out = [];
-  if (panelSameCount(r.running, r.planned, role)) out.push("Running = Planned");
+  if (panelSameCount(r.running, r.planned, role)) out.push("Serving = Planned");
   if (panelSameCount(r.needed, r.planned, role)) out.push("Needed = Planned");
-  else if (panelSameCount(r.running, r.needed, role)) out.push("Running = Needed");
+  else if (panelSameCount(r.running, r.needed, role)) out.push("Serving = Needed");
   return out;
 }
 
@@ -938,9 +938,9 @@ function panelTooltip(live, t, o) {
       const p = line && rows ? line.pts.find(q => q[0] === rows.t) : null;
       if (l.key === "band") value = p && p[1] != null ? panelSec(p[1]) + " – " + panelSec(p[2]) : "-";
       else if (p && p[1] != null) value = panelSec(p[1]);
-      else if (l.key === "atPlanned" && bucket && panelSameCount(bucket.planned, bucket.running, "fleet")) value = "as at Running (Running = Planned)";
+      else if (l.key === "atPlanned" && bucket && panelSameCount(bucket.planned, bucket.running, "fleet")) value = "as at Serving (Serving = Planned)";
       else if (l.key === "atNeeded" && bucket && panelSameCount(bucket.needed, bucket.planned, "fleet")) value = "as at Planned (Needed = Planned)";
-      else if (l.key === "atNeeded" && bucket && panelSameCount(bucket.needed, bucket.running, "fleet")) value = "as at Running (Running = Needed)";
+      else if (l.key === "atNeeded" && bucket && panelSameCount(bucket.needed, bucket.running, "fleet")) value = "as at Serving (Serving = Needed)";
     }
     const drawn = l.key === "target" ? o.state.target !== "off" : shownLines.some(x => x.key === l.key && x.pts.some(q => q[1] != null));
     items.push({key: l.key, label: panelLineLabel(l.key, live, o.sourceKind), value, hidden: !drawn});

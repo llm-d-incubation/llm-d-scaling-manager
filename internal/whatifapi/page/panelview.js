@@ -193,7 +193,7 @@ function pvDayRequest(inputs, slo, ctlSet) {
 }
 
 // PV_CHECK_WORDS name the prediction the latency cards and charts show at
-// Running: the check of the planner (POST /v1/backtest), not the plan
+// Serving: the check of the planner (POST /v1/backtest), not the plan
 // over the whole window the grid and the replicas read.
 const PV_CHECK_WORDS = {split: "the planner's check (fitted on the window's first half)", replay: "the planner's check (at the snapshot)"};
 
@@ -424,7 +424,7 @@ function pvChips(live, chart, state, sourceKind, extra) {
 
 // pvLatChart is one Live latency chart at the SLO's statistic: the lines
 // panelLatLines draws under state (measured, the planner's prediction at
-// Running and, where the counts differ, at Planned and at Needed, its band,
+// Serving and, where the counts differ, at Planned and at Needed, its band,
 // the controller's own prediction), the target as a line with its slider,
 // and the steps the planner calls overloaded marked along the top. at holds
 // the plans at each bucket's counts. The y scale holds the target (1.25x
@@ -510,8 +510,8 @@ function pvLatYMax(lines, T) {
 }
 
 // pvRepChart is one role's replicas over the window: the lines
-// panelRepLines draws under state (Running, Planned, Needed, the planner's
-// figure), the gap between Running and Planned shaded, short or to spare,
+// panelRepLines draws under state (Serving, Planned, Needed, the planner's
+// figure), the gap between Serving and Planned shaded, short or to spare,
 // and where Needed and Planned differ a marker naming why. The note under
 // it says where the latest bucket stands.
 function pvRepChart(live, role, state, sourceKind) {
@@ -626,25 +626,25 @@ function pvRenderCycles(live, hasPrefill) {
 // pvRepNote is where a role stands at the live point (pvLivePoint), the
 // bucket the cards read, and says which bucket that is: short or to spare,
 // and why Needed is not Planned where it is not. Only where no bucket
-// served traffic is it the latest bucket with Running and Planned.
+// served traffic is it the latest bucket with Serving and Planned.
 function pvRepNote(live, role) {
   const at = pvLivePoint(live);
   if (at) {
     const run = panelCounts(at.running, role), plan = panelCounts(at.planned, role), need = panelCounts(at.needed, role);
     const when = "At " + pvAtWords(at, live) + ": ";
     if (run == null) return when + "no running count for " + role;
-    if (plan == null) return when + "Running " + run + "; " + (live.controller ? "the controller has no figure for this bucket yet" : "the planner did not size this bucket");
-    const gap = run === plan ? "Running = Planned" : panelShadeText({kind: plan > run ? "short" : "spare", n: Math.abs(plan - run)});
+    if (plan == null) return when + "Serving " + run + "; " + (live.controller ? "the controller has no figure for this bucket yet" : "the planner did not size this bucket");
+    const gap = run === plan ? "Serving = Planned" : panelShadeText({kind: plan > run ? "short" : "spare", n: Math.abs(plan - run)});
     const cut = live.controller && need != null && need !== plan ? ` · Needed ${need}, ${panelCause(at, role)}` : "";
-    return `${when}Running ${run}, Planned ${plan}: ${gap}${cut}`;
+    return `${when}Serving ${run}, Planned ${plan}: ${gap}${cut}`;
   }
   for (let i = live.traffic.length - 1; i >= 0; i--) {
     const r = live.traffic[i];
     const run = panelCounts(r.running, role), plan = panelCounts(r.planned, role), need = panelCounts(r.needed, role);
     if (run == null || plan == null) continue;
-    const gap = run === plan ? "Running = Planned" : panelShadeText({kind: plan > run ? "short" : "spare", n: Math.abs(plan - run)});
+    const gap = run === plan ? "Serving = Planned" : panelShadeText({kind: plan > run ? "short" : "spare", n: Math.abs(plan - run)});
     const cut = live.controller && need != null && need !== plan ? ` · Needed ${need}, ${panelCause(r, role)}` : "";
-    return `Running ${run}, Planned ${plan}: ${gap}${cut}`;
+    return `Serving ${run}, Planned ${plan}: ${gap}${cut}`;
   }
   return live.controller ? "no bucket of the window has the controller's figure" : "no bucket of the window was sized";
 }
@@ -1947,7 +1947,7 @@ function pvLiveNow() {
   if (live) live.policy = (pv.inputs && pv.inputs.policy) || null;
   // What the controller was replayed over, which its note names.
   if (live) live.sourceKind = pvSourceKind();
-  // Which check of the planner priced the latency at Running.
+  // Which check of the planner priced the latency at Serving.
   if (live) live.checkWords = typeof replayActive === "function" && replayActive() ? PV_CHECK_WORDS.replay : PV_CHECK_WORDS.split;
   // A replay still running is the first one over the window until the SLO
   // is moved: it is not re-pricing anything (panelRepricingNote).
@@ -2039,7 +2039,7 @@ function pvRenderLive() {
     }
     const c = pvLatChart(live, kind, pv.slo, ctx, pv.drag && pv.drag.kind === kind && pv.drag.chart === "lat" ? pv.drag.yMax : null, state, pv.at);
     const buttons = PANEL_STATS.map(x => `<button type="button" data-stat="${kind}" data-value="${x}" aria-pressed="${x === c.stat}">${x}</button>`).join("");
-    const nowFig = c.now ? `${esc(live.checkWords)} predicted now at Running ${panelFigureHTML(c.now.prov)}` : "";
+    const nowFig = c.now ? `${esc(live.checkWords)} predicted now at Serving ${panelFigureHTML(c.now.prov)}` : "";
     const tgt = ` <b class="tgtval">${esc(pvTargetText(kind, kind === "ttft" ? pv.slo.ttftT : pv.slo.tpotT))}</b>`;
     box.innerHTML = `<div class="lathead"><h2>${kind.toUpperCase()} ${esc(c.stat)}: measured vs predicted</h2>` +
       `<div class="stats" role="group" aria-label="${kind.toUpperCase()} statistic">${buttons}</div></div>` +
@@ -2048,7 +2048,7 @@ function pvRenderLive() {
         (c.offScale ? `<span><span class="sw offscale"></span> off this scale (${c.offScale}): hover the mark for its value</span>` : "")) +
       `<div class="pvplot">` + c.markup + `<div class="ltip" data-tip="${kind}" hidden></div></div>` +
       `<div class="verdict ${c.tone}">${esc(c.verdict)}</div>` + (nowFig ? `<div class="chartnote">${nowFig}</div>` : "") +
-      `<div class="chartnote">Predicted at Planned and at Needed: the planner's figure at those replica counts, drawn only where the count is not Running's. ` +
+      `<div class="chartnote">Predicted at Planned and at Needed: the planner's figure at those replica counts, drawn only where the count is not Serving's. ` +
       `Controller: ${esc(panelControllerLatencyNote(live))}.</div>`;
   }
   for (const role of ["prefill", "decode"]) {
@@ -2069,7 +2069,7 @@ function pvRenderLive() {
   pvRenderGrid();
   el("pvwhy").innerHTML = pvWhy(live, inputs).map(r => `<div><span>${esc(r.k)}</span><span${r.tone ? ` class="${r.tone}"` : ""}>${esc(r.v)}</span></div>`).join("");
   el("pvfoot").textContent = "Traffic graphs: the planner's day plan of the source (POST /v1/dayplan), one bucket each " + PV_DAY_STEP + "; C and U are λ·I·h and λ·I·(1−h) of " +
-    "each bucket's own λ, I and h. Measured against predicted at Running: the check of the planner (POST /v1/backtest). " +
+    "each bucket's own λ, I and h. Measured against predicted at Serving: the check of the planner (POST /v1/backtest). " +
     (live.controller ? "Needed and Planned come from the " + panelControllerSource(live, pvSourceKind()) + " (dayplan buckets[]." + (live.replayed ? "controllerReplayed" : "controller") + "); the planner's figure is the day plan's at the SLO. " :
       "Needed and Planned: the planner's, the day plan's at the SLO; the controller's are " + PANEL_NOT_ON_SOURCE + ". ") +
     "Predicted at Planned and at Needed, and the grid: POST /v1/plan at each fleet." +
