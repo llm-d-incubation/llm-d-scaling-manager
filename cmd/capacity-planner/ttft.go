@@ -1977,16 +1977,22 @@ func boundDecode(d whatif.Answer) whatif.Bound {
 // whether or not it binds. With a TPOT asked, such a hold binding under
 // decode's own rate (read off the point knee) is named beside the cap
 // (boundDecodeKneeAsRefused), so the fleet's row says why it is under the
-// decode row's. A role's refusal is the fleet's, decode's first, and so is
-// a hold refused (decodeHold.refused), with a TPOT asked or not.
+// decode row's. A hold refused (decodeHold.refused) is the fleet's
+// refusal first, with a TPOT asked or not, as the plan's cap names decode's
+// knee first (whatifapi curveSet.capRefusal); then a role's refusal,
+// decode's first. A limit at no rate above 0 (always answer's, in place of
+// a refusal) names the refusal of the bound that holds it there last, so
+// that the refusal it is written as (whatif.RefusalAnswered) is that
+// bound's, in the cap's order: decode's knee held at 0, then the TTFT's,
+// then decode's own rate (atNothing).
 func fleetRate(q ttftQuestion, headroom float64, decode whatif.Result, hold decodeHold, ttft whatif.Result) whatif.Result {
-	if u, ok := decode.(whatif.Unanswerable); ok {
-		return u
-	}
 	if hold.refused != nil {
 		// With a TPOT asked or not: decode's rate is read off the point
 		// knee, which holds no fleet the knee itself refuses.
 		return *hold.refused
+	}
+	if u, ok := decode.(whatif.Unanswerable); ok {
+		return u
 	}
 	d, decodePriced := decode.(whatif.Answer)
 	t, ok := ttft.(whatif.Answer)
@@ -2007,8 +2013,13 @@ func fleetRate(q ttftQuestion, headroom float64, decode whatif.Result, hold deco
 	// headroom times the point knee (RateForTPOT), over headroom times the
 	// band's safe edge where the band reaches under the point.
 	heldAsRefused := false
+	// holdAtNothing is decode's knee held as refused at no rate above 0
+	// (always answer, nothing served): it holds the fleet at 0 over every
+	// other bound, one at no rate (NaN) included, as the cap names decode's
+	// refusal first.
+	holdAtNothing := hold.set && hold.answered && !(headroom*hold.rate > 0)
 	if hold.set {
-		binds := headroom*hold.rate < bounds[0].rate
+		binds := headroom*hold.rate < bounds[0].rate || (holdAtNothing && math.IsNaN(bounds[0].rate))
 		if binds {
 			bounds[0].rate = headroom * hold.rate
 		}
@@ -2033,8 +2044,11 @@ func fleetRate(q ttftQuestion, headroom float64, decode whatif.Result, hold deco
 	// A bound at no rate (NaN, as a TTFT knee read at none gives) leaves
 	// the fleet's limit unknown: min would carry the NaN through as the
 	// limit. So would bounds all infinite.
-	lowest := bounds[0].rate
+	lowest := math.Inf(1)
 	for _, b := range bounds {
+		if math.IsNaN(b.rate) && holdAtNothing {
+			continue
+		}
 		if math.IsNaN(b.rate) {
 			return whatif.Unanswerable{Reason: whatif.NoCapacity, Flags: flags,
 				Detail: fmt.Sprintf("the fleet's %s reads no rate (NaN): its limit is not known", b.by)}
@@ -2044,6 +2058,22 @@ func fleetRate(q ttftQuestion, headroom float64, decode whatif.Result, hold deco
 	if math.IsInf(lowest, 0) {
 		return whatif.Unanswerable{Reason: whatif.NoCapacity, Flags: flags,
 			Detail: fmt.Sprintf("the fleet's every bound reads %g r/s, no finite rate: its limit is not known", lowest)}
+	}
+	if !(lowest > 0) {
+		var at []whatif.Flag
+		switch {
+		case holdAtNothing:
+			at = hold.flags
+		case !(headroom*t.Basis.TTFT.KneeRate > 0) || !(t.Value > 0):
+			at = t.Flags
+		case decodePriced:
+			at = d.Flags
+		}
+		var ok bool
+		if flags, ok = atNothing(flags, at); !ok {
+			return whatif.Unanswerable{Reason: whatif.NoCapacity, Flags: flags,
+				Detail: fmt.Sprintf("the fleet's limit reads %g r/s, and the bound that holds it there stands in for no refusal: its limit is not known", lowest)}
+		}
 	}
 	a := whatif.Answer{Value: lowest, Flags: flags}
 	if band != nil {
@@ -2056,6 +2086,28 @@ func fleetRate(q ttftQuestion, headroom float64, decode whatif.Result, hold deco
 		}
 	}
 	return a
+}
+
+// atNothing is flags, a fleet limit's at no rate above 0, with the refusal
+// flag of at, the flags of the bound that holds it there, moved last: the
+// refusal the limit is written as (whatif.RefusalAnswered reads the last)
+// is that bound's. ok is false where at names no refusal: the bound is at
+// no rate for no refusal always answer answered.
+func atNothing(flags, at []whatif.Flag) ([]whatif.Flag, bool) {
+	var reason whatif.Flag
+	for _, f := range at {
+		if _, ok := whatif.ReasonOf(f); ok {
+			reason = f
+		}
+	}
+	if reason == "" || !slices.Contains(at, whatif.AnsweredRefusal) {
+		return flags, false
+	}
+	out := slices.DeleteFunc(slices.Clone(flags), func(f whatif.Flag) bool { return f == reason })
+	if !slices.Contains(out, whatif.AnsweredRefusal) {
+		out = append(out, whatif.AnsweredRefusal)
+	}
+	return append(out, reason), true
 }
 
 // msText is a duration in seconds, in milliseconds.

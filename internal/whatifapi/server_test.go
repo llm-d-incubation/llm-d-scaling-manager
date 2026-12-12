@@ -538,6 +538,12 @@ func TestPlanRateSourceOnATieIsPrefills(t *testing.T) {
 // limit of 0 nor a negative headroom. The plan starts at headroom times
 // the prefill knee, and the page says the fleet limit is refused, which it
 // is. Before, limits.fleet read 0, the headroom -17 r/s.
+//
+// The limit here is the stub's, written by hand with one refusal flag: it
+// checks how the plan writes such a limit, not which refusal the planner
+// names. That the planner's limit at 0 names the cap's refusal whatever
+// else is refused (it moves the binding bound's refusal last, fleetRate)
+// is the capacity planner's TestFleetLimitAndPlanCapAgreeOnEveryKnee.
 func TestPlanWritesAFleetLimitHeldAtNothingAsItsRefusal(t *testing.T) {
 	// The planner's fleet limit as it answers it, its flags written out.
 	zero := whatif.Answer{Value: 0, Band: &whatif.Interval{},

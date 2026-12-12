@@ -301,20 +301,10 @@ func TestFleetLimitPricesAMissingDecodeLineOnTheClassPrior(t *testing.T) {
 	assert.NotNil(t, plan.Limits.Prefill.Value)
 }
 
-// The planner's fleet limit and the plan's operating-point cap read
-// decode's knee by one rule and agree on every knee: fed the same knee, the
-// same served rate and the same always-answer switch, the fleet limit
-// where the cap binds (no TPOT asked, the TTFT's end-to-end rate far
-// above) is the cap's value with the same AnsweredRefusal flag, or both are
-// refused for the same reason, the limit as the plan writes it
-// (whatifapi.FleetLimitFigure). Prefill's knee 20 r/s, headroom 0.85,
-// decode's served rate 15 r/s where one is served.
-func TestFleetLimitAndPlanCapAgreeOnEveryKnee(t *testing.T) {
-	const headroom, prefill, served = 0.85, 20.0, 15.0
-	q := ttftQuestion{q: 0.95}
-	ttft := whatif.Answer{Value: 1000, Basis: whatif.Basis{TTFT: &whatif.TTFTBasis{KneeRate: prefill}}}
+// agreeKnees are decode's knees the agreement table feeds both sides.
+func agreeKnees() map[string]whatif.Result {
 	pinned := whatif.Unanswerable{Reason: whatif.PinnedDefaultB, Flags: []whatif.Flag{whatif.BelowFittedBand}}
-	knees := map[string]whatif.Result{
+	return map[string]whatif.Result{
 		"known, binding":     whatif.Answer{Value: 12, Band: &whatif.Interval{Lo: 8, Hi: 14}, Flags: []whatif.Flag{whatif.DecodeClassPrior}},
 		"known, not binding": whatif.Answer{Value: 40, Flags: []whatif.Flag{whatif.DecodeClassPrior}},
 		"refused":            pinned,
@@ -328,30 +318,207 @@ func TestFleetLimitAndPlanCapAgreeOnEveryKnee(t *testing.T) {
 		"a refusal stands": whatif.Unanswerable{Reason: whatif.InvalidInput},
 		"no knee":          nil,
 	}
-	for name, knee := range knees {
-		for _, sv := range []float64{0, served, 100} {
-			for _, always := range []bool{false, true} {
-				t.Run(fmt.Sprintf("%s, served %g, always answer %t", name, sv, always), func(t *testing.T) {
-					reading := whatif.KneeEdge(knee, sv, always)
-					fleet := fleetRate(q, headroom, nil, kneeHold(knee, sv, always), ttft)
-					limit := whatifapi.FleetLimitFigure(fleet)
-					capFig := whatifapi.OperatingCap(whatif.Answer{Value: prefill}, true, reading, headroom)
-					if capFig.Refused != nil {
-						require.NotNil(t, limit.Refused, "the cap is refused %s, the fleet limit is %v", capFig.Refused.Reason, limit.Value)
-						assert.Equal(t, capFig.Refused.Reason, limit.Refused.Reason)
-						assert.Nil(t, limit.Value)
-						return
+}
+
+// agreeSide is a prefill side of the agreement table: the prefill knee the
+// cap reads (curveSet.prefillKnee), and the TTFT's answer the fleet limit
+// reads its knee rate off (fleetRate), its end to end far above.
+type agreeSide struct {
+	knee whatif.Result
+	ttft whatif.Answer
+}
+
+// agreeTTFT is a TTFT answer at 1000 r/s end to end, its knee at knee.
+func agreeTTFT(knee float64, flags ...whatif.Flag) whatif.Answer {
+	return whatif.Answer{Value: 1000, Flags: flags, Basis: whatif.Basis{TTFT: &whatif.TTFTBasis{KneeRate: knee}}}
+}
+
+// zeroPrefill is a prefill knee always answer answered at 0 in place of a
+// refusal, its flags written out.
+var zeroPrefill = []whatif.Flag{"UnvalidatedTTFT", "AnsweredRefusal", "RefusedNoPrefillCapacity", "NothingKnown"}
+
+// agreeSides are the prefill sides: a knee at 20 r/s, the TTFT's knee at
+// the same rate or at 25, and a knee answered at 0, at NaN, and at 0 for
+// no refusal.
+func agreeSides() map[string]agreeSide {
+	return map[string]agreeSide{
+		"prefill 20":               {whatif.Answer{Value: 20}, agreeTTFT(20)},
+		"prefill 20, TTFT knee 25": {whatif.Answer{Value: 20}, agreeTTFT(25)},
+		"prefill answered at 0":    {whatif.Answer{Value: 0, Band: &whatif.Interval{}, Flags: zeroPrefill}, agreeTTFT(0, zeroPrefill...)},
+		"prefill NaN":              {whatif.Answer{Value: math.NaN()}, agreeTTFT(math.NaN())},
+		"prefill at 0":             {whatif.Answer{Value: 0}, agreeTTFT(0)},
+	}
+}
+
+// tpotAtZero is decode's TPOT rate always answer answered at 0 in place of
+// TargetBelowFloor, its flags written out.
+var tpotAtZero = whatif.Answer{Value: 0, Band: &whatif.Interval{}, Flags: []whatif.Flag{"AnsweredRefusal", "RefusedTargetBelowFloor", "SLOBelowFloor"}}
+
+// agreeTPOTs are decode's own rates the fleet limit is fed: none asked, a
+// TPOT rate under every cap here (5 r/s), one above them (100), one
+// answered at 0 (always answer on only) and one refused (off only).
+func agreeTPOTs() map[string]whatif.Result {
+	return map[string]whatif.Result{
+		"no TPOT":            nil,
+		"TPOT 5 r/s":         whatif.Answer{Value: 5, Basis: whatif.Basis{BoundBy: []whatif.Bound{whatif.BoundTPOT}}},
+		"TPOT 100 r/s":       whatif.Answer{Value: 100, Basis: whatif.Basis{BoundBy: []whatif.Bound{whatif.BoundTPOT}}},
+		"TPOT answered at 0": tpotAtZero,
+		"TPOT refused":       whatif.Unanswerable{Reason: whatif.TargetBelowFloor},
+	}
+}
+
+// agreeAt is the fleet limit as the plan writes it (FleetLimitFigure) and
+// the plan's cap, fed one knee, served rate, switch, prefill side and
+// decode rate, at headroom 0.85.
+func agreeAt(knee whatif.Result, served float64, always bool, p agreeSide, tpot whatif.Result) (limit, capFig whatifapi.Figure) {
+	const headroom = 0.85
+	limit = whatifapi.FleetLimitFigure(fleetRate(ttftQuestion{q: 0.95}, headroom, tpot, kneeHold(knee, served, always), p.ttft))
+	capFig = whatifapi.OperatingCap(p.knee, true, whatif.KneeEdge(knee, served, always), headroom)
+	return limit, capFig
+}
+
+// The planner's fleet limit and the plan's operating-point cap read
+// decode's knee by one rule, and refuse in one order: decode's knee first
+// (refused, or held as refused at 0 with nothing served), then the prefill
+// knee. Fed the same knee, served rate (0, 15, 100 r/s) and always-answer
+// switch, a prefill side and decode's own rate (agreeSides, agreeTPOTs),
+// at headroom 0.85:
+//   - where the cap is refused, the fleet limit as the plan writes it
+//     (whatifapi.FleetLimitFigure) is refused for the same reason. The one
+//     exception is a TPOT refused outright (always answer off) with decode's
+//     knee holding: the cap reads no TPOT, and the fleet's refusal is the
+//     TPOT's.
+//   - where the cap is answered, a TPOT answered at 0 or refused refuses
+//     the fleet for its own reason; else the fleet limit is answered with
+//     the cap's AnsweredRefusal and DecodeClassPrior flags, and where the
+//     TTFT's knee is the prefill knee its value is the cap's, or the TPOT
+//     rate where that is lower (the TTFT's end to end is far above).
+//
+// Where the TTFT's knee rate differs from the prefill knee, the two read
+// different knees and agree on a value only where decode's edge sets both
+// (TestFleetLimitAndPlanCapByHand writes that case out).
+func TestFleetLimitAndPlanCapAgreeOnEveryKnee(t *testing.T) {
+	for pn, p := range agreeSides() {
+		pk, _ := p.knee.(whatif.Answer)
+		sameKnee := pk.Value == p.ttft.Basis.TTFT.KneeRate
+		for tn, tpot := range agreeTPOTs() {
+			t.Run(pn+", "+tn, func(t *testing.T) {
+				_, tpotRefused := tpot.(whatif.Unanswerable)
+				tpotAtNothing := tn == "TPOT answered at 0"
+				for kn, knee := range agreeKnees() {
+					for _, sv := range []float64{0, 15, 100} {
+						for _, always := range []bool{false, true} {
+							if (tpotRefused && always) || (tpotAtNothing && !always) {
+								continue
+							}
+							name := fmt.Sprintf("%s, served %g, always answer %t", kn, sv, always)
+							reading := whatif.KneeEdge(knee, sv, always)
+							decodeHolds := reading.How != whatif.KneeRefused && reading.Edge > 0
+							limit, capFig := agreeAt(knee, sv, always, p, tpot)
+							if capFig.Refused != nil {
+								if !assert.NotNil(t, limit.Refused, "%s: the cap is refused %s, the fleet limit is %v", name, capFig.Refused.Reason, limit.Value) {
+									continue
+								}
+								assert.Nil(t, limit.Value, name)
+								want := capFig.Refused.Reason
+								if tpotRefused && decodeHolds {
+									want = string(whatif.TargetBelowFloor)
+								}
+								assert.Equal(t, want, limit.Refused.Reason, name)
+								continue
+							}
+							if !assert.NotNil(t, capFig.Value, name) {
+								continue
+							}
+							if tpotRefused || tpotAtNothing {
+								if assert.NotNil(t, limit.Refused, "%s: the cap is %g", name, *capFig.Value) {
+									assert.Equal(t, string(whatif.TargetBelowFloor), limit.Refused.Reason, name)
+								}
+								continue
+							}
+							if !assert.NotNil(t, limit.Value, "%s: the cap is %g, the fleet limit refused %+v", name, *capFig.Value, limit.Refused) {
+								continue
+							}
+							if sameKnee {
+								want := *capFig.Value
+								if a, ok := tpot.(whatif.Answer); ok {
+									want = min(want, a.Value)
+								}
+								assert.InDelta(t, want, *limit.Value, 1e-12, name)
+							}
+							assert.Equal(t, slices.Contains(limit.Flags, string(whatif.AnsweredRefusal)), slices.Contains(capFig.Flags, string(whatif.AnsweredRefusal)),
+								"%s: AnsweredRefusal: fleet %v, cap %v", name, limit.Flags, capFig.Flags)
+							assert.Equal(t, slices.Contains(limit.Flags, string(whatif.DecodeClassPrior)), slices.Contains(capFig.Flags, string(whatif.DecodeClassPrior)),
+								"%s: DecodeClassPrior: fleet %v, cap %v", name, limit.Flags, capFig.Flags)
+						}
 					}
-					require.NotNil(t, capFig.Value)
-					require.NotNil(t, limit.Value, "the cap is %g, the fleet limit refused %+v", *capFig.Value, limit.Refused)
-					assert.InDelta(t, *capFig.Value, *limit.Value, 1e-12)
-					assert.Equal(t, slices.Contains(limit.Flags, string(whatif.AnsweredRefusal)), slices.Contains(capFig.Flags, string(whatif.AnsweredRefusal)),
-						"AnsweredRefusal: fleet %v, cap %v", limit.Flags, capFig.Flags)
-					assert.Equal(t, slices.Contains(limit.Flags, string(whatif.DecodeClassPrior)), slices.Contains(capFig.Flags, string(whatif.DecodeClassPrior)),
-						"DecodeClassPrior: fleet %v, cap %v", limit.Flags, capFig.Flags)
-				})
-			}
+				}
+			})
 		}
+	}
+}
+
+// A few rows of the agreement table, worked by hand at headroom 0.85 and
+// the factor 1.57 a refused knee is held at (served over its square).
+func TestFleetLimitAndPlanCapByHand(t *testing.T) {
+	knees, sides, tpots := agreeKnees(), agreeSides(), agreeTPOTs()
+	value := func(t *testing.T, f whatifapi.Figure) float64 {
+		t.Helper()
+		require.NotNil(t, f.Value, "refused %+v", f.Refused)
+		return *f.Value
+	}
+	reason := func(t *testing.T, f whatifapi.Figure) string {
+		t.Helper()
+		require.Nil(t, f.Value)
+		require.NotNil(t, f.Refused)
+		return f.Refused.Reason
+	}
+	for _, c := range []struct {
+		name, knee string
+		served     float64
+		always     bool
+		side, tpot string
+		// capV and limitV are the values; a refusal's reason where they
+		// are refused.
+		capV, limitV     float64
+		capWhy, limitWhy string
+	}{
+		// The band's safe edge, 8 r/s, sets both: 0.85 x 8.
+		{name: "safe edge", knee: "known, binding", side: "prefill 20", tpot: "no TPOT", capV: 6.8, limitV: 6.8},
+		// The prefill knee sets both: 0.85 x 20.
+		{name: "prefill knee", knee: "known, not binding", side: "prefill 20", tpot: "no TPOT", capV: 17, limitV: 17},
+		// A TPOT rate of 5 r/s under the cap's 6.8 sets the limit.
+		{name: "TPOT under the cap", knee: "known, binding", side: "prefill 20", tpot: "TPOT 5 r/s", capV: 6.8, limitV: 5},
+		// A refused knee held at the rate served: 0.85 x 15 / 1.57^2.
+		{name: "held at the rate served", knee: "refused", served: 15, side: "prefill 20", tpot: "no TPOT", capV: 5.17262, limitV: 5.17262},
+		// The cap reads the prefill knee (0.85 x 20), the limit the TTFT's
+		// (0.85 x 25): with the knees apart, so are they.
+		{name: "knees apart", knee: "known, not binding", side: "prefill 20, TTFT knee 25", tpot: "no TPOT", capV: 17, limitV: 21.25},
+		// Decode's knee held at 0 with nothing served, the prefill knee and
+		// the TPOT answered at 0 too: both name decode's refusal first.
+		{name: "all at nothing", knee: "refused", always: true, side: "prefill answered at 0", tpot: "TPOT answered at 0",
+			capWhy: string(whatif.PinnedDefaultB), limitWhy: string(whatif.PinnedDefaultB)},
+		// Decode's knee holds; the prefill knee answered at 0 holds the
+		// fleet there before the TPOT answered at 0.
+		{name: "prefill at nothing", knee: "known, binding", always: true, side: "prefill answered at 0", tpot: "TPOT answered at 0",
+			capWhy: string(whatif.NoPrefillCapacity), limitWhy: string(whatif.NoPrefillCapacity)},
+		// A prefill knee at no rate: NoCapacity on both sides.
+		{name: "prefill NaN", knee: "known, binding", side: "prefill NaN", tpot: "no TPOT",
+			capWhy: string(whatif.NoCapacity), limitWhy: string(whatif.NoCapacity)},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			limit, capFig := agreeAt(knees[c.knee], c.served, c.always, sides[c.side], tpots[c.tpot])
+			if c.capWhy != "" {
+				assert.Equal(t, c.capWhy, reason(t, capFig), "the cap")
+			} else {
+				assert.InDelta(t, c.capV, value(t, capFig), 1e-4, "the cap")
+			}
+			if c.limitWhy != "" {
+				assert.Equal(t, c.limitWhy, reason(t, limit), "the fleet limit")
+			} else {
+				assert.InDelta(t, c.limitV, value(t, limit), 1e-4, "the fleet limit")
+			}
+		})
 	}
 }
 
