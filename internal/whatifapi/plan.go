@@ -70,7 +70,7 @@ func priceCurves(ctx context.Context, fl Fleet, tpotAsked, prefillRole bool) (*c
 	for _, k := range []whatif.Result{cs.prefillKnee, cs.decodeKnee} {
 		// A knee read at no finite positive rate (NaN, or 0 in place of a
 		// refusal) stops no curve.
-		if v, ok := valueOf(k); ok && whatif.Finite(v) && v > 0 && (!cs.kneeOK || v < cs.lowerKnee) {
+		if v, ok := valueOf(k); ok && whatif.FinitePositive(v) && (!cs.kneeOK || v < cs.lowerKnee) {
 			cs.lowerKnee, cs.kneeOK = v, true
 		}
 	}
@@ -156,11 +156,11 @@ func (cs *curveSet) decodeHolds() bool {
 // under (decodeHolds false): the knee's own, or the one it stands for
 // (whatif.KneeRefusal), said to be held at 0 where nothing was served.
 func (cs *curveSet) decodeRefusal() whatif.Unanswerable {
+	u := *cs.decode.Refusal
 	if cs.decode.How == whatif.KneeRefused {
-		return *cs.decode.Refusal
+		return u
 	}
-	u, _ := whatif.KneeRefusal(cs.decodeKnee)
-	u.Detail += "; held as a refused knee, the fleet's limit is 0 r/s with no served rate to hold it at"
+	u.Detail +="; held as a refused knee, the fleet's limit is 0 r/s with no served rate to hold it at"
 	return u
 }
 
@@ -224,11 +224,11 @@ func (cs *curveSet) kneeShare(rate float64) float64 {
 func (cs *curveSet) markers(headroom float64) Markers {
 	m := Markers{}
 	pk, dk := figureOf(cs.prefillKnee, unitRate, false), figureOf(cs.decodeKnee, unitRate, false)
-	if v, ok := valueOf(cs.decodeKnee); ok && !(whatif.Finite(v) && v > 0) {
+	if v, ok := valueOf(cs.decodeKnee); ok && !whatif.FinitePositive(v) {
 		// A knee read at no finite positive rate, 0 in place of a refusal
-		// included, is written as the refusal it stands for, never as 0.
-		u, _ := whatif.KneeRefusal(cs.decodeKnee)
-		dk = noFloor(u)
+		// included, is written as the refusal it stands for, never as 0:
+		// such a knee is never read as known, so the reading carries it.
+		dk = noFloor(*cs.decode.Refusal)
 	}
 	m.PrefillKnee, m.DecodeKnee = &pk, &dk
 	k, capOK := cs.capKnee()
@@ -464,7 +464,7 @@ func (p *planner) plan(ctx context.Context) (*PlanResponse, error) {
 		// plan never starts at a rate its fleet limit says it cannot serve.
 		// A limit of 0 is nothing known in place of a refusal, not a rate
 		// to start at.
-		if f, ok := ls.Fleet.(whatif.Answer); ok && whatif.Finite(f.Value) && f.Value > 0 && f.Value < rate {
+		if f, ok := ls.Fleet.(whatif.Answer); ok && whatif.FinitePositive(f.Value) && f.Value < rate {
 			rate, rateSource = f.Value, RateSourceFleetLimit
 		}
 	}

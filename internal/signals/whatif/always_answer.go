@@ -146,24 +146,36 @@ func (h KneeHow) String() string {
 // edge leaves the edge unknown (SafeEdge). ok is false where k is an answer
 // at a known safe edge.
 func KneeRefusal(k Result) (u Unanswerable, ok bool) {
+	_, _, u, known := readKnee(k)
+	return u, !known
+}
+
+// FinitePositive reports whether x is a rate a knee can be read at: finite
+// and above 0. NaN fails it.
+func FinitePositive(x float64) bool { return Finite(x) && x > 0 }
+
+// readKnee reads a knee k once for KneeRefusal and KneeEdge: known says k is
+// an answer a at a known safe edge, edge; else u is the refusal k stands
+// for.
+func readKnee(k Result) (a Answer, edge float64, u Unanswerable, known bool) {
 	switch v := k.(type) {
 	case Unanswerable:
-		return v, true
+		return a, 0, v, false
 	case Answer:
 		switch {
 		case v.HasFlag(AnsweredRefusal):
-			return refusalAnswered(v), true
-		case !Finite(v.Value) || !(v.Value > 0):
-			return Unanswerable{Reason: NoCapacity, Flags: slices.Clone(v.Flags),
-				Detail: fmt.Sprintf("the knee reads %g r/s, no finite positive rate: its safe edge is not known", v.Value)}, true
+			return a, 0, refusalAnswered(v), false
+		case !FinitePositive(v.Value):
+			return a, 0, Unanswerable{Reason: NoCapacity, Flags: slices.Clone(v.Flags),
+				Detail: fmt.Sprintf("the knee reads %g r/s, no finite positive rate: its safe edge is not known", v.Value)}, false
 		}
-		if _, known := SafeEdge(v.Value, v.Band); known {
-			return u, false
+		if e, ok := SafeEdge(v.Value, v.Band); ok {
+			return v, e, u, true
 		}
-		return Unanswerable{Reason: NoCapacity, Flags: slices.Clone(v.Flags),
-			Detail: fmt.Sprintf("the knee's band has its lower edge at %g r/s, its point at %.4g r/s: its safe edge is not known", v.Band.Lo, v.Value)}, true
+		return a, 0, Unanswerable{Reason: NoCapacity, Flags: slices.Clone(v.Flags),
+			Detail: fmt.Sprintf("the knee's band has its lower edge at %g r/s, its point at %.4g r/s: its safe edge is not known", v.Band.Lo, v.Value)}, false
 	}
-	return Unanswerable{Reason: NoCapacity, Detail: "no knee is priced: its safe edge is not known"}, true
+	return a, 0, Unanswerable{Reason: NoCapacity, Detail: "no knee is priced: its safe edge is not known"}, false
 }
 
 // refusalAnswered is the refusal a, flagged AnsweredRefusal, was answered
@@ -218,10 +230,8 @@ type KneeReading struct {
 // plan's operating-point cap read decode's knee by, so that they cannot
 // disagree on it.
 func KneeEdge(k Result, served float64) KneeReading {
-	u, refused := KneeRefusal(k)
-	if !refused {
-		a := k.(Answer)
-		e, _ := SafeEdge(a.Value, a.Band)
+	a, e, u, known := readKnee(k)
+	if known {
 		return KneeReading{Edge: e, How: KneeKnown, Answer: &a}
 	}
 	held, ok := AnswerRefused(u, served, false).(Answer)
@@ -229,7 +239,7 @@ func KneeEdge(k Result, served float64) KneeReading {
 		return KneeReading{How: KneeRefused, Refusal: &u}
 	}
 	// SafeEdge is 0 where the held answer's band reaches 0: nothing served.
-	e, _ := SafeEdge(held.Value, held.Band)
+	e, _ = SafeEdge(held.Value, held.Band)
 	return KneeReading{Edge: e, How: KneeHeldAsRefused, Answer: &held, Refusal: &u}
 }
 

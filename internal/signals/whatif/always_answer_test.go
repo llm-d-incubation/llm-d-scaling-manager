@@ -159,6 +159,17 @@ func TestReasonOf_RoundTripsEveryReason(t *testing.T) {
 	}
 }
 
+// FinitePositive is the one test of a rate a knee can be read at: the
+// knee's own (KneeRefusal) and the panel's lower knee read it.
+func TestFinitePositive(t *testing.T) {
+	for _, x := range []float64{math.NaN(), math.Inf(1), math.Inf(-1), 0, -1} {
+		assert.False(t, FinitePositive(x), x)
+	}
+	for _, x := range []float64{1e-300, 12} {
+		assert.True(t, FinitePositive(x), x)
+	}
+}
+
 // A KneeHow nobody set is a refusal, never a knee known: a zero reading
 // holds no fleet. Each value names itself, an unknown one by its number.
 func TestKneeHow_ZeroIsRefusedAndEachNamesItself(t *testing.T) {
