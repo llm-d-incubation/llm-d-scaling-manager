@@ -47,7 +47,7 @@ measured acceptance/model-03/variant-05 ctl-shipped decode ok=2 over=0 under=0 n
 measured acceptance/model-03/variant-05 planner decode ok=0 over=0 under=0 none=2 counts=2
 measured e1-tuned/model-02/- ctl-planner decode ok=2 over=1 under=3 none=11 counts=1,2,3
 measured e1-tuned/model-02/- ctl-shipped decode ok=3 over=0 under=3 none=11 counts=1,2,3
-measured e1-tuned/model-02/- planner decode ok=3 over=0 under=8 none=8 counts=1,2,3
+measured e1-tuned/model-02/- planner decode ok=3 over=0 under=3 none=13 counts=1,2,3
 measured e1-tuned/model-03/- ctl-planner decode ok=3 over=0 under=3 none=12 counts=1,2,3
 measured e1-tuned/model-03/- ctl-shipped decode ok=3 over=0 under=2 none=11 counts=1,2,3
 measured e1-tuned/model-03/- planner decode ok=3 over=0 under=5 none=11 counts=1,2,3
@@ -137,13 +137,13 @@ shares acceptance/model-03/variant-05 planner decode consistent=2 over=0 under=0
 shares acceptance/model-03/variant-05 planner prefill consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=PrefillNotPriced:NoPrefillCapacity:2 atRefused=1:2 asserted=false
 shares e1-tuned/model-02/- ctl-planner decode consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=TPOT:AggregatedTPOTNotPriced:17 atRefused=1:7,2:1,3:1,8:2,13:1,14:3,22:2 asserted=false
 shares e1-tuned/model-02/- ctl-shipped decode consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=TPOT:AggregatedTPOTNotPriced:17 atRefused=1:8,3:1,8:2,13:1,14:3,22:2 asserted=false
-shares e1-tuned/model-02/- planner decode consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=TPOT:AggregatedTPOTNotPriced:19 atRefused=1:7,2:2,3:5,4:2,5:3 asserted=false
+shares e1-tuned/model-02/- planner decode consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=TPOT:AggregatedTPOTNotPriced:19 atRefused=1:7,2:2,4:7,6:3 asserted=false
 shares e1-tuned/model-03/- ctl-planner decode consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=TPOT:AggregatedTPOTNotPriced:18 atRefused=1:11,3:1,4:1,8:3,14:1,22:1 asserted=false
 shares e1-tuned/model-03/- ctl-shipped decode consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=TPOT:AggregatedTPOTNotPriced:16 atRefused=1:12,4:2,8:1,14:1 asserted=false
-shares e1-tuned/model-03/- planner decode consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=TPOT:AggregatedTPOTNotPriced:19 atRefused=1:11,2:4,4:3,5:1 asserted=false
+shares e1-tuned/model-03/- planner decode consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=TPOT:AggregatedTPOTNotPriced:19 atRefused=1:11,2:4,4:2,5:1,6:1 asserted=false
 shares e1/model-02/- ctl-planner decode consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=TPOT:AggregatedTPOTNotPriced:17 atRefused=1:8,3:2,8:2,14:3,21:1,22:1 asserted=false
 shares e1/model-02/- ctl-shipped decode consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=TPOT:AggregatedTPOTNotPriced:17 atRefused=1:9,3:1,4:2,8:2,14:3 asserted=false
-shares e1/model-02/- planner decode consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=TPOT:AggregatedTPOTNotPriced:19 atRefused=1:5,2:4,4:7,6:3 asserted=false
+shares e1/model-02/- planner decode consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=TPOT:AggregatedTPOTNotPriced:19 atRefused=1:5,3:4,5:7,7:1,8:2 asserted=false
 shares e1/model-03/- ctl-planner decode consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=TPOT:AggregatedTPOTNotPriced:18 atRefused=1:10,3:4,7:1,8:2,14:1 asserted=false
 shares e1/model-03/- ctl-shipped decode consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=TPOT:AggregatedTPOTNotPriced:16 atRefused=1:10,2:1,3:2,8:2,14:1 asserted=false
 shares e1/model-03/- planner decode consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=TPOT:AggregatedTPOTNotPriced:19 atRefused=1:10,2:5,4:2,6:2 asserted=false

@@ -41,9 +41,10 @@ import (
 // fall as N grows and rise as it shrinks, and a rate whose step time has no
 // root is the aggregated knee. N's limit is the highest rate at which every
 // priced term holds: TTFT at its target, TPOT at its target, and the rate
-// at most headroom times the knee (the planner's decode knee at N, else the
-// line's knee at the bucket's pods times N / pods). The bucket's need is
-// the fewest pods whose limit reaches its sized rate.
+// at most headroom times the knee (the planner's decode knee at N, held at
+// its safe edge as the planner's fleet limit holds it, Fleet.DecodeHold;
+// else the line's knee at the bucket's pods times N / pods). The bucket's
+// need is the fewest pods whose limit reaches its sized rate.
 //
 // Always an answer: a term that cannot be priced is dropped and said
 // (Refused), never the count. Where the aggregated TTFT model abstains, or
@@ -541,8 +542,10 @@ func (a *aggGroup) tpotAt(q *dayQuestion, n int, rate float64) (whatif.Result, e
 }
 
 // limit is the highest rate n pods serve at headroom h: TTFT and TPOT at
-// their targets, and the rate under h times the knee; priced once per count
-// and headroom. BoundBy names the term that set it.
+// their targets, and the rate under h times the knee (the planner's held at
+// its safe edge: heldDecodeLimit); priced once per count and headroom.
+// BoundBy names the term that set it. The planner's knee held at no rate
+// above 0 is the limit's refusal.
 func (q *dayQuestion) aggLimit(a *aggGroup, n int, h float64) (whatif.Result, error) {
 	key := aggLimitKey{n, h}
 	if r, ok := a.limits[key]; ok {
@@ -573,7 +576,22 @@ func (q *dayQuestion) aggLimitOf(a *aggGroup, n int, h float64) (whatif.Result, 
 	if a, ok := kneeR.(whatif.Answer); ok {
 		kneeFlags = a.Flags
 	}
-	if kneeOK {
+	switch {
+	case kneeOK && a.kneeFrom == aggKneePlanner:
+		// The planner's knee is held as the planner's fleet limit and the
+		// plan's cap hold it (heldDecodeLimit): at its safe edge, never its
+		// point; a knee held at no rate refuses the pods.
+		fl, err := a.fleet(q, n)
+		if err != nil {
+			return nil, err
+		}
+		held := heldDecodeLimit(fl, kneeR, false, h)
+		v, ok := valueOf(held)
+		if !ok {
+			return held, nil
+		}
+		terms = append(terms, term{v, whatif.BoundOperatingPoint, held.(whatif.Answer).Flags})
+	case kneeOK:
 		terms = append(terms, term{h * knee, whatif.BoundOperatingPoint, kneeFlags})
 	}
 	if a.tpot {
