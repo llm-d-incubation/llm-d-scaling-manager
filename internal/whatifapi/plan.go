@@ -133,11 +133,11 @@ func priceCurves(ctx context.Context, fl Fleet, tpotAsked, prefillRole bool) (*c
 // headroom times the one knee that priced. That is a rate to start from,
 // not an operating point: the limits and the cap stay refused.
 func (cs *curveSet) rateSource() string {
-	k, _ := cs.capKnee()
+	_, fromDecode, _ := cs.capKnee()
 	switch {
 	case !cs.decodeHolds():
 		return RateSourcePrefillKnee
-	case cs.decode.How == whatif.KneeHeldAsRefused && cs.decode.Edge == k:
+	case fromDecode && cs.decode.How == whatif.KneeHeldAsRefused:
 		return RateSourceDecodeHeld
 	case cs.capRefused == nil:
 		return RateSourceOperatingPoint
@@ -187,14 +187,16 @@ func firstRefusal(points []Point, fallback whatif.Result) whatif.Result {
 
 // capKnee is the knee the operating-point cap is headroom times, and a plan
 // given no rate starts at headroom times: the lower of the prefill knee and
-// decode's edge as the planner's fleet limit holds it (decode.Edge). ok is
-// false where neither prices there.
-func (cs *curveSet) capKnee() (float64, bool) {
-	k, ok := valueOf(cs.prefillKnee)
+// decode's edge as the planner's fleet limit holds it (decode.Edge).
+// fromDecode says decode's edge is the one chosen: only where it is
+// strictly the lower, as the planner's hold binds (fleetRate), so a tie is
+// prefill's. ok is false where neither prices there.
+func (cs *curveSet) capKnee() (k float64, fromDecode, ok bool) {
+	k, ok = valueOf(cs.prefillKnee)
 	if cs.decodeHolds() && (!ok || cs.decode.Edge < k) {
-		k, ok = cs.decode.Edge, true
+		return cs.decode.Edge, true, true
 	}
-	return k, ok
+	return k, false, ok
 }
 
 // capFlags are the flags of decode's knee held as refused where that hold
@@ -211,7 +213,7 @@ func (cs *curveSet) capFlags() []string {
 // times (capKnee), the share an estimate reads its trend at; 0 with no such
 // knee.
 func (cs *curveSet) kneeShare(rate float64) float64 {
-	k, ok := cs.capKnee()
+	k, _, ok := cs.capKnee()
 	if !ok {
 		return 0
 	}
@@ -233,7 +235,7 @@ func (cs *curveSet) markers(headroom float64) Markers {
 		dk = noFloor(*cs.decode.Refusal)
 	}
 	m.PrefillKnee, m.DecodeKnee = &pk, &dk
-	k, capOK := cs.capKnee()
+	k, _, capOK := cs.capKnee()
 	switch {
 	case cs.capRefused != nil:
 		c := noFloor(cs.capRefused)
@@ -468,7 +470,7 @@ func (p *planner) plan(ctx context.Context) (*PlanResponse, error) {
 		// at: a rate at headroom times the point knee would sit above its
 		// own cap. Decode's knee held as refused at a rate served starts
 		// the plan with no knee answered, as the planner answers it.
-		knee, ok := cs.capKnee()
+		knee, _, ok := cs.capKnee()
 		if !ok {
 			return nil, InputErrorf("no knee answered at a known safe edge to set the operating point (prefill: %s; decode: %s): give traffic.classes.critical.rate",
 				reasonOf(cs.prefillKnee), reasonOf(cs.decodeRefusal()))

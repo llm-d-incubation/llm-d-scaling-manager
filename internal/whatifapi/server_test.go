@@ -373,7 +373,7 @@ func TestPlanCapReadsDecodesSafeEdge(t *testing.T) {
 				assert.Equal(t, c.source, source, what)
 				assert.InDelta(t, c.rate, rate, 1e-9, what)
 			}
-			k, ok := cs.capKnee()
+			k, _, ok := cs.capKnee()
 			require.True(t, ok, "the prefill knee prices")
 			check("curves", cs.markers(0.85).OperatingCap, cs.rateSource(), 0.85*k)
 			if !c.wire {
@@ -410,6 +410,33 @@ func TestPlanCapReadsDecodesSafeEdge(t *testing.T) {
 	assert.Empty(t, apitest.CheckFigures(body), "%s", body)
 	assert.Equal(t, RateSourceDecodeHeld, out.Limits.Chosen.RateSource)
 	assert.InDelta(t, 0.85*held, out.Limits.Chosen.Rate, 1e-9)
+}
+
+// On a tie between the prefill knee and decode's knee held as refused, the
+// cap is prefill's, as the planner's hold binds only strictly under the
+// TTFT's knee (fleetRate): the plan's rate source is the operating point,
+// not "decode knee held as refused". Before, the source was picked by
+// comparing the cap's knee to decode's edge by value, which a tie passes.
+// Prefill 20 r/s; decode's pinned knee held at a rate served that holds it
+// at exactly 20.
+func TestPlanRateSourceOnATieIsPrefills(t *testing.T) {
+	f := whatif.AlwaysAnswerFactor
+	served := 20 * f * f
+	for i := 0; i < 64 && served/f/f != 20; i++ {
+		served = math.Nextafter(served, math.Inf(int(math.Copysign(1, 20-served/f/f))))
+	}
+	r := &stubResolver{decodeKneeAs: pinnedB, decodeServed: served}
+	fl, err := r.Fleet(Knobs{Prefill: 2, Decode: 1})
+	require.NoError(t, err)
+	cs, err := priceCurves(t.Context(), fl, false, true)
+	require.NoError(t, err)
+	require.Equal(t, whatif.KneeHeldAsRefused, cs.decode.How)
+	require.Equal(t, 20.0, cs.decode.Edge, "the tie")
+	k, fromDecode, ok := cs.capKnee()
+	require.True(t, ok)
+	assert.Equal(t, 20.0, k)
+	assert.False(t, fromDecode, "a tie is prefill's")
+	assert.Equal(t, RateSourceOperatingPoint, cs.rateSource())
 }
 
 // With always answer on, decode's knee with no known safe edge and nothing
