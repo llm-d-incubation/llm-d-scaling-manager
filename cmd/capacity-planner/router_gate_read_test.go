@@ -85,15 +85,22 @@ func routerItem(item string) bool {
 		strings.HasPrefix(item, "router flow-control gate") || item == string(flowControlThresholdsAssumed)
 }
 
-// outsideReason is the reason an OUTSIDE VALIDATED REGION basis gives.
-var outsideReason = regexp.MustCompile(`OUTSIDE VALIDATED REGION \([^\[]*\) \[`)
+// verdict is a figure's envelope verdict, validated or outside with its
+// reason; unvalidated is the flag an outside TTFT figure adds.
+var (
+	verdict     = regexp.MustCompile(`(OUTSIDE VALIDATED REGION \([^\[]*\)|validated in-sample: [^\[]*\)) \[`)
+	unvalidated = regexp.MustCompile(`UnvalidatedTTFT(; |, )?`)
+)
 
 // withoutRouterItems is out with every item routerItem names taken out of
-// each line, and each OUTSIDE VALIDATED REGION's reason blanked: a stated
-// --router-config is a reason of its own (envelope.go). An item ends at a
-// "; " outside parentheses: a gate line's source says "default (band; ...)".
+// each line, each figure's envelope verdict blanked and UnvalidatedTTFT
+// dropped: a stated --router-config puts a figure outside the validated
+// region on its own (envelope.go), which the test asserts apart. An item
+// ends at a "; " outside parentheses: a gate line's source says
+// "default (band; ...)".
 func withoutRouterItems(out string) string {
-	lines := strings.Split(outsideReason.ReplaceAllString(out, "OUTSIDE VALIDATED REGION (...) ["), "\n")
+	out = unvalidated.ReplaceAllString(verdict.ReplaceAllString(out, "VERDICT ["), "")
+	lines := strings.Split(out, "\n")
 	for i, l := range lines {
 		lead := strings.TrimSuffix(l, strings.TrimLeft(l, " "))
 		body, prefix := strings.TrimLeft(l, " "), ""
