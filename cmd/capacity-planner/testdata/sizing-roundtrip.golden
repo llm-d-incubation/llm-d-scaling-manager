@@ -215,7 +215,7 @@ shares throughput-sweep-restart/-/- ctl-planner prefill consistent=12 over=0 und
 shares throughput-sweep-restart/-/- ctl-shipped decode consistent=13 over=0 under=2 under2=1 maxOver=0 maxUnder=2 unpriced=- atRefused=- asserted=false
 shares throughput-sweep-restart/-/- ctl-shipped prefill consistent=13 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=TTFT:Saturated:2 atRefused=1:2 asserted=false
 shares throughput-sweep-restart/-/- planner decode consistent=15 over=2 under=0 under2=0 maxOver=1 maxUnder=0 unpriced=- atRefused=- asserted=false
-shares throughput-sweep-restart/-/- planner prefill consistent=17 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=- atRefused=- asserted=false
+shares throughput-sweep-restart/-/- planner prefill consistent=11 over=6 under=0 under2=0 maxOver=3 maxUnder=0 unpriced=- atRefused=- asserted=false
 shares throughput-sweep/-/- ctl-planner decode consistent=0 over=1 under=2 under2=0 maxOver=1 maxUnder=1 unpriced=- atRefused=- asserted=true
 shares throughput-sweep/-/- ctl-planner prefill consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=PrefillNotPriced:NoFixedLatency:3 atRefused=1:3 asserted=true
 shares throughput-sweep/-/- ctl-shipped decode consistent=0 over=1 under=2 under2=0 maxOver=1 maxUnder=1 unpriced=- atRefused=- asserted=true

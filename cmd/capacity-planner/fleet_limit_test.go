@@ -349,9 +349,9 @@ func agreeTTFT(knee float64, flags ...whatif.Flag) whatif.Answer {
 var zeroPrefill = []whatif.Flag{"UnvalidatedTTFT", "AnsweredRefusal", "RefusedNoPrefillCapacity", "NothingKnown"}
 
 // agreeSides are the prefill sides: a knee at 20 r/s, the TTFT's knee at
-// the same rate or at 25, and a knee answered at 0, at NaN, and at 0 for
-// no refusal, the TTFT's knee with it; and the TTFT's knee at 0 and at NaN
-// beside a prefill knee at 20, which both sides read in its place
+// the same rate, at 25 or at 15; a knee answered at 0, at NaN, and at 0
+// for no refusal, the TTFT's knee with it; and the TTFT's knee at 0 and at
+// NaN beside a prefill knee at 20, which both sides read in its place
 // (whatifapi.HeldPrefillKnee).
 func agreeSides() map[string]agreeSide {
 	return map[string]agreeSide{
@@ -359,6 +359,7 @@ func agreeSides() map[string]agreeSide {
 		"TTFT knee NaN, prefill 20": {agreeTTFT(math.NaN()), whatif.Answer{Value: 20}},
 		"prefill 20":                {agreeTTFT(20), whatif.Answer{Value: 20}},
 		"prefill 20, TTFT knee 25":  {agreeTTFT(25), whatif.Answer{Value: 20}},
+		"prefill 20, TTFT knee 15":  {agreeTTFT(15), whatif.Answer{Value: 20}},
 		"prefill answered at 0":     {agreeTTFT(0, zeroPrefill...), whatif.Answer{Value: 0, Flags: zeroPrefill}},
 		"prefill NaN":               {agreeTTFT(math.NaN()), whatif.Answer{Value: math.NaN()}},
 		"prefill at 0":              {agreeTTFT(0), whatif.Answer{Value: 0}},
@@ -421,7 +422,9 @@ func agreeDecode(knee, tpot whatif.Result) whatif.Result {
 //     the cap's AnsweredRefusal and DecodeClassPrior flags, and its value
 //     is the cap's, or the TPOT rate where that is lower (the TTFT's end to
 //     end is far above): both read the TTFT's own knee rate on the prefill
-//     side (whatifapi.TTFTKnee), which carries decode's part of the TTFT.
+//     side (whatifapi.TTFTKnee), which carries decode's part of the TTFT,
+//     held to the prefill knee and read as it where the TTFT's is at no
+//     rate (whatifapi.HeldPrefillKnee).
 func TestFleetLimitAndPlanCapAgreeOnEveryKnee(t *testing.T) {
 	for pn, p := range agreeSides() {
 		for tn, tpot := range agreeTPOTs() {
@@ -518,14 +521,16 @@ func TestFleetLimitAndPlanCapByHand(t *testing.T) {
 		// answer off, a rate served or not. The cap refuses it too.
 		{name: "refused, no TPOT, a rate served", knee: "refused", served: 15, side: "prefill 20", tpot: "no TPOT",
 			capWhy: string(whatif.PinnedDefaultB), limitWhy: string(whatif.PinnedDefaultB)},
-		// The TTFT's own knee (25 r/s) apart from the prefill knee (20):
-		// both read the TTFT's, which carries decode's part of the TTFT,
-		// 0.85 x 25. The cap read the prefill knee's 17. The row is made by
-		// hand: priced, the TTFT's knee is at most the prefill knee (the
-		// lowest of the prefill knee at the served work and decode's part),
-		// and no recording reads it above.
-		{name: "knees apart", knee: "known, not binding", side: "prefill 20, TTFT knee 25", tpot: "no TPOT", capV: 21.25, limitV: 21.25},
-		// The same, decode's safe edge (8 r/s) under both: 0.85 x 8 each.
+		// The TTFT's own knee (25 r/s) above the prefill knee (20), as on a
+		// rate fallback or an always-answer at-least rate: both are held to
+		// the prefill knee (whatifapi.HeldPrefillKnee), 0.85 x 20. They
+		// read the TTFT's 21.25, past the prefill knee.
+		{name: "TTFT knee above the prefill knee", knee: "known, not binding", side: "prefill 20, TTFT knee 25", tpot: "no TPOT", capV: 17, limitV: 17},
+		// The TTFT's own knee (15 r/s) under the prefill knee (20), as a
+		// priced TTFT reads it: both read the TTFT's, which carries
+		// decode's part of the TTFT, 0.85 x 15.
+		{name: "TTFT knee under the prefill knee", knee: "known, not binding", side: "prefill 20, TTFT knee 15", tpot: "no TPOT", capV: 12.75, limitV: 12.75},
+		// Decode's safe edge (8 r/s) under both: 0.85 x 8 each.
 		{name: "knees apart, decode's edge binds", knee: "known, binding", side: "prefill 20, TTFT knee 25", tpot: "no TPOT", capV: 6.8, limitV: 6.8},
 		// Decode's knee held at 0 with nothing served, the prefill knee and
 		// the TPOT answered at 0 too: both name decode's refusal first.

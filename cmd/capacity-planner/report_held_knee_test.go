@@ -105,7 +105,7 @@ func TestReportJudgesPrefillAtTheTTFTsKnee(t *testing.T) {
 		require.True(t, ok, "%d prefill: the prefill knee prices", np)
 		tk, ok := sf.ttftKnee(r.ttft.Seconds).(whatif.Answer)
 		require.True(t, ok, "%d prefill: the TTFT's knee prices", np)
-		require.LessOrEqual(t, tk.Value, pk.Value, "%d prefill: the TTFT's knee is never above the prefill knee", np)
+		require.LessOrEqual(t, tk.Value, pk.Value, "%d prefill: premise, on this recording the TTFT's knee is not above the prefill knee", np)
 		load := r.headroom * (tk.Value + pk.Value) / 2
 		if tk.Value == pk.Value {
 			load = r.headroom * tk.Value

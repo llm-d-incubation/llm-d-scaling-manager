@@ -1987,9 +1987,11 @@ func boundDecode(d whatif.Answer) whatif.Bound {
 // then decode's own rate (atNothing).
 //
 // The TTFT's knee is read with prefill, the prefill knee, by the rule the
-// plan's cap reads it by (whatifapi.HeldPrefillKnee): where the TTFT's knee
-// reads no finite positive rate, the prefill knee holds the fleet in its
-// place, if it reads one. prefill may be nil: the TTFT's knee alone.
+// plan's cap reads it by (whatifapi.HeldPrefillKnee): held to the prefill
+// knee, which it can pass on a rate fallback or an always-answer at-least
+// rate; and where the TTFT's knee reads no finite positive rate, the
+// prefill knee holds the fleet in its place, if it reads one. prefill may
+// be nil: the TTFT's knee alone.
 func fleetRate(q ttftQuestion, headroom float64, decode whatif.Result, hold decodeHold, ttft, prefill whatif.Result) whatif.Result {
 	if hold.refused != nil {
 		// With a TPOT asked or not: decode's rate is read off the point
@@ -2009,8 +2011,9 @@ func fleetRate(q ttftQuestion, headroom float64, decode whatif.Result, hold deco
 		by   whatif.Bound
 	}
 	// knee is the prefill side's knee (whatifapi.HeldPrefillKnee): the
-	// TTFT's, else the prefill knee where that reads a finite positive
-	// rate, else the TTFT's as it stands (0 or NaN, refused below).
+	// TTFT's held to the prefill knee, else the prefill knee where that
+	// reads a finite positive rate, else the TTFT's as it stands (0 or
+	// NaN, refused below).
 	knee := t.Basis.TTFT.KneeRate
 	if k, ok := whatifapi.HeldPrefillKnee(whatifapi.TTFTKnee(t), prefill).(whatif.Answer); ok && whatif.FinitePositive(k.Value) {
 		knee = k.Value
