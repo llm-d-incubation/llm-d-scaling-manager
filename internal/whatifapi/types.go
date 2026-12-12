@@ -960,11 +960,14 @@ type ClassRate struct {
 // it (inputsEntry.heldAtBucket): at that bucket's own shape, and held to
 // the TTFT, TPOT and served rate measured in it. A plan of the fleet a day
 // plan sized for a bucket then prices the limit the day plan sized it on.
-// Lengths and a hit stated beside it replace the bucket's own and keep
-// what it measured: the TTFT anchor and decode's TPOT scale and R_q hold,
-// and the served rate holds while no stated value asks more work of a
-// request than the bucket carried (inputsEntry.heldAtBucket). A plan and
-// a size take it; a day plan refuses it.
+// A length stated beside it moves the bucket's by the ratio of the stated
+// length to the one the bucket shows (its DayShape), so a length at the
+// bucket's own prices the bucket and a nudge moves the figures by a nudge;
+// a hit stated beside it nets the whole prompt. What the bucket measured
+// is kept: the TTFT anchor and decode's TPOT scale and R_q hold, the
+// experimental models at its shape still price it, and its served rate
+// scales with the lengths (inputsEntry.heldAtBucket, statedAtBucket). A
+// plan and a size take it; a day plan refuses it.
 type Mix struct {
 	Observed bool `json:"-"`
 	// Latest is "latest": Observed, at the latest complete bucket.

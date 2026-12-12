@@ -222,13 +222,43 @@ func TestServe_BucketMixKeepsWhatItMeasuredAtStatedLengths(t *testing.T) {
 	for _, bk := range day.Buckets {
 		s := bk.Shape
 		heldThere := slices.Contains(bk.Flags, "FallbackAnchored") || slices.Contains(bk.Flags, "DecodeServedFloor") || slices.Contains(bk.Flags, "TPOTScaled")
-		if !heldThere || bk.SizedRate == nil || bk.Needed == nil || bk.Needed.Prefill < 1 || s.OutputTokens == nil {
+		if !heldThere || bk.SizedRate == nil || bk.Needed == nil || bk.Needed.Prefill < 1 || s.OutputTokens == nil || s.PromptTokens == nil {
 			continue
 		}
 		if checked == maxBuckets {
 			break
 		}
 		rate, f := *bk.SizedRate, *bk.Needed
+		// The What-if slider's first move. At the lengths the bucket shows
+		// (the slider's start) the bucket prices exactly as with nothing
+		// stated; half a token more output leaves the TTFT where it was;
+		// a prompt 1% either side moves it a little and in order, no step.
+		so, sp := *s.OutputTokens, *s.PromptTokens
+		withMix := func(kv ...any) map[string]any {
+			m := map[string]any{"bucket": bk.Start}
+			for i := 0; i+1 < len(kv); i += 2 {
+				m[kv[i].(string)] = kv[i+1]
+			}
+			return m
+		}
+		alone := price(f, rate, withMix())
+		for _, mix := range []map[string]any{withMix("outputTokens", so), withMix("promptTokens", sp), withMix("promptTokens", sp, "outputTokens", so)} {
+			p := price(f, rate, mix)
+			assert.True(t, relNear(p.ttft, alone.ttft, 1e-9) && relNear(p.tpot, alone.tpot, 1e-9) && relNear(p.limit, alone.limit, 1e-9),
+				"bucket %s: %v, the lengths it shows, prices %+v; the bucket alone %+v", bk.Start, mix, p, alone)
+		}
+		up, down := price(f, rate, withMix("outputTokens", so+0.5)), price(f, rate, withMix("outputTokens", so-0.5))
+		du, dd := up.ttft-alone.ttft, alone.ttft-down.ttft
+		assert.True(t, math.Abs(du) <= ttftOutputElasticity*0.5/so*alone.ttft && math.Abs(dd) <= ttftOutputElasticity*0.5/so*alone.ttft,
+			"bucket %s: half a token of output either side moves the TTFT from %.12g to %.12g and %.12g", bk.Start, alone.ttft, down.ttft, up.ttft)
+		assert.True(t, math.Abs(du-dd) <= 0.1*math.Max(math.Abs(du), math.Abs(dd))+1e-15,
+			"bucket %s: the TTFT steps at the bucket's output: %.3g up, %.3g down", bk.Start, du, dd)
+		lo, hi := price(f, rate, withMix("promptTokens", sp*0.99)), price(f, rate, withMix("promptTokens", sp*1.01))
+		assert.True(t, lo.ttft <= alone.ttft && alone.ttft <= hi.ttft, "bucket %s: a longer prompt never prices a lower TTFT: %g, %g, %g", bk.Start, lo.ttft, alone.ttft, hi.ttft)
+		assert.True(t, relNear(lo.ttft, alone.ttft, 0.05) && relNear(hi.ttft, alone.ttft, 0.05),
+			"bucket %s: a prompt 1%% either side moves the TTFT from %g to %g and %g: a step, not a nudge", bk.Start, alone.ttft, lo.ttft, hi.ttft)
+		t.Logf("bucket %s: TTFT %.12g; output -0.5 %.12g, +0.5 %.12g (of %.4g tokens); prompt -1%% %.12g, +1%% %.12g",
+			bk.Start, alone.ttft, down.ttft, up.ttft, so, lo.ttft, hi.ttft)
 		// At or under the bucket's own: no more work a request than it carried.
 		o := math.Max(1, math.Floor(*s.OutputTokens))
 		base := price(f, rate, map[string]any{"bucket": bk.Start})
@@ -249,6 +279,24 @@ func TestServe_BucketMixKeepsWhatItMeasuredAtStatedLengths(t *testing.T) {
 	require.Positive(t, checked, "a bucket the day plan held to a measurement: %s", body)
 	assert.Positive(t, apart, "the length alone, the bucket dropped, prices other figures, so the move is under test")
 	t.Logf("%d held buckets: a stated output at the bucket's own priced the bucket's figures; %d apart with the bucket dropped", checked, apart)
+}
+
+// ttftOutputElasticity bounds the TTFT's relative move over the output's
+// relative move at a bucket. It is not zero: on a P/D fleet the TTFT
+// carries decode's part, the KV transfer and the first decode step at the
+// decode fill (whatif.TTFTFleet.Decode, ITL(k_d)), and that fill grows
+// with the output a request holds its slot for. On the staircase's held
+// buckets half a token moves the TTFT by 1e-5 to 4e-5 of itself, an
+// elasticity of 0.005 to 0.016. Pricing the stated length in place of the
+// one on the shape grid moved the output by up to 2.5% at the first
+// nudge, and its TTFT with it; the bound and the up/down symmetry catch
+// that step.
+const ttftOutputElasticity = 0.05
+
+// relNear says a and b are within tol of each other, relatively; two NaNs
+// (no figure) are near.
+func relNear(a, b, tol float64) bool {
+	return math.IsNaN(a) && math.IsNaN(b) || math.Abs(a-b) <= tol*math.Max(math.Abs(a), math.Abs(b))
 }
 
 // assertPromptFrom asserts the plan's assumed words name where its

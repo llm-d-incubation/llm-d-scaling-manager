@@ -1,6 +1,7 @@
 package whatifapi
 
 import (
+	"strconv"
 	"time"
 
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
@@ -133,42 +134,114 @@ func (q *dayQuestion) bucketHeld(k Knobs, samples []SeriesSample, lat map[time.T
 
 // statedAtBucket is k, held to what its bucket measured (bucketHeld, solved
 // at the bucket's own shape sr), at the lengths and hit m states in place
-// of the bucket's. The TTFT anchor carries the shape it was measured at
-// and widens with the work moved off it, and decode's TPOT scale and R_q
-// are ratios to the line: both hold. A stated prompt or hit is priced as a
-// stated one is (no computed prompt read beside it), with the bucket's hit
-// where only the prompt is stated. The served rate is a rate the fleet
-// carried at the bucket's work per request: it holds while no stated value
-// asks more of a request (a longer prompt or output, a lower hit), and is
-// dropped where one does, since no measurement says the fleet carries it
-// then.
-func statedAtBucket(k Knobs, m Mix, sr dayShapeRead) Knobs {
-	more := false
-	if m.PromptTokens != 0 || m.PrefixHitRate != nil {
-		k.PromptTokensRead, k.PrefixHitRead, k.PrefillComputedTokens = false, false, 0
-	}
+// of the bucket's, and the scale it moved the bucket's prompt by (1 where
+// it moved none), which the TTFT model's histograms take too
+// (scaledPrompts).
+//
+// A stated length is a move off the length the bucket shows (its DayShape,
+// the What-if slider's start), so it scales the length the bucket is
+// priced at by the same ratio: at the bucket's own length it prices the
+// bucket exactly, and a nudge moves the figures by a nudge. Stating the
+// length in place of the priced one jumped the figures on the first move,
+// by the shape grid's rounding (up to 2.5%) and by whatever the bucket's
+// read prompt carried. A prompt-only move keeps the bucket's prefix reuse:
+// the prompt stays a read one, netted by the prefill pods' computed share
+// as the bucket's is, and the computed prompt scales with it
+// (PrefillComputedTokens times the ratio, so 1 - computed/prompt, the hit
+// the prefill pods measured, holds). Taking the decode rows' hit in its
+// place, as before, priced another hit than the bucket's on any move. A
+// bucket priced at the window's shape (no DayShape length) shows the
+// window's lengths, and a length stated there is priced as stated.
+//
+// A stated hit is priced as a stated one is: it nets the whole prompt, no
+// computed prompt read beside it. The TTFT anchor carries the shape it was
+// measured at and widens with the work moved off it, and decode's TPOT
+// scale and R_q are ratios to the line: both hold. The served rate is a
+// rate the fleet carried at the bucket's work a request. A longer output
+// keeps each request in its slot longer, and a longer prompt or output
+// holds more KV a request: it is scaled down by both ratios, so it moves
+// as the lengths move and never claims more than was carried. A lower hit
+// than the bucket's drops it, since no measurement says the fleet carries
+// it then.
+func statedAtBucket(k Knobs, m Mix, sr dayShapeRead) (Knobs, float64) {
+	p0, o0 := k.PromptTokens, k.OutputTokens
+	scale := 1.0
 	if m.PromptTokens != 0 {
-		more = more || !sr.shaped || m.PromptTokens > sr.prompt
-		k.PromptTokens = m.PromptTokens
-		if m.PrefixHitRate == nil {
-			k.PrefixHit = nil
-			if h := sr.shape.PrefixHitRate; h != nil {
-				k.PrefixHit = ptr(*h)
-			}
+		if p := sr.shape.PromptTokens; p != nil && *p > 0 && k.PromptTokens > 0 {
+			scale = m.PromptTokens / *p
+			k.PromptTokens *= scale
+			k.PrefillComputedTokens *= scale
+		} else {
+			k.PromptTokens, k.PromptTokensRead, k.PrefillComputedTokens = m.PromptTokens, false, 0
 		}
 	}
 	if m.OutputTokens != 0 {
-		more = more || !sr.shaped || m.OutputTokens > sr.output
-		k.OutputTokens = m.OutputTokens
+		if o := sr.shape.OutputTokens; o != nil && *o > 0 && k.OutputTokens > 0 {
+			k.OutputTokens *= m.OutputTokens / *o
+		} else {
+			k.OutputTokens = m.OutputTokens
+		}
 	}
+	lowerHit := false
 	if h := m.PrefixHitRate; h != nil {
-		more = more || sr.shape.PrefixHitRate == nil || *h < *sr.shape.PrefixHitRate
+		lowerHit = sr.shape.PrefixHitRate == nil || *h < *sr.shape.PrefixHitRate
+		k.PromptTokensRead, k.PrefixHitRead, k.PrefillComputedTokens = false, false, 0
 		k.PrefixHit = ptr(*h)
 	}
-	if more {
-		k.DecodeServed = whatif.ServedRate{}
+	k.DecodeServed = servedAtLengths(k.DecodeServed, p0, o0, k.PromptTokens, k.OutputTokens, lowerHit)
+	return k, scale
+}
+
+// servedAtLengths is the rate s, carried at prompt p0 and output o0 a
+// request, at p1 and o1: scaled by o0/o1 where the output grows (a request
+// holds its slot that much longer) and by (p0+o0)/(p1+o1) where the KV a
+// request holds grows, never up; none where lowerHit, or where a length it
+// was carried at is unknown (0, the window's) and a stated one moved it.
+func servedAtLengths(s whatif.ServedRate, p0, o0, p1, o1 float64, lowerHit bool) whatif.ServedRate {
+	if s.Replicas <= 0 {
+		return s
 	}
-	return k
+	if lowerHit || !(p0 > 0 && o0 > 0 && p1 > 0 && o1 > 0) && (p1 != p0 || o1 != o0) {
+		return whatif.ServedRate{}
+	}
+	f := 1.0
+	if o1 > o0 {
+		f *= o0 / o1
+	}
+	if p1+o1 > p0+o0 {
+		f *= (p0 + o0) / (p1 + o1)
+	}
+	s.Rate *= f
+	return s
+}
+
+// scaledPrompts is m with the TTFT model at a bucket's histograms drawing
+// every prompt, and every computed prompt, scale times as long: a prompt
+// moved off the bucket's by a ratio, its spread and its prefix reuse kept
+// (statedAtBucket). m is returned as it is at scale 1, or where its TTFT
+// model is not a bucket's (it prices the source's own shape and steps
+// aside at a stated one).
+func scaledPrompts(m *experimentalModels, scale float64) *experimentalModels {
+	if m == nil || scale == 1 || m.ttft == nil || !m.ttft.bucket {
+		return m
+	}
+	c := *m.ttft
+	c.pooled.Prompt, c.pooled.Computed = scaledHistogram(c.pooled.Prompt, scale), scaledHistogram(c.pooled.Computed, scale)
+	c.prices, c.atTarget = map[mixturePriceKey]mixturePrice{}, map[mixturePriceKey]mixturePrice{}
+	return &experimentalModels{ttft: &c, tpot: m.tpot}
+}
+
+// scaledHistogram is the cumulative histogram h with every upper bound
+// scale times as large; an infinite bound stays infinite.
+func scaledHistogram(h map[float64]float64, scale float64) map[float64]float64 {
+	if h == nil {
+		return nil
+	}
+	out := make(map[float64]float64, len(h))
+	for le, n := range h {
+		out[le*scale] = n
+	}
+	return out
 }
 
 // heldAtBucket is k priced as a day plan at step prices its bucket
@@ -216,15 +289,19 @@ func (e *inputsEntry) heldBucket(sc Scenario, k Knobs, start time.Time, step tim
 		return k, nil, "", dayBucket{}, InputErrorf("traffic.mix.bucket %s: no %s bucket with cycles starts there; the window's run from %s to %s",
 			start.UTC().Format(time.RFC3339), step, buckets[0].start.Format(time.RFC3339), buckets[len(buckets)-1].start.Format(time.RFC3339))
 	}
+	// The bucket is read, held and its models picked as with nothing
+	// stated; what is stated then moves it (statedAtBucket). The lengths
+	// and hit on k are the mix's alone (Scenario.knobs).
+	stated := sc.Mix.stated()
+	if stated {
+		k.PromptTokens, k.OutputTokens, k.PrefixHit = 0, 0, nil
+	}
 	q := &dayQuestion{models: models, e: e, sc: sc, k: k, step: step, sizeFor: SizeForP95Modulation, minRequests: DefaultMinRequests}
 	b := buckets[bi]
 	r := rateOf(b.samples)
 	cycle := sampleStep(e.series, q.step).Seconds()
 	byTTFT, byTPOT := q.models.pricing(q.k, true, sc.TPOT != nil)
-	// Stated lengths price no model at the bucket's shape, as a day plan at
-	// stated lengths prices none (dayQuestion's withModels).
-	stated := sc.Mix.stated()
-	withModels := !stated && (byTTFT || byTPOT)
+	withModels := byTTFT || byTPOT
 	var req []float64
 	if withModels && byTTFT {
 		req = bucketRequests(buckets, cycle)
@@ -238,14 +315,19 @@ func (e *inputsEntry) heldBucket(sc Scenario, k Knobs, start time.Time, step tim
 		}
 	}
 	held, _ := q.bucketHeld(sr.k, b.samples, lat, r.Mean, q.measuredTTFT(b.samples[len(b.samples)-1].At, lat), sr.models)
+	scale, priced := 1.0, sr.models
 	if stated {
-		held = statedAtBucket(held, sc.Mix, sr)
+		held, scale = statedAtBucket(held, sc.Mix, sr)
+		priced = scaledPrompts(sr.models, scale)
 	}
 	// The models at a bucket's shape draw from the histograms around that
-	// bucket: they are named by it.
+	// bucket: they are named by it, and by the scale its prompts moved by.
 	key := ""
 	if sr.models != q.models {
 		key = "models at the bucket " + b.start.Format(time.RFC3339)
+		if priced != sr.models {
+			key += " prompts x" + strconv.FormatFloat(scale, 'g', -1, 64)
+		}
 	}
-	return held, sr.models, key, b, nil
+	return held, priced, key, b, nil
 }
