@@ -24,7 +24,8 @@ import (
 // and exits 3, and /v1/plan refuses limits.decode, limits.fleet (with and
 // without headroom), both +1 steps and the operating-point cap, while the
 // prefill limit still prices. With no rate given, with a TPOT asked or not,
-// the plan starts at headroom times the prefill knee and names it so
+// the plan starts at headroom times the TTFT's own knee on the prefill side
+// (the prefill knee where that carries none) and names it so
 // (rateSource), not as an operating point. Before, each fleet figure was the
 // prefill limit, read as bounded, and a plan with no rate called headroom
 // times the prefill knee its operating point (9.33 r/s on ttft-three-pods)
@@ -67,7 +68,10 @@ func TestFleetLimitRefusesAnUnpricedDecodeKnee(t *testing.T) {
 				pk := start.TTFT.Markers.PrefillKnee
 				require.NotNil(t, pk.Value, "the prefill knee prices")
 				assert.Equal(t, whatifapi.RateSourcePrefillKnee, start.Limits.Chosen.RateSource, tpot.Statistic)
-				assert.InDelta(t, start.Scenario.Headroom**pk.Value, start.Limits.Chosen.Rate, 1e-9, tpot.Statistic)
+				// The TTFT's own knee, which the planner's fleet limit reads, under
+				// the prefill knee here: decode's part of the TTFT binds first.
+				assert.Positive(t, start.Limits.Chosen.Rate, tpot.Statistic)
+				assert.Less(t, start.Limits.Chosen.Rate, start.Scenario.Headroom**pk.Value, tpot.Statistic)
 				if oc := start.TTFT.Markers.OperatingCap; assert.NotNil(t, oc) {
 					assert.Nil(t, oc.Value, "TPOT %s: a cap off prefill's knee alone", tpot.Statistic)
 					if assert.NotNil(t, oc.Refused) {
@@ -320,11 +324,10 @@ func agreeKnees() map[string]whatif.Result {
 	}
 }
 
-// agreeSide is a prefill side of the agreement table: the prefill knee the
-// cap reads (curveSet.prefillKnee), and the TTFT's answer the fleet limit
-// reads its knee rate off (fleetRate), its end to end far above.
+// agreeSide is a prefill side of the agreement table: the TTFT answer the
+// fleet limit reads its knee rate off (fleetRate) and the cap reads it from
+// (whatifapi.TTFTKnee), its end to end far above.
 type agreeSide struct {
-	knee whatif.Result
 	ttft whatif.Answer
 }
 
@@ -342,11 +345,11 @@ var zeroPrefill = []whatif.Flag{"UnvalidatedTTFT", "AnsweredRefusal", "RefusedNo
 // no refusal.
 func agreeSides() map[string]agreeSide {
 	return map[string]agreeSide{
-		"prefill 20":               {whatif.Answer{Value: 20}, agreeTTFT(20)},
-		"prefill 20, TTFT knee 25": {whatif.Answer{Value: 20}, agreeTTFT(25)},
-		"prefill answered at 0":    {whatif.Answer{Value: 0, Band: &whatif.Interval{}, Flags: zeroPrefill}, agreeTTFT(0, zeroPrefill...)},
-		"prefill NaN":              {whatif.Answer{Value: math.NaN()}, agreeTTFT(math.NaN())},
-		"prefill at 0":             {whatif.Answer{Value: 0}, agreeTTFT(0)},
+		"prefill 20":               {agreeTTFT(20)},
+		"prefill 20, TTFT knee 25": {agreeTTFT(25)},
+		"prefill answered at 0":    {agreeTTFT(0, zeroPrefill...)},
+		"prefill NaN":              {agreeTTFT(math.NaN())},
+		"prefill at 0":             {agreeTTFT(0)},
 	}
 }
 
@@ -373,7 +376,7 @@ func agreeTPOTs() map[string]whatif.Result {
 func agreeAt(knee whatif.Result, served float64, always bool, p agreeSide, tpot whatif.Result) (limit, capFig whatifapi.Figure) {
 	const headroom = 0.85
 	limit = whatifapi.FleetLimitFigure(fleetRate(ttftQuestion{q: 0.95}, headroom, agreeDecode(knee, tpot), kneeHold(knee, served, always), p.ttft))
-	capFig = whatifapi.OperatingCap(p.knee, true, knee, whatif.KneeEdge(knee, served, always), tpot != nil, headroom)
+	capFig = whatifapi.OperatingCap(whatifapi.TTFTKnee(p.ttft), true, knee, whatif.KneeEdge(knee, served, always), tpot != nil, headroom)
 	return limit, capFig
 }
 
@@ -405,17 +408,12 @@ func agreeDecode(knee, tpot whatif.Result) whatif.Result {
 //     knee's refusal, a rate served or not.
 //   - where the cap is answered, a TPOT answered at 0 or refused refuses
 //     the fleet for its own reason; else the fleet limit is answered with
-//     the cap's AnsweredRefusal and DecodeClassPrior flags, and where the
-//     TTFT's knee is the prefill knee its value is the cap's, or the TPOT
-//     rate where that is lower (the TTFT's end to end is far above).
-//
-// Where the TTFT's knee rate differs from the prefill knee, the two read
-// different knees and agree on a value only where decode's edge sets both
-// (TestFleetLimitAndPlanCapByHand writes that case out).
+//     the cap's AnsweredRefusal and DecodeClassPrior flags, and its value
+//     is the cap's, or the TPOT rate where that is lower (the TTFT's end to
+//     end is far above): both read the TTFT's own knee rate on the prefill
+//     side (whatifapi.TTFTKnee), which carries decode's part of the TTFT.
 func TestFleetLimitAndPlanCapAgreeOnEveryKnee(t *testing.T) {
 	for pn, p := range agreeSides() {
-		pk, _ := p.knee.(whatif.Answer)
-		sameKnee := pk.Value == p.ttft.Basis.TTFT.KneeRate
 		for tn, tpot := range agreeTPOTs() {
 			t.Run(pn+", "+tn, func(t *testing.T) {
 				_, tpotRefused := tpot.(whatif.Unanswerable)
@@ -454,13 +452,11 @@ func TestFleetLimitAndPlanCapAgreeOnEveryKnee(t *testing.T) {
 							if !assert.NotNil(t, limit.Value, "%s: the cap is %g, the fleet limit refused %+v", name, *capFig.Value, limit.Refused) {
 								continue
 							}
-							if sameKnee {
-								want := *capFig.Value
-								if a, ok := tpot.(whatif.Answer); ok {
-									want = min(want, a.Value)
-								}
-								assert.InDelta(t, want, *limit.Value, 1e-12, name)
+							want := *capFig.Value
+							if a, ok := tpot.(whatif.Answer); ok {
+								want = min(want, a.Value)
 							}
+							assert.InDelta(t, want, *limit.Value, 1e-12, name)
 							assert.Equal(t, slices.Contains(limit.Flags, string(whatif.AnsweredRefusal)), slices.Contains(capFig.Flags, string(whatif.AnsweredRefusal)),
 								"%s: AnsweredRefusal: fleet %v, cap %v", name, limit.Flags, capFig.Flags)
 							assert.Equal(t, slices.Contains(limit.Flags, string(whatif.DecodeClassPrior)), slices.Contains(capFig.Flags, string(whatif.DecodeClassPrior)),
@@ -512,9 +508,12 @@ func TestFleetLimitAndPlanCapByHand(t *testing.T) {
 		// answer off, a rate served or not. The cap refuses it too.
 		{name: "refused, no TPOT, a rate served", knee: "refused", served: 15, side: "prefill 20", tpot: "no TPOT",
 			capWhy: string(whatif.PinnedDefaultB), limitWhy: string(whatif.PinnedDefaultB)},
-		// The cap reads the prefill knee (0.85 x 20), the limit the TTFT's
-		// (0.85 x 25): with the knees apart, so are they.
-		{name: "knees apart", knee: "known, not binding", side: "prefill 20, TTFT knee 25", tpot: "no TPOT", capV: 17, limitV: 21.25},
+		// The TTFT's own knee (25 r/s) apart from the prefill knee (20):
+		// both read the TTFT's, which carries decode's part of the TTFT,
+		// 0.85 x 25. The cap read the prefill knee's 17.
+		{name: "knees apart", knee: "known, not binding", side: "prefill 20, TTFT knee 25", tpot: "no TPOT", capV: 21.25, limitV: 21.25},
+		// The same, decode's safe edge (8 r/s) under both: 0.85 x 8 each.
+		{name: "knees apart, decode's edge binds", knee: "known, binding", side: "prefill 20, TTFT knee 25", tpot: "no TPOT", capV: 6.8, limitV: 6.8},
 		// Decode's knee held at 0 with nothing served, the prefill knee and
 		// the TPOT answered at 0 too: both name decode's refusal first.
 		{name: "all at nothing", knee: "refused", always: true, side: "prefill answered at 0", tpot: "TPOT answered at 0",

@@ -62,8 +62,12 @@ type curveSet struct {
 	// hold (capRefusal). prefillRole is false for a source with no prefill
 	// variant.
 	tpotAsked, prefillRole bool
-	ttft                   []Point
-	tpot   []Point
+	// ttftKnee is the TTFT's own knee rate the cap reads on the prefill
+	// side (capPrefill), set per plan from its TTFT rate (withTTFTKnee);
+	// nil on the cached set, whose cap reads the prefill knee.
+	ttftKnee whatif.Result
+	ttft     []Point
+	tpot     []Point
 	// ttftFloor and tpotFloor are each curve's floor, read off its first
 	// answered point.
 	ttftFloor, tpotFloor Figure
@@ -216,9 +220,9 @@ func firstRefusal(points []Point, fallback whatif.Result) whatif.Result {
 // strictly the lower, as the planner's hold binds (fleetRate), so a tie is
 // prefill's. ok is false where neither prices there.
 func (cs *curveSet) capKnee() (k float64, fromDecode, ok bool) {
-	k, ok = valueOf(cs.prefillKnee)
-	// A prefill knee at no finite positive rate (0 in place of a refusal,
-	// or NaN) is refused (prefillRefusal): no cap, nor a rate, is read off it.
+	k, ok = valueOf(cs.capPrefill())
+	// A knee at no finite positive rate (0 in place of a refusal, or NaN)
+	// is refused (capPrefillRefusal): no cap, nor a rate, is read off it.
 	ok = ok && whatif.FinitePositive(k)
 	if cs.decodeHolds() && (!ok || cs.decode.Edge < k) {
 		return cs.decode.Edge, true, true
@@ -244,7 +248,7 @@ func (cs *curveSet) capRefusal() whatif.Result {
 		// rate, the cap would claim a bound the fleet's limit refuses.
 		return u
 	}
-	if u, ok := cs.prefillRefusal(); cs.prefillRole && ok {
+	if u, ok := cs.capPrefillRefusal(); cs.prefillRole && ok {
 		return u
 	}
 	return nil
@@ -261,7 +265,7 @@ func (cs *curveSet) operatingCap(headroom float64) Figure {
 	case ok:
 		return Figure{Value: ptr(headroom * k), Unit: unitRate, Flags: cs.capFlags()}
 	}
-	return noFloor(cs.prefillKnee)
+	return noFloor(cs.capPrefill())
 }
 
 // OperatingCap is the plan's operating-point cap at headroom
@@ -298,7 +302,52 @@ func FleetLimitFigure(r whatif.Result) Figure {
 // (whatif.KneeRefusal), as the decode knee's is read. ok is false for a
 // knee at a finite positive rate, or none at all.
 func (cs *curveSet) prefillRefusal() (whatif.Unanswerable, bool) {
-	switch v := cs.prefillKnee.(type) {
+	return rateKneeRefusal(cs.prefillKnee)
+}
+
+// capPrefillRefusal is prefillRefusal of the knee the cap reads on the
+// prefill side (capPrefill).
+func (cs *curveSet) capPrefillRefusal() (whatif.Unanswerable, bool) {
+	return rateKneeRefusal(cs.capPrefill())
+}
+
+// capPrefill is the knee the cap reads on the prefill side: the TTFT's own
+// knee rate (ttftKnee), the lower of the prefill knee and decode's part of
+// the TTFT, which the planner's fleet limit is headroom times (fleetRate);
+// the prefill knee where the plan's TTFT rate carries none.
+func (cs *curveSet) capPrefill() whatif.Result {
+	if cs.ttftKnee != nil {
+		return cs.ttftKnee
+	}
+	return cs.prefillKnee
+}
+
+// TTFTKnee is the TTFT's own knee rate off r, a TTFT rate answer
+// (Fleet.Limits' Prefill): its TTFTBasis.KneeRate, with r's flags, the knee
+// the planner's fleet limit reads (fleetRate). nil where r is no answer or
+// carries no TTFT basis. Exported, with OperatingCap, for the agreement
+// check alone.
+func TTFTKnee(r whatif.Result) whatif.Result {
+	a, ok := r.(whatif.Answer)
+	if !ok || a.Basis.TTFT == nil {
+		return nil
+	}
+	return whatif.Answer{Value: a.Basis.TTFT.KneeRate, Flags: slices.Clone(a.Flags)}
+}
+
+// withTTFTKnee is cs, a copy, whose cap reads the TTFT's own knee rate off
+// prefill, the plan's TTFT rate (TTFTKnee), on the prefill side.
+func (cs *curveSet) withTTFTKnee(prefill whatif.Result) *curveSet {
+	c := *cs
+	c.ttftKnee = TTFTKnee(prefill)
+	c.capRefused = c.capRefusal()
+	return &c
+}
+
+// rateKneeRefusal is a knee k's refusal where it gives no finite positive
+// rate (prefillRefusal); ok false for a knee at one, or none at all.
+func rateKneeRefusal(k whatif.Result) (whatif.Unanswerable, bool) {
+	switch v := k.(type) {
 	case whatif.Unanswerable:
 		return v, true
 	case whatif.Answer:
@@ -569,6 +618,14 @@ func (p *planner) plan(ctx context.Context) (*PlanResponse, error) {
 		return nil, err
 	}
 	ol := p.outputTokens(k)
+	le, err := p.limits(ctx, k, fl)
+	if err != nil {
+		return nil, err
+	}
+	ls := le.set
+	// The cap reads the TTFT's own knee rate on the prefill side, as the
+	// planner's fleet limit does: it carries decode's part of the TTFT.
+	cs = cs.withTTFTKnee(ls.Prefill)
 	rate, rateSource := 0.0, RateSourceRequest
 	var fromConcurrency *ConcurrencyRate
 	switch {
@@ -587,8 +644,8 @@ func (p *planner) plan(ctx context.Context) (*PlanResponse, error) {
 		// the plan with no knee answered, as the planner answers it.
 		knee, _, ok := cs.capKnee()
 		if !ok {
-			prefill := cs.prefillKnee
-			if u, refused := cs.prefillRefusal(); refused {
+			prefill := cs.capPrefill()
+			if u, refused := cs.capPrefillRefusal(); refused {
 				prefill = u
 			}
 			return nil, InputErrorf("no knee answered at a known safe edge to set the operating point (prefill: %s; decode: %s): give traffic.classes.critical.rate",
@@ -596,11 +653,6 @@ func (p *planner) plan(ctx context.Context) (*PlanResponse, error) {
 		}
 		rate, rateSource = sc.Headroom*knee, cs.rateSource()
 	}
-	le, err := p.limits(ctx, k, fl)
-	if err != nil {
-		return nil, err
-	}
-	ls := le.set
 	if sc.Rate == nil && sc.Concurrency == nil {
 		// Start at the cap, or at the fleet's own limit where that is lower
 		// (its TTFT end to end, or decode's TPOT, binding under the cap): a

@@ -1264,7 +1264,9 @@ const (
 	// RateSourceOperatingPoint is headroom times the lower of both knees,
 	// where the scenario gave no rate.
 	RateSourceOperatingPoint = "operating point"
-	// RateSourcePrefillKnee is headroom times the prefill knee, where the
+	// RateSourcePrefillKnee is headroom times the prefill side's knee (the
+	// TTFT's own knee rate, which carries decode's part of the TTFT; the
+	// prefill knee where the TTFT rate carries none), where the
 	// scenario gave no rate and the decode knee holds the fleet under no
 	// rate: refused, or with no known safe edge and nothing served to hold
 	// it at. A rate to start from, not an operating point, which the decode

@@ -97,6 +97,10 @@ type stubResolver struct {
 	// holdAs, when set, is decode's knee as the fleet's limit holds it
 	// (Fleet.DecodeHold) in place of the stub's own reading.
 	holdAs *whatif.KneeReading
+	// ttftKneeRate, when set, is the TTFT's own knee rate its prefill limit
+	// carries (TTFTBasis.KneeRate): the prefill knee and decode's part of
+	// the TTFT, the lower, as the planner prices it.
+	ttftKneeRate float64
 }
 
 var pinnedB = whatif.Unanswerable{Reason: whatif.PinnedDefaultB, Detail: "stub: a pinned-b line on the default intercept"}
@@ -316,6 +320,9 @@ func (f *stubFleet) PlainLimits(ttftSeconds, tpotSeconds, headroom float64) (dec
 		prefill = whatif.Unanswerable{Reason: f.r.refuseFrom2, Detail: "stub: refused from 2 prefill replicas on"}
 	default:
 		prefill = whatif.Answer{Value: knee * (1 - 0.1/ttftSeconds), Basis: whatif.Basis{BoundBy: []whatif.Bound{whatif.BoundTTFT}}}
+		if f.r.ttftKneeRate > 0 {
+			prefill = whatif.Answer{Value: prefill.(whatif.Answer).Value, Basis: whatif.Basis{BoundBy: []whatif.Bound{whatif.BoundTTFT}, TTFT: &whatif.TTFTBasis{KneeRate: f.r.ttftKneeRate}}}
+		}
 	}
 	switch {
 	case tpotSeconds > 0 && f.model != nil && f.k.TPOTPercentile != 0:
