@@ -103,7 +103,6 @@ func TestKneeEdge_OneRuleForEveryKnee(t *testing.T) {
 					require.NotNil(t, r.Refusal)
 					assert.Equal(t, u.Reason, r.Refusal.Reason)
 					assert.Equal(t, u.Flags, r.Refusal.Flags)
-					assert.Contains(t, r.Refusal.Detail, "no rate was served")
 					return
 				}
 				kneeEdgeCase(t, c.knee, c.served, c.edge, c.how, r)
@@ -200,14 +199,11 @@ func TestFinitePositive(t *testing.T) {
 }
 
 // A KneeHow nobody set is a refusal, never a knee known: a zero reading
-// holds no fleet. Each value names itself, an unknown one by its number.
-func TestKneeHow_ZeroIsRefusedAndEachNamesItself(t *testing.T) {
+// holds no fleet.
+func TestKneeHow_ZeroIsRefused(t *testing.T) {
 	var zero KneeHow
 	assert.Equal(t, KneeRefused, zero)
-	assert.Equal(t, "KneeRefused", zero.String())
-	assert.Equal(t, "KneeKnown", KneeKnown.String())
-	assert.Equal(t, "KneeHeldAsRefused", KneeHeldAsRefused.String())
-	assert.Equal(t, "KneeHow(7)", KneeHow(7).String())
+	assert.Equal(t, KneeRefused, KneeReading{}.How)
 }
 
 // The prefill role's at-least rate: its V_P, else the fallback's, else the

@@ -257,6 +257,12 @@ func (cs *curveSet) operatingCap(headroom float64) Figure {
 // writes, from those alone. It is the panel's side of the agreement with
 // the capacity planner's fleet limit (FleetLimitFigure), which the
 // planner checks against its own.
+//
+// It and FleetLimitFigure are exported for that check alone
+// (cmd/capacity-planner TestFleetLimitAndPlanCapAgreeOnEveryKnee), which
+// sets them beside the planner's unexported fleetRate: an export_test.go
+// shim reaches this package's own tests only, and no test of this package
+// can reach fleetRate. No production code calls either.
 func OperatingCap(prefill whatif.Result, prefillRole bool, decode whatif.KneeReading, headroom float64) Figure {
 	cs := &curveSet{prefillKnee: prefill, decode: decode}
 	cs.capRefused = cs.capRefusal(prefillRole)
