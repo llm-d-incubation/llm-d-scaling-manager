@@ -63,3 +63,26 @@ func TestQueryCarried_ASameNameRestartIsTheNewPod(t *testing.T) {
 		assert.Equal(t, []string{"uid-old"}, got)
 	})
 }
+
+// A step longer than the carry carries nothing: a Pod deleted after the
+// step before read Ready one whole step late when the reach was the step.
+func TestQueryCarried_AStepLongerThanTheCarryCarriesNothing(t *testing.T) {
+	const q = `kube_pod_status_ready{namespace="ns",condition="true"}`
+	t0 := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	step := 5 * time.Minute
+	t1 := t0.Add(step)
+	gone := &model.Sample{Metric: model.Metric{"__name__": "kube_pod_status_ready", "namespace": "ns", "condition": "true", "pod": "m-gone",
+		"uid": "uid-gone"}, Value: 1, Timestamp: model.TimeFromUnixNano(t0.UnixNano())}
+	a := &rangeAnswer{byTime: map[model.Time]model.Vector{
+		model.TimeFromUnixNano(t0.UnixNano()): {gone},
+		model.TimeFromUnixNano(t1.UnixNano()): {},
+	}}
+	a.once.Do(func() {})
+	w := newWindowAPI(nil, t0, t1, step, 0, nil)
+	w.memo[q] = a
+	w.setStep(t1)
+
+	vec, err := w.queryCarried(t.Context(), q, time.Minute)
+	require.NoError(t, err)
+	assert.Empty(t, vec, "a Pod last seen a 5-minute step ago is not carried past a 1-minute reach")
+}

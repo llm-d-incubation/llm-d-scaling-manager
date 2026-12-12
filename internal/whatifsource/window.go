@@ -153,7 +153,10 @@ func (w *windowAPI) Query(ctx context.Context, query string, _ time.Time, _ ...p
 
 // queryCarried is Query at the step setStep set, with each series the step
 // does not hold taken at its latest sample in the steps before it, back to
-// within (at least one step): a scrape that missed a series at one step is
+// within and no further: a step longer than within carries nothing, since
+// a Pod deleted after the step before then read Ready a whole step late
+// (Prometheus's own lookback already bridges a missed scrape inside such a
+// step). A scrape that missed a series at one step is
 // not the series ending, and reading it as gone made a Pod read not Ready,
 // or its group lose a Pod, for that step alone. A series with no sample
 // within that reach is absent. A sample the step holds always wins, so a
@@ -178,7 +181,7 @@ func (w *windowAPI) queryCarried(ctx context.Context, query string, within time.
 	for _, s := range now {
 		seen[carriedKey(s.Metric)] = true
 	}
-	for back := step; back <= max(within, step); back += step {
+	for back := step; back <= within; back += step {
 		t := at.Add(-back)
 		if t.Before(w.start) {
 			break
