@@ -1011,7 +1011,7 @@ func (f *answerFlags) decodeVariants(st *learnreplay.State) ([]pricedVariant, er
 		if f.variant != "" && vs.Variant != f.variant {
 			continue
 		}
-		pv := pricedVariant{state: vs, cycle: st.Cycle, cycles: st.Cycles, model: st.ModelID, stated: f.statedOutside(),
+		pv := pricedVariant{state: vs, cycle: st.Cycle, cycles: st.Cycles, model: st.ModelID, stated: f.statedOutside(st.RouterGate),
 			api: f.hintSource() == hintAPIRecording || f.hintSource() == hintAPIPrometheus, always: st.AlwaysAnswer}
 		f.assumeIntercept(&pv)
 		if st.DecodeFallbackLine || st.DecodeClassPrior {

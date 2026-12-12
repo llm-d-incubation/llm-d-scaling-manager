@@ -126,6 +126,6 @@ func TestEnvelope_ImbalanceAcrossCountsAtTheDefault(t *testing.T) {
 		want []string
 	}{{plannerImbalanceAcrossCounts, nil}, {!plannerImbalanceAcrossCounts, []string{"--imbalance-across-counts"}}} {
 		f := answerFlags{imbalanceAcrossCounts: c.on, set: map[string]bool{"imbalance-across-counts": true}}
-		assert.Equal(t, c.want, f.statedOutside(), "on %v", c.on)
+		assert.Equal(t, c.want, f.statedOutside(nil), "on %v", c.on)
 	}
 }

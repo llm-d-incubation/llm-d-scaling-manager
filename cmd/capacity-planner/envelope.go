@@ -105,6 +105,8 @@ var (
 		saturationEventsFlag}
 	flagsOutside = []string{"e2e-sizing", "batch-cap", "assume-tpot-ratio", "assume-vp", "assume-a", "assume-router-hop", "price-router-wait",
 		"ps-onsets", "prefill-running-cap", "charge-decode-gate", "input-bucket", "engine", "engine-args", "prefill-engine-args", "gpus-per-replica",
+		// The router's flags state only what moves the gate priced
+		// (routerConfigFlags.statedOutside).
 		routerConfigFlag, "gate-threshold", "gate-kv-threshold", "prefill-epp-ttl", "gate-form", "gate-forms", "ttft-sizes-decode",
 		"accelerator", "policy", "engine-image", "vllm-version", "imbalance-across-counts", "assume-transfer-base",
 		"load-aware-router",
@@ -141,15 +143,25 @@ var (
 // window is captured, as capture's own do for a recording, and the answer
 // from that recording states none of them. Stating them here put the
 // --prometheus answer's figures outside by "--batch-cap stated" where the
-// recorded answer's read a flag (issue #359).
-func (f *answerFlags) statedOutside() []string {
+// recorded answer's read a flag (issue #359). The router's flags are read
+// from their fields, which serve sets too (routerConfigFlags.statedOutside):
+// a configuration that moves no value flow control is priced on from the
+// recording's gate states nothing.
+func (f *answerFlags) statedOutside(recorded *domain.RouterGate) []string {
 	var out []string
 	var capture []string
 	if f.prometheus() {
 		capture = append(windowFlags(), "batch-cap")
 	}
+	router := f.routerStatedOutside(recorded)
 	for _, name := range flagsOutside {
 		if slices.Contains(capture, name) {
+			continue
+		}
+		if slices.Contains(routerFlags, name) {
+			if slices.Contains(router, name) {
+				out = append(out, "--"+name)
+			}
 			continue
 		}
 		// Either flag at the planner's default states nothing.

@@ -21,7 +21,7 @@ func TestQueueTail_TurnsOnItsSwitch(t *testing.T) {
 	assert.NotContains(t, learnreplay.PlannerSwitches()[learnreplay.PackageSLO], slo.SwitchTTFTPrefillQueueTail)
 	require.NoError(t, slo.New(nil, nil).SetSwitchesForReplay(got.Switches[learnreplay.PackageSLO]))
 	assert.Equal(t, "slo-ttft-"+queueTailFlag, slo.SwitchTTFTPrefillQueueTail, "the switch is named for its flag")
-	assert.Equal(t, []string{"--" + queueTailFlag}, (&answerFlags{queueTail: true, set: map[string]bool{}}).statedOutside())
+	assert.Equal(t, []string{"--" + queueTailFlag}, (&answerFlags{queueTail: true, set: map[string]bool{}}).statedOutside(nil))
 	assert.True(t, (&servedState{queueTail: true}).PricesQueueTail())
 	assert.False(t, (&servedState{}).PricesQueueTail())
 }

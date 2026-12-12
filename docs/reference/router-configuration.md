@@ -606,6 +606,15 @@ separately, never as "no gate". Flow control priced at the defaults with
 nothing read is flagged `FlowControlThresholdsAssumed` in the planner's
 answer.
 
+**Which configurations read outside the validated region.** The planner's
+validation runs priced the router's defaults. `--router-config` and its
+override flags put a figure outside only when they change a value flow
+control is priced on: a utilization threshold or a concurrency cap of the
+prefill stage, compared with what the answer reads without them. A file at
+the defaults, `--router-config recorded`, and a TTL alone change no verdict.
+`--gate-form` and `--gate-forms` always read outside. The CLI and the panel's
+server apply the same rule.
+
 **A key you leave unset takes the router's own default for that key.** That
 is still a read value, labelled as the router's default. The request TTL is
 the one default that depends on the version. From v0.10.0 the router applies

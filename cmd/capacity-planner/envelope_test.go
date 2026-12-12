@@ -38,11 +38,11 @@ func TestEnvelope_EveryFlagIsClassified(t *testing.T) {
 // whatever else matches, and says which flag.
 func TestEnvelope_AStatedInputIsOutside(t *testing.T) {
 	f := answerFlags{set: map[string]bool{"batch-cap": true, "assume-router-hop": true, "decode": true}}
-	assert.Equal(t, []string{"--batch-cap", "--assume-router-hop"}, f.statedOutside())
+	assert.Equal(t, []string{"--batch-cap", "--assume-router-hop"}, f.statedOutside(nil))
 	c := q32ClassB()
 	in := whatif.Figure{Kind: whatif.FigureTTFT, Percentile: 0.9, Class: c, KneeShare: 0.8}
 	require.True(t, whatif.DefaultEnvelope().Judge(in).Validated(), "precondition: bucket B's class is inside")
-	in.Class.Stated = f.statedOutside()
+	in.Class.Stated = f.statedOutside(nil)
 	assert.Equal(t, "OUTSIDE VALIDATED REGION (--batch-cap stated, which the run did not price)",
 		whatif.DefaultEnvelope().Judge(in).String())
 }
@@ -62,10 +62,10 @@ func TestEnvelope_CaptureFlagsStateNothingWithPrometheus(t *testing.T) {
 	require.Greater(t, len(set), 2, "precondition: some window flag is in flagsOutside")
 	f := answerFlags{set: set}
 	f.window.prometheus = "http://prometheus.invalid"
-	assert.Equal(t, []string{"--assume-router-hop"}, f.statedOutside(), "with --prometheus")
+	assert.Equal(t, []string{"--assume-router-hop"}, f.statedOutside(nil), "with --prometheus")
 
 	recorded := answerFlags{set: map[string]bool{"batch-cap": true, "assume-router-hop": true}}
-	assert.Equal(t, []string{"--batch-cap", "--assume-router-hop"}, recorded.statedOutside(), "with --recording")
+	assert.Equal(t, []string{"--batch-cap", "--assume-router-hop"}, recorded.statedOutside(nil), "with --recording")
 }
 
 // q32ClassB is bucket B's class as the run priced it, on the committed

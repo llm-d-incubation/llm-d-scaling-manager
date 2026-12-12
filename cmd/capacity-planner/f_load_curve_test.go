@@ -101,7 +101,7 @@ func TestFLoadCurve_PricedAtTheRecordedCountOnly(t *testing.T) {
 	assert.Zero(t, two.ImbalanceCurveExcess)
 	assert.Contains(t, notesText(two.Assumed), "f against the load not identified on 2 prefill pods (0 minutes")
 
-	assert.Equal(t, []string{"--" + fLoadCurveFlag}, (&answerFlags{fLoadCurve: true, set: map[string]bool{}}).statedOutside())
+	assert.Equal(t, []string{"--" + fLoadCurveFlag}, (&answerFlags{fLoadCurve: true, set: map[string]bool{}}).statedOutside(nil))
 }
 
 // The server reads the request's prefillFLoadCurve, keeps its inputs apart

@@ -73,8 +73,8 @@ func TestTTFT_TheAPIStatesTheLoadAwareRouterAsTheCLI(t *testing.T) {
 		assert.Equal(t, cli[0].fleet, api.pf.fleet, "loadAwareRouter %v: one fleet", on)
 		assert.Equal(t, notAcross(cli[0].stated), api.pf.stated, "loadAwareRouter %v: the same inputs stated", on)
 		assert.Equal(t, on, api.pf.fleet.Prefill.LoadAwareRouter)
-		assert.Equal(t, notAcross(f.statedOutside()), api.f.statedOutside(), "loadAwareRouter %v: one envelope class", on)
-		assert.Equal(t, on, slices.Contains(api.f.statedOutside(), "--load-aware-router"), "loadAwareRouter %v", on)
+		assert.Equal(t, notAcross(f.statedOutside(nil)), api.f.statedOutside(nil), "loadAwareRouter %v: one envelope class", on)
+		assert.Equal(t, on, slices.Contains(api.f.statedOutside(nil), "--load-aware-router"), "loadAwareRouter %v", on)
 		knee, ok := api.PrefillKnee().(whatif.Answer)
 		require.True(t, ok, "loadAwareRouter %v", on)
 		knees[on] = knee.Value

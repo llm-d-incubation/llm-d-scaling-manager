@@ -85,21 +85,12 @@ func routerItem(item string) bool {
 		strings.HasPrefix(item, "router flow-control gate") || item == string(flowControlThresholdsAssumed)
 }
 
-// verdict is a figure's envelope verdict, validated or outside with its
-// reason; unvalidated is the flag an outside TTFT figure adds.
-var (
-	verdict     = regexp.MustCompile(`(OUTSIDE VALIDATED REGION \([^\[]*\)|validated in-sample: [^\[]*\)) \[`)
-	unvalidated = regexp.MustCompile(`UnvalidatedTTFT(; |, )?`)
-)
-
 // withoutRouterItems is out with every item routerItem names taken out of
-// each line, each figure's envelope verdict blanked and UnvalidatedTTFT
-// dropped: a stated --router-config puts a figure outside the validated
-// region on its own (envelope.go), which the test asserts apart. An item
-// ends at a "; " outside parentheses: a gate line's source says
+// each line. Each figure's envelope verdict is kept: a configuration that
+// writes out the defaults states nothing (routerConfigFlags.statedOutside).
+// An item ends at a "; " outside parentheses: a gate line's source says
 // "default (band; ...)".
 func withoutRouterItems(out string) string {
-	out = unvalidated.ReplaceAllString(verdict.ReplaceAllString(out, "VERDICT ["), "")
 	lines := strings.Split(out, "\n")
 	for i, l := range lines {
 		lead := strings.TrimSuffix(l, strings.TrimLeft(l, " "))
@@ -134,9 +125,11 @@ func splitItems(s string) []string {
 
 // A configuration that writes out the router's defaults prices exactly what
 // no configuration does: the answers are byte for byte the same but for the
-// lines that name the gate and the flag that says it was assumed. The second
-// question is bound by the prefill flow-control onset, so a threshold that
-// differed would move its rate.
+// lines that name the gate and the flag that says it was assumed, every
+// verdict included: the validation runs priced those defaults, so the file
+// puts no figure outside the validated region. The second question is bound
+// by the prefill flow-control onset, so a threshold that differed would move
+// its rate.
 func TestRouterGate_TheDefaultsWrittenOutAnswerAsNoConfiguration(t *testing.T) {
 	for _, extra := range [][]string{nil, {"--router-wait-in-prefill=false"}} {
 		base := q32TTFT(slices.Concat([]string{"slo-to-rate", "--ttft", "22.71s@p95", "--assume-prompt-cv", "0.0577", "--arrival-cv2", "4",
@@ -149,10 +142,49 @@ func TestRouterGate_TheDefaultsWrittenOutAnswerAsNoConfiguration(t *testing.T) {
 		assert.NotContains(t, given, string(flowControlThresholdsAssumed), "%v: read from the file: not flagged", extra)
 		assert.NotEqual(t, none, given, "%v: the gate's lines differ", extra)
 		assert.Equal(t, withoutRouterItems(none), withoutRouterItems(given), "%v", extra)
-		assert.Contains(t, given, "--router-config stated", "%v: a stated configuration reads outside the validated region", extra)
+		assert.NotContains(t, given, "--router-config stated", "%v: the defaults written out state nothing", extra)
 		if extra != nil {
 			require.Regexp(t, `(?m)^prefill .*prefill flow-control onset`, none, "precondition: the onset binds")
+			require.Contains(t, none, "validated in-sample", "precondition: a figure the file could put outside")
 		}
+	}
+}
+
+// A configuration states itself, and puts the figures outside the validated
+// region, only where it moves a value flow control is priced on from the
+// gate the answer reads without it; the gate-form flags whenever given. The
+// server's copy of the flags, which no parse marks set, states the same.
+func TestRouterGate_OnlyAGateThatMovesIsStated(t *testing.T) {
+	const defaults = "--router-config=testdata/router-config/defaults-epp.yaml"
+	recorded := &domain.RouterGate{EPPs: []domain.EPPGate{{Role: domain.RouterRoleSingle, Stages: []domain.GateStage{{
+		Name: "utilization-detector", Detector: domain.Param[string]{Value: domain.DetectorUtilization, Source: domain.ParamMetric},
+		Cap: domain.Param[float64]{Value: 3, Source: domain.ParamMetric}, KV: domain.Param[float64]{Value: 0.8, Source: domain.ParamMetric}}}}}}
+	for _, c := range []struct {
+		name     string
+		args     []string
+		recorded *domain.RouterGate
+		want     []string
+	}{
+		{"nothing given", nil, nil, nil},
+		{"the defaults written out", []string{defaults}, nil, nil},
+		{"recorded, no file", []string{"--router-config=" + routerConfigRecorded}, nil, nil},
+		{"the defaults written out, a threshold at its default", []string{defaults, "--gate-threshold=5"}, nil, nil},
+		{"the defaults written out, the TTL only", []string{defaults, "--prefill-epp-ttl=900s"}, nil, nil},
+		{"a stricter threshold", []string{defaults, "--gate-threshold=4"}, nil, []string{routerConfigFlag, "gate-threshold"}},
+		{"the split pair", splitPair, nil, []string{routerConfigFlag}},
+		{"the defaults over a recorded threshold of 3", []string{defaults}, recorded, nil},
+		{"recorded, no file, over a recorded threshold of 3", []string{"--router-config=" + routerConfigRecorded}, recorded, nil},
+		{"the defaults written out, a decode form", []string{defaults, "--gate-forms=a"}, nil, []string{"gate-forms"}},
+	} {
+		r := parseRouterFlags(t, c.args...)
+		require.NoError(t, r.check(os.ReadFile), c.name)
+		assert.Equal(t, c.want, r.statedOutside(c.recorded), c.name)
+		f := &answerFlags{set: map[string]bool{}, router: *r}
+		var want []string
+		for _, name := range c.want {
+			want = append(want, "--"+name)
+		}
+		assert.Equal(t, want, f.statedOutside(c.recorded), "%s: the server's flags, none marked set", c.name)
 	}
 }
 

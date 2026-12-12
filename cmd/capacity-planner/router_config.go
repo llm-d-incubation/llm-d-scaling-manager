@@ -8,6 +8,7 @@ import (
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/config"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/domain"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/engines/analyzers/slo"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/whatifapi"
 )
 
@@ -119,6 +120,64 @@ func (r *routerConfigFlags) check(read func(string) ([]byte, error)) error {
 	g = config.RouterGateOverrides{PrefillTTLSeconds: r.prefillTTL.Seconds(), Threshold: r.threshold, KVThreshold: r.kvThreshold, Form: r.form}.Apply(g)
 	r.provided = &g
 	return nil
+}
+
+// routerFlags are the flags routerConfigFlags reads, as flagsOutside names
+// them.
+var routerFlags = []string{routerConfigFlag, "gate-threshold", "gate-kv-threshold", "prefill-epp-ttl", "gate-form", "gate-forms"}
+
+// routerStatedOutside is the router's flags f states, as
+// routerConfigFlags.statedOutside reads them. The files are read first if
+// no check did: a configuration that does not read states every flag
+// given, as it did before the gate was compared.
+func (f *answerFlags) routerStatedOutside(recorded *domain.RouterGate) []string {
+	if f.router.on() && f.checkRouterConfig() != nil {
+		return routerFlags
+	}
+	return f.router.statedOutside(recorded)
+}
+
+// statedOutside is the router's flags that state an input the validation
+// runs did not price, by name, read from the fields, which serve sets as
+// the CLI's parse does. --gate-form and --gate-forms are stated whenever
+// given. --router-config and its single-parameter flags are stated, each
+// where given, only where the gate they give moves a value flow control is
+// priced on (slo.GateFlowControl) from the one the answer reads without
+// them: the recording's, else the router's defaults. The validation runs
+// were priced at those defaults, so a file that writes them out, as a
+// client's deployed configuration may, prices what the runs priced and
+// states nothing; a stricter threshold or a concurrency cap does.
+func (r *routerConfigFlags) statedOutside(recorded *domain.RouterGate) []string {
+	var out []string
+	if r.movesGate(recorded) {
+		out = append(out, routerConfigFlag)
+		for _, p := range []struct {
+			name  string
+			given bool
+		}{{"gate-threshold", r.threshold != 0}, {"gate-kv-threshold", r.kvThreshold != 0}, {"prefill-epp-ttl", r.prefillTTL != 0}} {
+			if p.given {
+				out = append(out, p.name)
+			}
+		}
+	}
+	if r.form != "" {
+		out = append(out, "gate-form")
+	}
+	if len(r.forms) > 0 {
+		out = append(out, "gate-forms")
+	}
+	return out
+}
+
+// movesGate reports whether the files and flags given move a value flow
+// control is priced on from the gate the answer reads without them.
+func (r *routerConfigFlags) movesGate(recorded *domain.RouterGate) bool {
+	if !r.on() {
+		return false
+	}
+	on := whatif.FlowControl{State: whatif.FlowControlOn}
+	without := (&routerConfigFlags{}).flowControlRead(recorded)
+	return slo.GateFlowControl(on, r.flowControlRead(recorded)) != slo.GateFlowControl(on, without)
 }
 
 // read is the router's gate as recorded (nil for a recording that holds

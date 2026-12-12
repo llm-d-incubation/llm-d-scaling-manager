@@ -438,8 +438,12 @@ decode file with a 20s TTL, it reads:
 router flow-control gate priced: queueDepthThreshold 4 (provided), kvCacheUtilThreshold 1 (provided), maxConcurrency 8 (provided), maxTokenConcurrency 1.4e+06 (provided), request TTL 900s (provided), decode EPP request TTL 20s (provided), the request TTL shown, not priced (--router-config)
 ```
 
-A configuration you give puts the figures outside the validated region
-(`--router-config stated`): the validation runs used the router's defaults.
+**When the figures read outside the validated region.** The validation runs
+used the router's defaults. A file that writes out the defaults prices what
+those runs priced, so it changes no verdict. A file that changes a priced
+value, such as a lower `queueDepthThreshold` or a concurrency cap, puts the
+figures outside the validated region (`--router-config stated`). So does
+`--gate-forms`. The TTL alone does not, because it is not priced.
 
 The request TTL is read and shown, not priced yet. The decode stage's
 detector is shown; it is priced only with the experimental `--gate-forms`

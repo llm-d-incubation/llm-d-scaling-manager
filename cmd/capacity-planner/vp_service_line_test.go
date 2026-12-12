@@ -74,8 +74,8 @@ func TestVPServiceLine_OffByDefaultOutsideWhenOn(t *testing.T) {
 
 	// The figures' stated inputs name it, from the flag or the server's
 	// request alike.
-	assert.Equal(t, []string{"--" + vpServiceLineFlag}, (&answerFlags{vpServiceLine: true, set: map[string]bool{}}).statedOutside())
-	assert.Empty(t, (&answerFlags{set: map[string]bool{}}).statedOutside())
+	assert.Equal(t, []string{"--" + vpServiceLineFlag}, (&answerFlags{vpServiceLine: true, set: map[string]bool{}}).statedOutside(nil))
+	assert.Empty(t, (&answerFlags{set: map[string]bool{}}).statedOutside(nil))
 }
 
 // The server reads the request's prefillVPServiceLine, keeps its inputs
