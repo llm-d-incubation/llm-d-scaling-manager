@@ -138,8 +138,8 @@ func TestServeTPOTScaleSlowsTheTTFTsDecode(t *testing.T) {
 			want = itl.Model{A: s * line.A, B: s * line.B}
 		}
 		got := sf.pf.fleet.Decode.Line
-		assert.InDelta(t, want.A, got.A, 1e-12*want.A, "scale %g: the TTFT's decode slope", s)
-		assert.InDelta(t, want.B, got.B, 1e-12*want.B, "scale %g: the TTFT's decode intercept", s)
+		assert.InDelta(t, want.A, got.A, 1e-12*math.Abs(want.A), "scale %g: the TTFT's decode slope", s)
+		assert.InDelta(t, want.B, got.B, 1e-12*math.Abs(want.B), "scale %g: the TTFT's decode intercept", s)
 	}
 	knee, ok := plain.DecodeKnee().(whatif.Answer)
 	require.True(t, ok, "%+v", plain.DecodeKnee())

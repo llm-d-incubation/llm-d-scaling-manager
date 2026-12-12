@@ -1955,6 +1955,14 @@ func (o *operatingTTFT) decodeNote() string {
 // reads off the point knee.
 const boundDecodeKneeAsRefused whatif.Bound = "decode knee held as refused"
 
+// boundEndToEnd names a fleet bound by the TTFT target asked, end to end.
+func boundEndToEnd(q ttftQuestion) whatif.Bound { return whatif.Bound(q.label() + ", end to end") }
+
+// boundDecode names a fleet bound by decode's own rate d, by what bounds d.
+func boundDecode(d whatif.Answer) whatif.Bound {
+	return whatif.Bound("decode " + boundText(d.Basis.BoundBy))
+}
+
 // fleetRate is question 1's fleet row: the smaller of the roles' rates and
 // the operating point of the lower knee. decode is nil when no TPOT was
 // asked and decode's knee prices (kneeRefusal). hold is what decode's knee
@@ -1987,7 +1995,7 @@ func fleetRate(q ttftQuestion, headroom float64, decode whatif.Result, hold deco
 		by   whatif.Bound
 	}
 	bounds := []bound{{headroom * t.Basis.TTFT.KneeRate, whatif.BoundOperatingPoint},
-		{t.Value, whatif.Bound(q.label() + ", end to end")}}
+		{t.Value, boundEndToEnd(q)}}
 	flags := slices.Clone(t.Flags)
 	// band is decode's calibrated band (decodeHold.band), carried with its
 	// flags so the fleet's figure shows the knee's uncertainty.
@@ -2015,7 +2023,7 @@ func fleetRate(q ttftQuestion, headroom float64, decode whatif.Result, hold deco
 			// fleet's figure says why it is under decode's.
 			bounds = slices.Insert(bounds, 1, bound{bounds[0].rate, boundDecodeKneeAsRefused})
 		}
-		bounds = append(bounds, bound{d.Value, whatif.Bound("decode " + boundText(d.Basis.BoundBy))})
+		bounds = append(bounds, bound{d.Value, boundDecode(d)})
 		flags = mergeFlags(flags, d.Flags)
 		band = d.Basis.DecodeBand
 	}

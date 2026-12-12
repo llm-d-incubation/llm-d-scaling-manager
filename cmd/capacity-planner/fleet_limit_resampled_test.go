@@ -125,21 +125,30 @@ func TestFleetLimitWithATPOTHoldsAtTheBandsSafeEdge(t *testing.T) {
 				dr, ok := ls.Decode.(whatif.Answer)
 				require.True(t, ok, "decode at a 1 s TPOT: %+v", ls.Decode)
 				t.Logf("decode %.6g r/s, knee %.6g, safe edge %.6g", dr.Value, own.Value, safe)
-				_, _, plain := fl.PlainLimits(ttft, tpot, headroom)
-				for name, r := range map[string]whatif.Result{"limits": ls.Fleet, "plain": plain} {
-					a, ok := r.(whatif.Answer)
-					require.True(t, ok, "%s: %+v", name, r)
+				sf, ok := fl.(*servedFleet)
+				require.True(t, ok, "%T", fl)
+				e2e := boundEndToEnd(ttftQuestion{q: sf.q.q})
+				_, plainPrefill, plain := fl.PlainLimits(ttft, tpot, headroom)
+				for name, c := range map[string]struct{ fleet, prefill whatif.Result }{
+					"limits": {ls.Fleet, ls.Prefill}, "plain": {plain, plainPrefill}} {
+					a, ok := c.fleet.(whatif.Answer)
+					require.True(t, ok, "%s: %+v", name, c.fleet)
 					t.Logf("%s: fleet %.6g r/s = %.6g x headroom times the safe edge, bound by %v", name, a.Value, a.Value/(headroom*safe), a.Basis.BoundBy)
 					assert.LessOrEqual(t, a.Value, headroom*safe*(1+1e-9), "%s: %.6g r/s over headroom times the safe edge %.6g", name, a.Value, headroom*safe)
-					// Not under it by more than the TTFT's own end-to-end
-					// rate takes (0.93 times it here at a scale of 0): a
-					// fleet held at 0, or at a refused knee, would pass the
-					// bound above.
+					// Not under it but where another bound binds, at that
+					// bound's own rate: a fleet held at 0, or at a refused
+					// knee, would pass the bound above.
 					assert.Positive(t, a.Value, name)
-					if slices.Contains(a.Basis.BoundBy, whatif.BoundOperatingPoint) {
+					require.NotEmpty(t, a.Basis.BoundBy, name)
+					switch {
+					case slices.Contains(a.Basis.BoundBy, whatif.BoundOperatingPoint):
 						assert.InDelta(t, headroom*safe, a.Value, 1e-9*safe, "%s: the cap is headroom times the safe edge", name)
-					} else {
-						assert.GreaterOrEqual(t, a.Value, 0.9*headroom*safe, "%s: %.6g r/s far under headroom times the safe edge %.6g", name, a.Value, headroom*safe)
+					case slices.Contains(a.Basis.BoundBy, e2e):
+						p, ok := c.prefill.(whatif.Answer)
+						require.True(t, ok, "%s: the TTFT's rate: %+v", name, c.prefill)
+						assert.InDelta(t, p.Value, a.Value, 1e-9*p.Value, "%s: the fleet at the TTFT's own end-to-end rate", name)
+					default:
+						t.Errorf("%s: bound by %v, neither the cap nor the TTFT end to end", name, a.Basis.BoundBy)
 					}
 				}
 			})
@@ -176,12 +185,21 @@ func TestServePlanStartsAtTheCappedKnee(t *testing.T) {
 				oc := out.TTFT.Markers.OperatingCap
 				require.NotNil(t, oc)
 				require.NotNil(t, oc.Value, "%+v", oc.Refused)
+				// An oracle by hand, not the cap's own code: headroom times
+				// the lower of the prefill knee and decode's band's lower
+				// edge, as the planner's fleet limit holds the fleet.
+				pk := out.TTFT.Markers.PrefillKnee
+				require.NotNil(t, pk)
+				require.NotNil(t, pk.Value, "%+v", pk.Refused)
+				want := out.Scenario.Headroom * min(*pk.Value, dk.Band.Lo)
+				assert.InDelta(t, want, *oc.Value, 1e-9*want, "the cap: headroom x min(prefill knee %.6g, decode's lower edge %.6g)", *pk.Value, dk.Band.Lo)
 				rate := out.Limits.Chosen.Rate
 				f := out.Limits.Fleet.Value
 				require.NotNil(t, f, "the fleet's limit: %+v", out.Limits.Fleet.Refused)
 				t.Logf("rate %.6g, cap %.6g, fleet %.6g", rate, *oc.Value, *f)
 				assert.LessOrEqual(t, rate, *oc.Value*(1+1e-9), "the rate over its own cap")
 				assert.LessOrEqual(t, rate, *f, "the rate over the fleet's own limit")
+				assert.LessOrEqual(t, *f, want*(1+1e-9), "the fleet's limit over headroom x min(prefill knee, decode's lower edge)")
 				// Here the TTFT end to end binds under the cap: the plan
 				// starts at the fleet's limit.
 				require.Less(t, *f, *oc.Value, "the fleet's limit under the cap")

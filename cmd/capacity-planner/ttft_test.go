@@ -1082,42 +1082,40 @@ func TestFleetRate(t *testing.T) {
 	}
 	answered := kneeHold(whatif.Answer{Value: 5, Band: &whatif.Interval{Lo: 0, Hi: 7}}, 0)
 	require.True(t, answered.answered)
+	// The bounds by the names fleetRate gives them, not by their text.
+	e2e := boundEndToEnd(q)
 	for _, c := range []struct {
 		name   string
 		decode whatif.Result
 		hold   decodeHold
 		ttft   whatif.Answer
 		want   float64
-		by     []string
+		by     []whatif.Bound
 		// prior says the class-prior knee binds: its flags are the fleet's.
 		prior bool
 	}{
-		{"the target", nil, decodeHold{}, ttft(4, 10), 4, []string{"TTFT p95, end to end"}, false},
-		{"the cap", nil, decodeHold{}, ttft(9.5, 10), 8.5, []string{"operating-point cap"}, false},
-		{"decode", decode, decodeHold{}, ttft(9.5, 20), 9, []string{"decode TPOT"}, false},
-		{"a tie", nil, decodeHold{}, ttft(8.5, 10), 8.5, []string{"operating-point cap", "TTFT p95, end to end"}, false},
+		{"the target", nil, decodeHold{}, ttft(4, 10), 4, []whatif.Bound{e2e}, false},
+		{"the cap", nil, decodeHold{}, ttft(9.5, 10), 8.5, []whatif.Bound{whatif.BoundOperatingPoint}, false},
+		{"decode", decode, decodeHold{}, ttft(9.5, 20), 9, []whatif.Bound{boundDecode(decode)}, false},
+		{"a tie", nil, decodeHold{}, ttft(8.5, 10), 8.5, []whatif.Bound{whatif.BoundOperatingPoint, e2e}, false},
 		// A decode knee under the TTFT's knee lowers the cap (the TTFT priced
 		// decode's part on the measured TTFT), with a TPOT asked or not; one
 		// above it leaves the cap as it was.
-		{"decode's knee", nil, prior(5), ttft(9.5, 10), 4.25, []string{"operating-point cap"}, true},
-		{"decode's knee above", nil, prior(20), ttft(9.5, 10), 8.5, []string{"operating-point cap"}, false},
-		{"a TPOT asked", decode, prior(5), ttft(9.5, 20), 4.25, []string{"operating-point cap"}, true},
-		{"a TPOT asked, decode's knee above", decode, prior(20), ttft(9.5, 20), 9, []string{"decode TPOT"}, false},
+		{"decode's knee", nil, prior(5), ttft(9.5, 10), 4.25, []whatif.Bound{whatif.BoundOperatingPoint}, true},
+		{"decode's knee above", nil, prior(20), ttft(9.5, 10), 8.5, []whatif.Bound{whatif.BoundOperatingPoint}, false},
+		{"a TPOT asked", decode, prior(5), ttft(9.5, 20), 4.25, []whatif.Bound{whatif.BoundOperatingPoint}, true},
+		{"a TPOT asked, decode's knee above", decode, prior(20), ttft(9.5, 20), 9, []whatif.Bound{boundDecode(decode)}, false},
 		// A TPOT asked and decode's knee answered as refused (its band
 		// reaches 0 on its safe side, nothing served): the fleet is held at
 		// 0, the safe side, under the decode row's 9, and names the held
 		// knee beside the cap so that gap is read.
-		{"a TPOT asked, decode's knee answered", decode, answered, ttft(9.5, 20), 0, []string{"operating-point cap", "decode knee held as refused"}, false},
+		{"a TPOT asked, decode's knee answered", decode, answered, ttft(9.5, 20), 0, []whatif.Bound{whatif.BoundOperatingPoint, boundDecodeKneeAsRefused}, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got, ok := fleetRate(q, 0.85, c.decode, c.hold, c.ttft).(whatif.Answer)
 			require.True(t, ok)
 			assert.Equal(t, c.want, got.Value)
-			by := make([]string, 0, len(got.Basis.BoundBy))
-			for _, b := range got.Basis.BoundBy {
-				by = append(by, string(b))
-			}
-			assert.Equal(t, c.by, by)
+			assert.Equal(t, c.by, got.Basis.BoundBy)
 			assert.True(t, got.HasFlag(whatif.UnvalidatedTTFT))
 			assert.Equal(t, c.prior, got.HasFlag(whatif.DecodeClassPrior), "the knee's flags where it binds")
 		})

@@ -401,7 +401,9 @@ func TestPlanCapReadsDecodesSafeEdge(t *testing.T) {
 	h := New(Config{Resolver: r, WhatifSchema: "schema-v3"}).Handler()
 	code, body := post(t, h, "/v1/plan", PlanRequest{InputsID: inputsOf(t, h)})
 	assert.Equal(t, http.StatusBadRequest, code, "%s", body)
-	assert.Contains(t, string(body), "known safe edge")
+	// Each knee by its reason code: prefill's absent, decode's held at 0.
+	assert.Contains(t, string(body), string(noPrefillVariant.Reason))
+	assert.Contains(t, string(body), string(whatif.NoCapacity))
 	r = &stubResolver{noPrefillRole: true, decodeKneeAs: pinnedB, decodeServed: served}
 	h = New(Config{Resolver: r, WhatifSchema: "schema-v3"}).Handler()
 	out, body := plan(t, h, PlanRequest{InputsID: inputsOf(t, h)})
