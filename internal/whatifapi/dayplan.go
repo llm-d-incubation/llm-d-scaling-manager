@@ -1740,30 +1740,6 @@ func heldDecodeLimit(fl Fleet, own whatif.Result, tpotAsked bool, headroom float
 	return a
 }
 
-// holdRefusal is the refusal of a reading h of decode's knee that holds no
-// fleet under a rate above 0: the knee's own, or the one it stands for
-// (whatif.KneeRefusal); held as refused at 0 r/s with nothing served
-// (always answer on), that refusal saying so. A reading with no refusal (a
-// zero KneeReading, which nobody made) is NoCapacity: it holds no fleet
-// under any rate.
-func holdRefusal(h whatif.KneeReading) whatif.Unanswerable {
-	u := whatif.Unanswerable{Reason: whatif.NoCapacity, Detail: "decode's knee was not read: no rate holds the fleet under it"}
-	if h.Refusal != nil {
-		u = *h.Refusal
-		u.Flags = slices.Clone(u.Flags)
-	}
-	if h.How != whatif.KneeHeldAsRefused {
-		return u
-	}
-	const held = "held as a refused knee at 0 r/s, no rate served to hold it at (always answer)"
-	if u.Detail == "" {
-		u.Detail = held
-	} else {
-		u.Detail += "; " + held
-	}
-	return u
-}
-
 // sizeBucket sizes db for rate on g, then judges the fleet it had: priced
 // whole, at the same rate, targets and headroom (hadVerdict).
 func (q *dayQuestion) sizeBucket(ctx context.Context, g *dayGroup, db *DayBucket, rate float64, refused *[]DayRefusal) error {

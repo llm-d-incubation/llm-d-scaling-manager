@@ -94,6 +94,9 @@ type stubResolver struct {
 	// prefillKneeAs, when set, is the prefill knee in place of 10 r/s a
 	// replica: a point that is no rate, or 0 in place of a refusal.
 	prefillKneeAs whatif.Result
+	// holdAs, when set, is decode's knee as the fleet's limit holds it
+	// (Fleet.DecodeHold) in place of the stub's own reading.
+	holdAs *whatif.KneeReading
 }
 
 var pinnedB = whatif.Unanswerable{Reason: whatif.PinnedDefaultB, Detail: "stub: a pinned-b line on the default intercept"}
@@ -231,6 +234,9 @@ func (f *stubFleet) DecodeKnee() whatif.Result {
 }
 
 func (f *stubFleet) DecodeHold() whatif.KneeReading {
+	if f.r.holdAs != nil {
+		return *f.r.holdAs
+	}
 	return whatif.KneeEdge(f.DecodeKnee(), f.r.decodeServed, f.r.alwaysAnswer)
 }
 

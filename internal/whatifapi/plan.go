@@ -150,11 +150,35 @@ func (cs *curveSet) decodeHolds() bool {
 // nothing served says so; the fleet's limit, answered at 0 in its place,
 // is written as this same refusal (refusedLimit).
 func (cs *curveSet) decodeRefusal() whatif.Unanswerable {
-	u := *cs.decode.Refusal
-	if cs.decode.How == whatif.KneeRefused {
+	return holdRefusal(cs.decode)
+}
+
+// readingRefusal is the refusal a reading h of decode's knee stands for
+// (KneeReading.Refusal), its own copy. A reading that carries none, as a
+// zero KneeReading nobody made, holds no fleet under any rate: NoCapacity.
+func readingRefusal(h whatif.KneeReading) whatif.Unanswerable {
+	if h.Refusal == nil {
+		return whatif.Unanswerable{Reason: whatif.NoCapacity, Detail: "decode's knee was not read: it holds no fleet under any rate"}
+	}
+	u := *h.Refusal
+	u.Flags = slices.Clone(u.Flags)
+	return u
+}
+
+// holdRefusal is the refusal of a reading h of decode's knee that holds no
+// fleet under a rate above 0 (readingRefusal); held as refused at 0 r/s
+// with nothing served (always answer on), that refusal says so.
+func holdRefusal(h whatif.KneeReading) whatif.Unanswerable {
+	u := readingRefusal(h)
+	if h.How != whatif.KneeHeldAsRefused {
 		return u
 	}
-	u.Detail += "; held as a refused knee at 0 r/s, no rate served to hold it at (always answer)"
+	const held = "held as a refused knee at 0 r/s, no rate served to hold it at (always answer)"
+	if u.Detail == "" {
+		u.Detail = held
+	} else {
+		u.Detail += "; " + held
+	}
 	return u
 }
 
@@ -300,7 +324,7 @@ func (cs *curveSet) markers(headroom float64) Markers {
 		// A knee read at no finite positive rate, 0 in place of a refusal
 		// included, is written as the refusal it stands for, never as 0:
 		// such a knee is never read as known, so the reading carries it.
-		dk = noFloor(*cs.decode.Refusal)
+		dk = noFloor(readingRefusal(cs.decode))
 	}
 	if u, ok := cs.prefillRefusal(); ok {
 		pk = noFloor(u)
