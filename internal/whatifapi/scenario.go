@@ -227,10 +227,20 @@ func (sc *Scenario) traffic(t *Traffic) error {
 	if m := t.Mix; m != nil && m.Latest {
 		sc.Mix = Mix{Observed: true, Latest: true}
 	}
-	if m := t.Mix; m != nil && m.Bucket != nil {
-		if m.PromptTokens != 0 || m.OutputTokens != 0 || m.PrefixHitRate != nil {
-			return InputErrorf("traffic.mix.bucket: a bucket's mix is its own cycles'; give the bucket or stated lengths, not both")
+	if m := t.Mix; m != nil && !m.Observed {
+		for _, l := range []struct {
+			name string
+			x    float64
+		}{{"promptTokens", m.PromptTokens}, {"outputTokens", m.OutputTokens}} {
+			if l.x != 0 && !usable(l.x) {
+				return InputErrorf("traffic.mix.%s %g, want a finite length above 0", l.name, l.x)
+			}
 		}
+		if h := m.PrefixHitRate; h != nil && !(*h >= 0 && *h < 1) {
+			return InputErrorf("traffic.mix.prefixHitRate %g, want a rate from 0 to below 1", *h)
+		}
+	}
+	if m := t.Mix; m != nil && m.Bucket != nil {
 		at := m.Bucket.UTC()
 		step := ""
 		if m.Step != "" {
@@ -244,23 +254,18 @@ func (sc *Scenario) traffic(t *Traffic) error {
 				step = d.String()
 			}
 		}
-		sc.Mix = Mix{Observed: true, Bucket: &at, Step: step}
+		// Lengths and a hit stated beside the bucket replace its own; what
+		// it measured still holds (inputsEntry.heldAtBucket).
+		sc.Mix = Mix{Bucket: &at, Step: step, PromptTokens: m.PromptTokens, OutputTokens: m.OutputTokens}
+		if h := m.PrefixHitRate; h != nil {
+			sc.Mix.PrefixHitRate = ptr(*h)
+		}
+		sc.Mix.Observed = !sc.Mix.stated()
 	}
 	if m := t.Mix; m != nil && m.Bucket == nil && m.Step != "" {
 		return InputErrorf("traffic.mix.step: a step names the day plan a bucket is one of; give it beside traffic.mix.bucket")
 	}
 	if m := t.Mix; m != nil && !m.Observed && m.Bucket == nil {
-		for _, l := range []struct {
-			name string
-			x    float64
-		}{{"promptTokens", m.PromptTokens}, {"outputTokens", m.OutputTokens}} {
-			if l.x != 0 && !usable(l.x) {
-				return InputErrorf("traffic.mix.%s %g, want a finite length above 0", l.name, l.x)
-			}
-		}
-		if h := m.PrefixHitRate; h != nil && !(*h >= 0 && *h < 1) {
-			return InputErrorf("traffic.mix.prefixHitRate %g, want a rate from 0 to below 1", *h)
-		}
 		sc.Mix = *m
 		if h := m.PrefixHitRate; h != nil {
 			sc.Mix.PrefixHitRate = ptr(*h)

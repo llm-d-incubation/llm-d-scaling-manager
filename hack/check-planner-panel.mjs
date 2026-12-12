@@ -1150,7 +1150,20 @@ await section("a bucket priced as the day plan prices it", async () => {
   check("bucket: What-if sends the start bucket from the start", mix0 && mix0.bucket === "2026-12-12T16:20:00Z" && Object.keys(mix0).length === 1, JSON.stringify(mix0));
   const moved = Object.assign({}, wi, {v: Object.assign({}, wi.v, {O: wi.v.O * 2})});
   const mix1 = pvWiMix(moved, wiIn);
-  check("bucket: a moved length is stated, not the bucket", mix1 && !mix1.bucket && mix1.outputTokens === Math.round(wi.v.O * 2), JSON.stringify(mix1));
+  // A slider move keeps the bucket, so what it measured still holds: the
+  // move states its length beside the bucket, never in its place.
+  check("bucket: a moved length is stated beside the bucket, which stays", mix1 && mix1.bucket === "2026-12-12T16:20:00Z" &&
+    mix1.outputTokens === Math.round(wi.v.O * 2) && mix1.promptTokens == null && mix1.prefixHitRate == null, JSON.stringify(mix1));
+  const movedH = Object.assign({}, wi, {v: Object.assign({}, wi.v, {h: 0.5}), touched: {h: true}});
+  const mixH = pvWiMix(movedH, wiIn);
+  check("bucket: a moved hit keeps the bucket and sends the prompt it nets", mixH && mixH.bucket === "2026-12-12T16:20:00Z" &&
+    mixH.prefixHitRate === 0.5 && mixH.promptTokens === Math.round(wi.v.I) && mixH.outputTokens == null, JSON.stringify(mixH));
+  const movedRate = Object.assign({}, wi, {v: Object.assign({}, wi.v, {lambda: wi.v.lambda * 3})}, {fleet: {prefill: 9, decode: 20}});
+  const mixR = pvWiMix(movedRate, wiIn);
+  check("bucket: a moved rate or fleet sends the bucket alone", mixR && mixR.bucket === "2026-12-12T16:20:00Z" && Object.keys(mixR).length === 1, JSON.stringify(mixR));
+  const wiHour = pvWiStart(Object.assign({}, lv, {step: 3600}), wiIn);
+  const mixHour = pvWiMix(Object.assign({}, wiHour, {v: Object.assign({}, wiHour.v, {O: wiHour.v.O * 2})}), wiIn);
+  check("bucket: What-if names the day plan's step beside its bucket", mixHour && mixHour.step === "3600s" && mixHour.bucket === "2026-12-12T16:20:00Z", JSON.stringify(mixHour));
 
   // The planner tab's day plan runs at the step picked (#daystep): its
   // bucket is the day plan's at that step, so the step goes beside it. Sent

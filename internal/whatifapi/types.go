@@ -960,8 +960,11 @@ type ClassRate struct {
 // it (inputsEntry.heldAtBucket): at that bucket's own shape, and held to
 // the TTFT, TPOT and served rate measured in it. A plan of the fleet a day
 // plan sized for a bucket then prices the limit the day plan sized it on.
-// It states no length beside it. A plan and a size take it; a day plan
-// refuses it.
+// Lengths and a hit stated beside it replace the bucket's own and keep
+// what it measured: the TTFT anchor and decode's TPOT scale and R_q hold,
+// and the served rate holds while no stated value asks more work of a
+// request than the bucket carried (inputsEntry.heldAtBucket). A plan and
+// a size take it; a day plan refuses it.
 type Mix struct {
 	Observed bool `json:"-"`
 	// Latest is "latest": Observed, at the latest complete bucket.
@@ -1029,9 +1032,12 @@ func (m Mix) MarshalJSON() ([]byte, error) {
 	}
 	if m.Bucket != nil {
 		return json.Marshal(struct {
-			Bucket time.Time `json:"bucket"`
-			Step   string    `json:"step,omitempty"`
-		}{m.Bucket.UTC(), m.Step})
+			Bucket        time.Time `json:"bucket"`
+			Step          string    `json:"step,omitempty"`
+			PromptTokens  float64   `json:"promptTokens,omitempty"`
+			OutputTokens  float64   `json:"outputTokens,omitempty"`
+			PrefixHitRate *float64  `json:"prefixHitRate,omitempty"`
+		}{m.Bucket.UTC(), m.Step, m.PromptTokens, m.OutputTokens, m.PrefixHitRate})
 	}
 	if !m.stated() {
 		return json.Marshal(mixObserved)

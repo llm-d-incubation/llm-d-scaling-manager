@@ -131,6 +131,46 @@ func (q *dayQuestion) bucketHeld(k Knobs, samples []SeriesSample, lat map[time.T
 	return k, anchor
 }
 
+// statedAtBucket is k, held to what its bucket measured (bucketHeld, solved
+// at the bucket's own shape sr), at the lengths and hit m states in place
+// of the bucket's. The TTFT anchor carries the shape it was measured at
+// and widens with the work moved off it, and decode's TPOT scale and R_q
+// are ratios to the line: both hold. A stated prompt or hit is priced as a
+// stated one is (no computed prompt read beside it), with the bucket's hit
+// where only the prompt is stated. The served rate is a rate the fleet
+// carried at the bucket's work per request: it holds while no stated value
+// asks more of a request (a longer prompt or output, a lower hit), and is
+// dropped where one does, since no measurement says the fleet carries it
+// then.
+func statedAtBucket(k Knobs, m Mix, sr dayShapeRead) Knobs {
+	more := false
+	if m.PromptTokens != 0 || m.PrefixHitRate != nil {
+		k.PromptTokensRead, k.PrefixHitRead, k.PrefillComputedTokens = false, false, 0
+	}
+	if m.PromptTokens != 0 {
+		more = more || !sr.shaped || m.PromptTokens > sr.prompt
+		k.PromptTokens = m.PromptTokens
+		if m.PrefixHitRate == nil {
+			k.PrefixHit = nil
+			if h := sr.shape.PrefixHitRate; h != nil {
+				k.PrefixHit = ptr(*h)
+			}
+		}
+	}
+	if m.OutputTokens != 0 {
+		more = more || !sr.shaped || m.OutputTokens > sr.output
+		k.OutputTokens = m.OutputTokens
+	}
+	if h := m.PrefixHitRate; h != nil {
+		more = more || sr.shape.PrefixHitRate == nil || *h < *sr.shape.PrefixHitRate
+		k.PrefixHit = ptr(*h)
+	}
+	if more {
+		k.DecodeServed = whatif.ServedRate{}
+	}
+	return k
+}
+
 // heldAtBucket is k priced as a day plan at step prices its bucket
 // starting at start (Mix.Bucket, Mix.bucketStep): at the bucket's own shape, with the
 // models at it (bucketShapeOf), and held to what the bucket measured
@@ -161,7 +201,10 @@ func (e *inputsEntry) heldAtBucket(sc Scenario, k Knobs, start time.Time, step t
 	r := rateOf(b.samples)
 	cycle := sampleStep(e.series, q.step).Seconds()
 	byTTFT, byTPOT := q.models.pricing(q.k, true, sc.TPOT != nil)
-	withModels := byTTFT || byTPOT
+	// Stated lengths price no model at the bucket's shape, as a day plan at
+	// stated lengths prices none (dayQuestion's withModels).
+	stated := sc.Mix.stated()
+	withModels := !stated && (byTTFT || byTPOT)
 	var req []float64
 	if withModels && byTTFT {
 		req = bucketRequests(buckets, cycle)
@@ -175,6 +218,9 @@ func (e *inputsEntry) heldAtBucket(sc Scenario, k Knobs, start time.Time, step t
 		}
 	}
 	held, _ := q.bucketHeld(sr.k, b.samples, lat, r.Mean, q.measuredTTFT(b.samples[len(b.samples)-1].At, lat), sr.models)
+	if stated {
+		held = statedAtBucket(held, sc.Mix, sr)
+	}
 	// The models at a bucket's shape draw from the histograms around that
 	// bucket: they are named by it.
 	key := ""

@@ -125,9 +125,10 @@ func TestServe_BucketMixPricesTheDayPlansLimit(t *testing.T) {
 	assert.Positive(t, apart, "at stated lengths a plan prices another limit, so the bucket is under test")
 	t.Logf("%d buckets: the plan at the bucket's mix priced the day plan's limit; %d held to a measurement; %d apart at stated lengths", checked, held, apart)
 
-	// A bucket states no lengths beside it, names a bucket of the window,
-	// and is a plan's or a size's: a day plan prices each at its own.
-	code, body = plan(counts{1, 1}, 1, map[string]any{"bucket": start, "promptTokens": 1000})
+	// A length beside a bucket is a usable one, the bucket is one of the
+	// window's, and it is a plan's or a size's: a day plan prices each at
+	// its own.
+	code, body = plan(counts{1, 1}, 1, map[string]any{"bucket": start, "promptTokens": -5})
 	assert.Equal(t, http.StatusBadRequest, code, "%s", body)
 	code, body = plan(counts{1, 1}, 1, map[string]any{"bucket": "2001-01-01T00:00:00Z"})
 	assert.Equal(t, http.StatusBadRequest, code, "%s", body)
@@ -137,6 +138,117 @@ func TestServe_BucketMixPricesTheDayPlansLimit(t *testing.T) {
 	code, body = apiPost(t, h, "/v1/size", map[string]any{"inputsId": in.InputsID, "slo": slo, "headroom": 0.85, "assume": assume,
 		"traffic": map[string]any{"classes": map[string]any{"critical": map[string]any{"rate": 1}}, "mix": map[string]any{"bucket": start}}})
 	assert.Equal(t, http.StatusOK, code, "%s", body)
+}
+
+// A What-if slider move states a length beside the start bucket. The page
+// used to drop the bucket on the first move, so the plan priced the
+// window's model with none of what the bucket measured (its TTFT anchor,
+// decode's TPOT scale and R_q, the rate decode served): the figures jumped
+// on a move of a few tokens. With the length stated beside the bucket,
+// an output length at the bucket's own prices the bucket's limit, which a
+// plan at the same lengths without the bucket does not; a longer output
+// never prices more.
+func TestServe_BucketMixKeepsWhatItMeasuredAtStatedLengths(t *testing.T) {
+	h, src := servedAPI(t)
+	b, err := os.ReadFile(stairBOn)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(src.recordings, "stair.jsonl.gz"), b, 0o644))
+	in, _ := apiInputs(t, h, "stair.jsonl.gz", "")
+	assume := map[string]any{"a": 0.05, "vp": 130000}
+	slo := map[string]any{"ttft": map[string]any{"statistic": "p90", "target": 1.0}, "tpot": map[string]any{"statistic": "mean", "target": 0.05}}
+	code, body := apiPost(t, h, "/v1/dayplan", map[string]any{"inputsId": in.InputsID, "step": "5m", "slo": slo, "headroom": 0.85, "assume": assume})
+	require.Equal(t, http.StatusOK, code, "%s", body)
+	type counts struct{ Prefill, Decode int }
+	var day struct {
+		Buckets []struct {
+			Start     string   `json:"start"`
+			SizedRate *float64 `json:"sizedRate"`
+			Needed    *counts  `json:"needed"`
+			Flags     []string `json:"flags"`
+			Shape     struct {
+				PromptTokens  *float64 `json:"promptTokens"`
+				OutputTokens  *float64 `json:"outputTokens"`
+				PrefixHitRate *float64 `json:"prefixHitRate"`
+			} `json:"shape"`
+		} `json:"buckets"`
+	}
+	require.NoError(t, json.Unmarshal(body, &day))
+	type figure struct {
+		Value *float64 `json:"value"`
+	}
+	var out struct {
+		Scenario struct {
+			Mix any `json:"mix"`
+		} `json:"scenario"`
+		TTFT struct {
+			Line struct {
+				AtRate struct {
+					Figure figure `json:"figure"`
+				} `json:"atRate"`
+			} `json:"line"`
+		} `json:"ttft"`
+		TPOT *struct {
+			AtRate struct {
+				Figure figure `json:"figure"`
+			} `json:"atRate"`
+		} `json:"tpot"`
+		Limits struct {
+			Fleet figure `json:"fleet"`
+		} `json:"limits"`
+	}
+	// priced is what the What-if tab shows of a plan: the TTFT and TPOT at
+	// the rate, and the fleet limit; NaN where the plan gave none.
+	type priced struct{ ttft, tpot, limit float64 }
+	price := func(f counts, rate float64, mix map[string]any) priced {
+		t.Helper()
+		code, body := apiPost(t, h, "/v1/plan", map[string]any{"inputsId": in.InputsID, "fleet": map[string]any{"prefill": f.Prefill, "decode": f.Decode},
+			"traffic": map[string]any{"classes": map[string]any{"critical": map[string]any{"rate": rate}}, "mix": mix},
+			"slo":     slo, "headroom": 0.85, "assume": assume})
+		require.Equal(t, http.StatusOK, code, "mix %v: %s", mix, body)
+		out.Scenario.Mix, out.TTFT.Line.AtRate.Figure, out.TPOT, out.Limits.Fleet = nil, figure{}, nil, figure{}
+		require.NoError(t, json.Unmarshal(body, &out))
+		p := priced{deref(out.TTFT.Line.AtRate.Figure.Value), math.NaN(), deref(out.Limits.Fleet.Value)}
+		if out.TPOT != nil {
+			p.tpot = deref(out.TPOT.AtRate.Figure.Value)
+		}
+		return p
+	}
+	near := func(a, b float64) bool {
+		return math.IsNaN(a) && math.IsNaN(b) || math.Abs(a-b) <= 0.05*math.Max(math.Abs(a), math.Abs(b))
+	}
+	same := func(a, b priced) bool { return near(a.ttft, b.ttft) && near(a.tpot, b.tpot) && near(a.limit, b.limit) }
+	const maxBuckets = 3
+	checked, apart := 0, 0
+	for _, bk := range day.Buckets {
+		s := bk.Shape
+		heldThere := slices.Contains(bk.Flags, "FallbackAnchored") || slices.Contains(bk.Flags, "DecodeServedFloor") || slices.Contains(bk.Flags, "TPOTScaled")
+		if !heldThere || bk.SizedRate == nil || bk.Needed == nil || bk.Needed.Prefill < 1 || s.OutputTokens == nil {
+			continue
+		}
+		if checked == maxBuckets {
+			break
+		}
+		rate, f := *bk.SizedRate, *bk.Needed
+		// At or under the bucket's own: no more work a request than it carried.
+		o := math.Max(1, math.Floor(*s.OutputTokens))
+		base := price(f, rate, map[string]any{"bucket": bk.Start})
+		got := price(f, rate, map[string]any{"bucket": bk.Start, "outputTokens": o})
+		assert.Equal(t, map[string]any{"bucket": bk.Start, "outputTokens": o}, out.Scenario.Mix, "the scenario names the bucket and the stated length")
+		assert.True(t, same(got, base), "bucket %s: output %g stated beside the bucket prices %+v; the bucket alone %+v", bk.Start, o, got, base)
+		longer := price(f, rate, map[string]any{"bucket": bk.Start, "outputTokens": 2 * o})
+		assert.False(t, longer.limit > got.limit*(1+1e-9), "bucket %s: twice the output never prices a higher limit: %g over %g", bk.Start, longer.limit, got.limit)
+		// What the page sent before on that move: the length alone, the
+		// bucket dropped.
+		bare := price(f, rate, map[string]any{"outputTokens": o})
+		if !same(bare, base) {
+			apart++
+		}
+		t.Logf("bucket %s at %d/%d, %.4g r/s: bucket %+v; output %g beside it %+v; alone %+v", bk.Start, f.Prefill, f.Decode, rate, base, o, got, bare)
+		checked++
+	}
+	require.Positive(t, checked, "a bucket the day plan held to a measurement: %s", body)
+	assert.Positive(t, apart, "the length alone, the bucket dropped, prices other figures, so the move is under test")
+	t.Logf("%d held buckets: a stated output at the bucket's own priced the bucket's figures; %d apart with the bucket dropped", checked, apart)
 }
 
 // assertPromptFrom asserts the plan's assumed words name where its

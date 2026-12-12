@@ -957,7 +957,7 @@ function pvWiStart(live, inputs) {
   const v = {lambda: at && at.lambda > 0 ? at.lambda : 1, I: I > 0 ? I : 1000, h: h != null ? Math.min(h, 0.99) : 0, O: O > 0 ? O : 200};
   const live0 = Object.assign({}, v);
   return {v, live: live0, liveFleet: Object.assign({}, fleet), fleet, locks: {lambda: false, I: false, h: false, O: true}, touched: {},
-    start: at && at.start ? at.start : null,
+    start: at && at.start ? at.start : null, step: live && live.step > 0 ? live.step : 0,
     last: null, anchor: null, anchorKey: null, limits: panelTieLimits(v), ttftAxis: "U", tpotAxis: "G", from: pvPointWords(at, live),
     note: h == null ? "h: the source states no prefix hit; 0 is assumed until moved" : "", moved: false};
 }
@@ -979,15 +979,22 @@ function pvPointWords(at, live) {
   return "the bucket " + hhmm(at.t) + "–" + hhmm(at.t + live.step) + " UTC, " + which;
 }
 
-// pvWiMix is the plan's mix from the sliders. Until a length or the hit
-// moves off the start bucket's, the start bucket itself (panelBucketMix),
-// which the plan prices as the day plan priced it: its prompt, hit and
-// output, and what it measured. Sending only the output length priced the
-// window's prompt and hit beside the bucket's shown. Once one moves: the
-// output length where it moved off the source's own, the prompt and the
-// hit where they were moved (panelTieMix).
+// pvWiMix is the plan's mix from the sliders. With a start bucket, the
+// bucket itself (panelBucketMix, at the day plan's step), which the plan
+// prices as the day plan priced it: its prompt, hit and output, and what
+// it measured (the TTFT anchor, decode's TPOT scale and R_q, the rate
+// decode served). A length or the hit moved off the bucket's is stated
+// beside it and replaces the bucket's own; what the bucket measured still
+// holds. Dropping the bucket on a slider move priced the window's model
+// with none of it, so the first move jumped the figures. With no start
+// bucket: the output length where it moved off the source's own, the
+// prompt and the hit where they were moved (panelTieMix).
 function pvWiMix(wi, inputs) {
-  if (wi.start && !wi.touched.I && !wi.touched.h && !(Math.abs(wi.v.O - wi.live.O) >= 0.5)) return {bucket: wi.start};
+  const bucket = wi.start ? panelBucketMix({start: wi.start}, wi.step) : null;
+  if (bucket) {
+    if (Math.abs(wi.v.O - wi.live.O) >= 0.5) bucket.outputTokens = Math.max(1, Math.round(wi.v.O));
+    return panelTieMix(bucket, wi);
+  }
   const mix = {};
   const o = inputs.observed && inputs.observed.outputTokens ? inputs.observed.outputTokens.value : null;
   if (o == null || Math.abs(wi.v.O - o) >= 0.5) mix.outputTokens = Math.max(1, Math.round(wi.v.O));
@@ -1237,7 +1244,8 @@ function pvAssume(wi, req) {
   const sentLen = mix.promptTokens != null || mix.outputTokens != null;
   const lens = "(input " + (mix.promptTokens != null ? panelFixed(mix.promptTokens, 0) : "as measured") +
     ", output " + (mix.outputTokens != null ? panelFixed(mix.outputTokens, 0) : "as measured") + " tok/req)";
-  const a = (mix.bucket ? "lengths, hit and what was measured from the start bucket (" + mix.bucket + "), as the day plan prices it" :
+  const a = (mix.bucket ? "what was measured in the start bucket (" + mix.bucket + "), as the day plan prices it; " +
+    (sentLen || mix.prefixHitRate != null ? "lengths stated " + lens + ", the rest the bucket's" : "lengths and hit the bucket's") :
     moved ? "lengths stated " + lens : sentLen ? "lengths from the start bucket " + lens : "lengths as measured") +
     "; spreads as measured (prompt length distribution, per-request hit, output length): only the means move" +
     (wi.touched.h ? "; hit " + mix.prefixHitRate + " stated (traffic.mix.prefixHitRate), sent with the prompt it nets" : "") + ".";
