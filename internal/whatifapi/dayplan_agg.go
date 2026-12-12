@@ -846,9 +846,19 @@ func (s *daySizing) priceAgg(ctx context.Context, a *aggGroup, pt BucketPoint, x
 	}
 	below := true
 	if knee != nil {
+		// DecodeKnee shows the knee's point; below judges x under the knee
+		// as the limit holds it: the planner's at its safe edge
+		// (underHeldKnee), as aggLimitOf sizes on it, the line's at its own.
 		pt.DecodeKnee, pt.KneeRefused = figureOf(knee, unitRate, false), refusedFor(knee)
 		v, ok := valueOf(knee)
 		below = ok && x < v
+		if ok && a.kneeFrom == aggKneePlanner {
+			fl, err := a.fleet(q, n)
+			if err != nil {
+				return pt, err
+			}
+			below = underHeldKnee(fl, x)
+		}
 	}
 	pt.MeetsTPOT, pt.MeetsTPOTBand = below, below
 	if t := q.sc.TPOT; t != nil {

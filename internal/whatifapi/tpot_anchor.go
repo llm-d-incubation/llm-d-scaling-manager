@@ -261,7 +261,14 @@ const (
 )
 
 // underKnee says fl's decode knee lies above rate: where the knee is not
-// priced, nothing says the fleet queued, and it holds.
+// priced, nothing says the fleet queued, and it holds. It reads the knee's
+// point, not the safe edge a plan holds decode at (Fleet.DecodeHold): it
+// asks whether a fleet that ran queued, of which the point is the
+// estimate, and it gates a measurement, not a count. Read at the edge, a
+// fleet that ran under its knee would be taken to have queued: its
+// measured TPOT dropped (no scale) and the scales whose knee falls under
+// the load cut from the search, each reading decode's steps shorter than
+// measured, and asking fewer decode pods.
 func underKnee(fl Fleet, rate float64) bool {
 	knee, ok := valueOf(fl.DecodeKnee())
 	return !ok || rate < knee

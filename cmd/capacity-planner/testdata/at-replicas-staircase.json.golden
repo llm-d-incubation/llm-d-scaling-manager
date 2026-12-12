@@ -231,15 +231,15 @@
           }
         },
         "operating": {
-          "value": 36.247446550207904,
+          "value": 35.82357910299366,
           "unit": "r/s",
-          "outputTokensPerSecond": 7249.042674953164,
-          "binds": "0.85 x fleet knee (scaleUpThreshold)",
+          "outputTokensPerSecond": 7164.274408335446,
+          "binds": "0.85 x decode knee held at its safe edge (scaleUpThreshold)",
           "concurrency": {
             "fleet": {
               "refused": {
                 "reason": "Saturated",
-                "detail": "the mean TTFT is refused as saturated (the KV pull saturates the 2 decode pods at 36.25 r/s (utilization 1.09; the pull's knee 33.18 r/s)): requests queue without bound, so no mean concurrency holds"
+                "detail": "the mean TTFT is refused as saturated (the KV pull saturates the 2 decode pods at 35.82 r/s (utilization 1.08; the pull's knee 33.18 r/s)): requests queue without bound, so no mean concurrency holds"
               }
             },
             "unbounded": true
@@ -794,9 +794,9 @@
       ],
       "verdict": {
         "verdict": "UNDER-PROVISIONED",
-        "summary": "UNDER-PROVISIONED: at the p95 less counting noise load of 41.6 r/s, the fleet runs past its operating point of 36.2 r/s (0.85 of its 42.6 r/s knee); needs 3 prefill + 3 decode (has 2 + 2), 5 decode if the decode knee reads 99% high; the same at f 1 to 1.5 (prefill f 1 assumed at 3 pods).",
+        "summary": "UNDER-PROVISIONED: at the p95 less counting noise load of 41.6 r/s, the fleet runs past its operating point of 35.8 r/s (0.85 of its 42.1 r/s knee); needs 3 prefill + 3 decode (has 2 + 2), 5 decode if the decode knee reads 99% high; the same at f 1 to 1.5 (prefill f 1 assumed at 3 pods).",
         "scope": "fleet",
-        "reason": "2 prefill + 2 decode: 41.64 r/s is above 0.85 x the fleet knee 42.64 r/s = 36.25 r/s; TTFT p90 saturated misses 2000.0 ms; TPOT mean 16.4 ms meets 30.0 ms. Add decode: decode sets the knee",
+        "reason": "2 prefill + 2 decode: 41.64 r/s is above 0.85 x the decode knee held at its safe edge 42.15 r/s = 35.82 r/s; TTFT p90 saturated misses 2000.0 ms; TPOT mean 16.4 ms meets 30.0 ms. Add decode: decode sets the knee",
         "needed": {
           "prefill": 3,
           "decode": 3,
@@ -834,7 +834,7 @@
             "decode": 2,
             "holds": false,
             "known": true,
-            "reason": "41.64 r/s is above 0.85 x the fleet knee 42.64 r/s = 36.25 r/s; TTFT p90 saturated misses 2000.0 ms; TPOT mean 16.4 ms meets 30.0 ms"
+            "reason": "41.64 r/s is above 0.85 x the decode knee held at its safe edge 42.15 r/s = 35.82 r/s; TTFT p90 saturated misses 2000.0 ms; TPOT mean 16.4 ms meets 30.0 ms"
           }
         ]
       },

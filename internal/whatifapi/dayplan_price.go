@@ -58,11 +58,13 @@ type BucketPoint struct {
 	// where Limit falls short of Rate and LimitNoHeadroom reaches it, the
 	// operating-point cap on a knee is what binds.
 	Limit, LimitNoHeadroom Figure
-	// DecodeKnee is decode's knee.
+	// DecodeKnee is decode's knee at its point, as priced: shown, not the
+	// rate the plan holds decode under (its safe edge, underHeldKnee).
 	DecodeKnee Figure
 	// TPOT and TTFT are the latency at Rate at the plan's statistic, nil
 	// where the plan targets none. MeetsTPOT is TPOT at or under its target
-	// below the decode knee, MeetsTTFT TTFT at or under its; each Band the
+	// below the decode knee as the plan holds it (underHeldKnee), MeetsTTFT
+	// TTFT at or under its; each Band the
 	// same at its band's (or span's) low end. Each is true where the plan
 	// targets none.
 	TPOT, TTFT               *Figure
@@ -161,10 +163,10 @@ func (s *daySizing) price(ctx context.Context, i int, kb sizedBucket, n FleetCou
 	pt.DecodeKnee, pt.KneeRefused = figureOf(knee, unitRate, false), refusedFor(knee)
 	// The latency criterion reads the plan's targets (q.sc), not the
 	// group's: a group that dropped a TPOT it could not price still has the
-	// plan's target to meet. A rate at or past the decode knee is no steady
-	// state, whatever a latency read there says.
-	v, kneeOK := valueOf(knee)
-	below := kneeOK && x < v
+	// plan's target to meet. A rate at or past the decode knee, as the plan
+	// holds it (underHeldKnee: its safe edge, not the point shown in
+	// DecodeKnee), is no steady state, whatever a latency read there says.
+	below := underHeldKnee(fl, x)
 	pt.MeetsTPOT, pt.MeetsTPOTBand = below, below
 	if t := q.sc.TPOT; t != nil {
 		mean, pct := fl.TPOTAt(x)
@@ -185,6 +187,16 @@ func (s *daySizing) price(ctx context.Context, i int, kb sizedBucket, n FleetCou
 		pt.MeetsTTFT, pt.MeetsTTFTBand = latencyMeets(r, q.sc.TTFT.Target)
 	}
 	return pt, nil
+}
+
+// underHeldKnee says rate lies under fl's decode knee as the plan sizes
+// decode by it and the planner's fleet limit holds it (Fleet.DecodeHold,
+// heldDecodeLimit): under its safe edge, or the edge of the answer standing
+// in for its refusal, before headroom; never its point. A knee held at no
+// rate above 0 holds no rate under it.
+func underHeldKnee(fl Fleet, rate float64) bool {
+	h := fl.DecodeHold()
+	return h.How != whatif.KneeRefused && h.Answer != nil && h.Edge > 0 && rate < h.Edge
 }
 
 // refusedFor is r's refusal reason (reasonOf), "" where r is answered.

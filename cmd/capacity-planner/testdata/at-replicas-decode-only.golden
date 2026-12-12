@@ -9,20 +9,20 @@ mark = the SLO (TPOT mean 5.0 ms (asked)) at that rate: ok met, MISS missed, MIS
 summary  50%              80%              100%              seen
   load   -/2.5 @15.94 ok  -/3.0 @25.51 ok  -/3.6 @31.88 SAT  -/3.1 @26.88 ok
 verdicts
-  load    NOT JUDGED: decode only: decode alone holds every target at the p95 less counting noise load of 26.9 r/s; no fewer than its 1 decode would hold it; prefill was not sized (the recording learned no fixed prefill latency; --assume-a states one), so this is not a fleet recommendation.
+  load    UNDER-PROVISIONED (decode only): at the p95 less counting noise load of 26.9 r/s, the fleet runs past its operating point of 26.7 r/s (0.85 of its 31.5 r/s knee); needs at least 2 decode (has 1).
 
 shape load: IL 1000 OL 500, prefix hit 0.00 (the load's cycles)
   the load's cycles (the p95's cycles, the p95 and above: 5, cycles 79-83): IL 1000 OL 500, prefix hit 0.00
 utilization at the load judged
   decode        KV fill 0.576 (band top 0.7), slots 57 of 64, wait p 0.070
   prefill       utilization pooled no fixed prefill latency learned, worst pod no fixed prefill latency learned
-  verdict       NOT JUDGED: decode only: decode alone holds every target at the p95 less counting noise load of 26.9 r/s; no fewer than its 1 decode would hold it; prefill was not sized (the recording learned no fixed prefill latency; --assume-a states one), so this is not a fleet recommendation.
+  verdict       UNDER-PROVISIONED (decode only): at the p95 less counting noise load of 26.9 r/s, the fleet runs past its operating point of 26.7 r/s (0.85 of its 31.5 r/s knee); needs at least 2 decode (has 1).
 capacity            req/s     out tok/s   in system   bound by
   prefill knee      no fixed prefill latency learned                        P1 refused a: NoPromptSpread; pass --assume-a for a flagged answer
   decode knee       31.88     15927       unbounded   decode fit top at fill 0.577
                     OUTSIDE VALIDATED REGION (LineNearGate: an input the run did not price)
   fleet knee        31.88     15927       unbounded   decode (prefill not priced)
-  operating (0.85)  27.10     13538       -           0.85 x fleet knee (scaleUpThreshold)
+  operating (0.85)  26.74     13358       -           0.85 x decode knee held at its safe edge (scaleUpThreshold)
   max at SLO        no fixed prefill latency learned                        no fleet rate: the prefill side is not priced, and decode alone does not bound the fleet (slo-to-rate gives none either): P1 refused a: NoPromptSpread; pass --assume-a for a flagged answer
 SLO vs load        r/s    TTFT p50/90 ms                    TPOT mean/p90 ms           e2e mean (sum)                    in system (mean)
   50% of knee      15.94  no fixed prefill latency learned  2.45/TPOT bucket too wide  no fixed prefill latency learned  -
@@ -30,7 +30,7 @@ SLO vs load        r/s    TTFT p50/90 ms                    TPOT mean/p90 ms    
   100% of knee     31.88  no fixed prefill latency learned  3.58/TPOT bucket too wide  no fixed prefill latency learned  unbounded
   load seen (84%)  26.88  no fixed prefill latency learned  3.13/TPOT bucket too wide  no fixed prefill latency learned  -
 checks
-  1 prefill + 1 decode  holds: 26.88 r/s within 0.85 x the fleet knee 31.88 r/s = 27.10 r/s; prefill not priced (no fixed prefill latency learned); TPOT mean 3.1 ms meets 5.0 ms
+  1 prefill + 1 decode  does not hold: 26.88 r/s is above 0.85 x the decode knee held at its safe edge 31.46 r/s = 26.74 r/s; prefill not priced (no fixed prefill latency learned); TPOT mean 3.1 ms meets 5.0 ms
 flags: DecodeOnly; LineNearGate; AssumedShape; BatchBeyondFit; CoarseTPOTBucket; EngineTPOTHistogram; LatencyAtLeast; AnsweredRefusal; RefusedSaturated; MeasuredFillAbovePriced
 
 not validated:

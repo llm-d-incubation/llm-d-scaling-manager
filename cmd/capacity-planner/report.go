@@ -641,6 +641,15 @@ type fleetEval struct {
 	kneeOK        bool
 	prefillPriced bool
 	binds         string
+	// held is the knee the fleet is judged at: the lower of the prefill
+	// knee and decodeHeld, decode's knee as the planner's fleet limit holds
+	// it (fleetRate, holdFor: its safe edge, never its point), prefill's on
+	// a tie as the hold binds only strictly under it; heldBinds names its
+	// role. op, dOp and satKnee read it, not knee, which is shown.
+	// decodeBelowPoint says decode is held under its knee's point.
+	held, decodeHeld float64
+	heldBinds        string
+	decodeBelowPoint bool
 	// ttftAt and tpotAt are the targets' statistics at the load, nil with no
 	// target or no load.
 	ttftAt, tpotAt whatif.Result
@@ -795,42 +804,60 @@ func (r *reporter) evaluateAt(np, nd int, rate float64, words bool) (fleetEval, 
 		e.reason = "the decode knee is not priced: " + refusedText(e.decodeKnee.(whatif.Unanswerable))
 		return e, nil
 	}
+	// Decode is judged at its knee as the fleet's limit holds it (fleetRate,
+	// holdFor): its safe edge, never the point the fleet knee shows; a knee
+	// that holds no fleet under a rate above 0 leaves the fleet unjudged.
+	h := holdOf(sf.DecodeHold())
+	if h.refused != nil || !(h.rate > 0) {
+		why := "decode's knee holds no fleet under a rate above 0"
+		if h.refused != nil {
+			why += ": " + refusedText(*h.refused)
+		}
+		e.kneeOK, e.reason = false, why
+		return e, nil
+	}
+	e.decodeHeld = h.rate
+	e.decodeBelowPoint = !dok || h.rate < dk.Value
+	e.held, e.heldBinds = e.decodeHeld, roleDecodeWord
+	if pok && pk.Value <= e.decodeHeld {
+		e.held, e.heldBinds = pk.Value, rolePrefill
+	}
 	if !(rate > 0) {
 		e.reason = "no load to judge at"
 		return e, nil
 	}
 	var parts []string
 	e.known, e.holds = true, true
-	e.op = r.headroom * e.knee
-	e.satKnee, e.satRole = e.knee, e.binds
-	e.lowerBound = e.binds == rolePrefill && slices.Contains(pk.Flags, whatif.VPLowerBound)
+	e.op = r.headroom * e.held
+	e.satKnee, e.satRole = e.held, e.heldBinds
+	e.lowerBound = e.heldBinds == rolePrefill && slices.Contains(pk.Flags, whatif.VPLowerBound)
 	switch {
-	case e.lowerBound && rate > e.op && rate <= r.headroom*dk.Value:
+	case e.lowerBound && rate > e.op && rate <= r.headroom*e.decodeHeld:
 		// A knee priced from a lower bound of V_P reads low by construction:
 		// a load past it does not show the fleet saturated (#280).
 		e.holds, e.known, e.pastLowerBound = false, false, true
 		past := fmt.Sprintf("past %s x", num(r.headroom))
-		if rate >= e.knee {
-			past = fmt.Sprintf("%.1fx", rate/e.knee)
+		if rate >= e.held {
+			past = fmt.Sprintf("%.1fx", rate/e.held)
 		}
 		parts = append(parts, fmt.Sprintf("%.2f r/s is %s a prefill knee of at least %.2f r/s (V_P is a lower bound): "+
-			"whether the fleet saturates is not priced", rate, past, e.knee))
+			"whether the fleet saturates is not priced", rate, past, e.held))
 	case e.lowerBound && rate > e.op:
 		// Decode's own operating point is crossed too: that is known
 		// whatever V_P is, so the load is judged against decode's knee.
 		e.holds, e.under, e.pastOperating = false, true, true
-		e.satKnee, e.satRole, e.op = dk.Value, roleDecodeWord, r.headroom*dk.Value
-		parts = append(parts, fmt.Sprintf("%.2f r/s is %.1fx the decode knee of %.2f r/s (the prefill knee, priced from a lower bound of V_P, is at least %.2f r/s)",
-			rate, rate/dk.Value, dk.Value, e.knee))
+		e.satKnee, e.satRole, e.op = e.decodeHeld, roleDecodeWord, r.headroom*e.decodeHeld
+		parts = append(parts, fmt.Sprintf("%.2f r/s is %.1fx %s of %.2f r/s (the prefill knee, priced from a lower bound of V_P, is at least %.2f r/s)",
+			rate, rate/e.decodeHeld, e.decodeHeldWords(), e.decodeHeld, e.held))
 	case rate > e.op:
 		e.holds, e.under, e.pastOperating = false, true, true
-		if rate >= e.knee {
-			parts = append(parts, fmt.Sprintf("%.2f r/s is %.1fx the fleet knee of %.2f r/s", rate, rate/e.knee, e.knee))
+		if rate >= e.held {
+			parts = append(parts, fmt.Sprintf("%.2f r/s is %.1fx %s of %.2f r/s", rate, rate/e.held, e.heldWords(), e.held))
 		} else {
-			parts = append(parts, fmt.Sprintf("%.2f r/s is above %s x the fleet knee %.2f r/s = %.2f r/s", rate, num(r.headroom), e.knee, e.op))
+			parts = append(parts, fmt.Sprintf("%.2f r/s is above %s x %s %.2f r/s = %.2f r/s", rate, num(r.headroom), e.heldWords(), e.held, e.op))
 		}
 	default:
-		parts = append(parts, fmt.Sprintf("%.2f r/s within %s x the fleet knee %.2f r/s = %.2f r/s", rate, num(r.headroom), e.knee, e.op))
+		parts = append(parts, fmt.Sprintf("%.2f r/s within %s x %s %.2f r/s = %.2f r/s", rate, num(r.headroom), e.heldWords(), e.held, e.op))
 	}
 	if !e.prefillPriced {
 		parts = append(parts, "prefill not priced ("+reasonOf(e.prefillKnee)+")")
@@ -850,7 +877,7 @@ func (r *reporter) evaluateAt(np, nd int, rate float64, words bool) (fleetEval, 
 	e.known = e.known || e.under
 	e.reason = strings.Join(parts, "; ")
 
-	e.dOp = r.headroom * dk.Value
+	e.dOp = r.headroom * e.decodeHeld
 	e.decodeOK = rate <= e.dOp
 	if r.tpot != nil {
 		met, known := tpotMeets(s.tpot, r.tpot.Seconds)
@@ -865,6 +892,31 @@ func (r *reporter) evaluateAt(np, nd int, rate float64, words bool) (fleetEval, 
 		}
 	}
 	return e, nil
+}
+
+// pointLowerBound says k is a prefill knee priced from a lower bound of V_P
+// (whatif.VPLowerBound).
+func pointLowerBound(k whatif.Result) bool {
+	a, ok := k.(whatif.Answer)
+	return ok && slices.Contains(a.Flags, whatif.VPLowerBound)
+}
+
+// heldWords names the knee e is judged at (held): the fleet knee where it
+// is the knee's point, else the knee decode is held at below its point.
+func (e fleetEval) heldWords() string {
+	if e.heldBinds == roleDecodeWord && e.decodeBelowPoint {
+		return e.decodeHeldWords()
+	}
+	return "the fleet knee"
+}
+
+// decodeHeldWords names decode's knee as the fleet's limit holds it: its
+// point where that is its safe edge, else the edge it is held at.
+func (e fleetEval) decodeHeldWords() string {
+	if e.decodeBelowPoint {
+		return "the decode knee held at its safe edge"
+	}
+	return "the decode knee"
 }
 
 // roleDecodeWord is the decode role as the report names it.
@@ -1030,11 +1082,19 @@ func (r *reporter) capacity(c *whatifapi.ReportLimits, base *servedFleet, ev fle
 	if !ev.prefillPriced {
 		binds = "decode (prefill not priced)"
 	}
+	// The fleet knee is shown at its point; the operating point is headroom
+	// times the knee the fleet is judged at (fleetEval.held), decode's held
+	// at its safe edge where that is the lower.
 	c.FleetKnee = r.rate(whatif.Answer{Value: ev.knee}, ol, binds)
-	c.Operating = r.rate(whatif.Answer{Value: r.headroom * ev.knee}, ol, fmt.Sprintf("%s x fleet knee (%s)", num(r.headroom), r.headroomSource))
+	opBy := fmt.Sprintf("%s x fleet knee (%s)", num(r.headroom), r.headroomSource)
+	if ev.heldBinds == roleDecodeWord && ev.decodeBelowPoint {
+		opBy = fmt.Sprintf("%s x decode knee held at its safe edge (%s)", num(r.headroom), r.headroomSource)
+	}
+	c.Operating = r.rate(whatif.Answer{Value: r.headroom * ev.held}, ol, opBy)
 	// A fleet knee a lower-bound prefill knee sets is at least its rate, and
 	// so is the operating point on it (#280).
-	c.FleetKnee.LowerBound, c.Operating.LowerBound = ev.lowerBound, ev.lowerBound
+	c.FleetKnee.LowerBound = ev.binds == rolePrefill && pointLowerBound(ev.prefillKnee)
+	c.Operating.LowerBound = ev.lowerBound
 	maxRate, binds := r.maxAtSLO(base, ev)
 	r.results = append(r.results, maxRate)
 	c.MaxAtSLO = r.rate(maxRate, ol, binds)
@@ -2363,12 +2423,13 @@ func (r *reporter) targetWords() string {
 // part of it at the load. Brief, the cause leaves out the load it is at.
 func (r *reporter) underWords(e fleetEval) (cause, role, why string) {
 	s := e.slo
-	knee := e.binds + " sets the knee"
+	knee := e.heldBinds + " sets the knee"
 	// Past a lower-bound prefill knee, a load is judged against decode's
-	// (satKnee): the words name that knee, never the lower bound's.
-	sat, satName, its := e.satKnee, "the fleet knee", ""
-	if e.satRole != e.binds {
-		satName, its = "the "+e.satRole+" knee", " "+e.satRole
+	// (satKnee): the words name that knee, never the lower bound's. Either
+	// is the knee as the fleet is held at it (fleetEval.held).
+	sat, satName, its := e.satKnee, e.heldWords(), ""
+	if e.satRole != e.heldBinds {
+		satName, its = e.decodeHeldWords(), " "+e.satRole
 		knee = e.satRole + " sets the knee (the prefill knee rests on a lower bound of V_P)"
 	}
 	switch {
