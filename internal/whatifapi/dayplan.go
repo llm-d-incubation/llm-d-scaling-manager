@@ -953,6 +953,9 @@ func dayQuestionOfRequest(req DayPlanRequest) (*dayQuestion, error) {
 	if t := req.Traffic; t != nil && t.Mix != nil && t.Mix.Latest {
 		return nil, InputErrorf("traffic.mix: \"latest\" is a plan's or a size's; a day plan prices each bucket at its own mix")
 	}
+	if t := req.Traffic; t != nil && t.Mix != nil && t.Mix.Bucket != nil {
+		return nil, InputErrorf("traffic.mix.bucket is a plan's or a size's; a day plan prices each bucket at its own mix")
+	}
 	if t := req.Traffic; t != nil && t.Mix != nil && t.Mix.PrefixHitRate != nil {
 		return nil, InputErrorf("traffic.mix.prefixHitRate: a day plan prices each bucket's prompt as its own cycles read it; state a hit on a plan or a size")
 	}
@@ -1971,12 +1974,7 @@ func (q *dayQuestion) plan(ctx context.Context) (*DayPlanResponse, error) {
 	// grown to hold.
 	var req []float64
 	if withModels && byTTFT {
-		req = make([]float64, len(buckets))
-		for i, b := range buckets {
-			if len(b.samples) > 0 {
-				req[i] = rateOf(b.samples).Mean * cycle * float64(len(b.samples))
-			}
-		}
+		req = bucketRequests(buckets, cycle)
 	}
 	var lo, hi [2]float64
 	// A group is one shape's sizing, shared by the buckets at it. A bucket
@@ -1984,21 +1982,13 @@ func (q *dayQuestion) plan(ctx context.Context) (*DayPlanResponse, error) {
 	// (model, bucketHists.key): buckets whose histograms agree on the 5% grid
 	// share the first one's, as buckets of nearly one observed shape share
 	// their planner's fleets; zero where the window's shape is priced. A
-	// bucket held to its own measured TTFT (bucketAnchor) is grouped by that
-	// anchor too: zero where it keeps the window's. A bucket whose decode is
-	// held to its own measured TPOT (bucketTPOTScale) is grouped by that
-	// scale, and by the R_q it is held to: zero where none is.
-	type anchorKey struct {
-		prefill, decode                         int
-		rate, seconds, prompt, output, computed float64
-		tpotScale, tpotRatio                    float64
-		served                                  whatif.ServedRate
-	}
+	// bucket held to its own measurements is grouped by them too
+	// (dayAnchorKey).
 	type groupKey struct {
 		shape    [2]float64
 		computed float64
 		model    [2]float64
-		anchor   anchorKey
+		anchor   dayAnchorKey
 	}
 	groups := map[groupKey]*dayGroup{}
 	// aggGroups is each aggregated bucket's sizing, one a bucket.
@@ -2055,49 +2045,21 @@ func (q *dayQuestion) plan(ctx context.Context) (*DayPlanResponse, error) {
 		if slices.ContainsFunc(b.samples, func(x SeriesSample) bool { return x.OtherPods > 0 }) {
 			db.Flags = append(db.Flags, FlagOtherVariantsServed)
 		}
-		k := q.k
-		models, model := q.models, [2]float64{}
-		if p, o, h, ok := bucketShape(b.samples); ok {
-			for i, v := range []float64{p, o} {
+		sr := q.bucketShapeOf(buckets, bi, req, db.Requests >= q.minRequests && r.Mean > 0, stated, withModels, byTTFT)
+		k, models, model := sr.k, sr.models, sr.model
+		if sr.shaped {
+			for i, v := range []float64{sr.prompt, sr.output} {
 				if lo[i] == 0 || v < lo[i] {
 					lo[i] = v
 				}
 				hi[i] = max(hi[i], v)
 			}
-			db.Shape.PrefixHitRate = ptr(h)
-			switch {
-			case withModels && db.Requests >= q.minRequests && r.Mean > 0:
-				var hs *bucketHists
-				if byTTFT {
-					var flag string
-					hs, flag = q.modelShapeOf(buckets, req, bi)
-					db.Shape.Model = &hs.shape
-					shapes[flag]++
-					if flag != "" {
-						db.Flags = append(db.Flags, FlagWindowShape, flag)
-						break
-					}
-				}
-				over := b.samples
-				if hs != nil && hs.lengthsOK {
-					// The planner's terms at the shape the model reads: over
-					// the same window.
-					p, o, over = hs.lengths[0], hs.lengths[1], hs.samples
-				}
-				k = withComputed(readShape(k, p, o), over)
-				db.Shape.Source = "bucket"
-				db.Shape.PromptTokens, db.Shape.OutputTokens = ptr(p), ptr(o)
-				models, model = q.models.atBucket(hs), hs.key()
-			case withModels:
-				db.Flags = append(db.Flags, FlagWindowShape)
-			case !stated:
-				k = withComputed(readShape(k, p, o), b.samples)
-				db.Shape.Source = "bucket"
-				db.Shape.PromptTokens, db.Shape.OutputTokens = ptr(p), ptr(o)
-			}
-		} else if !stated {
-			db.Flags = append(db.Flags, FlagWindowShape)
 		}
+		if sr.counted {
+			shapes[sr.modelFlag]++
+		}
+		db.Shape = sr.shape
+		db.Flags = append(db.Flags, sr.flags...)
 		if stated {
 			db.Shape.Source = dayShapeStated
 			if k.PromptTokens > 0 {
@@ -2121,29 +2083,8 @@ func (q *dayQuestion) plan(ctx context.Context) (*DayPlanResponse, error) {
 		if f := ttftSourceFlag(lat[b.samples[len(b.samples)-1].At]); db.MeasuredTTFT != nil && f != "" {
 			db.Flags = appendNew(db.Flags, f)
 		}
-		// A bucket that measured its TTFT is held to it (bucketAnchor); one
-		// that did not keeps the window's latest (inputsEntry.ttftAnchor).
-		var anchor anchorKey
-		if a := bucketAnchor(b.samples, db.MeasuredTTFT, r.Mean, q.k.Headroom); a != nil {
-			k.TTFTAnchor = a
-			anchor = anchorKey{a.At.Prefill, a.At.Decode, a.Rate, a.Seconds, a.At.PromptTokens, a.At.OutputTokens, a.At.PrefillComputedTokens, 0, 0, whatif.ServedRate{}}
-		}
-		// A bucket that measured its TPOT holds decode's to it, at the
-		// decode fleet that ran in it (bucketTPOTScale), and a percentile
-		// asked to the router's R_q there (Knobs.TPOTRatioAnchor), under
-		// the knee where the scale is read.
-		m := q.measuredTPOT(b.samples, lat)
-		if s := q.bucketTPOTScale(b.samples, m, r.Mean, k, models); s > 0 {
-			k.TPOTScale, anchor.tpotScale = s, s
-			if m.ratio > 0 {
-				k.TPOTRatioAnchor, anchor.tpotRatio = m.ratio, m.ratio
-			}
-		}
-		// And its decode knee to the rate that fleet served stably
-		// (bucketServedRate), set after the scale: the scale is read
-		// under the line's own knee.
-		if sv := q.bucketServedRate(b.samples, m); sv.Replicas > 0 {
-			k.DecodeServed, anchor.served = sv, sv
+		k, anchor := q.bucketHeld(k, b.samples, lat, r.Mean, db.MeasuredTTFT, models)
+		if anchor.served.Replicas > 0 {
 			db.Flags = appendNew(db.Flags, FlagDecodeServedFloor)
 		}
 		// The bucket is priced on its share of the budget left: this one,

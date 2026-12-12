@@ -381,7 +381,8 @@ function panelLive(day, bt, win) {
       provided: b.actual || null, controller: c.planned || null, ctlNeeded: c.needed || null, short: c.short || null,
       ctlFrom: own ? "own" : rep ? "replayed" : "", warmUp: !!(rep && b.controllerReplayedWarmUp),
       ctlLat: {ttft: l.ttft || null, tpot: l.tpot || null}, planner: b.needed || null, verdict: b.verdict || "",
-      sizedBy: c.sizedBy || null, paths: c.paths || null, measuredTTFT: b.measuredTTFT != null ? b.measuredTTFT : null};
+      sizedBy: c.sizedBy || null, paths: c.paths || null, measuredTTFT: b.measuredTTFT != null ? b.measuredTTFT : null,
+      start: b.start || null, sizedRate: b.sizedRate != null ? b.sizedRate : null, sizedFor: b.sizedFor || ""};
     const ok = x => x != null && isFinite(x);
     row.lI = ok(lam) && ok(I) ? lam * I : null;
     row.C = ok(row.lI) && ok(h) ? row.lI * h : null;
@@ -901,6 +902,8 @@ function panelTooltip(live, t, o) {
   const shownLines = panelLatLines(live, o.kind, o.stat, o.state, o.at);
   const notes = panelEqualNotes(bucket, "fleet");
   if (bucket && bucket.warmUp) notes.push(PANEL_WARMUP_NOTE);
+  const priced = panelAtRateNote(o.at, bucket);
+  if (priced) notes.push(priced);
   for (const l of panelLinesOffered(live, "lat")) {
     let value = "-";
     if (l.key === "target") value = o.target != null ? panelSec(o.target) : "-";
@@ -920,29 +923,75 @@ function panelTooltip(live, t, o) {
   return {t: bucket ? bucket.t : t, items, notes};
 }
 
+// panelAtRateNote says the rate the lines at Running, Planned and Needed
+// are priced at in bucket (at[bucket.t], panelAtCountRead), or "" where
+// none was priced there.
+function panelAtRateNote(at, bucket) {
+  const figs = at && bucket ? at[bucket.t] : null;
+  const f = figs ? ["running", "planned", "needed"].map(w => figs[w]).find(x => x && x.rate > 0) : null;
+  if (!f) return "";
+  return "at Running, Planned and Needed: priced at " + panelPricedRateWords(f.rate, f.rateFrom, f.mean != null ? f.mean : bucket.lambda) +
+    ", at the bucket's own shape and what it measured, as the day plan prices it";
+}
+
+// panelPricedRate is the rate a bucket's fleets are priced at, and which
+// rate it is: the rate the day plan sized the bucket for (sizedRate,
+// "sized"), so a figure beside Needed is read at the load Needed was sized
+// for; the bucket's mean ("mean") where the day plan sized none. Null
+// where the bucket has neither.
+function panelPricedRate(r) {
+  if (r && r.sizedRate > 0) return {rate: r.sizedRate, from: "sized", stat: r.sizedFor || ""};
+  if (r && r.lambda > 0) return {rate: r.lambda, from: "mean", stat: "mean"};
+  return null;
+}
+
+// panelPricedRateWords names the rate a figure is priced at: its value and
+// which rate it is, beside the bucket's measured mean where they differ.
+function panelPricedRateWords(rate, from, mean) {
+  const r = panelNum(rate, "r/s") + " r/s";
+  if (from !== "sized") return r + ", the bucket's mean";
+  const m = mean > 0 && Math.abs(mean - rate) > 5e-5 ? "; measured mean " + panelNum(mean, "r/s") + " r/s" : "";
+  return r + ", the rate the day plan sized the bucket for" + m;
+}
+
+// panelBucketMix is a plan's mix at a day plan's bucket: the bucket itself
+// ({bucket: start}), which the plan prices as the day plan priced it, at
+// its own shape and held to what it measured (TTFT, decode's TPOT scale
+// and R_q, the rate decode served). Null where the row names no bucket.
+function panelBucketMix(r) {
+  return r && r.start ? {bucket: r.start} : null;
+}
+
 // panelAtCountJobs are the plans the lines at Running, Planned and Needed
-// need: one per distinct fleet, rate and shape, so the three are priced
-// alike and differ only by their count. Planned is priced where it is not
-// Running's (where it is, the line at Running says the same), and Needed
-// where it is neither. Each job lists the buckets it prices (uses: {t,
-// which}).
+// need: one per distinct fleet, rate and bucket, so the three are priced
+// alike, as the day plan priced the bucket, and differ only by their
+// count. Each is priced at the rate the bucket was sized for
+// (panelPricedRate) and at the bucket itself (panelBucketMix): at the
+// bucket's mean and stated lengths the plan held none of what the bucket
+// measured, and priced the fleet Needed was sized on as missing the SLO
+// the day plan said it met. Planned is priced where it is not Running's
+// (where it is, the line at Running says the same), and Needed where it is
+// neither. Each job lists the buckets it prices (uses: {t, which}).
 function panelAtCountJobs(live, hasPrefill) {
   const jobs = new Map();
   for (const r of live.traffic) {
     if (!(r.lambda > 0)) continue;
+    const priced = panelPricedRate(r);
     for (const which of ["running", "planned", "needed"]) {
       const f = r[which];
       if (!f || (which !== "running" && panelSameCount(f, r.running, "fleet"))) continue;
       if (which === "needed" && panelSameCount(f, r.planned, "fleet")) continue;
       const fleet = hasPrefill ? {prefill: f.prefill, decode: f.decode} : {decode: f.decode};
       if (!(fleet.decode >= 1) || (hasPrefill && !(fleet.prefill >= 1))) continue;
-      const rate = Math.round(r.lambda * 1e4) / 1e4;
-      const mix = {};
-      if (r.I > 0) mix.promptTokens = Math.round(r.I);
-      if (r.O > 0) mix.outputTokens = Math.max(1, Math.round(r.O));
-      if (r.h != null && isFinite(r.h)) mix.prefixHitRate = Math.round(r.h * 1000) / 1000;
+      const rate = Math.round(priced.rate * 1e4) / 1e4;
+      let mix = panelBucketMix(r);
+      if (!mix) {
+        mix = {};
+        if (r.I > 0) mix.promptTokens = Math.round(r.I);
+        if (r.O > 0) mix.outputTokens = Math.max(1, Math.round(r.O));
+      }
       const key = JSON.stringify([fleet, rate, mix]);
-      if (!jobs.has(key)) jobs.set(key, {key, fleet, rate, mix, uses: []});
+      if (!jobs.has(key)) jobs.set(key, {key, fleet, rate, rateFrom: priced.from, mean: r.lambda, mix, uses: []});
       jobs.get(key).uses.push({t: r.t, which});
     }
   }
@@ -950,10 +999,12 @@ function panelAtCountJobs(live, hasPrefill) {
 }
 
 // panelAtCountRequest is job's plan: base (a plan request with no fleet or
-// traffic of its own) at the job's fleet, rate and shape.
+// traffic of its own) at the job's fleet, rate and mix. A bucket's mix
+// stands alone: it states no length beside it.
 function panelAtCountRequest(base, job) {
   const traffic = Object.assign({}, base.traffic || {}, {classes: {critical: {rate: job.rate}}});
-  if (Object.keys(job.mix).length) traffic.mix = Object.assign({}, (base.traffic && base.traffic.mix) || {}, job.mix);
+  if (job.mix.bucket) traffic.mix = job.mix;
+  else if (Object.keys(job.mix).length) traffic.mix = Object.assign({}, (base.traffic && base.traffic.mix) || {}, job.mix);
   return Object.assign({}, base, {fleet: job.fleet, traffic});
 }
 
@@ -970,14 +1021,16 @@ function panelAtCountRequest(base, job) {
 async function panelAtCountRead(o) {
   const at = {};
   const cache = o.cache || null;
-  const toFig = plan => ({ttft: plan.ttft && plan.ttft.line ? plan.ttft.line.atRate.figure : null, tpot: plan.tpot ? plan.tpot.atRate.figure : null});
+  // Each figure carries the rate it was priced at, and which rate that is.
+  const toFig = job => plan => ({ttft: plan.ttft && plan.ttft.line ? plan.ttft.line.atRate.figure : null, tpot: plan.tpot ? plan.tpot.atRate.figure : null,
+    rate: job.rate, rateFrom: job.rateFrom || "", mean: job.mean != null ? job.mean : null});
   let next = 0;
   const run = async () => {
     while (next < o.jobs.length) {
       const job = o.jobs[next++];
       let p = cache ? cache.get(job.key) : null;
       if (!p) {
-        p = Promise.resolve().then(() => o.ask("POST", "v1/plan", panelAtCountRequest(o.base, job), o.signal)).then(toFig);
+        p = Promise.resolve().then(() => o.ask("POST", "v1/plan", panelAtCountRequest(o.base, job), o.signal)).then(toFig(job));
         if (cache) {
           cache.set(job.key, p);
           p.catch(() => { if (cache.get(job.key) === p) cache.delete(job.key); });
@@ -1591,11 +1644,11 @@ function panelReplayProgress(replay) {
 
 // panelGridRequest is the plan of one candidate fleet at a rate: base (a
 // plan request with no fleet or rate of its own) at the candidate's
-// replicas and the rate, at the latest complete bucket's mix ("latest"):
-// the rate is that bucket's, so is the shape, as the day plan prices the
-// bucket and the check its step. Where base states a mix, it stands.
-function panelGridRequest(base, cand, rate, hasPrefill) {
-  const traffic = Object.assign({mix: "latest"}, base.traffic || {}, {classes: {critical: {rate}}});
+// replicas and the rate, at mix: the live point's bucket (panelBucketMix),
+// priced as the day plan priced it, else the latest complete bucket's mix
+// ("latest"). Where base states a mix, it stands.
+function panelGridRequest(base, cand, rate, hasPrefill, mix) {
+  const traffic = Object.assign({mix: mix || "latest"}, base.traffic || {}, {classes: {critical: {rate}}});
   return Object.assign({}, base, {fleet: hasPrefill ? {prefill: cand.fleet.prefill, decode: cand.fleet.decode} : {decode: cand.fleet.decode},
     traffic});
 }
@@ -1690,13 +1743,16 @@ function panelGridKey(live, hasPrefill) {
   const last = live ? panelGridLast(live) : null;
   if (!last) return "none";
   return panelGridFleets(last.provided, last.suggested, hasPrefill, live.controller ? last.planner : null)
-    .map(c => c.key + "=" + c.labels.join("+")).join(";") + "@" + last.lambda;
+    .map(c => c.key + "=" + c.labels.join("+")).join(";") + "@" + panelPricedRate(last).rate + "@" + (last.start || "");
 }
 
 // panelReadGrid prices each candidate fleet of live at its latest
-// bucket's rate (o as panelReadLive's), drawing each row as it lands;
-// the grid it hands o.grid says its key (panelGridKey) and, once every
-// row is priced, done. It returns false where it stopped.
+// bucket's priced rate (panelPricedRate: the rate the day plan sized it
+// for) and at that bucket (panelBucketMix), as the day plan priced it (o
+// as panelReadLive's), drawing each row as it lands; the grid it hands
+// o.grid says its key (panelGridKey), the rate and which rate it is
+// (rateFrom, mean), and, once every row is priced, done. It returns false
+// where it stopped.
 async function panelReadGrid(o, live) {
   const key = panelGridKey(live, o.hasPrefill);
   const last = panelGridLast(live);
@@ -1704,6 +1760,8 @@ async function panelReadGrid(o, live) {
     o.grid({rate: null, rows: [], key, done: true});
     return true;
   }
+  const priced = panelPricedRate(last), mix = panelBucketMix(last);
+  const rate = Math.round(priced.rate * 1e4) / 1e4;
   const rows = [];
   const cands = panelGridFleets(last.provided, last.suggested, o.hasPrefill, live.controller ? last.planner : null);
   const shape = {cut: cands.cut, total: cands.total, budget: cands.budget};
@@ -1713,14 +1771,14 @@ async function panelReadGrid(o, live) {
   for (let i = 0; i < cands.length; i++) {
     const cand = cands[i];
     try {
-      const p = await o.ask("POST", "v1/plan", panelGridRequest(o.planBase, cand, last.lambda, o.hasPrefill));
+      const p = await o.ask("POST", "v1/plan", panelGridRequest(o.planBase, cand, rate, o.hasPrefill, mix));
       if (!o.current()) return false;
-      rows.push(Object.assign(panelGridRow(cand, p, last.lambda, o.ctx), {plan: p}));
+      rows.push(Object.assign(panelGridRow(cand, p, rate, o.ctx), {plan: p}));
     } catch (e) {
       if (!o.current()) return false;
       rows.push({cand, error: e.message});
     }
-    o.grid(Object.assign({rate: last.lambda, rows, at: last, key, done: i === cands.length - 1}, shape));
+    o.grid(Object.assign({rate, rateFrom: priced.from, mean: last.lambda, rows, at: last, key, done: i === cands.length - 1}, shape));
   }
   return true;
 }

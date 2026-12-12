@@ -1031,6 +1031,69 @@ await section("same fit at every count", async () => {
     pts("check").size);
 });
 
+// 10c. A bucket priced as the day plan prices it. The day plan sizes each
+// bucket at the rate it was sized for (sizedRate), at its own shape, held
+// to what it measured there; the lines at Running, Planned and Needed, the
+// candidate grid, the Headroom card and the What-if start priced it at the
+// bucket's mean, at stated lengths netted by the decode rows' hit, and held
+// to none of it. On a live window the day plan said Needed 4/3 carried 7.84
+// r/s at 16:20, sized for 6.84; the plan of 4/3 at the mean 6.02 and the
+// stated lengths said 0.72. Each now asks the bucket itself ({bucket:
+// start}) at the sized rate, and says the rate.
+await section("a bucket priced as the day plan prices it", async () => {
+  const b = (start, mean, sized, needed, actual, I, O, h) => ({start, samples: 20, requests: 1800, rate: {mean}, sizedFor: "p95-modulation", sizedRate: sized,
+    status: "sized", shape: {source: "bucket", promptTokens: I, outputTokens: O, prefixHitRate: h}, needed, actual, limit: {value: 7.84}, hadLimit: {value: 6.51}});
+  const day = {step: 300, buckets: [
+    b("2026-12-12T16:15:00Z", 6.289, 6.628, {prefill: 4, decode: 16}, {prefill: 4, decode: 10}, 99038.6, 937.3, 0.9374),
+    b("2026-12-12T16:20:00Z", 6.0222, 6.8384, {prefill: 4, decode: 3}, {prefill: 5, decode: 10}, 97335.16, 886.61, 0.9139)]};
+  const lv = panelLive(day, {steps: []}, {I: 112998, O: 900, h: 0.946});
+  const js = panelAtCountJobs(lv, true);
+  const bodies = [];
+  const at = await panelAtCountRead({jobs: js, base: {inputsId: "x"}, width: 2, current: () => true,
+    ask: async (m, path, body) => { bodies.push(body); return {ttft: {line: {atRate: {figure: {value: 1}}}}, tpot: {atRate: {figure: {value: 0.01}}}}; }});
+  const at1620 = bodies.filter(x => x.traffic.mix && x.traffic.mix.bucket === "2026-12-12T16:20:00Z");
+  check("bucket: every at-count plan asks the day plan's bucket, no stated length or hit beside it", bodies.length === js.length && bodies.length > 0 &&
+    bodies.every(x => x.traffic.mix && x.traffic.mix.bucket && Object.keys(x.traffic.mix).length === 1), JSON.stringify(bodies.map(x => x.traffic.mix)));
+  check("bucket: 16:20 is priced at Running and Needed", at1620.length === 2 && at1620.some(x => x.fleet.prefill === 4 && x.fleet.decode === 3),
+    JSON.stringify(at1620.map(x => x.fleet)));
+  check("bucket: at the rate the day plan sized it for, not the mean", at1620.length > 0 && at1620.every(x => x.traffic.classes.critical.rate === 6.8384),
+    JSON.stringify(at1620.map(x => x.traffic.classes.critical.rate)));
+  const t1620 = Date.parse("2026-12-12T16:20:00Z") / 1000;
+  // No controller here: Planned is the planner's, Needed with it.
+  const fig = at[t1620] && at[t1620].planned;
+  check("bucket: each figure carries the rate it was priced at", fig && fig.rate === 6.8384 && fig.rateFrom === "sized", JSON.stringify(fig));
+  const tip = panelTooltip(lv, t1620, {chart: "lat", kind: "tpot", stat: "mean", at, state: panelLineState(panelChoosePreset("all")), target: 0.011});
+  const said = (tip.notes || []).join(" | ");
+  check("bucket: the tooltip says the rate and which it is", /priced at 6\.84 r\/s, the rate the day plan sized the bucket for; measured mean 6\.02 r\/s/.test(said), said);
+
+  // The candidate grid and the Headroom card: the live point's bucket at
+  // its sized rate.
+  const asked = [];
+  let grid = null;
+  await fn(ctx, "panelReadGrid")({ask: async (m, path, body) => { asked.push(body); return {ttft: {statistic: "p90", line: {atRate: {figure: {value: 1}}}},
+    tpot: {statistic: "mean", atRate: {figure: {value: 0.01}}}, limits: {fleet: {value: 7.84}}}; },
+  planBase: {inputsId: "x"}, hasPrefill: true, ctx: {}, current: () => true, grid: g => { grid = g; }}, lv);
+  check("bucket: the grid asks the live point's bucket at its sized rate", asked.length > 0 &&
+    asked.every(x => x.traffic.mix && x.traffic.mix.bucket === "2026-12-12T16:20:00Z" && x.traffic.classes.critical.rate === 6.8384),
+    JSON.stringify(asked.map(x => [x.traffic.mix, x.traffic.classes.critical.rate])));
+  check("bucket: the grid says the rate it priced at", grid && grid.rate === 6.8384 && grid.rateFrom === "sized", grid && JSON.stringify({rate: grid.rate, from: grid.rateFrom}));
+  const cards = pvKpis(lv, {ttftStat: "p90", ttftT: 3, tpotStat: "mean", tpotT: 0.011}, {}, grid, true) || [];
+  const head = cards.find(c => c.label === "Headroom") || {};
+  check("bucket: Headroom is over the sized rate, and says so", head.value === "+15" && /over 6\.84 r\/s, the rate the day plan sized the bucket for/.test(head.note || ""),
+    JSON.stringify(head));
+
+  // What-if starts at the bucket: the bucket itself, not the output
+  // length alone beside the window's prompt and hit.
+  const wiIn = {inputsId: "x", fleet: {prefill: {replicas: 5}, decode: {replicas: 10}},
+    observed: {promptTokens: {value: 112998}, prefixHitRate: {value: 0.946}, outputTokens: {value: 900}}};
+  const wi = pvWiStart(lv, wiIn);
+  const mix0 = pvWiMix(wi, wiIn);
+  check("bucket: What-if sends the start bucket from the start", mix0 && mix0.bucket === "2026-12-12T16:20:00Z" && Object.keys(mix0).length === 1, JSON.stringify(mix0));
+  const moved = Object.assign({}, wi, {v: Object.assign({}, wi.v, {O: wi.v.O * 2})});
+  const mix1 = pvWiMix(moved, wiIn);
+  check("bucket: a moved length is stated, not the bucket", mix1 && !mix1.bucket && mix1.outputTokens === Math.round(wi.v.O * 2), JSON.stringify(mix1));
+});
+
 // 11. The latency at Planned and at Needed: a job asked once, however many
 // day plans ask it, and the plans of a superseded SLO cut off on the wire.
 await section("at-count reads", async () => {

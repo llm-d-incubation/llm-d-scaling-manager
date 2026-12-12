@@ -164,6 +164,14 @@ func (s *Server) size(ctx context.Context, req SizeRequest) ([]byte, error) {
 		k = e.latestShape(k)
 	}
 	k.TTFTAnchor = e.ttftAnchor(k.TTFTPercentile, sc.TTFT.Target, k.Headroom)
+	models := e.models()
+	if at := sc.Mix.Bucket; at != nil {
+		// A day plan's bucket: its shape, its models and what it measured,
+		// as the day plan prices it.
+		if k, models, _, err = e.heldAtBucket(sc, k, *at); err != nil {
+			return nil, err
+		}
+	}
 	// Spare hashes only when asked, so that a size with none keeps the id it
 	// had before spares were asked of it.
 	id := contentID("size", struct {
@@ -195,7 +203,7 @@ func (s *Server) size(ctx context.Context, req SizeRequest) ([]byte, error) {
 			if s.onSearch != nil {
 				s.onSearch()
 			}
-			z := &sizer{e: e, sc: sc, k: k, rate: *sc.Rate, bound: bound, low: on == SizeOnLow, models: e.models(),
+			z := &sizer{e: e, sc: sc, k: k, rate: *sc.Rate, bound: bound, low: on == SizeOnLow, models: models,
 				seen: map[FleetCounts]sizeEval{}, plain: map[FleetCounts]sizeEval{}}
 			if found, err = z.search(ctx); err != nil {
 				return nil, err

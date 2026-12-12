@@ -694,9 +694,13 @@ function pvKpis(live, slo, ctx, grid, hasPrefill) {
     if (none) {
       cards.push({label: "Headroom", value: "no figure", unit: "", note: none});
     } else if (L.value != null) {
-      const head = (L.value / at.lambda - 1) * 100;
+      // Over the rate the grid priced the fleet at: the rate the day plan
+      // sized the live point's bucket for, as Needed was sized.
+      const rate = grid.rate > 0 ? grid.rate : at.lambda;
+      const head = (L.value / rate - 1) * 100;
       cards.push({label: "Headroom", value: (L.rel ? L.rel + " " : "") + (head >= 0 ? "+" : "") + head.toFixed(0), unit: "%", tone: head >= 0 ? "" : "bad",
-        note: "serves up to " + panelLimitWords(L) + " at the SLO, " + panelLimitBinding(lim, L) + (L.fallback ? " · " + L.note : "")});
+        note: "serves up to " + panelLimitWords(L) + " at the SLO, " + panelLimitBinding(lim, L) + " · over " +
+          panelPricedRateWords(rate, grid.rate > 0 ? grid.rateFrom : "mean", at.lambda) + (L.fallback ? " · " + L.note : "")});
     } else {
       cards.push({label: "Headroom", value: "no figure", unit: "", note: L.note});
     }
@@ -940,6 +944,7 @@ function pvWiStart(live, inputs) {
   const v = {lambda: at && at.lambda > 0 ? at.lambda : 1, I: I > 0 ? I : 1000, h: h != null ? Math.min(h, 0.99) : 0, O: O > 0 ? O : 200};
   const live0 = Object.assign({}, v);
   return {v, live: live0, liveFleet: Object.assign({}, fleet), fleet, locks: {lambda: false, I: false, h: false, O: true}, touched: {},
+    start: at && at.start ? at.start : null,
     last: null, anchor: null, anchorKey: null, limits: panelTieLimits(v), ttftAxis: "U", tpotAxis: "G", from: pvPointWords(at, live),
     note: h == null ? "h: the source states no prefix hit; 0 is assumed until moved" : "", moved: false};
 }
@@ -961,10 +966,15 @@ function pvPointWords(at, live) {
   return "the bucket " + hhmm(at.t) + "–" + hhmm(at.t + live.step) + " UTC, " + which;
 }
 
-// pvWiMix is the plan's mix from the sliders: the output length where it
-// moved off the source's own, the prompt and the hit where they were moved
-// (panelTieMix).
+// pvWiMix is the plan's mix from the sliders. Until a length or the hit
+// moves off the start bucket's, the start bucket itself (panelBucketMix),
+// which the plan prices as the day plan priced it: its prompt, hit and
+// output, and what it measured. Sending only the output length priced the
+// window's prompt and hit beside the bucket's shown. Once one moves: the
+// output length where it moved off the source's own, the prompt and the
+// hit where they were moved (panelTieMix).
 function pvWiMix(wi, inputs) {
+  if (wi.start && !wi.touched.I && !wi.touched.h && !(Math.abs(wi.v.O - wi.live.O) >= 0.5)) return {bucket: wi.start};
   const mix = {};
   const o = inputs.observed && inputs.observed.outputTokens ? inputs.observed.outputTokens.value : null;
   if (o == null || Math.abs(wi.v.O - o) >= 0.5) mix.outputTokens = Math.max(1, Math.round(wi.v.O));
@@ -1214,7 +1224,8 @@ function pvAssume(wi, req) {
   const sentLen = mix.promptTokens != null || mix.outputTokens != null;
   const lens = "(input " + (mix.promptTokens != null ? panelFixed(mix.promptTokens, 0) : "as measured") +
     ", output " + (mix.outputTokens != null ? panelFixed(mix.outputTokens, 0) : "as measured") + " tok/req)";
-  const a = (moved ? "lengths stated " + lens : sentLen ? "lengths from the start bucket " + lens : "lengths as measured") +
+  const a = (mix.bucket ? "lengths, hit and what was measured from the start bucket (" + mix.bucket + "), as the day plan prices it" :
+    moved ? "lengths stated " + lens : sentLen ? "lengths from the start bucket " + lens : "lengths as measured") +
     "; spreads as measured (prompt length distribution, per-request hit, output length): only the means move" +
     (wi.touched.h ? "; hit " + mix.prefixHitRate + " stated (traffic.mix.prefixHitRate), sent with the prompt it nets" : "") + ".";
   const sent = "rate " + req.traffic.classes.critical.rate + " r/s, fleet " + JSON.stringify(req.fleet) + ", mix " +
@@ -2061,7 +2072,7 @@ function pvRenderGrid() {
   const named = Object.assign({}, g, {rows: g.rows.filter(r => r.cand.labels.length)});
   const rows = pvGridRows(named, pv.slo, foot);
   const cut = panelGridCutWords(g), going = panelGridProgressWords(g);
-  box.innerHTML = (going ? `<p class="chartnote" id="pvgridprogress">${esc(going)}</p>` : "") + `<table class="ptab small"><caption class="chartnote">each fleet at ${esc(panelNum(g.rate, "r/s"))} r/s, the latest bucket's rate · ` +
+  box.innerHTML = (going ? `<p class="chartnote" id="pvgridprogress">${esc(going)}</p>` : "") + `<table class="ptab small"><caption class="chartnote">each fleet at ${esc(panelPricedRateWords(g.rate, g.rateFrom, g.mean))}, at the latest bucket as the day plan prices it · ` +
     `priced by the planner; the controller's own grid is ${esc(PANEL_NOT_ON_SOURCE)}</caption>` +
     `<thead><tr><th>Replicas P / D</th><th>TTFT ${esc(pv.slo.ttftStat)}</th><th>TPOT ${esc(pv.slo.tpotStat)}</th><th>Max r/s at SLO</th><th>Verdict</th></tr></thead><tbody>` +
     rows.map(r => r.error ? `<tr><td>${esc(r.fleet)}</td><td colspan="4">${esc(r.error)}</td></tr>` :

@@ -706,6 +706,11 @@ func (s *servedState) fleetAtImbalance(k whatifapi.Knobs, fixedF float64) (*serv
 	set := func(name string) { f.set[name] = true }
 	if k.PromptTokens > 0 {
 		f.inputTokens, f.inputTokensRead = k.PromptTokens, k.PromptTokensRead
+		// No flag states it: the request's mix, or the source's own cycles.
+		f.inputTokensWords = requestMixWords
+		if k.PromptTokensRead {
+			f.inputTokensWords = readPromptWords
+		}
 		set("assume-input-tokens")
 	}
 	f.prefixHit, f.prefixHitRead = k.PrefixHit, k.PrefixHitRead

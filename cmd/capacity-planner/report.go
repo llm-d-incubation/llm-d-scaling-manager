@@ -46,6 +46,15 @@ const decodeOnly whatif.Flag = "DecodeOnly"
 // the assumed words (ttft.go); the report says --shape in its place.
 const assumeInputTokensWords = "(--assume-input-tokens)"
 
+// requestMixWords and readPromptWords name where the API's prompt came
+// from in the assumed words: a mix the request stated, or a whole prompt
+// read from the source's own cycles (whatifapi.Knobs.PromptTokensRead: a
+// day plan's bucket, a backtest's step). No flag states either.
+const (
+	requestMixWords = "(request mix)"
+	readPromptWords = "(read from the source's cycles)"
+)
+
 // maxPromptTailQ is the highest TTFT percentile priced without the flag on an
 // assumed or clamped prompt spread: p95, the highest the SLO analyzer's
 // targets are judged at on the goldens.
@@ -314,7 +323,10 @@ func (r *reporter) shapeReport(ctx context.Context, np, nd int) (whatifapi.Repor
 	r.shapeLoad(&rs)
 	for _, w := range r.assumed {
 		// A stated shape is priced as --assume-input-tokens prices a prompt.
-		rs.Assumed = append(rs.Assumed, strings.ReplaceAll(w, assumeInputTokensWords, "(--shape)"))
+		for _, from := range []string{assumeInputTokensWords, requestMixWords, readPromptWords} {
+			w = strings.ReplaceAll(w, from, "(--shape)")
+		}
+		rs.Assumed = append(rs.Assumed, w)
 	}
 	if rs.Assumed == nil {
 		rs.Assumed = []string{}

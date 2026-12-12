@@ -401,11 +401,3 @@ func (m *experimentalModels) markLimit(fl Fleet, k Knobs, f Figure) Figure {
 	}
 	return m.tpot.mark(k, 0, markExtrapolatedRate(fl, f))
 }
-
-// modelFleet is fl with the experimental models e was resolved with.
-func (e *inputsEntry) modelFleet(fl Fleet, k Knobs) Fleet { return e.models().fleet(fl, k) }
-
-// markLimit is experimentalModels.markLimit with e's models.
-func (e *inputsEntry) markLimit(fl Fleet, k Knobs, f Figure) Figure {
-	return e.models().markLimit(fl, k, f)
-}

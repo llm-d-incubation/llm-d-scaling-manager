@@ -142,6 +142,9 @@ type answerFlags struct {
 	// day plan's bucket, a backtest's step), not stated
 	// (whatifapi.Knobs.PromptTokensRead).
 	inputTokensRead bool
+	// inputTokensWords names where inputTokens came from in the assumed
+	// words; empty is the flag, assumeInputTokensWords.
+	inputTokensWords string
 	// prefixHit is a stated prefix-cache hit rate, nil the measured one (a
 	// report shape, at-replicas --shape).
 	prefixHit *float64

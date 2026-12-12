@@ -1045,6 +1045,16 @@ func imbalanceAt(ps *learnreplay.PrefillState, pods int) (f float64, assumed boo
 	return min(float64(pods), max(whatif.ImbalanceFloor, base)), true, shapeAssumed
 }
 
+// promptWords names where a stated prompt came from in the assumed words:
+// the flag, else the request's mix or the source's cycles it was read
+// from (answerFlags.inputTokensWords).
+func (f *answerFlags) promptWords() string {
+	if f.inputTokensWords != "" {
+		return f.inputTokensWords
+	}
+	return assumeInputTokensWords
+}
+
 // prefillShape is the prompt: --assume-input-tokens, else what the prefill
 // pods computed, else the decode variant's effective prompt; and its spread
 // and the KV transfer per token. The transfer is read at the measured prompt,
@@ -1061,7 +1071,7 @@ func (f *answerFlags) prefillShape(pf *pricedFleet, ps *learnreplay.PrefillState
 		p.PromptTokens, p.PromptHitRate = pf.effectivePrompt(f.inputTokens)
 		p.WholePromptTokens = f.inputTokens
 		pf.in.PromptSource = shapeAssumed
-		pf.assume("prompt %s tokens "+assumeInputTokensWords, num(round(p.PromptTokens)))
+		pf.assume("prompt %s tokens "+f.promptWords(), num(round(p.PromptTokens)))
 		if hit, replaced, ok := pf.netByComputedHit(); ok {
 			pf.assume("prompt netted by the prefill pods' computed-token hit %.3f, not the prefix-cache hit %.3f", hit, replaced)
 			if pf.loadShapeRead() {

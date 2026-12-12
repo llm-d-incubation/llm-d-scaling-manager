@@ -226,7 +226,14 @@ func (sc *Scenario) traffic(t *Traffic) error {
 	if m := t.Mix; m != nil && m.Latest {
 		sc.Mix = Mix{Observed: true, Latest: true}
 	}
-	if m := t.Mix; m != nil && !m.Observed {
+	if m := t.Mix; m != nil && m.Bucket != nil {
+		if m.PromptTokens != 0 || m.OutputTokens != 0 || m.PrefixHitRate != nil {
+			return InputErrorf("traffic.mix.bucket: a bucket's mix is its own cycles'; give the bucket or stated lengths, not both")
+		}
+		at := m.Bucket.UTC()
+		sc.Mix = Mix{Observed: true, Bucket: &at}
+	}
+	if m := t.Mix; m != nil && !m.Observed && m.Bucket == nil {
 		for _, l := range []struct {
 			name string
 			x    float64

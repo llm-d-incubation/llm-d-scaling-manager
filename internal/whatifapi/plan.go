@@ -476,6 +476,11 @@ type planner struct {
 	sc    Scenario
 	flags map[string][]string
 	order []string
+	// models are the experimental models the plan prices with: e's own,
+	// or those at a day plan's bucket (Mix.Bucket), which modelsKey then
+	// names in the curves' and the limits' cache keys.
+	models    *experimentalModels
+	modelsKey string
 }
 
 // note records that the flags of f qualify the figure at path.
@@ -498,7 +503,7 @@ func (p *planner) note(path string, f Figure) Figure {
 // curves is the fleet's curve set at k, from the cache or priced, one pricing
 // per key at a time; a set whose pricing ctx stopped is not cached.
 func (p *planner) curves(ctx context.Context, k Knobs, fl Fleet) (*curveSet, error) {
-	key := curveKey(p.e.id, k, p.sc.TPOT != nil)
+	key := curveKey(p.cacheID(), k, p.sc.TPOT != nil)
 	if cs, ok := p.s.curves.get(key); ok {
 		return cs, nil
 	}
@@ -529,7 +534,7 @@ type limitEntry struct {
 	plusOne [2][3]whatif.Result
 	// plusOneExtrapolated says each step's fleet limit is one the
 	// experimental TTFT or TPOT model set past the highest load served
-	// (inputsEntry.markLimit).
+	// (experimentalModels.markLimit).
 	plusOneExtrapolated [2]bool
 	// buckets is each bucket line's rate at its target, with the view asked.
 	buckets map[string]whatif.Result
@@ -546,7 +551,7 @@ func (p *planner) limits(ctx context.Context, k Knobs, fl Fleet) (*limitEntry, e
 		Headroom float64
 		Views    ViewRequest
 		Edges    []int `json:",omitempty"`
-	}{curveKey(p.e.id, k, sc.TPOT != nil), sc.TTFT, sc.TPOT, sc.Headroom, sc.Views, sc.BucketEdges})
+	}{curveKey(p.cacheID(), k, sc.TPOT != nil), sc.TTFT, sc.TPOT, sc.Headroom, sc.Views, sc.BucketEdges})
 	if le, ok := p.s.limits.get(key); ok {
 		return le, nil
 	}
@@ -583,11 +588,11 @@ func (p *planner) priceLimits(ctx context.Context, k Knobs, fl Fleet) (*limitEnt
 		if err != nil {
 			return nil, err
 		}
-		more = p.e.modelFleet(more, kk)
+		more = p.models.fleet(more, kk)
 		d, pr, f := more.PlainLimits(sc.TTFT.Target, tpot, sc.Headroom)
 		f = refusedLimit(f)
 		le.plusOne[i] = [3]whatif.Result{d, pr, f}
-		le.plusOneExtrapolated[i] = p.e.markLimit(more, kk, figureOf(f, unitRate, false)).Extrapolated
+		le.plusOneExtrapolated[i] = p.models.markLimit(more, kk, figureOf(f, unitRate, false)).Extrapolated
 	}
 	if sc.Views.AllTrafficPerBucket {
 		le.buckets = map[string]whatif.Result{}
@@ -655,6 +660,14 @@ func (p *planner) plan(ctx context.Context) (*PlanResponse, error) {
 		k = p.e.latestShape(k)
 	}
 	k.TTFTAnchor = p.e.ttftAnchor(k.TTFTPercentile, sc.TTFT.Target, k.Headroom)
+	p.models, p.modelsKey = p.e.models(), ""
+	if at := sc.Mix.Bucket; at != nil {
+		// A day plan's bucket: its shape, its models and what it measured,
+		// as the day plan prices it.
+		if k, p.models, p.modelsKey, err = p.e.heldAtBucket(sc, k, *at); err != nil {
+			return nil, err
+		}
+	}
 	fl, err := fleetFor(ctx, p.e.pricer, k)
 	if err != nil {
 		return nil, err
@@ -662,7 +675,7 @@ func (p *planner) plan(ctx context.Context) (*PlanResponse, error) {
 	// The experimental TTFT model, where the source was resolved with one,
 	// prices the TTFT curve and point A; every other figure is the
 	// planner's.
-	fl = p.e.modelFleet(fl, k)
+	fl = p.models.fleet(fl, k)
 	cs, err := p.curves(ctx, k, fl)
 	if err != nil {
 		return nil, err
@@ -722,7 +735,7 @@ func (p *planner) plan(ctx context.Context) (*PlanResponse, error) {
 
 	out := &PlanResponse{SchemaVersion: SchemaVersion, WhatifSchema: p.s.whatifSchema, InputsID: p.e.id, Banner: banner, Scenario: sc}
 	markers := cs.markers(sc.Headroom)
-	out.TTFT = TTFTView{Statistic: sc.TTFT.Statistic, Markers: p.markers("ttft.markers", markers), Model: p.e.ttftModel.view(fl, k)}
+	out.TTFT = TTFTView{Statistic: sc.TTFT.Statistic, Markers: p.markers("ttft.markers", markers), Model: p.ttftModel().view(fl, k)}
 	at, notes := fl.TTFTPoint(rate)
 	out.TTFT.Line = p.line("ttft.line", Line{Bucket: SemanticsMix, Semantics: SemanticsMix, Target: sc.TTFT.Target}, cs, at, ls.Prefill, rate)
 	out.TTFT.Line.AtRate.Figure = markExtrapolated(fl, rate, out.TTFT.Line.AtRate.Figure)
@@ -736,7 +749,7 @@ func (p *planner) plan(ctx context.Context) (*PlanResponse, error) {
 		// The experimental TPOT model, where the source was resolved with
 		// one, prices the percentile; a figure it prices past the highest
 		// load measured is marked.
-		tm := p.e.tpotModel
+		tm := p.tpotModel()
 		tv := &TPOTView{Statistic: sc.TPOT.Statistic, Target: sc.TPOT.Target, Floor: p.note("tpot.floor", cs.tpotFloor),
 			Curve: p.points("tpot.curve", tm.markPoints(k, cs.tpot)), Markers: Markers{DecodeKnee: markers.DecodeKnee},
 			Model: tm.view(fl, k)}
@@ -760,10 +773,10 @@ func (p *planner) plan(ctx context.Context) (*PlanResponse, error) {
 	out.Limits.Fleet.WithoutHeadroom = markExtrapolatedRate(fl, out.Limits.Fleet.WithoutHeadroom)
 	// So is one the experimental TPOT model set.
 	if d := out.Limits.Decode; d != nil {
-		*d = p.e.tpotModel.mark(k, 0, *d)
+		*d = p.tpotModel().mark(k, 0, *d)
 	}
-	out.Limits.Fleet.Figure = p.e.tpotModel.mark(k, 0, out.Limits.Fleet.Figure)
-	out.Limits.Fleet.WithoutHeadroom = p.e.tpotModel.mark(k, 0, out.Limits.Fleet.WithoutHeadroom)
+	out.Limits.Fleet.Figure = p.tpotModel().mark(k, 0, out.Limits.Fleet.Figure)
+	out.Limits.Fleet.WithoutHeadroom = p.tpotModel().mark(k, 0, out.Limits.Fleet.WithoutHeadroom)
 	validatePlan(out, k, fl.Class(), cs, rate)
 	if p.s.estimates {
 		p.estimate(out, k, rate, cs.kneeShare(rate))
@@ -800,7 +813,7 @@ func (p *planner) meanFleet(k Knobs, fl Fleet) (Fleet, error) {
 	if err != nil {
 		return nil, err
 	}
-	return p.e.ttftModel.fleet(mean, k), nil
+	return p.ttftModel().fleet(mean, k), nil
 }
 
 // saturatedAt says rate is at or past the lower knee, where requests queue
@@ -1102,4 +1115,31 @@ func validatePlan(out *PlanResponse, k Knobs, c whatif.FigureClass, cs *curveSet
 	}
 	lim.Fleet.Figure = validateRate(lim.Fleet.Figure, q, c, knee)
 	lim.Fleet.WithoutHeadroom = validateRate(lim.Fleet.WithoutHeadroom, q, c, knee)
+}
+
+// cacheID is the inputs id the plan's curves and limits are cached under:
+// e's, with the models at a day plan's bucket named beside it.
+func (p *planner) cacheID() string {
+	if p.modelsKey == "" {
+		return p.e.id
+	}
+	return p.e.id + "|" + p.modelsKey
+}
+
+// ttftModel is the experimental TTFT model the plan prices with, nil for
+// none.
+func (p *planner) ttftModel() *mainMixture {
+	if p.models == nil {
+		return nil
+	}
+	return p.models.ttft
+}
+
+// tpotModel is the experimental TPOT model the plan prices with, nil for
+// none.
+func (p *planner) tpotModel() *mainTPOT {
+	if p.models == nil {
+		return nil
+	}
+	return p.models.tpot
 }
