@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
 )
@@ -231,7 +232,22 @@ func (sc *Scenario) traffic(t *Traffic) error {
 			return InputErrorf("traffic.mix.bucket: a bucket's mix is its own cycles'; give the bucket or stated lengths, not both")
 		}
 		at := m.Bucket.UTC()
-		sc.Mix = Mix{Observed: true, Bucket: &at}
+		step := ""
+		if m.Step != "" {
+			d, err := time.ParseDuration(m.Step)
+			if err != nil || d < minDayPlanStep || d > maxDayPlanStep {
+				return InputErrorf("traffic.mix.step %q, want the day plan's step, a duration from %s to %s", m.Step, minDayPlanStep, maxDayPlanStep)
+			}
+			// One spelling per step, AnchorStep as none, so that a plan's id
+			// does not hang on how the step was written.
+			if d != AnchorStep {
+				step = d.String()
+			}
+		}
+		sc.Mix = Mix{Observed: true, Bucket: &at, Step: step}
+	}
+	if m := t.Mix; m != nil && m.Bucket == nil && m.Step != "" {
+		return InputErrorf("traffic.mix.step: a step names the day plan a bucket is one of; give it beside traffic.mix.bucket")
 	}
 	if m := t.Mix; m != nil && !m.Observed && m.Bucket == nil {
 		for _, l := range []struct {

@@ -131,8 +131,8 @@ func (q *dayQuestion) bucketHeld(k Knobs, samples []SeriesSample, lat map[time.T
 	return k, anchor
 }
 
-// heldAtBucket is k priced as a day plan at AnchorStep prices its bucket
-// starting at start (Mix.Bucket): at the bucket's own shape, with the
+// heldAtBucket is k priced as a day plan at step prices its bucket
+// starting at start (Mix.Bucket, Mix.bucketStep): at the bucket's own shape, with the
 // models at it (bucketShapeOf), and held to what the bucket measured
 // (bucketHeld), each read as the day plan reads it, so a plan of a fleet at
 // that bucket prices the figure the day plan priced there. sc and k are
@@ -140,8 +140,8 @@ func (q *dayQuestion) bucketHeld(k Knobs, samples []SeriesSample, lat map[time.T
 // that measured none keeps. It returns the models that price the bucket
 // and, where they are not e's own, the key that names them (bucketHists.key);
 // an InputError where no bucket of the window starts at start.
-func (e *inputsEntry) heldAtBucket(sc Scenario, k Knobs, start time.Time) (Knobs, *experimentalModels, string, error) {
-	buckets := bucketize(e.series, AnchorStep)
+func (e *inputsEntry) heldAtBucket(sc Scenario, k Knobs, start time.Time, step time.Duration) (Knobs, *experimentalModels, string, error) {
+	buckets := bucketize(e.series, step)
 	bi := -1
 	for i, b := range buckets {
 		if b.start.Equal(start) {
@@ -154,9 +154,9 @@ func (e *inputsEntry) heldAtBucket(sc Scenario, k Knobs, start time.Time) (Knobs
 			return k, nil, "", InputErrorf("traffic.mix.bucket %s: the inputs hold no cycle", start.UTC().Format(time.RFC3339))
 		}
 		return k, nil, "", InputErrorf("traffic.mix.bucket %s: no %s bucket with cycles starts there; the window's run from %s to %s",
-			start.UTC().Format(time.RFC3339), AnchorStep, buckets[0].start.Format(time.RFC3339), buckets[len(buckets)-1].start.Format(time.RFC3339))
+			start.UTC().Format(time.RFC3339), step, buckets[0].start.Format(time.RFC3339), buckets[len(buckets)-1].start.Format(time.RFC3339))
 	}
-	q := &dayQuestion{models: e.models(), e: e, sc: sc, k: k, step: AnchorStep, sizeFor: SizeForP95Modulation, minRequests: DefaultMinRequests}
+	q := &dayQuestion{models: e.models(), e: e, sc: sc, k: k, step: step, sizeFor: SizeForP95Modulation, minRequests: DefaultMinRequests}
 	b := buckets[bi]
 	r := rateOf(b.samples)
 	cycle := sampleStep(e.series, q.step).Seconds()

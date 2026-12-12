@@ -168,7 +168,7 @@ func (s *Server) size(ctx context.Context, req SizeRequest) ([]byte, error) {
 	if at := sc.Mix.Bucket; at != nil {
 		// A day plan's bucket: its shape, its models and what it measured,
 		// as the day plan prices it.
-		if k, models, _, err = e.heldAtBucket(sc, k, *at); err != nil {
+		if k, models, _, err = e.heldAtBucket(sc, k, *at, sc.Mix.bucketStep()); err != nil {
 			return nil, err
 		}
 	}

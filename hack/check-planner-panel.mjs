@@ -1101,6 +1101,23 @@ await section("a bucket priced as the day plan prices it", async () => {
   const moved = Object.assign({}, wi, {v: Object.assign({}, wi.v, {O: wi.v.O * 2})});
   const mix1 = pvWiMix(moved, wiIn);
   check("bucket: a moved length is stated, not the bucket", mix1 && !mix1.bucket && mix1.outputTokens === Math.round(wi.v.O * 2), JSON.stringify(mix1));
+
+  // The planner tab's day plan runs at the step picked (#daystep): its
+  // bucket is the day plan's at that step, so the step goes beside it. Sent
+  // alone, the server read the 5m bucket starting there: a 1h plan priced
+  // its first five minutes, a 1m plan's 16:21 matched no bucket.
+  const hourly = panelLive(Object.assign({}, day, {step: 3600, buckets: [b("2026-12-12T16:00:00Z", 6.0222, 6.8384, {prefill: 4, decode: 3},
+    {prefill: 5, decode: 10}, 97335.16, 886.61, 0.9139)]}), {steps: []}, {I: 112998, O: 900, h: 0.946});
+  const hj = panelAtCountJobs(hourly, true);
+  check("bucket step: an hourly day plan's at-count plans send the hour", hj.length > 0 &&
+    hj.every(j => j.mix.bucket === "2026-12-12T16:00:00Z" && j.mix.step === "3600s"), JSON.stringify(hj.map(j => j.mix)));
+  const hAsked = [];
+  await fn(ctx, "panelReadGrid")({ask: async (m, path, body) => { hAsked.push(body); return {ttft: {statistic: "p90", line: {atRate: {figure: {value: 1}}}},
+    tpot: {statistic: "mean", atRate: {figure: {value: 0.01}}}, limits: {fleet: {value: 7.84}}}; },
+  planBase: {inputsId: "x"}, hasPrefill: true, ctx: {}, current: () => true, grid: () => {}}, hourly);
+  check("bucket step: the grid of an hourly day plan sends the hour", hAsked.length > 0 &&
+    hAsked.every(x => x.traffic.mix.bucket === "2026-12-12T16:00:00Z" && x.traffic.mix.step === "3600s"), JSON.stringify(hAsked.map(x => x.traffic.mix)));
+  check("bucket step: a 5m day plan sends the bucket alone", js.every(j => !("step" in j.mix)), JSON.stringify(js.map(j => j.mix)));
 });
 
 // 10d. A figure the fallback priced is marked a fallback even where the

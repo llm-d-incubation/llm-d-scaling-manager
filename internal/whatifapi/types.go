@@ -952,21 +952,34 @@ type ClassRate struct {
 // check price, where "observed" is the whole window's. A plan and a size
 // take it; a day plan refuses it.
 //
-// {"bucket": T} is the day plan's bucket at AnchorStep starting at T,
-// priced as the day plan prices it (inputsEntry.heldAtBucket): at that
-// bucket's own shape, and held to the TTFT, TPOT and served rate measured
-// in it. A plan of the fleet a day plan sized for a bucket then prices the
-// limit the day plan sized it on. It states no length beside it. A plan
-// and a size take it; a day plan refuses it.
+// {"bucket": T, "step": S} is the day plan's bucket at step S (AnchorStep
+// where absent) starting at T, priced as the day plan at that step prices
+// it (inputsEntry.heldAtBucket): at that bucket's own shape, and held to
+// the TTFT, TPOT and served rate measured in it. A plan of the fleet a day
+// plan sized for a bucket then prices the limit the day plan sized it on.
+// It states no length beside it. A plan and a size take it; a day plan
+// refuses it.
 type Mix struct {
 	Observed bool `json:"-"`
 	// Latest is "latest": Observed, at the latest complete bucket.
 	Latest bool `json:"-"`
 	// Bucket is {"bucket": T}: Observed, at the bucket starting at T.
-	Bucket        *time.Time `json:"bucket,omitempty"`
-	PromptTokens  float64    `json:"promptTokens,omitempty"`
-	OutputTokens  float64    `json:"outputTokens,omitempty"`
-	PrefixHitRate *float64   `json:"prefixHitRate,omitempty"`
+	Bucket *time.Time `json:"bucket,omitempty"`
+	// Step is the step of the day plan Bucket is one of, beside Bucket
+	// only; empty is AnchorStep.
+	Step          string   `json:"step,omitempty"`
+	PromptTokens  float64  `json:"promptTokens,omitempty"`
+	OutputTokens  float64  `json:"outputTokens,omitempty"`
+	PrefixHitRate *float64 `json:"prefixHitRate,omitempty"`
+}
+
+// bucketStep is the step Bucket is cut at: Step, else AnchorStep. Step was
+// checked where the scenario was read (Scenario.traffic).
+func (m Mix) bucketStep() time.Duration {
+	if d, err := time.ParseDuration(m.Step); err == nil && d > 0 {
+		return d
+	}
+	return AnchorStep
 }
 
 // stated reports whether m states anything: a length or a hit.
@@ -1014,7 +1027,8 @@ func (m Mix) MarshalJSON() ([]byte, error) {
 	if m.Bucket != nil {
 		return json.Marshal(struct {
 			Bucket time.Time `json:"bucket"`
-		}{m.Bucket.UTC()})
+			Step   string    `json:"step,omitempty"`
+		}{m.Bucket.UTC(), m.Step})
 	}
 	if !m.stated() {
 		return json.Marshal(mixObserved)

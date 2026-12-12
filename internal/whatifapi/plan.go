@@ -664,7 +664,7 @@ func (p *planner) plan(ctx context.Context) (*PlanResponse, error) {
 	if at := sc.Mix.Bucket; at != nil {
 		// A day plan's bucket: its shape, its models and what it measured,
 		// as the day plan prices it.
-		if k, p.models, p.modelsKey, err = p.e.heldAtBucket(sc, k, *at); err != nil {
+		if k, p.models, p.modelsKey, err = p.e.heldAtBucket(sc, k, *at, sc.Mix.bucketStep()); err != nil {
 			return nil, err
 		}
 	}

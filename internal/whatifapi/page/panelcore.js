@@ -982,9 +982,13 @@ function panelPricedRateWords(rate, from, mean) {
 // panelBucketMix is a plan's mix at a day plan's bucket: the bucket itself
 // ({bucket: start}), which the plan prices as the day plan priced it, at
 // its own shape and held to what it measured (TTFT, decode's TPOT scale
-// and R_q, the rate decode served). Null where the row names no bucket.
-function panelBucketMix(r) {
-  return r && r.start ? {bucket: r.start} : null;
+// and R_q, the rate decode served). step is the day plan's step, seconds
+// (live.step): the bucket is the day plan's at that step, so a step other
+// than the server's 5m default is sent beside it. Null where the row names
+// no bucket.
+function panelBucketMix(r, step) {
+  if (!r || !r.start) return null;
+  return step > 0 && step !== 300 ? {bucket: r.start, step: step + "s"} : {bucket: r.start};
 }
 
 // panelAtCountJobs are the plans the lines at Running, Planned and Needed
@@ -1009,7 +1013,7 @@ function panelAtCountJobs(live, hasPrefill) {
       const fleet = hasPrefill ? {prefill: f.prefill, decode: f.decode} : {decode: f.decode};
       if (!(fleet.decode >= 1) || (hasPrefill && !(fleet.prefill >= 1))) continue;
       const rate = Math.round(priced.rate * 1e4) / 1e4;
-      let mix = panelBucketMix(r);
+      let mix = panelBucketMix(r, live.step);
       if (!mix) {
         mix = {};
         if (r.I > 0) mix.promptTokens = Math.round(r.I);
@@ -1785,7 +1789,7 @@ async function panelReadGrid(o, live) {
     o.grid({rate: null, rows: [], key, done: true});
     return true;
   }
-  const priced = panelPricedRate(last), mix = panelBucketMix(last);
+  const priced = panelPricedRate(last), mix = panelBucketMix(last, live.step);
   const rate = Math.round(priced.rate * 1e4) / 1e4;
   const rows = [];
   const cands = panelGridFleets(last.provided, last.suggested, o.hasPrefill, live.controller ? last.planner : null);
