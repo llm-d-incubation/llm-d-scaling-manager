@@ -116,9 +116,36 @@ const boundTargetNearFloor = "target-near-floor"
 // capacity, the KV it holds at the planner's fill, or 0 where the fill does
 // not price it; and heldBy, the boundBy naming why the k1/k2 path stands
 // where the fill would have priced it, "" otherwise.
+//
+// atMost says capacity is a ceiling on the k1/k2 figure, not a figure in
+// its place: the knee's point priced it, its safe edge was not read
+// (kneeEdgeUnread). The replica is priced at the stricter of the two
+// (withPlannerFill), and its demand is charged at the peak.
 type plannerFillPrice struct {
 	capacity int64
 	heldBy   string
+	atMost   bool
+}
+
+// withPlannerFill is the replica's effective capacity and boundBy once
+// planner is applied to the k1/k2 figure (effective, named bound) under
+// k1: the planner's figure in its place, never above k1; with
+// planner.atMost the lower of the two; with no figure, the k1/k2 figure,
+// named by the guard that held it there where one did. pricedAtFill says
+// the planner's figure set the capacity.
+func withPlannerFill(k1, effective int64, bound string, planner plannerFillPrice) (capacity int64, by string, pricedAtFill bool) {
+	switch {
+	case planner.capacity > 0 && planner.atMost:
+		if planner.capacity < effective {
+			return planner.capacity, boundPlannerFill, true
+		}
+		return effective, bound, false
+	case planner.capacity > 0:
+		return min(k1, planner.capacity), boundPlannerFill, true
+	case planner.heldBy != "":
+		return effective, planner.heldBy, false
+	}
+	return effective, bound, false
 }
 
 // decodePlannerPrice is decodePlannerCapacity, held at k1/k2 for a variant
@@ -130,6 +157,8 @@ func (c *cycle) decodePlannerPrice(rm domain.ReplicaMetrics, kvReq, outputTokens
 	switch {
 	case tokens > 0 && c.fillHeld[rm.VariantName]:
 		return plannerFillPrice{heldBy: boundK2RecentSaturation}
+	case tokens > 0 && c.fillRefusal == kneeEdgeUnread:
+		return plannerFillPrice{capacity: tokens, atMost: true}
 	case c.fillRefusal == whatif.TargetNearFloor:
 		return plannerFillPrice{heldBy: boundTargetNearFloor}
 	case tokens == 0 && c.fillApplies(rm, params) && c.fillCapUnresolved(rm.VariantName, params):
@@ -301,7 +330,8 @@ func fillSaturationHorizon(variantTimeout time.Duration) time.Duration {
 //
 // c.fillRefusal is left the reason the planner's reader refused the fill
 // for rm, where it did, "" otherwise: decodePlannerPrice names a target
-// near the floor from it.
+// near the floor from it, and reads kneeEdgeUnread, which comes with a
+// figure, as a ceiling on k1/k2.
 func (c *cycle) decodePlannerCapacity(rm domain.ReplicaMetrics, kvReq, outputTokens float64, params *capacity.EngineParams) int64 {
 	c.fillRefusal = ""
 	if !c.fillApplies(rm, params) || c.fillCapUnresolved(rm.VariantName, params) {
@@ -349,8 +379,10 @@ func (c *cycle) decodePlannerCapacity(rm domain.ReplicaMetrics, kvReq, outputTok
 		}
 	}
 	fill, scale, refused := plannerFill(d, c.tpotMeanTarget(rm, kvReq, outputTokens, params), headroom)
-	if refused != "" {
-		c.fillRefusal = refused
+	// A knee whose edge was not read (kneeEdgeUnread) prices its point,
+	// which decodePlannerPrice makes a ceiling on k1/k2.
+	c.fillRefusal = refused
+	if refused != "" && refused != kneeEdgeUnread {
 		return 0
 	}
 	now := rm.KvUsageForITL()
@@ -448,7 +480,9 @@ func fillDecode(line itl.Model, cfg *config.ScalingPolicy, capacityTokens, kvReq
 // past the knee itself at a headroom of 1.
 //
 // refused is the reader's reason where it refused, or noFill where it
-// answered no fill in (0, 1]; "" where it priced one.
+// answered no fill in (0, 1]; "" where it priced one. kneeEdgeUnread comes
+// with a fill and scale: the knee's edge was not read, and the figure is a
+// ceiling on k1/k2 only (kneeEdgeShare).
 func plannerFill(d whatif.Decode, tpot, headroom float64) (fill, scale float64, refused whatif.Reason) {
 	if !(headroom > 0 && headroom <= 1) {
 		headroom = 1
@@ -474,9 +508,20 @@ func plannerFill(d whatif.Decode, tpot, headroom float64) (fill, scale float64, 
 	if !isAnswer || !(point.Basis.Fill > 0) || point.Basis.Fill > 1 {
 		return 0, 0, noFill
 	}
-	share, ok := kneeEdgeShare(d, point)
-	if !ok {
-		return 0, 0, noFill
+	share, why := kneeEdgeShare(d, point)
+	switch why {
+	case "":
+	case kneeEdgeUnread:
+		// No edge to hold at: the stricter of the figures the reader
+		// gave, the target's rate as RateForTPOT capped it at headroom x
+		// the point, or the point, priced as a ceiling on k1/k2 only
+		// (plannerFillPrice.atMost), never in its place.
+		if asked && !slices.Contains(target.Basis.BoundBy, whatif.BoundOperatingPoint) {
+			return target.Basis.Fill, 1 / headroom, kneeEdgeUnread
+		}
+		return point.Basis.Fill, 1, kneeEdgeUnread
+	default:
+		return 0, 0, why
 	}
 	if asked && !slices.Contains(target.Basis.BoundBy, whatif.BoundOperatingPoint) &&
 		!(target.Value > headroom*point.Value*share) {
@@ -500,24 +545,38 @@ func plannerFill(d whatif.Decode, tpot, headroom float64) (fill, scale float64, 
 // knee at the resampled band's safe edge (whatif.KneeEdge); the
 // controller keeps no resamples, and the line's error is the spread it
 // reads. Held at the point, decode was sized at a knee no reading
-// supports below it, too few replicas. 1 with no error read; ok is false
-// where the raised line prices no knee under the point.
-func kneeEdgeShare(d whatif.Decode, point whatif.Answer) (share float64, ok bool) {
+// supports below it, too few replicas.
+//
+// The share is 1 with no error read (0 or less). why is noFill for an
+// error that is NaN or infinite, or a point at no finite positive rate:
+// no line prices that, and the k1/k2 path stands. It is kneeEdgeUnread
+// where the raised line prices no knee while the point does (a raised B
+// on the default intercept, say): plannerFill then prices the point as a
+// ceiling on k1/k2, not in its place.
+func kneeEdgeShare(d whatif.Decode, point whatif.Answer) (share float64, why whatif.Reason) {
 	e := d.FloorError
-	if !(e > 0) || math.IsInf(e, 0) {
-		return 1, true
+	if math.IsNaN(e) || math.IsInf(e, 0) || !whatif.FinitePositive(point.Value) {
+		return 0, noFill
+	}
+	if !(e > 0) {
+		return 1, ""
 	}
 	up := d
 	up.Line.B += e
 	edge, isAnswer := whatif.KneeRate(up).(whatif.Answer)
-	if !isAnswer || !(edge.Value > 0) || !(point.Value > 0) || math.IsInf(point.Value, 0) {
-		return 0, false
+	if !isAnswer || !whatif.FinitePositive(edge.Value) {
+		return 0, kneeEdgeUnread
 	}
-	return min(edge.Value/point.Value, 1), true
+	return min(edge.Value/point.Value, 1), ""
 }
 
 // noFill is plannerFill's refusal of an answer with no fill in (0, 1].
 const noFill whatif.Reason = "NoFill"
+
+// kneeEdgeUnread is plannerFill's reason where the knee's point prices and
+// its safe edge does not (kneeEdgeShare): the fill it returns beside it is
+// a ceiling on the k1/k2 figure, never a figure in its place.
+const kneeEdgeUnread whatif.Reason = "KneeEdgeUnread"
 
 // SwitchDecodeFillMeanKV is the replay switch that charges a decode replica
 // priced at the planner's fill (SwitchDecodeAtPlannerFill) the KV it holds on

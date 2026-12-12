@@ -118,8 +118,10 @@ func (a *SaturationAnalyzer) computeReplicaCapacity(
 	}
 	// Where the planner's fill prices the replica, SwitchDecodeFillMeanKV
 	// charges the KV it holds on the minute's mean, as the fill is read
-	// (decodeMeanKVDemand). The saturation tests and k2 keep the peak.
-	if planner.capacity > 0 && a.decodeFillMeanKV {
+	// (decodeMeanKVDemand). The saturation tests and k2 keep the peak, and
+	// so does a replica whose fill is a ceiling only (atMost): the k1/k2
+	// figure it may stand beside is priced against the peak.
+	if planner.capacity > 0 && !planner.atMost && a.decodeFillMeanKV {
 		residentDemand = decodeMeanKVDemand(rm, residentDemand)
 	}
 	// SwitchDecodeDemandAtRunning charges a decode replica its running
@@ -539,14 +541,9 @@ func (a *SaturationAnalyzer) computeReplicaCapacity(
 	// below, and the row's ComputeBoundCapacity, are unchanged.
 	// A guard that held the replica at k1/k2 (k2-recent-saturation) changes
 	// only the boundBy, so the line says why the fill did not price it.
-	pricedAtFill := planner.capacity > 0
-	switch {
-	case pricedAtFill:
-		effectiveCapacity = min(k1, planner.capacity)
-		bound = boundPlannerFill
-	case planner.heldBy != "":
-		bound = planner.heldBy
-	}
+	// A fill that is a ceiling only prices the replica where it is the
+	// lower (withPlannerFill).
+	effectiveCapacity, bound, pricedAtFill := withPlannerFill(k1, effectiveCapacity, bound, planner)
 	// Per-replica, per-cycle diagnostics: two lines per replica per optimize
 	// cycle, the highest-volume logging in the controller, so they sit at
 	// perReplicaLogLevel, one above the shipped verbosity (replica_log.go).
