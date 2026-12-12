@@ -56,7 +56,20 @@ const (
 )
 
 // RefusedReason is the flag naming the refusal an answer stands in for.
-func RefusedReason(r Reason) Flag { return Flag("Refused" + string(r)) }
+func RefusedReason(r Reason) Flag { return Flag(refusedPrefix + string(r)) }
+
+// refusedPrefix is what RefusedReason writes before a reason.
+const refusedPrefix = "Refused"
+
+// ReasonOf is the reason f names where f is a RefusedReason flag; ok is
+// false for any other flag.
+func ReasonOf(f Flag) (r Reason, ok bool) {
+	s, ok := strings.CutPrefix(string(f), refusedPrefix)
+	if !ok || s == "" {
+		return "", false
+	}
+	return Reason(s), true
+}
 
 // Stands reports whether a refusal for r stands with always answer on: an
 // input error (InvalidInput) or a question shape the model does not answer
@@ -154,14 +167,15 @@ func KneeRefusal(k Result) (u Unanswerable, ok bool) {
 }
 
 // refusalAnswered is the refusal a, flagged AnsweredRefusal, was answered
-// for (AnswerRefused): its reason from the last Refused<Reason> flag
-// (NoCapacity with none), and the flags the answer added taken off.
+// for (AnswerRefused): its reason from the last RefusedReason flag
+// (ReasonOf; NoCapacity with none), and the flags the answer added taken
+// off.
 func refusalAnswered(a Answer) Unanswerable {
 	u := Unanswerable{Reason: NoCapacity, Detail: "the knee is answered in place of a refusal: its safe edge is not known"}
 	reason := Flag("")
 	for _, f := range a.Flags {
-		if r, ok := strings.CutPrefix(string(f), "Refused"); ok && r != "" {
-			u.Reason, reason = Reason(r), f
+		if r, ok := ReasonOf(f); ok {
+			u.Reason, reason = r, f
 		}
 	}
 	for _, f := range a.Flags {

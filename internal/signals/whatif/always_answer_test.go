@@ -125,6 +125,40 @@ func TestKneeEdge_OneRuleForEveryKnee(t *testing.T) {
 	assert.ElementsMatch(t, []Flag{BelowFittedBand, AnsweredRefusal, RefusedReason(PinnedDefaultB), AtLeastFromKnee}, r.Answer.Flags)
 }
 
+// ReasonOf reads back the reason RefusedReason writes, for every reason;
+// an answer standing in for a refusal (AnswerRefused) carries exactly one
+// such flag, naming its refusal, and KneeRefusal reads that refusal back.
+// No other flag names a reason.
+func TestReasonOf_RoundTripsEveryReason(t *testing.T) {
+	for _, r := range everyReason {
+		got, ok := ReasonOf(RefusedReason(r))
+		assert.True(t, ok, r)
+		assert.Equal(t, r, got)
+		if Stands(r) {
+			continue
+		}
+		for _, atLeast := range []float64{0, 12} {
+			a, ok := AnswerRefused(Unanswerable{Reason: r, Flags: []Flag{BelowFittedBand}}, atLeast, false).(Answer)
+			require.True(t, ok, r)
+			var named []Reason
+			for _, f := range a.Flags {
+				if x, ok := ReasonOf(f); ok {
+					named = append(named, x)
+				}
+			}
+			assert.Equal(t, []Reason{r}, named, "%s: %v", r, a.Flags)
+			u, refused := KneeRefusal(a)
+			assert.True(t, refused, r)
+			assert.Equal(t, r, u.Reason, "%v", a.Flags)
+			assert.Equal(t, []Flag{BelowFittedBand}, u.Flags, "%s: the stand-in's flags taken off", r)
+		}
+	}
+	for _, f := range []Flag{"Refused", AnsweredRefusal, NothingKnown, AtLeastFromKnee, SLOBelowFloor, BelowFittedBand, "refusedSaturated"} {
+		_, ok := ReasonOf(f)
+		assert.False(t, ok, f)
+	}
+}
+
 // A KneeHow nobody set is a refusal, never a knee known: a zero reading
 // holds no fleet. Each value names itself, an unknown one by its number.
 func TestKneeHow_ZeroIsRefusedAndEachNamesItself(t *testing.T) {
