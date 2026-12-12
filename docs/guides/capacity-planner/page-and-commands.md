@@ -357,19 +357,27 @@ when the controller did not say.
 | Line | Style | What it is |
 | --- | --- | --- |
 | Measured | solid | what the router measured, at the SLO's statistic |
-| predicted at Running | dashed | the planner's prediction at the replicas that ran |
+| planner's check (part of the window) | grey dotted | the planner's check: fitted on part of the window and compared with what was measured |
+| ± band of the check | shaded | the band of the planner's check |
+| predicted at Running | dashed | the planner priced at the replicas that ran |
 | predicted at Planned | dotted blue | the planner priced at Planned |
 | predicted at Needed | light dotted | the planner priced at Needed |
-| ± band | shaded | the band of the prediction at Running |
 | controller predicted | dashed amber | the controller's own prediction, at the running replicas |
 | Target | red | the SLO target, with its slider |
+
+The predictions at Running, Planned and Needed come from one plan each, at
+the bucket's rate and lengths, on the same fit and statistic. So they differ
+only by the replica count, and fewer replicas never read a faster latency.
+The planner's check is a separate line: it is fitted on part of the window
+to test the model against what was measured.
 
 Where two counts are the same, their predictions are the same too, so only
 one line is drawn: at Running = Planned you see the line at Running only.
 
 **Presets.** Three buttons above the charts:
 
-- **Check the model**: measured against the prediction at Running.
+- **Check the model**: measured against the planner's check and the
+  prediction at Running.
 - **Act on it** (the default): Running, Planned, measured, the prediction at
   Running and at Planned, the controller's prediction where the source
   records it (even where the planner prices nothing), and the target.

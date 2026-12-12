@@ -442,17 +442,22 @@ function panelSuggestedLabel(live) { return live && live.controller ? PANEL_SUGG
 // today's count (predicted at Running), dotted is the model at the
 // controller's count (predicted at Planned), and Needed, the count before
 // the share and limits, is light dotted on both charts. Planned is the
-// solid accent line.
+// solid accent line. The three predictions at a count are one plan each
+// (POST /v1/plan, panelAtCountRead): one fit, model, statistic and load,
+// so only the count differs between them. The planner's check (POST
+// /v1/backtest) is fitted on part of the window and judged against what
+// was measured: its own line, with its band, never drawn as a count's.
 const PANEL_LINES = [
   {key: "running", chart: "rep", label: "Running", cls: "ln-running"},
   {key: "planned", chart: "rep", label: "Planned", cls: "ln-planned"},
   {key: "needed", chart: "rep", label: "Needed", cls: "ln-needed"},
   {key: "planner", chart: "rep", label: "planner's figure", cls: "ln-planner"},
   {key: "measured", chart: "lat", label: "Measured", cls: "ln-measured"},
+  {key: "check", chart: "lat", label: "planner's check (part of the window)", cls: "ln-check"},
   {key: "atRunning", chart: "lat", label: "predicted at Running", cls: "ln-atrunning"},
   {key: "atPlanned", chart: "lat", label: "predicted at Planned", cls: "ln-atplanned"},
   {key: "atNeeded", chart: "lat", label: "predicted at Needed", cls: "ln-needed"},
-  {key: "band", chart: "lat", label: "± band", cls: "ln-band"},
+  {key: "band", chart: "lat", label: "± band of the check", cls: "ln-band"},
   {key: "controllerLat", chart: "lat", label: "controller predicted", cls: "ln-ctl"},
   {key: "target", chart: "lat", label: "Target", cls: "ln-target"},
 ];
@@ -466,9 +471,10 @@ const PANEL_LINES = [
 // left when the planner prices nothing. The planner's figure is on
 // auto where the controller's counts are drawn: shown once the viewer sets
 // an SLO the controller is not configured for (live.sloSet), so both
-// figures stand side by side, each labelled by its source.
+// figures stand side by side, each labelled by its source. Checking the
+// model draws the planner's check beside what was measured.
 const PANEL_PRESETS = {
-  check: {label: "Check the model", on: ["running", "measured", "atRunning", "controllerLat", "target"], auto: ["planner"]},
+  check: {label: "Check the model", on: ["running", "measured", "check", "atRunning", "controllerLat", "target"], auto: ["planner"]},
   act: {label: "Act on it", on: ["running", "planned", "measured", "atRunning", "atPlanned", "controllerLat", "target"], auto: ["needed", "atNeeded", "planner"]},
   all: {label: "Everything", on: PANEL_LINES.map(l => l.key), auto: []},
 };
@@ -810,7 +816,7 @@ function panelFigValue(f) {
 }
 
 // panelAtFigure is the planner's figure of kind priced at a count (at, a
-// bucket's entry of panelAtCountRead: {planned, needed}), or null.
+// bucket's entry of panelAtCountRead: {running, planned, needed}), or null.
 function panelAtFigure(at, which, kind) {
   const p = at && at[which];
   return p && p[kind] ? p[kind] : null;
@@ -818,18 +824,23 @@ function panelAtFigure(at, which, kind) {
 
 // panelLatLines are one latency chart's lines at a statistic under state:
 // each key's points [t, v] (band: [t, lo, hi]), null where not drawn. The
-// lines along Running, Planned and Needed collapse where two counts are the
-// same, since their predictions are: at Planned is drawn only where Planned
-// is not Running, at Needed only where Needed is neither, and on auto only
-// where Needed is above Planned. at holds the plans at each bucket's
-// counts, by bucket time (panelAtCountRead).
+// lines at Running, Planned and Needed are the plans at each bucket's
+// counts, by bucket time (at, panelAtCountRead): one fit, model, statistic
+// and load, so a line moves from another only by its count. They collapse
+// where two counts are the same, since their predictions are: at Planned
+// is drawn only where Planned is not Running, at Needed only where Needed
+// is neither, and on auto only where Needed is above Planned. The
+// planner's check and its band are the backtest's, per step: fitted on
+// part of the window, they are judged against what was measured and are
+// never a count's prediction.
 function panelLatLines(live, kind, stat, state, at) {
   at = at || {};
   const out = [];
   const shows = k => state[k] !== "off" && panelLinesOffered(live, "lat").some(l => l.key === k);
   const add = (key, pts) => out.push({key, cls: panelLine(key).cls, pts});
   if (shows("measured")) add("measured", live.latency.map(r => [r.t, r[kind][stat] ? r[kind][stat].measured : null]));
-  if (shows("atRunning")) add("atRunning", live.latency.map(r => [r.t, r[kind][stat] ? panelFigValue(r[kind][stat].predicted) : null]));
+  if (shows("check")) add("check", live.latency.map(r => [r.t, r[kind][stat] ? panelFigValue(r[kind][stat].predicted) : null]));
+  if (shows("atRunning")) add("atRunning", live.traffic.map(r => [r.t, r.running ? panelFigValue(panelAtFigure(at[r.t], "running", kind)) : null]));
   if (shows("band")) {
     add("band", live.latency.map(r => {
       const p = r[kind][stat];
@@ -895,7 +906,7 @@ function panelTooltip(live, t, o) {
     if (l.key === "target") value = o.target != null ? panelSec(o.target) : "-";
     else {
       const line = lines.find(x => x.key === l.key);
-      const rows = l.key === "measured" || l.key === "atRunning" || l.key === "band" ? step : bucket;
+      const rows = l.key === "measured" || l.key === "check" || l.key === "band" ? step : bucket;
       const p = line && rows ? line.pts.find(q => q[0] === rows.t) : null;
       if (l.key === "band") value = p && p[1] != null ? panelSec(p[1]) + " – " + panelSec(p[2]) : "-";
       else if (p && p[1] != null) value = panelSec(p[1]);
@@ -909,18 +920,19 @@ function panelTooltip(live, t, o) {
   return {t: bucket ? bucket.t : t, items, notes};
 }
 
-// panelAtCountJobs are the plans the lines at Planned and at Needed need:
-// one per distinct fleet, rate and shape over the buckets where that count
-// is not Running's (where it is, the line at Running says the same, and
-// nothing is priced), and Needed where it is not Planned's either. Each job
-// lists the buckets it prices (uses: {t, which}).
+// panelAtCountJobs are the plans the lines at Running, Planned and Needed
+// need: one per distinct fleet, rate and shape, so the three are priced
+// alike and differ only by their count. Planned is priced where it is not
+// Running's (where it is, the line at Running says the same), and Needed
+// where it is neither. Each job lists the buckets it prices (uses: {t,
+// which}).
 function panelAtCountJobs(live, hasPrefill) {
   const jobs = new Map();
   for (const r of live.traffic) {
     if (!(r.lambda > 0)) continue;
-    for (const which of ["planned", "needed"]) {
+    for (const which of ["running", "planned", "needed"]) {
       const f = r[which];
-      if (!f || panelSameCount(f, r.running, "fleet")) continue;
+      if (!f || (which !== "running" && panelSameCount(f, r.running, "fleet"))) continue;
       if (which === "needed" && panelSameCount(f, r.planned, "fleet")) continue;
       const fleet = hasPrefill ? {prefill: f.prefill, decode: f.decode} : {decode: f.decode};
       if (!(fleet.decode >= 1) || (hasPrefill && !(fleet.prefill >= 1))) continue;

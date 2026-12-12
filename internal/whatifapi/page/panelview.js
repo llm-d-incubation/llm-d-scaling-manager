@@ -1933,8 +1933,9 @@ function pvRender() {
 // "recording".
 function pvSourceKind() { return pv.inputs && pv.inputs.source && pv.inputs.source.kind === "prometheus" ? "prometheus" : "recording"; }
 
-// pvReadAtCounts prices the latency at Planned and at Needed where they are
-// not Running's (panelAtCountJobs), on POST /v1/plan at the SLO, and draws
+// pvReadAtCounts prices the latency at Running, and at Planned and at
+// Needed where they are not Running's (panelAtCountJobs), on POST /v1/plan
+// at the SLO, one fit for all three, and draws
 // the lines as the plans land. A newer reading (an SLO change, a new day
 // plan) stops an older one; the lines held stay drawn until the new ones
 // land, so an SLO change re-prices them in place.

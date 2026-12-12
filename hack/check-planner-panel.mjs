@@ -392,6 +392,7 @@ try {
   check("act: the planner's figure on auto", act.planner === "auto");
   const chk = panelLineState(panelChoosePreset("check"));
   check("check: measured and predicted at Running, no Planned", chk.measured === "on" && chk.atRunning === "on" && chk.planned === "off" && chk.atPlanned === "off");
+  check("check: the planner's check drawn beside measured; act leaves it off", chk.check === "on" && act.check === "off", JSON.stringify({chk: chk.check, act: act.check}));
   check("every preset shows the prediction at Running", Object.keys(PANEL_PRESETS).every(k => panelLineState(panelChoosePreset(k)).atRunning === "on"));
   const every = panelLineState(panelChoosePreset("all"));
   check("everything: every line on", Object.values(every).every(v => v === "on"), JSON.stringify(every));
@@ -443,8 +444,10 @@ try {
   check("the gap between Running and Planned is shaded short", shade.length === carried && shade.every(s => s.kind === "short" && s.n === 2), JSON.stringify(shade[0]));
   check("short reads short by n", panelShadeText(shade[0]) === "short by 2" && panelShadeText({kind: "spare", n: 1}) === "1 to spare");
 
-  // The latency at Planned and at Needed: priced only where the count is
-  // not Running's (or Planned's), and collapsed where two counts agree.
+  // The latency at Running, Planned and Needed: Running priced at every
+  // bucket with traffic, Planned and Needed only where the count is not
+  // Running's (or Planned's), all on one path, and collapsed where two
+  // counts agree.
   const jobs = panelAtCountJobs(cl, true);
   const uses = jobs.flatMap(j => j.uses);
   check("at-count jobs price Planned and Needed where they differ", uses.filter(u => u.which === "planned").length === cl.traffic.filter(r => r.planned && r.lambda > 0).length &&
@@ -453,11 +456,19 @@ try {
   const runDay = JSON.parse(JSON.stringify(eqDay));
   for (const b of runDay.buckets) if (b.controller) b.controller.planned = b.controller.needed = b.actual;
   const run = panelLive(runDay, bt, {});
-  check("nothing is priced where Planned and Needed are Running", panelAtCountJobs(run, true).length === 0);
+  const runUses = panelAtCountJobs(run, true).flatMap(j => j.uses);
+  check("only Running is priced where Planned and Needed are Running", runUses.length === run.traffic.filter(r => r.running && r.lambda > 0).length &&
+    runUses.every(u => u.which === "running"), JSON.stringify(runUses.slice(0, 3)));
+  check("at-count jobs price Running at every bucket with traffic", uses.filter(u => u.which === "running").length === cl.traffic.filter(r => r.running && r.lambda > 0).length,
+    uses.filter(u => u.which === "running").length);
   const fakeAt = {};
-  for (const r of cl.traffic) fakeAt[r.t] = {planned: {ttft: {value: 0.3}, tpot: {value: 0.02}}, needed: {ttft: {value: 0.25}, tpot: {value: 0.018}}};
+  for (const r of cl.traffic) fakeAt[r.t] = {running: {ttft: {value: 0.35}, tpot: {value: 0.022}}, planned: {ttft: {value: 0.3}, tpot: {value: 0.02}},
+    needed: {ttft: {value: 0.25}, tpot: {value: 0.018}}};
   const lat = panelLatLines(cl, "tpot", "p90", act, fakeAt);
   check("at Running always drawn beside measured", drawn(lat, "atRunning") > 0 && drawn(lat, "measured") > 0);
+  const atRun = (lat.find(l => l.key === "atRunning") || {pts: []}).pts.filter(q => q[1] != null);
+  check("at Running is the plan at the running count, not the check", atRun.length > 0 && atRun.every(q => q[1] === 0.022),
+    JSON.stringify(atRun.slice(0, 3)));
   check("Planned is not Running: at Planned drawn", drawn(lat, "atPlanned") === carried, drawn(lat, "atPlanned"));
   check("Needed > Planned: at Needed drawn (auto)", drawn(lat, "atNeeded") === carried, drawn(lat, "atNeeded"));
   check("Needed = Planned: one line, at Planned, no at Needed", drawn(panelLatLines(eq, "tpot", "p90", every, fakeAt), "atNeeded") === 0 &&
@@ -965,12 +976,12 @@ await section("latency scale", async () => {
   const maxMeasured = Math.max(...lat.latency.map(r => r.ttft.p90.measured));
   check("scale: capped near the measured and the target, not the 40 s prediction or the band", c.yMax > 0 && c.yMax <= Math.max(maxMeasured * 1.5, 3) * 1.5, c.yMax);
   check("scale: the target and the measured line stay on it", c.yMax >= 1.25 && c.yMax >= maxMeasured, c.yMax);
-  check("scale: the 40 s point is marked off scale", c.offScale >= 1 && /data-offscale="ttft-atRunning"/.test(c.markup || "") && /40\.00 s, off this scale/.test(c.markup || ""),
+  check("scale: the 40 s point is marked off scale", c.offScale >= 1 && /data-offscale="ttft-check"/.test(c.markup || "") && /40\.00 s, off this scale/.test(c.markup || ""),
     JSON.stringify({off: c.offScale}));
   const yTop = 20;
   const pathOf = key => ((c.markup || "").match(new RegExp(`data-series="ttft-${key}" d="([^"]*)"`)) || [])[1] || "";
-  const flat = [...pathOf("atRunning").matchAll(/[ML][0-9.]+,([0-9.]+)/g)].filter(m => Math.abs(+m[1] - yTop) < 0.05).length;
-  check("scale: no point of a line is drawn on the top edge", flat === 0, pathOf("atRunning").slice(0, 200));
+  const flat = [...pathOf("check").matchAll(/[ML][0-9.]+,([0-9.]+)/g)].filter(m => Math.abs(+m[1] - yTop) < 0.05).length;
+  check("scale: no point of a line is drawn on the top edge", flat === 0, pathOf("check").slice(0, 200));
   const plain = pvLat(live, "ttft", {ttftStat: "p90", ttftT: 0.5, tpotStat: "mean", tpotT: 0.05}, {}, null, st, {}) || {};
   check("scale: a window within the scale marks nothing", plain.offScale === 0, plain.offScale);
 });
@@ -986,6 +997,38 @@ await section("latency card", async () => {
   check("card: labelled measured", /TTFT p90 · measured/.test(t.label || ""), t.label);
   check("card: the prediction is named as the planner's check fitted on the first half", /the planner(&#39;|')s check \(fitted on the window(&#39;|')s first half\) predicted/.test(t.noteHTML || ""),
     t.noteHTML);
+});
+
+// 10b. One fit for every count. The check of the planner (the backtest,
+// fitted on part of the window) reads 1 s here, the plan 0.1 s / decode:
+// the line at Running must be the plan's, so where Planned is below
+// Running the prediction at Planned is never under the one at Running.
+await section("same fit at every count", async () => {
+  const fewer = JSON.parse(JSON.stringify(ctl));
+  for (const b of fewer.buckets) {
+    if (!b.controller || !b.actual) continue;
+    b.controller.planned = {prefill: b.actual.prefill, decode: b.actual.decode};
+    b.actual = {prefill: b.actual.prefill, decode: b.actual.decode + 3};
+  }
+  const slowBt = JSON.parse(JSON.stringify(bt));
+  for (const s of slowBt.steps || []) for (const p of s.tpot || []) p.predicted = {value: 1};
+  const lv = panelLive(fewer, slowBt, {I: 900, O: 300, h: 0.2});
+  const js = panelAtCountJobs(lv, true);
+  const at = await panelAtCountRead({jobs: js, base: {}, width: 4, current: () => true,
+    ask: async (m, path, body) => ({ttft: {line: {atRate: {figure: {value: 0.5}}}}, tpot: {atRate: {figure: {value: 0.1 / body.fleet.decode}}}})});
+  const st = panelLineState(panelChoosePreset("all"));
+  const lines = panelLatLines(lv, "tpot", "mean", st, at);
+  const pts = key => new Map(((lines.find(l => l.key === key) || {}).pts || []).filter(q => q[1] != null).map(q => [q[0], q[1]]));
+  const run = pts("atRunning"), plan = pts("atPlanned");
+  const below = lv.traffic.filter(r => r.planned && r.running && r.planned.decode < r.running.decode && r.lambda > 0);
+  check("same fit: some bucket has Planned below Running", below.length > 0, below.length);
+  check("same fit: at Running is drawn at each such bucket", below.every(r => run.has(r.t)), JSON.stringify([...run].slice(0, 3)));
+  check("same fit: at Running is the plan at the running count", below.every(r => run.get(r.t) === 0.1 / r.running.decode),
+    JSON.stringify(below.slice(0, 2).map(r => [r.running.decode, run.get(r.t)])));
+  check("same fit: fewer pods never predict a lower TPOT", below.every(r => plan.has(r.t) && run.has(r.t) && plan.get(r.t) >= run.get(r.t)),
+    JSON.stringify(below.slice(0, 2).map(r => [r.planned.decode, plan.get(r.t), r.running.decode, run.get(r.t)])));
+  check("same fit: the check stays its own line, at the backtest's value", [...pts("check").values()].every(v => v === 1) && pts("check").size > 0,
+    pts("check").size);
 });
 
 // 11. The latency at Planned and at Needed: a job asked once, however many
