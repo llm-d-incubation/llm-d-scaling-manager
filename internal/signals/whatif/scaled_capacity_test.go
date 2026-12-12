@@ -2,6 +2,7 @@ package whatif
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"testing"
 )
@@ -120,6 +121,48 @@ func TestRateForTPOT_AtHeadroomOneHeldToAResourceKnee(t *testing.T) {
 			near(t, "fill at the knee's rate", a.Basis.Fill, d.saturationFill(), 1e-12)
 			if !(a.Basis.Uncapped > knee.Value) {
 				t.Errorf("uncapped %.6g r/s, want the target's own rate past the knee %.6g", a.Basis.Uncapped, knee.Value)
+			}
+		})
+	}
+}
+
+// At a headroom of 1, a knee exactly equal to the rate a TPOT target allows
+// is a tie: the rate stays the target's, and both bounds are named, the
+// target's first. Before, the knee dropped out of the names, and a rate
+// the knee holds read as set by the target alone. The cpu row is placed so
+// that its knee is the target's rate to the last bit.
+func TestRateForTPOT_AtHeadroomOneATieWithTheKneeNamesBoth(t *testing.T) {
+	for _, n := range []int{1, 3} {
+		t.Run(fmt.Sprintf("%d replicas", n), func(t *testing.T) {
+			d := olsSweep()
+			d.Replicas = n
+			q := RateQuery{Target: TPOTTarget{Seconds: d.Line.ITLAt(0.4)}, Headroom: 1}
+			free := mustAnswer(t, RateForTPOT(d, q))
+			if !slices.Equal(free.Basis.BoundBy, []Bound{BoundTPOT}) {
+				t.Fatalf("bound by %v, want the target alone", free.Basis.BoundBy)
+			}
+			at, tied := free.Value, false
+			for i := 0; i < 16 && !tied; i++ {
+				d.Resources = []ResourceModel{cpuRow(at, n)}
+				k := mustAnswer(t, KneeRate(d))
+				switch {
+				case k.Value == free.Value:
+					tied = true
+				case k.Value < free.Value:
+					at = math.Nextafter(at, math.Inf(1))
+				default:
+					at = math.Nextafter(at, 0)
+				}
+			}
+			if !tied {
+				t.Fatalf("no cpu row near %.17g r/s sets the knee to the target's rate", free.Value)
+			}
+			a := mustAnswer(t, RateForTPOT(d, q))
+			if a.Value != free.Value {
+				t.Errorf("rate %.17g, want the target's %.17g", a.Value, free.Value)
+			}
+			if want := []Bound{BoundTPOT, BoundCPU}; !slices.Equal(a.Basis.BoundBy, want) {
+				t.Errorf("bound by %v, want %v", a.Basis.BoundBy, want)
 			}
 		})
 	}

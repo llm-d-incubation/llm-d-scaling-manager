@@ -1070,7 +1070,7 @@ func RateForTPOT(d Decode, q RateQuery) Result {
 	// The knee is given last: the target's fill k_full carries the slots'
 	// knee, but a resource row can set the knee under it (kneeBound), and
 	// at a headroom of 1 nothing else holds the rate there. On a tie the
-	// rate stays the target's.
+	// rate stays the target's, and both are named, the target's first.
 	op := NotSeen(BoundOperatingPoint)
 	if q.Headroom < 1 {
 		op.Value = q.Headroom * knee
@@ -1085,6 +1085,10 @@ func RateForTPOT(d Decode, q RateQuery) Result {
 		if k == p.fill {
 			below = p.belowBand
 		}
+	case m.By != BoundOperatingPoint:
+		// The target's rate, or a tie with the knee at it: the rate stays
+		// the target's, and a knee equal to it is named after it.
+		by = m.BoundBy
 	case m.By == BoundOperatingPoint:
 		// A cap under the rate sets it alone; one equal to it is a tie, and
 		// both are named.
