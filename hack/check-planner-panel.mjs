@@ -193,6 +193,15 @@ try {
     {models: {tpot: {model: "renewal-lognormal", reason: "TPOT v2, validated for class R=pd"}}}, "p90"));
   check("a pick not provisional has no provisional chip", plain.chip === "TPOT v2", plain.chip);
 
+  // A TPOT at a floor that does not move with the decode count says so
+  // (AtTPOTFloor): flat across decode counts, it read as a pricing fault.
+  const atFloor = panelFigureText(panelProvenance({value: 0.01471, unit: "s", flags: ["BelowFittedBand", "AtTPOTFloor"]}, "tpot", {}, "mean"));
+  check("a TPOT at its floor says more decode pods do not lower it", atFloor.note === "at its floor: more decode pods do not lower TPOT at this load", atFloor.note);
+  const offFloor = panelFigureText(panelProvenance({value: 0.0105, unit: "s", flags: ["BelowFittedBand"]}, "tpot", {}, "mean"));
+  check("a TPOT off its floor says nothing of it", offFloor.note === "", offFloor.note);
+  const ttftFloor = panelFigureText(panelProvenance({value: 2.5, unit: "s", flags: ["AtTPOTFloor"]}, "ttft", {}, "p90"));
+  check("the floor words are TPOT's alone", ttftFloor.note === "", ttftFloor.note);
+
   // The TPOT mean where the class chose TPOT v2: the classic model priced
   // it, and the label and its reason say so.
   const mean = panelProvenance({value: 0.013, flags: ["AdaptedBandFloor"], estimate: {value: 0.013, source: "model", band: {spread: 0.61}}}, "tpot", provCtx, "mean");

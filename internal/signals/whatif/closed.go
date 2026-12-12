@@ -379,6 +379,19 @@ func (d Decode) lowestFillAt(k float64) (fill float64, extrapolated bool) {
 	return LowestFill(d.Band, d.Tier, d.Line, floor), true
 }
 
+// flatAtFloor reports whether a TPOT read at fill seen is held to a floor,
+// lowest (lowestFillAt), that one replica more does not lower: the line
+// reads under it, and the floor at the fill each replica would run with
+// one more sharing the load, seen*N/(N+1), is the same. Below the band a
+// replica's fill is near proportional to its share of the arrivals.
+func (d Decode) flatAtFloor(seen, lowest float64) bool {
+	if !(lowest > seen) || !(seen > 0) || d.Replicas < 1 {
+		return false
+	}
+	lower, _ := d.lowestFillAt(seen * float64(d.Replicas) / float64(d.Replicas+1))
+	return lower == lowest
+}
+
 // readFill is the fill d reads its line at for a replica at fill k: k,
 // raised to the floor at k's own count (lowestFillAt) where the line reads
 // under it. Every reader of the floor goes through it, so the knee, the
@@ -1306,6 +1319,9 @@ func (d Decode) tpotAt(k, knee float64, r TPOTRatio, flags []Flag) Answer {
 	// Below the band where the line is read: the fill the request sees.
 	if seen < d.Band.Lo {
 		flags = append(flags, BelowFittedBand)
+	}
+	if d.flatAtFloor(seen, lowest) {
+		flags = append(flags, AtTPOTFloor)
 	}
 	v, global := d.tpotAtFill(at, r)
 	if global {

@@ -215,6 +215,14 @@ const (
 	// floor would have held the figure up: one the ITL line reads above it is
 	// not flagged.
 	ExtrapolatedBelowFloor Flag = "ExtrapolatedBelowFloor"
+	// AtTPOTFloor is informational: a TPOT held to the floor below the band
+	// at a load where that floor does not move with the decode count (the
+	// floor by count read past the most sequences its readings ran, or no
+	// floor by count at all). One more decode replica does not lower it at
+	// this load, or by under a percent where the fill it reads one replica
+	// on, N/(N+1) of this one's, falls a little further than the fleet's
+	// does; Basis.Floor is that floor.
+	AtTPOTFloor Flag = "AtTPOTFloor"
 	// AssumedShape is an answer priced at a prompt or output length the
 	// caller assumed rather than the one the fleet measured.
 	AssumedShape Flag = "AssumedShape"

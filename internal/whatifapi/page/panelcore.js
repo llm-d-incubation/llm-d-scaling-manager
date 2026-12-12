@@ -157,7 +157,8 @@ function panelProvenance(fig, kind, ctx, stat) {
   const sel = ctx.models ? ctx.models[kind] : null;
   const info = kind === "ttft" ? ctx.ttftModel : ctx.tpotModel;
   const out = {model: "classic", why: "", value: null, unit: fig.unit || "s", source: "", reason: "", band: null, bandFrom: "",
-    fallback: false, bound: "", nearKnee: false, boundBand: null, provisional: false, meanOfClassic: false};
+    fallback: false, bound: "", nearKnee: false, boundBand: null, provisional: false, meanOfClassic: false,
+    atFloor: kind === "tpot" && flags.includes("AtTPOTFloor")};
   const v2 = flags.includes(panelV2Flag(kind));
   if (v2) {
     out.model = panelModelName((sel && sel.model) || (info && info.model) || (kind === "ttft" ? "rank-mixture" : "renewal-lognormal"));
@@ -302,6 +303,11 @@ function panelChip(p) {
   return panelPlain(p.model) + (p.provisional ? " · provisional" : "") + via;
 }
 
+// PANEL_AT_TPOT_FLOOR is the note beside a TPOT held to a floor that does
+// not move with the decode count (the AtTPOTFloor flag): read alone, a TPOT
+// flat across decode counts looked like a pricing fault.
+const PANEL_AT_TPOT_FLOOR = "at its floor: more decode pods do not lower TPOT at this load";
+
 // panelFigureText is a figure's provenance in one line: the value and its
 // band, the chip, the note to read beside it (why the model refused, or a
 // bound's reason) and why that model (the class table's reason, for a
@@ -325,7 +331,7 @@ function panelFigureText(p) {
   const band = p.band != null ? "±" + panelPct(p.band) : "band " + PANEL_NOT_YET;
   const value = (p.fallback ? "≈ " : "") + panelSec(p.value);
   const source = p.fallback ? panelPlain(p.source) + " (fallback)" : p.source === p.model ? panelPlain(p.model) : panelPlain(p.model) + ", " + panelPlain(p.source);
-  const note = p.fallback ? panelPlain(panelRefusedWords(p.reason)) : "";
+  const note = p.fallback ? panelPlain(panelRefusedWords(p.reason)) : p.atFloor ? PANEL_AT_TPOT_FLOOR : "";
   return {value, band, source, chip, why: panelPlain(p.why), note};
 }
 
