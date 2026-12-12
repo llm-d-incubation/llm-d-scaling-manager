@@ -573,7 +573,10 @@ type Figure struct {
 	// where the gain is not under 1.
 	Kappa       *float64 `json:"kappa,omitempty"`
 	Sensitivity *Span    `json:"sensitivity,omitempty"`
-	// Floor is a TTFT's no-queue floor (whatif.TTFT.Floor).
+	// Floor is a TTFT's no-queue floor (whatif.TTFT.Floor). On a decode
+	// figure it repeats FloorAtCount under the name it shipped with, an
+	// alias kept for readers of that name: read floorAtCount there. Not
+	// marked Deprecated, since on a TTFT it is the only name.
 	Floor *float64 `json:"floor,omitempty"`
 	// FloorAtCount is, on a decode figure, the lowest TPOT its own decode
 	// count reaches: the line read at the fewest sequences the count runs

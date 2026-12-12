@@ -37,6 +37,9 @@ func figureOf(r whatif.Result, unit string, worseIsHigh bool) Figure {
 		}
 		if v.Basis.Floor > 0 && v.Basis.TTFT == nil {
 			f.FloorAtCount = ptr(v.Basis.Floor)
+			// The same value under the name it shipped with, for a reader
+			// that has not moved to floorAtCount yet.
+			f.Floor = ptr(v.Basis.Floor)
 		}
 		if t := v.Basis.TTFT; t != nil {
 			if t.Floor > 0 {
