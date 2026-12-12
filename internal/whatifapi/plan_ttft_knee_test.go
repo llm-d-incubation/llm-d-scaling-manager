@@ -36,6 +36,34 @@ func TestPlanCapReadsTheTTFTsOwnKnee(t *testing.T) {
 	assert.InDelta(t, 0.85*20, *cs.markers(0.85).OperatingCap.Value, 1e-12, "the cached set is not changed")
 }
 
+// Each bucket's line of the all-traffic view reads its cap as the plan's
+// does: off the bucket's own TTFT knee (withTTFTKnee on the bucket's rate
+// at its target), 0.85 x 15 here, not 0.85 x the bucket's prefill knee.
+// Before, the bucket lines read the cached curve set, the prefill knee.
+func TestPlanPerBucketCapReadsTheTTFTsOwnKnee(t *testing.T) {
+	r := &stubResolver{ttftKneeRate: 15}
+	h := New(Config{Resolver: r, WhatifSchema: "schema-v3"}).Handler()
+	out, body := plan(t, h, PlanRequest{InputsID: inputsOf(t, h), Fleet: &FleetKnob{Prefill: intp(2), Decode: intp(2)},
+		SLO: &SLORequest{TTFT: looseTTFT, TPOT: &Objective{Statistic: "none"}}, Views: &ViewRequest{AllTrafficPerBucket: true}})
+	require.NotEmpty(t, out.TTFT.PerBucket, "%s", body)
+	checked := 0
+	for _, l := range out.TTFT.PerBucket {
+		require.NotNil(t, l.Knees, l.Bucket)
+		pk, dk, oc := l.Knees.PrefillKnee, l.Knees.DecodeKnee, l.Knees.OperatingCap
+		require.True(t, pk != nil && pk.Value != nil && dk != nil && dk.Value != nil, "%s: the knees price", l.Bucket)
+		if *pk.Value <= 15 || *dk.Value <= 15 {
+			// The stub's TTFT knee is 15 r/s at every bucket; where the
+			// bucket's prefill knee is lower it is not the TTFT's knee.
+			continue
+		}
+		checked++
+		require.NotNil(t, oc, l.Bucket)
+		require.NotNil(t, oc.Value, "%s: %+v", l.Bucket, oc.Refused)
+		assert.InDelta(t, 0.85*15, *oc.Value, 1e-9, "%s: the bucket's TTFT knee, under its prefill knee %.4g", l.Bucket, *pk.Value)
+	}
+	require.Positive(t, checked, "a bucket whose TTFT knee is under its prefill and decode knees")
+}
+
 // Through the plan: 2 prefill (knee 20 r/s) and 2 decode (24 r/s), the
 // TTFT's own knee at 15 r/s, under both: the plan's cap marker is 0.85 x
 // 15, the knee the planner's fleet limit reads, and the prefill knee's

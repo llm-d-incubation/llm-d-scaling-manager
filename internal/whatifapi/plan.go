@@ -953,6 +953,9 @@ func (p *planner) perBucket(ctx context.Context, k Knobs, le *limitEntry, rate f
 		if err != nil {
 			return nil, err
 		}
+		// Each bucket's cap reads its own TTFT's knee off the bucket's rate
+		// at its target, as the plan's reads the plan's (withTTFTKnee).
+		cs = cs.withTTFTKnee(le.buckets[b.Name])
 		path := "ttft.perBucket." + b.Name
 		knees := p.markers(path+".knees", cs.markers(p.sc.Headroom))
 		l := Line{Bucket: b.Name, Semantics: SemanticsAllTraffic, PromptTokens: ptr(kb.PromptTokens),
