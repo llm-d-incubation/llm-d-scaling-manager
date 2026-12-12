@@ -90,6 +90,43 @@ func TestDayPlanBucketsPricedAtOnceShareTheBudgetByRounds(t *testing.T) {
 	assert.False(t, p.partial)
 }
 
+// A window's idle buckets take no share of the budget: they are never
+// priced. Two buckets of their own shapes, 400 ms each, two hours apart
+// with 23 buckets of no cycles between them, in a 1.2 s budget: counted
+// among the parts left, the idle buckets cut the first bucket's share to
+// about 90 ms (13 rounds) and it was refused; counting only the buckets
+// that reach pricing, each has half the budget and both are sized.
+func TestDayPlanIdleBucketsTakeNoShareOfTheBudget(t *testing.T) {
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(4))
+	var slept sync.Map
+	r := &stubResolver{onFleet: func(k Knobs) {
+		if _, done := slept.LoadOrStore(k.PromptTokens, true); !done {
+			time.Sleep(400 * time.Millisecond)
+		}
+	}}
+	res, err := r.Resolve(t.Context(), InputsRequest{})
+	require.NoError(t, err)
+	t0 := time.Date(2026, 11, 17, 10, 0, 0, 0, time.UTC)
+	res.Series = slices.Concat(shaped(t0, 2, 1000), shaped(t0.Add(24*5*time.Minute), 2, 2000))
+	ctx, cancel := context.WithTimeout(t.Context(), 1200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	p, err := DayPlan(ctx, res, DayPlanRequest{}, "schema-v3")
+	t.Logf("answered in %s of a 1.2 s budget", time.Since(start))
+	require.NoError(t, err)
+	require.Len(t, p.Buckets, 25)
+	sized := 0
+	for _, b := range p.Buckets {
+		assert.NotContains(t, b.Flags, FlagBucketBudgetExceeded, "%s", b.Start)
+		if b.Status == BucketSized {
+			sized++
+		}
+	}
+	assert.Equal(t, 2, sized)
+	assert.False(t, slices.ContainsFunc(p.Refused, func(x DayRefusal) bool { return x.Term == termBudget }), "%+v", p.Refused)
+	assert.False(t, p.partial)
+}
+
 // A plan with no deadline (the CLI's) is not shared out: every bucket is
 // priced however long it takes.
 func TestDayPlanWithNoDeadlineIsNotShared(t *testing.T) {

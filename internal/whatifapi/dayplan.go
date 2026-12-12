@@ -2142,13 +2142,9 @@ func (q *dayQuestion) plan(ctx context.Context) (*DayPlanResponse, error) {
 		if anchor.served.Replicas > 0 {
 			db.Flags = appendNew(db.Flags, FlagDecodeServedFloor)
 		}
-		// The bucket is priced on its share of the budget left: this one,
-		// every one after it, and the hours' confirmation.
-		left := len(buckets) - bi + 1
-		if only >= 0 {
-			left = 2
-		}
-		w := &dayWork{at: len(out.Buckets), db: db, k: k, models: models, rate: rate, left: left}
+		// The bucket is priced on its share of the budget left when it
+		// starts (priceLane).
+		w := &dayWork{at: len(out.Buckets), db: db, k: k, models: models, rate: rate}
 		works = append(works, w)
 		workKey[w] = groupKey{[2]float64{k.PromptTokens, k.OutputTokens}, k.PrefillComputedTokens, model, anchor}
 		out.Buckets = append(out.Buckets, db)

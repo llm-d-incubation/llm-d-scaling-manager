@@ -4,6 +4,7 @@ import (
 	"context"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -17,9 +18,6 @@ type dayWork struct {
 	k      Knobs
 	models *experimentalModels
 	rate   float64
-	// left is how many parts share the budget when this bucket starts:
-	// it, every bucket after it, and the hours' confirmation (budgetShare).
-	left int
 
 	// g is the bucket's group; refused, what pricing it refused, in the
 	// order it was refused; partial, its share of the budget ran out;
@@ -51,6 +49,12 @@ func (q *dayQuestion) priceDayWorks(ctx context.Context, lanes [][]*dayWork) []*
 	// The buckets priced at once, which their shares of the budget are
 	// split by (budgetShare).
 	atOnce := min(cap(slots), len(lanes))
+	// The buckets not yet started, in every lane: only buckets that reach
+	// pricing, so a window's idle buckets take no share.
+	var unstarted atomic.Int64
+	for _, lane := range lanes {
+		unstarted.Add(int64(len(lane)))
+	}
 	var wg sync.WaitGroup
 	for i, lane := range lanes {
 		wg.Add(1)
@@ -58,7 +62,7 @@ func (q *dayQuestion) priceDayWorks(ctx context.Context, lanes [][]*dayWork) []*
 		go func() {
 			defer wg.Done()
 			defer func() { <-slots }()
-			made[i] = q.priceLane(ctx, lane, atOnce)
+			made[i] = q.priceLane(ctx, lane, atOnce, &unstarted)
 		}()
 	}
 	wg.Wait()
@@ -67,11 +71,15 @@ func (q *dayQuestion) priceDayWorks(ctx context.Context, lanes [][]*dayWork) []*
 
 // priceLane prices lane's buckets in order, stopping at the first error
 // (the plan stops there too), and returns the group they share; nil for an
-// aggregated lane. atOnce is the lanes priced side by side.
-func (q *dayQuestion) priceLane(ctx context.Context, lane []*dayWork, atOnce int) *dayGroup {
+// aggregated lane. atOnce is the lanes priced side by side; unstarted, the
+// buckets of every lane not yet started. A bucket's share is of the parts
+// left when it starts: it, the buckets not yet started, and the hours'
+// confirmation (budgetShare).
+func (q *dayQuestion) priceLane(ctx context.Context, lane []*dayWork, atOnce int, unstarted *atomic.Int64) *dayGroup {
 	var g *dayGroup
 	for _, w := range lane {
-		share, done := budgetShare(ctx, w.left, atOnce)
+		left := int(unstarted.Add(-1)) + 2
+		share, done := budgetShare(ctx, left, atOnce)
 		var err error
 		if q.agg != nil {
 			if w.g, err = q.aggGroup(w.db.Start.Add(-time.Nanosecond), w.db.Start.Add(q.step-time.Nanosecond), w.k, w.db.Actual.Decode, w.rate, &w.refused); err == nil {
