@@ -685,7 +685,7 @@ function pvKpis(live, slo, ctx, grid, hasPrefill, atFigs) {
     // fit of Planned and Needed; the check of the planner is fitted on part
     // of the window and is drawn as its own line, never as this figure.
     const pred = panelPredictedNow(live, atFigs, kind, ctx, s);
-    const predHTML = pred && pred.prov ? `predicted at Serving ${panelFigureHTML(pred.prov)}` :
+    const predHTML = pred && pred.prov ? `predicted at Serving${esc(pvPredRateWords(pred))} ${panelFigureHTML(pred.prov)}` :
       pred ? "predicted at Serving: pricing the plan at the running count" : "predicted at Serving: no running count at the live point";
     cards.push({label: kind.toUpperCase() + " " + s + " · measured", value: sec[0], unit: sec[1] || "", tone: ok ? "good" : "bad",
       noteHTML: `${ok ? "meets" : "misses"} target ${esc(panelSec(T))} · ${predHTML}`});
@@ -1989,6 +1989,14 @@ function pvSourceKind() { return pv.inputs && pv.inputs.source && pv.inputs.sour
 // line at Running stands beside what was measured, so both read one load.
 function pvAtMean() { return !!pv.choice && pv.choice.preset === "check"; }
 
+// pvPredRateWords names the rate the figure now at Serving (pred,
+// panelPredictedNow) was priced at, as " at the measured 6.84 r/s", or ""
+// where its plan carries none.
+function pvPredRateWords(pred) {
+  if (!pred || !(pred.rate > 0)) return "";
+  return " at the " + (pred.rateFrom === "mean" ? "measured " : "sized ") + panelNum(pred.rate, "r/s") + " r/s";
+}
+
 // pvReadAtCounts prices the latency at Running, and at Planned and at
 // Needed where they are not Running's (panelAtCountJobs), on POST /v1/plan
 // at the SLO, one fit for all three, and draws
@@ -2060,7 +2068,7 @@ function pvRenderLive() {
     }
     const c = pvLatChart(live, kind, pv.slo, ctx, pv.drag && pv.drag.kind === kind && pv.drag.chart === "lat" ? pv.drag.yMax : null, state, pv.at);
     const buttons = PANEL_STATS.map(x => `<button type="button" data-stat="${kind}" data-value="${x}" aria-pressed="${x === c.stat}">${x}</button>`).join("");
-    const nowFig = (c.pred ? (c.pred.prov ? `Predicted now at Serving (the plan at the running count, the fit of Planned and Needed): ${panelFigureHTML(c.pred.prov)}` :
+    const nowFig = (c.pred ? (c.pred.prov ? `Predicted now at Serving${esc(pvPredRateWords(c.pred))} (the plan at the running count, the fit of Planned and Needed): ${panelFigureHTML(c.pred.prov)}` :
       "Predicted now at Serving: pricing the plan at the running count...") : "") +
       (c.now ? `${c.pred ? " · " : ""}${esc(panelLine("check").label)} at its last judged step: ${panelFigureHTML(c.now.prov)}` : "");
     const tgt = ` <b class="tgtval">${esc(pvTargetText(kind, kind === "ttft" ? pv.slo.ttftT : pv.slo.tpotT))}</b>`;
@@ -2095,8 +2103,8 @@ function pvRenderLive() {
     "each bucket's own λ, I and h. Measured: the router's, per step (POST /v1/backtest). The planner's check (part of the window): POST /v1/backtest, fitted on part of the window and judged against what was measured; it is never a count's prediction. " +
     (live.controller ? "Needed and Planned come from the " + panelControllerSource(live, pvSourceKind()) + " (dayplan buckets[]." + (live.replayed ? "controllerReplayed" : "controller") + "); the planner's figure is the day plan's at the SLO. " :
       "Needed and Planned: the planner's, the day plan's at the SLO; the controller's are " + PANEL_NOT_ON_SOURCE + ". ") +
-    "Predicted at Serving, at Planned and at Needed, and the grid: POST /v1/plan at each fleet, one fit" +
-    (pvAtMean() ? ", at each bucket's measured mean rate (Check the model)." : ", at the rate the day plan sized each bucket for.") +
+    "Predicted at Serving, at Planned and at Needed, and the grid: POST /v1/plan at each fleet, one fit; at Serving at each bucket's measured mean rate, " +
+    (pvAtMean() ? "and at Planned and Needed too (Check the model)." : "at Planned and Needed at the rate the day plan sized each bucket for.") +
     " The SLO bar, the charts' statistic buttons and their target sliders set one SLO, shared by both tabs.";
   pvShowCross(pv.hover);
 }

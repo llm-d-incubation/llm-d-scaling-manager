@@ -1049,7 +1049,18 @@ await section("check the model prices at the measured rate", async () => {
   const lv = panelLive(day, {steps: []}, {I: 97335, O: 887, h: 0.91});
   const runRates = jobs => jobs.filter(j => j.uses.some(u => u.which === "running")).map(j => j.rate);
   const act = runRates(panelAtCountJobs(lv, true, false)), chk = runRates(panelAtCountJobs(lv, true, true));
-  check("check: Act on it prices Running at the sized rate", act.length === 1 && act[0] === 6.8384, JSON.stringify(act));
+  // Running stands beside what was measured in every preset, so it is
+  // priced at the measured mean on Act on it too; Planned and Needed keep
+  // the rate the day plan sized the bucket for.
+  check("check: Act on it prices Running at the measured mean too", act.length === 1 && act[0] === 6.0222, JSON.stringify(act));
+  const actOther = panelAtCountJobs(lv, true, false).filter(j => j.uses.some(u => u.which !== "running"));
+  check("check: Act on it prices Planned and Needed at the sized rate", actOther.length > 0 && actOther.every(j => j.rate === 6.8384 && j.rateFrom === "sized"),
+    JSON.stringify(actOther.map(j => [j.rate, j.rateFrom])));
+  const at = {[lv.traffic[0].t]: {running: {ttft: {value: 0.7}, tpot: {value: 0.0105}, rate: 6.0222, rateFrom: "mean", mean: 6.0222}}};
+  const cards = pvKpis(Object.assign({}, lv, {latency: [{t: lv.traffic[0].t, excluded: "", ttft: {p90: {measured: 0.8, predicted: {value: 1.2}}}, tpot: {}}]}),
+    {ttftStat: "p90", ttftT: 1, tpotStat: "mean", tpotT: 0.05}, {}, null, true, at);
+  const tc = cards.find(x => /^TTFT/.test(x.label)) || {};
+  check("check: the card names the rate the figure at Serving is priced at", /predicted at Serving at the measured 6\.02 r\/s/.test(tc.noteHTML || ""), tc.noteHTML);
   check("check: Check the model prices Running at the measured mean", chk.length === 1 && chk[0] === 6.0222, JSON.stringify(chk));
   check("check: and says so", panelAtCountJobs(lv, true, true).every(j => j.rateFrom === "mean"), JSON.stringify(panelAtCountJobs(lv, true, true).map(j => j.rateFrom)));
   vm.runInContext("pv.choice = panelChoosePreset('check')", ctx);
@@ -1115,8 +1126,12 @@ await section("a bucket priced as the day plan prices it", async () => {
     bodies.every(x => x.traffic.mix && x.traffic.mix.bucket && Object.keys(x.traffic.mix).length === 1), JSON.stringify(bodies.map(x => x.traffic.mix)));
   check("bucket: 16:20 is priced at Running and Needed", at1620.length === 2 && at1620.some(x => x.fleet.prefill === 4 && x.fleet.decode === 3),
     JSON.stringify(at1620.map(x => x.fleet)));
-  check("bucket: at the rate the day plan sized it for, not the mean", at1620.length > 0 && at1620.every(x => x.traffic.classes.critical.rate === 6.8384),
-    JSON.stringify(at1620.map(x => x.traffic.classes.critical.rate)));
+  // Needed at the rate the day plan sized the bucket for; Running, which
+  // stands beside what was measured, at the measured mean.
+  const rateOf = fl => (at1620.find(x => x.fleet.prefill === fl.prefill && x.fleet.decode === fl.decode) || {traffic: {classes: {critical: {}}}}).traffic.classes.critical.rate;
+  check("bucket: Needed at the rate the day plan sized it for, Running at the measured mean",
+    rateOf({prefill: 4, decode: 3}) === 6.8384 && rateOf({prefill: 5, decode: 10}) === 6.0222,
+    JSON.stringify(at1620.map(x => [x.fleet, x.traffic.classes.critical.rate])));
   const t1620 = Date.parse("2026-12-12T16:20:00Z") / 1000;
   // No controller here: Planned is the planner's, Needed with it.
   const fig = at[t1620] && at[t1620].planned;

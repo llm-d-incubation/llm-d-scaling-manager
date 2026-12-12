@@ -953,10 +953,15 @@ function panelTooltip(live, t, o) {
 // none was priced there.
 function panelAtRateNote(at, bucket) {
   const figs = at && bucket ? at[bucket.t] : null;
-  const f = figs ? ["running", "planned", "needed"].map(w => figs[w]).find(x => x && x.rate > 0) : null;
-  if (!f) return "";
-  return "at Running, Planned and Needed: priced at " + panelPricedRateWords(f.rate, f.rateFrom, f.mean != null ? f.mean : bucket.lambda) +
-    ", at the bucket's own shape and what it measured, as the day plan prices it";
+  if (!figs) return "";
+  const words = f => panelPricedRateWords(f.rate, f.rateFrom, f.mean != null ? f.mean : bucket.lambda);
+  const run = figs.running && figs.running.rate > 0 ? figs.running : null;
+  const other = ["planned", "needed"].map(w => figs[w]).find(x => x && x.rate > 0) || null;
+  const parts = [];
+  if (run) parts.push("at Running: priced at " + words(run));
+  if (other) parts.push("at Planned and Needed: priced at " + words(other));
+  if (!parts.length) return "";
+  return parts.join("; ") + ", at the bucket's own shape and what it measured";
 }
 
 // panelPricedRate is the rate a bucket's fleets are priced at, and which
@@ -1001,16 +1006,18 @@ function panelBucketMix(r, step) {
 // the day plan said it met. Planned is priced where it is not Running's
 // (where it is, the line at Running says the same), and Needed where it is
 // neither. Each job lists the buckets it prices (uses: {t, which}).
-// With atMean (the "Check the model" preset, which sets the line at Running
-// beside what was measured) every job is priced at the bucket's measured
-// mean instead, so the prediction is read at the load the measurement saw,
-// not at the rate the day plan sized the bucket for.
+// Running is priced at the bucket's measured mean in every preset: its line
+// and the figure now at Serving stand beside what was measured, so they are
+// read at the load the measurement saw, not at the rate the day plan sized
+// the bucket for. With atMean (the "Check the model" preset) Planned and
+// Needed are priced at the mean too.
 function panelAtCountJobs(live, hasPrefill, atMean) {
   const jobs = new Map();
   for (const r of live.traffic) {
     if (!(r.lambda > 0)) continue;
-    const priced = atMean ? {rate: r.lambda, from: "mean", stat: "mean"} : panelPricedRate(r);
+    const mean = {rate: r.lambda, from: "mean", stat: "mean"}, sized = atMean ? mean : panelPricedRate(r);
     for (const which of ["running", "planned", "needed"]) {
+      const priced = which === "running" ? mean : sized;
       const f = r[which];
       if (!f || (which !== "running" && panelSameCount(f, r.running, "fleet"))) continue;
       if (which === "needed" && panelSameCount(f, r.planned, "fleet")) continue;
@@ -1208,8 +1215,10 @@ function panelLatencyNow(live, kind, stat, ctx) {
 function panelPredictedNow(live, at, kind, ctx, stat) {
   const lp = panelLastComplete(live);
   if (!lp || !(lp.running || lp.provided)) return null;
+  const figs = at && at[lp.t] ? at[lp.t].running : null;
   const f = panelAtFigure(at && at[lp.t], "running", kind);
-  return {t: lp.t, prov: f ? panelProvenance(f, kind, ctx, stat) : null};
+  return {t: lp.t, prov: f ? panelProvenance(f, kind, ctx, stat) : null,
+    rate: figs && figs.rate > 0 ? figs.rate : null, rateFrom: figs ? figs.rateFrom || "" : ""};
 }
 
 // panelCounts reads a role's count off a day plan's fleet, null where none.
