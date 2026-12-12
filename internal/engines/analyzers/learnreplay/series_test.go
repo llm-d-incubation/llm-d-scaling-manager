@@ -1,6 +1,7 @@
 package learnreplay
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -78,13 +79,22 @@ func TestSampleOfRateWithoutTheRouter(t *testing.T) {
 	assert.False(t, idle.HasShape)
 }
 
+// readyRows is n ready rows of variant v.
+func readyRows(v string, n int) []domain.ReplicaMetrics {
+	out := make([]domain.ReplicaMetrics, n)
+	for i := range out {
+		out[i] = domain.ReplicaMetrics{VariantName: v, Ready: true}
+	}
+	return out
+}
+
 // A cycle counts the replicas asked for and not serving of the named
-// variants: those that exist and are not ready (PendingReplicas). A healthy
-// fleet, every replica ready, counts none, and a decision recorded above
-// the replicas the workload has counts none either: the recording holds no
-// replica its controller never created.
+// variants: the replicas their states give less the rows that served. A
+// healthy fleet, every replica serving, counts none, and a decision
+// recorded above the replicas the workload has counts none either: the
+// recording holds no replica its controller never created.
 func TestSampleOfCountsTheReplicasNotServing(t *testing.T) {
-	in := seriesInput(1)
+	in := seriesInput(1, slices.Concat(readyRows("p1", 1), readyRows("d1", 1), readyRows("d2", 2))...)
 	in.VariantStates[0].CurrentReplicas, in.VariantStates[0].PendingReplicas = 2, 1
 	in.VariantStates[1].CurrentReplicas, in.VariantStates[1].PendingReplicas = 3, 2
 	in.VariantStates[2].CurrentReplicas, in.VariantStates[2].PendingReplicas = 3, 1
@@ -93,13 +103,34 @@ func TestSampleOfCountsTheReplicasNotServing(t *testing.T) {
 	assert.Equal(t, 2, s.DecodeNotServing, "d1's alone")
 	assert.Equal(t, 2+1, sampleOf(in, time.Time{}, SeriesVariants{}).DecodeNotServing, "every decode variant")
 
-	healthy := seriesInput(1)
+	healthy := seriesInput(1, slices.Concat(readyRows("p1", 2), readyRows("d1", 2), readyRows("d2", 2))...)
 	for i := range healthy.VariantStates {
 		healthy.VariantStates[i].CurrentReplicas, healthy.VariantStates[i].DesiredReplicas = 2, 5
 	}
 	h := sampleOf(healthy, time.Time{}, SeriesVariants{})
 	assert.Zero(t, h.PrefillNotServing, "every replica ready")
 	assert.Zero(t, h.DecodeNotServing, "a decision above what it has is not a replica asked of the cluster")
+}
+
+// Serving and not serving together are never more than the workload has.
+// A fleet of 10 decode groups whose rows read all 10 served, beside states
+// that read 2 of them pending, is 10 serving and none not serving: before,
+// the pending count was added beside the rows and read 12. A group the
+// rows do not read as served is not serving, pending or not.
+func TestSampleOfNotServingNeverExceedsTheWorkload(t *testing.T) {
+	in := seriesInput(1, slices.Concat(readyRows("p1", 5), readyRows("d1", 10))...)
+	in.VariantStates[0].CurrentReplicas, in.VariantStates[0].PendingReplicas = 5, 1
+	in.VariantStates[1].CurrentReplicas, in.VariantStates[1].PendingReplicas = 10, 2
+	s := sampleOf(in, time.Time{}, SeriesVariants{Prefill: "p1", Decode: "d1"})
+	assert.Equal(t, [2]int{5, 10}, [2]int{s.PrefillPods, s.DecodePods})
+	assert.Equal(t, [2]int{0, 0}, [2]int{s.PrefillNotServing, s.DecodeNotServing}, "every replica served")
+
+	short := seriesInput(1, slices.Concat(readyRows("p1", 4), readyRows("d1", 8))...)
+	short.VariantStates[0].CurrentReplicas = 5
+	short.VariantStates[1].CurrentReplicas, short.VariantStates[1].PendingReplicas = 10, 1
+	s = sampleOf(short, time.Time{}, SeriesVariants{Prefill: "p1", Decode: "d1"})
+	assert.Equal(t, [2]int{1, 2}, [2]int{s.PrefillNotServing, s.DecodeNotServing}, "the replicas less those served")
+	assert.Equal(t, [2]int{5, 10}, [2]int{s.PrefillPods + s.PrefillNotServing, s.DecodePods + s.DecodeNotServing})
 }
 
 // A cycle carries what the controller published for the counted variants:

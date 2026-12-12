@@ -77,12 +77,14 @@ type CycleSample struct {
 	RouterQueued bool
 	RouterQueue  int64
 	// PrefillNotServing and DecodeNotServing are the counted variants'
-	// replicas asked for and not serving at the cycle: replicas that exist
-	// and are not ready (PendingReplicas: the workload's status.replicas
-	// less its readyReplicas), starting, unschedulable, or held by an
-	// admission gate such as Kueue's. A replica its controller never
-	// created, a ResourceQuota refusing its pod, is not in the recording
-	// and not counted. For a LeaderWorkerSet a replica is a group.
+	// replicas asked for and not serving at the cycle: the replicas their
+	// states give (CurrentReplicas) less the pods that served
+	// (PrefillPods, DecodePods), never below 0, so the two together are
+	// never more than the workload has. A replica not serving is starting,
+	// not ready, unschedulable, or held by an admission gate such as
+	// Kueue's. A replica its controller never created, a ResourceQuota
+	// refusing its pod, is not in the recording and not counted. For a
+	// LeaderWorkerSet a replica is a group.
 	PrefillNotServing, DecodeNotServing int
 	// Controller is what the controller published for the counted
 	// variants at the cycle (domain.VariantReplicaState.Controller); nil
@@ -214,21 +216,25 @@ func sampleOf(in domain.AnalyzerInput, at time.Time, v SeriesVariants) CycleSamp
 		return false
 	}
 	var cc controllerCount
+	// current is each role's replicas the states give, and stated whether
+	// any counted variant of the role gave one: what not-serving is read
+	// against once the serving rows are counted.
+	var current [2]int
+	var stated [2]bool
 	for _, vs := range in.VariantStates {
 		role := v.role(vs.VariantName, domain.CanonicalRole(vs.Role))
 		if !counted(vs.VariantName, role) {
 			continue
 		}
-		notServing := max(vs.PendingReplicas, 0)
 		switch role {
 		case domain.RolePrefill:
 			s.PrefillGPUs = max(s.PrefillGPUs, vs.GPUsPerReplica)
 			s.PrefillReplicas += max(vs.CurrentReplicas-vs.PendingReplicas, 0)
-			s.PrefillNotServing += notServing
+			current[0], stated[0] = current[0]+max(vs.CurrentReplicas, 0), true
 		case domain.RoleDecode:
 			s.DecodeGPUs = max(s.DecodeGPUs, vs.GPUsPerReplica)
 			s.DecodeReplicas += max(vs.CurrentReplicas-vs.PendingReplicas, 0)
-			s.DecodeNotServing += notServing
+			current[1], stated[1] = current[1]+max(vs.CurrentReplicas, 0), true
 		default:
 			continue
 		}
@@ -307,6 +313,18 @@ func sampleOf(in domain.AnalyzerInput, at time.Time, v SeriesVariants) CycleSamp
 		if everySquared {
 			s.OutputTokensSquared = squared / weight
 		}
+	}
+	// Not serving is the replicas the states give less those that served,
+	// never below 0: serving and not serving together are never more than
+	// the workload has. Read from the states' pending count beside the
+	// serving rows, the two overlapped (a group pending by a Pod the rows
+	// read as served), and a fleet of 10 decode groups read 10 serving and
+	// 2 not.
+	if stated[0] {
+		s.PrefillNotServing = max(current[0]-s.PrefillPods, 0)
+	}
+	if stated[1] {
+		s.DecodeNotServing = max(current[1]-s.DecodePods, 0)
 	}
 	// The rates as the experimental models' fits read them, in the planner
 	// and in the slo analyzer alike.
