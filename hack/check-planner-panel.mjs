@@ -1118,6 +1118,20 @@ await section("a bucket priced as the day plan prices it", async () => {
   check("bucket step: the grid of an hourly day plan sends the hour", hAsked.length > 0 &&
     hAsked.every(x => x.traffic.mix.bucket === "2026-12-12T16:00:00Z" && x.traffic.mix.step === "3600s"), JSON.stringify(hAsked.map(x => x.traffic.mix)));
   check("bucket step: a 5m day plan sends the bucket alone", js.every(j => !("step" in j.mix)), JSON.stringify(js.map(j => j.mix)));
+
+  // The planner tab's base states lengths (planRequest's traffic.mix):
+  // the grid let them overwrite the bucket, where the lines at Running,
+  // Planned and Needed send the bucket alone.
+  const stated = {inputsId: "x", traffic: {mix: {promptTokens: 8000, outputTokens: 300}}};
+  const sAsked = [];
+  await fn(ctx, "panelReadGrid")({ask: async (m, path, body) => { sAsked.push(body); return {ttft: {statistic: "p90", line: {atRate: {figure: {value: 1}}}},
+    tpot: {statistic: "mean", atRate: {figure: {value: 0.01}}}, limits: {fleet: {value: 7.84}}}; },
+  planBase: stated, hasPrefill: true, ctx: {}, current: () => true, grid: () => {}}, lv);
+  const atCount = fn(ctx, "panelAtCountRequest")(stated, js.find(j => j.mix.bucket === "2026-12-12T16:20:00Z"));
+  check("bucket mix: the grid sends the bucket alone over a base's stated lengths, as the at-count plans do", sAsked.length > 0 &&
+    sAsked.every(x => JSON.stringify(x.traffic.mix) === JSON.stringify(atCount.traffic.mix) && x.traffic.mix.bucket && !x.traffic.mix.promptTokens),
+    JSON.stringify([sAsked.map(x => x.traffic.mix)[0], atCount.traffic.mix]));
+  check("bucket mix: the base's stated lengths are not changed", stated.traffic.mix.promptTokens === 8000 && !stated.traffic.mix.bucket, JSON.stringify(stated));
 });
 
 // 10d. A figure the fallback priced is marked a fallback even where the

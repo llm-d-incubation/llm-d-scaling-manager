@@ -1675,9 +1675,13 @@ function panelReplayProgress(replay) {
 // plan request with no fleet or rate of its own) at the candidate's
 // replicas and the rate, at mix: the live point's bucket (panelBucketMix),
 // priced as the day plan priced it, else the latest complete bucket's mix
-// ("latest"). Where base states a mix, it stands.
+// ("latest"). Where base states a mix, it stands over "latest"; a bucket
+// stands alone, as at the lines at Running, Planned and Needed
+// (panelAtCountRequest): it states no length beside it, and the server
+// refuses one.
 function panelGridRequest(base, cand, rate, hasPrefill, mix) {
   const traffic = Object.assign({mix: mix || "latest"}, base.traffic || {}, {classes: {critical: {rate}}});
+  if (mix && mix.bucket) traffic.mix = mix;
   return Object.assign({}, base, {fleet: hasPrefill ? {prefill: cand.fleet.prefill, decode: cand.fleet.decode} : {decode: cand.fleet.decode},
     traffic});
 }
