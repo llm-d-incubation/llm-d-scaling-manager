@@ -412,6 +412,58 @@ func TestPlanCapReadsDecodesSafeEdge(t *testing.T) {
 	assert.InDelta(t, 0.85*held, out.Limits.Chosen.Rate, 1e-9)
 }
 
+// A prefill knee at no finite positive rate (0 in place of a refusal with
+// always answer on, flagged NothingKnown; or NaN) is refused, as decode's
+// is: the cap is that refusal, the prefill knee's marker too, and a plan
+// given no rate starts at headroom times decode's knee (12 r/s), named so.
+// With decode's knee refused as well there is no rate to start at: a 400
+// naming both, not a 500. Before, a knee answered at 0 read as a cap of 0
+// and the plan started at 0; a NaN one priced a NaN rate.
+func TestPlanRefusesAPrefillKneeAtNoRate(t *testing.T) {
+	zero := whatif.Answer{Value: 0, Band: &whatif.Interval{},
+		Flags: []whatif.Flag{"UnvalidatedTTFT", "AnsweredRefusal", "RefusedNoPrefillCapacity", "NothingKnown"}}
+	for name, c := range map[string]struct {
+		knee   whatif.Result
+		reason whatif.Reason
+	}{
+		"answered at 0": {zero, whatif.NoPrefillCapacity},
+		"NaN":           {whatif.Answer{Value: math.NaN()}, whatif.NoCapacity},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := &stubResolver{prefillKneeAs: c.knee}
+			fl, err := r.Fleet(Knobs{Prefill: 2, Decode: 1})
+			require.NoError(t, err)
+			cs, err := priceCurves(t.Context(), fl, false, true)
+			require.NoError(t, err)
+			_, _, ok := cs.capKnee()
+			require.True(t, ok, "decode's knee prices")
+			m := cs.markers(0.85)
+			for what, f := range map[string]*Figure{"cap": m.OperatingCap, "prefill knee": m.PrefillKnee} {
+				require.NotNil(t, f, what)
+				assert.Nil(t, f.Value, "%s: read off the prefill knee", what)
+				if assert.NotNil(t, f.Refused, what) {
+					assert.Equal(t, string(c.reason), f.Refused.Reason, what)
+				}
+			}
+			assert.Equal(t, RateSourceDecodeKnee, cs.rateSource())
+
+			h := New(Config{Resolver: r, WhatifSchema: "schema-v3"}).Handler()
+			out, body := plan(t, h, PlanRequest{InputsID: inputsOf(t, h), Fleet: &FleetKnob{Prefill: intp(2)},
+				SLO: &SLORequest{TTFT: looseTTFT, TPOT: &Objective{Statistic: "none"}}})
+			assert.Empty(t, apitest.CheckFigures(body), "%s", body)
+			assert.Equal(t, RateSourceDecodeKnee, out.Limits.Chosen.RateSource)
+			assert.InDelta(t, 0.85*12, out.Limits.Chosen.Rate, 1e-9)
+
+			r = &stubResolver{prefillKneeAs: c.knee, decodeKneeAs: pinnedB}
+			h = New(Config{Resolver: r, WhatifSchema: "schema-v3"}).Handler()
+			code, body := post(t, h, "/v1/plan", PlanRequest{InputsID: inputsOf(t, h), Fleet: &FleetKnob{Prefill: intp(2)}})
+			assert.Equal(t, http.StatusBadRequest, code, "%s", body)
+			assert.Contains(t, string(body), string(c.reason))
+			assert.Contains(t, string(body), string(pinnedB.Reason))
+		})
+	}
+}
+
 // On a tie between the prefill knee and decode's knee held as refused, the
 // cap is prefill's, as the planner's hold binds only strictly under the
 // TTFT's knee (fleetRate): the plan's rate source is the operating point,

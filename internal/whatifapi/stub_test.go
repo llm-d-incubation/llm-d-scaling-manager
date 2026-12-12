@@ -88,6 +88,9 @@ type stubResolver struct {
 	// as the planner prices it.
 	alwaysAnswer bool
 	fleetAs      whatif.Result
+	// prefillKneeAs, when set, is the prefill knee in place of 10 r/s a
+	// replica: a point that is no rate, or 0 in place of a refusal.
+	prefillKneeAs whatif.Result
 }
 
 var pinnedB = whatif.Unanswerable{Reason: whatif.PinnedDefaultB, Detail: "stub: a pinned-b line on the default intercept"}
@@ -201,6 +204,9 @@ func (f *stubFleet) decodeKnee() float64 {
 func (f *stubFleet) PrefillKnee() whatif.Result {
 	if f.refusePrefill {
 		return f.prefillRefusal()
+	}
+	if f.r.prefillKneeAs != nil {
+		return f.r.prefillKneeAs
 	}
 	return whatif.Answer{Value: f.prefillKnee(), Flags: []whatif.Flag{whatif.UnvalidatedTTFT}}
 }

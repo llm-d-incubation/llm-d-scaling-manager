@@ -81,8 +81,10 @@ func priceCurves(ctx context.Context, fl Fleet, tpotAsked, prefillRole bool) (*c
 		// it is held as refused with nothing served. The fleet's limit
 		// never reads decode's point: neither does the cap.
 		cs.capRefused = cs.decodeRefusal()
-	case prefillRole && isRefusal(cs.prefillKnee):
-		cs.capRefused = cs.prefillKnee
+	case prefillRole:
+		if u, ok := cs.prefillRefusal(); ok {
+			cs.capRefused = u
+		}
 	}
 	cs.ttft, cs.tpot = []Point{}, []Point{}
 	if !cs.kneeOK {
@@ -193,10 +195,31 @@ func firstRefusal(points []Point, fallback whatif.Result) whatif.Result {
 // prefill's. ok is false where neither prices there.
 func (cs *curveSet) capKnee() (k float64, fromDecode, ok bool) {
 	k, ok = valueOf(cs.prefillKnee)
+	// A prefill knee at no finite positive rate (0 in place of a refusal,
+	// or NaN) is refused (prefillRefusal): no cap, nor a rate, is read off it.
+	ok = ok && whatif.FinitePositive(k)
 	if cs.decodeHolds() && (!ok || cs.decode.Edge < k) {
 		return cs.decode.Edge, true, true
 	}
 	return k, false, ok
+}
+
+// prefillRefusal is the prefill knee's refusal where it gives no finite
+// positive rate: its own, or for an answer at none (0 in place of a
+// refusal with always answer on, or NaN) the refusal it stands for
+// (whatif.KneeRefusal), as the decode knee's is read. ok is false for a
+// knee at a finite positive rate, or none at all.
+func (cs *curveSet) prefillRefusal() (whatif.Unanswerable, bool) {
+	switch v := cs.prefillKnee.(type) {
+	case whatif.Unanswerable:
+		return v, true
+	case whatif.Answer:
+		if whatif.FinitePositive(v.Value) {
+			return whatif.Unanswerable{}, false
+		}
+		return whatif.KneeRefusal(v)
+	}
+	return whatif.Unanswerable{}, false
 }
 
 // capFlags are the flags of decode's knee held as refused where that hold
@@ -233,6 +256,9 @@ func (cs *curveSet) markers(headroom float64) Markers {
 		// included, is written as the refusal it stands for, never as 0:
 		// such a knee is never read as known, so the reading carries it.
 		dk = noFloor(*cs.decode.Refusal)
+	}
+	if u, ok := cs.prefillRefusal(); ok {
+		pk = noFloor(u)
 	}
 	m.PrefillKnee, m.DecodeKnee = &pk, &dk
 	k, _, capOK := cs.capKnee()
@@ -472,8 +498,12 @@ func (p *planner) plan(ctx context.Context) (*PlanResponse, error) {
 		// the plan with no knee answered, as the planner answers it.
 		knee, _, ok := cs.capKnee()
 		if !ok {
+			prefill := cs.prefillKnee
+			if u, refused := cs.prefillRefusal(); refused {
+				prefill = u
+			}
 			return nil, InputErrorf("no knee answered at a known safe edge to set the operating point (prefill: %s; decode: %s): give traffic.classes.critical.rate",
-				reasonOf(cs.prefillKnee), reasonOf(cs.decodeRefusal()))
+				reasonOf(prefill), reasonOf(cs.decodeRefusal()))
 		}
 		rate, rateSource = sc.Headroom*knee, cs.rateSource()
 	}
