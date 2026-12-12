@@ -105,7 +105,8 @@ func TestFleetLimitHoldsAResampledKneeUnderAScale(t *testing.T) {
 // its point knee (RateForTPOT), and before, that cap was all that held the
 // fleet with a TPOT asked, so it read 0.85 times the point (9.061 r/s on
 // one decode pod at a scale of 2) where the hold is 0.85 times the band's
-// lower edge (8.955 r/s).
+// lower edge (8.955 r/s). It is not under it either, but where the TTFT's
+// end-to-end rate binds first.
 func TestFleetLimitWithATPOTHoldsAtTheBandsSafeEdge(t *testing.T) {
 	const headroom, ttft, tpot = 0.85, 1000.0, 1.0
 	pricer := recordingPricer(t, "ttft-staircase-b-on")
@@ -128,7 +129,18 @@ func TestFleetLimitWithATPOTHoldsAtTheBandsSafeEdge(t *testing.T) {
 				for name, r := range map[string]whatif.Result{"limits": ls.Fleet, "plain": plain} {
 					a, ok := r.(whatif.Answer)
 					require.True(t, ok, "%s: %+v", name, r)
+					t.Logf("%s: fleet %.6g r/s = %.6g x headroom times the safe edge, bound by %v", name, a.Value, a.Value/(headroom*safe), a.Basis.BoundBy)
 					assert.LessOrEqual(t, a.Value, headroom*safe*(1+1e-9), "%s: %.6g r/s over headroom times the safe edge %.6g", name, a.Value, headroom*safe)
+					// Not under it by more than the TTFT's own end-to-end
+					// rate takes (0.93 times it here at a scale of 0): a
+					// fleet held at 0, or at a refused knee, would pass the
+					// bound above.
+					assert.Positive(t, a.Value, name)
+					if slices.Contains(a.Basis.BoundBy, whatif.BoundOperatingPoint) {
+						assert.InDelta(t, headroom*safe, a.Value, 1e-9*safe, "%s: the cap is headroom times the safe edge", name)
+					} else {
+						assert.GreaterOrEqual(t, a.Value, 0.9*headroom*safe, "%s: %.6g r/s far under headroom times the safe edge %.6g", name, a.Value, headroom*safe)
+					}
 				}
 			})
 		}
