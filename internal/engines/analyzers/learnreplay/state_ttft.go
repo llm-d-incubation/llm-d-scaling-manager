@@ -271,6 +271,8 @@ type ttftSamples struct {
 	kvTier bool
 	// router is the model's router policy cycles (State.RouterPolicy).
 	router balance.RouterPolicyWindow
+	// gate is the last router gate a cycle recorded (State.RouterGate).
+	gate *domain.RouterGate
 }
 
 // servedWorkOf is variant v's served work: its peaks over prefill.Retention
@@ -421,6 +423,9 @@ func positive(x float64) bool { return whatif.Finite(x) && x > 0 }
 // note takes one cycle's rows, read at at.
 func (t *ttftSamples) note(in domain.AnalyzerInput, cycle int, at time.Time) {
 	t.router.Note(balance.RouterCycleOf(in, at))
+	if in.RouterGate != nil {
+		t.gate = in.RouterGate
+	}
 	roles := rolesOf(in)
 	pre := map[string]*prefillRows{}
 	decode := map[string]*decodeRows{}
@@ -670,6 +675,7 @@ func (r *replayer) fillTTFT(st *State, in domain.AnalyzerInput, t *ttftSamples) 
 	}
 	st.FlowControlSeries = in.FlowControlSeries()
 	st.RouterPolicy = t.router.Policy()
+	st.RouterGate = t.gate
 	st.Joint, st.JointRate = t.joint.Estimate(), in.ArrivalRate
 	for _, rm := range in.ReplicaMetrics {
 		if !prefill.Serving(rm) {

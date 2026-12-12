@@ -154,6 +154,10 @@ type State struct {
 	// the reader the controller reads its own cycles with
 	// (balance.RouterCycleOf, balance.Tracker.ObserveRouter).
 	RouterPolicy balance.RouterPolicy
+	// RouterGate is the router's gate the last cycle up to Cycle that
+	// recorded one read (domain.AnalyzerInput.RouterGate), without
+	// defaults; nil where none did (learnrec.SchemaRouterGate).
+	RouterGate *domain.RouterGate
 	// FlowControlSeries says the router's flow-control queue series exists for
 	// the model at the cycle, by S1's rule (domain.AnalyzerInput.FlowControlSeries).
 	// False is no queue series, which a scrape gap reads as too.
