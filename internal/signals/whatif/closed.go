@@ -360,8 +360,8 @@ func (d Decode) lowestFill() float64 {
 // floor kept by count (BelowBand.ByCount) at k's own sequences where that
 // floor reads above LeastITL: a replica running more sequences steps
 // slower, and the engines' own floors by count say by how much, so the
-// floor rises with the count, past the band's bottom where the floors say
-// so, and past the most sequences its readings ran
+// floor rises with the count, up to the band's bottom, and past the most
+// sequences its readings ran
 // (BelowBand.MostSequences) at the decode line's slope (floorFill); with
 // that count unknown it raises nothing. Under them it is LowestFill at the floor kept by count at
 // k's own sequences, never above LeastITL; a floor by count that reads no
@@ -403,9 +403,13 @@ func (d Decode) lowestFillAt(k float64) (fill float64, extrapolated bool) {
 // own line is not read past the counts its readings ran; the decode line,
 // fitted over every reading, carries the floor on from there, so a replica
 // running more sequences than any reading did steps slower by the line's
-// slope. Neither is held at the band's bottom (LowestFill): the floor kept
-// by count is what the engines were seen to step at, and where it reads
-// above the line at the band's bottom the line under-reads there.
+// slope. The read of the floor is held at the band's bottom, as LowestFill
+// holds it; the carry past the most is added on top. Read unheld, a floor
+// kept by count above the line at the band's bottom priced fleets that
+// served past their knee: on a P/D staircase priced at the stated
+// floor-B, every one of 6 steps it served at 2 decode read overloaded, and
+// the controller's decode on another staircase fell under the forward
+// minimum in 5 buckets, not 2.
 //
 // Held at the most sequences and at the band's bottom, every decode count
 // that ran its replicas past the most read one TPOT: a sizer found the same
@@ -423,7 +427,7 @@ func (d Decode) lowestFillAt(k float64) (fill float64, extrapolated bool) {
 // k less the fill the most held in the readings. At the readings' own
 // length the shift is 0, to the bit.
 func (d Decode) floorFill(f, k, n, most float64) float64 {
-	fill := (f - d.Line.B) / d.Line.A
+	fill := min((f-d.Line.B)/d.Line.A, d.Band.Lo)
 	if d.CapacityTokens > 0 && d.KVPerRequest > 0 {
 		if n > most {
 			fill += max(k-most*d.KVPerRequest/d.CapacityTokens, 0)
