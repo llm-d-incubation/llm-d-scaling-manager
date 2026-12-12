@@ -259,6 +259,27 @@ type Interval struct {
 	Calibration *EstimateBandRow
 }
 
+// SafeEdge is the safe (lower) edge of a rate read at point and banded b:
+// the lower of the point and b.Lo, the point with no band. ok is false, and
+// the edge 0, where b's lower edge is 0, NaN or not finite (+Inf included):
+// a band that says nothing of its safe side is a rate not known there, never
+// one read at its point. The point itself is not judged: a caller that reads
+// a refused or non-positive knee says so first.
+//
+// The capacity planner's fleet limit holds a fleet at headroom times this
+// edge of decode's knee (its decodeHold), and the plan's operating-point cap
+// marker is headroom times the same edge (whatifapi's capKnee), so that the
+// two cannot disagree on a band.
+func SafeEdge(point float64, b *Interval) (edge float64, ok bool) {
+	if b == nil {
+		return point, true
+	}
+	if !Finite(b.Lo) || !(b.Lo > 0) {
+		return 0, false
+	}
+	return min(point, b.Lo), true
+}
+
 // Bound names what set a rate. On a tie every bound is named, the
 // operating-point cap first.
 type Bound string

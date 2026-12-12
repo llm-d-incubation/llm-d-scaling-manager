@@ -358,11 +358,11 @@ func kneeHold(k whatif.Result, served float64) decodeHold {
 	}
 	// The answer's own safe edge; one not known (a band at 0, nothing
 	// served) holds the fleet at 0.
-	v, _ = safeEdge(r.Value, r.Band)
+	v, _ = whatif.SafeEdge(r.Value, r.Band)
 	return decodeHold{rate: v, flags: r.Flags, set: true, answered: true}
 }
 
-// kneeSafeRate is k's safe edge (safeEdge), and k as an Answer (the zero
+// kneeSafeRate is k's safe edge (whatif.SafeEdge), and k as an Answer (the zero
 // Answer where it is none). detail is "" where that edge is a finite
 // positive rate, else why it is not: k refused, its point no finite
 // positive rate, or its band's lower edge 0, NaN or not finite.
@@ -374,26 +374,11 @@ func kneeSafeRate(k whatif.Result) (a whatif.Answer, rate float64, detail string
 	case !whatif.Finite(a.Value) || !(a.Value > 0):
 		return a, 0, "the decode knee reads no finite positive rate"
 	}
-	rate, ok = safeEdge(a.Value, a.Band)
+	rate, ok = whatif.SafeEdge(a.Value, a.Band)
 	if !ok {
 		return a, 0, fmt.Sprintf("the decode knee's band has its lower edge at %g r/s, its point at %.4g r/s: its safe edge is not known", a.Band.Lo, a.Value)
 	}
 	return a, rate, ""
-}
-
-// safeEdge is the safe (lower) edge of a rate at point banded b: the lower
-// of the point and b.Lo, the point with no band. ok is false, and the edge
-// 0, where b's lower edge is 0, NaN or not finite (+Inf included): a band
-// that says nothing of its safe side is a rate not known there, never one
-// read at its point.
-func safeEdge(point float64, b *whatif.Interval) (edge float64, ok bool) {
-	if b == nil {
-		return point, true
-	}
-	if !whatif.Finite(b.Lo) || !(b.Lo > 0) {
-		return 0, false
-	}
-	return min(point, b.Lo), true
 }
 
 // wireTTFT is the answer's prefill and fleet roles, none with no TTFT asked.
