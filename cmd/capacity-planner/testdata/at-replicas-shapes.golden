@@ -14,7 +14,7 @@ verdicts
   measured                  UNDER-PROVISIONED: at the p95 less counting noise load of 41.6 r/s, the fleet runs past its operating point of 35.8 r/s (0.85 of its 42.1 r/s knee); needs 3 prefill + 3 decode (has 2 + 2), 5 decode if the decode knee reads 99% high; the same at f 1 to 1.5 (prefill f 1 assumed at 3 pods).
                             x1.2 (50.0 r/s): UNDER-PROVISIONED: 1.2x the decode knee held at its safe edge (42.1 r/s); needs 3 prefill + 4 decode (has 2 + 2), 6 decode if the decode knee reads 99% high (prefill f 1 assumed at 3 pods).
   1k/1k EXTRAPOLATED        UNDER-PROVISIONED: at the p95 less counting noise load of 41.6 r/s, 1.0x the decode knee held at its safe edge of 40.5 r/s, the fleet saturates; needs 1 prefill + 3 decode (has 2 + 2), 5 decode if the decode knee reads 99% high.
-                            x1.2 (50.0 r/s): UNDER-PROVISIONED: 1.2x the decode knee held at its safe edge (40.5 r/s); needs 1 prefill + 3 decode (has 2 + 2), 6 decode if the decode knee reads 99% high.
+                            x1.2 (50.0 r/s): UNDER-PROVISIONED: 1.2x the decode knee held at its safe edge (40.5 r/s); needs 2 prefill + 3 decode (has 2 + 2), 6 decode if the decode knee reads 99% high, or 1 + 4.
   16k/200/0.3 EXTRAPOLATED  UNDER-PROVISIONED: at the p95 less counting noise load of 41.6 r/s, 2.0x the decode knee held at its safe edge of 20.7 r/s, the fleet saturates; needs 4 prefill + 5 decode (has 2 + 2), 10 decode if the decode knee reads 99% high; at f 1 needs 4 + 5, at f 1.5 needs 5 + 5 (prefill f 1 assumed at 4 pods).
                             x1.2 (50.0 r/s): UNDER-PROVISIONED: 2.4x the decode knee held at its safe edge (20.7 r/s); needs 4 prefill + 6 decode (has 2 + 2), 12 decode if the decode knee reads 99% high (prefill f 1 assumed at 4 pods).
 
@@ -55,7 +55,7 @@ utilization at the load judged
   KV spread     busiest pod's fill over the pods' mean, measured on the fleet that ran (2 decode pods), not priced: median 1.06, p95 1.24, peak 2.00 over 279 cycles; 1.02 at the load judged (15 cycles); fill peak busiest 0.821, mean 0.812
   prefill       utilization pooled 0.11, worst pod 0.11 (f 1)
   verdict       UNDER-PROVISIONED: at the p95 less counting noise load of 41.6 r/s, 1.0x the decode knee held at its safe edge of 40.5 r/s, the fleet saturates; needs 1 prefill + 3 decode (has 2 + 2), 5 decode if the decode knee reads 99% high.
-                x1.2 (50.0 r/s): UNDER-PROVISIONED: 1.2x the decode knee held at its safe edge (40.5 r/s); needs 1 prefill + 3 decode (has 2 + 2), 6 decode if the decode knee reads 99% high.
+                x1.2 (50.0 r/s): UNDER-PROVISIONED: 1.2x the decode knee held at its safe edge (40.5 r/s); needs 2 prefill + 3 decode (has 2 + 2), 6 decode if the decode knee reads 99% high, or 1 + 4.
 capacity            req/s     out tok/s   in system   bound by
   prefill knee      390.47    399839      unbounded   prefill compute: N_p 2 x V_P / (f 1.000 x 1024 tokens)
   decode knee       40.68     41658       unbounded   decode batch cap at fill 0.349

@@ -998,11 +998,26 @@ func (sf *servedFleet) Limits(ttftSeconds, tpotSeconds, headroom float64) whatif
 func (sf *servedFleet) PlainLimits(ttftSeconds, tpotSeconds, headroom float64) (decode, prefill, fleet whatif.Result) {
 	t := ttftQuestion{q: sf.q.q, seconds: ttftSeconds}
 	decode = sf.pv.answerRate(sf.decodeRate(tpotSeconds, headroom))
-	prefill = sf.pf.answerRate(sf.pf.priced(func(fl whatif.TTFTFleet) whatif.Result {
-		return whatif.RateForTTFT(fl, whatif.TTFTTarget{Seconds: t.seconds, Percentile: t.q})
-	}))
+	prefill = sf.plainPrefill(ttftSeconds)
 	a := rateAnswer{pv: sf.pv, fleet: sf.pf, result: decode, ttft: prefill}
 	return decode, prefill, a.answerFleet(fleetRate(t, headroom, decode, a.fleetHold(), prefill), decode, headroom)
+}
+
+// plainPrefill is PlainLimits' prefill rate at ttftSeconds: RateForTTFT on
+// the fleet as priced, no span, answered where refused and always answer is
+// on. Its TTFT knee rate is Limits' prefill's: a span moves no basis.
+func (sf *servedFleet) plainPrefill(ttftSeconds float64) whatif.Result {
+	return sf.pf.answerRate(sf.pf.priced(func(fl whatif.TTFTFleet) whatif.Result {
+		return whatif.RateForTTFT(fl, whatif.TTFTTarget{Seconds: ttftSeconds, Percentile: sf.q.q})
+	}))
+}
+
+// ttftKnee is the TTFT's own knee rate at ttftSeconds (whatifapi.TTFTKnee
+// of the prefill limit, plainPrefill): the knee the fleet's limit is
+// headroom times on the prefill side (fleetRate), and the plan's cap reads
+// (whatifapi curveSet.capPrefill). nil where the limit carries none.
+func (sf *servedFleet) ttftKnee(ttftSeconds float64) whatif.Result {
+	return whatifapi.TTFTKnee(sf.plainPrefill(ttftSeconds))
 }
 
 // TPOTRatio is R_q as the percentile asked resolved it.

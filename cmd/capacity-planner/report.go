@@ -650,6 +650,10 @@ type fleetEval struct {
 	held, decodeHeld float64
 	heldBinds        string
 	decodeBelowPoint bool
+	// prefillBelowPoint says the prefill side is judged under the prefill
+	// knee's point: at the TTFT's own knee, which decode's part of the
+	// TTFT sets lower (reporter.prefillHeld).
+	prefillBelowPoint bool
 	// ttftAt and tpotAt are the targets' statistics at the load, nil with no
 	// target or no load.
 	ttftAt, tpotAt whatif.Result
@@ -818,9 +822,11 @@ func (r *reporter) evaluateAt(np, nd int, rate float64, words bool) (fleetEval, 
 	}
 	e.decodeHeld = h.rate
 	e.decodeBelowPoint = !dok || h.rate < dk.Value
+	pHeld, pHeldOK := r.prefillHeld(sf, pk, pok)
+	e.prefillBelowPoint = pok && pHeldOK && pHeld.Value < pk.Value
 	e.held, e.heldBinds = e.decodeHeld, roleDecodeWord
-	if pok && pk.Value <= e.decodeHeld {
-		e.held, e.heldBinds = pk.Value, rolePrefill
+	if pHeldOK && pHeld.Value <= e.decodeHeld {
+		e.held, e.heldBinds = pHeld.Value, rolePrefill
 	}
 	if !(rate > 0) {
 		e.reason = "no load to judge at"
@@ -830,7 +836,7 @@ func (r *reporter) evaluateAt(np, nd int, rate float64, words bool) (fleetEval, 
 	e.known, e.holds = true, true
 	e.op = r.headroom * e.held
 	e.satKnee, e.satRole = e.held, e.heldBinds
-	e.lowerBound = e.heldBinds == rolePrefill && slices.Contains(pk.Flags, whatif.VPLowerBound)
+	e.lowerBound = e.heldBinds == rolePrefill && pointLowerBound(pHeld)
 	switch {
 	case e.lowerBound && rate > e.op && rate <= r.headroom*e.decodeHeld:
 		// A knee priced from a lower bound of V_P reads low by construction:
@@ -840,15 +846,23 @@ func (r *reporter) evaluateAt(np, nd int, rate float64, words bool) (fleetEval, 
 		if rate >= e.held {
 			past = fmt.Sprintf("%.1fx", rate/e.held)
 		}
-		parts = append(parts, fmt.Sprintf("%.2f r/s is %s a prefill knee of at least %.2f r/s (V_P is a lower bound): "+
-			"whether the fleet saturates is not priced", rate, past, e.held))
+		knee := "a prefill knee"
+		if e.prefillBelowPoint {
+			knee = "a TTFT knee"
+		}
+		parts = append(parts, fmt.Sprintf("%.2f r/s is %s %s of at least %.2f r/s (V_P is a lower bound): "+
+			"whether the fleet saturates is not priced", rate, past, knee, e.held))
 	case e.lowerBound && rate > e.op:
 		// Decode's own operating point is crossed too: that is known
 		// whatever V_P is, so the load is judged against decode's knee.
 		e.holds, e.under, e.pastOperating = false, true, true
 		e.satKnee, e.satRole, e.op = e.decodeHeld, roleDecodeWord, r.headroom*e.decodeHeld
-		parts = append(parts, fmt.Sprintf("%.2f r/s is %.1fx %s of %.2f r/s (the prefill knee, priced from a lower bound of V_P, is at least %.2f r/s)",
-			rate, rate/e.decodeHeld, e.decodeHeldWords(), e.decodeHeld, e.held))
+		knee := "the prefill knee"
+		if e.prefillBelowPoint {
+			knee = "the TTFT's knee"
+		}
+		parts = append(parts, fmt.Sprintf("%.2f r/s is %.1fx %s of %.2f r/s (%s, priced from a lower bound of V_P, is at least %.2f r/s)",
+			rate, rate/e.decodeHeld, e.decodeHeldWords(), e.decodeHeld, knee, e.held))
 	case rate > e.op:
 		e.holds, e.under, e.pastOperating = false, true, true
 		if rate >= e.held {
@@ -883,8 +897,8 @@ func (r *reporter) evaluateAt(np, nd int, rate float64, words bool) (fleetEval, 
 		met, known := tpotMeets(s.tpot, r.tpot.Seconds)
 		e.decodeOK = e.decodeOK && met && known
 	}
-	if pok {
-		e.pOp = r.headroom * pk.Value
+	if pHeldOK {
+		e.pOp = r.headroom * pHeld.Value
 		e.prefillOK = rate <= e.pOp
 		if r.ttft != nil {
 			met, known := whatif.TTFTMeets(s.ttft, whatif.TTFTTarget{Seconds: r.ttft.Seconds, Percentile: r.ttft.Percentile})
@@ -892,6 +906,23 @@ func (r *reporter) evaluateAt(np, nd int, rate float64, words bool) (fleetEval, 
 		}
 	}
 	return e, nil
+}
+
+// prefillHeld is the knee the prefill side is judged at (fleetEval.held,
+// pOp), pk the prefill knee (ok pok where it prices): with a TTFT target,
+// the TTFT's own knee rate (servedFleet.ttftKnee), the lower of the
+// prefill knee and decode's part of the TTFT, which the planner's fleet
+// limit is headroom times (fleetRate) and the plan's cap reads; else, or
+// where it reads no finite positive rate, pk. Judged at pk where the TTFT's
+// knee is lower, a load the fleet limit refuses read as held. ok is false
+// where neither prices.
+func (r *reporter) prefillHeld(sf *servedFleet, pk whatif.Answer, pok bool) (whatif.Answer, bool) {
+	if r.ttft != nil {
+		if k, ok := sf.ttftKnee(r.ttft.Seconds).(whatif.Answer); ok && whatif.FinitePositive(k.Value) {
+			return k, true
+		}
+	}
+	return pk, pok
 }
 
 // pointLowerBound says k is a prefill knee priced from a lower bound of V_P
@@ -902,10 +933,14 @@ func pointLowerBound(k whatif.Result) bool {
 }
 
 // heldWords names the knee e is judged at (held): the fleet knee where it
-// is the knee's point, else the knee decode is held at below its point.
+// is the knee's point, else the knee decode is held at below its point, or
+// the TTFT's knee the prefill side is judged at below the prefill knee.
 func (e fleetEval) heldWords() string {
-	if e.heldBinds == roleDecodeWord && e.decodeBelowPoint {
+	switch {
+	case e.heldBinds == roleDecodeWord && e.decodeBelowPoint:
 		return e.decodeHeldWords()
+	case e.heldBinds == rolePrefill && e.prefillBelowPoint:
+		return "the TTFT's knee"
 	}
 	return "the fleet knee"
 }
@@ -1087,8 +1122,11 @@ func (r *reporter) capacity(c *whatifapi.ReportLimits, base *servedFleet, ev fle
 	// at its safe edge where that is the lower.
 	c.FleetKnee = r.rate(whatif.Answer{Value: ev.knee}, ol, binds)
 	opBy := fmt.Sprintf("%s x fleet knee (%s)", num(r.headroom), r.headroomSource)
-	if ev.heldBinds == roleDecodeWord && ev.decodeBelowPoint {
+	switch {
+	case ev.heldBinds == roleDecodeWord && ev.decodeBelowPoint:
 		opBy = fmt.Sprintf("%s x decode knee held at its safe edge (%s)", num(r.headroom), r.headroomSource)
+	case ev.heldBinds == rolePrefill && ev.prefillBelowPoint:
+		opBy = fmt.Sprintf("%s x the TTFT's knee, under the prefill knee (%s)", num(r.headroom), r.headroomSource)
 	}
 	c.Operating = r.rate(whatif.Answer{Value: r.headroom * ev.held}, ol, opBy)
 	// A fleet knee a lower-bound prefill knee sets is at least its rate, and

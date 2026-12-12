@@ -30,7 +30,7 @@ capacity            req/s     out tok/s   in system   bound by
   decode knee       144.88    3702        unbounded   decode band top at fill 0.798
                     OUTSIDE VALIDATED REGION (flow control unknown, measured off)
   fleet knee        >=4.15    106         not known   prefill; at least: V_P is a lower bound
-  operating (0.85)  >=3.53    90          33          0.85 x fleet knee (scaleUpThreshold); at least: V_P is a lower bound
+  operating (0.85)  >=3.44    88          27          0.85 x the TTFT's knee, under the prefill knee (scaleUpThreshold); at least: V_P is a lower bound
   max at SLO        0.12      3           0.1         TTFT p90, end to end
 SLO vs load         r/s    TTFT p50/90 ms           TPOT mean/p90 ms  e2e mean (sum)           in system (mean)
   50% of knee       2.07   884.6/5265.0             11.24/19.10       2.02 s                   4.2
@@ -38,7 +38,7 @@ SLO vs load         r/s    TTFT p50/90 ms           TPOT mean/p90 ms  e2e mean (
   100% of knee      4.15   past a lower-bound knee  11.36/19.31       past a lower-bound knee  not known
   load seen (300%)  12.46  past a lower-bound knee  11.87/20.17       past a lower-bound knee  not known
 checks
-  2 prefill + 2 decode  not judged: 12.46 r/s is 3.0x a prefill knee of at least 4.15 r/s (V_P is a lower bound): whether the fleet saturates is not priced; TTFT p90 not judged (past a lower-bound knee)
+  2 prefill + 2 decode  not judged: 12.46 r/s is 3.1x a TTFT knee of at least 4.04 r/s (V_P is a lower bound): whether the fleet saturates is not priced; TTFT p90 not judged (past a lower-bound knee)
 assumed: prompt cv 2 (no computed-prompt histogram); flow control off (no queue series); Poisson arrivals
 flags: UnvalidatedTTFT; VPLowerBound; VPScaledToPrompt; AssumedPromptSpread; KneeAtServedWork; HeldLine; SpreadBeyondProcessorSharing; FlowControlInferredOff; BelowFittedBand; KVBoundSlots; AssumedPoissonArrivals; TransferHeld; PromptSpreadAbovePeak; CoarseTPOTBucket; MeanBoundedTPOTPercentile; TTFTFallback; FallbackForPastLowerBoundKnee; ShapeLoadMismatch; MeasuredFillAbovePriced
 
