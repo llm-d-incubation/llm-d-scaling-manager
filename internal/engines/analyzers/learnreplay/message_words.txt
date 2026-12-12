@@ -2,6 +2,7 @@
 --
 --assume-vp
 --data-parallel-size
+--decode-context-parallel-size
 --decode-epp-cap
 --decode-epp-ttl
 --engine-args
@@ -20,6 +21,7 @@
 --model-path
 --optimization-level
 --pipeline-parallel-size
+--prefill-context-parallel-size
 --prefill-engine-args
 --prefill-epp-ttl
 --role-of
@@ -35,12 +37,14 @@
 -O
 -byte
 -c
+-dcp
 -detector
 -dp
 -epp
 -f
 -inf
 -m
+-pcp
 -pp
 -t
 -token
@@ -146,6 +150,7 @@ AssumedShape
 AssumedTPOTRatio
 AssumedVP
 AtLeastFromKnee
+AtTPOTFloor
 AvgInputTokens/AvgOutputTokens/PrefixCacheHitRate
 B
 BaseURL
@@ -327,6 +332,7 @@ KVTierOverShm
 KVreq
 Kind
 KneeAtServedWork
+KneeEdgeUnread
 KneeHeldAsRefused
 KneeHow
 KneeKnown
@@ -700,6 +706,7 @@ a0
 a0Samples
 a10
 a100
+a2a
 a40
 a800
 aClusters
@@ -767,6 +774,7 @@ adopted-raw
 affectedPods
 after
 afterSeconds
+ag_rs
 again
 against
 age
@@ -1214,6 +1222,7 @@ counting
 counts
 coverage
 covers
+cp_kv_cache_interleave_size
 cpu
 crash-loop
 crash-looping
@@ -1248,6 +1257,8 @@ datastore
 day
 days
 dcgm
+dcp_comm_backend
+dcp_kv_cache_interleave_size
 debug
 decay
 decide
@@ -1312,6 +1323,7 @@ decodeTTFT
 decodeTTFTPrompt
 decodeTermRefused
 decodeVariant
+decode_context_parallel_size
 decodes
 decoding
 deduced
@@ -3125,6 +3137,7 @@ prefillStepsPerToken
 prefillTTFTHeld
 prefillVariant
 prefillWork
+prefill_context_parallel_size
 prefill|decode|single:PATH
 prefix
 prefix-cache-scorer
