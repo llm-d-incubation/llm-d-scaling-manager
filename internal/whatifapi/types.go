@@ -1262,8 +1262,11 @@ const (
 	// where the scenario gave no rate.
 	RateSourceOperatingPoint = "operating point"
 	// RateSourcePrefillKnee is headroom times the prefill knee, where the
-	// scenario gave no rate and the decode knee is refused: a rate to start
-	// from, not an operating point, which the decode knee would bound.
+	// scenario gave no rate and the decode knee holds the fleet under no
+	// rate: refused, or with no known safe edge and nothing served to hold
+	// it at. A rate to start from, not an operating point, which the decode
+	// knee would bound; the fleet's limit is refused too, with always
+	// answer on or off.
 	RateSourcePrefillKnee = "prefill knee; decode not priced"
 	// RateSourceDecodeKnee is headroom times the decode knee, where the
 	// scenario gave no rate and the prefill knee is refused.

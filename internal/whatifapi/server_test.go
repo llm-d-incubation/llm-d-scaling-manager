@@ -412,6 +412,48 @@ func TestPlanCapReadsDecodesSafeEdge(t *testing.T) {
 	assert.InDelta(t, 0.85*held, out.Limits.Chosen.Rate, 1e-9)
 }
 
+// With always answer on, decode's knee with no known safe edge and nothing
+// served is held at 0, and the planner answers the fleet's limit there:
+// 0 r/s, flagged AnsweredRefusal, RefusedNoCapacity and NothingKnown. The
+// plan writes that limit, with and without headroom and at each +1 step,
+// as the refusal it stands for, the reason the cap is refused for: never a
+// limit of 0 nor a negative headroom. The plan starts at headroom times
+// the prefill knee, and the page says the fleet limit is refused, which it
+// is. Before, limits.fleet read 0, the headroom -17 r/s.
+func TestPlanWritesAFleetLimitHeldAtNothingAsItsRefusal(t *testing.T) {
+	// The planner's fleet limit as it answers it, its flags written out.
+	zero := whatif.Answer{Value: 0, Band: &whatif.Interval{},
+		Flags: []whatif.Flag{"AnsweredRefusal", "RefusedNoCapacity", "NothingKnown"}}
+	for name, knee := range map[string]whatif.Result{
+		"point NaN":    whatif.Answer{Value: math.NaN(), Band: &whatif.Interval{Lo: 8, Hi: 14}},
+		"lower edge 0": nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := &stubResolver{decodeKneeAs: knee, alwaysAnswer: true, fleetAs: zero}
+			if knee == nil {
+				r.decodeBand = &whatif.Interval{Lo: 0, Hi: 14}
+			}
+			h := New(Config{Resolver: r, WhatifSchema: "schema-v3"}).Handler()
+			out, body := plan(t, h, PlanRequest{InputsID: inputsOf(t, h), Fleet: &FleetKnob{Prefill: intp(2)},
+				SLO: &SLORequest{TTFT: looseTTFT, TPOT: &Objective{Statistic: "none"}}})
+			assert.Empty(t, apitest.CheckFigures(body), "%s", body)
+			oc := out.TTFT.Markers.OperatingCap
+			require.NotNil(t, oc)
+			require.NotNil(t, oc.Refused, "the cap: %+v", oc.Value)
+			assert.Equal(t, string(whatif.NoCapacity), oc.Refused.Reason)
+			for what, f := range map[string]Figure{"fleet": out.Limits.Fleet.Figure, "without headroom": out.Limits.Fleet.WithoutHeadroom,
+				"prefill +1": out.Marginal.PrefillPlusOne.Limit, "decode +1": out.Marginal.DecodePlusOne.Limit, "headroom": out.Limits.Chosen.Headroom} {
+				assert.Nil(t, f.Value, "%s: written as 0", what)
+				if assert.NotNil(t, f.Refused, what) {
+					assert.Equal(t, oc.Refused.Reason, f.Refused.Reason, "%s: refused for the cap's reason", what)
+				}
+			}
+			assert.Equal(t, RateSourcePrefillKnee, out.Limits.Chosen.RateSource)
+			assert.InDelta(t, 0.85*20, out.Limits.Chosen.Rate, 1e-9)
+		})
+	}
+}
+
 // The checker itself: a refusal beside a number, and a refusal written as 0,
 // are each found.
 func TestCheckFiguresFindsBreaches(t *testing.T) {

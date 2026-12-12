@@ -1977,15 +1977,18 @@ func boundDecode(d whatif.Answer) whatif.Bound {
 // whether or not it binds. With a TPOT asked, such a hold binding under
 // decode's own rate (read off the point knee) is named beside the cap
 // (boundDecodeKneeAsRefused), so the fleet's row says why it is under the
-// decode row's. A role's refusal is the fleet's, decode's first.
+// decode row's. A role's refusal is the fleet's, decode's first, and so is
+// a hold refused (decodeHold.refused), with a TPOT asked or not.
 func fleetRate(q ttftQuestion, headroom float64, decode whatif.Result, hold decodeHold, ttft whatif.Result) whatif.Result {
 	if u, ok := decode.(whatif.Unanswerable); ok {
 		return u
 	}
-	d, decodePriced := decode.(whatif.Answer)
-	if !decodePriced && hold.refused != nil {
+	if hold.refused != nil {
+		// With a TPOT asked or not: decode's rate is read off the point
+		// knee, which holds no fleet the knee itself refuses.
 		return *hold.refused
 	}
+	d, decodePriced := decode.(whatif.Answer)
 	t, ok := ttft.(whatif.Answer)
 	if !ok {
 		return ttft
@@ -2004,7 +2007,7 @@ func fleetRate(q ttftQuestion, headroom float64, decode whatif.Result, hold deco
 	// headroom times the point knee (RateForTPOT), over headroom times the
 	// band's safe edge where the band reaches under the point.
 	heldAsRefused := false
-	if hold.set && hold.refused == nil {
+	if hold.set {
 		binds := headroom*hold.rate < bounds[0].rate
 		if binds {
 			bounds[0].rate = headroom * hold.rate

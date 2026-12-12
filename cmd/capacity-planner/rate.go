@@ -309,8 +309,10 @@ type decodeHold struct {
 	// finite positive rate (whatif.AnsweredRefusal): its flags are the
 	// fleet's whether or not it binds.
 	answered bool
-	// refused is a refusal of the knee that stands (whatif.Stands): the
-	// fleet's.
+	// refused is the knee's refusal where it holds the fleet under no rate
+	// (whatif.KneeRefused): one that stands (whatif.Stands), or, with
+	// always answer off, a knee with no known safe edge and nothing served.
+	// It is the fleet's.
 	refused *whatif.Unanswerable
 }
 
@@ -332,11 +334,11 @@ func holdFor(pv pricedVariant) decodeHold {
 
 // kneeReading is pv's banded knee (bandedKnee) as whatif.KneeEdge reads it
 // at the rate a fleet of the variant was measured to serve
-// (servedDecodeRate). The fleet's limit holds the fleet by it (holdFor),
-// and the API's plan reads its cap off the same value
-// (servedFleet.DecodeHold).
+// (servedDecodeRate), with pv's always answer. The fleet's limit holds the
+// fleet by it (holdFor), and the API's plan reads its cap off the same
+// value (servedFleet.DecodeHold).
 func (pv pricedVariant) kneeReading() whatif.KneeReading {
-	return whatif.KneeEdge(pv.bandedKnee(), servedDecodeRate(pv))
+	return whatif.KneeEdge(pv.bandedKnee(), servedDecodeRate(pv), pv.always)
 }
 
 // servedDecodeRate is the fleet's share of the rate a fleet of pv's variant
@@ -354,10 +356,12 @@ func servedDecodeRate(pv pricedVariant) float64 {
 // knee's edge as whatif.KneeEdge reads it. A knee refused, read at no
 // finite positive rate, or banded to 0 (or no finite rate) on its safe
 // side is held as a refused one, at the rate served over the factor
-// squared, 0 with nothing served: held at its point, the fleet would be
-// asked too few pods. A refusal that stands is the fleet's.
-func kneeHold(k whatif.Result, served float64) decodeHold {
-	return holdOf(whatif.KneeEdge(k, served))
+// squared: held at its point, the fleet would be asked too few pods. With
+// nothing served it is held at 0 (NothingKnown) where always is on, and
+// refused, for the refusal it stands for, where always is off. A refusal
+// that stands is the fleet's.
+func kneeHold(k whatif.Result, served float64, always bool) decodeHold {
+	return holdOf(whatif.KneeEdge(k, served, always))
 }
 
 // holdOf is the decodeHold a knee's reading r holds a fleet by.

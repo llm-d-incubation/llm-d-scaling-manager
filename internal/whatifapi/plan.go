@@ -154,13 +154,15 @@ func (cs *curveSet) decodeHolds() bool {
 
 // decodeRefusal is the refusal that leaves decode no rate to hold the fleet
 // under (decodeHolds false): the knee's own, or the one it stands for
-// (whatif.KneeRefusal), said to be held at 0 where nothing was served.
+// (whatif.KneeRefusal). With always answer on, a knee held at 0 with
+// nothing served says so; the fleet's limit, answered at 0 in its place,
+// is written as this same refusal (refusedLimit).
 func (cs *curveSet) decodeRefusal() whatif.Unanswerable {
 	u := *cs.decode.Refusal
 	if cs.decode.How == whatif.KneeRefused {
 		return u
 	}
-	u.Detail +="; held as a refused knee, the fleet's limit is 0 r/s with no served rate to hold it at"
+	u.Detail += "; held as a refused knee at 0 r/s, no rate served to hold it at (always answer)"
 	return u
 }
 
@@ -354,6 +356,7 @@ func (p *planner) priceLimits(ctx context.Context, k Knobs, fl Fleet) (*limitEnt
 	defer StageOf(ctx, StageLimits)()
 	tpot := p.tpotTarget()
 	le := &limitEntry{set: fl.Limits(sc.TTFT.Target, tpot, sc.Headroom)}
+	le.set.Fleet, le.set.WithoutHeadroom = refusedLimit(le.set.Fleet), refusedLimit(le.set.WithoutHeadroom)
 	for i, add := range []func(*Knobs){func(k *Knobs) { k.Prefill++ }, func(k *Knobs) { k.Decode++ }} {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -366,6 +369,7 @@ func (p *planner) priceLimits(ctx context.Context, k Knobs, fl Fleet) (*limitEnt
 		}
 		more = p.e.modelFleet(more, kk)
 		d, pr, f := more.PlainLimits(sc.TTFT.Target, tpot, sc.Headroom)
+		f = refusedLimit(f)
 		le.plusOne[i] = [3]whatif.Result{d, pr, f}
 		le.plusOneExtrapolated[i] = p.e.markLimit(more, kk, figureOf(f, unitRate, false)).Extrapolated
 	}
@@ -383,6 +387,24 @@ func (p *planner) priceLimits(ctx context.Context, k Knobs, fl Fleet) (*limitEnt
 		}
 	}
 	return le, nil
+}
+
+// refusedLimit is r, a fleet's limit, written as the refusal it stands in
+// for where always answer answered it at no finite positive rate (0 r/s,
+// whatif.NothingKnown or whatif.SLOBelowFloor): a limit of 0 is no rate
+// the fleet serves, nor one a headroom or a step is read against. The
+// planner answers it so (a sizer reads it as no count that holds); the
+// plan writes it as the refusal, with the reason the cap is refused for.
+// Any other r is itself.
+func refusedLimit(r whatif.Result) whatif.Result {
+	a, ok := r.(whatif.Answer)
+	if !ok || whatif.FinitePositive(a.Value) {
+		return r
+	}
+	if u, ok := whatif.RefusalAnswered(a); ok {
+		return u
+	}
+	return r
 }
 
 // tpotTarget is the TPOT target, 0 with no TPOT asked.

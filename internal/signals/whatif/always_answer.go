@@ -113,8 +113,9 @@ func AnswerRefused(r Result, atLeast float64, ttft bool) Result {
 type KneeHow int
 
 const (
-	// KneeRefused is a knee refused for a reason that stands (Stands): no
-	// edge, and the refusal is the fleet's.
+	// KneeRefused is a knee refused for a reason that stands (Stands), or,
+	// with always answer off, one with no known safe edge and no rate
+	// served to hold it at: no edge, and the refusal is the fleet's.
 	KneeRefused KneeHow = iota
 	// KneeKnown is a knee answered at a finite positive rate whose band
 	// leaves its safe edge known: the edge is SafeEdge's.
@@ -122,7 +123,8 @@ const (
 	// KneeHeldAsRefused is a knee with no known safe edge (KneeRefusal),
 	// held as always answer answers its refusal (AnswerRefused) at the rate
 	// served: the edge is that answer's safe edge, the rate served over
-	// AlwaysAnswerFactor squared, 0 with nothing served.
+	// AlwaysAnswerFactor squared; 0 with nothing served, with always answer
+	// on only.
 	KneeHeldAsRefused
 )
 
@@ -200,6 +202,19 @@ func refusalAnswered(a Answer) Unanswerable {
 	return u
 }
 
+// RefusalAnswered is the refusal a, an answer always answer gave in its
+// place (flagged AnsweredRefusal), was answered for: its reason (ReasonOf;
+// NoCapacity with none) and a's flags less the ones AnswerRefused added.
+// ok is false where a stands in for no refusal.
+func RefusalAnswered(a Answer) (u Unanswerable, ok bool) {
+	if !a.HasFlag(AnsweredRefusal) {
+		return u, false
+	}
+	u = refusalAnswered(a)
+	u.Detail = "answered in place of this refusal (always answer)"
+	return u, true
+}
+
 // KneeReading is a knee as KneeEdge reads it: the rate it holds a fleet
 // under and how that rate was read.
 type KneeReading struct {
@@ -223,13 +238,18 @@ type KneeReading struct {
 // edge (SafeEdge) where it is known; else k's refusal (KneeRefusal)
 // answered at served, the rate the role was measured to serve (0 with
 // none), at that answer's safe edge: served over AlwaysAnswerFactor
-// squared, 0 with nothing served. A refusal that stands (Stands) has no
-// edge.
+// squared. A refusal that stands (Stands) has no edge.
+//
+// With nothing served that edge is 0, and always (slo.SwitchAlwaysAnswer)
+// decides it: on, the knee is held at 0, flagged NothingKnown, as always
+// answer answers a refusal with nothing known; off, it is refused
+// (KneeRefused) for the refusal it stands for, since a rate of 0 in place
+// of a refusal is always answer's to give.
 //
 // It is the one rule both the capacity planner's fleet limit and the
 // plan's operating-point cap read decode's knee by, so that they cannot
 // disagree on it.
-func KneeEdge(k Result, served float64) KneeReading {
+func KneeEdge(k Result, served float64, always bool) KneeReading {
 	a, e, u, known := readKnee(k)
 	if known {
 		return KneeReading{Edge: e, How: KneeKnown, Answer: &a}
@@ -240,6 +260,10 @@ func KneeEdge(k Result, served float64) KneeReading {
 	}
 	// SafeEdge is 0 where the held answer's band reaches 0: nothing served.
 	e, _ = SafeEdge(held.Value, held.Band)
+	if e == 0 && !always {
+		u.Detail += "; no rate was served to hold it at"
+		return KneeReading{How: KneeRefused, Refusal: &u}
+	}
 	return KneeReading{Edge: e, How: KneeHeldAsRefused, Answer: &held, Refusal: &u}
 }
 

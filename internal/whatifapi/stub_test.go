@@ -82,6 +82,12 @@ type stubResolver struct {
 	// (Fleet.DecodeHold reads the knee at it).
 	decodeKneeAs whatif.Result
 	decodeServed float64
+	// alwaysAnswer reads decode's knee with always answer on
+	// (whatif.KneeEdge): held at 0 with nothing served, not refused.
+	// fleetAs, when set, is the fleet's limit in place of the stub's own,
+	// as the planner prices it.
+	alwaysAnswer bool
+	fleetAs      whatif.Result
 }
 
 var pinnedB = whatif.Unanswerable{Reason: whatif.PinnedDefaultB, Detail: "stub: a pinned-b line on the default intercept"}
@@ -211,7 +217,7 @@ func (f *stubFleet) DecodeKnee() whatif.Result {
 }
 
 func (f *stubFleet) DecodeHold() whatif.KneeReading {
-	return whatif.KneeEdge(f.DecodeKnee(), f.r.decodeServed)
+	return whatif.KneeEdge(f.DecodeKnee(), f.r.decodeServed, f.r.alwaysAnswer)
 }
 
 func (f *stubFleet) Onsets() whatif.Result { return nil }
@@ -318,6 +324,9 @@ func (f *stubFleet) PlainLimits(ttftSeconds, tpotSeconds, headroom float64) (dec
 	}
 	if u, ok := prefill.(whatif.Unanswerable); ok {
 		return decode, prefill, u
+	}
+	if f.r.fleetAs != nil {
+		return decode, prefill, f.r.fleetAs
 	}
 	// A percentile with no ratio refuses decode's limit, and the fleet's.
 	if tpotSeconds > 0 && f.k.TPOTPercentile != 0 && f.k.Assume.TPOTRatio == nil && f.model == nil && !(f.k.TPOTRatioAnchor > 0) {

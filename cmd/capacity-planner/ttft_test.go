@@ -1078,9 +1078,11 @@ func TestFleetRate(t *testing.T) {
 	}
 	decode := whatif.Answer{Value: 9, Flags: []whatif.Flag{whatif.HeldLine}, Basis: whatif.Basis{BoundBy: []whatif.Bound{whatif.BoundTPOT}}}
 	prior := func(v float64) decodeHold {
-		return kneeHold(whatif.Answer{Value: v, Flags: []whatif.Flag{whatif.DecodeClassPrior}}, 0)
+		return kneeHold(whatif.Answer{Value: v, Flags: []whatif.Flag{whatif.DecodeClassPrior}}, 0, false)
 	}
-	answered := kneeHold(whatif.Answer{Value: 5, Band: &whatif.Interval{Lo: 0, Hi: 7}}, 0)
+	// Always answer on: a knee with no known safe edge and nothing served
+	// is held at 0, flagged NothingKnown.
+	answered := kneeHold(whatif.Answer{Value: 5, Band: &whatif.Interval{Lo: 0, Hi: 7}}, 0, true)
 	require.True(t, answered.answered)
 	// The bounds by the names fleetRate gives them, not by their text.
 	e2e := boundEndToEnd(q)
@@ -1124,6 +1126,15 @@ func TestFleetRate(t *testing.T) {
 	got, ok := fleetRate(q, 0.85, decode, answered, ttft(9.5, 20)).(whatif.Answer)
 	require.True(t, ok)
 	assert.Subset(t, got.Flags, []whatif.Flag{whatif.AnsweredRefusal, whatif.NothingKnown, whatif.HeldLine}, "%v", got.Flags)
+	// Always answer off: that knee refuses the fleet, with a TPOT asked
+	// too; a rate of 0 in place of a refusal is always answer's to give.
+	off := kneeHold(whatif.Answer{Value: 5, Band: &whatif.Interval{Lo: 0, Hi: 7}}, 0, false)
+	require.NotNil(t, off.refused)
+	for _, d := range []whatif.Result{nil, decode} {
+		r, ok := fleetRate(q, 0.85, d, off, ttft(9.5, 20)).(whatif.Unanswerable)
+		require.True(t, ok, "decode %v: the fleet held at 0 with always answer off", d)
+		assert.Equal(t, whatif.NoCapacity, r.Reason)
+	}
 	u := whatif.Unanswerable{Reason: whatif.NoLine}
 	assert.Equal(t, u, fleetRate(q, 0.85, u, decodeHold{}, ttft(4, 10)))
 	assert.Equal(t, u, fleetRate(q, 0.85, decode, decodeHold{}, u))
@@ -1132,14 +1143,15 @@ func TestFleetRate(t *testing.T) {
 // decode's knee holds a fleet with no TPOT asked at its band's safe
 // (lower) edge. A knee refused, or read at no finite positive rate, is never
 // dropped, which would leave the fleet unbounded: it is answered at the
-// rate a fleet of the variant served where one was measured, else at 0, and
-// its flags are the fleet's whether or not it binds. A refusal that stands
-// (an input error) is the fleet's.
+// rate a fleet of the variant served where one was measured, and its flags
+// are the fleet's whether or not it binds. With nothing served it is held
+// at 0 with always answer on, and with it off its refusal is the fleet's.
+// A refusal that stands (an input error) is the fleet's.
 func TestFleetRateHoldsAtTheKneesSafeEdge(t *testing.T) {
 	q := ttftQuestion{q: 0.95}
 	ttft := whatif.Answer{Value: 9.5, Basis: whatif.Basis{TTFT: &whatif.TTFTBasis{KneeRate: 10}}}
 	banded := whatif.Answer{Value: 5, Band: &whatif.Interval{Lo: 4, Hi: 7}, Flags: []whatif.Flag{whatif.DecodeClassPrior}}
-	h := kneeHold(banded, 0)
+	h := kneeHold(banded, 0, false)
 	assert.Equal(t, 4.0, h.rate, "the band's lower edge")
 	got, ok := fleetRate(q, 0.5, nil, h, ttft).(whatif.Answer)
 	require.True(t, ok)
@@ -1151,13 +1163,13 @@ func TestFleetRateHoldsAtTheKneesSafeEdge(t *testing.T) {
 	// rides on the fleet's answer so its figure shows the uncertainty.
 	cls := whatif.FallbackBand{Factor: 2.2, Clusters: 6}
 	prior := whatif.Answer{Value: 5, Flags: []whatif.Flag{whatif.DecodeClassPrior}, Basis: whatif.Basis{DecodeBand: &cls}}
-	got, ok = fleetRate(q, 0.5, nil, kneeHold(prior, 0), ttft).(whatif.Answer)
+	got, ok = fleetRate(q, 0.5, nil, kneeHold(prior, 0, false), ttft).(whatif.Answer)
 	require.True(t, ok)
 	assert.Equal(t, 2.5, got.Value, "headroom times the point, the band not applied")
 	if assert.NotNil(t, got.Basis.DecodeBand) {
 		assert.Equal(t, 2.2, got.Basis.DecodeBand.Factor)
 	}
-	got, ok = fleetRate(q, 0.5, nil, kneeHold(whatif.Answer{Value: 50, Basis: prior.Basis, Flags: prior.Flags}, 0), ttft).(whatif.Answer)
+	got, ok = fleetRate(q, 0.5, nil, kneeHold(whatif.Answer{Value: 50, Basis: prior.Basis, Flags: prior.Flags}, 0, false), ttft).(whatif.Answer)
 	require.True(t, ok)
 	assert.Nil(t, got.Basis.DecodeBand, "a hold that does not bind says nothing of decode")
 
@@ -1181,27 +1193,39 @@ func TestFleetRateHoldsAtTheKneesSafeEdge(t *testing.T) {
 		"a band from +Inf, nothing served": {whatif.Answer{Value: 5, Band: &whatif.Interval{Lo: math.Inf(1), Hi: math.Inf(1)}}, 0, 0, whatif.NothingKnown},
 		"a band from +Inf, a served one":   {whatif.Answer{Value: 5, Band: &whatif.Interval{Lo: math.Inf(1), Hi: math.Inf(1)}}, 3, 3 / whatif.AlwaysAnswerFactor / whatif.AlwaysAnswerFactor, whatif.AtLeastFromKnee},
 	} {
-		t.Run(name, func(t *testing.T) {
-			h := kneeHold(c.knee, c.served)
-			require.True(t, h.set)
-			require.Nil(t, h.refused)
-			assert.InDelta(t, c.want, h.rate, 1e-12)
-			got, ok := fleetRate(q, 0.85, nil, h, ttft).(whatif.Answer)
-			require.True(t, ok)
-			assert.InDelta(t, 0.85*c.want, got.Value, 1e-12, "held, not unbounded")
-			assert.True(t, got.HasFlag(whatif.AnsweredRefusal), "%v", got.Flags)
-			assert.True(t, got.HasFlag(c.flag), "%v", got.Flags)
-		})
+		for _, always := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, always answer %t", name, always), func(t *testing.T) {
+				h := kneeHold(c.knee, c.served, always)
+				require.True(t, h.set)
+				if c.served == 0 && !always {
+					// Nothing served, always answer off: the knee's
+					// refusal is the fleet's, never a limit of 0.
+					want, _ := whatif.KneeRefusal(c.knee)
+					require.NotNil(t, h.refused)
+					got, ok := fleetRate(q, 0.85, nil, h, ttft).(whatif.Unanswerable)
+					require.True(t, ok, "the fleet refused")
+					assert.Equal(t, want.Reason, got.Reason)
+					return
+				}
+				require.Nil(t, h.refused)
+				assert.InDelta(t, c.want, h.rate, 1e-12)
+				got, ok := fleetRate(q, 0.85, nil, h, ttft).(whatif.Answer)
+				require.True(t, ok)
+				assert.InDelta(t, 0.85*c.want, got.Value, 1e-12, "held, not unbounded")
+				assert.True(t, got.HasFlag(whatif.AnsweredRefusal), "%v", got.Flags)
+				assert.True(t, got.HasFlag(c.flag), "%v", got.Flags)
+			})
+		}
 	}
 	// The band at 0 keeps the knee's own flags beside the refusal's.
-	h = kneeHold(whatif.Answer{Value: 5, Band: &whatif.Interval{Lo: 0, Hi: 7}, Flags: []whatif.Flag{whatif.BelowFittedBand}}, 0)
+	h = kneeHold(whatif.Answer{Value: 5, Band: &whatif.Interval{Lo: 0, Hi: 7}, Flags: []whatif.Flag{whatif.BelowFittedBand}}, 0, true)
 	assert.True(t, h.answered)
 	assert.Subset(t, h.flags, []whatif.Flag{whatif.BelowFittedBand, whatif.RefusedReason(whatif.NoCapacity), whatif.NothingKnown})
 	// A knee refused for a reason that stands is the fleet's refusal.
 	stands := whatif.Unanswerable{Reason: whatif.InvalidInput}
-	assert.Equal(t, stands, fleetRate(q, 0.85, nil, kneeHold(stands, 3), ttft))
+	assert.Equal(t, stands, fleetRate(q, 0.85, nil, kneeHold(stands, 3, true), ttft))
 	// A knee refused above the TTFT's cap still names itself.
-	got, ok = fleetRate(q, 0.85, nil, kneeHold(whatif.Unanswerable{Reason: whatif.NoLine}, 100), ttft).(whatif.Answer)
+	got, ok = fleetRate(q, 0.85, nil, kneeHold(whatif.Unanswerable{Reason: whatif.NoLine}, 100, false), ttft).(whatif.Answer)
 	require.True(t, ok)
 	assert.Equal(t, 0.85*10, got.Value)
 	assert.True(t, got.HasFlag(whatif.AnsweredRefusal), "%v", got.Flags)

@@ -723,12 +723,16 @@ check("retryDelay never retries a 500", retryDelay(500, "1", 0) === -1, retryDel
   const {rateNote} = ctx;
   check("a typed rate has no note", rateNote("request") === "");
   check("the operating point is named", rateNote("operating point").includes("the operating point"));
-  for (const [source, knee, unpriced] of [["prefill knee; decode not priced", "prefill", "decode"],
-    ["decode knee; prefill not priced", "decode", "prefill"]]) {
+  // The decode knee may be answered and still hold no rate (no known safe
+  // edge, nothing served): the note says so, and that the fleet limit is
+  // refused, which the plan writes it as with always answer on or off.
+  for (const [source, knee, unpriced] of [["prefill knee; decode not priced", "prefill", "decode knee is refused, or has no known safe edge"],
+    ["decode knee; prefill not priced", "decode", "prefill knee is not priced"]]) {
     const n = rateNote(source);
     check(`${source}: names the knee`, n.includes(`headroom times the ${knee} knee`), n);
-    check(`${source}: names the knee not priced`, n.includes(`the ${unpriced} knee is not priced`), n);
+    check(`${source}: names the knee not priced`, n.includes(`the ${unpriced}`), n);
     check(`${source}: no operating point`, n.includes("there is no operating point"), n);
+    check(`${source}: the fleet limit refused`, n.includes("the fleet limit is refused"), n);
     check(`${source}: asks for a rate`, n.includes("Type your request rate."), n);
   }
 }
@@ -818,7 +822,7 @@ if (failures.length) {
 }
 // EXPECTED_CASES is how many cases this file runs: a case that silently
 // stops running (an early return, a renamed function) fails the check.
-const EXPECTED_CASES = 384;
+const EXPECTED_CASES = 386;
 if (passed !== EXPECTED_CASES) {
   console.error(`check-planner-scenarios: ${passed} cases ran; expected ${EXPECTED_CASES}`);
   process.exit(1);

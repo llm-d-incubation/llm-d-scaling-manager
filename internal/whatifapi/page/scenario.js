@@ -917,8 +917,9 @@ function rateNote(source) {
   case "operating point":
     return "started at the operating point: the source carries no request rate";
   case "prefill knee; decode not priced":
-    return "started at headroom times the prefill knee: the decode knee is not priced, so there is no operating point " +
-      "and the fleet limit is refused. Type your request rate.";
+    return "started at headroom times the prefill knee: the decode knee is refused, or has no known safe edge and " +
+      "no rate decode served to hold it at, so there is no operating point and the fleet limit is refused. " +
+      "Type your request rate.";
   case "decode knee; prefill not priced":
     return "started at headroom times the decode knee: the prefill knee is not priced, so there is no operating point " +
       "and the fleet limit is refused. Type your request rate.";

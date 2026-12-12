@@ -1,6 +1,7 @@
 package whatif
 
 import (
+	"fmt"
 	"math"
 	"testing"
 
@@ -55,7 +56,8 @@ func TestAnswerRefused_EveryRefusalAtItsSafeEdge(t *testing.T) {
 // safe edge is read there; any other knee (refused, read at no finite
 // positive rate, banded with no known safe edge, or answered in place of a
 // refusal) is held as a refused one at the rate served over the factor
-// squared, 0 with nothing served; a refusal that stands has no edge.
+// squared; with nothing served, at 0 with always answer on and refused
+// with it off. A refusal that stands has no edge.
 func TestKneeEdge_OneRuleForEveryKnee(t *testing.T) {
 	const served = 30.0
 	held := served / AlwaysAnswerFactor / AlwaysAnswerFactor
@@ -83,36 +85,25 @@ func TestKneeEdge_OneRuleForEveryKnee(t *testing.T) {
 		"no knee":                       {nil, served, held, KneeHeldAsRefused},
 		"a refusal that stands":         {Unanswerable{Reason: InvalidInput}, served, 0, KneeRefused},
 	} {
-		t.Run(name, func(t *testing.T) {
-			r := KneeEdge(c.knee, c.served)
-			assert.Equal(t, c.how, r.How)
-			assert.InDelta(t, c.edge, r.Edge, 1e-12)
-			switch r.How {
-			case KneeKnown:
-				require.NotNil(t, r.Answer)
-				assert.Equal(t, c.knee, *r.Answer, "read off the knee itself")
-				assert.Nil(t, r.Refusal)
-				_, refused := KneeRefusal(c.knee)
-				assert.False(t, refused)
-			case KneeHeldAsRefused:
-				require.NotNil(t, r.Answer)
-				require.NotNil(t, r.Refusal, "the refusal it stands in for")
-				u, _ := KneeRefusal(c.knee)
-				assert.Equal(t, u, *r.Refusal)
-				a := *r.Answer
-				assert.True(t, a.HasFlag(AnsweredRefusal), "%v", a.Flags)
-				want := AtLeastFromKnee
-				if c.served == 0 {
-					want = NothingKnown
+		for _, always := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, always answer %t", name, always), func(t *testing.T) {
+				r := KneeEdge(c.knee, c.served, always)
+				if c.how == KneeHeldAsRefused && c.edge == 0 && !always {
+					// Held at 0 is always answer's to give: off, the
+					// knee's refusal stands, with no edge.
+					assert.Equal(t, KneeRefused, r.How)
+					assert.Zero(t, r.Edge)
+					assert.Nil(t, r.Answer)
+					u, _ := KneeRefusal(c.knee)
+					require.NotNil(t, r.Refusal)
+					assert.Equal(t, u.Reason, r.Refusal.Reason)
+					assert.Equal(t, u.Flags, r.Refusal.Flags)
+					assert.Contains(t, r.Refusal.Detail, "no rate was served")
+					return
 				}
-				assert.True(t, a.HasFlag(want), "%v", a.Flags)
-				assert.False(t, a.HasFlag(AtLeastFromKnee) && a.HasFlag(NothingKnown), "one stood-in kind: %v", a.Flags)
-			case KneeRefused:
-				assert.Nil(t, r.Answer)
-				require.NotNil(t, r.Refusal)
-				assert.Equal(t, c.knee, *r.Refusal, "the refusal that stands")
-			}
-		})
+				kneeEdgeCase(t, c.knee, c.served, c.edge, c.how, r)
+			})
+		}
 	}
 	// An answer in place of a refusal is held for the refusal it stood in
 	// for, its own flags kept, the stand-in's taken off.
@@ -120,9 +111,42 @@ func TestKneeEdge_OneRuleForEveryKnee(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, PinnedDefaultB, u.Reason)
 	assert.Equal(t, []Flag{BelowFittedBand}, u.Flags)
-	r := KneeEdge(AnswerRefused(pinned, 0, false), served)
+	r := KneeEdge(AnswerRefused(pinned, 0, false), served, false)
 	require.NotNil(t, r.Answer)
 	assert.ElementsMatch(t, []Flag{BelowFittedBand, AnsweredRefusal, RefusedReason(PinnedDefaultB), AtLeastFromKnee}, r.Answer.Flags)
+}
+
+// kneeEdgeCase checks r, KneeEdge's reading of knee at served, against the
+// edge and how a case wants.
+func kneeEdgeCase(t *testing.T, knee Result, served, edge float64, how KneeHow, r KneeReading) {
+	t.Helper()
+	assert.Equal(t, how, r.How)
+	assert.InDelta(t, edge, r.Edge, 1e-12)
+	switch r.How {
+	case KneeKnown:
+		require.NotNil(t, r.Answer)
+		assert.Equal(t, knee, *r.Answer, "read off the knee itself")
+		assert.Nil(t, r.Refusal)
+		_, refused := KneeRefusal(knee)
+		assert.False(t, refused)
+	case KneeHeldAsRefused:
+		require.NotNil(t, r.Answer)
+		require.NotNil(t, r.Refusal, "the refusal it stands in for")
+		u, _ := KneeRefusal(knee)
+		assert.Equal(t, u, *r.Refusal)
+		a := *r.Answer
+		assert.True(t, a.HasFlag(AnsweredRefusal), "%v", a.Flags)
+		want := AtLeastFromKnee
+		if served == 0 {
+			want = NothingKnown
+		}
+		assert.True(t, a.HasFlag(want), "%v", a.Flags)
+		assert.False(t, a.HasFlag(AtLeastFromKnee) && a.HasFlag(NothingKnown), "one stood-in kind: %v", a.Flags)
+	case KneeRefused:
+		assert.Nil(t, r.Answer)
+		require.NotNil(t, r.Refusal)
+		assert.Equal(t, knee, *r.Refusal, "the refusal that stands")
+	}
 }
 
 // ReasonOf reads back the reason RefusedReason writes, for every reason;
