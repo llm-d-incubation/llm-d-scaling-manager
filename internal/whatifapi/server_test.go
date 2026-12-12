@@ -227,7 +227,7 @@ func TestPlanStartsOffTheKneeThatPrices(t *testing.T) {
 				out, body := plan(t, h, PlanRequest{InputsID: id, SLO: &SLORequest{TTFT: looseTTFT, TPOT: tpot}})
 				assert.Empty(t, apitest.CheckFigures(body), "%s", body)
 				rate, source := c.rate, c.source
-				if c.fleet == "" && (tpot == nil || tpot.Statistic == "mean") && 7 < c.rate {
+				if c.fleet == "" && (tpot == nil || tpot.Statistic == statisticMean) && 7 < c.rate {
 					rate, source = 7, RateSourceFleetLimit
 				}
 				assert.Equal(t, source, out.Limits.Chosen.RateSource)
