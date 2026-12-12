@@ -197,6 +197,7 @@ func (l *lineSamples) note(in domain.AnalyzerInput, cycle int, at time.Time, bus
 	steady := policy.ITLSteadiness()
 	bottom, top := policy.ITLBand()
 	roles := rolesOf(in)
+	engines := domain.GroupEngineCounts(in.ReplicaMetrics)
 	for _, rm := range domain.EngineRows(in.ReplicaMetrics) {
 		if !prefill.Serving(rm) || domain.CanonicalRole(roles[rm.VariantName]) == domain.RolePrefill {
 			continue
@@ -214,14 +215,15 @@ func (l *lineSamples) note(in domain.AnalyzerInput, cycle int, at time.Time, bus
 		}
 		s := itl.RowShape(rm)
 		// The ramp gate, and the reading below the band kept by the
-		// admission the slo analyzer runs too (itl.BelowBandKeeper.Note).
+		// admission the slo analyzer runs too (itl.BelowBandKeeper.NoteEngine),
+		// its sequences the replica's.
 		var step domain.ITLStep
 		if l.steps != nil {
 			step = l.steps(rm.VariantName)
 		}
 		// The over-k rule reads k only where kOf does (slo.SwitchSpecAcceptedAtMostK).
 		step.MaxAccepted = drafts
-		ramp := l.below.Note(rm, k, step, at, steady, bottom)
+		ramp := l.below.NoteEngine(rm, engines[rm.PodName], k, step, at, steady, bottom)
 		if !ramp && k > l.maxFill[rm.VariantName] {
 			l.maxFill[rm.VariantName] = k
 		}

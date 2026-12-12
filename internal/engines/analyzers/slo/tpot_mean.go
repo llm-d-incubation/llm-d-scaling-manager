@@ -81,7 +81,8 @@ func (a *Analyzer) noteBelowBandLocked(w *modelWindow, in domain.AnalyzerInput, 
 	// The engines' rows (domain.EngineRows), as the saturation analyzer's
 	// line and band floor and the planner's replay read them: a
 	// LeaderWorkerSet group whose Pods each run an engine is read engine by
-	// engine.
+	// engine, its sequences kept as its replica's (itl.BelowBandKeeper.NoteEngine).
+	engines := domain.GroupEngineCounts(in.ReplicaMetrics)
 	for _, rm := range domain.EngineRows(in.ReplicaMetrics) {
 		if !prefill.Serving(rm) || domain.CanonicalRole(roles[rm.VariantName]) == domain.RolePrefill {
 			continue
@@ -94,7 +95,7 @@ func (a *Analyzer) noteBelowBandLocked(w *modelWindow, in domain.AnalyzerInput, 
 		// where kOf reads one (SwitchSpecAcceptedAtMostK).
 		step := a.engineParams(in.Namespace, in.ModelID, rm.VariantName).ITLStep()
 		step.MaxAccepted = drafts
-		w.below.Note(rm, rm.KvUsageForITL(), step, now, steady, bottom)
+		w.below.NoteEngine(rm, engines[rm.PodName], rm.KvUsageForITL(), step, now, steady, bottom)
 	}
 }
 

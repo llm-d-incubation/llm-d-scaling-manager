@@ -947,6 +947,22 @@ func EngineGroups(rows []ReplicaMetrics) map[string]string {
 	return out
 }
 
+// GroupEngineCounts is, for each engine's row EngineRows puts in place of a
+// group's, the engines its group runs; nil when rows hold no group with
+// engines. A row it does not name is its replica's own row: one engine.
+func GroupEngineCounts(rows []ReplicaMetrics) map[string]int {
+	var out map[string]int
+	for _, rm := range rows {
+		for _, e := range rm.GroupEngines {
+			if out == nil {
+				out = map[string]int{}
+			}
+			out[e.PodName] = len(rm.GroupEngines)
+		}
+	}
+	return out
+}
+
 // ITLState is which of three readings a replica's AvgITL is.
 type ITLState int
 

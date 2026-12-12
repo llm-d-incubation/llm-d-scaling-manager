@@ -45,8 +45,25 @@ type rampReading struct {
 // The ITL kept is per generated token, as the line it floors is
 // (perTokenITL): on a speculating vLLM engine the mean ITL is the step's
 // time, and a step emits 1 + the drafts it accepted.
+//
+// rm is the replica's own row: a row of one engine of several is kept by
+// NoteEngine, with the engines its replica runs.
 func (b *BelowBandKeeper) Note(rm domain.ReplicaMetrics, k float64, step domain.ITLStep, at time.Time, s Steadiness,
 	bottom float64) (ramp bool) {
+	return b.NoteEngine(rm, 1, k, step, at, s, bottom)
+}
+
+// NoteEngine is Note for rm, the row of one of the engines its replica
+// runs (domain.EngineRows: a LeaderWorkerSet group whose Pods each run an
+// engine), with engines the engines in that replica. The sequences kept
+// are the replica's, the engine's own (RowSequences) times engines: the
+// unit whatif.Decode reads the floor by count in, the sequences a replica
+// of its whole KV capacity holds at a fill (whatif.CappedSequences). Kept
+// per engine, a fleet of four-engine replicas read its floor at four
+// times the sequences each engine ran, held it at the most the readings
+// ran, and priced a decode TPOT 34% over the one measured.
+func (b *BelowBandKeeper) NoteEngine(rm domain.ReplicaMetrics, engines int, k float64, step domain.ITLStep, at time.Time,
+	s Steadiness, bottom float64) (ramp bool) {
 	ramp = b.OnRamp(rm.PodName, k, RowShape(rm).KVreq, at, s)
 	if ramp || !(k > 0) || !(k < bottom) || rm.ITLState() != domain.ITLFinite || !(rm.AvgITL > 0) || math.IsInf(rm.AvgITL, 0) {
 		return ramp
@@ -64,7 +81,7 @@ func (b *BelowBandKeeper) Note(rm domain.ReplicaMetrics, k float64, step domain.
 		e = &Evidence{}
 		b.below[rm.VariantName] = e
 	}
-	e.KeepBelowBand(Observation{K: k, ITLSec: itlSec, Timestamp: at}, RowSequences(rm, drafts))
+	e.KeepBelowBand(Observation{K: k, ITLSec: itlSec, Timestamp: at}, RowSequences(rm, drafts)*float64(max(engines, 1)))
 	return false
 }
 
