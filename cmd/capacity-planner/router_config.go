@@ -7,6 +7,7 @@ import (
 
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/config"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/domain"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/engines/analyzers/slo"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/whatifapi"
 )
 
@@ -31,6 +32,9 @@ type routerConfigFlags struct {
 	threshold, kvThreshold float64
 	prefillTTL             time.Duration
 	form                   string
+	// forms is --gate-forms: the forms priced, as the SLO analyzer's
+	// slo.SwitchGateForm* switches; empty prices none.
+	forms listFlag
 	// provided is the files and the flags as checkRouterConfig read them,
 	// err its refusal, and checked whether it ran.
 	provided *domain.RouterGate
@@ -47,7 +51,11 @@ func (r *routerConfigFlags) register(fs *flag.FlagSet) {
 	fs.Float64Var(&r.threshold, "gate-threshold", 0, "with --router-config, the score gate's queueDepthThreshold on the EPP that gates decode; 0 (not given, the default) reads it")
 	fs.Float64Var(&r.kvThreshold, "gate-kv-threshold", 0, "with --router-config, the score gate's kvCacheUtilThreshold, from 0 to 1; 0 (not given, the default) reads it")
 	fs.DurationVar(&r.prefillTTL, "prefill-epp-ttl", 0, "with --router-config, the prefill (or the one) EPP's request TTL, e.g. 60s; 0 (not given, the default) reads it")
-	fs.StringVar(&r.form, "gate-form", "", "with --router-config, the gate model's form: a, a', a'', b1, b2 or b3 (docs/plans/engine/router-config-gate.md); named on the assumed lines, not yet priced")
+	fs.StringVar(&r.form, "gate-form", "", "with --router-config, the gate model's form: a, a', a'', b1, b2 or b3 (docs/plans/engine/router-config-gate.md), "+
+		"in place of the one the router's detectors pick; priced where --gate-forms names it")
+	fs.Var(&r.forms, "gate-forms", "experimental, unvalidated, with --router-config: price the decode stage's gate by its form where the gate picks "+
+		"one of these, repeatable: a, a', a'', b1 (only with its cap provided) or b3, as the SLO analyzer's slo-gate-form-* switches; "+
+		"b2 is --decode-queue. Not given (the default) prices today's gate")
 }
 
 // on reports whether --router-config was given.
@@ -69,8 +77,8 @@ func (f *answerFlags) checkRouterConfig() error {
 // it.
 func (r *routerConfigFlags) check(read func(string) ([]byte, error)) error {
 	if !r.on() {
-		if r.threshold != 0 || r.kvThreshold != 0 || r.prefillTTL != 0 || r.form != "" {
-			return usagef("--gate-threshold, --gate-kv-threshold, --prefill-epp-ttl and --gate-form are read only with --%s", routerConfigFlag)
+		if r.threshold != 0 || r.kvThreshold != 0 || r.prefillTTL != 0 || r.form != "" || len(r.forms) > 0 {
+			return usagef("--gate-threshold, --gate-kv-threshold, --prefill-epp-ttl, --gate-form and --gate-forms are read only with --%s", routerConfigFlag)
 		}
 		return nil
 	}
@@ -84,6 +92,11 @@ func (r *routerConfigFlags) check(read func(string) ([]byte, error)) error {
 	}
 	if err := config.CheckGateForm(r.form); err != nil {
 		return usagef("%v", err)
+	}
+	for _, f := range r.forms {
+		if err := config.CheckGateForm(f); err != nil || f == "" || f == domain.GateFormDecodeQueue {
+			return usagef("--gate-forms %q, want a, a', a'', b1 or b3 (b2 is --decode-queue)", f)
+		}
 	}
 	var files []config.RouterConfigFile
 	for _, v := range r.files {
@@ -137,6 +150,25 @@ func (r *routerConfigFlags) routerParams(recorded *domain.RouterGate) []whatifap
 			Value: l.Value, Source: string(l.FromSource), SourceWords: l.Source})
 	}
 	return out
+}
+
+// gateForms sets pf's decode-stage gate to the form the gate picks, where
+// --gate-forms names it, and says which on pf's assumed lines.
+func (r *routerConfigFlags) gateForms(pf *pricedFleet, recorded *domain.RouterGate) {
+	if !r.on() || len(r.forms) == 0 {
+		return
+	}
+	g := r.gate(recorded)
+	flow, pick := slo.GateFormFlow(pf.fleet.FlowControl, &g, r.forms)
+	if pick == nil {
+		return
+	}
+	pf.fleet.FlowControl = flow
+	words := "read"
+	if pick.Assumed {
+		words = "assumed, its onset banded"
+	}
+	pf.assume("decode gate priced as form %s (%s, %s: %s; --gate-forms)", pick.Form.Value, words, pick.Form.SourceWords(), pick.Form.Note)
 }
 
 // assumeGate names every parameter of the gate with its source on pf's

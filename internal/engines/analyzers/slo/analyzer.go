@@ -246,6 +246,9 @@ type Analyzer struct {
 	// whatif.DefaultPSOnsets and whatif.DefaultChargeDecodeGate; a replay
 	// turns them on.
 	ttftPSOnsets, ttftDecodeGateCharge bool
+	// gateForms is the gate forms' switches (SwitchGateForm*,
+	// ttft_gate_form.go): off from the constructor; a replay turns them on.
+	gateForms gateForms
 	// ttftImbalanceAcrossCounts is SwitchTTFTImbalanceAcrossCounts
 	// (ttft_fleet.go): off from the constructor, at
 	// whatif.DefaultImbalanceAcrossCounts; a replay turns it on.

@@ -136,23 +136,41 @@ whether `detector_capacity` can exist (v1.1.0 or later).
 - `slo-router-config` feeds the decode-EPP queue (form b2). The other forms
   are only shown for now.
 
-### Stage 2: the gate forms
+### Stage 2: the gate forms (built)
 
-- **Form selection.** Add `RouterGate.Form()`, which picks the form per stage
-  from the detector type, feed, mode and layout. Where `--gate-form` is given,
-  it overrides the selection.
-- **(a) and (a').** Thread the cap and the credit into `GateOnset`. (a') drops
-  the credit term.
-- **(a'').** Add a concurrency-cap onset next to `GateOnset` in
-  `internal/signals/whatif`. Its cap comes from the gate.
-- **(b1).** Price (b1) only when it is provided, because no upstream key
-  exists. Compose it with (b2): (b1) moves the excess back into the prefill
-  EPP's queue under that EPP's TTL.
-- **(b3).** A hold at the KV threshold.
-- **Unknown form.** Answer with the (a)..(a'') band and the `GateFormAssumed`
-  flag.
-- **Switches.** Each form sits behind its own slo switch, priced on the
-  replay harness against recordings that carry a gate.
+- **Form selection.** `RouterGate.PickForm()` (the name `Form` is the
+  `--gate-form` field) reads the decode-stage detector of the EPP that
+  dispatches: the one EPP, or the prefill role-EPP behind a coordinator. A
+  detector that only carries a default is not a reading. `--gate-form`
+  overrides the pick.
+- **Where it is priced.** In the TTFT model's flow-control stage
+  (`whatif.FlowControl.Decode`, `internal/signals/whatif/ttft_gate_forms.go`),
+  on the onset and on the closed share. Nil is today's gate. The research port
+  `GateOnset` has no product caller, so the forms were built in the model the
+  product prices on, not on it.
+- **Counts.** Each form is a count per decode pod, a mean by Little's law. The
+  closed share reads the same count at the admission chain's state.
+
+  | form | count | over |
+  |---|---|---|
+  | (a) | lam/D x prefill sojourn (wait + own time, with the pull) + decode queue | `queueDepthThreshold`; KV over `kvCacheUtilThreshold` |
+  | (a') | decode queue (today's score) | the same |
+  | (a'') | lam/D x prefill sojourn + decode requests in system | `maxConcurrency` |
+  | (b1) | lam/D x pull + decode requests in system | `maxConcurrency`, only when provided |
+  | (b2) | none on the prefill EPP: the decode-EPP queue (`slo-ttft-decode-queue`) | |
+  | (b3) | KV fill | `kvCacheUtilThreshold` |
+
+  The prefill stage's thresholds come from the prefill-stage detector. Headroom
+  is the endpoint filter's burst allowance, not the gate's score, and is not
+  priced.
+- **Unknown form.** (a) at the router's defaults, flagged `GateFormAssumed`.
+  The decode onset is banded with (a'') at the default `maxConcurrency`
+  (`Onsets.DecodeLow`, `DecodeHigh`).
+- **Switches.** `slo-gate-form-a`, `-a-prime`, `-a-concurrency`, `-b1` and
+  `-b3`, plus the existing `slo-ttft-decode-queue` for (b2). They are off from
+  the constructor and replay-only. Each prices only a cycle that carries a gate
+  and picks its form; no committed recording carries one, so no golden moves.
+  The planner equivalent is `--gate-forms` with `--router-config`.
 
 ### Stage 3: role-aware TTFT sizing
 

@@ -116,6 +116,11 @@ type ttftInputs struct {
 	// psOnsets is SwitchTTFTPSOnsets, decodeGateCharge
 	// SwitchTTFTDecodeGateCharge.
 	psOnsets, decodeGateCharge bool
+	// gate is the router's gate as read (domain.AnalyzerInput.RouterGate),
+	// nil unread.
+	gate *domain.RouterGate
+	// gateForms is the gate forms' switches (gateFormFlow).
+	gateForms gateForms
 	// acrossCounts is SwitchTTFTImbalanceAcrossCounts: f at an unlearned
 	// count read across counts (imbalanceAcross).
 	acrossCounts bool
@@ -222,6 +227,7 @@ func ttftFleet(in ttftInputs, pods int) (whatif.TTFTFleet, []whatif.Flag) {
 	fl := whatif.TTFTFleet{Prefill: p, Decode: in.decode, FlowControl: in.flow, ProcessorSharing: in.processorSharing,
 		PriceRouterWait: in.routerWait, RouterWaitInPrefill: in.routerWaitInPrefill, PSOnsets: in.psOnsets,
 		ChargeDecodeGate: in.decodeGateCharge, E2E: in.e2e}
+	fl.FlowControl, _ = gateFormFlow(fl.FlowControl, in.gate, in.gateForms)
 	if in.decode == nil {
 		fl.DecodeTTFT = in.decodeTTFT
 	} else {

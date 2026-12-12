@@ -824,6 +824,7 @@ func (a *Analyzer) priceTTFTVariants(logger logr.Logger, input domain.AnalyzerIn
 			decodeTTFT:   measured, term: term, legacyDecodeSum: !a.ttftDecodeTerm, flow: flow, mismatch: mismatch,
 			processorSharing: a.ttftProcessorSharing, routerWait: a.ttftRouterWait, routerWaitInPrefill: a.ttftRouterWaitInPrefill,
 			psOnsets: a.ttftPSOnsets, decodeGateCharge: a.ttftDecodeGateCharge,
+			gate: input.RouterGate, gateForms: a.gateForms,
 			acrossCounts: a.ttftImbalanceAcrossCounts, aFromJoint: aFromJoint, always: a.alwaysAnswer,
 		}
 		in.tier = a.tierHit(ttftWindowKey(input.Namespace, input.ModelID, v), pods)

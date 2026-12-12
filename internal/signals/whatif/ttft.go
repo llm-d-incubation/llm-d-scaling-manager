@@ -505,6 +505,10 @@ type FlowControl struct {
 	// (upstream 5 and 0.8). Read only when State is FlowControlOn; not both
 	// positive and finite there is FlowControlUnknown.
 	QueueThreshold, KVThreshold float64
+	// Decode is the decode stage's gate by its form (ttft_gate_forms.go);
+	// nil is the utilization detector on the waiting queue at
+	// QueueThreshold and KVThreshold.
+	Decode *DecodeGate
 }
 
 // TTFTFleet is the fleet a TTFT is priced on: the prefill role, the decode
@@ -1566,6 +1570,14 @@ func (fl TTFTFleet) plan() (ttftPlan, *Unanswerable) {
 		if fl.Decode == nil {
 			pl.flags = append(pl.flags, DecodeOnsetUnchecked)
 		}
+		if g := fl.FlowControl.Decode; g != nil {
+			if u := g.check(); u != nil {
+				return ttftPlan{}, u
+			}
+			if g.Assumed {
+				pl.flags = append(pl.flags, GateFormAssumed)
+			}
+		}
 		pl.chargeGate = fl.ChargeDecodeGate && fl.Decode != nil
 		on, u := pl.placeOnsets()
 		if u != nil {
@@ -1694,7 +1706,17 @@ func (pl ttftPlan) placeOnsets() (Onsets, *Unanswerable) {
 		u := refuse(TooManySlots, fmt.Sprintf("%g slots on one replica, above the %d the chain holds", d.full().slots, maxSlots))
 		return Onsets{}, &u
 	}
-	on.Decode = onset(d.kneeRate(), func(r float64) float64 { return decodeScore(d, r, qt, kt) })
+	g := pl.fc.Decode
+	if g == nil {
+		on.Decode = onset(d.kneeRate(), func(r float64) float64 { return decodeScore(d, r, qt, kt) })
+		return on, nil
+	}
+	on.Decode = onset(d.kneeRate(), func(r float64) float64 { return pl.decodeGateScore(*g, r) })
+	if g.Assumed {
+		alt := DecodeGate{Form: GateFormConcurrency, Cap: g.BandCap}
+		band := onset(d.kneeRate(), func(r float64) float64 { return pl.decodeGateScore(alt, r) })
+		on.DecodeLow, on.DecodeHigh = min(on.Decode, band), max(on.Decode, band)
+	}
 	return on, nil
 }
 
@@ -1750,7 +1772,12 @@ func decodeScoreTail(d Decode, rate, qt, kt float64) float64 {
 // 0.9 of the decode onset one pod is over 1 for 1.2 % of the time, and the
 // bound reads 2.3 % at two pods, 17 % at 16 and 31 % at 32.
 func (pl ttftPlan) gateClosed(rate float64) float64 {
-	p := decodeScoreTail(*pl.d, rate, pl.fc.QueueThreshold, pl.fc.KVThreshold)
+	var p float64
+	if g := pl.fc.Decode; g != nil {
+		p = pl.decodeGateTail(*g, rate)
+	} else {
+		p = decodeScoreTail(*pl.d, rate, pl.fc.QueueThreshold, pl.fc.KVThreshold)
+	}
 	return -math.Expm1(float64(pl.d.Replicas) * math.Log1p(-p))
 }
 

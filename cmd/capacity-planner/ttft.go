@@ -683,6 +683,7 @@ func (f *answerFlags) readFleet(st *learnreplay.State, ps *learnreplay.PrefillSt
 		pf.assume("%s", outputSpreadUnreadWords)
 	}
 	pf.flowControl(st, f.flowControl)
+	f.router.gateForms(pf, st.RouterGate)
 	f.arrivals(pf)
 	f.onsetNotes(pf)
 	if f.prefillVariant != "" && len(st.Prefill) > 1 {

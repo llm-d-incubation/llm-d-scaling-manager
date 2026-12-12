@@ -106,7 +106,9 @@ func (a *Analyzer) SlopeHoldFor() time.Duration { return a.slopeHoldFor }
 // SwitchTTFTTierKVWait, SwitchTTFTPSByEngine, SwitchTTFTCachedTokenCost,
 // SwitchTTFTProcessorSharing,
 // SwitchTTFTRouterWait, SwitchTTFTRouterWaitInPrefill, SwitchTTFTPSOnsets,
-// SwitchTTFTDecodeGateCharge, SwitchTTFTImbalanceAcrossCounts,
+// SwitchTTFTDecodeGateCharge, SwitchGateFormA, SwitchGateFormAPrime,
+// SwitchGateFormAConcurrency, SwitchGateFormB1, SwitchGateFormB3,
+// SwitchTTFTImbalanceAcrossCounts,
 // SwitchTTFTLowLoadDecodeTTFT, SwitchTTFTHopUnqueued, SwitchTTFTHopWindowMeans,
 // SwitchTTFTStreamSplit,
 // SwitchTTFTDecodeSpeculatingHeld, SwitchTTFTJointInputs,
@@ -251,6 +253,13 @@ func (a *Analyzer) switchFields() map[string]*bool {
 		// default (ttft.go).
 		SwitchTTFTPSOnsets:         &a.ttftPSOnsets,
 		SwitchTTFTDecodeGateCharge: &a.ttftDecodeGateCharge,
+		// The decode stage's gate priced by the form the router's gate
+		// picks, one switch a form, off by default (ttft_gate_form.go).
+		SwitchGateFormA:            &a.gateForms.a,
+		SwitchGateFormAPrime:       &a.gateForms.aPrime,
+		SwitchGateFormAConcurrency: &a.gateForms.aConcurrency,
+		SwitchGateFormB1:           &a.gateForms.b1,
+		SwitchGateFormB3:           &a.gateForms.b3,
 		// f at an unlearned prefill pod count read across counts, off by
 		// default (ttft_fleet.go, llm-d-incubation/llm-d-scaling-manager#169).
 		SwitchTTFTImbalanceAcrossCounts: &a.ttftImbalanceAcrossCounts,

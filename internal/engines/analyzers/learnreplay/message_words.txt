@@ -264,6 +264,7 @@ GPSObs
 GPU
 GPU-usage
 GPUs
+GateFormAssumed
 Generate
 Give
 GlobalTPOTRatio
@@ -1252,6 +1253,7 @@ decode-queue-unknown
 decode-request-rate
 decode-residence-pull
 decode-routing
+decode-stage
 decode-style
 decode-ttft
 decode-ttft-mean
@@ -3674,6 +3676,11 @@ slo-batch-cap-admission
 slo-batch-cap-per-rank
 slo-cap-at-step-budget
 slo-class-table
+slo-gate-form-a
+slo-gate-form-a-concurrency
+slo-gate-form-a-prime
+slo-gate-form-b1
+slo-gate-form-b3
 slo-itl-files-learner-reports
 slo-itl-forget-reaches-the-line
 slo-itl-idle-needs-evidence

@@ -174,6 +174,15 @@ var replaySwitches = withMoves(staircaseSwitchMoves, map[string][]string{
 	// recording's cycle reaches one. Their unit tests hold them (heldBy).
 	slo.SwitchTTFTPSOnsets:         nil,
 	slo.SwitchTTFTDecodeGateCharge: nil,
+	// The decode stage's gate priced by the form the router's gate picks,
+	// one switch a form, off in production. They move no golden: each
+	// prices only a cycle whose recording carries a gate, and no committed
+	// recording carries one. Their unit tests hold them (heldBy).
+	slo.SwitchGateFormA:            nil,
+	slo.SwitchGateFormAPrime:       nil,
+	slo.SwitchGateFormAConcurrency: nil,
+	slo.SwitchGateFormB1:           nil,
+	slo.SwitchGateFormB3:           nil,
 	// The decode engine's TTFT read off its calm cycles, off in production
 	// (llm-d-incubation/llm-d-scaling-manager#169). It moves no golden: the
 	// figure prices only a fleet with no decode line, and no committed
@@ -2008,6 +2017,16 @@ func withSeams(more, rows map[string][]string) map[string][]string {
 // switch off (each of 4a's runs the switch on and off and asserts both). A
 // test that holds the same on either side is a control, not a hold, and is
 // not listed here.
+// gateFormHeld is the tests that hold the gate forms' switches.
+var gateFormHeld = []heldTest{
+	{"../slo", "TestTTFT_TheGateFormSwitches"},
+	{"../../../signals/whatif", "TestGateForms_WaitingOnlyAtTodaysThresholdsIsToday"},
+	{"../../../signals/whatif", "TestGateForms_EachFormReadsItsParametersAndCount"},
+	{"../../../signals/whatif", "TestGateForms_AssumedIsBandedAndAMissingParameterRefused"},
+	{"../../../signals/whatif", "TestGateForms_TheClosedShareReadsTheFormsCount"},
+	{"../../../domain", "TestPickForm_TheDecodeStagesDetectorPicks"},
+}
+
 var heldBy = map[string][]heldTest{
 	// The analytic TPOT tail (C36), one name in saturation and slo: each
 	// sizes or prices a percentile objective with the switch on and as a
@@ -2807,6 +2826,13 @@ var heldBy = map[string][]heldTest{
 	slo.SwitchTTFTDecodeGateCharge: {
 		{"../slo", "TestTTFT_TheOnsetSwitches"},
 	},
+	// Each form's switch: off and another form's on are today's fleet, on
+	// prices the form at the gate's values; whatif holds each form's count.
+	slo.SwitchGateFormA:            gateFormHeld,
+	slo.SwitchGateFormAPrime:       gateFormHeld,
+	slo.SwitchGateFormAConcurrency: gateFormHeld,
+	slo.SwitchGateFormB1:           gateFormHeld,
+	slo.SwitchGateFormB3:           gateFormHeld,
 	// It prices one fleet with the switch on and off and asserts both (f at
 	// three pods 1.5 off, the curve through two pods' f on).
 	slo.SwitchTTFTImbalanceAcrossCounts: {
