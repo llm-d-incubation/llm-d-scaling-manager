@@ -57,7 +57,12 @@ type curveSet struct {
 	// edge it is held at as a refused knee. The cap, the rate source and
 	// the share all read this one decision.
 	decode whatif.KneeReading
-	ttft   []Point
+	// tpotAsked says the plan asks a TPOT target: with none, decode's knee
+	// alone bounds decode, and refused it is the cap's refusal before its
+	// hold (capRefusal). prefillRole is false for a source with no prefill
+	// variant.
+	tpotAsked, prefillRole bool
+	ttft                   []Point
 	tpot   []Point
 	// ttftFloor and tpotFloor are each curve's floor, read off its first
 	// answered point.
@@ -77,8 +82,8 @@ func priceCurves(ctx context.Context, fl Fleet, tpotAsked, prefillRole bool) (*c
 			cs.lowerKnee, cs.kneeOK = v, true
 		}
 	}
-	cs.decode = fl.DecodeHold()
-	cs.capRefused = cs.capRefusal(prefillRole)
+	cs.decode, cs.tpotAsked, cs.prefillRole = fl.DecodeHold(), tpotAsked, prefillRole
+	cs.capRefused = cs.capRefusal()
 	cs.ttft, cs.tpot = []Point{}, []Point{}
 	if !cs.kneeOK {
 		cs.ttftFloor = noFloor(cs.prefillKnee)
@@ -222,17 +227,24 @@ func (cs *curveSet) capKnee() (k float64, fromDecode, ok bool) {
 }
 
 // capRefusal is the knee refusal that leaves no operating-point cap
-// (curveSet.capRefused), nil where the cap prices. prefillRole is false for
-// a source with no prefill variant: its prefill knee is absent, not
+// (curveSet.capRefused), nil where the cap prices. With cs.prefillRole
+// false (a source with no prefill variant) its prefill knee is absent, not
 // refused, and the cap is decode's alone.
-func (cs *curveSet) capRefusal(prefillRole bool) whatif.Result {
+func (cs *curveSet) capRefusal() whatif.Result {
 	if !cs.decodeHolds() {
 		// No rate to hold the fleet under: the knee's refusal stands, or
 		// it is held as refused with nothing served. The fleet's limit
 		// never reads decode's point: neither does the cap.
 		return cs.decodeRefusal()
 	}
-	if u, ok := cs.prefillRefusal(); prefillRole && ok {
+	if u, ok := cs.decodeKnee.(whatif.Unanswerable); ok && !cs.tpotAsked {
+		// No TPOT asked: decode's knee alone bounds decode, and refused it
+		// is the planner's fleet limit's refusal before any hold
+		// (kneeRefusal, Fleet.Limits), a rate served or not. Held at that
+		// rate, the cap would claim a bound the fleet's limit refuses.
+		return u
+	}
+	if u, ok := cs.prefillRefusal(); cs.prefillRole && ok {
 		return u
 	}
 	return nil
@@ -254,9 +266,10 @@ func (cs *curveSet) operatingCap(headroom float64) Figure {
 
 // OperatingCap is the plan's operating-point cap at headroom
 // (Markers.OperatingCap) on a fleet whose prefill knee is prefill
-// (prefillRole false where the source has no prefill variant) and whose
-// decode knee holds the fleet by decode (Fleet.DecodeHold): the cap a plan
-// writes, from those alone. It is the panel's side of the agreement with
+// (prefillRole false where the source has no prefill variant), whose
+// decode knee is decodeKnee (Fleet.DecodeKnee) and holds the fleet by
+// decode (Fleet.DecodeHold), with a TPOT asked or not (tpotAsked): the cap
+// a plan writes, from those alone. It is the panel's side of the agreement with
 // the capacity planner's fleet limit (FleetLimitFigure), which the
 // planner checks against its own.
 //
@@ -265,9 +278,9 @@ func (cs *curveSet) operatingCap(headroom float64) Figure {
 // sets them beside the planner's unexported fleetRate: an export_test.go
 // shim reaches this package's own tests only, and no test of this package
 // can reach fleetRate. No production code calls either.
-func OperatingCap(prefill whatif.Result, prefillRole bool, decode whatif.KneeReading, headroom float64) Figure {
-	cs := &curveSet{prefillKnee: prefill, decode: decode}
-	cs.capRefused = cs.capRefusal(prefillRole)
+func OperatingCap(prefill whatif.Result, prefillRole bool, decodeKnee whatif.Result, decode whatif.KneeReading, tpotAsked bool, headroom float64) Figure {
+	cs := &curveSet{prefillKnee: prefill, decodeKnee: decodeKnee, decode: decode, tpotAsked: tpotAsked, prefillRole: prefillRole}
+	cs.capRefused = cs.capRefusal()
 	return cs.operatingCap(headroom)
 }
 

@@ -372,22 +372,37 @@ func agreeTPOTs() map[string]whatif.Result {
 // decode rate, at headroom 0.85.
 func agreeAt(knee whatif.Result, served float64, always bool, p agreeSide, tpot whatif.Result) (limit, capFig whatifapi.Figure) {
 	const headroom = 0.85
-	limit = whatifapi.FleetLimitFigure(fleetRate(ttftQuestion{q: 0.95}, headroom, tpot, kneeHold(knee, served, always), p.ttft))
-	capFig = whatifapi.OperatingCap(p.knee, true, whatif.KneeEdge(knee, served, always), headroom)
+	limit = whatifapi.FleetLimitFigure(fleetRate(ttftQuestion{q: 0.95}, headroom, agreeDecode(knee, tpot), kneeHold(knee, served, always), p.ttft))
+	capFig = whatifapi.OperatingCap(p.knee, true, knee, whatif.KneeEdge(knee, served, always), tpot != nil, headroom)
 	return limit, capFig
+}
+
+// agreeDecode is decode's rate as the planner feeds it to the fleet limit:
+// the TPOT's where one is asked; with none, decode's knee's refusal where
+// the knee is refused (kneeRefusal), else nil.
+func agreeDecode(knee, tpot whatif.Result) whatif.Result {
+	if tpot != nil {
+		return tpot
+	}
+	if u, ok := knee.(whatif.Unanswerable); ok {
+		return u
+	}
+	return nil
 }
 
 // The planner's fleet limit and the plan's operating-point cap read
 // decode's knee by one rule, and refuse in one order: decode's knee first
 // (refused, or held as refused at 0 with nothing served), then the prefill
 // knee. Fed the same knee, served rate (0, 15, 100 r/s) and always-answer
-// switch, a prefill side and decode's own rate (agreeSides, agreeTPOTs),
-// at headroom 0.85:
+// switch, a prefill side and decode's own rate (agreeSides, agreeTPOTs; with
+// no TPOT, the knee's refusal where it is refused, as the planner feeds it:
+// agreeDecode), at headroom 0.85:
 //   - where the cap is refused, the fleet limit as the plan writes it
 //     (whatifapi.FleetLimitFigure) is refused for the same reason. The one
 //     exception is a TPOT refused outright (always answer off) with decode's
 //     knee holding: the cap reads no TPOT, and the fleet's refusal is the
-//     TPOT's.
+//     TPOT's. With no TPOT asked and decode's knee refused, both are the
+//     knee's refusal, a rate served or not.
 //   - where the cap is answered, a TPOT answered at 0 or refused refuses
 //     the fleet for its own reason; else the fleet limit is answered with
 //     the cap's AnsweredRefusal and DecodeClassPrior flags, and where the
@@ -489,8 +504,14 @@ func TestFleetLimitAndPlanCapByHand(t *testing.T) {
 		{name: "prefill knee", knee: "known, not binding", side: "prefill 20", tpot: "no TPOT", capV: 17, limitV: 17},
 		// A TPOT rate of 5 r/s under the cap's 6.8 sets the limit.
 		{name: "TPOT under the cap", knee: "known, binding", side: "prefill 20", tpot: "TPOT 5 r/s", capV: 6.8, limitV: 5},
-		// A refused knee held at the rate served: 0.85 x 15 / 1.57^2.
-		{name: "held at the rate served", knee: "refused", served: 15, side: "prefill 20", tpot: "no TPOT", capV: 5.17262, limitV: 5.17262},
+		// A refused knee held at the rate served, with a TPOT asked:
+		// 0.85 x 15 / 1.57^2, under the TPOT's 100 r/s.
+		{name: "held at the rate served", knee: "refused", served: 15, side: "prefill 20", tpot: "TPOT 100 r/s", capV: 5.17262, limitV: 5.17262},
+		// With no TPOT asked, decode's knee alone bounds decode: refused,
+		// it is the fleet's refusal before its hold (kneeRefusal), always
+		// answer off, a rate served or not. The cap refuses it too.
+		{name: "refused, no TPOT, a rate served", knee: "refused", served: 15, side: "prefill 20", tpot: "no TPOT",
+			capWhy: string(whatif.PinnedDefaultB), limitWhy: string(whatif.PinnedDefaultB)},
 		// The cap reads the prefill knee (0.85 x 20), the limit the TTFT's
 		// (0.85 x 25): with the knees apart, so are they.
 		{name: "knees apart", knee: "known, not binding", side: "prefill 20, TTFT knee 25", tpot: "no TPOT", capV: 17, limitV: 21.25},

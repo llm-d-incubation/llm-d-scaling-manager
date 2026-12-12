@@ -490,7 +490,7 @@ func TestPlanCapCarriesTheHoldsFlags(t *testing.T) {
 			r := &stubResolver{decodeKneeAs: c.knee, decodeServed: c.served}
 			fl, err := r.Fleet(Knobs{Prefill: 2, Decode: 1})
 			require.NoError(t, err)
-			cs, err := priceCurves(t.Context(), fl, false, true)
+			cs, err := priceCurves(t.Context(), fl, true, true) // a TPOT asked: with none a refused knee refuses the cap
 			require.NoError(t, err)
 			oc := cs.markers(0.85).OperatingCap
 			require.NotNil(t, oc)
@@ -519,7 +519,7 @@ func TestPlanRateSourceOnATieIsPrefills(t *testing.T) {
 	r := &stubResolver{decodeKneeAs: pinnedB, decodeServed: served}
 	fl, err := r.Fleet(Knobs{Prefill: 2, Decode: 1})
 	require.NoError(t, err)
-	cs, err := priceCurves(t.Context(), fl, false, true)
+	cs, err := priceCurves(t.Context(), fl, true, true) // a TPOT asked: with none a refused knee refuses the cap
 	require.NoError(t, err)
 	require.Equal(t, whatif.KneeHeldAsRefused, cs.decode.How)
 	require.Equal(t, 20.0, cs.decode.Edge, "the tie")

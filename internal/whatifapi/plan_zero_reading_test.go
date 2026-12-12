@@ -21,15 +21,15 @@ func TestAZeroKneeReadingIsNoCapacity(t *testing.T) {
 	var zero whatif.KneeReading
 	require.Equal(t, whatif.KneeRefused, zero.How)
 
-	c := OperatingCap(whatif.Answer{Value: 20}, true, zero, 0.85)
+	c := OperatingCap(whatif.Answer{Value: 20}, true, whatif.Answer{Value: 0}, zero, true, 0.85)
 	assert.Nil(t, c.Value)
 	if assert.NotNil(t, c.Refused) {
 		assert.Equal(t, string(whatif.NoCapacity), c.Refused.Reason)
 		assert.NotEmpty(t, c.Refused.Detail)
 	}
 
-	cs := &curveSet{prefillKnee: whatif.Answer{Value: 20}, decodeKnee: whatif.Answer{Value: 0}, decode: zero}
-	cs.capRefused = cs.capRefusal(true)
+	cs := &curveSet{prefillKnee: whatif.Answer{Value: 20}, decodeKnee: whatif.Answer{Value: 0}, decode: zero, tpotAsked: true, prefillRole: true}
+	cs.capRefused = cs.capRefusal()
 	m := cs.markers(0.85)
 	for what, f := range map[string]*Figure{"decode knee": m.DecodeKnee, "cap": m.OperatingCap} {
 		require.NotNil(t, f, what)
