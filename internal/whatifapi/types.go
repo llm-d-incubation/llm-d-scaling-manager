@@ -172,9 +172,9 @@ type InputsResponse struct {
 	Terms         []Term     `json:"terms"`
 	// Assumed is every input the source did not give, in words.
 	Assumed []string `json:"assumed"`
-	// Router is the router's own gate, every parameter with its source
-	// (domain.RouterGate.Lines): absent unless the planner reads it
-	// (--router-config, slo.SwitchRouterConfig).
+	// Router is the router's own gate flow control is priced on, every
+	// parameter with its source (domain.RouterGate.Lines): the recording's,
+	// then --router-config's, then the router's defaults, source default.
 	Router []RouterParam `json:"router,omitempty"`
 	// CachedTokenCost is phi, the cost of a cached prompt token, as fitted
 	// on the source; absent where slo.SwitchTTFTCachedTokenCost is off or

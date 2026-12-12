@@ -43,8 +43,8 @@ SLO vs load              r/s    TTFT p50/90 ms  TPOT mean/p90 ms            e2e 
   condition: kappa 7.9 at the decode knee, 6.5 at load seen, past 4: a 1% error in the ITL line's slope moves the fill there about kappa% and the TPOT as much or more, so these figures rest mostly on the slope
 checks
   2 prefill + 2 decode  does not hold: 41.64 r/s is above 0.85 x the decode knee held at its safe edge 42.14 r/s = 35.82 r/s; TTFT p90 saturated misses 2000.0 ms; TPOT mean 16.4 ms meets 30.0 ms
-assumed: V_P 200000 tok/s (--assume-vp); a 20ms (--assume-a); prompt cv 2 (no computed-prompt histogram); router hop 20 ms (no fit: NoRouterMean); --assume-router-hop supplies one; flow-control thresholds 5 and 0.8 (upstream defaults); Poisson arrivals
-flags: UnvalidatedTTFT; AssumedVP; AssumedPromptSpread; LineNearGate; RouterHopAssumed; SpreadBeyondProcessorSharing; BelowFittedBand; AssumedPoissonArrivals; AssumedA; PromptSpreadAbovePeak; CoarseTPOTBucket; HostBoundTPOTTail; ExtrapolatedBelowFloor; LatencyAtLeast; AnsweredRefusal; RefusedSaturated; MeasuredFillAbovePriced
+assumed: V_P 200000 tok/s (--assume-vp); a 20ms (--assume-a); prompt cv 2 (no computed-prompt histogram); router hop 20 ms (no fit: NoRouterMean); --assume-router-hop supplies one; flow-control thresholds 5 and 0.8, the router's defaults, assumed: the router's configuration was not given or read (--router-config); Poisson arrivals
+flags: UnvalidatedTTFT; AssumedVP; AssumedPromptSpread; LineNearGate; RouterHopAssumed; SpreadBeyondProcessorSharing; BelowFittedBand; AssumedPoissonArrivals; AssumedA; FlowControlThresholdsAssumed; PromptSpreadAbovePeak; CoarseTPOTBucket; HostBoundTPOTTail; ExtrapolatedBelowFloor; LatencyAtLeast; AnsweredRefusal; RefusedSaturated; MeasuredFillAbovePriced
 
 shape 1k/1k: IL 1024 OL 1024, prefix hit 0.00 (asked)
   EXTRAPOLATED: IL 1024 outside the 7989-8014 seen; OL 1024 outside the 200-201 seen
@@ -72,8 +72,8 @@ SLO vs load              r/s    TTFT p50/90 ms  TPOT mean/p90 ms            e2e 
   condition: kappa 4.6 at the decode knee, past 4: a 1% error in the ITL line's slope moves the fill there about kappa% and the TPOT as much or more, so these figures rest mostly on the slope
 checks
   2 prefill + 2 decode  does not hold: 41.64 r/s is 1.0x the decode knee held at its safe edge of 40.47 r/s; TTFT p90 saturated misses 2000.0 ms; TPOT mean 12.3 ms misses 30.0 ms
-assumed: V_P 200000 tok/s (--assume-vp); a 20ms (--assume-a); prompt 1024 tokens (--shape); prompt cv 2 (no computed-prompt histogram); router hop 20 ms (no fit: NoRouterMean); --assume-router-hop supplies one; flow-control thresholds 5 and 0.8 (upstream defaults); Poisson arrivals
-flags: ExtrapolatedShape; UnvalidatedTTFT; AssumedVP; AssumedPromptSpread; LineNearGate; AssumedShape; BatchBeyondFit; RouterHopAssumed; SpreadBeyondProcessorSharing; AssumedPoissonArrivals; AssumedA; BelowFittedBand; PromptSpreadAbovePeak; CoarseTPOTBucket; HostBoundTPOTTail; LatencyAtLeast; AnsweredRefusal; RefusedSaturated
+assumed: V_P 200000 tok/s (--assume-vp); a 20ms (--assume-a); prompt 1024 tokens (--shape); prompt cv 2 (no computed-prompt histogram); router hop 20 ms (no fit: NoRouterMean); --assume-router-hop supplies one; flow-control thresholds 5 and 0.8, the router's defaults, assumed: the router's configuration was not given or read (--router-config); Poisson arrivals
+flags: ExtrapolatedShape; UnvalidatedTTFT; AssumedVP; AssumedPromptSpread; LineNearGate; AssumedShape; BatchBeyondFit; RouterHopAssumed; SpreadBeyondProcessorSharing; AssumedPoissonArrivals; AssumedA; FlowControlThresholdsAssumed; BelowFittedBand; PromptSpreadAbovePeak; CoarseTPOTBucket; HostBoundTPOTTail; LatencyAtLeast; AnsweredRefusal; RefusedSaturated
 
 shape 16k/200/0.3: IL 16384 OL 200, prefix hit 0.30 (asked)
   EXTRAPOLATED: IL 16384 outside the 7989-8014 seen; prefix hit 0.30 outside the 0.00-0.00 seen
@@ -101,8 +101,8 @@ SLO vs load              r/s    TTFT p50/90 ms  TPOT mean/p90 ms            e2e 
   condition: kappa 7.7 at the decode knee, past 4: a 1% error in the ITL line's slope moves the fill there about kappa% and the TPOT as much or more, so these figures rest mostly on the slope
 checks
   2 prefill + 2 decode  does not hold: 41.64 r/s is 2.0x the decode knee held at its safe edge of 20.67 r/s; TTFT p90 saturated misses 2000.0 ms; TPOT mean 19.1 ms misses 30.0 ms
-assumed: V_P 200000 tok/s (--assume-vp); a 20ms (--assume-a); prompt 11469 tokens (--shape); prompt cv 2 (no computed-prompt histogram); router hop 20 ms (no fit: NoRouterMean); --assume-router-hop supplies one; flow-control thresholds 5 and 0.8 (upstream defaults); Poisson arrivals
-flags: ExtrapolatedShape; UnvalidatedTTFT; AssumedVP; AssumedPromptSpread; LineNearGate; AssumedShape; RouterHopAssumed; SpreadBeyondProcessorSharing; HeldByDecodeAdmission; AssumedPoissonArrivals; AssumedA; BelowFittedBand; PromptSpreadAbovePeak; CoarseTPOTBucket; HostBoundTPOTTail; ExtrapolatedBelowFloor; LatencyAtLeast; AnsweredRefusal; RefusedSaturated
+assumed: V_P 200000 tok/s (--assume-vp); a 20ms (--assume-a); prompt 11469 tokens (--shape); prompt cv 2 (no computed-prompt histogram); router hop 20 ms (no fit: NoRouterMean); --assume-router-hop supplies one; flow-control thresholds 5 and 0.8, the router's defaults, assumed: the router's configuration was not given or read (--router-config); Poisson arrivals
+flags: ExtrapolatedShape; UnvalidatedTTFT; AssumedVP; AssumedPromptSpread; LineNearGate; AssumedShape; RouterHopAssumed; SpreadBeyondProcessorSharing; HeldByDecodeAdmission; AssumedPoissonArrivals; AssumedA; FlowControlThresholdsAssumed; BelowFittedBand; PromptSpreadAbovePeak; CoarseTPOTBucket; HostBoundTPOTTail; ExtrapolatedBelowFloor; LatencyAtLeast; AnsweredRefusal; RefusedSaturated
 
 not validated:
   - decode knee: outside its validated region (see its label); inside the region the q32 staircase measured (1000-token prompts, 1000 out, Ca^2 1) it read at most +10%, and outside it, on the 0.6B goldens, 30% to 91% high, sized as 99% high (docs/proposals/slo-capacity-planner.md, Measured on the goldens)

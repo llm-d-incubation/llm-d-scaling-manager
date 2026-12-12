@@ -11,8 +11,8 @@ import (
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/whatifapi"
 )
 
-// routerConfigFlag is --router-config: the planner's switch for the
-// router's own gate (slo.SwitchRouterConfig), and the files it is given.
+// routerConfigFlag is --router-config: the router's configuration files the
+// gate is read from.
 const routerConfigFlag = "router-config"
 
 // routerConfigRecorded is the --router-config value that turns the gate on
@@ -20,13 +20,15 @@ const routerConfigFlag = "router-config"
 const routerConfigRecorded = "recorded"
 
 // routerConfigFlags are --router-config and its single-parameter flags.
-// Set, the TTFT answer reads the router's gate as slo.SwitchRouterConfig
-// does: what the recording's router series and its configuration in the
-// cluster read (learnreplay.State.RouterGate), then the files and flags
-// given, then the router code's defaults, flagged
-// (domain.RouterGate.Fill, WithDefaults). Today the gate feeds the decode
-// EPP's queue (--decode-queue) and names every parameter with its source on
-// the assumed lines; the gate forms read the rest.
+// Every TTFT answer reads the router's gate, as the SLO analyzer does: what
+// the recording read (learnreplay.State.RouterGate, the controller's read
+// of the router's series and its configuration), then the files and flags
+// given, then the router code's defaults, flagged (domain.RouterGate.Fill,
+// WithDefaults). Flow control is priced on its thresholds and caps
+// (slo.GateFlowControl), and every parameter is named with its source on
+// the assumed lines and the panel. The planner never reads the cluster:
+// what the recording did not read comes from these files and flags.
+// --gate-forms prices the decode stage by its form, unvalidated.
 type routerConfigFlags struct {
 	files                  listFlag
 	threshold, kvThreshold float64
@@ -43,19 +45,20 @@ type routerConfigFlags struct {
 }
 
 func (r *routerConfigFlags) register(fs *flag.FlagSet) {
-	fs.Var(&r.files, routerConfigFlag, "experimental, unvalidated: read the router's own gate, repeatable: PATH (the one EPP's "+
-		"EndpointPickerConfig, as deployed), role=prefill:PATH, role=decode:PATH or role=single:PATH (a coordinator's role EPPs), "+
-		"coordinator=PATH (the coordinator's configuration), or "+routerConfigRecorded+" (no file: what the recording read). "+
-		"Each parameter is taken from the router's series first, then its configuration in the cluster, then these files and "+
-		"flags, then the router code's default, flagged; every one is named with its source. --decode-queue takes its cap and TTL from it")
-	fs.Float64Var(&r.threshold, "gate-threshold", 0, "with --router-config, the score gate's queueDepthThreshold on the EPP that gates decode; 0 (not given, the default) reads it")
-	fs.Float64Var(&r.kvThreshold, "gate-kv-threshold", 0, "with --router-config, the score gate's kvCacheUtilThreshold, from 0 to 1; 0 (not given, the default) reads it")
+	fs.Var(&r.files, routerConfigFlag, "the router's configuration, repeatable: PATH (the one EPP's "+
+		"EndpointPickerConfig, as deployed, or its ConfigMap), role=prefill:PATH, role=decode:PATH or role=single:PATH "+
+		"(a coordinator's role EPPs), coordinator=PATH (the coordinator's configuration), or "+routerConfigRecorded+
+		" (no file: what the recording read, every parameter named). Flow control is priced on the gate it gives. "+
+		"Each parameter is taken from the recording first, then these files and flags, then the router code's default, "+
+		"flagged; every one is named with its source. Not given, the recording's gate or the defaults, flagged")
+	fs.Float64Var(&r.threshold, "gate-threshold", 0, "with --router-config, the utilization detector's queueDepthThreshold on the prefill stage; 0 (not given, the default) reads it")
+	fs.Float64Var(&r.kvThreshold, "gate-kv-threshold", 0, "with --router-config, the utilization detector's kvCacheUtilThreshold, from 0 to 1; 0 (not given, the default) reads it")
 	fs.DurationVar(&r.prefillTTL, "prefill-epp-ttl", 0, "with --router-config, the prefill (or the one) EPP's request TTL, e.g. 60s; 0 (not given, the default) reads it")
 	fs.StringVar(&r.form, "gate-form", "", "with --router-config, the gate model's form: a, a', a'', b1, b2 or b3 (docs/plans/engine/router-config-gate.md), "+
 		"in place of the one the router's detectors pick; priced where --gate-forms names it")
 	fs.Var(&r.forms, "gate-forms", "experimental, unvalidated, with --router-config: price the decode stage's gate by its form where the gate picks "+
 		"one of these, repeatable: a, a', a'', b1 (only with its cap provided) or b3, as the SLO analyzer's slo-gate-form-* switches; "+
-		"b2 is --decode-queue. Not given (the default) prices today's gate")
+		"b2, the decode EPP's own queue, is not priced. Not given (the default) prices today's gate")
 }
 
 // on reports whether --router-config was given.
@@ -95,7 +98,7 @@ func (r *routerConfigFlags) check(read func(string) ([]byte, error)) error {
 	}
 	for _, f := range r.forms {
 		if err := config.CheckGateForm(f); err != nil || f == "" || f == domain.GateFormDecodeQueue {
-			return usagef("--gate-forms %q, want a, a', a'', b1 or b3 (b2 is --decode-queue)", f)
+			return usagef("--gate-forms %q, want a, a', a'', b1 or b3 (b2, the decode EPP's own queue, is not priced)", f)
 		}
 	}
 	var files []config.RouterConfigFile
@@ -118,10 +121,13 @@ func (r *routerConfigFlags) check(read func(string) ([]byte, error)) error {
 	return nil
 }
 
-// gate is the router's gate the answer reads: recorded (nil for a
-// recording that holds none), filled from what was provided, then from the
-// router code's defaults.
-func (r *routerConfigFlags) gate(recorded *domain.RouterGate) domain.RouterGate {
+// read is the router's gate as recorded (nil for a recording that holds
+// none), filled from what was provided, without the router code's
+// defaults; nil where neither gives anything.
+func (r *routerConfigFlags) read(recorded *domain.RouterGate) *domain.RouterGate {
+	if recorded == nil && r.provided == nil {
+		return nil
+	}
 	var g domain.RouterGate
 	if recorded != nil {
 		g = recorded.Fill(domain.RouterGate{}) // a copy: the state's gate is not changed
@@ -134,15 +140,30 @@ func (r *routerConfigFlags) gate(recorded *domain.RouterGate) domain.RouterGate 
 	for i := range g.EPPs {
 		g.EPPs[i].ResolveVersionDefaults(domain.ParamProvided)
 	}
+	return &g
+}
+
+// gate is the router's gate the answer reads (read), then the router
+// code's defaults.
+func (r *routerConfigFlags) gate(recorded *domain.RouterGate) domain.RouterGate {
+	var g domain.RouterGate
+	if rd := r.read(recorded); rd != nil {
+		g = *rd
+	}
 	return g.WithDefaults()
 }
 
+// flowControlRead is the gate flow control is priced on, on every answer:
+// the recording's, then the files and flags, then the defaults, Assumed
+// saying why (domain.RouterGate.FlowControlRead).
+func (r *routerConfigFlags) flowControlRead(recorded *domain.RouterGate) domain.FlowControlRead {
+	return r.read(recorded).FlowControlRead()
+}
+
 // routerParams is the gate's parameters as the inputs document carries
-// them, each with its source; nil with --router-config off.
+// them, each with its source, on every answer: a parameter neither the
+// recording nor a file gave is the router's default, source default.
 func (r *routerConfigFlags) routerParams(recorded *domain.RouterGate) []whatifapi.RouterParam {
-	if !r.on() {
-		return nil
-	}
 	g := r.gate(recorded)
 	var out []whatifapi.RouterParam
 	for _, l := range g.Lines() {

@@ -42,7 +42,8 @@ const (
 	RoutingBoundShare = 0.8
 	// FlowControlQueueThreshold and FlowControlKVThreshold are the EPP
 	// detector's upstream defaults, which this repository's install leaves
-	// unchanged, assumed with the gate on: nothing recorded reads them.
+	// unchanged: priced where nothing read the router's gate
+	// (domain.RouterGate.FlowControlRead), and flagged there.
 	FlowControlQueueThreshold = 5.0
 	FlowControlKVThreshold    = 0.8
 )

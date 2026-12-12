@@ -629,7 +629,7 @@ func TestTTFT_FlowControl(t *testing.T) {
 	assert.Equal(t, whatif.FlowControlOn, pf.fleet.FlowControl.State)
 	assert.Equal(t, 5.0, pf.fleet.FlowControl.QueueThreshold)
 	assert.Equal(t, 0.8, pf.fleet.FlowControl.KVThreshold)
-	assert.Contains(t, pf.in.Assumed, "flow-control thresholds 5 and 0.8 (upstream defaults)")
+	assert.Contains(t, pf.in.Assumed, "flow-control thresholds 5 and 0.8, the router's defaults, assumed: the router's configuration was not given or read (--router-config)")
 }
 
 // The decode side: a line that prices, else the engine's measured TTFT, else
@@ -1483,7 +1483,7 @@ func TestPrometheus_TheTTFTInputsCrossTheCapture(t *testing.T) {
 	near(t, "f, the share de-biased", in.Imbalance, 1.45, 0.01)
 	assert.Less(t, in.Imbalance, 1.5, "the de-bias takes the chance excess off")
 	assert.Equal(t, "on", in.FlowControl)
-	assert.Contains(t, in.Assumed, "flow-control thresholds 5 and 0.8 (upstream defaults)")
+	assert.Contains(t, in.Assumed, "flow-control thresholds 5 and 0.8, the router's defaults, assumed: the router's configuration was not given or read (--router-config)")
 	assert.Equal(t, "line", in.DecodeSide)
 	assert.Equal(t, "held by the decode term, not priced", in.TransferSource)
 	assert.Equal(t, "assumed", in.DecodeTermSource, "too few cycles for a fit to settle")

@@ -65,11 +65,14 @@ func TestRouterConfigFlags_Check(t *testing.T) {
 }
 
 // The recording's gate first, then the files and flags, then the router
-// code's defaults; off, the inputs document carries no router lines.
+// code's defaults; off, the inputs document carries the defaults, each
+// named as such.
 func TestRouterConfigFlags_GatePrecedence(t *testing.T) {
 	off := parseRouterFlags(t)
 	require.NoError(t, off.check(readTestFile))
-	assert.Nil(t, off.routerParams(nil))
+	for _, p := range off.routerParams(nil) {
+		assert.Equal(t, string(domain.ParamDefault), p.Source, "%+v", p)
+	}
 
 	r := parseRouterFlags(t, "--router-config=role=decode:d.yaml")
 	require.NoError(t, r.check(readTestFile))

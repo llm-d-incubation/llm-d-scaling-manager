@@ -306,8 +306,12 @@ func analyzeQ32(t *testing.T) q32Analysis {
 	add("# more than was held (a rate, a knee). go test ./cmd/capacity-planner -run TestStaircaseQ32 -update rewrites it.")
 	// allowed is every flag the run's own figures carry, as the CLI prices
 	// them: what a validated figure may carry (whatif.Envelope.AllowedFlags).
-	// The run stated its spread and its arrivals, which the CLI flags.
-	allowed := map[whatif.Flag]bool{whatif.AssumedPromptSpread: true, assumedArrivalCV2: true, assumedPoisson: true}
+	// The run stated its spread and its arrivals, which the CLI flags. Its
+	// recordings carry no router gate, so every figure it validated was
+	// priced at the router's default thresholds, assumed: the assumption
+	// FlowControlThresholdsAssumed names.
+	allowed := map[whatif.Flag]bool{whatif.AssumedPromptSpread: true, assumedArrivalCV2: true, assumedPoisson: true,
+		flowControlThresholdsAssumed: true}
 	allow := func(fl ...whatif.Flag) {
 		for _, f := range fl {
 			allowed[f] = true

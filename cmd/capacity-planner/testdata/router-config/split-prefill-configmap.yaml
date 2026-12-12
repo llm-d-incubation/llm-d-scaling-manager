@@ -1,0 +1,49 @@
+# A prefill role-EPP behind a coordinator, as kubectl get configmap -o yaml
+# writes it (synthetic values). Its gate is a max-saturation detector over a
+# utilization detector and a concurrency detector on the prefill stage, and
+# a concurrency detector on the decode stage.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: epp-prefill
+data:
+  routing.yaml: |
+    apiVersion: llm-d.ai/v1alpha1
+    kind: EndpointPickerConfig
+    featureGates:
+    - flowControl
+    plugins:
+    - type: inflight-load-producer
+      name: inflight-load-producer
+    - type: concurrency-detector
+      name: prefill-concurrency
+      parameters:
+        concurrencyMode: hybrid
+        maxConcurrency: 8
+        maxTokenConcurrency: 1400000
+        headroom: 0.5
+        inFlightLoadProducerName: inflight-load-producer
+    - type: utilization-detector
+      name: prefill-queue
+      parameters:
+        queueDepthThreshold: 4
+        kvCacheUtilThreshold: 1.0
+        inFlightLoadProducerName: no-in-flight-credit
+    - type: concurrency-detector
+      name: decode-concurrency
+      parameters:
+        concurrencyMode: requests
+        maxConcurrency: 20
+        inFlightLoadProducerName: inflight-load-producer
+    - type: max-saturation-detector
+      name: admission-split
+      parameters:
+        detectors: [decode-concurrency, prefill-queue, prefill-concurrency]
+        stages:
+          decode-concurrency: [decode]
+          prefill-queue: [prefill]
+          prefill-concurrency: [prefill]
+    flowControl:
+      defaultRequestTTL: 900s
+      saturationDetector:
+        pluginRef: admission-split

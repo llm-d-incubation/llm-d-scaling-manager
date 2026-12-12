@@ -1070,7 +1070,16 @@ await section("caveats strip", async () => {
     rl[0].text === "Router decode EPP, stage decode, detector dc-cap: cap 16 (cluster)" && rl[1].text === "Router decode EPP: ttl 30 s (metric)" &&
     /prefill EPP: ttl 60 s \(default \(band; read forbidden: get configmaps epp-cfg in ns team-a\)\)$/.test(rl[2].text) && /\(provided\)$/.test(rl[3].text), JSON.stringify(rl));
   check("caveats: a forbidden router read is to read first, the others are not", rl.map(c => c.warn).join(",") === "false,false,true,false", JSON.stringify(rl.map(c => c.warn)));
-  check("caveats: no router line without --router-config", !(fn(ctx, "pvCaveats")({assumed: ["x"]}, null) || []).some(c => c.kind === "router"));
+  check("caveats: no router line where the inputs carry no gate", !(fn(ctx, "pvCaveats")({assumed: ["x"]}, null) || []).some(c => c.kind === "router"));
+  // Nothing given or recorded: every parameter a default, one line to read
+  // first that says so and names the flag.
+  const defaults = [{role: "single", param: "ttl", value: "60 s", source: "default", sourceWords: "default (not read)"},
+    {role: "single", stage: "", detector: "utilization-detector", param: "cap", value: "5", source: "default", sourceWords: "default (not read)"}];
+  const dl = (fn(ctx, "pvCaveats")({router: defaults}, null) || []).filter(c => c.kind === "router");
+  check("caveats: the defaults alone are one assumed line, to read first", dl.length === 1 && dl[0].warn &&
+    /defaults, assumed/.test(dl[0].text) && /--router-config/.test(dl[0].text), JSON.stringify(dl));
+  const mixed = (fn(ctx, "pvCaveats")({router: [router[0], defaults[0]]}, null) || []).filter(c => c.kind === "router");
+  check("caveats: a default beside read values is to read first", mixed.map(c => c.warn).join(",") === "false,true", JSON.stringify(mixed));
   const dr = domContext();
   dr.c.__in = Object.assign({}, measuredIn, {router});
   dr.c.__day = JSON.parse(JSON.stringify(dayPlan));

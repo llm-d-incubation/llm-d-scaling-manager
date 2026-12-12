@@ -11,6 +11,7 @@ import (
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/config"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/domain"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/engines/analyzers/learnreplay"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/engines/analyzers/slo"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/prefill"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/whatifapi"
@@ -68,6 +69,11 @@ const (
 	// series): a figure read while decode queued is not caught there, and
 	// held at every rate it is the floor (whatif.DecodeTTFTUnderLoad).
 	decodeQueueUnread whatif.Flag = "DecodeQueueUnread"
+	// flowControlThresholdsAssumed is flow control on with the router's
+	// thresholds read from nothing: no gate in the recording and no
+	// --router-config, a read that failed, or no utilization detector on the
+	// prefill stage. Priced at the router's defaults.
+	flowControlThresholdsAssumed whatif.Flag = "FlowControlThresholdsAssumed"
 )
 
 // outputSpreadUnreadWords is whatif.OutputSpreadUnread in words, on the assumed
@@ -688,7 +694,7 @@ func (f *answerFlags) readFleet(st *learnreplay.State, ps *learnreplay.PrefillSt
 	if pf.fleet.Decode != nil && pf.pv.outputDispersion == 0 {
 		pf.assume("%s", outputSpreadUnreadWords)
 	}
-	pf.flowControl(st, f.flowControl)
+	pf.flowControl(st, f.flowControl, f.router.flowControlRead(st.RouterGate))
 	f.router.gateForms(pf, st.RouterGate)
 	if f.ttftSizesDecode > 0 {
 		pf.sizes = &roleSizingAsk{target: f.ttftSizesDecode.Seconds(), ps: ps,
@@ -1498,8 +1504,9 @@ func (pf *pricedFleet) noteAssumedTerm(r whatif.Result, price func(whatif.TTFTFl
 // flowControl is flow control as --flow-control states it, else inferred from
 // its series: S1's rule with slo.flowControl unset. The CLI does not read that
 // field, so a tier that declares the state is still inferred here. On carries
-// the upstream thresholds.
-func (pf *pricedFleet) flowControl(st *learnreplay.State, stated string) {
+// the router's own gate (gate, slo.GateFlowControl): its thresholds and its
+// prefill-stage caps, the defaults flagged where nothing was read.
+func (pf *pricedFleet) flowControl(st *learnreplay.State, stated string, gate domain.FlowControlRead) {
 	on := st.FlowControlSeries
 	switch stated {
 	case flowControlOn, flowControlOff:
@@ -1507,10 +1514,15 @@ func (pf *pricedFleet) flowControl(st *learnreplay.State, stated string) {
 		pf.assume("flow control %s (--flow-control)", stated)
 	}
 	if on {
-		pf.fleet.FlowControl = whatif.FlowControl{State: whatif.FlowControlOn,
-			QueueThreshold: whatif.FlowControlQueueThreshold, KVThreshold: whatif.FlowControlKVThreshold}
+		pf.fleet.FlowControl = slo.GateFlowControl(whatif.FlowControl{State: whatif.FlowControlOn}, gate)
 		pf.in.FlowControl = "on"
-		pf.assume("flow-control thresholds %s and %s (upstream defaults)", num(whatif.FlowControlQueueThreshold), num(whatif.FlowControlKVThreshold))
+		if gate.Assumed != "" {
+			pf.flags = append(pf.flags, flowControlThresholdsAssumed)
+			pf.assume("flow-control thresholds %s and %s, the router's defaults, assumed: %s (--%s)",
+				num(gate.QueueThreshold.Value), num(gate.KVThreshold.Value), gate.Assumed, routerConfigFlag)
+			return
+		}
+		pf.assume("router flow-control gate priced: %s, the request TTL shown, not priced (--%s)", gate.Words(), routerConfigFlag)
 		return
 	}
 	if stated == flowControlOff {

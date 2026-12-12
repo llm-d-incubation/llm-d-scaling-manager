@@ -265,6 +265,7 @@
             "AssumedShape",
             "AssumedPoissonArrivals",
             "AssumedA",
+            "FlowControlThresholdsAssumed",
             "LineNearGate"
           ],
           "outputTokensPerSecond": 5944.279687179919,
@@ -316,6 +317,7 @@
                 "BelowFittedBand",
                 "AssumedPoissonArrivals",
                 "AssumedA",
+                "FlowControlThresholdsAssumed",
                 "PromptSpreadAbovePeak",
                 "AssumedShape"
               ]
@@ -338,6 +340,7 @@
                 "BelowFittedBand",
                 "AssumedPoissonArrivals",
                 "AssumedA",
+                "FlowControlThresholdsAssumed",
                 "AssumedShape"
               ]
             }
@@ -420,6 +423,7 @@
                 "BelowFittedBand",
                 "AssumedPoissonArrivals",
                 "AssumedA",
+                "FlowControlThresholdsAssumed",
                 "AssumedShape"
               ]
             },
@@ -850,6 +854,7 @@
         "BelowFittedBand",
         "AssumedPoissonArrivals",
         "AssumedA",
+        "FlowControlThresholdsAssumed",
         "PromptSpreadAbovePeak",
         "CoarseTPOTBucket",
         "HostBoundTPOTTail",
@@ -864,7 +869,7 @@
         "prompt 8001 tokens (--shape)",
         "prompt cv 2 (no computed-prompt histogram)",
         "router hop 20 ms (no fit: NoRouterMean); --assume-router-hop supplies one",
-        "flow-control thresholds 5 and 0.8 (upstream defaults)",
+        "flow-control thresholds 5 and 0.8, the router's defaults, assumed: the router's configuration was not given or read (--router-config)",
         "Poisson arrivals"
       ]
     }

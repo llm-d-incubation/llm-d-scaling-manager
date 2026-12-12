@@ -92,10 +92,9 @@ func gateFormFlow(flow whatif.FlowControl, gate *domain.RouterGate, on gateForms
 	if pick.Form.Value == domain.GateFormPrefillHold && pick.Decode.Cap.Source != domain.ParamProvided {
 		return flow, nil
 	}
+	// The prefill stage's thresholds and caps are the gate's already, on
+	// every answer (GateFlowControl): a form prices the decode stage only.
 	out := flow
-	if p := pick.Prefill; p.Detector.Value == domain.DetectorUtilization {
-		out.QueueThreshold, out.KVThreshold = p.Cap.Value, p.KV.Value
-	}
 	d := pick.Decode
 	g := whatif.DecodeGate{Form: whatif.GateForm(pick.Form.Value)}
 	// A form given for a detector of the other type reads the router code's

@@ -2135,6 +2135,15 @@ inputs.prefillQueueTail boolean
 inputs.prefillV3 boolean
 inputs.prefillVPPlateau boolean
 inputs.prefillVPServiceLine boolean
+inputs.router array
+inputs.router[] object
+inputs.router[].detector string
+inputs.router[].param string
+inputs.router[].role string
+inputs.router[].source string
+inputs.router[].sourceWords string
+inputs.router[].stage string
+inputs.router[].value string
 inputs.schemaVersion number
 inputs.selfCheck object
 inputs.selfCheck.checks array

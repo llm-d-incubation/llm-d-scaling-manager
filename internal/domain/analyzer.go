@@ -104,9 +104,10 @@ type AnalyzerInput struct {
 
 	// RouterGate is the router's gate for this model as its metrics and its
 	// configuration in the cluster read it, without defaults (RouterGate).
-	// Nil unless a learner recording reads it (learnrec.Options.RouterGate),
-	// and in a recording made before it existed. Read by the slo analyzer
-	// only with SwitchRouterConfig on.
+	// Read where the controller prices TTFT and while recording
+	// (collector.CollectRouterGate); nil elsewhere, where nothing of the
+	// router was read, and in a recording made before it existed. The slo
+	// analyzer prices flow control on it (RouterGate.FlowControlRead).
 	RouterGate *RouterGate
 }
 

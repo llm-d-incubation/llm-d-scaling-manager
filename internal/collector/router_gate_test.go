@@ -345,3 +345,40 @@ func TestCollectRouterGate_UnsetTTLFollowsTheVersionRead(t *testing.T) {
 		assert.Equal(t, tc.ttl, e.TTLSeconds.Value, "%s %s: %s", tc.image, tc.build, e.TTLSeconds.Note)
 	}
 }
+
+// The controller reads the gate wherever it prices TTFT, recording or not:
+// its collector holds the API reader. A collector without one, a capture's
+// (the planner's), reads nothing there: the planner never reads the
+// cluster for the gate.
+func TestCollectRouterGate_ThePricedNamespaceIsReadOnlyWithTheReader(t *testing.T) {
+	calls, reads := 0, 0
+	src := &mockMetricsSource{refreshFunc: func(context.Context, source.RefreshSpec) (map[string]*source.MetricResult, error) {
+		calls++
+		return gateResults(0), nil
+	}}
+	reader := gateReader(t, gateObjects(configMapVolume()), interceptor.Funcs{
+		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			reads++
+			return c.Get(ctx, key, obj, opts...)
+		}})
+	endpoints := map[string]int{domain.RoleDecode: 2, domain.RolePrefill: 1}
+
+	capture := NewReplicaMetricsCollector(src, nil, nil, nil, nil)
+	capture.BeginRecordingCycle(false)
+	capture.ReadTTFTInputsIn(map[string]bool{gateNS: true})
+	assert.Nil(t, capture.CollectRouterGate(context.Background(), "model-a", gateNS, endpoints), "no reader: nothing read")
+	capture.EndCycle()
+	assert.Zero(t, calls+reads)
+
+	ctl := NewReplicaMetricsCollector(src, nil, nil, nil, nil)
+	ctl.SetRouterGateReader(reader)
+	ctl.BeginRecordingCycle(false)
+	ctl.ReadTTFTInputsIn(map[string]bool{"other": true})
+	assert.Nil(t, ctl.CollectRouterGate(context.Background(), "model-a", gateNS, endpoints), "a namespace not priced")
+	ctl.ReadTTFTInputsIn(map[string]bool{gateNS: true})
+	g := ctl.CollectRouterGate(context.Background(), "model-a", gateNS, endpoints)
+	ctl.EndCycle()
+	require.NotNil(t, g, "a priced namespace is read, recording or not")
+	assert.Equal(t, domain.ParamCluster, g.EPP(domain.RoleDecode).TTLSeconds.Source)
+	assert.NotZero(t, reads)
+}

@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/collector"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/collector/source"
 	promsource "github.com/llm-d-incubation/llm-d-scaling-manager/internal/collector/source/prometheus"
 )
@@ -111,6 +112,11 @@ func capturedSeries(t *testing.T) map[string][]string {
 	}
 	for _, s := range ControllerSeries {
 		templates["controller/"+s] = ControllerQuery("ns", s)
+	}
+
+	// Registered, and never asked (Capture): the router's gate.
+	for _, q := range collector.RouterGateQueries() {
+		delete(templates, q)
 	}
 
 	read := map[string][]string{}

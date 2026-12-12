@@ -138,8 +138,12 @@ func (e *Engine) buildAnalyzerInput(
 	if c := e.ReplicaMetricsCollector; c != nil && c.RecordsTTFTInputs() {
 		input.RouterLatency = c.CollectRouterLatency(ctx, modelID, namespace)
 		input.FlowControlPools = c.CollectFlowControlPools(ctx, modelID, namespace)
-		// Nil unless the recording reads the router's gate
-		// (learnrec.Options.RouterGate).
+	}
+	// The router's gate: its detectors, thresholds and request TTLs, from its
+	// series and its configuration, in a namespace whose TTFT is priced and
+	// while recording (collector.CollectRouterGate); nil elsewhere. The slo
+	// analyzer prices flow control on it (domain.RouterGate.FlowControlRead).
+	if c := e.ReplicaMetricsCollector; c != nil {
 		input.RouterGate = c.CollectRouterGate(ctx, modelID, namespace, collector.ServingPodsByRole(replicaMetrics,
 			func(v string) string {
 				for _, m := range variantMetadata {

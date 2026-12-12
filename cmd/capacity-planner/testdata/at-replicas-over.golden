@@ -35,8 +35,8 @@ checks
   2 prefill + 3 decode  holds: 20.00 r/s within 0.85 x the fleet knee 49.97 r/s = 42.48 r/s; TTFT p90 539.0 ms meets 2000.0 ms; TPOT mean 3.0 ms meets 30.0 ms
   2 prefill + 2 decode  holds: 20.00 r/s within 0.85 x the decode knee held at its safe edge 42.14 r/s = 35.82 r/s; TTFT p90 676.4 ms meets 2000.0 ms; TPOT mean 3.7 ms meets 30.0 ms
   1 prefill + 3 decode  does not hold: 20.00 r/s within 0.85 x the fleet knee 25.00 r/s = 21.25 r/s; TTFT p90 1284.4 ms is within 2000.0 ms but misses: the rate is above the prefill flow-control onset, where the router queues; TPOT mean 3.0 ms meets 30.0 ms
-assumed: V_P 200000 tok/s (--assume-vp); a 20ms (--assume-a); prompt cv 2 (no computed-prompt histogram); router hop 20 ms (no fit: NoRouterMean); --assume-router-hop supplies one; flow-control thresholds 5 and 0.8 (upstream defaults); Poisson arrivals
-flags: UnvalidatedTTFT; AssumedVP; AssumedPromptSpread; LineNearGate; RouterHopAssumed; SpreadBeyondProcessorSharing; BelowFittedBand; AssumedPoissonArrivals; AssumedA; PromptSpreadAbovePeak; CoarseTPOTBucket; HostBoundTPOTTail; AboveFlowControlOnset; ExtrapolatedBelowFloor
+assumed: V_P 200000 tok/s (--assume-vp); a 20ms (--assume-a); prompt cv 2 (no computed-prompt histogram); router hop 20 ms (no fit: NoRouterMean); --assume-router-hop supplies one; flow-control thresholds 5 and 0.8, the router's defaults, assumed: the router's configuration was not given or read (--router-config); Poisson arrivals
+flags: UnvalidatedTTFT; AssumedVP; AssumedPromptSpread; LineNearGate; RouterHopAssumed; SpreadBeyondProcessorSharing; BelowFittedBand; AssumedPoissonArrivals; AssumedA; FlowControlThresholdsAssumed; PromptSpreadAbovePeak; CoarseTPOTBucket; HostBoundTPOTTail; AboveFlowControlOnset; ExtrapolatedBelowFloor
 
 not validated:
   - decode knee: outside its validated region (see its label); inside the region the q32 staircase measured (1000-token prompts, 1000 out, Ca^2 1) it read at most +10%, and outside it, on the 0.6B goldens, 30% to 91% high, sized as 99% high (docs/proposals/slo-capacity-planner.md, Measured on the goldens)

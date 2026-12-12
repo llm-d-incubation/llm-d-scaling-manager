@@ -66,8 +66,9 @@ type Options struct {
 	// RouterGate adds the router's gate to every input (SchemaRouterGate):
 	// eight more queries per namespace a cycle and, with the controller's
 	// API, a read of each pool's router configuration every
-	// collector routerGateRefresh. Off by default; off, a recording is
-	// written as before.
+	// collector routerGateRefresh. A capture's option (whatifsource
+	// RecordRouterGate), off by default; the controller's recording always
+	// carries the gate, since the slo analyzer prices flow control on it.
 	RouterGate bool
 }
 

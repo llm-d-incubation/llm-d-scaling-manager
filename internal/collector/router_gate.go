@@ -70,6 +70,16 @@ func (c *ReplicaMetricsCollector) RecordRouterGate(on bool) {
 	c.cycleRouterGate = c.cycleRecord && on
 }
 
+// pricesRouterGate reports whether the open cycle reads the router's gate
+// in namespace for pricing: a collector with the controller's API reader,
+// in a namespace whose TTFT is priced.
+func (c *ReplicaMetricsCollector) pricesRouterGate(namespace string) bool {
+	c.cycleMu.Lock()
+	reader := c.gateReader
+	c.cycleMu.Unlock()
+	return reader != nil && c.readsTTFTInputs(namespace)
+}
+
 // recordsRouterGate reports whether the open cycle reads the router's gate.
 func (c *ReplicaMetricsCollector) recordsRouterGate() bool {
 	c.cycleMu.Lock()
@@ -95,17 +105,26 @@ func (c *ReplicaMetricsCollector) recordsRouterGate() bool {
 // hold is not found: each its own state, never read as an absent gate.
 // Each pool's read is kept routerGateRefresh.
 //
-// It reads nothing and returns nil unless the open cycle records the gate
-// (RecordRouterGate), and returns nil where neither the metrics nor the
-// API say anything of the model's router. The gate carries no defaults: a
-// consumer fills them (domain.RouterGate.WithDefaults).
+// The controller, which holds the API reader (SetRouterGateReader), reads
+// it in every namespace whose TTFT it prices (ReadTTFTInputsIn): the slo
+// analyzer prices flow control on it (domain.RouterGate.FlowControlRead).
+// A collector without a reader, a capture's, reads it only in a cycle that
+// records it (RecordRouterGate). Elsewhere it reads nothing and returns
+// nil. It returns nil too where neither the metrics nor the API say
+// anything of the model's router. The gate carries no defaults: a consumer
+// fills them (domain.RouterGate.WithDefaults).
 func (c *ReplicaMetricsCollector) CollectRouterGate(ctx context.Context, modelID, namespace string,
 	endpoints map[string]int) *domain.RouterGate {
-	if !c.recordsRouterGate() {
+	priced := c.pricesRouterGate(namespace)
+	if !priced && !c.recordsRouterGate() {
 		return nil
 	}
 	logger := ctrl.LoggerFrom(ctx)
-	recording := func(string) string { return constants.QueryTypeLearnerRecording }
+	queryType := constants.QueryTypeLearnerRecording
+	if priced {
+		queryType = constants.QueryTypeTTFTInputs
+	}
+	recording := func(string) string { return queryType }
 	results, issued, err := c.refreshSharedIssued(ctx, registration.RouterGateQueries, map[string]string{source.ParamNamespace: namespace})
 	if err != nil {
 		reason := countRefreshFailure(issued, err, recording)

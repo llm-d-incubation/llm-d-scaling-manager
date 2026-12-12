@@ -501,10 +501,18 @@ const (
 // on P/D.
 type FlowControl struct {
 	State FlowControlState
-	// QueueThreshold and KVThreshold are the utilization detector's
-	// (upstream 5 and 0.8). Read only when State is FlowControlOn; not both
-	// positive and finite there is FlowControlUnknown.
+	// QueueThreshold and KVThreshold are the utilization detector's, as the
+	// router is configured (domain.RouterGate.FlowControlRead; the router's
+	// defaults are 5 and 0.8). Read only when State is FlowControlOn; not
+	// both positive and finite there is FlowControlUnknown.
 	QueueThreshold, KVThreshold float64
+	// PrefillRequestCap and PrefillTokenCap are a concurrency detector's
+	// maxConcurrency and maxTokenConcurrency on the prefill stage, per
+	// endpoint; 0 is none. Under the router's max-saturation detector the
+	// stage is saturated when either detector is, so the prefill score is
+	// the larger of the utilization score and the concurrency score
+	// (concurrencyScore). Each 0 or finite above 0, else FlowControlUnknown.
+	PrefillRequestCap, PrefillTokenCap float64
 	// Decode is the decode stage's gate by its form (ttft_gate_forms.go);
 	// nil is the utilization detector on the waiting queue at
 	// QueueThreshold and KVThreshold.
@@ -1567,6 +1575,11 @@ func (fl TTFTFleet) plan() (ttftPlan, *Unanswerable) {
 			u := refuse(FlowControlUnknown, fmt.Sprintf("queue threshold %g, KV threshold %g", qt, kt))
 			return ttftPlan{}, &u
 		}
+		if !fl.FlowControl.checkPrefillCaps() {
+			u := refuse(FlowControlUnknown, fmt.Sprintf("prefill request cap %g, token cap %g",
+				fl.FlowControl.PrefillRequestCap, fl.FlowControl.PrefillTokenCap))
+			return ttftPlan{}, &u
+		}
 		if fl.Decode == nil {
 			pl.flags = append(pl.flags, DecodeOnsetUnchecked)
 		}
@@ -1678,6 +1691,21 @@ func DecodeGateChargeFor(fl TTFTFleet, t TTFTTarget) (GateCharge, bool) {
 // slot the admission chain holds.
 const MaxRunningCap = maxSlots
 
+// prefillScore is the prefill stage's mean endpoint score at the
+// placement's waiting count over threshold; at a threshold of 1 it is the
+// mean waiting count per pod.
+func (pl ttftPlan) prefillScore(threshold float64) func(float64) float64 {
+	firstCome := func(r float64) float64 { return pl.pf.meanScore(r, threshold) }
+	ps := func(r float64) float64 { return pl.pf.psMeanScore(r, threshold, max(1, pl.pf.p.RunningCap)) }
+	switch pl.placement() {
+	case PlacedFirstCome:
+		return firstCome
+	case PlacedProcessorSharing:
+		return ps
+	}
+	return func(r float64) float64 { return max(ps(r), firstCome(r)) }
+}
+
 // placeOnsets finds each stage's onset by bisection on the rate: the least
 // rate at which the stage's mean endpoint score reaches 1, below the stage's
 // knee. A stage whose score stays under 1 up to its knee has its knee as the
@@ -1685,16 +1713,12 @@ const MaxRunningCap = maxSlots
 // onset.
 func (pl ttftPlan) placeOnsets() (Onsets, *Unanswerable) {
 	qt, kt := pl.fc.QueueThreshold, pl.fc.KVThreshold
-	firstCome := func(r float64) float64 { return pl.pf.meanScore(r, qt) }
-	ps := func(r float64) float64 { return pl.pf.psMeanScore(r, qt, max(1, pl.pf.p.RunningCap)) }
-	var score func(float64) float64
-	switch pl.placement() {
-	case PlacedFirstCome:
-		score = firstCome
-	case PlacedProcessorSharing:
-		score = ps
-	default:
-		score = func(r float64) float64 { return max(ps(r), firstCome(r)) }
+	score := pl.prefillScore(qt)
+	if pl.fc.prefillConcurrency() {
+		// The router's max-saturation detector: saturated when either
+		// detector is, so the stricter reaches 1 first.
+		queue, waiting := score, pl.prefillScore(1)
+		score = func(r float64) float64 { return max(queue(r), pl.pf.concurrencyScore(r, pl.fc, waiting)) }
 	}
 	var on Onsets
 	on.Prefill = onset(pl.pf.knee(), score)

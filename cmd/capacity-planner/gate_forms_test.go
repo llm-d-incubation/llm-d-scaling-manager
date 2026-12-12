@@ -11,8 +11,8 @@ import (
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
 )
 
-// --gate-forms: read only with --router-config, b2 refused (--decode-queue
-// prices it); not given, the fleet's gate is today's; given, the form the
+// --gate-forms: read only with --router-config, b2 refused (the decode EPP's
+// own queue is not priced); not given, the fleet's gate is today's; given, the form the
 // gate picks is priced where named (--gate-form gives the pick), and a form
 // not named is not (the negative control).
 func TestRouterConfigFlags_GateForms(t *testing.T) {

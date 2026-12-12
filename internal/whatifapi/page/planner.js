@@ -85,6 +85,8 @@ const FLAG_WORDS = {
   RouterHopAssumed: ["The router-to-engine hop is an assumed constant, not a fit.", "a settled fit of the router hop"],
   RouterRestLearned: ["The time outside both engines is the router's learned rest, a level no replica count changes. Not validated.", "leave --prefill-queue-tail off"],
   OutputSpreadUnread: ["The output-length spread was not read: KV per request may over-promise by 7% to 44%.", "an output-length histogram"],
+  FlowControlThresholdsAssumed: ["The router's flow-control gate was not given: its defaults (queue 5, KV 0.8) are assumed.", "--router-config with your EPP configuration"],
+  GateFormAssumed: ["The decode stage's gate form is assumed: the router's decode-stage detector was not read.", "--router-config with your EPP configuration"],
   FlowControlInferredOff: ["Flow control is taken as off because its queue series is missing (a scrape gap looks the same).", "scrape the router's flow-control series"],
   AboveFlowControlOnset: ["The rate is past where the router starts holding requests: the TTFT there is priced per pod and is not proven conservative.", "a lower rate, or more prefill replicas"],
   FlowControlWaitPriced: ["The router's wait is priced with the experimental switch: argued, not measured.", "a staircase step with a real router wait"],

@@ -1,0 +1,17 @@
+# One EPP at the router code's own defaults, written out: the utilization
+# detector at queueDepthThreshold 5 and kvCacheUtilThreshold 0.8, and a 60 s
+# request TTL. Priced, it must answer as no configuration does.
+apiVersion: llm-d.ai/v1alpha1
+kind: EndpointPickerConfig
+featureGates:
+- flowControl
+plugins:
+- type: utilization-detector
+  name: utilization-detector
+  parameters:
+    queueDepthThreshold: 5
+    kvCacheUtilThreshold: 0.8
+flowControl:
+  defaultRequestTTL: 60s
+  saturationDetector:
+    pluginRef: utilization-detector

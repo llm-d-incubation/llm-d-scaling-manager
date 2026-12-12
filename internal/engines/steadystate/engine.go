@@ -496,8 +496,8 @@ func newEngine(client client.Client, apiReader client.Reader, scheme *runtime.Sc
 	replicaCollector := collector.NewReplicaMetricsCollector(promSource, client, apiReader, recorder, podLocator)
 	replicaCollector.SetBridgeResolver(decision.DefaultBridges)
 	replicaCollector.SetKVTierNamer(capacity.KVTierNamed)
-	// The router's configuration is read through the uncached reader, and
-	// only while a learner recording reads the gate (RecordRouterGate).
+	// The router's configuration is read through the uncached reader, in a
+	// namespace whose TTFT is priced and while recording (CollectRouterGate).
 	replicaCollector.SetRouterGateReader(apiReader)
 	// The slo analyzer keeps its learned state as long as saturation keeps its
 	// own: LEARNED_STATE_VARIANT_TIMEOUT governs both, and

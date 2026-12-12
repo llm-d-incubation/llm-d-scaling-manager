@@ -19,6 +19,13 @@ import (
 // prefill variant beside a decode line.
 func onsetInputs(t *testing.T, switches map[string]bool) ttftInputs {
 	t.Helper()
+	return onsetInputsGated(t, switches, nil)
+}
+
+// onsetInputsGated is onsetInputs with the router's gate gate in every
+// cycle's input, as the collector reads it.
+func onsetInputsGated(t *testing.T, switches map[string]bool, gate *domain.RouterGate) ttftInputs {
+	t.Helper()
 	var last ttftInputs
 	onTTFTPriced = func(in ttftInputs, _ float64, _ whatif.TTFTTarget) { last = in }
 	t.Cleanup(func() { onTTFTPriced = nil })
@@ -32,6 +39,11 @@ func onsetInputs(t *testing.T, switches map[string]bool) ttftInputs {
 	r.a.store = capacity.NewStore()
 	r.a.store.Update("ns", "m", "dec", capacity.Record{EngineParams: &capacity.EngineParams{MaxNumSeqs: 64}}, ttftNow)
 	r.in.VariantStates = append(r.in.VariantStates, decState)
+	r.in.RouterGate = gate
+	if gate != nil {
+		// The router's flow-control series: flow control is on.
+		r.in.SchedulerQueue = &domain.SchedulerQueueMetrics{}
+	}
 	require.NoError(t, r.a.SetSwitchesForReplay(switches))
 	require.Equal(t, switches[SwitchTTFTPSOnsets], r.a.ttftPSOnsets, "%v: the replay switch sets its own field", switches)
 	require.Equal(t, switches[SwitchTTFTDecodeGateCharge], r.a.ttftDecodeGateCharge, "%v: the replay switch sets its own field", switches)

@@ -722,6 +722,15 @@ func (a *Analyzer) priceTTFTVariants(logger logr.Logger, input domain.AnalyzerIn
 			"modelID", input.ModelID, "namespace", input.Namespace, "declared", string(cfg.SLO.FlowControl),
 			"seriesPresent", flow.State == whatif.FlowControlOff)
 	}
+	// The router's own gate, read from its series and its configuration
+	// (collector.CollectRouterGate), the router's defaults where not read.
+	gateRead := input.RouterGate.FlowControlRead()
+	flow = GateFlowControl(flow, gateRead)
+	if flow.State == whatif.FlowControlOn {
+		logger.V(logging.VERBOSE).Info("Router flow-control gate",
+			"modelID", input.ModelID, "namespace", input.Namespace, "eppRole", gateRead.Role,
+			"detectors", gateRead.Detectors, "gate", gateRead.Words(), "assumed", gateRead.Assumed)
+	}
 	decode := a.ttftDecode(input, fleet, lines)
 	decodeVariant := "none"
 	if decode != nil {

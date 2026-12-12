@@ -1653,9 +1653,17 @@ function pvCaveats(inputs, day) {
   if (rep && rep.detail && /no ScaledObject floor or ceiling/.test(rep.detail)) out.push({kind: "keda", warn: false, text: "Controller replay: " + rep.detail});
   if (rep && rep.policy && rep.policy.words) out.push({kind: "policy", warn: rep.policy.source !== "file", text: "Controller replay: " + rep.policy.words});
   for (const a of (inputs && inputs.assumed) || []) out.push({kind: "assumed", warn: false, text: "Assumed: " + a});
-  // The router's gate, with --router-config: each parameter with its
-  // source; a read the API refused is one to read first.
-  for (const r of (inputs && inputs.router) || []) out.push({kind: "router", warn: /read forbidden/.test(r.sourceWords || ""), text: pvRouterLine(r)});
+  // The router's gate flow control is priced on: each parameter with its
+  // source. Nothing given or recorded is one line, the defaults assumed; a
+  // default beside read values, or a read the API refused, is one to read
+  // first.
+  const router = (inputs && inputs.router) || [];
+  if (router.length && router.every(r => r.source === "default")) {
+    out.push({kind: "router", warn: true, text: "Router gate: the router's defaults, assumed (queue 5, KV 0.8, TTL 60 s). " +
+      "Give the panel your router configuration: --router-config"});
+  } else {
+    for (const r of router) out.push({kind: "router", warn: r.source === "default" || /read forbidden/.test(r.sourceWords || ""), text: pvRouterLine(r)});
+  }
   return out;
 }
 

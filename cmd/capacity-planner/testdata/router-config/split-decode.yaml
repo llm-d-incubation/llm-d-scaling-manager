@@ -1,0 +1,19 @@
+# The decode role-EPP beside split-prefill-configmap.yaml (synthetic
+# values): a concurrency cap of 20 requests per decode endpoint, a 20 s TTL.
+apiVersion: llm-d.ai/v1alpha1
+kind: EndpointPickerConfig
+featureGates:
+- flowControl
+plugins:
+- type: inflight-load-producer
+  name: inflight-load-producer
+- type: concurrency-detector
+  name: decode-concurrency
+  parameters:
+    concurrencyMode: requests
+    maxConcurrency: 20
+    inFlightLoadProducerName: inflight-load-producer
+flowControl:
+  defaultRequestTTL: 20s
+  saturationDetector:
+    pluginRef: decode-concurrency

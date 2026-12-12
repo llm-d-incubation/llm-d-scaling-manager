@@ -646,8 +646,6 @@ func (f *answerFlags) captureAndGenerate(ctx context.Context) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	// The router's series, read for the router gate (--router-config).
-	opts.RecordRouterGate = f.router.on()
 	f.captured = &capturedWindow{from: opts.From, to: opts.To, step: opts.Step, kubeStateMetrics: opts.KubeStateMetrics}
 	start := time.Now()
 	var key string

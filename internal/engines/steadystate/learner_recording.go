@@ -65,7 +65,9 @@ func (e *Engine) beginCollectorCycle(
 ) {
 	e.ReplicaMetricsCollector.BeginRecordingCycleWith(e.learnRec.Active(), e.LearnerRecording.Timings)
 	e.ReplicaMetricsCollector.RecordRouterDetail(e.LearnerRecording.RouterDetail)
-	e.ReplicaMetricsCollector.RecordRouterGate(e.LearnerRecording.RouterGate)
+	// A controller recording always carries the router's gate: the slo
+	// analyzer prices flow control on it, so a replay needs it.
+	e.ReplicaMetricsCollector.RecordRouterGate(true)
 	e.ReplicaMetricsCollector.ReadTTFTInputsIn(e.ttftNamespaces(modelGroups))
 	e.ReplicaMetricsCollector.ReadPredictionInputsIn(e.predictionNamespaces(modelGroups))
 	e.ReplicaMetricsCollector.ReadKVTransferInputsIn(e.kvTransferNamespaces(modelGroups))
@@ -98,7 +100,11 @@ func (e *Engine) recordLearners(rec *learnrec.Recorder) {
 	e.learnRec = rec
 	e.learnRecStarted = true
 	e.attachLearnerRecorder(rec)
-	start := learnrec.Start{Commit: learnrec.Commit(), Schema: e.LearnerRecording.SchemaFor()}
+	// The gate is always recorded (beginCollectorCycle), so the start names
+	// its schema whatever the options say.
+	opts := e.LearnerRecording
+	opts.RouterGate = true
+	start := learnrec.Start{Commit: learnrec.Commit(), Schema: opts.SchemaFor()}
 	if e.capacityStore != nil {
 		start.StoreRecords = e.capacityStore.Len()
 	}

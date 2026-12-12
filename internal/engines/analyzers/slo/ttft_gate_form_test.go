@@ -90,8 +90,8 @@ func TestTTFT_TheGateFormSwitches(t *testing.T) {
 		fl, _ := ttftFleet(in, 2)
 		require.NotNil(t, fl.FlowControl.Decode, "%s: priced", c.name)
 		assert.Equal(t, c.want, *fl.FlowControl.Decode, "%s: the gate's values", c.name)
-		assert.Equal(t, [2]float64{3, 0.7}, [2]float64{fl.FlowControl.QueueThreshold, fl.FlowControl.KVThreshold},
-			"%s: the prefill stage's thresholds as read", c.name)
+		assert.Equal(t, [2]float64{base.flow.QueueThreshold, base.flow.KVThreshold}, [2]float64{fl.FlowControl.QueueThreshold, fl.FlowControl.KVThreshold},
+			"%s: the prefill stage's thresholds are the flow control's, read always (GateFlowControl), not the form's", c.name)
 		_, ok := whatif.FlowControlOnsets(fl).(whatif.Onsets)
 		assert.True(t, ok, "%s: onsets placed: %#v", c.name, whatif.FlowControlOnsets(fl))
 	}
