@@ -117,6 +117,25 @@ try {
     const p = live.latency[i].ttft.p90;
     if (p && !live.latency[i].excluded) nowFig = p.predicted;
   }
+  // Audit row 13: the share over the target counts the steps the check
+  // judged. An excluded step over the target is no step of the check.
+  {
+    const rows = live.latency.map(r => JSON.parse(JSON.stringify(r)));
+    for (const r of rows) r.excluded = "";
+    const withP = rows.filter(r => r.ttft.p90);
+    if (withP.length >= 2) {
+      for (const r of withP) r.ttft.p90.measured = 0.1;
+      withP[0].excluded = "warm-up";
+      withP[0].ttft.p90.measured = 99;
+      const judged = withP.length - 1;
+      const c = (typeof ctx.pvLatChart === "function" ? ctx.pvLatChart : () => ({}))(Object.assign({}, live, {latency: rows}), "ttft",
+        {ttftStat: "p90", ttftT: 1, tpotStat: "mean", tpotT: 0.05}, panelCtx(bt, null), null, {}) || {};
+      check("row 13: an excluded step is not counted over the target", new RegExp("over it 0 % of the " + judged + " steps checked").test(c.verdict || ""),
+        JSON.stringify({verdict: c.verdict, judged}));
+    } else {
+      check("row 13: the golden holds two judged TTFT p90 steps", false, withP.length);
+    }
+  }
   const want = expectedBand(nowFig);
   check("the latest step's band is what its fields say", now && want && bandMatches(now.prov, want), JSON.stringify({want, got: now && now.prov}));
   // Each case of the contract, whatever the golden holds: the same figure

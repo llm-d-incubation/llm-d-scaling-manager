@@ -479,14 +479,17 @@ function pvLatChart(live, kind, slo, ctx, yFrozen, state, at) {
   }
   g += `<line class="xcross pcross" x1="0" x2="0" y1="${F.py0}" y2="${F.py1}" visibility="hidden"/>`;
   const now = panelLatencyNow(live, kind, s, ctx);
-  const judged = live.latency.map(r => r[kind][s] ? r[kind][s].measured : null).filter(v => v != null && isFinite(v));
+  // The share over the target counts the steps the check judged: a warm-up
+  // or scaling step it excluded is no step of the check, as in
+  // panelLatencyNow.
+  const judged = live.latency.filter(r => !r.excluded).map(r => r[kind][s] ? r[kind][s].measured : null).filter(v => v != null && isFinite(v));
   const overT = judged.filter(v => v > T).length;
   let verdict = "the check of the planner has not judged a step", tone = "";
   if (now && now.measured != null) {
     const ok = now.measured <= T;
     tone = ok ? "good" : "bad";
     verdict = (ok ? "meets" : "misses") + " the target now (" + panelSec(now.measured) + (ok ? " ≤ " : " > ") + panelSec(T) + ") · over it " +
-      Math.round(overT / Math.max(1, judged.length) * 100) + " % of the window";
+      Math.round(overT / Math.max(1, judged.length) * 100) + " % of the " + judged.length + " steps checked";
   }
   const aria = name + " " + s + ": " + lines.map(l => panelLine(l.key).label).join(", ") + "; target " + panelSec(T);
   const markup = `<svg class="chart" viewBox="${F.vb}" data-chart="lat" data-kind="${kind}" data-ymax="${yMax}" role="img" aria-label="${esc(aria)}"><title>${esc(aria)}</title>${g}</svg>`;
