@@ -285,7 +285,12 @@ var valueRules = map[string]rule{
 	"RefreshInterval": {class: classDuration}, "RetentionPeriod": {class: classDuration},
 	"WaitBeforeReverseMove": {class: classDuration},
 
-	"Unresolved": rename("arg"),
+	// Ignored: the flags an engine was given that size nothing; any flag
+	// a deployment names, so renamed like Unresolved. DCPCommBackend is
+	// one of the values capacity.DCPCommBackendWords lists.
+	"Unresolved": rename("arg"), "Ignored": rename("arg"),
+	"DCPCommBackend": {class: classVocab},
+
 	"ConfigType": {class: classTypeName},
 	"Commit":     {class: classCommit},
 	"Key":        {classLabelKey, "labelkey"}, "TopologyKey": {classLabelKey, "labelkey"},
@@ -370,7 +375,7 @@ var keyRules = map[string]rule{
 // may hold. A value not here stops the export, naming the field: add the
 // word here when it is the code's own, or classify the field as a rename
 // when it is a name someone chose.
-var vocabulary = withWords(domain.RouterGateWords(), withWords(capacity.ModelConfigWords(), withWords(cacheTierWords(), withWords(saturation.LowerBoundRoles(), withWords(ttftWords(), withWords(enginerec.Words(), setOf(
+var vocabulary = withWords(capacity.DCPCommBackendWords(), withWords(domain.RouterGateWords(), withWords(capacity.ModelConfigWords(), withWords(cacheTierWords(), withWords(saturation.LowerBoundRoles(), withWords(ttftWords(), withWords(enginerec.Words(), setOf(
 	// Roles and analyzers.
 	"both", "decode", "prefill", "saturation", "slo", "throughput", "saturation-token-based",
 	"queueing-model", "default",
@@ -411,7 +416,7 @@ var vocabulary = withWords(domain.RouterGateWords(), withWords(capacity.ModelCon
 	constants.ReplicasShortReasonMaxReplicas, constants.ReplicasShortReasonShareLent,
 	// The redaction marker.
 	"redacted",
-)))))))
+))))))))
 
 // cacheTierWords is what a replica's cache-tier and KV-transfer series hold:
 // the tiers of ReplicaMetrics.CachedTokenRateBySource (whatif.Sources) and

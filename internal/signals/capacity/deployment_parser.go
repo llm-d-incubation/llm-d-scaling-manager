@@ -1536,6 +1536,17 @@ const (
 // (vllm/config/parallel.py, DCPCommBackend).
 var dcpCommBackends = map[string]bool{"ag_rs": true, "a2a": true}
 
+// DCPCommBackendWords are the values EngineParams.DCPCommBackend can hold,
+// sorted: the only ones the parser keeps.
+func DCPCommBackendWords() []string {
+	words := make([]string, 0, len(dcpCommBackends))
+	for w := range dcpCommBackends {
+		words = append(words, w)
+	}
+	slices.Sort(words)
+	return words
+}
+
 // applyOffloadSize reads a KV offloading size in GiB: finite and not negative.
 func applyOffloadSize(value string, params *EngineParams) applyResult {
 	v, err := strconv.ParseFloat(value, 64)

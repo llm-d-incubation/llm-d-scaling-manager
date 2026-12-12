@@ -135,6 +135,7 @@ var notOnTheTTFTPath = map[string]string{
 	"AssumedShape":                  "decode question: the shape assumed",
 	"AnalyticTPOTTail":              "TPOT: a percentile priced on the analytic tail (slo-tpot-analytic-tail)",
 	"AssumedTPOTRatio":              "TPOT",
+	"AtTPOTFloor":                   "TPOT: informational, a TPOT held to the floor below the band",
 	"BorrowedLine":                  "decode line",
 	"CoarseTPOTBucket":              "TPOT",
 	"DecodeClassPrior":              "decode line: the class prior a cold start is priced on",

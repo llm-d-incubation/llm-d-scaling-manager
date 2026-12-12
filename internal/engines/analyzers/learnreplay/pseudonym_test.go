@@ -161,7 +161,10 @@ func TestExport_EveryRecordedStringIsClassified(t *testing.T) {
 	// windows (LearnedState.PriorWindows): accelerator and model (its run is a time). 228
 	// with the router's gate (learnrec.Input.RouterGate): 42 sites, its words
 	// vocabulary, its names renamed, its notes and read details redacted.
-	assert.Len(t, values, 228, "string value sites")
+	// 232 with the engine's DCPCommBackend, vocabulary, and its Ignored
+	// flags, renamed: each on the file scale target's Params and on a
+	// record's EngineParams.
+	assert.Len(t, values, 232, "string value sites")
 	// 51 since learner PR 5c: LearnedState.StartSamples and StartAdmittedAt,
 	// keyed like StartSeconds, and AnalyzerResult.RoleStartSeeded, by role.
 	// 52 since 5d: LearnedState.StartCounted. 53 since ev-shindin/llm-scaling-manager#495's
