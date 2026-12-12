@@ -1403,8 +1403,29 @@ func (f *answerFlags) tpotRatioFor(st *learnreplay.State, q float64) (whatif.TPO
 	if f.set["assume-tpot-ratio"] {
 		return whatif.TPOTRatio{Value: f.tpotRatio, Assumed: true}, nil, nil
 	}
-	return f.tpotRatioRead(st, q)
+	r, flags, refused := f.tpotRatioRead(st, q)
+	if refused != nil || !(q < ratioReferenceQ) || !slices.Contains(flags, whatif.CoarseTPOTBucket) {
+		return r, flags, refused
+	}
+	// A percentile below the p90 read off a coarse bucket: where it reads
+	// the p90's own R_q, the histogram cannot tell the two apart, and the
+	// p90's ratio is not a lower percentile's. On a live window the p50,
+	// p90 and p95 all read the router's 10-15 ms bucket's edge, and the
+	// planner priced a median 35% over the mean.
+	engine := f.engineTPOT
+	r90, _, refused90 := f.tpotRatioRead(st, ratioReferenceQ)
+	f.engineTPOT = engine
+	if refused90 != nil || r90.Value != r.Value {
+		return r, flags, refused
+	}
+	return whatif.TPOTRatio{}, nil, &whatif.Unanswerable{Reason: whatif.TPOTBucketTooWide, Flags: slices.Clone(flags),
+		Detail: fmt.Sprintf("the TPOT histogram reads the p%g's R_q as the p90's, %.3g, off the same coarse bucket: it cannot tell the two apart, "+
+			"and the p90's ratio is not a lower percentile's; ask for the mean or the p90, or pass --assume-tpot-ratio for a flagged answer", q*100, r.Value)}
 }
+
+// ratioReferenceQ is the percentile a lower one's R_q must be told apart
+// from where both are read off a coarse bucket (tpotRatioFor): the p90.
+const ratioReferenceQ = 0.9
 
 // hostBoundRefusal refuses a TPOT percentile priced on vs where its R_q was
 // read off coarse buckets (whatif.CoarseTPOTBucket) and the variant's decode
