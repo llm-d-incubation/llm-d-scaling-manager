@@ -141,6 +141,15 @@ func wantOf(r *wireResult) whatifapi.Figure {
 	return f
 }
 
+// wantTTFTRate is a CLI rate the TTFT bounds as the API writes it. The wire
+// carries the TTFT's floor in Basis.Floor (toWire), and the API writes it as
+// floor alone: floorAtCount is a decode figure's (whatifapi.Figure).
+func wantTTFTRate(r *wireResult) whatifapi.Figure {
+	f := wantOf(r)
+	f.FloorAtCount = nil
+	return f
+}
+
 // wantTTFT is a CLI TTFT as the API writes it.
 func wantTTFT(r *wireTTFTResult) whatifapi.Figure {
 	if r.Refused != nil {
@@ -375,8 +384,8 @@ func TestServeParity(t *testing.T) {
 					return
 				}
 				pr := role(t, w, rolePrefill)
-				sameFigure(t, "prefill limit", wantOf(pr.Results.Rate), out.Limits.Prefill)
-				sameFigure(t, "TTFT point B", wantOf(pr.Results.Rate), out.TTFT.Line.AtTarget.Rate)
+				sameFigure(t, "prefill limit", wantTTFTRate(pr.Results.Rate), out.Limits.Prefill)
+				sameFigure(t, "TTFT point B", wantTTFTRate(pr.Results.Rate), out.TTFT.Line.AtTarget.Rate)
 				sameFigure(t, "fleet limit", wantOf(role(t, w, "fleet").Results.Rate), out.Limits.Fleet.Figure)
 				return
 			}
