@@ -57,7 +57,7 @@
       "requests": 307.2413793103449,
       "kneeShare": 0.0665512667981759,
       "load": "below 0.8 of the knee",
-      "decodeKneeShare": 0.007174039434188624,
+      "decodeKneeShare": 0.007878093054211777,
       "decodeLoad": "below 0.8 of the knee",
       "ttft": [
         {
@@ -288,6 +288,7 @@
             },
             "kappa": 0.00231751783609027,
             "floor": 0.01112754241068342,
+            "floorAtCount": 0.01112754241068342,
             "flags": [
               "BelowFittedBand",
               "AssumedShape"
@@ -338,6 +339,7 @@
             },
             "kappa": 0.00231751783609027,
             "floor": 0.013595580823973427,
+            "floorAtCount": 0.013595580823973427,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",
@@ -395,6 +397,7 @@
             },
             "kappa": 0.00231751783609027,
             "floor": 0.018475031261733034,
+            "floorAtCount": 0.018475031261733034,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",
@@ -452,6 +455,7 @@
             },
             "kappa": 0.00231751783609027,
             "floor": 0.02053429933812517,
+            "floorAtCount": 0.02053429933812517,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",
@@ -509,7 +513,7 @@
       "requests": 321.72413793103453,
       "kneeShare": 0.0686759081795261,
       "load": "below 0.8 of the knee",
-      "decodeKneeShare": 0.0074030698011016876,
+      "decodeKneeShare": 0.008129600250308677,
       "decodeLoad": "below 0.8 of the knee",
       "ttft": [
         {
@@ -741,6 +745,7 @@
             },
             "kappa": 0.0023916812730887323,
             "floor": 0.01112754241068342,
+            "floorAtCount": 0.01112754241068342,
             "flags": [
               "BelowFittedBand",
               "AssumedShape"
@@ -791,6 +796,7 @@
             },
             "kappa": 0.0023916812730887323,
             "floor": 0.013595580823973427,
+            "floorAtCount": 0.013595580823973427,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",
@@ -848,6 +854,7 @@
             },
             "kappa": 0.0023916812730887323,
             "floor": 0.018475031261733034,
+            "floorAtCount": 0.018475031261733034,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",
@@ -905,6 +912,7 @@
             },
             "kappa": 0.0023916812730887323,
             "floor": 0.02053429933812517,
+            "floorAtCount": 0.02053429933812517,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",
@@ -962,7 +970,7 @@
       "requests": 158.27586206896552,
       "kneeShare": 0.04781070785367809,
       "load": "below 0.8 of the knee",
-      "decodeKneeShare": 0.005163314540063918,
+      "decodeKneeShare": 0.005670958058415726,
       "decodeLoad": "below 0.8 of the knee",
       "ttft": [
         {
@@ -1187,6 +1195,7 @@
             },
             "kappa": 0.0016605076872147403,
             "floor": 0.01112754241068342,
+            "floorAtCount": 0.01112754241068342,
             "flags": [
               "BelowFittedBand",
               "AssumedShape"
@@ -1237,6 +1246,7 @@
             },
             "kappa": 0.0016605076872147403,
             "floor": 0.013595580823973427,
+            "floorAtCount": 0.013595580823973427,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",
@@ -1294,6 +1304,7 @@
             },
             "kappa": 0.0016605076872147403,
             "floor": 0.018475031261733034,
+            "floorAtCount": 0.018475031261733034,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",
@@ -1351,6 +1362,7 @@
             },
             "kappa": 0.0016605076872147403,
             "floor": 0.02053429933812517,
+            "floorAtCount": 0.02053429933812517,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",
@@ -1403,7 +1415,7 @@
       "requests": 177.93103448275863,
       "kneeShare": 0.0717521491501882,
       "load": "below 0.8 of the knee",
-      "decodeKneeShare": 0.007646316683131628,
+      "decodeKneeShare": 0.008393998288995013,
       "decodeLoad": "below 0.8 of the knee",
       "ttft": [
         {
@@ -1629,6 +1641,7 @@
             },
             "kappa": 0.002489342655305292,
             "floor": 0.01112754241068342,
+            "floorAtCount": 0.01112754241068342,
             "flags": [
               "BelowFittedBand",
               "AssumedShape"
@@ -1679,6 +1692,7 @@
             },
             "kappa": 0.002489342655305292,
             "floor": 0.013595580823973427,
+            "floorAtCount": 0.013595580823973427,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",
@@ -1736,6 +1750,7 @@
             },
             "kappa": 0.002489342655305292,
             "floor": 0.018475031261733034,
+            "floorAtCount": 0.018475031261733034,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",
@@ -1793,6 +1808,7 @@
             },
             "kappa": 0.002489342655305292,
             "floor": 0.02053429933812517,
+            "floorAtCount": 0.02053429933812517,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",
@@ -1845,7 +1861,7 @@
       "requests": 160.34482758620692,
       "kneeShare": 0.06470094823801698,
       "load": "below 0.8 of the knee",
-      "decodeKneeShare": 0.0068949006515644905,
+      "decodeKneeShare": 0.007569106364597929,
       "decodeLoad": "below 0.8 of the knee",
       "ttft": [
         {
@@ -2071,6 +2087,7 @@
             },
             "kappa": 0.002244161892653524,
             "floor": 0.01112754241068342,
+            "floorAtCount": 0.01112754241068342,
             "flags": [
               "BelowFittedBand",
               "AssumedShape"
@@ -2121,6 +2138,7 @@
             },
             "kappa": 0.002244161892653524,
             "floor": 0.013595580823973427,
+            "floorAtCount": 0.013595580823973427,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",
@@ -2178,6 +2196,7 @@
             },
             "kappa": 0.002244161892653524,
             "floor": 0.018475031261733034,
+            "floorAtCount": 0.018475031261733034,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",
@@ -2235,6 +2254,7 @@
             },
             "kappa": 0.002244161892653524,
             "floor": 0.02053429933812517,
+            "floorAtCount": 0.02053429933812517,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",
@@ -2287,7 +2307,7 @@
       "requests": 120,
       "kneeShare": 0.06405518266987224,
       "load": "below 0.8 of the knee",
-      "decodeKneeShare": 0.006955556541546319,
+      "decodeKneeShare": 0.007642008821068892,
       "decodeLoad": "below 0.8 of the knee",
       "ttft": [
         {
@@ -2512,6 +2532,7 @@
             },
             "kappa": 0.0022201415843497558,
             "floor": 0.01112754241068342,
+            "floorAtCount": 0.01112754241068342,
             "flags": [
               "BelowFittedBand",
               "AssumedShape"
@@ -2562,6 +2583,7 @@
             },
             "kappa": 0.0022201415843497558,
             "floor": 0.013595580823973427,
+            "floorAtCount": 0.013595580823973427,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",
@@ -2619,6 +2641,7 @@
             },
             "kappa": 0.0022201415843497558,
             "floor": 0.018475031261733034,
+            "floorAtCount": 0.018475031261733034,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",
@@ -2676,6 +2699,7 @@
             },
             "kappa": 0.0022201415843497558,
             "floor": 0.02053429933812517,
+            "floorAtCount": 0.02053429933812517,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",
@@ -2728,7 +2752,7 @@
       "requests": 130.34482758620692,
       "kneeShare": 0.07731107855434345,
       "load": "below 0.8 of the knee",
-      "decodeKneeShare": 0.008465268020395902,
+      "decodeKneeShare": 0.00930418261552208,
       "decodeLoad": "below 0.8 of the knee",
       "ttft": [
         {
@@ -2954,6 +2978,7 @@
             },
             "kappa": 0.0026792574876738674,
             "floor": 0.01112754241068342,
+            "floorAtCount": 0.01112754241068342,
             "flags": [
               "BelowFittedBand",
               "AssumedShape"
@@ -3004,6 +3029,7 @@
             },
             "kappa": 0.0026792574876738674,
             "floor": 0.013595580823973427,
+            "floorAtCount": 0.013595580823973427,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",
@@ -3061,6 +3087,7 @@
             },
             "kappa": 0.0026792574876738674,
             "floor": 0.018475031261733034,
+            "floorAtCount": 0.018475031261733034,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",
@@ -3118,6 +3145,7 @@
             },
             "kappa": 0.0026792574876738674,
             "floor": 0.02053429933812517,
+            "floorAtCount": 0.02053429933812517,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",
@@ -3170,7 +3198,7 @@
       "requests": 103.44827586206897,
       "kneeShare": 0.06323790349835187,
       "load": "below 0.8 of the knee",
-      "decodeKneeShare": 0.006924309066328565,
+      "decodeKneeShare": 0.007610513439646905,
       "decodeLoad": "below 0.8 of the knee",
       "ttft": [
         {
@@ -3396,6 +3424,7 @@
             },
             "kappa": 0.0021904756251116004,
             "floor": 0.01112754241068342,
+            "floorAtCount": 0.01112754241068342,
             "flags": [
               "BelowFittedBand",
               "AssumedShape"
@@ -3446,6 +3475,7 @@
             },
             "kappa": 0.0021904756251116004,
             "floor": 0.013595580823973427,
+            "floorAtCount": 0.013595580823973427,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",
@@ -3503,6 +3533,7 @@
             },
             "kappa": 0.0021904756251116004,
             "floor": 0.018475031261733034,
+            "floorAtCount": 0.018475031261733034,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",
@@ -3560,6 +3591,7 @@
             },
             "kappa": 0.0021904756251116004,
             "floor": 0.02053429933812517,
+            "floorAtCount": 0.02053429933812517,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",
@@ -3612,7 +3644,7 @@
       "requests": 87.93103448275863,
       "kneeShare": 0.06326421647409962,
       "load": "below 0.8 of the knee",
-      "decodeKneeShare": 0.007025262797404766,
+      "decodeKneeShare": 0.007726071099845226,
       "decodeLoad": "below 0.8 of the knee",
       "ttft": [
         {
@@ -3828,6 +3860,7 @@
             },
             "kappa": 0.002190581602426169,
             "floor": 0.01112754241068342,
+            "floorAtCount": 0.01112754241068342,
             "flags": [
               "BelowFittedBand",
               "AssumedShape"
@@ -3878,6 +3911,7 @@
             },
             "kappa": 0.002190581602426169,
             "floor": 0.013595580823973427,
+            "floorAtCount": 0.013595580823973427,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",
@@ -3935,6 +3969,7 @@
             },
             "kappa": 0.002190581602426169,
             "floor": 0.018475031261733034,
+            "floorAtCount": 0.018475031261733034,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",
@@ -3986,6 +4021,7 @@
             },
             "kappa": 0.002190581602426169,
             "floor": 0.02053429933812517,
+            "floorAtCount": 0.02053429933812517,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",
@@ -4038,7 +4074,7 @@
       "requests": 94.13793103448276,
       "kneeShare": 0.07128008885684746,
       "load": "below 0.8 of the knee",
-      "decodeKneeShare": 0.007642944986320848,
+      "decodeKneeShare": 0.008393208322813124,
       "decodeLoad": "below 0.8 of the knee",
       "ttft": [
         {
@@ -4253,6 +4289,7 @@
             },
             "kappa": 0.002468037452453225,
             "floor": 0.01112754241068342,
+            "floorAtCount": 0.01112754241068342,
             "flags": [
               "BelowFittedBand",
               "AssumedShape"
@@ -4303,6 +4340,7 @@
             },
             "kappa": 0.002468037452453225,
             "floor": 0.013595580823973427,
+            "floorAtCount": 0.013595580823973427,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",
@@ -4360,6 +4398,7 @@
             },
             "kappa": 0.002468037452453225,
             "floor": 0.018475031261733034,
+            "floorAtCount": 0.018475031261733034,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",
@@ -4411,6 +4450,7 @@
             },
             "kappa": 0.002468037452453225,
             "floor": 0.02053429933812517,
+            "floorAtCount": 0.02053429933812517,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",
@@ -4463,7 +4503,7 @@
       "requests": 76.55172413793103,
       "kneeShare": 0.06589121615976622,
       "load": "below 0.8 of the knee",
-      "decodeKneeShare": 0.007065127839588688,
+      "decodeKneeShare": 0.007758670236552338,
       "decodeLoad": "below 0.8 of the knee",
       "ttft": [
         {
@@ -4678,6 +4718,7 @@
             },
             "kappa": 0.0022810248189240193,
             "floor": 0.01112754241068342,
+            "floorAtCount": 0.01112754241068342,
             "flags": [
               "BelowFittedBand",
               "AssumedShape"
@@ -4728,6 +4769,7 @@
             },
             "kappa": 0.0022810248189240193,
             "floor": 0.013595580823973427,
+            "floorAtCount": 0.013595580823973427,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",
@@ -4785,6 +4827,7 @@
             },
             "kappa": 0.0022810248189240193,
             "floor": 0.018475031261733034,
+            "floorAtCount": 0.018475031261733034,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",
@@ -4836,6 +4879,7 @@
             },
             "kappa": 0.0022810248189240193,
             "floor": 0.02053429933812517,
+            "floorAtCount": 0.02053429933812517,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",
@@ -4890,16 +4934,16 @@
       "requests": 1039.6551724137933,
       "kneeShare": 0.7559118701451244,
       "load": "below 0.8 of the knee",
-      "decodeKneeShare": 0.025318981524027704,
+      "decodeKneeShare": 0.027805356799387636,
       "decodeLoad": "below 0.8 of the knee",
       "ttft": [
         {
           "statistic": "mean",
           "predicted": {
-            "value": 2.220355516516371,
+            "value": 2.220355516516372,
             "unit": "s",
             "sensitivity": {
-              "lo": 1.4564203820210015,
+              "lo": 1.4564203820210024,
               "hiRefused": "Saturated"
             },
             "floor": 0.6766417437138694,
@@ -4920,12 +4964,12 @@
               "outside": "prompt cv 0.3, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 2.220355516516371,
+              "value": 2.220355516516372,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 1.3341138993066088,
-                "hi": 3.6953206336332927,
+                "lo": 1.3341138993066095,
+                "hi": 3.695320633633294,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -4935,7 +4979,7 @@
             }
           },
           "measured": 11.393436724167085,
-          "ratio": 0.19488022536752972,
+          "ratio": 0.1948802253675298,
           "inRegion": false
         },
         {
@@ -4993,10 +5037,10 @@
         {
           "statistic": "p90",
           "predicted": {
-            "value": 4.715018490428699,
+            "value": 4.7150184904304515,
             "unit": "s",
             "sensitivity": {
-              "lo": 2.9210488654643068,
+              "lo": 2.9210488654652935,
               "hiRefused": "Saturated"
             },
             "floor": 0.934436108893681,
@@ -5017,12 +5061,12 @@
               "outside": "prompt cv 0.3, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 4.715018490428699,
+              "value": 4.7150184904304515,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 2.8330470759195707,
-                "hi": 7.847169061907841,
+                "lo": 2.8330470759206237,
+                "hi": 7.8471690619107575,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -5032,7 +5076,7 @@
             }
           },
           "measured": 17.71590909090909,
-          "ratio": 0.31433456602857995,
+          "ratio": 0.31433456602869675,
           "inRegion": false,
           "measuredBucket": {
             "lo": 15,
@@ -5043,10 +5087,10 @@
         {
           "statistic": "p95",
           "predicted": {
-            "value": 5.904206769347738,
+            "value": 5.904206769349443,
             "unit": "s",
             "sensitivity": {
-              "lo": 3.584461412704664,
+              "lo": 3.5844614127056054,
               "hiRefused": "Saturated"
             },
             "floor": 1.025348456950824,
@@ -5067,12 +5111,12 @@
               "outside": "prompt cv 0.3, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 5.904206769347738,
+              "value": 5.904206769349443,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 3.547577969732267,
-                "hi": 9.826325981453335,
+                "lo": 3.5475779697332914,
+                "hi": 9.826325981456174,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -5082,7 +5126,7 @@
             }
           },
           "measured": 18.857954545454543,
-          "ratio": 0.3936137846231825,
+          "ratio": 0.3936137846232962,
           "inRegion": false,
           "measuredBucket": {
             "lo": 15,
@@ -5114,6 +5158,7 @@
             },
             "kappa": 0.00821613840455629,
             "floor": 0.01112754241068342,
+            "floorAtCount": 0.01112754241068342,
             "flags": [
               "BelowFittedBand",
               "AssumedShape"
@@ -5164,6 +5209,7 @@
             },
             "kappa": 0.00821613840455629,
             "floor": 0.013595580823973427,
+            "floorAtCount": 0.013595580823973427,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",
@@ -5221,6 +5267,7 @@
             },
             "kappa": 0.00821613840455629,
             "floor": 0.018475031261733034,
+            "floorAtCount": 0.018475031261733034,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",
@@ -5278,6 +5325,7 @@
             },
             "kappa": 0.00821613840455629,
             "floor": 0.02053429933812517,
+            "floorAtCount": 0.02053429933812517,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",
@@ -5335,7 +5383,7 @@
       "requests": 1241.3793103448277,
       "kneeShare": 1.0116383744975257,
       "load": "past the knee",
-      "decodeKneeShare": 0.023716222028452912,
+      "decodeKneeShare": 0.02604548674687986,
       "decodeLoad": "below 0.8 of the knee",
       "ttft": [
         {
@@ -5502,6 +5550,7 @@
             },
             "kappa": 0.007690044971356213,
             "floor": 0.01112754241068342,
+            "floorAtCount": 0.01112754241068342,
             "flags": [
               "BelowFittedBand",
               "AssumedShape"
@@ -5552,6 +5601,7 @@
             },
             "kappa": 0.007690044971356213,
             "floor": 0.013595580823973427,
+            "floorAtCount": 0.013595580823973427,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",
@@ -5609,6 +5659,7 @@
             },
             "kappa": 0.007690044971356213,
             "floor": 0.018475031261733034,
+            "floorAtCount": 0.018475031261733034,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",
@@ -5666,6 +5717,7 @@
             },
             "kappa": 0.007690044971356213,
             "floor": 0.02053429933812517,
+            "floorAtCount": 0.02053429933812517,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",
@@ -5724,7 +5776,7 @@
       "requests": 524.4827586206898,
       "kneeShare": 0.4957762881314751,
       "load": "below 0.8 of the knee",
-      "decodeKneeShare": 0.011622671521934308,
+      "decodeKneeShare": 0.012764180429947902,
       "decodeLoad": "below 0.8 of the knee",
       "ttft": [
         {
@@ -5832,8 +5884,8 @@
             "value": 2.045842689131635,
             "unit": "s",
             "sensitivity": {
-              "lo": 1.5793332279896273,
-              "hi": 3.43712305533911
+              "lo": 1.5793332279897045,
+              "hi": 3.4371230553391108
             },
             "floor": 0.934436108893681,
             "flags": [
@@ -5867,7 +5919,7 @@
               }
             }
           },
-          "bound": 6.92863540459683,
+          "bound": 6.928635404596831,
           "measured": 17.5625,
           "ratio": 0.13638951260877566,
           "inRegion": false,
@@ -5883,7 +5935,7 @@
             "value": 2.442129720949927,
             "unit": "s",
             "sensitivity": {
-              "lo": 1.8752905128804611,
+              "lo": 1.8752905128804613,
               "hi": 4.324722825918251
             },
             "floor": 1.025348456950824,
@@ -5952,6 +6004,7 @@
             },
             "kappa": 0.0037539599900473183,
             "floor": 0.01112754241068342,
+            "floorAtCount": 0.01112754241068342,
             "flags": [
               "BelowFittedBand",
               "AssumedShape"
@@ -6002,6 +6055,7 @@
             },
             "kappa": 0.0037539599900473183,
             "floor": 0.013595580823973427,
+            "floorAtCount": 0.013595580823973427,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",
@@ -6059,6 +6113,7 @@
             },
             "kappa": 0.0037539599900473183,
             "floor": 0.018475031261733034,
+            "floorAtCount": 0.018475031261733034,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",
@@ -6116,6 +6171,7 @@
             },
             "kappa": 0.0037539599900473183,
             "floor": 0.02053429933812517,
+            "floorAtCount": 0.02053429933812517,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",
@@ -6175,7 +6231,7 @@
       "requests": 73.44827586206897,
       "kneeShare": 0.06319677981122558,
       "load": "below 0.8 of the knee",
-      "decodeKneeShare": 0.005293572209468746,
+      "decodeKneeShare": 0.005813245590093231,
       "decodeLoad": "below 0.8 of the knee",
       "ttft": [
         {
@@ -6390,6 +6446,7 @@
             },
             "kappa": 0.001707851566100179,
             "floor": 0.01112754241068342,
+            "floorAtCount": 0.01112754241068342,
             "flags": [
               "BelowFittedBand",
               "AssumedShape"
@@ -6440,6 +6497,7 @@
             },
             "kappa": 0.001707851566100179,
             "floor": 0.013595580823973427,
+            "floorAtCount": 0.013595580823973427,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",
@@ -6497,6 +6555,7 @@
             },
             "kappa": 0.001707851566100179,
             "floor": 0.018475031261733034,
+            "floorAtCount": 0.018475031261733034,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",
@@ -6548,6 +6607,7 @@
             },
             "kappa": 0.001707851566100179,
             "floor": 0.02053429933812517,
+            "floorAtCount": 0.02053429933812517,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",
@@ -6600,7 +6660,7 @@
       "requests": 67.24137931034484,
       "kneeShare": 0.05952254842685201,
       "load": "below 0.8 of the knee",
-      "decodeKneeShare": 0.005185222856452449,
+      "decodeKneeShare": 0.005694261060915315,
       "decodeLoad": "below 0.8 of the knee",
       "ttft": [
         {
@@ -6815,6 +6875,7 @@
             },
             "kappa": 0.001672825882020441,
             "floor": 0.01112754241068342,
+            "floorAtCount": 0.01112754241068342,
             "flags": [
               "BelowFittedBand",
               "AssumedShape"
@@ -6865,6 +6926,7 @@
             },
             "kappa": 0.001672825882020441,
             "floor": 0.013595580823973427,
+            "floorAtCount": 0.013595580823973427,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",
@@ -6922,6 +6984,7 @@
             },
             "kappa": 0.001672825882020441,
             "floor": 0.018475031261733034,
+            "floorAtCount": 0.018475031261733034,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",
@@ -6973,6 +7036,7 @@
             },
             "kappa": 0.001672825882020441,
             "floor": 0.02053429933812517,
+            "floorAtCount": 0.02053429933812517,
             "flags": [
               "BelowFittedBand",
               "CoarseTPOTBucket",

@@ -8,6 +8,6 @@ assumed         decode line B 1.6 ms, slope 4.6 ms per unit of fill, from the cl
 shape           IL 10770 OL 16 (measured, cycles 83-102), output spread D 1.000 (measured)
 engine          vLLM release not recorded
 line check      not run: 0 rows to compare at fill 0.30 to 0.80, want 5 (0 on a ramp, 0 above the band, 0 older than 30m0s)
-flags: DecodeClassPrior; UnvalidatedTTFT; VPLowerBound; VPScaledToPrompt; AssumedPromptSpread; KneeAtServedWork; ExtrapolatedBelowFloor; BelowFittedBand
+flags: DecodeClassPrior; UnvalidatedTTFT; VPLowerBound; VPScaledToPrompt; AssumedPromptSpread; KneeAtServedWork; ExtrapolatedBelowFloor; BelowFittedBand; AtTPOTFloor
 estimate from no readings of the line's own of a 105-cycle recording, not a guarantee; see basis (-o json)
 TTFT is not a bound, and is validated only where its figure says so: at the assumed prompt cv 2 it read 1.2x to 4.1x the router's percentile on the P2 recordings; at the sent spread (cv 0.06) up to 33% under it.

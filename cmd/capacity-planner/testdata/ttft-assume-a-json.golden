@@ -166,6 +166,7 @@
             },
             "flags": [
               "BelowFittedBand",
+              "AtTPOTFloor",
               "DecodeClassPrior",
               "UnvalidatedTTFT",
               "AssumedPromptSpread"

@@ -76,14 +76,14 @@
         "atLeast": true
       },
       "limit": {
-        "value": 17.711953150867725,
+        "value": 17.149515559717972,
         "unit": "r/s",
         "band": {
-          "lo": 20.837591942197324,
-          "hi": 21.91484181075932,
+          "lo": 20.175900658491734,
+          "hi": 21.69236797460926,
           "blocks": 31
         },
-        "kappa": 7.823275949049784,
+        "kappa": 6.290280767401878,
         "boundBy": [
           "fit top"
         ],
@@ -98,14 +98,14 @@
         "atLeast": true
       },
       "hadLimit": {
-        "value": 35.42390630173545,
+        "value": 34.299031119435945,
         "unit": "r/s",
         "band": {
-          "lo": 41.67518388439465,
-          "hi": 43.82968362151864,
+          "lo": 40.35180131698347,
+          "hi": 43.38473594921852,
           "blocks": 31
         },
-        "kappa": 7.823275949049784,
+        "kappa": 6.290280767401878,
         "boundBy": [
           "fit top"
         ],
@@ -153,7 +153,7 @@
         "decode": 3
       },
       "limit": {
-        "value": 25.285605689558206,
+        "value": 25.28560568955689,
         "unit": "r/s",
         "boundBy": [
           "TTFT p95, end to end"
@@ -183,7 +183,7 @@
         "decode": 3
       },
       "hadLimit": {
-        "value": 16.857070574069603,
+        "value": 16.857070574069617,
         "unit": "r/s",
         "boundBy": [
           "TTFT p95, end to end"
@@ -359,7 +359,7 @@
         "decode": 3
       },
       "limit": {
-        "value": 25.362927467316936,
+        "value": 25.362927467316133,
         "unit": "r/s",
         "boundBy": [
           "TTFT p95, end to end"
@@ -388,7 +388,7 @@
         "decode": 3
       },
       "hadLimit": {
-        "value": 23.494781016199966,
+        "value": 23.49478101621353,
         "unit": "r/s",
         "boundBy": [
           "TTFT p95, end to end"
@@ -461,7 +461,7 @@
         "decode": 3
       },
       "limit": {
-        "value": 32.00263384909749,
+        "value": 32.002633849241484,
         "unit": "r/s",
         "boundBy": [
           "TTFT p95, end to end"
@@ -491,7 +491,7 @@
         "decode": 3
       },
       "hadLimit": {
-        "value": 21.335089342264272,
+        "value": 21.33508934237031,
         "unit": "r/s",
         "boundBy": [
           "TTFT p95, end to end"
@@ -565,7 +565,7 @@
         "decode": 3
       },
       "limit": {
-        "value": 32.06028438302647,
+        "value": 32.0603006662423,
         "unit": "r/s",
         "boundBy": [
           "TTFT p95, end to end"
@@ -594,7 +594,7 @@
         "decode": 3
       },
       "hadLimit": {
-        "value": 27.807181522459516,
+        "value": 27.80724987571366,
         "unit": "r/s",
         "boundBy": [
           "TTFT p95, end to end"
@@ -667,7 +667,7 @@
         "decode": 3
       },
       "limit": {
-        "value": 33.17099911364029,
+        "value": 33.17106517626118,
         "unit": "r/s",
         "boundBy": [
           "TTFT p95, end to end"
@@ -696,7 +696,7 @@
         "decode": 3
       },
       "hadLimit": {
-        "value": 29.288723389222444,
+        "value": 29.288986938131345,
         "unit": "r/s",
         "boundBy": [
           "TTFT p95, end to end"
@@ -769,7 +769,7 @@
         "decode": 3
       },
       "limit": {
-        "value": 36.30628837962422,
+        "value": 36.306312260104455,
         "unit": "r/s",
         "boundBy": [
           "TTFT p95, end to end"
@@ -781,6 +781,7 @@
           "AssumedPromptSpread",
           "RouterHopAssumed",
           "SpreadBeyondProcessorSharing",
+          "HeldByDecodeAdmission",
           "TTFTFallback",
           "FallbackForNoFixedLatency",
           "FallbackSlopeUncertain",
@@ -798,7 +799,7 @@
         "atLeast": true
       },
       "hadLimit": {
-        "value": 33.45732357735486,
+        "value": 33.457281010220235,
         "unit": "r/s",
         "boundBy": [
           "TTFT p95, end to end"
@@ -810,6 +811,7 @@
           "AssumedPromptSpread",
           "RouterHopAssumed",
           "SpreadBeyondProcessorSharing",
+          "HeldByDecodeAdmission",
           "TTFTFallback",
           "FallbackForNoFixedLatency",
           "FallbackSlopeUncertain",
@@ -834,6 +836,7 @@
         "AssumedPromptSpread",
         "RouterHopAssumed",
         "SpreadBeyondProcessorSharing",
+        "HeldByDecodeAdmission",
         "TTFTFallback",
         "FallbackForNoFixedLatency",
         "FallbackSlopeUncertain",
@@ -865,18 +868,18 @@
       },
       "status": "sized",
       "needed": {
-        "decode": 2,
+        "decode": 3,
         "atLeast": true
       },
       "limit": {
-        "value": 35.42390630173545,
+        "value": 51.448546679153914,
         "unit": "r/s",
         "band": {
-          "lo": 41.67518388439465,
-          "hi": 43.82968362151864,
+          "lo": 60.527701975475196,
+          "hi": 65.07710392382779,
           "blocks": 31
         },
-        "kappa": 7.823275949049784,
+        "kappa": 6.290280767401878,
         "boundBy": [
           "fit top"
         ],
@@ -890,14 +893,14 @@
         "atLeast": true
       },
       "hadLimit": {
-        "value": 35.42390630173545,
+        "value": 34.299031119435945,
         "unit": "r/s",
         "band": {
-          "lo": 41.67518388439465,
-          "hi": 43.82968362151864,
+          "lo": 40.35180131698347,
+          "hi": 43.38473594921852,
           "blocks": 31
         },
-        "kappa": 7.823275949049784,
+        "kappa": 6.290280767401878,
         "boundBy": [
           "fit top"
         ],
@@ -910,7 +913,7 @@
         "prefill": 2,
         "decode": 2
       },
-      "verdict": "match",
+      "verdict": "under",
       "scope": "decode only",
       "measuredTTFT": 0.36140277194456116,
       "flags": [
@@ -943,14 +946,14 @@
         "atLeast": true
       },
       "limit": {
-        "value": 53.13585945260318,
+        "value": 51.448546679153914,
         "unit": "r/s",
         "band": {
-          "lo": 62.51277582659198,
-          "hi": 65.74452543227797,
+          "lo": 60.527701975475196,
+          "hi": 65.07710392382779,
           "blocks": 31
         },
-        "kappa": 7.823275949049784,
+        "kappa": 6.290280767401878,
         "boundBy": [
           "fit top"
         ],
@@ -964,14 +967,14 @@
         "atLeast": true
       },
       "hadLimit": {
-        "value": 35.42390630173545,
+        "value": 34.299031119435945,
         "unit": "r/s",
         "band": {
-          "lo": 41.67518388439465,
-          "hi": 43.82968362151864,
+          "lo": 40.35180131698347,
+          "hi": 43.38473594921852,
           "blocks": 31
         },
-        "kappa": 7.823275949049784,
+        "kappa": 6.290280767401878,
         "boundBy": [
           "fit top"
         ],
@@ -1017,14 +1020,14 @@
         "atLeast": true
       },
       "limit": {
-        "value": 53.13585945260318,
+        "value": 51.448546679153914,
         "unit": "r/s",
         "band": {
-          "lo": 62.51277582659198,
-          "hi": 65.74452543227797,
+          "lo": 60.527701975475196,
+          "hi": 65.07710392382779,
           "blocks": 31
         },
-        "kappa": 7.823275949049784,
+        "kappa": 6.290280767401878,
         "boundBy": [
           "fit top"
         ],
@@ -1038,14 +1041,14 @@
         "atLeast": true
       },
       "hadLimit": {
-        "value": 35.42390630173545,
+        "value": 34.299031119435945,
         "unit": "r/s",
         "band": {
-          "lo": 41.67518388439465,
-          "hi": 43.82968362151864,
+          "lo": 40.35180131698347,
+          "hi": 43.38473594921852,
           "blocks": 31
         },
-        "kappa": 7.823275949049784,
+        "kappa": 6.290280767401878,
         "boundBy": [
           "fit top"
         ],
@@ -1091,14 +1094,14 @@
         "atLeast": true
       },
       "limit": {
-        "value": 53.13585945260318,
+        "value": 51.448546679153914,
         "unit": "r/s",
         "band": {
-          "lo": 62.51277582659198,
-          "hi": 65.74452543227797,
+          "lo": 60.527701975475196,
+          "hi": 65.07710392382779,
           "blocks": 31
         },
-        "kappa": 7.823275949049784,
+        "kappa": 6.290280767401878,
         "boundBy": [
           "fit top"
         ],
@@ -1112,14 +1115,14 @@
         "atLeast": true
       },
       "hadLimit": {
-        "value": 35.42390630173545,
+        "value": 34.299031119435945,
         "unit": "r/s",
         "band": {
-          "lo": 41.67518388439465,
-          "hi": 43.82968362151864,
+          "lo": 40.35180131698347,
+          "hi": 43.38473594921852,
           "blocks": 31
         },
-        "kappa": 7.823275949049784,
+        "kappa": 6.290280767401878,
         "boundBy": [
           "fit top"
         ],
@@ -1165,14 +1168,14 @@
         "atLeast": true
       },
       "limit": {
-        "value": 53.13585945260318,
+        "value": 51.448546679153914,
         "unit": "r/s",
         "band": {
-          "lo": 62.51277582659198,
-          "hi": 65.74452543227797,
+          "lo": 60.527701975475196,
+          "hi": 65.07710392382779,
           "blocks": 31
         },
-        "kappa": 7.823275949049784,
+        "kappa": 6.290280767401878,
         "boundBy": [
           "fit top"
         ],
@@ -1186,14 +1189,14 @@
         "atLeast": true
       },
       "hadLimit": {
-        "value": 35.42390630173545,
+        "value": 34.299031119435945,
         "unit": "r/s",
         "band": {
-          "lo": 41.67518388439465,
-          "hi": 43.82968362151864,
+          "lo": 40.35180131698347,
+          "hi": 43.38473594921852,
           "blocks": 31
         },
-        "kappa": 7.823275949049784,
+        "kappa": 6.290280767401878,
         "boundBy": [
           "fit top"
         ],
@@ -1239,14 +1242,14 @@
         "atLeast": true
       },
       "limit": {
-        "value": 53.13585945260318,
+        "value": 51.448546679153914,
         "unit": "r/s",
         "band": {
-          "lo": 62.51277582659198,
-          "hi": 65.74452543227797,
+          "lo": 60.527701975475196,
+          "hi": 65.07710392382779,
           "blocks": 31
         },
-        "kappa": 7.823275949049784,
+        "kappa": 6.290280767401878,
         "boundBy": [
           "fit top"
         ],
@@ -1260,14 +1263,14 @@
         "atLeast": true
       },
       "hadLimit": {
-        "value": 35.42390630173545,
+        "value": 34.299031119435945,
         "unit": "r/s",
         "band": {
-          "lo": 41.67518388439465,
-          "hi": 43.82968362151864,
+          "lo": 40.35180131698347,
+          "hi": 43.38473594921852,
           "blocks": 31
         },
-        "kappa": 7.823275949049784,
+        "kappa": 6.290280767401878,
         "boundBy": [
           "fit top"
         ],
@@ -1312,14 +1315,14 @@
         "atLeast": true
       },
       "limit": {
-        "value": 53.13585945260318,
+        "value": 51.448546679153914,
         "unit": "r/s",
         "band": {
-          "lo": 62.51277582659198,
-          "hi": 65.74452543227797,
+          "lo": 60.527701975475196,
+          "hi": 65.07710392382779,
           "blocks": 31
         },
-        "kappa": 7.823275949049784,
+        "kappa": 6.290280767401878,
         "boundBy": [
           "fit top"
         ],
@@ -1333,14 +1336,14 @@
         "atLeast": true
       },
       "hadLimit": {
-        "value": 35.42390630173545,
+        "value": 34.299031119435945,
         "unit": "r/s",
         "band": {
-          "lo": 41.67518388439465,
-          "hi": 43.82968362151864,
+          "lo": 40.35180131698347,
+          "hi": 43.38473594921852,
           "blocks": 31
         },
-        "kappa": 7.823275949049784,
+        "kappa": 6.290280767401878,
         "boundBy": [
           "fit top"
         ],
@@ -1386,14 +1389,14 @@
         "atLeast": true
       },
       "limit": {
-        "value": 17.711953150867725,
+        "value": 17.149515559717972,
         "unit": "r/s",
         "band": {
-          "lo": 20.837591942197324,
-          "hi": 21.91484181075932,
+          "lo": 20.175900658491734,
+          "hi": 21.69236797460926,
           "blocks": 31
         },
-        "kappa": 7.823275949049784,
+        "kappa": 6.290280767401878,
         "boundBy": [
           "fit top"
         ],
@@ -1407,14 +1410,14 @@
         "atLeast": true
       },
       "hadLimit": {
-        "value": 35.42390630173545,
+        "value": 34.299031119435945,
         "unit": "r/s",
         "band": {
-          "lo": 41.67518388439465,
-          "hi": 43.82968362151864,
+          "lo": 40.35180131698347,
+          "hi": 43.38473594921852,
           "blocks": 31
         },
-        "kappa": 7.823275949049784,
+        "kappa": 6.290280767401878,
         "boundBy": [
           "fit top"
         ],
@@ -1453,7 +1456,7 @@
         "atLeast": true
       },
       "busiest": {
-        "decode": 2,
+        "decode": 3,
         "atLeast": true
       },
       "held": {
@@ -1513,7 +1516,7 @@
       "atLeast": true
     },
     "neededReplicaHours": {
-      "decode": 3.44623370769
+      "decode": 3.5295670410233337
     },
     "hadReplicaHours": {
       "decode": 2.40867992606
@@ -1523,7 +1526,7 @@
       "decode": 2.40867992606
     },
     "heldReplicaHours": {
-      "decode": 3.7379166666666666
+      "decode": 3.769722222222222
     },
     "gpusPerReplica": {
       "prefill": 1,
@@ -1543,9 +1546,9 @@
       "refused": 0,
       "tooLittleData": 0,
       "noData": 0,
-      "under": 13,
+      "under": 14,
       "over": 2,
-      "match": 1,
+      "match": 0,
       "sizedForMean": 3,
       "sizedForP95": 0,
       "sizedForMax": 0,
@@ -1555,7 +1558,7 @@
       "measuredTTFTOver": 16
     }
   },
-  "searched": 156,
+  "searched": 157,
   "ttftModel": {
     "model": "rank-mixture-nl-line",
     "experimental": true,

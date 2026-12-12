@@ -594,6 +594,7 @@
           "blocks": 30
         },
         "floor": 0.00225853105389641,
+        "floorAtCount": 0.00225853105389641,
         "uncapped": 5.517729405225185,
         "boundBy": [
           "operating-point cap"
@@ -622,6 +623,7 @@
           "blocks": 30
         },
         "floor": 0.00225853105389641,
+        "floorAtCount": 0.00225853105389641,
         "uncapped": 5.517729405225185,
         "boundBy": [
           "operating-point cap"
@@ -683,6 +685,7 @@
           "blocks": 30
         },
         "floor": 0.00225853105389641,
+        "floorAtCount": 0.00225853105389641,
         "uncapped": 5.776027220581172,
         "boundBy": [
           "operating-point cap"
@@ -706,6 +709,7 @@
           "blocks": 30
         },
         "floor": 0.00225853105389641,
+        "floorAtCount": 0.00225853105389641,
         "uncapped": 2.888013610290586,
         "boundBy": [
           "operating-point cap"
@@ -761,6 +765,7 @@
           "blocks": 30
         },
         "floor": 0.00225853105389641,
+        "floorAtCount": 0.00225853105389641,
         "uncapped": 2.0418685067127145,
         "boundBy": [
           "operating-point cap"
@@ -786,6 +791,7 @@
           "blocks": 30
         },
         "floor": 0.00225853105389641,
+        "floorAtCount": 0.00225853105389641,
         "uncapped": 2.0418685067127145,
         "boundBy": [
           "operating-point cap"
@@ -1036,6 +1042,7 @@
           "blocks": 30
         },
         "floor": 0.00225853105389641,
+        "floorAtCount": 0.00225853105389641,
         "uncapped": 3.9632481285997505,
         "boundBy": [
           "operating-point cap"
@@ -1060,6 +1067,7 @@
           "blocks": 30
         },
         "floor": 0.00225853105389641,
+        "floorAtCount": 0.00225853105389641,
         "uncapped": 1.9816240642998753,
         "boundBy": [
           "operating-point cap"
