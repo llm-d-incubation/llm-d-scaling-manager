@@ -192,6 +192,15 @@ type BelowBand struct {
 	// 0 is unknown, and ByCount then raises no floor above LeastSequences.
 	MostSequences float64
 	ByCount       itl.Model
+	// KVPerRequest is the KV a request held, in tokens, in the readings the
+	// floors by count were read from: the window's own (the measured
+	// resident KV, or the measured shape's context). A floor read at n
+	// sequences holds those sequences' context, so at another length the
+	// same n hold another fill, and the line's slope prices the difference
+	// (floorFill): a shorter request does not step as slowly as the longer
+	// ones the floor was read on. 0 reads them at the Decode's own
+	// KVPerRequest, as a figure priced at the window's own shape is.
+	KVPerRequest float64
 }
 
 // BelowBandOf is the floor below the band e's readings give, read (Read):
@@ -397,10 +406,24 @@ func (d Decode) lowestFillAt(k float64) (fill float64, extrapolated bool) {
 // target needed fell from 6 to 3 between targets 0.5 ms apart.
 // lowestFillAt reads it only where the intercept is measured (readsFloor),
 // so A > 0 here.
+//
+// The floor at m = min(n, most) sequences was read on m sequences of the
+// readings' own KV per request (BelowBand.KVPerRequest). Priced at another
+// length, the same m sequences hold m (KVPerRequest - read) / CapacityTokens
+// more fill, fewer where the request is shorter, and the fill moves by that:
+// the line's slope prices context, whose attention the floor holds as the
+// readings ran it. Carried past the most, the two together put the fill at
+// k less the fill the most held in the readings. At the readings' own
+// length the shift is 0, to the bit.
 func (d Decode) floorFill(f, k, n, most float64) float64 {
 	fill := (f - d.Line.B) / d.Line.A
-	if n > most && d.CapacityTokens > 0 && d.KVPerRequest > 0 {
-		fill += max(k-most*d.KVPerRequest/d.CapacityTokens, 0)
+	if d.CapacityTokens > 0 && d.KVPerRequest > 0 {
+		if n > most {
+			fill += max(k-most*d.KVPerRequest/d.CapacityTokens, 0)
+		}
+		if read := d.BelowBand.KVPerRequest; read > 0 && Finite(read) && read != d.KVPerRequest {
+			fill += min(n, most) * (d.KVPerRequest - read) / d.CapacityTokens
+		}
 	}
 	return max(fill, 0)
 }

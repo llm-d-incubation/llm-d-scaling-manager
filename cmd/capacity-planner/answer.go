@@ -975,6 +975,22 @@ func (pv *pricedVariant) residentKV() float64 {
 	return kv
 }
 
+// readingsKV is the KV a request held in the window's own readings, as
+// residentKV prices it at the window's shape with nothing assumed: the floors
+// by count were read on it (whatif.BelowBand.KVPerRequest). 0 where the flags
+// assume no part of the shape, for the figure is then priced at the
+// readings' own.
+func (pv pricedVariant) readingsKV() float64 {
+	if !pv.assumed() {
+		return 0
+	}
+	m := pv.state.Shape
+	w := pv
+	w.assumedIL, w.assumedOL, w.assumedHit = false, false, false
+	w.shape = shape.New(m.InputTokens, m.OutputTokens, m.PrefixHitRate).WithOutputDispersion(m.OutputDispersion)
+	return w.residentKV()
+}
+
 // assumed reports a shape the flags assumed, in part or whole.
 func (pv pricedVariant) assumed() bool { return pv.assumedIL || pv.assumedOL || pv.assumedHit }
 
@@ -1059,7 +1075,8 @@ func (f *answerFlags) decodeVariants(st *learnreplay.State) ([]pricedVariant, er
 			// A typed B is a guess: the line is not read below the band from
 			// it. A B from the floor puts the line through the floor itself.
 			BelowBand: whatif.BelowBand{Read: !pv.itlB.Applied || pv.itlB.Source == itlBFromFloor, LeastITL: vs.BelowBandITL,
-				LeastSequences: vs.BelowBandLeastSequences, MostSequences: vs.BelowBandMostSequences, ByCount: vs.BelowBandByCount},
+				LeastSequences: vs.BelowBandLeastSequences, MostSequences: vs.BelowBandMostSequences, ByCount: vs.BelowBandByCount,
+				KVPerRequest: pv.readingsKV()},
 			AssumedB: pv.itlB.Applied,
 			// The line's own error on its window's readings: a TPOT target
 			// within it of the floor is refused (TargetNearFloor), as the
