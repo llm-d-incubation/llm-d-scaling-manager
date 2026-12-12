@@ -71,6 +71,12 @@ func TestFleetLimitHoldsAResampledKneeUnderAScale(t *testing.T) {
 				require.True(t, hold.set)
 				assert.False(t, hold.answered)
 				assert.InDelta(t, safe, hold.rate, 1e-9*safe, "the fleet is held at the resampled lower edge")
+				// The plan's cap reads the very reading the hold is made
+				// of (Fleet.DecodeHold), not a second one of the knee.
+				reading := fl.DecodeHold()
+				assert.Equal(t, sf.pv.kneeReading(), reading)
+				assert.Equal(t, whatif.KneeKnown, reading.How)
+				assert.Equal(t, hold, holdOf(reading))
 				_, _, plain := fl.PlainLimits(ttft, 0, headroom)
 				ls := fl.Limits(ttft, 0, headroom)
 				for name, c := range map[string]struct {

@@ -49,10 +49,10 @@ type curveSet struct {
 	// first. A source with no prefill role at all has no prefill knee to
 	// read: its cap is decode's alone.
 	capRefused whatif.Result
-	// decode is decode's knee as the fleet's limit holds it
-	// (whatif.KneeEdge at Fleet.DecodeServed): its safe edge, or the edge
-	// it is held at as a refused knee. The cap, the rate source and the
-	// share all read this one decision.
+	// decode is decode's knee as the fleet's limit holds it, the reading
+	// the limits are priced on (Fleet.DecodeHold): its safe edge, or the
+	// edge it is held at as a refused knee. The cap, the rate source and
+	// the share all read this one decision.
 	decode whatif.KneeReading
 	ttft   []Point
 	tpot   []Point
@@ -74,7 +74,7 @@ func priceCurves(ctx context.Context, fl Fleet, tpotAsked, prefillRole bool) (*c
 			cs.lowerKnee, cs.kneeOK = v, true
 		}
 	}
-	cs.decode = whatif.KneeEdge(cs.decodeKnee, fl.DecodeServed())
+	cs.decode = fl.DecodeHold()
 	switch {
 	case !cs.decodeHolds():
 		// No rate to hold the fleet under: the knee's refusal stands, or

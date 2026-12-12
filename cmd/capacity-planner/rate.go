@@ -324,12 +324,19 @@ func (a *rateAnswer) fleetHold() decodeHold {
 	return holdFor(a.pv)
 }
 
-// holdFor is pv's decodeHold: the safe edge of its banded knee
-// (bandedKnee), read by whatif.KneeEdge at the rate a fleet of the variant
-// was measured to serve (servedDecodeRate): the fleet is never left
-// unbounded for want of a knee.
+// holdFor is pv's decodeHold, from its knee's reading (kneeReading): the
+// fleet is never left unbounded for want of a knee.
 func holdFor(pv pricedVariant) decodeHold {
-	return kneeHold(pv.bandedKnee(), servedDecodeRate(pv))
+	return holdOf(pv.kneeReading())
+}
+
+// kneeReading is pv's banded knee (bandedKnee) as whatif.KneeEdge reads it
+// at the rate a fleet of the variant was measured to serve
+// (servedDecodeRate). The fleet's limit holds the fleet by it (holdFor),
+// and the API's plan reads its cap off the same value
+// (servedFleet.DecodeHold).
+func (pv pricedVariant) kneeReading() whatif.KneeReading {
+	return whatif.KneeEdge(pv.bandedKnee(), servedDecodeRate(pv))
 }
 
 // servedDecodeRate is the fleet's share of the rate a fleet of pv's variant
@@ -350,7 +357,11 @@ func servedDecodeRate(pv pricedVariant) float64 {
 // squared, 0 with nothing served: held at its point, the fleet would be
 // asked too few pods. A refusal that stands is the fleet's.
 func kneeHold(k whatif.Result, served float64) decodeHold {
-	r := whatif.KneeEdge(k, served)
+	return holdOf(whatif.KneeEdge(k, served))
+}
+
+// holdOf is the decodeHold a knee's reading r holds a fleet by.
+func holdOf(r whatif.KneeReading) decodeHold {
 	switch r.How {
 	case whatif.KneeKnown:
 		return decodeHold{rate: r.Edge, flags: r.Answer.Flags, set: true, band: r.Answer.Basis.DecodeBand}

@@ -79,7 +79,7 @@ type stubResolver struct {
 	// decodeKneeAs, when set, is decode's knee in place of the banded 12
 	// r/s a replica: a point that is no rate, or a knee answered in place
 	// of a refusal. decodeServed is the rate decode's variant served
-	// (Fleet.DecodeServed).
+	// (Fleet.DecodeHold reads the knee at it).
 	decodeKneeAs whatif.Result
 	decodeServed float64
 }
@@ -210,7 +210,9 @@ func (f *stubFleet) DecodeKnee() whatif.Result {
 	return whatif.Answer{Value: f.decodeKnee(), Basis: whatif.Basis{BoundBy: []whatif.Bound{whatif.BoundBatchCap}}, Band: f.r.decodeBand}
 }
 
-func (f *stubFleet) DecodeServed() float64 { return f.r.decodeServed }
+func (f *stubFleet) DecodeHold() whatif.KneeReading {
+	return whatif.KneeEdge(f.DecodeKnee(), f.r.decodeServed)
+}
 
 func (f *stubFleet) Onsets() whatif.Result { return nil }
 
