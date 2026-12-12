@@ -752,7 +752,7 @@ function concurrencyNote(chosen, limit) {
     if (c.routerQueue && c.routerQueue.value != null) role.push(`${concurrencyNumber(c.routerQueue.value)} held at the router`);
     if (c.prefill && c.prefill.value != null) role.push(`${concurrencyNumber(c.prefill.value)} in prefill`);
     if (c.decode && c.decode.value != null) {
-      role.push(`${concurrencyNumber(c.decode.value)} decoding` + (c.decodePerPod && c.decodePerPod.value != null ? ` (${concurrencyNumber(c.decodePerPod.value)} a decode pod)` : ""));
+      role.push(`${concurrencyNumber(c.decode.value)} decoding` + (c.decodePerReplica && c.decodePerReplica.value != null ? ` (${concurrencyNumber(c.decodePerReplica.value)} a decode replica)` : ""));
     }
     if (role.length) s += ` (${role.join(", ")})`;
     parts.push(s + ".");

@@ -263,7 +263,8 @@ splits it by where the requests are: `prefill` (in the prefill engine:
 waiting there or computing their prompt), `routerQueue` (held at the
 router's flow-control gate, when that gate is priced), `decode` (the rate
 times OL times the mean TPOT, the sequences decoding at once) and
-`decodePerPod`. The fleet figure is more than their sum: it also holds
+`decodePerReplica`, the same over the decode replicas (a replica that is
+a group of several Pods counts once). The fleet figure is more than their sum: it also holds
 the fixed latency, the hop and the KV pull.
 
 To check `prefill` against a running fleet, do not sum vLLM's

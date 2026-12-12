@@ -477,10 +477,10 @@ check("retryDelay never retries a 500", retryDelay(500, "1", 0) === -1, retryDel
   check("a small concurrency keeps a decimal", concurrencyShort({fleet: {value: 2.46}}) === "~2.5 in system");
   check("a cell past the knee says unbounded", concurrencyShort({unbounded: true, fleet: {}}) === "in system: unbounded");
   check("a refused concurrency prints nothing", concurrencyShort({fleet: {refused: {reason: "NoLine"}}}) === "");
-  const note = concurrencyNote({concurrency: {fleet: {value: 30}, prefill: {value: 4}, decode: {value: 25}, decodePerPod: {value: 12.5}},
+  const note = concurrencyNote({concurrency: {fleet: {value: 30}, prefill: {value: 4}, decode: {value: 25}, decodePerReplica: {value: 12.5}},
     fromConcurrency: {concurrency: 30, rate: 2.5}});
   check("the plan's note gives the asked concurrency, its rate and the roles", note.includes("30 requests in the system on average is 2.5 r/s") &&
-    note.includes("About 30 requests in the system on average (4.0 in prefill, 25 decoding (13 a decode pod))"), note);
+    note.includes("About 30 requests in the system on average (4.0 in prefill, 25 decoding (13 a decode replica))"), note);
   const sat = concurrencyNote({concurrency: {unbounded: true, fleet: {}}, fromConcurrency: {concurrency: 500, rate: 9, atKnee: true}});
   check("a concurrency past what the fleet holds says it saturates", sat.includes("saturate this fleet") && sat.includes("queue without bound"), sat);
   const atLimit = concurrencyNote({concurrency: {unbounded: true, fleet: {}}, fromConcurrency: {concurrency: 500, rate: 9, atKnee: true}}, 9);

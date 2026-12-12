@@ -309,6 +309,10 @@
               "value": 35.14054536633551,
               "unit": "requests"
             },
+            "decodePerReplica": {
+              "value": 17.570272683167754,
+              "unit": "requests"
+            },
             "decodePerPod": {
               "value": 17.570272683167754,
               "unit": "requests"
@@ -423,6 +427,10 @@
             },
             "decode": {
               "value": 16.769713977474673,
+              "unit": "requests"
+            },
+            "decodePerReplica": {
+              "value": 8.384856988737337,
               "unit": "requests"
             },
             "decodePerPod": {
@@ -777,6 +785,10 @@
             },
             "decode": {
               "value": 136.7837056595292,
+              "unit": "requests"
+            },
+            "decodePerReplica": {
+              "value": 68.3918528297646,
               "unit": "requests"
             },
             "decodePerPod": {

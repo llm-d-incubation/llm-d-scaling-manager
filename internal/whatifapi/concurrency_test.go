@@ -110,8 +110,10 @@ func TestConcurrencyAt(t *testing.T) {
 	assert.Nil(t, c.RouterQueue, "no gate priced")
 	require.NotNil(t, c.Decode)
 	assert.InDelta(t, 2*101*0.01, *c.Decode.Value, 1e-12, "rate x OL x TPOT")
-	require.NotNil(t, c.DecodePerPod)
-	assert.InDelta(t, 2*101*0.01/2, *c.DecodePerPod.Value, 1e-12)
+	require.NotNil(t, c.DecodePerReplica)
+	require.NotNil(t, c.DecodePerPod, "the shipped name stays, deprecated")
+	assert.Equal(t, *c.DecodePerReplica.Value, *c.DecodePerPod.Value)
+	assert.InDelta(t, 2*101*0.01/2, *c.DecodePerReplica.Value, 1e-12)
 	assert.False(t, c.Unbounded)
 
 	// The router's gate holds requests outside every engine: a term of its

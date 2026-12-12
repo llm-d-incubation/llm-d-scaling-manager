@@ -2935,6 +2935,7 @@ plan.limits.chosen object
 plan.limits.chosen.concurrency object
 plan.limits.chosen.concurrency.decode Figure
 plan.limits.chosen.concurrency.decodePerPod Figure
+plan.limits.chosen.concurrency.decodePerReplica Figure
 plan.limits.chosen.concurrency.fleet Figure
 plan.limits.chosen.concurrency.prefill Figure
 plan.limits.chosen.concurrency.routerQueue Figure
@@ -3568,6 +3569,7 @@ report.shapes[].capacity.decodeKnee.binds string
 report.shapes[].capacity.decodeKnee.concurrency object
 report.shapes[].capacity.decodeKnee.concurrency.decode Figure
 report.shapes[].capacity.decodeKnee.concurrency.decodePerPod Figure
+report.shapes[].capacity.decodeKnee.concurrency.decodePerReplica Figure
 report.shapes[].capacity.decodeKnee.concurrency.fleet Figure
 report.shapes[].capacity.decodeKnee.concurrency.prefill Figure
 report.shapes[].capacity.decodeKnee.concurrency.routerQueue Figure
@@ -3580,6 +3582,7 @@ report.shapes[].capacity.fleetKnee.binds string
 report.shapes[].capacity.fleetKnee.concurrency object
 report.shapes[].capacity.fleetKnee.concurrency.decode Figure
 report.shapes[].capacity.fleetKnee.concurrency.decodePerPod Figure
+report.shapes[].capacity.fleetKnee.concurrency.decodePerReplica Figure
 report.shapes[].capacity.fleetKnee.concurrency.fleet Figure
 report.shapes[].capacity.fleetKnee.concurrency.prefill Figure
 report.shapes[].capacity.fleetKnee.concurrency.routerQueue Figure
@@ -3594,6 +3597,7 @@ report.shapes[].capacity.maxAtSLO.binds string
 report.shapes[].capacity.maxAtSLO.concurrency object
 report.shapes[].capacity.maxAtSLO.concurrency.decode Figure
 report.shapes[].capacity.maxAtSLO.concurrency.decodePerPod Figure
+report.shapes[].capacity.maxAtSLO.concurrency.decodePerReplica Figure
 report.shapes[].capacity.maxAtSLO.concurrency.fleet Figure
 report.shapes[].capacity.maxAtSLO.concurrency.prefill Figure
 report.shapes[].capacity.maxAtSLO.concurrency.routerQueue Figure
@@ -3606,6 +3610,7 @@ report.shapes[].capacity.operating.binds string
 report.shapes[].capacity.operating.concurrency object
 report.shapes[].capacity.operating.concurrency.decode Figure
 report.shapes[].capacity.operating.concurrency.decodePerPod Figure
+report.shapes[].capacity.operating.concurrency.decodePerReplica Figure
 report.shapes[].capacity.operating.concurrency.fleet Figure
 report.shapes[].capacity.operating.concurrency.prefill Figure
 report.shapes[].capacity.operating.concurrency.routerQueue Figure
@@ -3618,6 +3623,7 @@ report.shapes[].capacity.prefillKnee.binds string
 report.shapes[].capacity.prefillKnee.concurrency object
 report.shapes[].capacity.prefillKnee.concurrency.decode Figure
 report.shapes[].capacity.prefillKnee.concurrency.decodePerPod Figure
+report.shapes[].capacity.prefillKnee.concurrency.decodePerReplica Figure
 report.shapes[].capacity.prefillKnee.concurrency.fleet Figure
 report.shapes[].capacity.prefillKnee.concurrency.prefill Figure
 report.shapes[].capacity.prefillKnee.concurrency.routerQueue Figure
@@ -3714,6 +3720,7 @@ report.shapes[].table[].cell.ttft{} Figure
 report.shapes[].table[].concurrency object
 report.shapes[].table[].concurrency.decode Figure
 report.shapes[].table[].concurrency.decodePerPod Figure
+report.shapes[].table[].concurrency.decodePerReplica Figure
 report.shapes[].table[].concurrency.fleet Figure
 report.shapes[].table[].concurrency.prefill Figure
 report.shapes[].table[].concurrency.routerQueue Figure

@@ -105,7 +105,7 @@ planner's own terms:
   yet.
 - **Concurrency.** Under the rate, the page says how many requests are in
   the system on average at that rate: "About 30 requests in the system on
-  average (1.5 in prefill, 25 decoding (13 a decode pod))". This is the rate
+  average (1.5 in prefill, 25 decoding (13 a decode replica))". This is the rate
   times a request's mean time in the system, TTFT mean + (OL - 1) x TPOT
   mean (Little's law). It is an average, not a peak. At or past the limit
   the queue grows without bound, and the page says so instead of giving a

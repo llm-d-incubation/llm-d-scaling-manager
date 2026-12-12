@@ -49,8 +49,16 @@ type Concurrency struct {
 	// with the gate not priced as a stage).
 	RouterQueue *Figure `json:"routerQueue,omitempty"`
 	// Decode is rate x OL x TPOT mean, the sequences decoding at once over
-	// the fleet, and DecodePerPod the same over the decode replicas.
-	Decode       *Figure `json:"decode,omitempty"`
+	// the fleet, and DecodePerReplica the same over the decode replicas: a
+	// replica that is a LeaderWorkerSet group of several Pods is one.
+	Decode           *Figure `json:"decode,omitempty"`
+	DecodePerReplica *Figure `json:"decodePerReplica,omitempty"`
+
+	// DecodePerPod is DecodePerReplica under the name it shipped with,
+	// kept so a client reading it does not break. It was never per Pod: a
+	// four-Pod group read 7.86 where each Pod held about 1.96.
+	//
+	// Deprecated: read DecodePerReplica.
 	DecodePerPod *Figure `json:"decodePerPod,omitempty"`
 	// Unbounded says requests queue without bound at the rate: it is at or
 	// past the knee, or a mean it rests on is refused as saturated. No mean
@@ -129,7 +137,9 @@ func ConcurrencyAt(rate float64, ttftMean, tpotMean whatif.Result, ol float64, d
 		c.Decode = &d
 		if decodeReplicas > 0 {
 			per := requestsFigure(*d.Value / float64(decodeReplicas))
-			c.DecodePerPod = &per
+			c.DecodePerReplica = &per
+			alias := per
+			c.DecodePerPod = &alias
 		}
 	}
 	return c
