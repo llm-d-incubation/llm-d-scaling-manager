@@ -563,7 +563,7 @@ type TPOTScaled struct {
 }
 
 // DayHour is one hour of buckets, for a table: its rate over every cycle,
-// the fleet that holds every one of its sized buckets, the fewest it had,
+// the fleet that holds every one of its sized buckets, the median it had,
 // and its verdict: under when any bucket was under or unmet, refused when
 // every bucket with data was refused, over when every sized bucket was over.
 type DayHour struct {
@@ -582,13 +582,17 @@ type DayHour struct {
 	Held *DayNeeded `json:"held,omitempty"`
 	// NotConfirmed says Needed, priced again, fell short at a bucket of the
 	// hour: a fleet limit that does not rise with the replicas.
-	NotConfirmed bool         `json:"notConfirmed,omitempty"`
-	Actual       *FleetCounts `json:"actual,omitempty"`
+	NotConfirmed bool `json:"notConfirmed,omitempty"`
+	// Actual is each role's median serving replicas over the hour's
+	// buckets that had data (DayBucket.Actual), as a bucket's own is the
+	// median over its cycles. The least of them would read a
+	// single bucket's dip as the hour's fleet.
+	Actual *FleetCounts `json:"actual,omitempty"`
 	// NotServing is, for each role, the replicas asked for and not serving
-	// in the bucket that set the fewest it had (Actual), the most of those
-	// at a tie: had and (+n) read off one bucket, so a replica serving in
-	// one bucket and restarting in another is not counted twice. Absent
-	// when none was.
+	// in a bucket that had the hour's Actual, the most of those at a tie:
+	// had and (+n) read off one bucket, so a replica serving in one bucket
+	// and restarting in another is not counted twice. Absent when none
+	// was.
 	NotServing *FleetCounts `json:"notServing,omitempty"`
 	Verdict    string       `json:"verdict,omitempty"`
 	// Scope is ScopeDecodeOnly where a bucket the verdict counts judged
@@ -1251,9 +1255,22 @@ func actualOf(samples []SeriesSample) FleetCounts {
 	return FleetCounts{Prefill: medianInt(p), Decode: medianInt(d)}
 }
 
+// hourActual is each role's median of buckets' Actual; nil when none had
+// one.
+func hourActual(buckets []*DayBucket) *FleetCounts {
+	if len(buckets) == 0 {
+		return nil
+	}
+	p, d := make([]int, len(buckets)), make([]int, len(buckets))
+	for i, b := range buckets {
+		p[i], d[i] = b.Actual.Prefill, b.Actual.Decode
+	}
+	return &FleetCounts{Prefill: medianInt(p), Decode: medianInt(d)}
+}
+
 // hourNotServing is, for each role, the replicas asked for and not serving
-// in the bucket that had the fewest of the role serving (had, the hour's
-// Actual), the most of those at a tie; nil when none.
+// in a bucket that had the hour's Actual of the role serving (had, a bucket's
+// count, as the median is), the most of those at a tie; nil when none.
 func hourNotServing(had *FleetCounts, buckets []*DayBucket) *FleetCounts {
 	if had == nil {
 		return nil
@@ -2311,7 +2328,7 @@ func (q *dayQuestion) plan(ctx context.Context) (*DayPlanResponse, error) {
 	if n := countFunc(out.Buckets, func(b DayBucket) bool { return b.NotServing != nil }); n > 0 {
 		out.Notes = append(out.Notes, fmt.Sprintf("Had counts the replicas serving. In %d bucket(s) more were asked for and not serving "+
 			"(notServing: replicas that exist and are not ready, starting, unschedulable, held by an admission gate such as Kueue's, or a "+
-			"rolling update's surge). Each role's had and (+n) of an hour come from its bucket of the fewest of that role serving; the verdict judges what served. A replica whose pod was never "+
+			"rolling update's surge). An hour's had is each role's median over its buckets, and its (+n) is read off a bucket at that had; the verdict judges what served. A replica whose pod was never "+
 			"created (a ResourceQuota refusing it) is not in the recording.", n))
 	}
 	if q.noTTFT && q.agg == nil {
@@ -2647,14 +2664,6 @@ func hoursOf(series []SeriesSample, buckets []DayBucket) []DayHour {
 		hr, c := &out[len(out)-1], &t[len(t)-1]
 		if b.Actual != nil {
 			c.withData++
-			if hr.Actual == nil {
-				a := *b.Actual
-				hr.Actual = &a
-			} else {
-				hr.Actual.Prefill, hr.Actual.Decode = min(hr.Actual.Prefill, b.Actual.Prefill), min(hr.Actual.Decode, b.Actual.Decode)
-			}
-		}
-		if b.Actual != nil {
 			c.had = append(c.had, b)
 		}
 		switch b.Status {
@@ -2689,6 +2698,7 @@ func hoursOf(series []SeriesSample, buckets []DayBucket) []DayHour {
 	}
 	for i := range out {
 		c := t[i]
+		out[i].Actual = hourActual(c.had)
 		out[i].NotServing = hourNotServing(out[i].Actual, c.had)
 		if c.peak != nil {
 			n := *c.peak.Needed

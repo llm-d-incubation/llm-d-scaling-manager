@@ -620,7 +620,7 @@ func writeDayPlanText(out io.Writer, in whatifapi.InputsResponse, p *whatifapi.D
 	}
 	if notServing {
 		b.WriteString("had (+n): n more replicas were asked for and not serving (they exist and are not ready: starting, unschedulable,\n" +
-			"  held by an admission gate, or a rollout's surge), each role in its bucket of the fewest serving; the verdict judges what served\n")
+			"  held by an admission gate, or a rollout's surge), an hour's had is the median of its buckets and n is read off a bucket at it; the verdict judges what served\n")
 	}
 	s := p.Summary
 	c := s.Counts

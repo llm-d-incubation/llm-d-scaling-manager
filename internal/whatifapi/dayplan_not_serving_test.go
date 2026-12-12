@@ -15,7 +15,7 @@ import (
 // serving: the median over its cycles, as had's. Here 10:00 had 2 prefill
 // and 2 decode serving with 1 decode asked and not serving in 12 of its 20
 // cycles (starting, or held unschedulable), and 1 prefill in 5 (under the
-// median); 10:05 had none. The hour reads its bucket of the fewest serving,
+// median); 10:05 had none. The hour reads (+n) off a bucket at its median had,
 // the most at a tie; a note says what it is, and a plan with none says
 // nothing of it.
 func TestDayPlanSaysWhatWasAskedAndNotServing(t *testing.T) {
@@ -156,4 +156,25 @@ func TestSeriesControllerFields(t *testing.T) {
 	}
 	assert.Equal(t, []string{"PrefillSuggested", "DecodeSuggested", "SuggestedRead", "PrefillProvided", "DecodeProvided",
 		"ProvidedRead", "PrefillShort", "DecodeShort", "TTFTSeconds", "TPOTSeconds", "SizedBy", "Paths"}, names)
+}
+
+// An hour's Actual is each role's median over its buckets, as a bucket's
+// is over its cycles: one bucket's dip is not the hour's fleet. Of five
+// buckets at 5/10 but one at 4/8, the hour had 5/10; before, it read the
+// least, 4/8. Its not-serving is read off a bucket at that count.
+func TestHourActualIsTheMedianOfItsBuckets(t *testing.T) {
+	t0 := time.Date(2026, 11, 17, 10, 0, 0, 0, time.UTC)
+	buckets := make([]DayBucket, 0, 5)
+	for i, a := range []FleetCounts{{Prefill: 5, Decode: 10}, {Prefill: 5, Decode: 10}, {Prefill: 4, Decode: 8},
+		{Prefill: 5, Decode: 10}, {Prefill: 5, Decode: 10}} {
+		b := DayBucket{Start: t0.Add(time.Duration(i) * 5 * time.Minute), Samples: 20, Actual: &a}
+		if i == 2 {
+			b.NotServing = &FleetCounts{Prefill: 1, Decode: 2}
+		}
+		buckets = append(buckets, b)
+	}
+	hours := hoursOf(nil, buckets)
+	require.Len(t, hours, 1)
+	assert.Equal(t, &FleetCounts{Prefill: 5, Decode: 10}, hours[0].Actual)
+	assert.Nil(t, hours[0].NotServing, "no bucket at 5/10 had any not serving")
 }

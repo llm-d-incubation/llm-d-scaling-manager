@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -61,10 +62,11 @@ func TestDayPlanHadSaysWhatWasAskedAndNotServing(t *testing.T) {
 
 // On a real recording, the P/D restart run, decode scales up twice: at
 // 12:25 two replicas start beside the two serving (4 serve from 12:30), at
-// 12:45 one beside three (4 from 12:50). Those buckets say so; the hours
-// read their bucket of the fewest serving (12:10 and 13:05, one decode
-// each, none starting), so neither hour pairs the fewest of one bucket with
-// the starting replicas of another: 12:00 reads 1, not 1(+2).
+// 12:45 one beside three (4 from 12:50). Those buckets say so. An hour
+// reads the median of its buckets, and its not-serving off a bucket at that
+// count, so it never pairs one bucket's had with another's starting
+// replicas: 12:00 had 3 decode, its 12:45 bucket's 3(+1), not the 1 of its
+// least bucket and not 3(+2).
 func TestDayPlanNotServingOnAScaleUp(t *testing.T) {
 	p, _ := dayJSON(t, "--recording", stairDir+"pd-restart/recording.jsonl.gz")
 	got := map[string][2]whatifapi.FleetCounts{}
@@ -80,7 +82,17 @@ func TestDayPlanNotServingOnAScaleUp(t *testing.T) {
 	}, got)
 	require.Len(t, p.Hours, 2)
 	for _, h := range p.Hours {
-		assert.Equal(t, &whatifapi.FleetCounts{Prefill: 1, Decode: 1}, h.Actual, h.Start)
-		assert.Nil(t, h.NotServing, "%s: its bucket of the fewest serving had none starting", h.Start)
+		pre, dec := make([]int, 0, len(p.Buckets)), make([]int, 0, len(p.Buckets))
+		for _, b := range p.Buckets {
+			if b.Actual != nil && b.Start.Truncate(time.Hour).Equal(h.Start) {
+				pre, dec = append(pre, b.Actual.Prefill), append(dec, b.Actual.Decode)
+			}
+		}
+		require.NotEmpty(t, dec, h.Start)
+		slices.Sort(pre)
+		slices.Sort(dec)
+		assert.Equal(t, &whatifapi.FleetCounts{Prefill: pre[len(pre)/2], Decode: dec[len(dec)/2]}, h.Actual, "%s: the median of its buckets", h.Start)
 	}
+	assert.Equal(t, &whatifapi.FleetCounts{Prefill: 1, Decode: 3}, p.Hours[0].Actual)
+	assert.Equal(t, &whatifapi.FleetCounts{Decode: 1}, p.Hours[0].NotServing, "12:45's starting replica, beside its 3")
 }
