@@ -260,9 +260,19 @@ const (
 	tpotScaleGap = 0.10
 )
 
-// underKnee says fl's decode knee lies above rate: where the knee is not
-// priced, nothing says the fleet queued, and it holds. It reads the knee's
-// point, not the safe edge a plan holds decode at (Fleet.DecodeHold): it
+// underKnee says fl's decode knee lies above rate: where the knee is
+// refused, nothing says the fleet queued, and it holds. A knee always
+// answer answered in place of its refusal (whatif.AnsweredRefusal) is not
+// refused: it is read at the value it stands at, 0 (decode's at-least
+// rate, decodeAtLeast, is 0 for a knee with no known safe edge), so no
+// rate is under it, the fleet is taken to have queued, and no scale is
+// read: the model's TPOT stands unscaled, as with no measurement. Read as
+// refused instead, the scale would be read, and a measured TPOT under the
+// model's gives a scale under 1, decode's steps shorter, and fewer decode
+// pods: so it is not. (Neither reading is the more conservative at every
+// measurement: one over the model's would ask more pods scaled.) It reads
+// the knee's point, not the safe edge a plan holds decode at
+// (Fleet.DecodeHold): it
 // asks whether a fleet that ran queued, of which the point is the
 // estimate, and it gates a measurement, not a count. Read at the edge, a
 // fleet that ran under its knee would be taken to have queued: its
