@@ -319,10 +319,11 @@ func (f *stubFleet) PlainLimits(ttftSeconds, tpotSeconds, headroom float64) (dec
 	case f.r.refuseFrom2 != "" && f.k.Prefill > 1:
 		prefill = whatif.Unanswerable{Reason: f.r.refuseFrom2, Detail: "stub: refused from 2 prefill replicas on"}
 	default:
-		prefill = whatif.Answer{Value: knee * (1 - 0.1/ttftSeconds), Basis: whatif.Basis{BoundBy: []whatif.Bound{whatif.BoundTTFT}}}
+		a := whatif.Answer{Value: knee * (1 - 0.1/ttftSeconds), Basis: whatif.Basis{BoundBy: []whatif.Bound{whatif.BoundTTFT}}}
 		if f.r.ttftKneeRate > 0 {
-			prefill = whatif.Answer{Value: prefill.(whatif.Answer).Value, Basis: whatif.Basis{BoundBy: []whatif.Bound{whatif.BoundTTFT}, TTFT: &whatif.TTFTBasis{KneeRate: f.r.ttftKneeRate}}}
+			a.Basis.TTFT = &whatif.TTFTBasis{KneeRate: f.r.ttftKneeRate}
 		}
+		prefill = a
 	}
 	switch {
 	case tpotSeconds > 0 && f.model != nil && f.k.TPOTPercentile != 0:

@@ -188,19 +188,18 @@ func decodeRate(pv pricedVariant, query whatif.RateQuery, r resolvedRatio) whati
 // is the line's checks and one closed form, no resample sweep, so the sizer
 // reads it with each fleet's limits rather than once a search.
 func kneeRefusal(pv pricedVariant) whatif.Result {
-	if u, ok := kneeRefusalOf(whatif.KneeRate(pv.decode)).(whatif.Unanswerable); ok {
+	if u, ok := kneeRefusalOf(whatif.KneeRate(pv.decode)); ok {
 		return pv.qualify(u)
 	}
 	return nil
 }
 
-// kneeRefusalOf is k, a decode knee, where it is refused, else nil: the
-// refusal kneeRefusal reads, before pv qualifies it.
-func kneeRefusalOf(k whatif.Result) whatif.Result {
-	if u, ok := k.(whatif.Unanswerable); ok {
-		return u
-	}
-	return nil
+// kneeRefusalOf is k's refusal, k a decode knee, the refusal kneeRefusal
+// reads before pv qualifies it; ok is false where k is not refused. It is
+// read as whatifapi's rateKneeRefusal is.
+func kneeRefusalOf(k whatif.Result) (whatif.Unanswerable, bool) {
+	u, ok := k.(whatif.Unanswerable)
+	return u, ok
 }
 
 // priceTTFT prices the prefill role's rate at the target, and the fleet's.
@@ -240,7 +239,7 @@ func answeredFleet(r, ttft, decode whatif.Result, hold decodeHold, headroom floa
 // the hold is no knee held as refused.
 func heldAtAnsweredKnee(r whatif.Result, hold decodeHold, headroom float64) whatif.Result {
 	a, ok := r.(whatif.Answer)
-	if !ok || !a.HasFlag(whatif.AnsweredRefusal) || !hold.set || !hold.answered || hold.refused != nil {
+	if !ok || !a.HasFlag(whatif.AnsweredRefusal) || !hold.heldAsRefused() {
 		return r
 	}
 	a.Flags = mergeFlags(slices.Clone(a.Flags), hold.flags)
@@ -318,7 +317,7 @@ func decodeAtLeast(pv pricedVariant) float64 {
 // holdAtLeast is decodeAtLeast off a hold h: its rate where the knee is
 // known there, else 0.
 func holdAtLeast(h decodeHold) float64 {
-	if h.set && !h.answered && h.refused == nil {
+	if h.known() {
 		return h.rate
 	}
 	return 0
@@ -383,6 +382,14 @@ type decodeHold struct {
 	// It is the fleet's.
 	refused *whatif.Unanswerable
 }
+
+// known says h holds the fleet at its knee's safe edge, the knee known
+// there: set, not answered in place of a refusal, not refused.
+func (h decodeHold) known() bool { return h.set && !h.answered && h.refused == nil }
+
+// heldAsRefused says h holds the fleet at a rate answered in place of its
+// knee's refusal (answered), not refused outright.
+func (h decodeHold) heldAsRefused() bool { return h.set && h.answered && h.refused == nil }
 
 // fleetHold is the fleet's decodeHold on a.pv, the decode the fleet is
 // priced on (scaled to a TPOT anchor, held to a served rate:

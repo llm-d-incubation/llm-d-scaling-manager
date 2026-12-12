@@ -401,7 +401,10 @@ func agreeDecode(knee, tpot whatif.Result) whatif.Result {
 	if tpot != nil {
 		return tpot
 	}
-	return kneeRefusalOf(knee)
+	if u, ok := kneeRefusalOf(knee); ok {
+		return u
+	}
+	return nil
 }
 
 // The planner's fleet limit and the plan's operating-point cap read
