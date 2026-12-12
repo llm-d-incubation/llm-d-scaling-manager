@@ -174,31 +174,49 @@ func refusalAnswered(a Answer) Unanswerable {
 	return u
 }
 
-// KneeEdge is the rate a knee k holds a fleet under, before headroom, and
-// how it was read: k's safe edge (SafeEdge) where it is known; else k's
-// refusal (KneeRefusal) answered at served, the rate the role was measured
-// to serve (0 with none), at that answer's safe edge: served over
-// AlwaysAnswerFactor squared, 0 with nothing served. A refusal that stands
-// (Stands) has no edge. r is what the edge is read off: k, the answer
-// standing in for its refusal, or the refusal that stands.
+// KneeReading is a knee as KneeEdge reads it: the rate it holds a fleet
+// under and how that rate was read.
+type KneeReading struct {
+	// Edge is the rate the knee holds a fleet under, before headroom: its
+	// safe edge, or the safe edge of the answer standing in for its
+	// refusal; 0 with KneeRefused.
+	Edge float64
+	// How says which of those Edge is.
+	How KneeHow
+	// Answer is what Edge is read off: the knee itself with KneeKnown, the
+	// answer standing in for its refusal with KneeHeldAsRefused; nil with
+	// KneeRefused.
+	Answer *Answer
+	// Refusal is the refusal the knee stands for (KneeRefusal), with
+	// KneeHeldAsRefused and KneeRefused; with KneeRefused it is the
+	// fleet's. nil with KneeKnown.
+	Refusal *Unanswerable
+}
+
+// KneeEdge reads a knee k for the rate it holds a fleet under: k's safe
+// edge (SafeEdge) where it is known; else k's refusal (KneeRefusal)
+// answered at served, the rate the role was measured to serve (0 with
+// none), at that answer's safe edge: served over AlwaysAnswerFactor
+// squared, 0 with nothing served. A refusal that stands (Stands) has no
+// edge.
 //
 // It is the one rule both the capacity planner's fleet limit and the
 // plan's operating-point cap read decode's knee by, so that they cannot
 // disagree on it.
-func KneeEdge(k Result, served float64) (edge float64, how KneeHow, r Result) {
+func KneeEdge(k Result, served float64) KneeReading {
 	u, refused := KneeRefusal(k)
 	if !refused {
 		a := k.(Answer)
 		e, _ := SafeEdge(a.Value, a.Band)
-		return e, KneeKnown, a
+		return KneeReading{Edge: e, How: KneeKnown, Answer: &a}
 	}
 	held, ok := AnswerRefused(u, served, false).(Answer)
 	if !ok {
-		return 0, KneeRefused, u
+		return KneeReading{How: KneeRefused, Refusal: &u}
 	}
 	// SafeEdge is 0 where the held answer's band reaches 0: nothing served.
 	e, _ := SafeEdge(held.Value, held.Band)
-	return e, KneeHeldAsRefused, held
+	return KneeReading{Edge: e, How: KneeHeldAsRefused, Answer: &held, Refusal: &u}
 }
 
 // UnboundedLatency is the latency, in seconds, an answer stands at where

@@ -84,18 +84,22 @@ func TestKneeEdge_OneRuleForEveryKnee(t *testing.T) {
 		"a refusal that stands":         {Unanswerable{Reason: InvalidInput}, served, 0, KneeRefused},
 	} {
 		t.Run(name, func(t *testing.T) {
-			edge, how, r := KneeEdge(c.knee, c.served)
-			assert.Equal(t, c.how, how)
-			assert.InDelta(t, c.edge, edge, 1e-12)
-			require.NotNil(t, r)
-			switch how {
+			r := KneeEdge(c.knee, c.served)
+			assert.Equal(t, c.how, r.How)
+			assert.InDelta(t, c.edge, r.Edge, 1e-12)
+			switch r.How {
 			case KneeKnown:
-				assert.Equal(t, c.knee, r, "read off the knee itself")
+				require.NotNil(t, r.Answer)
+				assert.Equal(t, c.knee, *r.Answer, "read off the knee itself")
+				assert.Nil(t, r.Refusal)
 				_, refused := KneeRefusal(c.knee)
 				assert.False(t, refused)
 			case KneeHeldAsRefused:
-				a, ok := r.(Answer)
-				require.True(t, ok, "%+v", r)
+				require.NotNil(t, r.Answer)
+				require.NotNil(t, r.Refusal, "the refusal it stands in for")
+				u, _ := KneeRefusal(c.knee)
+				assert.Equal(t, u, *r.Refusal)
+				a := *r.Answer
 				assert.True(t, a.HasFlag(AnsweredRefusal), "%v", a.Flags)
 				want := AtLeastFromKnee
 				if c.served == 0 {
@@ -104,7 +108,9 @@ func TestKneeEdge_OneRuleForEveryKnee(t *testing.T) {
 				assert.True(t, a.HasFlag(want), "%v", a.Flags)
 				assert.False(t, a.HasFlag(AtLeastFromKnee) && a.HasFlag(NothingKnown), "one stood-in kind: %v", a.Flags)
 			case KneeRefused:
-				assert.Equal(t, c.knee, r, "the refusal that stands")
+				assert.Nil(t, r.Answer)
+				require.NotNil(t, r.Refusal)
+				assert.Equal(t, c.knee, *r.Refusal, "the refusal that stands")
 			}
 		})
 	}
@@ -114,8 +120,9 @@ func TestKneeEdge_OneRuleForEveryKnee(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, PinnedDefaultB, u.Reason)
 	assert.Equal(t, []Flag{BelowFittedBand}, u.Flags)
-	_, _, r := KneeEdge(AnswerRefused(pinned, 0, false), served)
-	assert.ElementsMatch(t, []Flag{BelowFittedBand, AnsweredRefusal, RefusedReason(PinnedDefaultB), AtLeastFromKnee}, r.(Answer).Flags)
+	r := KneeEdge(AnswerRefused(pinned, 0, false), served)
+	require.NotNil(t, r.Answer)
+	assert.ElementsMatch(t, []Flag{BelowFittedBand, AnsweredRefusal, RefusedReason(PinnedDefaultB), AtLeastFromKnee}, r.Answer.Flags)
 }
 
 // A KneeHow nobody set is a refusal, never a knee known: a zero reading

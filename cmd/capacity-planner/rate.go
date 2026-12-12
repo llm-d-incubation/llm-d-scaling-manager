@@ -350,16 +350,14 @@ func servedDecodeRate(pv pricedVariant) float64 {
 // squared, 0 with nothing served: held at its point, the fleet would be
 // asked too few pods. A refusal that stands is the fleet's.
 func kneeHold(k whatif.Result, served float64) decodeHold {
-	v, how, r := whatif.KneeEdge(k, served)
-	switch how {
+	r := whatif.KneeEdge(k, served)
+	switch r.How {
 	case whatif.KneeKnown:
-		a := r.(whatif.Answer)
-		return decodeHold{rate: v, flags: a.Flags, set: true, band: a.Basis.DecodeBand}
+		return decodeHold{rate: r.Edge, flags: r.Answer.Flags, set: true, band: r.Answer.Basis.DecodeBand}
 	case whatif.KneeHeldAsRefused:
-		return decodeHold{rate: v, flags: r.(whatif.Answer).Flags, set: true, answered: true}
+		return decodeHold{rate: r.Edge, flags: r.Answer.Flags, set: true, answered: true}
 	}
-	u := r.(whatif.Unanswerable)
-	return decodeHold{set: true, refused: &u}
+	return decodeHold{set: true, refused: r.Refusal}
 }
 
 // wireTTFT is the answer's prefill and fleet roles, none with no TTFT asked.

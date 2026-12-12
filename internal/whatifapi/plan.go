@@ -49,17 +49,13 @@ type curveSet struct {
 	// first. A source with no prefill role at all has no prefill knee to
 	// read: its cap is decode's alone.
 	capRefused whatif.Result
-	// decodeEdge is decode's knee as the fleet's limit holds it
+	// decode is decode's knee as the fleet's limit holds it
 	// (whatif.KneeEdge at Fleet.DecodeServed): its safe edge, or the edge
-	// it is held at as a refused knee. decodeHow says which, and
-	// decodeHeld is what the edge is read off: the knee, the answer
-	// standing in for its refusal, or the refusal that stands. The cap,
-	// the rate source and the share all read this one decision.
-	decodeEdge float64
-	decodeHow  whatif.KneeHow
-	decodeHeld whatif.Result
-	ttft       []Point
-	tpot       []Point
+	// it is held at as a refused knee. The cap, the rate source and the
+	// share all read this one decision.
+	decode whatif.KneeReading
+	ttft   []Point
+	tpot   []Point
 	// ttftFloor and tpotFloor are each curve's floor, read off its first
 	// answered point.
 	ttftFloor, tpotFloor Figure
@@ -78,7 +74,7 @@ func priceCurves(ctx context.Context, fl Fleet, tpotAsked, prefillRole bool) (*c
 			cs.lowerKnee, cs.kneeOK = v, true
 		}
 	}
-	cs.decodeEdge, cs.decodeHow, cs.decodeHeld = whatif.KneeEdge(cs.decodeKnee, fl.DecodeServed())
+	cs.decode = whatif.KneeEdge(cs.decodeKnee, fl.DecodeServed())
 	switch {
 	case !cs.decodeHolds():
 		// No rate to hold the fleet under: the knee's refusal stands, or
@@ -141,7 +137,7 @@ func (cs *curveSet) rateSource() string {
 	switch {
 	case !cs.decodeHolds():
 		return RateSourcePrefillKnee
-	case cs.decodeHow == whatif.KneeHeldAsRefused && cs.decodeEdge == k:
+	case cs.decode.How == whatif.KneeHeldAsRefused && cs.decode.Edge == k:
 		return RateSourceDecodeHeld
 	case cs.capRefused == nil:
 		return RateSourceOperatingPoint
@@ -151,17 +147,17 @@ func (cs *curveSet) rateSource() string {
 }
 
 // decodeHolds says decode's knee holds the fleet under a rate above 0
-// (decodeEdge): at its safe edge, or held as refused at the rate served.
+// (decode.Edge): at its safe edge, or held as refused at the rate served.
 func (cs *curveSet) decodeHolds() bool {
-	return cs.decodeHow != whatif.KneeRefused && cs.decodeEdge > 0
+	return cs.decode.How != whatif.KneeRefused && cs.decode.Edge > 0
 }
 
 // decodeRefusal is the refusal that leaves decode no rate to hold the fleet
 // under (decodeHolds false): the knee's own, or the one it stands for
 // (whatif.KneeRefusal), said to be held at 0 where nothing was served.
 func (cs *curveSet) decodeRefusal() whatif.Unanswerable {
-	if u, ok := cs.decodeHeld.(whatif.Unanswerable); ok {
-		return u
+	if cs.decode.How == whatif.KneeRefused {
+		return *cs.decode.Refusal
 	}
 	u, _ := whatif.KneeRefusal(cs.decodeKnee)
 	u.Detail += "; held as a refused knee, the fleet's limit is 0 r/s with no served rate to hold it at"
@@ -189,12 +185,12 @@ func firstRefusal(points []Point, fallback whatif.Result) whatif.Result {
 
 // capKnee is the knee the operating-point cap is headroom times, and a plan
 // given no rate starts at headroom times: the lower of the prefill knee and
-// decode's edge as the planner's fleet limit holds it (decodeEdge). ok is
+// decode's edge as the planner's fleet limit holds it (decode.Edge). ok is
 // false where neither prices there.
 func (cs *curveSet) capKnee() (float64, bool) {
 	k, ok := valueOf(cs.prefillKnee)
-	if cs.decodeHolds() && (!ok || cs.decodeEdge < k) {
-		k, ok = cs.decodeEdge, true
+	if cs.decodeHolds() && (!ok || cs.decode.Edge < k) {
+		k, ok = cs.decode.Edge, true
 	}
 	return k, ok
 }
@@ -206,8 +202,7 @@ func (cs *curveSet) capFlags() []string {
 	if cs.rateSource() != RateSourceDecodeHeld {
 		return nil
 	}
-	a, _ := cs.decodeHeld.(whatif.Answer)
-	return FlagNames(a.Flags)
+	return FlagNames(cs.decode.Answer.Flags)
 }
 
 // kneeShare is rate's share of the knee the operating-point cap is headroom
