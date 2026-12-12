@@ -363,6 +363,88 @@ A recording also travels: send it to whoever runs the planner. A source that
 did not see enough load cannot learn every term; the answer then says which
 and what to pass ([refused figures](troubleshooting.md#refused-figures)).
 
+## Give the panel your router configuration
+
+**Why it matters.** Under load, TTFT is set by the router's gate: the
+saturation detectors each EPP runs before it dispatches a request, and how
+long a request may wait in its queue (the request TTL). A router that holds
+prefill at 4 waiting requests reaches its limit sooner than one that holds
+at 5, and the panel's rates and replica counts move with it. The panel runs
+outside your cluster and never reads the cluster for the gate, so give it
+the configuration your router runs.
+
+**1. Export the EPP ConfigMaps**, one file per role:
+
+<!-- guide:router.export start -->
+```bash
+# Save each EPP's ConfigMap as it runs, one file per role. Find their names with
+# kubectl get configmap -n ${NAMESPACE}; a single EPP serving every phase is one file.
+export NAMESPACE=<model namespace>
+kubectl get configmap <prefill EPP ConfigMap> -n ${NAMESPACE} -o yaml > epp-prefill.yaml
+kubectl get configmap <decode EPP ConfigMap> -n ${NAMESPACE} -o yaml > epp-decode.yaml
+```
+<!-- guide:router.export end -->
+
+**2. Start the panel with them.** Add one `--router-config` per file:
+
+<!-- guide:router.serve start -->
+```bash
+# Start the panel with both files. Every other flag stays as you start it today; a single EPP is
+# --router-config epp.yaml alone.
+bin/capacity-planner serve --grafana ${GRAFANA} --bearer-token-file grafana-token \
+  --namespace ${NAMESPACE} --kube-state-metrics --engine vllm --engine-args "${ENGINE_ARGS}" \
+  --router-config role=prefill:epp-prefill.yaml --router-config role=decode:epp-decode.yaml
+```
+<!-- guide:router.serve end -->
+
+The flag takes these forms, each repeatable:
+
+| Form | For |
+| --- | --- |
+| `--router-config epp.yaml` | one EPP that serves every phase |
+| `--router-config role=prefill:FILE` and `role=decode:FILE` | a coordinator in front of a prefill EPP and a decode EPP |
+| `--router-config coordinator=FILE` | the coordinator's own configuration |
+| `--router-config recorded` | no file: what the recording read, every value named |
+
+A file is the ConfigMap as `kubectl get configmap -o yaml` writes it, or
+the `EndpointPickerConfig` inside it. `--gate-threshold`,
+`--gate-kv-threshold` and `--prefill-epp-ttl` override one value of a file.
+
+**What the panel reads** from each file: the detectors on each stage (the
+utilization detector's `queueDepthThreshold` and `kvCacheUtilThreshold`, the
+concurrency detector's `maxConcurrency` and `maxTokenConcurrency`, and a
+`max-saturation-detector` that combines them), and each EPP's
+`defaultRequestTTL`. Under a `max-saturation-detector` the stage is held when
+any detector is full, so the panel prices the stricter one.
+
+**What it shows when a value is missing.** A value neither the recording nor
+your files give is the router code's own default (queue 5, KV 0.8, TTL 60s),
+labelled `default` and flagged `FlowControlThresholdsAssumed`, with the
+reason. The Inputs drawer and the answer's assumed line list every value
+with its source: `provided` for your files, `default` for an assumption.
+
+**An example.** With no file, the answer's assumed line reads:
+
+```
+flow-control thresholds 5 and 0.8, the router's defaults, assumed: the router's configuration was not given or read (--router-config)
+```
+
+With a prefill file that sets `queueDepthThreshold: 4` and
+`kvCacheUtilThreshold: 1.0` beside a concurrency detector at
+`maxConcurrency: 8` and `maxTokenConcurrency: 1400000`, a 900s TTL, and a
+decode file with a 20s TTL, it reads:
+
+```
+router flow-control gate priced: queueDepthThreshold 4 (provided), kvCacheUtilThreshold 1 (provided), maxConcurrency 8 (provided), maxTokenConcurrency 1.4e+06 (provided), request TTL 900s (provided), decode EPP request TTL 20s (provided), the request TTL shown, not priced (--router-config)
+```
+
+A configuration you give puts the figures outside the validated region
+(`--router-config stated`): the validation runs used the router's defaults.
+
+The request TTL is read and shown, not priced yet. The decode stage's
+detector is shown; it is priced only with the experimental `--gate-forms`
+([reference](../../reference/router-configuration.md#reading-the-routers-gate)).
+
 ## Next
 
 | Page | For |

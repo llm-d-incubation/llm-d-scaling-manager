@@ -525,18 +525,30 @@ prefill:{Filters: [prefill-filter/prefill-filter], Scorers: [prefix-cache-scorer
 
 Routers before v1.0.0 print the filter as `prefill-filter/by-label`.
 
-## Reading the router's gate (experimental)
+## Reading the router's gate
 
 The router's admission gate decides when a request waits in the EPP rather
-than reaching an engine. That gate is the saturation detector each EPP runs,
-together with the EPP's request TTL. The TTFT model can read the gate from
-the router instead of assuming it. All of this is off by default and changes
-nothing until you turn it on.
+than reaching an engine. That gate is the saturation detectors each EPP runs,
+together with the EPP's request TTL. The TTFT model prices flow control on
+the gate the router is configured with, on every answer, in the controller
+and in the capacity planner. Nothing turns it on.
 
-**To record the gate in the controller**, pass
-`--learner-recording-router-gate` (environment variable
-`LEARNER_RECORDING_ROUTER_GATE`) with the learner recording on. Each cycle
-then reads:
+**What is read.** For the EPP that dispatches (the prefill EPP behind a
+coordinator, else the one EPP), the detectors on the prefill stage:
+
+| Detector | Priced as |
+| --- | --- |
+| `utilization-detector` | the waiting queue per prefill pod over `queueDepthThreshold`; `kvCacheUtilThreshold` on the decode side |
+| `concurrency-detector` | the requests in flight per prefill pod over `maxConcurrency` (`requests`, `hybrid`), their prompt tokens over `maxTokenConcurrency` (`tokens`, `hybrid`) |
+| `max-saturation-detector` | held when any child is: of two detectors of one type the lower threshold, and of a utilization and a concurrency detector the one that fills first |
+
+Each EPP's `defaultRequestTTL` is read and shown, not priced yet. A
+concurrency detector on the decode stage is shown, and priced only with the
+experimental `--gate-forms` (below). `headroom` is the endpoint filter's
+burst allowance, not the gate, and is not priced.
+
+**In the controller**, each cycle reads, in every namespace whose TTFT it
+prices:
 
 - **The router's series:** which EPPs serve the model, in which role, at
   which build, and with which detectors. From v1.1.0 these include a
@@ -545,13 +557,16 @@ then reads:
   InferencePool, its endpoint picker Service, the newest Pod behind it, and
   that Pod's `--config-text` or the ConfigMap key its `--config-file` is
   mounted from. Behind a coordinator it also reads the coordinator's
-  Deployment and its `--config`.
+  Deployment and its `--config`. Each pool is read once every five minutes.
 
 The controller's existing permissions cover every one of these reads. A
 configuration in a Secret is not read: there is no secrets verb, by design.
+A learner recording always carries the gate the controller read, so a
+replay prices what the controller priced.
 
-**To use the gate in the planner**, pass `--router-config`, to the CLI or to
-`serve`. It is repeatable:
+**In the capacity planner and its panel**, the gate comes from the
+recording, then from the files you give with `--router-config`, to the CLI
+or to `serve`. The planner never reads the cluster for it. It is repeatable:
 
 ```bash
 # One EPP serving every phase
@@ -560,42 +575,50 @@ capacity-planner ... --router-config epp-config.yaml
 capacity-planner ... --router-config role=prefill:prefill-epp.yaml \
   --router-config role=decode:decode-epp.yaml \
   --router-config coordinator=coordinator.yaml
-# No file: only what the recording read
+# No file: only what the recording read, every value named
 capacity-planner ... --router-config recorded
 ```
 
-Each file is the EndpointPickerConfig as deployed. These flags override
-single values:
+Each file is the `EndpointPickerConfig` as deployed, or the ConfigMap that
+holds it as `kubectl get configmap -o yaml` writes it. These flags, read only
+with `--router-config`, override single values:
 
-- `--decode-epp-cap` and `--decode-epp-ttl` for the decode EPP;
-- `--prefill-epp-ttl` for the prefill EPP, or for the single EPP;
-- `--gate-threshold` and `--gate-kv-threshold`;
-- `--gate-form`.
+| Flag | Overrides |
+| --- | --- |
+| `--gate-threshold` | `queueDepthThreshold` of the prefill stage's utilization detector |
+| `--gate-kv-threshold` | its `kvCacheUtilThreshold`, from 0 to 1 |
+| `--prefill-epp-ttl` | the prefill EPP's, or the one EPP's, `defaultRequestTTL` |
+| `--gate-form` | the decode stage's form, for `--gate-forms` |
+| `--gate-forms` | experimental, unvalidated: price the decode stage by the form named |
 
 **Each value comes from the first source that has it**:
 
-1. the router's series;
-2. its configuration in the cluster;
+1. the router's series (the controller, or a recording it made);
+2. its configuration in the cluster (the controller, or a recording it made);
 3. the files and flags you give;
 4. the router code's default for its version.
 
-The panel and the planner's assumed lines name the source of every value:
-`metric`, `cluster`, `provided` or `default (band; ...)`. A default always
-says why it was used, for example
-`default (band; read forbidden: get configmaps x in ns y)`. A refused read,
-a missing object and an unreadable configuration are reported separately,
-never as "no gate".
+The panel's Inputs drawer and the planner's assumed lines name the source of
+every value: `metric`, `cluster`, `provided` or `default`. A default always
+says why it was used, for example `read forbidden: get configmaps x in ns y`.
+A refused read, a missing object and an unreadable configuration are reported
+separately, never as "no gate". Flow control priced at the defaults with
+nothing read is flagged `FlowControlThresholdsAssumed` in the planner's
+answer.
 
 **A key you leave unset takes the router's own default for that key.** That
-is still a read value, and it is labelled as the router's default. The
-request TTL is the one default that depends on the version. From v0.10.0 the
-router applies `defaultRequestTTL` 60s. Before v0.10.0 it applies none, and
-only the request's context ends the wait. Set the TTL explicitly if you rely
-on it.
+is still a read value, labelled as the router's default. The request TTL is
+the one default that depends on the version. From v0.10.0 the router applies
+`defaultRequestTTL` 60s. Before v0.10.0 it applies none, and only the
+request's context ends the wait. Set the TTL explicitly if you rely on it.
 
-Today the gate feeds one thing: the decode role-EPP's queue (`--decode-queue`)
-takes its cap and TTL from the gate. Every other parameter is shown with its
-source but not yet priced.
+**Experimental: the decode stage's form.** `--gate-forms` (planner) and the
+`slo-gate-form-*` replay switches (controller replay only) price the decode
+stage by the detector it runs: a utilization detector, a concurrency cap, or
+behind a coordinator a hold on the decode side. They are off by default and
+not validated: no recording that carries a gate has been scored against
+them. Developer detail is in
+[the plan](../plans/engine/router-config-gate.md).
 
 ## See also
 

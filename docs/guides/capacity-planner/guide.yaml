@@ -300,3 +300,22 @@ replay:
     run: |
       curl -s http://127.0.0.1:8080/v1/replay -H 'Content-Type: application/json' -d '{"seekCycle": 2000, "speed": 60}' |
         jq '{cycle, totalCycles, at, figuresCycle}'
+
+# Give the panel your router configuration (README.md).
+router:
+  export:
+    note: |
+      Save each EPP's ConfigMap as it runs, one file per role. Find their names with
+      kubectl get configmap -n ${NAMESPACE}; a single EPP serving every phase is one file.
+    run: |
+      export NAMESPACE=<model namespace>
+      kubectl get configmap <prefill EPP ConfigMap> -n ${NAMESPACE} -o yaml > epp-prefill.yaml
+      kubectl get configmap <decode EPP ConfigMap> -n ${NAMESPACE} -o yaml > epp-decode.yaml
+  serve:
+    note: |
+      Start the panel with both files. Every other flag stays as you start it today; a single EPP is
+      --router-config epp.yaml alone.
+    run: |
+      bin/capacity-planner serve --grafana ${GRAFANA} --bearer-token-file grafana-token \
+        --namespace ${NAMESPACE} --kube-state-metrics --engine vllm --engine-args "${ENGINE_ARGS}" \
+        --router-config role=prefill:epp-prefill.yaml --router-config role=decode:epp-decode.yaml

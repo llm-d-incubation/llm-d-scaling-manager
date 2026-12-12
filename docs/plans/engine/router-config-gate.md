@@ -1,9 +1,13 @@
 # The router gate, read from the router
 
-Status: stage 1 built (reader, recording, provided files, the decode-EPP queue
-feed, panel lines). Stage 2 (the gate forms) and stage 3 (role-aware TTFT
-sizing) are built behind replay switches, all off. None is scored yet: no
-committed recording carries a gate.
+Status: stage 1 built (reader, recording, provided files, panel lines). The
+prefill stage's gate (utilization thresholds, concurrency caps, a
+max-saturation detector's stricter child) is priced always, in the controller
+and the planner: reading it is a bug fix, not a switch. Stage 2 (the gate
+forms) and stage 3 (role-aware TTFT sizing) are built behind replay switches,
+all off. Neither is scored yet: no committed recording carries a gate. The
+decode-EPP queue feed (form b2) is not on this base: it needs the decode-EPP
+queue model.
 
 ## The problem
 
@@ -129,14 +133,20 @@ whether `detector_capacity` can exist (v1.1.0 or later).
 
 ### Stage 1 (built)
 
-- `domain.RouterGate` with `Param[T]` and its source, recorded in the learner
-  recording behind `--learner-recording-router-gate`. The option is off by
-  default, so recordings are byte-identical.
+- `domain.RouterGate` with `Param[T]` and its source, read every cycle in a
+  namespace whose TTFT is priced, and recorded in every learner recording.
 - `config.ParseEPPConfig` and `config.ParseCoordinatorConfig`.
 - `collector.CollectRouterGate` (metrics first, then the cluster).
-- Planner `--router-config` with the single-parameter flags.
-- `slo-router-config` feeds the decode-EPP queue (form b2). The other forms
-  are only shown for now.
+- Planner `--router-config` with the single-parameter flags; a file may be
+  the ConfigMap as exported. The planner never reads the cluster for it.
+- `RouterGate.FlowControlRead` (`router_gate_flow.go`) and
+  `slo.GateFlowControl` price the prefill stage on every answer: of each
+  parameter the strictest any detector sets, a utilization detector's
+  thresholds as the queue onset and a concurrency detector's caps
+  (`whatif.FlowControl.PrefillRequestCap`, `PrefillTokenCap`) as an onset of
+  their own; the one that fills first binds. Nothing read is the router's
+  defaults, flagged `FlowControlThresholdsAssumed`. The request TTL is shown,
+  not priced.
 
 ### Stage 2: the gate forms (built)
 
