@@ -48,6 +48,17 @@ func inputsDoc(f *answerFlags, st *learnreplay.State, pv *pricedVariant, ps *lea
 		doc.Fleet.Prefill.StartSeconds, doc.Fleet.Prefill.StartSeeded = roleStart(st, domain.RolePrefill)
 		doc.Fleet.Prefill.StartLead = roleStartLead(st, domain.RolePrefill)
 	}
+	// The fleet is the serving replicas (whatifapi.ServingAt): the median
+	// over the window up to the cycle, the count a day plan bucket's Actual
+	// and the controller replay's Running read. The cycle's own rows read
+	// one group short whenever one scrape missed a Pod, and every default
+	// plan is priced at this fleet.
+	if n, ok := whatifapi.ServingAt(series, st.At); ok {
+		doc.Fleet.Decode.Replicas = n.Decode
+		if doc.Fleet.Prefill != nil {
+			doc.Fleet.Prefill.Replicas = n.Prefill
+		}
+	}
 	doc.Fleet.Decode.StartSeconds, doc.Fleet.Decode.StartSeeded = roleStart(st, domain.RoleDecode)
 	doc.Fleet.Decode.StartLead = roleStartLead(st, domain.RoleDecode)
 	doc.Observed = observedOf(pv, pf)
