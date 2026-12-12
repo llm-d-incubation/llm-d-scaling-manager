@@ -39,6 +39,26 @@ func TestAggregatedSizingHoldsTheKneeAtItsSafeEdge(t *testing.T) {
 	assert.Equal(t, DayVerdictUnder, db.Verdict, "the one pod it had holds 6.8 r/s")
 }
 
+// The planner's knee, read where the group was probed (kneeFrom planner),
+// refused at the count priced holds no pods under any rate: the aggregated
+// limit is that refusal, as the planner's fleet limit and the day plan's
+// decode-alone sizing name it (heldDecodeLimit), not the TPOT term's 5 r/s
+// a pod. Before, the refused knee's term was dropped and the pods were
+// sized on TPOT alone.
+func TestAggregatedSizingRefusesAPlannerKneeRefusedAtTheCount(t *testing.T) {
+	r := &stubResolver{noPrefillRole: true, decodeKneeAs: pinnedB}
+	q, g := aggKneeOnly(r)
+	perPod := 5.0
+	g.agg.tpot, g.agg.tpotUnit = true, &perPod
+	for _, n := range []int{1, 3} {
+		lim, err := q.aggLimit(g.agg, n, q.sc.Headroom)
+		require.NoError(t, err)
+		u, ok := lim.(whatif.Unanswerable)
+		require.True(t, ok, "%d pods: the refused knee refuses the pods: %+v", n, lim)
+		assert.Equal(t, whatif.PinnedDefaultB, u.Reason, "%d pods", n)
+	}
+}
+
 // A knee whose safe edge is not known (its band reaches 0), with nothing
 // served and always answer off, holds no pods under any rate: the planner's
 // fleet limit refuses the fleet for it, and the aggregated limit is that

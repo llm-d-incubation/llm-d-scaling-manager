@@ -577,20 +577,23 @@ func (q *dayQuestion) aggLimitOf(a *aggGroup, n int, h float64) (whatif.Result, 
 		kneeFlags = a.Flags
 	}
 	switch {
-	case kneeOK && a.kneeFrom == aggKneePlanner:
+	case a.kneeFrom == aggKneePlanner:
 		// The planner's knee is held as the planner's fleet limit and the
 		// plan's cap hold it (heldDecodeLimit): at its safe edge, never its
-		// point; a knee held at no rate refuses the pods.
+		// point; a knee held at no rate refuses the pods, and so does one
+		// refused at n (heldDecodeLimit returns decode's own refusal
+		// first). Dropped, the pods would be sized on TPOT and TTFT alone,
+		// as if no knee bounded them.
 		fl, err := a.fleet(q, n)
 		if err != nil {
 			return nil, err
 		}
 		held := heldDecodeLimit(fl, kneeR, false, h)
-		v, ok := valueOf(held)
+		v, ok := held.(whatif.Answer)
 		if !ok {
 			return held, nil
 		}
-		terms = append(terms, term{v, whatif.BoundOperatingPoint, held.(whatif.Answer).Flags})
+		terms = append(terms, term{v.Value, whatif.BoundOperatingPoint, v.Flags})
 	case kneeOK:
 		terms = append(terms, term{h * knee, whatif.BoundOperatingPoint, kneeFlags})
 	}
