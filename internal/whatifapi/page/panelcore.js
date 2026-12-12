@@ -481,6 +481,7 @@ const PANEL_LINES = [
   {key: "measured", chart: "lat", label: "Measured", cls: "ln-measured"},
   {key: "check", chart: "lat", label: "planner's check (part of the window)", cls: "ln-check"},
   {key: "atRunning", chart: "lat", label: "predicted at Serving", cls: "ln-atrunning"},
+  {key: "atMeasured", chart: "lat", label: "predicted at Serving, at the measured load", cls: "ln-atmeasured"},
   {key: "atPlanned", chart: "lat", label: "predicted at Planned", cls: "ln-atplanned"},
   {key: "atNeeded", chart: "lat", label: "predicted at Needed", cls: "ln-needed"},
   {key: "band", chart: "lat", label: "± band of the check", cls: "ln-band"},
@@ -500,8 +501,8 @@ const PANEL_LINES = [
 // figures stand side by side, each labelled by its source. Checking the
 // model draws the planner's check beside what was measured.
 const PANEL_PRESETS = {
-  check: {label: "Check the model", on: ["running", "measured", "check", "atRunning", "controllerLat", "target"], auto: ["planner"]},
-  act: {label: "Act on it", on: ["running", "planned", "measured", "atRunning", "atPlanned", "controllerLat", "target"], auto: ["needed", "atNeeded", "planner"]},
+  check: {label: "Check the model", on: ["running", "measured", "check", "atMeasured", "controllerLat", "target"], auto: ["planner"]},
+  act: {label: "Act on it", on: ["running", "planned", "measured", "atMeasured", "atRunning", "atPlanned", "controllerLat", "target"], auto: ["needed", "atNeeded", "planner"]},
   all: {label: "Everything", on: PANEL_LINES.map(l => l.key), auto: []},
 };
 
@@ -867,6 +868,7 @@ function panelLatLines(live, kind, stat, state, at) {
   if (shows("measured")) add("measured", live.latency.map(r => [r.t, r[kind][stat] ? r[kind][stat].measured : null]));
   if (shows("check")) add("check", live.latency.map(r => [r.t, r[kind][stat] ? panelFigValue(r[kind][stat].predicted) : null]));
   if (shows("atRunning")) add("atRunning", live.traffic.map(r => [r.t, r.running ? panelFigValue(panelAtFigure(at[r.t], "running", kind)) : null]));
+  if (shows("atMeasured")) add("atMeasured", live.traffic.map(r => [r.t, r.running ? panelFigValue(panelAtFigure(at[r.t], "atMeasured", kind)) : null]));
   if (shows("band")) {
     add("band", live.latency.map(r => {
       const p = r[kind][stat];
@@ -955,11 +957,11 @@ function panelAtRateNote(at, bucket) {
   const figs = at && bucket ? at[bucket.t] : null;
   if (!figs) return "";
   const words = f => panelPricedRateWords(f.rate, f.rateFrom, f.mean != null ? f.mean : bucket.lambda);
-  const run = figs.running && figs.running.rate > 0 ? figs.running : null;
-  const other = ["planned", "needed"].map(w => figs[w]).find(x => x && x.rate > 0) || null;
+  const counts = ["running", "planned", "needed"].map(w => figs[w]).find(x => x && x.rate > 0) || null;
+  const meas = figs.atMeasured && figs.atMeasured.rate > 0 ? figs.atMeasured : null;
   const parts = [];
-  if (run) parts.push("at Running: priced at " + words(run));
-  if (other) parts.push("at Planned and Needed: priced at " + words(other));
+  if (counts) parts.push("at Running, Planned and Needed: priced at " + words(counts));
+  if (meas) parts.push("at Serving, at the measured load: priced at " + words(meas));
   if (!parts.length) return "";
   return parts.join("; ") + ", at the bucket's own shape and what it measured";
 }
@@ -1006,20 +1008,20 @@ function panelBucketMix(r, step) {
 // the day plan said it met. Planned is priced where it is not Running's
 // (where it is, the line at Running says the same), and Needed where it is
 // neither. Each job lists the buckets it prices (uses: {t, which}).
-// Running is priced at the bucket's measured mean in every preset: its line
-// and the figure now at Serving stand beside what was measured, so they are
-// read at the load the measurement saw, not at the rate the day plan sized
-// the bucket for. With atMean (the "Check the model" preset) Planned and
-// Needed are priced at the mean too.
-function panelAtCountJobs(live, hasPrefill, atMean) {
+// Running, Planned and Needed share that one rate in every preset, so fewer
+// pods never read a lower latency through load. One more job per bucket,
+// "atMeasured", prices the running fleet at the bucket's measured mean: the
+// figure predicted at Serving at the measured load, drawn beside what was
+// measured and never compared with a count.
+function panelAtCountJobs(live, hasPrefill) {
   const jobs = new Map();
   for (const r of live.traffic) {
     if (!(r.lambda > 0)) continue;
-    const mean = {rate: r.lambda, from: "mean", stat: "mean"}, sized = atMean ? mean : panelPricedRate(r);
-    for (const which of ["running", "planned", "needed"]) {
-      const priced = which === "running" ? mean : sized;
-      const f = r[which];
-      if (!f || (which !== "running" && panelSameCount(f, r.running, "fleet"))) continue;
+    const mean = {rate: r.lambda, from: "mean", stat: "mean"}, sized = panelPricedRate(r);
+    for (const which of ["running", "planned", "needed", "atMeasured"]) {
+      const priced = which === "atMeasured" ? mean : sized;
+      const f = which === "atMeasured" ? r.running : r[which];
+      if (!f || (which !== "running" && which !== "atMeasured" && panelSameCount(f, r.running, "fleet"))) continue;
       if (which === "needed" && panelSameCount(f, r.planned, "fleet")) continue;
       const fleet = hasPrefill ? {prefill: f.prefill, decode: f.decode} : {decode: f.decode};
       if (!(fleet.decode >= 1) || (hasPrefill && !(fleet.prefill >= 1))) continue;
@@ -1207,16 +1209,20 @@ function panelLatencyNow(live, kind, stat, ctx) {
 }
 
 // panelPredictedNow is the planner's figure of kind at Serving at the live
-// point (panelLastComplete), with its provenance: the plan at the running
-// count (at, panelAtCountRead), the same fit, model and load as the lines
-// at Planned and at Needed. The check of the planner is fitted on part of
-// the window and is never this figure. Null where the live point has no
-// running count; {t, prov: null} while its plan is still being priced.
-function panelPredictedNow(live, at, kind, ctx, stat) {
+// point (panelLastComplete), with its provenance and the rate it was priced
+// at: the plan at the running count (at, panelAtCountRead), one fit with
+// the lines at Planned and at Needed. which is "atMeasured" (the default:
+// at the bucket's measured mean, beside what was measured) or "running"
+// (at the rate Planned and Needed are priced at, for a count comparison).
+// The check of the planner is fitted on part of the window and is never
+// this figure. Null where the live point has no running count; {t, prov:
+// null} while its plan is still being priced.
+function panelPredictedNow(live, at, kind, ctx, stat, which) {
+  which = which || "atMeasured";
   const lp = panelLastComplete(live);
   if (!lp || !(lp.running || lp.provided)) return null;
-  const figs = at && at[lp.t] ? at[lp.t].running : null;
-  const f = panelAtFigure(at && at[lp.t], "running", kind);
+  const figs = at && at[lp.t] ? at[lp.t][which] : null;
+  const f = panelAtFigure(at && at[lp.t], which, kind);
   return {t: lp.t, prov: f ? panelProvenance(f, kind, ctx, stat) : null,
     rate: figs && figs.rate > 0 ? figs.rate : null, rateFrom: figs ? figs.rateFrom || "" : ""};
 }

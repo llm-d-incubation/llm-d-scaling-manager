@@ -681,12 +681,15 @@ function pvKpis(live, slo, ctx, grid, hasPrefill, atFigs) {
     }
     const ok = now.measured <= T;
     const sec = panelSec(now.measured).split(" ");
-    // The prediction beside it is the plan at Serving at the live point, the
-    // fit of Planned and Needed; the check of the planner is fitted on part
-    // of the window and is drawn as its own line, never as this figure.
-    const pred = panelPredictedNow(live, atFigs, kind, ctx, s);
-    const predHTML = pred && pred.prov ? `predicted at Serving${esc(pvPredRateWords(pred))} ${panelFigureHTML(pred.prov)}` :
+    // The prediction beside it is the plan at Serving at the live point, at
+    // the measured load; the one at the rate Planned and Needed are priced
+    // at follows, for the count comparison. Each names its rate. The check
+    // of the planner is fitted on part of the window and is its own line.
+    const pred = panelPredictedNow(live, atFigs, kind, ctx, s, "atMeasured");
+    const cmp = panelPredictedNow(live, atFigs, kind, ctx, s, "running");
+    let predHTML = pred && pred.prov ? `predicted at Serving${esc(pvPredRateWords(pred))} ${panelFigureHTML(pred.prov)}` :
       pred ? "predicted at Serving: pricing the plan at the running count" : "predicted at Serving: no running count at the live point";
+    if (cmp && cmp.prov && !(pred && pred.prov && pred.rate === cmp.rate)) predHTML += ` · at Serving${esc(pvPredRateWords(cmp))}, as Planned and Needed are priced: ${panelFigureHTML(cmp.prov)}`;
     cards.push({label: kind.toUpperCase() + " " + s + " · measured", value: sec[0], unit: sec[1] || "", tone: ok ? "good" : "bad",
       noteHTML: `${ok ? "meets" : "misses"} target ${esc(panelSec(T))} · ${predHTML}`});
   }
@@ -1984,11 +1987,6 @@ function pvRender() {
 // "recording".
 function pvSourceKind() { return pv.inputs && pv.inputs.source && pv.inputs.source.kind === "prometheus" ? "prometheus" : "recording"; }
 
-// pvAtMean says the lines at the counts are priced at each bucket's
-// measured mean (panelAtCountJobs' atMean): on "Check the model", where the
-// line at Running stands beside what was measured, so both read one load.
-function pvAtMean() { return !!pv.choice && pv.choice.preset === "check"; }
-
 // pvPredRateWords names the rate the figure now at Serving (pred,
 // panelPredictedNow) was priced at, as " at the measured 6.84 r/s", or ""
 // where its plan carries none.
@@ -2006,7 +2004,7 @@ function pvPredRateWords(pred) {
 async function pvReadAtCounts() {
   if (!pv.inputs || !pv.day) return;
   const live = pvLiveNow(), inputs = pv.inputs;
-  const jobs = panelAtCountJobs(live, !!inputs.fleet.prefill, pvAtMean());
+  const jobs = panelAtCountJobs(live, !!inputs.fleet.prefill);
   const key = pvSLOKey(pv.slo) + "#" + jobs.map(j => j.key).join(";");
   if (key === pv.atKey || key === pv.atAsking) return;
   const seq = ++pv.atSeq;
@@ -2068,7 +2066,7 @@ function pvRenderLive() {
     }
     const c = pvLatChart(live, kind, pv.slo, ctx, pv.drag && pv.drag.kind === kind && pv.drag.chart === "lat" ? pv.drag.yMax : null, state, pv.at);
     const buttons = PANEL_STATS.map(x => `<button type="button" data-stat="${kind}" data-value="${x}" aria-pressed="${x === c.stat}">${x}</button>`).join("");
-    const nowFig = (c.pred ? (c.pred.prov ? `Predicted now at Serving${esc(pvPredRateWords(c.pred))} (the plan at the running count, the fit of Planned and Needed): ${panelFigureHTML(c.pred.prov)}` :
+    const nowFig = (c.pred ? (c.pred.prov ? `Predicted now at Serving${esc(pvPredRateWords(c.pred))} (the plan at the running count, at the measured load, one fit with Planned and Needed):${panelFigureHTML(c.pred.prov)}` :
       "Predicted now at Serving: pricing the plan at the running count...") : "") +
       (c.now ? `${c.pred ? " · " : ""}${esc(panelLine("check").label)} at its last judged step: ${panelFigureHTML(c.now.prov)}` : "");
     const tgt = ` <b class="tgtval">${esc(pvTargetText(kind, kind === "ttft" ? pv.slo.ttftT : pv.slo.tpotT))}</b>`;
@@ -2103,8 +2101,8 @@ function pvRenderLive() {
     "each bucket's own λ, I and h. Measured: the router's, per step (POST /v1/backtest). The planner's check (part of the window): POST /v1/backtest, fitted on part of the window and judged against what was measured; it is never a count's prediction. " +
     (live.controller ? "Needed and Planned come from the " + panelControllerSource(live, pvSourceKind()) + " (dayplan buckets[]." + (live.replayed ? "controllerReplayed" : "controller") + "); the planner's figure is the day plan's at the SLO. " :
       "Needed and Planned: the planner's, the day plan's at the SLO; the controller's are " + PANEL_NOT_ON_SOURCE + ". ") +
-    "Predicted at Serving, at Planned and at Needed, and the grid: POST /v1/plan at each fleet, one fit; at Serving at each bucket's measured mean rate, " +
-    (pvAtMean() ? "and at Planned and Needed too (Check the model)." : "at Planned and Needed at the rate the day plan sized each bucket for.") +
+    "Predicted at Serving, at Planned and at Needed, and the grid: POST /v1/plan at each fleet, one fit, all at the rate the day plan sized each bucket for, " +
+    "so they differ only by their count. Predicted at Serving, at the measured load: the same plan at each bucket's measured mean rate, drawn beside Measured and never compared with a count." +
     " The SLO bar, the charts' statistic buttons and their target sliders set one SLO, shared by both tabs.";
   pvShowCross(pv.hover);
 }
@@ -2601,9 +2599,6 @@ function pvWire() {
     pv.choice = p ? panelChoosePreset(p.dataset.preset) : panelToggleLine(pv.choice, l.dataset.line);
     panelSaveChoice(pvStore, pv.choice);
     pvRenderLive();
-    // A preset moves the rate the lines at the counts are priced at
-    // (pvAtMean): re-price them; the same jobs post nothing.
-    if (p) pvReadAtCounts();
   });
   view.addEventListener("pointermove", e => {
     if (pv.drag) return;

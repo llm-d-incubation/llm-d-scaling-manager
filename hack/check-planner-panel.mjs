@@ -419,9 +419,9 @@ try {
   check("act: the band off, the controller's latency on", act.band === "off" && act.controllerLat === "on");
   check("act: the planner's figure on auto", act.planner === "auto");
   const chk = panelLineState(panelChoosePreset("check"));
-  check("check: measured and predicted at Running, no Planned", chk.measured === "on" && chk.atRunning === "on" && chk.planned === "off" && chk.atPlanned === "off");
+  check("check: measured and predicted at Serving at the measured load, no Planned", chk.measured === "on" && chk.atMeasured === "on" && chk.planned === "off" && chk.atPlanned === "off");
   check("check: the planner's check drawn beside measured; act leaves it off", chk.check === "on" && act.check === "off", JSON.stringify({chk: chk.check, act: act.check}));
-  check("every preset shows the prediction at Running", Object.keys(PANEL_PRESETS).every(k => panelLineState(panelChoosePreset(k)).atRunning === "on"));
+  check("every preset shows the prediction at Serving at the measured load", Object.keys(PANEL_PRESETS).every(k => panelLineState(panelChoosePreset(k)).atMeasured === "on"));
   const every = panelLineState(panelChoosePreset("all"));
   check("everything: every line on", Object.values(every).every(v => v === "on"), JSON.stringify(every));
   check("the default preset is act", panelLineState(null).planned === "on" && panelLineState(null).needed === "auto");
@@ -485,8 +485,9 @@ try {
   for (const b of runDay.buckets) if (b.controller) b.controller.planned = b.controller.needed = b.actual;
   const run = panelLive(runDay, bt, {});
   const runUses = panelAtCountJobs(run, true).flatMap(j => j.uses);
-  check("only Running is priced where Planned and Needed are Running", runUses.length === run.traffic.filter(r => r.running && r.lambda > 0).length &&
-    runUses.every(u => u.which === "running"), JSON.stringify(runUses.slice(0, 3)));
+  const runOnly = runUses.filter(u => u.which !== "atMeasured");
+  check("only Running is priced where Planned and Needed are Running", runOnly.length === run.traffic.filter(r => r.running && r.lambda > 0).length &&
+    runOnly.every(u => u.which === "running"), JSON.stringify(runUses.slice(0, 3)));
   check("at-count jobs price Running at every bucket with traffic", uses.filter(u => u.which === "running").length === cl.traffic.filter(r => r.running && r.lambda > 0).length,
     uses.filter(u => u.which === "running").length);
   const fakeAt = {};
@@ -1022,7 +1023,8 @@ await section("latency card", async () => {
   const one = {traffic: [{t: 0, lambda: 2, samples: 20, provided: {prefill: 1, decode: 2}, running: {prefill: 1, decode: 2}, suggested: {prefill: 1, decode: 2}}],
     latency: [{t: 0, excluded: "", ttft: {p90: {measured: 0.8, predicted: {value: 1.2}}}, tpot: {mean: {measured: 0.011, predicted: {value: 0.02}}}}]};
   const slo = {ttftStat: "p90", ttftT: 1, tpotStat: "mean", tpotT: 0.05};
-  const at = {0: {running: {ttft: {value: 0.7, unit: "s"}, tpot: {value: 0.0105, unit: "s"}}}};
+  const fig = {ttft: {value: 0.7, unit: "s"}, tpot: {value: 0.0105, unit: "s"}};
+  const at = {0: {running: fig, atMeasured: fig}};
   const cards = pvKpis(one, slo, {}, null, true, at);
   const t = cards.find(x => /^TTFT/.test(x.label)) || {}, p = cards.find(x => /^TPOT/.test(x.label)) || {};
   check("card: labelled measured", /TTFT p90 · measured/.test(t.label || ""), t.label);
@@ -1047,26 +1049,88 @@ await section("check the model prices at the measured rate", async () => {
   const day = {step: 300, buckets: [{start: "2026-12-12T16:20:00Z", samples: 20, requests: 1800, rate: {mean: 6.0222}, sizedFor: "p95-modulation", sizedRate: 6.8384,
     status: "sized", shape: {source: "bucket", promptTokens: 97335, outputTokens: 887, prefixHitRate: 0.91}, needed: {prefill: 4, decode: 3}, actual: {prefill: 5, decode: 10}}]};
   const lv = panelLive(day, {steps: []}, {I: 97335, O: 887, h: 0.91});
-  const runRates = jobs => jobs.filter(j => j.uses.some(u => u.which === "running")).map(j => j.rate);
-  const act = runRates(panelAtCountJobs(lv, true, false)), chk = runRates(panelAtCountJobs(lv, true, true));
-  // Running stands beside what was measured in every preset, so it is
-  // priced at the measured mean on Act on it too; Planned and Needed keep
-  // the rate the day plan sized the bucket for.
-  check("check: Act on it prices Running at the measured mean too", act.length === 1 && act[0] === 6.0222, JSON.stringify(act));
-  const actOther = panelAtCountJobs(lv, true, false).filter(j => j.uses.some(u => u.which !== "running"));
-  check("check: Act on it prices Planned and Needed at the sized rate", actOther.length > 0 && actOther.every(j => j.rate === 6.8384 && j.rateFrom === "sized"),
-    JSON.stringify(actOther.map(j => [j.rate, j.rateFrom])));
-  const at = {[lv.traffic[0].t]: {running: {ttft: {value: 0.7}, tpot: {value: 0.0105}, rate: 6.0222, rateFrom: "mean", mean: 6.0222}}};
-  const cards = pvKpis(Object.assign({}, lv, {latency: [{t: lv.traffic[0].t, excluded: "", ttft: {p90: {measured: 0.8, predicted: {value: 1.2}}}, tpot: {}}]}),
+  const jobs = panelAtCountJobs(lv, true);
+  const of = which => jobs.filter(j => j.uses.some(u => u.which === which)).map(j => [j.rate, j.rateFrom]);
+  // The counts share the rate the day plan sized the bucket for, in every
+  // preset; the figure beside what was measured is its own job at the mean.
+  check("rate: Running at the sized rate, as Planned and Needed", JSON.stringify(of("running")) === JSON.stringify([[6.8384, "sized"]]), JSON.stringify(of("running")));
+  check("rate: Planned (here the planner's Needed) at the sized rate", JSON.stringify(of("planned")) === JSON.stringify([[6.8384, "sized"]]), JSON.stringify(of("planned")));
+  check("rate: the figure at Serving at the measured load is the running fleet at the mean", JSON.stringify(of("atMeasured")) === JSON.stringify([[6.0222, "mean"]]) &&
+    jobs.filter(j => j.uses.some(u => u.which === "atMeasured")).every(j => j.fleet.prefill === 5 && j.fleet.decode === 10), JSON.stringify(of("atMeasured")));
+  const t = lv.traffic[0].t;
+  const at = {[t]: {running: {ttft: {value: 0.75}, tpot: {value: 0.0112}, rate: 6.8384, rateFrom: "sized", mean: 6.0222},
+    atMeasured: {ttft: {value: 0.7}, tpot: {value: 0.0105}, rate: 6.0222, rateFrom: "mean", mean: 6.0222}}};
+  const cards = pvKpis(Object.assign({}, lv, {latency: [{t, excluded: "", ttft: {p90: {measured: 0.8, predicted: {value: 1.2}}}, tpot: {}}]}),
     {ttftStat: "p90", ttftT: 1, tpotStat: "mean", tpotT: 0.05}, {}, null, true, at);
   const tc = cards.find(x => /^TTFT/.test(x.label)) || {};
-  check("check: the card names the rate the figure at Serving is priced at", /predicted at Serving at the measured 6\.02 r\/s/.test(tc.noteHTML || ""), tc.noteHTML);
-  check("check: Check the model prices Running at the measured mean", chk.length === 1 && chk[0] === 6.0222, JSON.stringify(chk));
-  check("check: and says so", panelAtCountJobs(lv, true, true).every(j => j.rateFrom === "mean"), JSON.stringify(panelAtCountJobs(lv, true, true).map(j => j.rateFrom)));
-  vm.runInContext("pv.choice = panelChoosePreset('check')", ctx);
-  check("check: the page asks the mean on Check the model", fn(ctx, "pvAtMean")() === true, String(fn(ctx, "pvAtMean")()));
-  vm.runInContext("pv.choice = panelChoosePreset('act')", ctx);
-  check("check: and the sized rate on Act on it", fn(ctx, "pvAtMean")() === false, String(fn(ctx, "pvAtMean")()));
+  check("rate: the card's figure beside Measured names the measured rate", /predicted at Serving at the measured 6\.02 r\/s <span[^>]*><b>700 ms<\/b>/.test(tc.noteHTML || ""), tc.noteHTML);
+  check("rate: and the count comparison's figure names the sized rate", /at Serving at the sized 6\.84 r\/s, as Planned and Needed are priced: <span[^>]*><b>750 ms<\/b>/.test(tc.noteHTML || ""), tc.noteHTML);
+  for (const k of Object.keys(PANEL_PRESETS)) {
+    const st = panelLineState(panelChoosePreset(k));
+    check("rate: " + k + " draws the figure at the measured load", st.atMeasured === "on", JSON.stringify(st));
+  }
+  const lines = panelLatLines(lv, "tpot", "mean", panelLineState(panelChoosePreset("act")), at);
+  const line = key => ((lines.find(l => l.key === key) || {}).pts || []).map(q => q[1]);
+  check("rate: the measured-load line and the line at Serving are drawn apart", line("atMeasured")[0] === 0.0105 && line("atRunning")[0] === 0.0112,
+    JSON.stringify({m: line("atMeasured"), r: line("atRunning")}));
+});
+
+// 7c. The count invariant: at one rate, more pods never read a higher
+// latency, so the lines at Serving, Planned and Needed follow their counts.
+// 804c75477 priced Serving at the measured mean and Planned and Needed at
+// the sized rate, so a Needed above Serving could read slower than Serving.
+// Over the day plan goldens, a bucket built to show it, and the grid: the
+// plan stub is monotone (TTFT rate/prefill, TPOT rate/decode), so any
+// inversion is the panel's pricing, not the model's.
+await section("count invariant: more pods never read slower", async () => {
+  const stub = async (m, path, body) => {
+    const rate = body.traffic.classes.critical.rate, f = body.fleet;
+    return {ttft: {line: {atRate: {figure: {value: rate / (f.prefill || 1)}}}}, tpot: {atRate: {figure: {value: rate / f.decode}}}};
+  };
+  const built = {step: 300, buckets: [{start: "2026-12-12T16:20:00Z", samples: 20, requests: 1800, rate: {mean: 6.0}, sizedFor: "p95-modulation", sizedRate: 7.0,
+    status: "sized", shape: {source: "bucket", promptTokens: 97335, outputTokens: 887, prefixHitRate: 0.91}, needed: {prefill: 5, decode: 11}, actual: {prefill: 5, decode: 10}}]};
+  const golden = name => JSON.parse(fs.readFileSync("cmd/capacity-planner/testdata/" + name, "utf8"));
+  const days = [["built", built], ["ols-sweep", dayPlan], ["staircase-b-on", golden("day-plan-staircase-b-on-json.golden")],
+    ["staircase-b-on-v2", golden("day-plan-staircase-b-on-v2-json.golden")]];
+  const ge = (a, b) => a && b && (a.prefill || 0) >= (b.prefill || 0) && a.decode >= b.decode;
+  for (const [name, day] of days) {
+    const lv = panelLive(day, {steps: []}, {I: 1000, O: 300, h: 0.5});
+    const hasPrefill = lv.traffic.some(r => r.running && r.running.prefill > 0);
+    const jobs = panelAtCountJobs(lv, hasPrefill);
+    const at = await panelAtCountRead({jobs, base: {}, width: 4, current: () => true, ask: stub});
+    let pairs = 0;
+    const bad = [];
+    const sameRate = [];
+    for (const r of lv.traffic) {
+      const figs = at[r.t];
+      if (!figs) continue;
+      const counted = ["running", "planned", "needed"].filter(w => figs[w] && r[w]);
+      if (new Set(counted.map(w => figs[w].rate)).size > 1) sameRate.push([r.t, counted.map(w => [w, figs[w].rate])]);
+      for (const a of counted) {
+        for (const b of counted) {
+          if (a === b || !ge(r[a], r[b])) continue;
+          pairs++;
+          for (const kind of ["ttft", "tpot"]) {
+            const va = fn(ctx, "panelFigValue")(figs[a][kind]), vb = fn(ctx, "panelFigValue")(figs[b][kind]);
+            if (va != null && vb != null && va > vb + 1e-12) bad.push([r.t, kind, a, JSON.stringify(r[a]), va, b, JSON.stringify(r[b]), vb]);
+          }
+        }
+      }
+    }
+    check("invariant " + name + ": Running, Planned and Needed share one rate at every bucket", sameRate.length === 0, JSON.stringify(sameRate.slice(0, 2)));
+    check("invariant " + name + ": a fleet with no fewer pods never reads slower (" + pairs + " pairs)", bad.length === 0, JSON.stringify(bad.slice(0, 2)));
+    if (name === "built") check("invariant built: the bucket compares Needed above Serving", pairs > 0, pairs);
+    // The What-if grid at the live point is priced at the rate the lines at
+    // the counts are, so its row at the provided fleet is the line at Serving.
+    const asked = [];
+    await fn(ctx, "panelReadGrid")({ask: async (m, path, body) => { asked.push(body); return stub(m, path, body); },
+      planBase: {inputsId: "x"}, hasPrefill, ctx: {}, current: () => true, grid: () => {}}, lv);
+    const last = fn(ctx, "panelGridLast")(lv);
+    const runJob = last ? jobs.find(j => j.uses.some(u => u.t === last.t && u.which === "running")) : null;
+    const gridRates = [...new Set(asked.map(x => x.traffic.classes.critical.rate))];
+    check("invariant " + name + ": the grid prices every fleet at one rate, the rate of the line at Serving", !last || (gridRates.length === 1 && runJob && gridRates[0] === runJob.rate),
+      JSON.stringify({grid: gridRates, running: runJob && runJob.rate}));
+  }
 });
 
 // 10b. One fit for every count. The check of the planner (the backtest,
@@ -1124,14 +1188,15 @@ await section("a bucket priced as the day plan prices it", async () => {
   const at1620 = bodies.filter(x => x.traffic.mix && x.traffic.mix.bucket === "2026-12-12T16:20:00Z");
   check("bucket: every at-count plan asks the day plan's bucket, no stated length or hit beside it", bodies.length === js.length && bodies.length > 0 &&
     bodies.every(x => x.traffic.mix && x.traffic.mix.bucket && Object.keys(x.traffic.mix).length === 1), JSON.stringify(bodies.map(x => x.traffic.mix)));
-  check("bucket: 16:20 is priced at Running and Needed", at1620.length === 2 && at1620.some(x => x.fleet.prefill === 4 && x.fleet.decode === 3),
+  // Running and Needed at the one rate the day plan sized the bucket for;
+  // the running fleet once more at the measured mean, for the figure beside
+  // what was measured.
+  check("bucket: 16:20 is priced at Running and Needed, and at Serving at the measured load", at1620.length === 3 && at1620.some(x => x.fleet.prefill === 4 && x.fleet.decode === 3),
     JSON.stringify(at1620.map(x => x.fleet)));
-  // Needed at the rate the day plan sized the bucket for; Running, which
-  // stands beside what was measured, at the measured mean.
-  const rateOf = fl => (at1620.find(x => x.fleet.prefill === fl.prefill && x.fleet.decode === fl.decode) || {traffic: {classes: {critical: {}}}}).traffic.classes.critical.rate;
-  check("bucket: Needed at the rate the day plan sized it for, Running at the measured mean",
-    rateOf({prefill: 4, decode: 3}) === 6.8384 && rateOf({prefill: 5, decode: 10}) === 6.0222,
-    JSON.stringify(at1620.map(x => [x.fleet, x.traffic.classes.critical.rate])));
+  const rates = at1620.map(x => [x.fleet.prefill + "/" + x.fleet.decode, x.traffic.classes.critical.rate]);
+  check("bucket: Running and Needed at the sized rate, the measured-load figure at the mean",
+    rates.filter(r => r[1] === 6.8384).map(r => r[0]).sort().join(",") === "4/3,5/10" && rates.filter(r => r[1] === 6.0222).map(r => r[0]).join(",") === "5/10",
+    JSON.stringify(rates));
   const t1620 = Date.parse("2026-12-12T16:20:00Z") / 1000;
   // No controller here: Planned is the planner's, Needed with it.
   const fig = at[t1620] && at[t1620].planned;
