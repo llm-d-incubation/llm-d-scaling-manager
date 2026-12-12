@@ -2,7 +2,7 @@ Day plan for ns/model-02, 2026-11-01 00:00 to 2026-11-02 00:00 UTC, buckets of 5
 scale-up lead: prefill 2m22s (learned), decode 2m23s (learned); held = the need and the replicas starting in the bucket for the buckets after it
 SLO: TTFT p95 500ms, TPOT mean 4ms; headroom 0.85. TTFT model UNVALIDATED. Not a bound, and which way it errs depends on the prompt spread. At the assumed cv 2 (flags AssumedPromptSpread, SpreadBeyondProcessorSharing) it reads high: over the router at 13 of 14 points, worst 3.15x at p90 and 4.13x at p95. At the spread actually sent it reads low: under at 9 of 14, worst 33% under.
 
-each hour: a fleet that holds every bucket in it (priced again at each), the busiest bucket's own fleet, the fewest pods it had, and the fleet it had judged whole at each bucket's rate
+each hour: a fleet that holds every bucket in it (priced again at each), the busiest bucket's own fleet, the median pods it had, and the fleet it had judged whole at each bucket's rate
 hour (UTC)        rate mean  rate p95 need P need D busiest    held  had P  had D  
 2026-11-01 00:00       4.75      5.88      1      1     1+1     1+1      2      3  over (waste)
 2026-11-01 01:00       3.47      4.33      1      1     1+1     1+1      2      3  over (waste)

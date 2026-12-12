@@ -566,7 +566,7 @@ func writeDayPlanText(out io.Writer, in whatifapi.InputsResponse, p *whatifapi.D
 			what, r.Reason, r.Buckets, r.Detail, r.Hint, r.Effect)
 	}
 	b.WriteString("\n")
-	b.WriteString("each hour: a fleet that holds every bucket in it (priced again at each), the busiest bucket's own fleet, the fewest pods it had, " +
+	b.WriteString("each hour: a fleet that holds every bucket in it (priced again at each), the busiest bucket's own fleet, the median pods it had, " +
 		"and the fleet it had judged whole at each bucket's rate\n")
 	layout := "%-17s %9s %9s %6s %6s %7s %6s %6s  %s\n"
 	row := func(cells ...any) { fmt.Fprintf(&b, layout, cells[:len(cells)-1]...) }

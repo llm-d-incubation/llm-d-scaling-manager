@@ -3,7 +3,7 @@ scale-up lead: prefill 3m36s (learned), decode 3m6s (learned); held = the need a
 SLO: TTFT p90 2000ms, TPOT mean 30ms; headroom 0.85. TTFT model UNVALIDATED. Not a bound, and which way it errs depends on the prompt spread. At the assumed cv 2 (flags AssumedPromptSpread, SpreadBeyondProcessorSharing) it reads high: over the router at 13 of 14 points, worst 3.15x at p90 and 4.13x at p95. At the spread actually sent it reads low: under at 9 of 14, worst 33% under.
 Experimental TTFT model v2nl-line: abstained (the experimental TTFT model rank-mixture-nl-line fits against the router's measured TTFT mean and p90 and the prefill ranks' own rates on stationary steps: of the fit window's 16 steps, 16 read no router TTFT, 0 no prefill rank's rate and 0 were not stationary); the planner's own prices every bucket
 
-each hour: a fleet that holds every bucket in it (priced again at each), the busiest bucket's own fleet, the fewest pods it had, and the fleet it had judged whole at each bucket's rate
+each hour: a fleet that holds every bucket in it (priced again at each), the busiest bucket's own fleet, the median pods it had, and the fleet it had judged whole at each bucket's rate
 hour (UTC)        rate mean  rate p95 need P need D busiest    held  had P  had D  
 2026-11-06 02:00      25.81     34.52      2      3     2+3     2+3      2      2  UNDER (SLO risk)
 2026-11-06 03:00      37.64     42.50      3      3     3+3     3+3      2      2  UNDER (SLO risk)

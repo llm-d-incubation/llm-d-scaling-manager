@@ -1612,7 +1612,7 @@ REFUSED prefill's TTFT (TargetBelowFloor), in 4 buckets: target 0.5 s at or belo
   what to do: The TTFT target is under the TTFT at zero load: no replica count meets it. Raise the TTFT target above the floor in the detail.
   what the plan did: Prefill is not sized: decode is sized alone, on its TPOT target and its knee times headroom.
 
-each hour: a fleet that holds every bucket in it (priced again at each), the busiest bucket's own fleet, the fewest pods it had, and the fleet it had judged whole at each bucket's rate
+each hour: a fleet that holds every bucket in it (priced again at each), the busiest bucket's own fleet, the median pods it had, and the fleet it had judged whole at each bucket's rate
 hour (UTC)        rate mean  rate p95 need P need D busiest  had P  had D
 2026-11-01 21:00       0.73      1.00      1      1     1+1      1      1  ok
 2026-11-01 22:00       6.88     29.68    >=5    >=4     4+2      1      1  UNDER (SLO risk)
