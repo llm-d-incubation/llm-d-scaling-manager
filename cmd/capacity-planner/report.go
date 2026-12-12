@@ -851,7 +851,7 @@ func (r *reporter) evaluateAt(np, nd int, rate float64, words bool) (fleetEval, 
 	}
 	e.decodeHeld = h.rate
 	e.decodeBelowPoint = !dok || h.rate < dk.Value
-	pHeld, pHeldOK := r.prefillHeld(sf, pk, pok)
+	pHeld, pHeldOK := r.prefillHeld(sf, e.prefillKnee)
 	e.prefillBelowPoint = pok && pHeldOK && pHeld.Value < pk.Value
 	e.held, e.heldBinds = e.decodeHeld, roleDecodeWord
 	if pHeldOK && pHeld.Value <= e.decodeHeld {
@@ -938,20 +938,21 @@ func (r *reporter) evaluateAt(np, nd int, rate float64, words bool) (fleetEval, 
 }
 
 // prefillHeld is the knee the prefill side is judged at (fleetEval.held,
-// pOp), pk the prefill knee (ok pok where it prices): with a TTFT target,
+// pOp), pk the prefill knee as the model priced it: with a TTFT target,
 // the TTFT's own knee rate (servedFleet.ttftKnee), the lower of the
 // prefill knee and decode's part of the TTFT, which the planner's fleet
 // limit is headroom times (fleetRate) and the plan's cap reads; else, or
-// where it reads no finite positive rate, pk. Judged at pk where the TTFT's
-// knee is lower, a load the fleet limit refuses read as held. ok is false
-// where neither prices.
-func (r *reporter) prefillHeld(sf *servedFleet, pk whatif.Answer, pok bool) (whatif.Answer, bool) {
+// where it reads no finite positive rate, pk. The rule is
+// whatifapi.HeldPrefillKnee, the one the cap and the fleet limit read.
+// Judged at pk where the TTFT's knee is lower, a load the fleet limit
+// refuses read as held. ok is false where neither prices.
+func (r *reporter) prefillHeld(sf *servedFleet, pk whatif.Result) (whatif.Answer, bool) {
+	k := pk
 	if r.ttft != nil {
-		if k, ok := sf.ttftKnee(r.ttft.Seconds).(whatif.Answer); ok && whatif.FinitePositive(k.Value) {
-			return k, true
-		}
+		k = whatifapi.HeldPrefillKnee(sf.ttftKnee(r.ttft.Seconds), pk)
 	}
-	return pk, pok
+	a, ok := k.(whatif.Answer)
+	return a, ok
 }
 
 // pointLowerBound says k is a prefill knee priced from a lower bound of V_P

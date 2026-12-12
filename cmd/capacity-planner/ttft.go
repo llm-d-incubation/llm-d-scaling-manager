@@ -1985,7 +1985,12 @@ func boundDecode(d whatif.Answer) whatif.Bound {
 // that the refusal it is written as (whatif.RefusalAnswered) is that
 // bound's, in the cap's order: decode's knee held at 0, then the TTFT's,
 // then decode's own rate (atNothing).
-func fleetRate(q ttftQuestion, headroom float64, decode whatif.Result, hold decodeHold, ttft whatif.Result) whatif.Result {
+//
+// The TTFT's knee is read with prefill, the prefill knee, by the rule the
+// plan's cap reads it by (whatifapi.HeldPrefillKnee): where the TTFT's knee
+// reads no finite positive rate, the prefill knee holds the fleet in its
+// place, if it reads one. prefill may be nil: the TTFT's knee alone.
+func fleetRate(q ttftQuestion, headroom float64, decode whatif.Result, hold decodeHold, ttft, prefill whatif.Result) whatif.Result {
 	if hold.refused != nil {
 		// With a TPOT asked or not: decode's rate is read off the point
 		// knee, which holds no fleet the knee itself refuses.
@@ -2003,7 +2008,14 @@ func fleetRate(q ttftQuestion, headroom float64, decode whatif.Result, hold deco
 		rate float64
 		by   whatif.Bound
 	}
-	bounds := []bound{{headroom * t.Basis.TTFT.KneeRate, whatif.BoundOperatingPoint},
+	// knee is the prefill side's knee (whatifapi.HeldPrefillKnee): the
+	// TTFT's, else the prefill knee where that reads a finite positive
+	// rate, else the TTFT's as it stands (0 or NaN, refused below).
+	knee := t.Basis.TTFT.KneeRate
+	if k, ok := whatifapi.HeldPrefillKnee(whatifapi.TTFTKnee(t), prefill).(whatif.Answer); ok && whatif.FinitePositive(k.Value) {
+		knee = k.Value
+	}
+	bounds := []bound{{headroom * knee, whatif.BoundOperatingPoint},
 		{t.Value, boundEndToEnd(q)}}
 	flags := slices.Clone(t.Flags)
 	// band is decode's calibrated band (decodeHold.band), carried with its
@@ -2064,7 +2076,7 @@ func fleetRate(q ttftQuestion, headroom float64, decode whatif.Result, hold deco
 		switch {
 		case holdAtNothing:
 			at = hold.flags
-		case !(headroom*t.Basis.TTFT.KneeRate > 0) || !(t.Value > 0):
+		case !(headroom*knee > 0) || !(t.Value > 0):
 			at = t.Flags
 		case decodePriced:
 			at = d.Flags

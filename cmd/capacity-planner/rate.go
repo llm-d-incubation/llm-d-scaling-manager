@@ -340,11 +340,16 @@ func (a *rateAnswer) priceTTFTRate(t ttftQuestion) []whatif.Result {
 // TPOT asked) and the prefill role's, spanned over the prefill role's corners.
 func (a *rateAnswer) fleetAt(t ttftQuestion, headroom float64, decode whatif.Result, corners []whatif.Result) whatif.Result {
 	hold := a.fleetHold()
+	// The prefill knee, read with the TTFT's knee at the point
+	// (whatifapi.HeldPrefillKnee), as the plan's cap reads it. A corner of
+	// the span is priced at another V_P or f, whose prefill knee is not
+	// the point's: it reads its own TTFT knee alone, as before.
+	prefill := a.fleet.knee()
 	spans := make([]whatif.Result, len(corners))
 	for i, c := range corners {
-		spans[i] = fleetRate(t, headroom, decode, hold, c)
+		spans[i] = fleetRate(t, headroom, decode, hold, c, nil)
 	}
-	return withSpan(fleetRate(t, headroom, decode, hold, a.ttft), spans)
+	return withSpan(fleetRate(t, headroom, decode, hold, a.ttft, prefill), spans)
 }
 
 // decodeHold is the rate decode's knee holds a fleet under where no TPOT is

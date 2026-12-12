@@ -350,14 +350,18 @@ var zeroPrefill = []whatif.Flag{"UnvalidatedTTFT", "AnsweredRefusal", "RefusedNo
 
 // agreeSides are the prefill sides: a knee at 20 r/s, the TTFT's knee at
 // the same rate or at 25, and a knee answered at 0, at NaN, and at 0 for
-// no refusal, the TTFT's knee with it.
+// no refusal, the TTFT's knee with it; and the TTFT's knee at 0 and at NaN
+// beside a prefill knee at 20, which both sides read in its place
+// (whatifapi.HeldPrefillKnee).
 func agreeSides() map[string]agreeSide {
 	return map[string]agreeSide{
-		"prefill 20":               {agreeTTFT(20), whatif.Answer{Value: 20}},
-		"prefill 20, TTFT knee 25": {agreeTTFT(25), whatif.Answer{Value: 20}},
-		"prefill answered at 0":    {agreeTTFT(0, zeroPrefill...), whatif.Answer{Value: 0, Flags: zeroPrefill}},
-		"prefill NaN":              {agreeTTFT(math.NaN()), whatif.Answer{Value: math.NaN()}},
-		"prefill at 0":             {agreeTTFT(0), whatif.Answer{Value: 0}},
+		"TTFT knee 0, prefill 20":   {agreeTTFT(0), whatif.Answer{Value: 20}},
+		"TTFT knee NaN, prefill 20": {agreeTTFT(math.NaN()), whatif.Answer{Value: 20}},
+		"prefill 20":                {agreeTTFT(20), whatif.Answer{Value: 20}},
+		"prefill 20, TTFT knee 25":  {agreeTTFT(25), whatif.Answer{Value: 20}},
+		"prefill answered at 0":     {agreeTTFT(0, zeroPrefill...), whatif.Answer{Value: 0, Flags: zeroPrefill}},
+		"prefill NaN":               {agreeTTFT(math.NaN()), whatif.Answer{Value: math.NaN()}},
+		"prefill at 0":              {agreeTTFT(0), whatif.Answer{Value: 0}},
 	}
 }
 
@@ -383,7 +387,7 @@ func agreeTPOTs() map[string]whatif.Result {
 // decode rate, at headroom 0.85.
 func agreeAt(knee whatif.Result, served float64, always bool, p agreeSide, tpot whatif.Result) (limit, capFig whatifapi.Figure) {
 	const headroom = 0.85
-	limit = whatifapi.FleetLimitFigure(fleetRate(ttftQuestion{q: 0.95}, headroom, agreeDecode(knee, tpot), kneeHold(knee, served, always), p.ttft))
+	limit = whatifapi.FleetLimitFigure(fleetRate(ttftQuestion{q: 0.95}, headroom, agreeDecode(knee, tpot), kneeHold(knee, served, always), p.ttft, p.prefill))
 	capFig = whatifapi.OperatingCap(whatifapi.CapInput{Prefill: p.prefill, TTFT: p.ttft, PrefillRole: true, DecodeKnee: knee,
 		Decode: whatif.KneeEdge(knee, served, always), TPOTAsked: tpot != nil}, headroom)
 	return limit, capFig
@@ -531,6 +535,11 @@ func TestFleetLimitAndPlanCapByHand(t *testing.T) {
 		// fleet there before the TPOT answered at 0.
 		{name: "prefill at nothing", knee: "known, binding", always: true, side: "prefill answered at 0", tpot: "TPOT answered at 0",
 			capWhy: string(whatif.NoPrefillCapacity), limitWhy: string(whatif.NoPrefillCapacity)},
+		// The TTFT's knee at 0 or NaN beside a prefill knee at 20: both
+		// read the prefill knee, 0.85 x 20. The cap refused it and the
+		// fleet limit read 0 or no rate, while the report judged at 20.
+		{name: "TTFT knee 0", knee: "known, not binding", side: "TTFT knee 0, prefill 20", tpot: "no TPOT", capV: 17, limitV: 17},
+		{name: "TTFT knee NaN", knee: "known, not binding", side: "TTFT knee NaN, prefill 20", tpot: "no TPOT", capV: 17, limitV: 17},
 		// A prefill knee at no rate: NoCapacity on both sides.
 		{name: "prefill NaN", knee: "known, binding", side: "prefill NaN", tpot: "no TPOT",
 			capWhy: string(whatif.NoCapacity), limitWhy: string(whatif.NoCapacity)},
@@ -585,7 +594,7 @@ func TestAlwaysAnsweredFleetIsHeldAtTheCap(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			ttft := whatif.Answer{Value: c.ttftRate, Basis: whatif.Basis{TTFT: &whatif.TTFTBasis{KneeRate: c.ttftKn}}}
 			hold := kneeHold(pinned, c.served, true)
-			r := fleetRate(ttftQuestion{q: 0.95}, headroom, pinned, hold, ttft)
+			r := fleetRate(ttftQuestion{q: 0.95}, headroom, pinned, hold, ttft, nil)
 			require.IsType(t, whatif.Unanswerable{}, r, "no TPOT asked, the knee refused: the fleet's rate is its refusal")
 			limit := whatifapi.FleetLimitFigure(answeredFleet(r, ttft, pinned, hold, headroom))
 			planKnee := whatif.AnswerRefused(pinned, 0, false)
@@ -636,7 +645,7 @@ func TestFleetRateRefusesABoundAtNoRate(t *testing.T) {
 		"every bound infinite":              {ttft(inf, inf), nil, decodeHold{}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			r := fleetRate(q, 0.85, c.decode, c.hold, c.ttft)
+			r := fleetRate(q, 0.85, c.decode, c.hold, c.ttft, nil)
 			u, ok := r.(whatif.Unanswerable)
 			require.True(t, ok, "%+v", r)
 			assert.Equal(t, whatif.NoCapacity, u.Reason)

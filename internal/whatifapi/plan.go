@@ -340,12 +340,26 @@ func (cs *curveSet) capPrefillRefusal() (whatif.Unanswerable, bool) {
 // capPrefill is the knee the cap reads on the prefill side: the TTFT's own
 // knee rate (ttftKnee), the lower of the prefill knee and decode's part of
 // the TTFT, which the planner's fleet limit is headroom times (fleetRate);
-// the prefill knee where the plan's TTFT rate carries none.
+// the prefill knee where the plan's TTFT rate carries none, or one at no
+// finite positive rate (HeldPrefillKnee).
 func (cs *curveSet) capPrefill() whatif.Result {
-	if cs.ttftKnee != nil {
-		return cs.ttftKnee
+	return HeldPrefillKnee(cs.ttftKnee, cs.prefillKnee)
+}
+
+// HeldPrefillKnee is the knee the prefill side holds a fleet under, off
+// ttft, the TTFT's own knee rate (TTFTKnee), and prefill, the prefill knee:
+// ttft where it is an answer at a finite positive rate, else prefill. A
+// TTFT knee at 0 or NaN, or none, says nothing of the rate the prefill side
+// holds, and the prefill knee is read in its place.
+//
+// It is the one rule the plan's cap (capPrefill), the capacity planner's
+// fleet limit (fleetRate) and its report (prefillHeld) read the prefill
+// side by, so that none refuses a cap another prices.
+func HeldPrefillKnee(ttft, prefill whatif.Result) whatif.Result {
+	if a, ok := ttft.(whatif.Answer); ok && whatif.FinitePositive(a.Value) {
+		return a
 	}
-	return cs.prefillKnee
+	return prefill
 }
 
 // TTFTKnee is the TTFT's own knee rate off r, a TTFT rate answer

@@ -1000,7 +1000,7 @@ func (sf *servedFleet) PlainLimits(ttftSeconds, tpotSeconds, headroom float64) (
 	decode = sf.pv.answerRate(sf.decodeRate(tpotSeconds, headroom))
 	prefill = sf.plainPrefill(ttftSeconds)
 	a := rateAnswer{pv: sf.pv, fleet: sf.pf, result: decode, ttft: prefill}
-	return decode, prefill, a.answerFleet(fleetRate(t, headroom, decode, a.fleetHold(), prefill), decode, headroom)
+	return decode, prefill, a.answerFleet(fleetRate(t, headroom, decode, a.fleetHold(), prefill, sf.pf.knee()), decode, headroom)
 }
 
 // plainPrefill is PlainLimits' prefill rate at ttftSeconds: RateForTTFT on
