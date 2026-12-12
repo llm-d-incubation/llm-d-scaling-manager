@@ -341,6 +341,13 @@ function dayNeededText(n, agg) {
   return n.atLeast ? `at least ${n.prefill} prefill, ${n.decode} decode (prefill not sized in some buckets)` : `${n.prefill} prefill, ${n.decode} decode`;
 }
 
+// dayTPOTScaledText is a bucket's TPOT scale (DayBucket.tpotScaled) in
+// words: how much longer decode's steps were priced, and at what count.
+function dayTPOTScaledText(s) {
+  return `decode steps priced ${dayFmt(s.scale)} times the line's, so ${s.decode} decode replicas read the ` +
+    `${s.statistic} TPOT measured here, ${dayFmt(1000 * s.measured)} ms`;
+}
+
 // dayTip is the tooltip of a bucket: every value at that time, as rows of
 // plain text.
 function dayTip(plan, b) {
@@ -363,6 +370,7 @@ function dayTip(plan, b) {
   if (b.trust) row("self-check", b.trust);
   if (b.unmet) row("beyond the bound", `${b.unmetRole || "fleet"}: ${b.unmet.reason}`);
   if (b.shape && b.shape.promptTokens != null) row("prompt, output", `${b.shape.promptTokens.toFixed(0)}, ${b.shape.outputTokens != null ? b.shape.outputTokens.toFixed(0) : "-"} tokens (${b.shape.source})`);
+  if (b.tpotScaled) row("TPOT held to measured", dayTPOTScaledText(b.tpotScaled));
   if (b.flags && b.flags.length) row("flags", b.flags.map(f => f === "Extrapolated" ? "EXTRAPOLATED" : f).join(", "));
   return {title: dayClock(dayTime(b.start), daySpansDays(plan)) + " to " + dayClock(dayTime(b.start) + plan.step, false) + " UTC", rows};
 }

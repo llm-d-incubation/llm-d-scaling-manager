@@ -197,6 +197,13 @@ const (
 	// (Knobs.DecodeServed): figures past the knee decode's line reads on
 	// its own carry whatif.DecodeServedFloor.
 	FlagDecodeServedFloor = "DecodeServedFloor"
+	// FlagTPOTScaled is a bucket whose decode steps are held to the TPOT
+	// it measured (Knobs.TPOTScale): DayBucket.TPOTScaled says by how much
+	// and at what decode count the scale was solved. Unflagged, a bucket
+	// scaled to its own measurement read like one priced on the line, and
+	// a plan's needed decode moved 3 to 21 between adjacent buckets with
+	// nothing on the page to say why.
+	FlagTPOTScaled = "TPOTScaled"
 	// FlagMeasuredTTFTOverTarget is a bucket the model would call over
 	// (a replica to spare) whose TTFT, as the router measured it in the
 	// bucket, was over its target: it is given no verdict, since a fleet
@@ -531,6 +538,9 @@ type DayBucket struct {
 	// bucket's last cycle, whose window covers it); absent with no router
 	// histogram, too few requests to read the statistic, or no TTFT target.
 	MeasuredTTFT *float64 `json:"measuredTTFT,omitempty"`
+	// TPOTScaled is, on a bucket flagged FlagTPOTScaled, the scale decode's
+	// steps were held to and where it was solved; absent otherwise.
+	TPOTScaled *TPOTScaled `json:"tpotScaled,omitempty"`
 	// Trust is what the source's self-check says of Verdict, as a
 	// report's verdict's: "not trusted: ..." when the verdict rests on
 	// figures it found inconsistent (the day plan then exits
@@ -539,6 +549,17 @@ type DayBucket struct {
 	// otherwise (JudgeTrust).
 	Trust string   `json:"trust,omitempty"`
 	Flags []string `json:"flags,omitempty"`
+}
+
+// TPOTScaled is the scale a bucket's decode steps were held to
+// (Knobs.TPOTScale, bucketTPOTScale): Scale times as long as the line
+// prices them, solved so the model's TPOT at the Decode replicas that ran
+// in the bucket, at its rate, is the Measured TPOT at Statistic.
+type TPOTScaled struct {
+	Scale     float64 `json:"scale"`
+	Decode    int     `json:"decode"`
+	Measured  float64 `json:"measured"`
+	Statistic string  `json:"statistic"`
 }
 
 // DayHour is one hour of buckets, for a table: its rate over every cycle,
@@ -2084,6 +2105,14 @@ func (q *dayQuestion) plan(ctx context.Context) (*DayPlanResponse, error) {
 			db.Flags = appendNew(db.Flags, f)
 		}
 		k, anchor := q.bucketHeld(k, b.samples, lat, r.Mean, db.MeasuredTTFT, models)
+		if s := anchor.tpotScale; s > 0 && s != 1 {
+			// Held to its measured TPOT: say so, with the scale and the
+			// decode count it was solved at.
+			m := q.measuredTPOT(b.samples, lat)
+			db.TPOTScaled = &TPOTScaled{Scale: s, Decode: actualOf(b.samples).Decode, Measured: m.seconds,
+				Statistic: statisticName(m.statistic)}
+			db.Flags = appendNew(db.Flags, FlagTPOTScaled)
+		}
 		if anchor.served.Replicas > 0 {
 			db.Flags = appendNew(db.Flags, FlagDecodeServedFloor)
 		}

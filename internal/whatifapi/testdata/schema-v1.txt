@@ -1233,6 +1233,11 @@ dayPlan.buckets[].sizedFor string
 dayPlan.buckets[].sizedRate number
 dayPlan.buckets[].start string
 dayPlan.buckets[].status string
+dayPlan.buckets[].tpotScaled object
+dayPlan.buckets[].tpotScaled.decode number
+dayPlan.buckets[].tpotScaled.measured number
+dayPlan.buckets[].tpotScaled.scale number
+dayPlan.buckets[].tpotScaled.statistic string
 dayPlan.buckets[].trust string
 dayPlan.buckets[].unmet Refusal
 dayPlan.buckets[].unmetRole string

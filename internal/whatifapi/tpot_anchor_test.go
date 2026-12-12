@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -277,4 +278,44 @@ func TestBucketTPOTScale_AtTheUpperSideOfAJump(t *testing.T) {
 	// From 10.5 to 15.75 ms: the upper side reads 43% over 11 ms.
 	s, _ = scale(1.5, 0.011)
 	assert.Zero(t, s, "a jump past the measurement by more than a tenth holds no scale")
+}
+
+// A bucket held to its own measured TPOT says so (audit row 3): flagged
+// TPOTScaled, with the scale and the decode count it was solved at, the
+// count that ran in it. The negative control is the parent, where nothing
+// marked the scale: a live plan's needed decode read 3 to 4 in some
+// buckets and 16 to 21 in their neighbours at the same rate, with no flag
+// to say which were held to a measurement.
+func TestDayPlan_AScaledBucketSaysByHowMuchAndWhere(t *testing.T) {
+	s, e := mainEntry(t, false)
+	for i := range e.latency {
+		if l := e.latency[i].Router; l != nil {
+			c := *l
+			c.TPOTCountRate = max(c.TTFTCountRate, 1)
+			c.TPOTSumRate = c.TPOTCountRate * 0.01 * (1 + float64(i)/float64(len(e.latency)))
+			e.latency[i].Router = &c
+		}
+	}
+	s.resolver.(*stubResolver).scaledSteps = true
+	body, err := s.dayPlan(context.Background(), DayPlanRequest{InputsID: e.id,
+		SLO: &SLORequest{TTFT: &Objective{Statistic: "mean", Target: f64(3)}, TPOT: &Objective{Statistic: "mean", Target: f64(0.02)}}})
+	require.NoError(t, err)
+	var out DayPlanResponse
+	require.NoError(t, json.Unmarshal(body, &out))
+	scaled := 0
+	for _, b := range out.Buckets {
+		flagged := slices.Contains(b.Flags, FlagTPOTScaled)
+		assert.Equal(t, flagged, b.TPOTScaled != nil, "bucket %s: the flag and its figures go together", b.Start)
+		if b.TPOTScaled == nil {
+			continue
+		}
+		scaled++
+		require.NotNil(t, b.Actual, b.Start)
+		assert.Equal(t, b.Actual.Decode, b.TPOTScaled.Decode, "bucket %s: solved at the decode count that ran", b.Start)
+		assert.Positive(t, b.TPOTScaled.Scale)
+		assert.NotEqual(t, 1.0, b.TPOTScaled.Scale)
+		assert.Positive(t, b.TPOTScaled.Measured)
+		assert.Equal(t, "mean", b.TPOTScaled.Statistic)
+	}
+	require.Positive(t, scaled, "the rising TPOT scales some bucket")
 }

@@ -213,6 +213,14 @@ try {
   delete mb.verdict;
   delete mb.scope;
   mb.flags = (mb.flags || []).concat("MeasuredTTFTOverTarget");
+  // A bucket held to its measured TPOT says by how much and at what count
+  // (DayBucket.tpotScaled): unsaid, needed decode moved 3 to 21 between
+  // neighbours with nothing to say why.
+  const scaledB = Object.assign(copy(mb), {tpotScaled: {scale: 0.82, decode: 10, measured: 0.0109, statistic: "mean"}});
+  const scaledRow = dayTip(missed, scaledB).rows.find(r => r[0] === "TPOT held to measured");
+  check("a scaled bucket's tip says the scale and the count", !!scaledRow && scaledRow[1] ===
+    "decode steps priced 0.82 times the line's, so 10 decode replicas read the mean TPOT measured here, 10.9 ms", JSON.stringify(scaledRow));
+  check("an unscaled bucket's tip says nothing of it", !dayTip(missed, mb).rows.some(r => r[0] === "TPOT held to measured"));
   check("a whole fleet's over withheld on a measured TTFT miss says so", dayTip(missed, mb).rows.some(r => r[0] === "verdict" && r[1] === "not judged: measured TTFT over target"));
   check("the summary leads with the measured TTFT misses, as risk", /^SLO risk: measured TTFT p95 was over 0\.19 s in every interval measured \(prefill not sized\)\.$/.test(daySummaryText(half)[0]),
     daySummaryText(half).join(" | "));
