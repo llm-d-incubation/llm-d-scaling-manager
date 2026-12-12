@@ -75,17 +75,7 @@ func priceCurves(ctx context.Context, fl Fleet, tpotAsked, prefillRole bool) (*c
 		}
 	}
 	cs.decode = fl.DecodeHold()
-	switch {
-	case !cs.decodeHolds():
-		// No rate to hold the fleet under: the knee's refusal stands, or
-		// it is held as refused with nothing served. The fleet's limit
-		// never reads decode's point: neither does the cap.
-		cs.capRefused = cs.decodeRefusal()
-	case prefillRole:
-		if u, ok := cs.prefillRefusal(); ok {
-			cs.capRefused = u
-		}
-	}
+	cs.capRefused = cs.capRefusal(prefillRole)
 	cs.ttft, cs.tpot = []Point{}, []Point{}
 	if !cs.kneeOK {
 		cs.ttftFloor = noFloor(cs.prefillKnee)
@@ -204,6 +194,57 @@ func (cs *curveSet) capKnee() (k float64, fromDecode, ok bool) {
 	return k, false, ok
 }
 
+// capRefusal is the knee refusal that leaves no operating-point cap
+// (curveSet.capRefused), nil where the cap prices. prefillRole is false for
+// a source with no prefill variant: its prefill knee is absent, not
+// refused, and the cap is decode's alone.
+func (cs *curveSet) capRefusal(prefillRole bool) whatif.Result {
+	if !cs.decodeHolds() {
+		// No rate to hold the fleet under: the knee's refusal stands, or
+		// it is held as refused with nothing served. The fleet's limit
+		// never reads decode's point: neither does the cap.
+		return cs.decodeRefusal()
+	}
+	if u, ok := cs.prefillRefusal(); prefillRole && ok {
+		return u
+	}
+	return nil
+}
+
+// operatingCap is the cap at headroom: headroom times the cap's knee
+// (capKnee) with decode's flags (capFlags), or the refusal that leaves
+// none.
+func (cs *curveSet) operatingCap(headroom float64) Figure {
+	k, _, ok := cs.capKnee()
+	switch {
+	case cs.capRefused != nil:
+		return noFloor(cs.capRefused)
+	case ok:
+		return Figure{Value: ptr(headroom * k), Unit: unitRate, Flags: cs.capFlags()}
+	}
+	return noFloor(cs.prefillKnee)
+}
+
+// OperatingCap is the plan's operating-point cap at headroom
+// (Markers.OperatingCap) on a fleet whose prefill knee is prefill
+// (prefillRole false where the source has no prefill variant) and whose
+// decode knee holds the fleet by decode (Fleet.DecodeHold): the cap a plan
+// writes, from those alone. It is the panel's side of the agreement with
+// the capacity planner's fleet limit (FleetLimitFigure), which the
+// planner checks against its own.
+func OperatingCap(prefill whatif.Result, prefillRole bool, decode whatif.KneeReading, headroom float64) Figure {
+	cs := &curveSet{prefillKnee: prefill, decode: decode}
+	cs.capRefused = cs.capRefusal(prefillRole)
+	return cs.operatingCap(headroom)
+}
+
+// FleetLimitFigure is a fleet's limit r as a plan writes it
+// (Limits.Fleet): a limit always answer gave at no finite positive rate is
+// written as the refusal it stands in for (refusedLimit).
+func FleetLimitFigure(r whatif.Result) Figure {
+	return figureOf(refusedLimit(r), unitRate, false)
+}
+
 // prefillRefusal is the prefill knee's refusal where it gives no finite
 // positive rate: its own, or for an answer at none (0 in place of a
 // refusal with always answer on, or NaN) the refusal it stands for
@@ -265,17 +306,8 @@ func (cs *curveSet) markers(headroom float64) Markers {
 		pk = noFloor(u)
 	}
 	m.PrefillKnee, m.DecodeKnee = &pk, &dk
-	k, _, capOK := cs.capKnee()
-	switch {
-	case cs.capRefused != nil:
-		c := noFloor(cs.capRefused)
-		m.OperatingCap = &c
-	case capOK:
-		m.OperatingCap = &Figure{Value: ptr(headroom * k), Unit: unitRate, Flags: cs.capFlags()}
-	default:
-		c := noFloor(cs.prefillKnee)
-		m.OperatingCap = &c
-	}
+	c := cs.operatingCap(headroom)
+	m.OperatingCap = &c
 	switch v := cs.onsets.(type) {
 	case whatif.Onsets:
 		m.Onsets = &Onsets{Prefill: ptr(v.Prefill), Decode: ptr(v.Decode)}

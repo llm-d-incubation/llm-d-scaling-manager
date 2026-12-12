@@ -300,3 +300,57 @@ func TestFleetLimitPricesAMissingDecodeLineOnTheClassPrior(t *testing.T) {
 	assert.Contains(t, plan.Limits.Fleet.Flags, string(whatif.DecodeEngineMeasured))
 	assert.NotNil(t, plan.Limits.Prefill.Value)
 }
+
+// The planner's fleet limit and the plan's operating-point cap read
+// decode's knee by one rule and agree on every knee: fed the same knee, the
+// same served rate and the same always-answer switch, the fleet limit
+// where the cap binds (no TPOT asked, the TTFT's end-to-end rate far
+// above) is the cap's value with the same AnsweredRefusal flag, or both are
+// refused for the same reason, the limit as the plan writes it
+// (whatifapi.FleetLimitFigure). Prefill's knee 20 r/s, headroom 0.85,
+// decode's served rate 15 r/s where one is served.
+func TestFleetLimitAndPlanCapAgreeOnEveryKnee(t *testing.T) {
+	const headroom, prefill, served = 0.85, 20.0, 15.0
+	q := ttftQuestion{q: 0.95}
+	ttft := whatif.Answer{Value: 1000, Basis: whatif.Basis{TTFT: &whatif.TTFTBasis{KneeRate: prefill}}}
+	pinned := whatif.Unanswerable{Reason: whatif.PinnedDefaultB, Flags: []whatif.Flag{whatif.BelowFittedBand}}
+	knees := map[string]whatif.Result{
+		"known, binding":     whatif.Answer{Value: 12, Band: &whatif.Interval{Lo: 8, Hi: 14}, Flags: []whatif.Flag{whatif.DecodeClassPrior}},
+		"known, not binding": whatif.Answer{Value: 40, Flags: []whatif.Flag{whatif.DecodeClassPrior}},
+		"refused":            pinned,
+		"answered refusal": whatif.Answer{Value: 0, Band: &whatif.Interval{},
+			Flags: []whatif.Flag{"BelowFittedBand", "AnsweredRefusal", "RefusedPinnedDefaultB", "NothingKnown"}},
+		"band from 0":      whatif.Answer{Value: 12, Band: &whatif.Interval{Lo: 0, Hi: 14}},
+		"band from NaN":    whatif.Answer{Value: 12, Band: &whatif.Interval{Lo: math.NaN(), Hi: 14}},
+		"band from +Inf":   whatif.Answer{Value: 12, Band: &whatif.Interval{Lo: math.Inf(1), Hi: math.Inf(1)}},
+		"point NaN":        whatif.Answer{Value: math.NaN(), Band: &whatif.Interval{Lo: 8, Hi: 14}},
+		"point 0":          whatif.Answer{Value: 0},
+		"a refusal stands": whatif.Unanswerable{Reason: whatif.InvalidInput},
+		"no knee":          nil,
+	}
+	for name, knee := range knees {
+		for _, sv := range []float64{0, served, 100} {
+			for _, always := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s, served %g, always answer %t", name, sv, always), func(t *testing.T) {
+					reading := whatif.KneeEdge(knee, sv, always)
+					fleet := fleetRate(q, headroom, nil, kneeHold(knee, sv, always), ttft)
+					limit := whatifapi.FleetLimitFigure(fleet)
+					capFig := whatifapi.OperatingCap(whatif.Answer{Value: prefill}, true, reading, headroom)
+					if capFig.Refused != nil {
+						require.NotNil(t, limit.Refused, "the cap is refused %s, the fleet limit is %v", capFig.Refused.Reason, limit.Value)
+						assert.Equal(t, capFig.Refused.Reason, limit.Refused.Reason)
+						assert.Nil(t, limit.Value)
+						return
+					}
+					require.NotNil(t, capFig.Value)
+					require.NotNil(t, limit.Value, "the cap is %g, the fleet limit refused %+v", *capFig.Value, limit.Refused)
+					assert.InDelta(t, *capFig.Value, *limit.Value, 1e-12)
+					assert.Equal(t, slices.Contains(limit.Flags, string(whatif.AnsweredRefusal)), slices.Contains(capFig.Flags, string(whatif.AnsweredRefusal)),
+						"AnsweredRefusal: fleet %v, cap %v", limit.Flags, capFig.Flags)
+					assert.Equal(t, slices.Contains(limit.Flags, string(whatif.DecodeClassPrior)), slices.Contains(capFig.Flags, string(whatif.DecodeClassPrior)),
+						"DecodeClassPrior: fleet %v, cap %v", limit.Flags, capFig.Flags)
+				})
+			}
+		}
+	}
+}
