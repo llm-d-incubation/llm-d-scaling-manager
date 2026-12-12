@@ -34,14 +34,14 @@ const liveFallbackRate = 5.7
 // A replica running more sequences steps slower: above the fewest sequences
 // the floor was read at, the mean TPOT rises with them as the engines' own
 // floors by count do where those read above the lowest-count floor, so it
-// rises as the fleet shrinks, up to the line at the band's bottom and the
-// floor by count at the most sequences read. The
-// negative control
-// is the floor held at the lowest-count reading above those sequences, as
-// before: every fleet of 3 to 10 replicas read 10.41 ms, and a TPOT target
-// the 11 replicas that ran met was met by 4.
+// rises as the fleet shrinks, and past the most sequences read it is
+// carried on at the line's slope (floorFill), never held at the line at
+// the band's bottom. The negative control is the floor held at the
+// lowest-count reading above those sequences, as before: every fleet of 3
+// to 10 replicas read 10.41 ms, and a TPOT target the 11 replicas that ran
+// met was met by 4.
 func TestMeanTPOTRisesWithTheCountAboveTheFloorsLeast(t *testing.T) {
-	prev, prevSeqs := 0.0, 0.0
+	prev := 0.0
 	for n := 11; n >= 3; n-- {
 		d := liveFallbackDecode(n)
 		k, ok := FillAtRate(d, liveFallbackRate).(Answer)
@@ -49,21 +49,23 @@ func TestMeanTPOTRisesWithTheCountAboveTheFloorsLeast(t *testing.T) {
 			t.Fatalf("%d replicas: no fill at %g r/s", n, liveFallbackRate)
 		}
 		got := d.MeanTPOT(k.Value)
-		seqs := CappedSequences(d.seenFill(k.Value), d.CapacityTokens, d.KVPerRequest, float64(d.ReplicaCap))
+		seen := d.seenFill(k.Value)
+		seqs := CappedSequences(seen, d.CapacityTokens, d.KVPerRequest, float64(d.ReplicaCap))
 		m := d.BelowBand.ByCount
-		byCount := m.A*min(seqs, d.BelowBand.MostSequences) + m.B
+		most := d.BelowBand.MostSequences
+		byCount := m.A*min(seqs, most) + m.B
 		rises := seqs >= d.BelowBand.LeastSequences && byCount > d.BelowBand.LeastITL
-		// Past the most sequences read the floor is held flat (the test below).
-		flat := prevSeqs > d.BelowBand.MostSequences
-		if n < 11 && (got < prev || rises && !flat && !(got > prev)) {
+		if n < 11 && (got < prev || rises && !(got > prev)) {
 			t.Errorf("%d replicas (%.2f sequences each): mean TPOT %.4f ms, %.4f ms at one more", n, seqs, 1000*got, 1000*prev)
 		}
-		// The floor is read no higher than the line at the band's bottom.
-		top := d.Line.A*d.Band.Lo + d.Line.B
-		if want := min(byCount, top); rises && math.Abs(got-want) > 1e-9 {
-			t.Errorf("%d replicas (%.2f sequences each): mean TPOT %.4f ms, want the floor by count %.4f ms", n, seqs, 1000*got, 1000*want)
+		want := byCount
+		if seqs > most {
+			want += d.Line.A * (seen - most*d.KVPerRequest/d.CapacityTokens)
 		}
-		prev, prevSeqs = got, seqs
+		if want = max(want, d.Line.A*seen+d.Line.B); rises && math.Abs(got-want) > 1e-9 {
+			t.Errorf("%d replicas (%.2f sequences each): mean TPOT %.4f ms, want the floor by count carried on %.4f ms", n, seqs, 1000*got, 1000*want)
+		}
+		prev = got
 	}
 }
 
@@ -87,12 +89,14 @@ func TestRateForTPOTReadsTheFloorAboveTheFloorsLeast(t *testing.T) {
 }
 
 // The floor by count is a line through floors read between the fewest and
-// the most sequences a replica ran: past the most it is read at the most,
-// held flat, never extrapolated up to the line at the band's bottom, and
-// with the most unknown it raises nothing above LeastITL. The negative
-// control is the floor by count read at any count: a fleet whose replicas
-// each run more than any reading did prices the extrapolated line.
-func TestMeanTPOTHoldsTheFloorByCountAboveTheMostSequences(t *testing.T) {
+// the most sequences a replica ran: past the most it is read at the most
+// and carried on at the decode line's slope, by the fill the sequences
+// past the most hold, never up the floors' own line (which says nothing of
+// a count no reading ran) and never held flat; with the most unknown it
+// raises nothing above LeastITL. Held flat, every fleet whose replicas each
+// ran past the most read one TPOT, and a p90 TPOT target 0.5 ms looser
+// needed 3 replicas fewer (TestTPOTTargetSweep_NeededDecodeFallsSmoothly).
+func TestMeanTPOTCarriesTheFloorByCountPastTheMostSequences(t *testing.T) {
 	m := liveFallbackDecode(11).BelowBand.ByCount
 	for n := 10; n >= 3; n-- {
 		d := liveFallbackDecode(n)
@@ -100,15 +104,21 @@ func TestMeanTPOTHoldsTheFloorByCountAboveTheMostSequences(t *testing.T) {
 		if !ok {
 			t.Fatalf("%d replicas: no fill at %g r/s", n, liveFallbackRate)
 		}
-		seqs := CappedSequences(d.seenFill(k.Value), d.CapacityTokens, d.KVPerRequest, float64(d.ReplicaCap))
+		seen := d.seenFill(k.Value)
+		seqs := CappedSequences(seen, d.CapacityTokens, d.KVPerRequest, float64(d.ReplicaCap))
 		most := (d.BelowBand.LeastSequences + seqs) / 2
 		if !(m.A*most+m.B > d.BelowBand.LeastITL) {
 			continue
 		}
 		d.BelowBand.MostSequences = most
-		if got, want := d.MeanTPOT(k.Value), m.A*most+m.B; math.Abs(got-want) > 1e-9 {
-			t.Errorf("%d replicas (%.2f sequences each, most read %.2f): mean TPOT %.4f ms, want the floor by count at the most, %.4f ms",
+		carried := m.A*most + m.B + d.Line.A*(seen-most*d.KVPerRequest/d.CapacityTokens)
+		if got, want := d.MeanTPOT(k.Value), max(carried, d.Line.A*seen+d.Line.B); math.Abs(got-want) > 1e-9 {
+			t.Errorf("%d replicas (%.2f sequences each, most read %.2f): mean TPOT %.4f ms, want the floor by count at the most carried on, %.4f ms",
 				n, seqs, most, 1000*got, 1000*want)
+		}
+		if held := m.A*most + m.B; !(d.MeanTPOT(k.Value) > held) {
+			t.Errorf("%d replicas (%.2f sequences each, most read %.2f): mean TPOT %.4f ms, held at the floor by count at the most, %.4f ms",
+				n, seqs, most, 1000*d.MeanTPOT(k.Value), 1000*held)
 		}
 		d.BelowBand.MostSequences = 0
 		if got, want := d.MeanTPOT(k.Value), d.BelowBand.LeastITL; math.Abs(got-want) > 1e-9 {

@@ -185,11 +185,11 @@ type BelowBand struct {
 	// holds the figure up: a TPOT the line reads above it is the line's.
 	LeastSequences float64
 	// MostSequences is the most sequences a replica ran in those readings:
-	// ByCount is read between the two, and above MostSequences it is read at
-	// MostSequences, held flat as LeastITL is above the fewest, for a line
-	// through floors does not say how a replica steps at a count no reading
-	// ran. 0 is unknown, and ByCount then raises no floor above
-	// LeastSequences.
+	// ByCount is read between the two; past MostSequences it is read at
+	// MostSequences and carried on at the decode line's slope (floorFill),
+	// for a line through floors does not say how a replica steps at a count
+	// no reading ran, and held flat there every count past it read one TPOT.
+	// 0 is unknown, and ByCount then raises no floor above LeastSequences.
 	MostSequences float64
 	ByCount       itl.Model
 }
@@ -344,10 +344,10 @@ func (d Decode) lowestFill() float64 {
 // floor kept by count (BelowBand.ByCount) at k's own sequences where that
 // floor reads above LeastITL: a replica running more sequences steps
 // slower, and the engines' own floors by count say by how much, so the
-// floor rises with the count, never above the line at the band's bottom
-// (LowestFill). The floor by count is read no higher than the most
-// sequences its readings ran (BelowBand.MostSequences) and held flat above
-// them; with that count unknown it raises nothing. Under them it is LowestFill at the floor kept by count at
+// floor rises with the count, past the band's bottom where the floors say
+// so, and past the most sequences its readings ran
+// (BelowBand.MostSequences) at the decode line's slope (floorFill); with
+// that count unknown it raises nothing. Under them it is LowestFill at the floor kept by count at
 // k's own sequences, never above LeastITL; a floor by count that reads no
 // positive ITL there holds nothing up, and the line is read from its
 // intercept, fill 0, as it is under any floor below B. extrapolated
@@ -363,7 +363,7 @@ func (d Decode) lowestFillAt(k float64) (fill float64, extrapolated bool) {
 	if !(n < least) {
 		if m, most := d.BelowBand.ByCount, d.BelowBand.MostSequences; itl.ValidModel(m.A, m.B) && most > 0 && Finite(most) {
 			if f := m.A*min(n, most) + m.B; Finite(f) && f > d.BelowBand.LeastITL {
-				return LowestFill(d.Band, d.Tier, d.Line, f), false
+				return d.floorFill(f, k, n, most), false
 			}
 		}
 		return d.lowestFill(), false
@@ -377,6 +377,32 @@ func (d Decode) lowestFillAt(k float64) (fill float64, extrapolated bool) {
 		floor = min(floor, f)
 	}
 	return LowestFill(d.Band, d.Tier, d.Line, floor), true
+}
+
+// floorFill is the fill d's line is read at for the floor kept by count, f
+// (ByCount read at k's own n sequences, or at the most sequences its
+// readings ran where n is past them): the fill the line reaches f at,
+// (f - B) / A, and past the most sequences that fill moved up by the fill
+// the sequences past them hold, k less the fill the most hold. The floor's
+// own line is not read past the counts its readings ran; the decode line,
+// fitted over every reading, carries the floor on from there, so a replica
+// running more sequences than any reading did steps slower by the line's
+// slope. Neither is held at the band's bottom (LowestFill): the floor kept
+// by count is what the engines were seen to step at, and where it reads
+// above the line at the band's bottom the line under-reads there.
+//
+// Held at the most sequences and at the band's bottom, every decode count
+// that ran its replicas past the most read one TPOT: a sizer found the same
+// TPOT at 3 and 4 replicas of a live fleet, and the replicas a p90 TPOT
+// target needed fell from 6 to 3 between targets 0.5 ms apart.
+// lowestFillAt reads it only where the intercept is measured (readsFloor),
+// so A > 0 here.
+func (d Decode) floorFill(f, k, n, most float64) float64 {
+	fill := (f - d.Line.B) / d.Line.A
+	if n > most && d.CapacityTokens > 0 && d.KVPerRequest > 0 {
+		fill += max(k-most*d.KVPerRequest/d.CapacityTokens, 0)
+	}
+	return max(fill, 0)
 }
 
 // flatAtFloor reports whether a TPOT read at fill seen is held to a floor,

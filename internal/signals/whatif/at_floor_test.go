@@ -31,11 +31,14 @@ func liveMTPDecode(replicas int) Decode {
 // A TPOT held to a floor that does not move with the decode count says so
 // (AtTPOTFloor), and one that falls as decode replicas are added does not:
 // at 5.9 r/s, across 2 to 30 replicas, a flagged TPOT reads the same on one
-// replica more, and an unflagged one reads lower. On 3 replicas each runs
-// past the most sequences the floor was read at (held at 14.71 ms); on 20
-// each runs between the counts the floor by count reads under the lowest
-// floor (held at 10.04 ms); on 10 neither holds. The negative control is
-// the parent: no figure said which TPOTs more decode replicas cannot lower.
+// replica more, and an unflagged one reads lower. On 20 replicas each runs
+// between the counts the floor by count reads under the lowest floor (held
+// at 10.04 ms); on 10 it does not hold. On 3 each runs past the most
+// sequences the floor was read at, and the floor is carried on at the
+// line's slope, so one replica more reads lower and it is not flagged (it
+// was held at 14.71 ms, and flagged, before the floor was carried on). The
+// negative control is the parent: no figure said which TPOTs more decode
+// replicas cannot lower.
 //
 // The flag reads the floor at the fill one replica more would run at,
 // N/(N+1) of this one's; the fleet's own fill falls a little less than
@@ -65,7 +68,7 @@ func TestTPOTAtItsFloorSaysMoreReplicasDoNotLowerIt(t *testing.T) {
 			t.Errorf("%d replicas: %.4f ms not flagged, but %d read %.4f ms, no lower", n, 1000*a.Value, n+1, 1000*next.Value)
 		}
 	}
-	for n, want := range map[int]bool{3: true, 10: false, 20: true} {
+	for n, want := range map[int]bool{3: false, 10: false, 20: true} {
 		if flagged[n] != want {
 			t.Errorf("%d replicas (%.3f ms): flagged %v, want %v", n, 1000*mean(n).Value, flagged[n], want)
 		}
