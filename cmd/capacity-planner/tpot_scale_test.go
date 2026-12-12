@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/itl"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/whatifapi"
 )
@@ -124,21 +125,30 @@ func TestServeTPOTScaleSlowsTheTTFTsDecode(t *testing.T) {
 		return sf
 	}
 	plain := sfOf(0)
+	line := plain.pf.fleet.Decode.Line
+	require.Positive(t, line.A, "a line with a slope to scale")
+	fleets := map[float64]*servedFleet{}
 	for _, s := range []float64{0.25, 2} {
 		sf := sfOf(s)
-		want := plain.pf.fleet.Decode.Line
+		fleets[s] = sf
+		// By hand: over 1 both coefficients s times the unscaled line's;
+		// under 1 the unscaled line as it stands.
+		want := line
 		if s > 1 {
-			want = sf.pv.decode.Line
+			want = itl.Model{A: s * line.A, B: s * line.B}
 		}
-		assert.Equal(t, want, sf.pf.fleet.Decode.Line, "scale %g: the TTFT's decode line", s)
+		got := sf.pf.fleet.Decode.Line
+		assert.InDelta(t, want.A, got.A, 1e-12*want.A, "scale %g: the TTFT's decode slope", s)
+		assert.InDelta(t, want.B, got.B, 1e-12*want.B, "scale %g: the TTFT's decode intercept", s)
 	}
 	knee, ok := plain.DecodeKnee().(whatif.Answer)
 	require.True(t, ok, "%+v", plain.DecodeKnee())
 	// Under the scaled knee (half the unscaled one at a scale of 2).
 	rate := 0.25 * knee.Value
-	at, ok := plain.TTFTAt(rate).(whatif.TTFT)
-	require.True(t, ok, "%+v", plain.TTFTAt(rate))
-	scaled, ok := sfOf(2).TTFTAt(rate).(whatif.TTFT)
-	require.True(t, ok, "%+v", sfOf(2).TTFTAt(rate))
+	plainAt, scaledAt := plain.TTFTAt(rate), fleets[2].TTFTAt(rate)
+	at, ok := plainAt.(whatif.TTFT)
+	require.True(t, ok, "%+v", plainAt)
+	scaled, ok := scaledAt.(whatif.TTFT)
+	require.True(t, ok, "%+v", scaledAt)
 	assert.Greater(t, scaled.Seconds, at.Seconds, "the TTFT at %.4g r/s under a scale of 2", rate)
 }

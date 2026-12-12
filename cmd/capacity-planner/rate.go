@@ -358,7 +358,10 @@ func kneeHold(k whatif.Result, served float64) decodeHold {
 	}
 	// The answer's own safe edge; one not known (a band at 0, nothing
 	// served) holds the fleet at 0.
-	v, _ = whatif.SafeEdge(r.Value, r.Band)
+	v, known := whatif.SafeEdge(r.Value, r.Band)
+	if !known {
+		v = 0
+	}
 	return decodeHold{rate: v, flags: r.Flags, set: true, answered: true}
 }
 
