@@ -1950,6 +1950,11 @@ func (o *operatingTTFT) decodeNote() string {
 	return "; at the prefill knee's rate"
 }
 
+// boundDecodeKneeAsRefused names a fleet held, with a TPOT asked, at decode's
+// knee answered as refused (decodeHold.answered) under the rate decode's row
+// reads off the point knee.
+const boundDecodeKneeAsRefused whatif.Bound = "decode knee held as refused"
+
 // fleetRate is question 1's fleet row: the smaller of the roles' rates and
 // the operating point of the lower knee. decode is nil when no TPOT was
 // asked and decode's knee prices (kneeRefusal). hold is what decode's knee
@@ -1961,7 +1966,10 @@ func (o *operatingTTFT) decodeNote() string {
 // decode engine's measured TTFT (whatif.DecodeEngineMeasured) it is
 // prefill's alone, and without decode's knee nothing would hold the fleet
 // under it. A hold that stands in for a refused knee carries its flags
-// whether or not it binds. A role's refusal is the fleet's, decode's first.
+// whether or not it binds. With a TPOT asked, such a hold binding under
+// decode's own rate (read off the point knee) is named beside the cap
+// (boundDecodeKneeAsRefused), so the fleet's row says why it is under the
+// decode row's. A role's refusal is the fleet's, decode's first.
 func fleetRate(q ttftQuestion, headroom float64, decode whatif.Result, hold decodeHold, ttft whatif.Result) whatif.Result {
 	if u, ok := decode.(whatif.Unanswerable); ok {
 		return u
@@ -1987,6 +1995,7 @@ func fleetRate(q ttftQuestion, headroom float64, decode whatif.Result, hold deco
 	// The hold applies with a TPOT asked too: decode's rate is capped at
 	// headroom times the point knee (RateForTPOT), over headroom times the
 	// band's safe edge where the band reaches under the point.
+	heldAsRefused := false
 	if hold.set && hold.refused == nil {
 		binds := headroom*hold.rate < bounds[0].rate
 		if binds {
@@ -1996,8 +2005,16 @@ func fleetRate(q ttftQuestion, headroom float64, decode whatif.Result, hold deco
 			flags = mergeFlags(flags, hold.flags)
 			band = hold.band
 		}
+		heldAsRefused = binds && hold.answered
 	}
 	if decodePriced {
+		if heldAsRefused && bounds[0].rate < d.Value {
+			// Decode's row reads its rate off the point knee, the fleet is
+			// held under it at the knee answered as refused (its safe edge
+			// not known): the safe side, named beside the cap so the
+			// fleet's figure says why it is under decode's.
+			bounds = slices.Insert(bounds, 1, bound{bounds[0].rate, boundDecodeKneeAsRefused})
+		}
 		bounds = append(bounds, bound{d.Value, whatif.Bound("decode " + boundText(d.Basis.BoundBy))})
 		flags = mergeFlags(flags, d.Flags)
 		band = d.Basis.DecodeBand

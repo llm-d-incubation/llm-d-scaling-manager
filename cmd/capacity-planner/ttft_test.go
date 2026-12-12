@@ -1080,6 +1080,8 @@ func TestFleetRate(t *testing.T) {
 	prior := func(v float64) decodeHold {
 		return kneeHold(whatif.Answer{Value: v, Flags: []whatif.Flag{whatif.DecodeClassPrior}}, 0)
 	}
+	answered := kneeHold(whatif.Answer{Value: 5, Band: &whatif.Interval{Lo: 0, Hi: 7}}, 0)
+	require.True(t, answered.answered)
 	for _, c := range []struct {
 		name   string
 		decode whatif.Result
@@ -1099,6 +1101,11 @@ func TestFleetRate(t *testing.T) {
 		{"decode's knee above", nil, prior(20), ttft(9.5, 10), 8.5, []string{"operating-point cap"}},
 		{"a TPOT asked", decode, prior(5), ttft(9.5, 20), 4.25, []string{"operating-point cap"}},
 		{"a TPOT asked, decode's knee above", decode, prior(20), ttft(9.5, 20), 9, []string{"decode TPOT"}},
+		// A TPOT asked and decode's knee answered as refused (its band
+		// reaches 0 on its safe side, nothing served): the fleet is held at
+		// 0, the safe side, under the decode row's 9, and names the held
+		// knee beside the cap so that gap is read.
+		{"a TPOT asked, decode's knee answered", decode, answered, ttft(9.5, 20), 0, []string{"operating-point cap", "decode knee held as refused"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got, ok := fleetRate(q, 0.85, c.decode, c.hold, c.ttft).(whatif.Answer)
@@ -1113,6 +1120,10 @@ func TestFleetRate(t *testing.T) {
 			assert.Equal(t, c.name == "decode's knee" || c.name == "a TPOT asked", got.HasFlag(whatif.DecodeClassPrior), "the knee's flags where it binds")
 		})
 	}
+	// The held knee's refusal rides on the fleet's flags beside decode's.
+	got, ok := fleetRate(q, 0.85, decode, answered, ttft(9.5, 20)).(whatif.Answer)
+	require.True(t, ok)
+	assert.Subset(t, got.Flags, []whatif.Flag{whatif.AnsweredRefusal, whatif.NothingKnown, whatif.HeldLine}, "%v", got.Flags)
 	u := whatif.Unanswerable{Reason: whatif.NoLine}
 	assert.Equal(t, u, fleetRate(q, 0.85, u, decodeHold{}, ttft(4, 10)))
 	assert.Equal(t, u, fleetRate(q, 0.85, decode, decodeHold{}, u))
