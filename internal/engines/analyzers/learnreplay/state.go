@@ -229,6 +229,11 @@ type VariantState struct {
 	// (saturation.SaturationAnalyzer.StepShare, whatif.Decode.SingleStepShare):
 	// 0 with no seed's windows on its hardware.
 	StepShare float64
+	// StepEngines is the engines the analyzer reads StepShare over
+	// (saturation.SaturationAnalyzer.StepShareEngines,
+	// whatif.Decode.StepEngines): a replica's engines where its group is
+	// read engine by engine, 1 otherwise.
+	StepEngines int
 	// Hardware, PriorWindows and PriorRun are what the analyzer pools the
 	// class prior over (whatif.PooledDecodePrior): the variant's hardware,
 	// the windows a seed carried and the run they are priced for
@@ -1812,6 +1817,7 @@ func (r *replayer) stateOf(in domain.AnalyzerInput, cycle int, now time.Time, sh
 		// The decode eps and the class prior's pool, as the controller
 		// prices them (step_share_pool.go).
 		vs.StepShare = r.sat.StepShare(in.Namespace, in.ModelID, vc.VariantName, vc.Role)
+		vs.StepEngines = r.sat.StepShareEngines(in.Namespace, in.ModelID, vc.VariantName, vc.Role)
 		vs.Hardware, _ = r.sat.HardwareKey(in.Namespace, in.ModelID, vc.VariantName)
 		vs.PriorWindows, vs.PriorRun = r.sat.SeededWindows()
 		for _, rs := range in.VariantStates {

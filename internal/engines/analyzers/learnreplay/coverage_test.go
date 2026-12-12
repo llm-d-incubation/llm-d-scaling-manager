@@ -120,9 +120,9 @@ var reviewed = map[reflect.Type]buckets{
 			"KVTransfer", "KVTransferRow", "KVTransferFloor", "ReadsKVTransfer",
 			// The decode windows' pool (step_share_pool.go): the eps and the
 			// class prior priced on a seed's windows, the variant's hardware
-			// and the windows themselves. Each copies under the pool's lock
-			// and changes nothing.
-			"StepShare", "PooledClassPrior", "HardwareKey", "SeededWindows"},
+			// and the windows themselves, and the engines the eps is read
+			// over. Each copies under the pool's lock and changes nothing.
+			"StepShare", "PooledClassPrior", "HardwareKey", "SeededWindows", "StepShareEngines"},
 		// WithSettleView hands k2 the engine's settle tracker; the replay hands
 		// it its own, observed from the settle events (settle.go).
 		builders: []string{"WithHorizons", "WithOptimizationInterval", "WithClock", "WithRecorder", "WithSettleView"},

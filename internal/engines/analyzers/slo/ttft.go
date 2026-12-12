@@ -669,7 +669,7 @@ func (a *Analyzer) decodeOf(input domain.AnalyzerInput, fleet fleetReading, v st
 		Line: stepShareLine(d.line, d.line.Model, eps), Band: d.band, CapacityTokens: fleet.capacityTokens(v, params),
 		KVPerRequest: fleet.shape.KVreq, OutputTokens: fleet.shape.AvgOutputTokens,
 		ReplicaCap: batchCap * fleet.engineRanks(v), Replicas: fleet.ready[v], Tier: d.line.Tier,
-		SingleStepShare: eps,
+		SingleStepShare: eps, StepEngines: a.stepEngines(input, v),
 	}
 }
 

@@ -359,7 +359,7 @@ func (c *cycle) decodePlannerCapacity(rm domain.ReplicaMetrics, kvReq, outputTok
 		headroom, _ = c.cfg.AnalyzerThresholds(domain.SaturationAnalyzerName)
 	}
 	d := fillDecode(line, c.cfg, capacityTokens, kvReq, outputTokens, replicaCap)
-	d.SingleStepShare = eps
+	d.SingleStepShare, d.StepEngines = eps, c.stepEngines(variant, c.rolesByVariant[variant], params)
 	// On the line's tier and the floor below the band, as the planner reads
 	// it (answer.go's decodeVariants): the controller states no B, so the
 	// line is read below the band wherever its intercept was measured

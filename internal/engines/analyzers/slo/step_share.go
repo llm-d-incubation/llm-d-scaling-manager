@@ -38,6 +38,29 @@ func stepShareLine(r itl.Reading, line itl.Model, eps float64) itl.Model {
 	return r.StepMoments.LineAt(line, eps)
 }
 
+// StepShareEngines reads the engines a decode variant's eps is read over
+// (whatif.Decode.StepEngines), as the saturation analyzer read its rows.
+// *saturation.SaturationAnalyzer implements it; a StepShares that does
+// not reads every variant as one engine.
+type StepShareEngines interface {
+	StepShareEngines(namespace, modelID, variant, role string) int
+}
+
+// stepEngines is variant v's whatif.Decode.StepEngines on input's model: 1
+// with no source, or one that does not read it.
+func (a *Analyzer) stepEngines(input domain.AnalyzerInput, v string) int {
+	s, ok := a.stepShares.(StepShareEngines)
+	if !ok {
+		return 1
+	}
+	for _, vs := range input.VariantStates {
+		if vs.VariantName == v {
+			return s.StepShareEngines(input.Namespace, input.ModelID, v, vs.Role)
+		}
+	}
+	return 1
+}
+
 // stepShare is variant v's eps on input's model, 0 with no source set.
 func (a *Analyzer) stepShare(input domain.AnalyzerInput, v string) float64 {
 	if a.stepShares == nil {

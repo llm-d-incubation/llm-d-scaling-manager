@@ -963,6 +963,19 @@ func GroupEngineCounts(rows []ReplicaMetrics) map[string]int {
 	return out
 }
 
+// ReplicaEngines is the engines a replica of variant runs: the most
+// GroupEngines among its rows (a LeaderWorkerSet group whose Pods each run
+// an engine), 1 for a replica that is one engine or has no row.
+func ReplicaEngines(rows []ReplicaMetrics, variant string) int {
+	n := 1
+	for _, rm := range rows {
+		if rm.VariantName == variant {
+			n = max(n, len(rm.GroupEngines))
+		}
+	}
+	return n
+}
+
 // ITLState is which of three readings a replica's AvgITL is.
 type ITLState int
 

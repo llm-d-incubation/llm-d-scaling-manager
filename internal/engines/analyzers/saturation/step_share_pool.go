@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/domain"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/capacity"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/itl"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
 )
@@ -84,6 +85,51 @@ type stepSharePool struct {
 	// own is what this analyzer recorded and its own snapshot restored;
 	// seeded is what a seed carried, the only windows priced.
 	own, seeded []PriorWindowSnapshot
+	// engines is each decode variant's StepEngines as its last cycle read
+	// it (stepEngines), by stepEnginesKey.
+	engines map[string]int
+}
+
+// stepEnginesKey is the key StepShareEngines reads a variant's engines by.
+func stepEnginesKey(namespace, modelID, variant string) string {
+	return namespace + "|" + modelID + "|" + variant
+}
+
+// stepEngines is whatif.Decode.StepEngines for variant of role, run under
+// params, on this cycle's rows: the engines its replica runs where the ITL
+// line, and the readings eps is learned from, read its group engine by
+// engine (domain.EngineRows); 1 where they read the group as one row
+// (itlReadsGroups), whose sequences are the replica's already.
+func (c *cycle) stepEngines(variant, role string, params *capacity.EngineParams) int {
+	if c.a.itlReadsGroups(role, params) {
+		return 1
+	}
+	return domain.ReplicaEngines(c.input.ReplicaMetrics, variant)
+}
+
+// noteStepEngines keeps variant's StepEngines for StepShareEngines.
+func (a *SaturationAnalyzer) noteStepEngines(namespace, modelID, variant string, n int) {
+	p := &a.stepPool
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.engines == nil {
+		p.engines = map[string]int{}
+	}
+	p.engines[stepEnginesKey(namespace, modelID, variant)] = n
+}
+
+// StepShareEngines is the engines a decode variant's eps is read over
+// (whatif.Decode.StepEngines), as its last cycle read them: 1 for a
+// variant not yet read, or not a decode. The SLO analyzer and the planner
+// read it beside StepShare.
+func (a *SaturationAnalyzer) StepShareEngines(namespace, modelID, variant, role string) int {
+	if domain.CanonicalRole(role) != domain.RoleDecode {
+		return 1
+	}
+	p := &a.stepPool
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return max(p.engines[stepEnginesKey(namespace, modelID, variant)], 1)
 }
 
 // stepShareLine is variant's line priced at the single-sequence share eps:

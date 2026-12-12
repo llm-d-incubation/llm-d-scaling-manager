@@ -154,6 +154,13 @@ type Decode struct {
 	// (PooledStepShare); 0, as with no such runs, prices the line as it
 	// stands, to the last bit.
 	SingleStepShare float64
+	// StepEngines is the engines a replica's sequences split over, each
+	// stepping its own batch, in the unit eps and the tail's batch are
+	// read in: a LeaderWorkerSet group whose Pods each run an engine, read
+	// engine by engine (domain.EngineRows), steps StepEngines batches of
+	// n / StepEngines sequences. 0 or 1 is one: a replica that is one
+	// engine, or a group read as the group.
+	StepEngines int
 }
 
 // BelowBand is how a Decode reads its line at a fill under the band's bottom.

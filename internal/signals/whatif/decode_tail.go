@@ -247,6 +247,10 @@ type AnalyticTail struct {
 	// sequences there. The share u stays on the batched LineB, as the C38
 	// reference reads it.
 	SingleStepShare float64
+	// StepEngines is the decode's (Decode.StepEngines): the running
+	// sequences split over that many engines, each stepping its own batch.
+	// A request's spread and pi1 are its own engine's; 0 or 1 is one.
+	StepEngines int
 }
 
 // NewAnalyticTail is the tail of d's pod for percentile q, at the asked
@@ -258,6 +262,7 @@ func NewAnalyticTail(d Decode, q, tokensPerSeq, outputTokens float64, spec SpecD
 		LineA: d.Line.A, LineB: d.Line.B,
 		CapacityTokens: d.CapacityTokens, TokensPerSeq: tokensPerSeq,
 		OutputTokens: outputTokens, Spec: spec, SingleStepShare: d.SingleStepShare,
+		StepEngines: d.StepEngines,
 	}
 }
 
@@ -283,9 +288,13 @@ func (t AnalyticTail) Centre() AnalyticTail {
 // finite margin, a positive line and positive sizes.
 func (t AnalyticTail) Valid() bool { return t.check() == nil }
 
-// running is the mean running sequences at fill k.
+// running is the mean running sequences one stepping engine runs at fill
+// k: the pod's over StepEngines. The occupancy a request's TPOT averages
+// over, and the batch pi1 is read at, are its own engine's; read at the
+// whole group's, a four-engine group's p90 spread was read at a quarter of
+// its log-variance.
 func (t AnalyticTail) running(k float64) float64 {
-	return max(k, 0) * t.CapacityTokens / t.TokensPerSeq
+	return max(k, 0) * t.CapacityTokens / t.TokensPerSeq / float64(max(t.StepEngines, 1))
 }
 
 // share is u at fill k: the running sequences' share of the step time.

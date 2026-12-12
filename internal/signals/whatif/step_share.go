@@ -11,11 +11,20 @@ import (
 // §7 for the reference.
 
 // singleStepCut is what a replica of d at fill k saves of its line's
-// intercept: B eps pi1(n), n the sequences resident at k (CappedSequences,
-// at the replica's cap, as the batch term counts them).
+// intercept: B eps pi1(n), n the sequences each of its stepping engines
+// runs at k (stepSequences).
 func (d Decode) singleStepCut(k float64) float64 {
-	n := CappedSequences(k, d.CapacityTokens, d.KVPerRequest, float64(d.ReplicaCap))
-	return d.Line.B * d.SingleStepShare * itl.SingleStepFraction(n)
+	return d.Line.B * d.SingleStepShare * itl.SingleStepFraction(d.stepSequences(k))
+}
+
+// stepSequences is the sequences one stepping engine of a replica of d runs
+// at fill k: the replica's (CappedSequences, at its cap, as the batch term
+// counts them) over StepEngines. eps is learned on engine rows, each at
+// its own engine's sequences; pi1 read at the whole replica's would read a
+// four-engine group at four times the batch each engine steps, and price
+// almost none of the single-sequence saving the engines measured.
+func (d Decode) stepSequences(k float64) float64 {
+	return CappedSequences(k, d.CapacityTokens, d.KVPerRequest, float64(d.ReplicaCap)) / float64(max(d.StepEngines, 1))
 }
 
 // stepShareIterations bounds fillAtStepShare's fixed point; stepShareTol is
@@ -42,8 +51,7 @@ func (d Decode) fillAtStepShare(lam float64) (k float64, ok bool) {
 		if k, ok = fixed.fillAtReplicaRate(lam); !ok {
 			return 0, false
 		}
-		n := CappedSequences(k, d.CapacityTokens, d.KVPerRequest, float64(d.ReplicaCap))
-		next := 1 - d.SingleStepShare*itl.SingleStepFraction(n)
+		next := 1 - d.SingleStepShare*itl.SingleStepFraction(d.stepSequences(k))
 		if math.Abs(next-f) < stepShareTol {
 			break
 		}

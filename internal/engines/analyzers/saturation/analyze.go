@@ -722,7 +722,11 @@ func (c *cycle) fitLines() {
 		}
 		reading := c.a.noteITL(variantKey, rows, variant, adm, c.a.now(), itlLogger)
 		c.a.noteITLOneSided(variantKey, reading)
-		// The decode window C38 and C39 pool (step_share_pool.go).
+		// The decode window C38 and C39 pool (step_share_pool.go), and the
+		// engines its eps is read over.
+		if domain.CanonicalRole(role) == domain.RoleDecode {
+			c.a.noteStepEngines(c.input.Namespace, c.input.ModelID, variant, c.stepEngines(variant, role, params))
+		}
 		if domain.CanonicalRole(role) == domain.RoleDecode && rec != nil && rec.AcceleratorName != "" {
 			c.a.noteStepShareWindow(variantKey, whatif.HardwareKey{Accelerator: rec.AcceleratorName, GPUs: rec.GpuCount, Model: c.input.ModelID},
 				rows, variant, adm, reading.Model,

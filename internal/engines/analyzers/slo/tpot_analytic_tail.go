@@ -47,7 +47,8 @@ func (a *Analyzer) tpotMeanTarget(cfg *config.ScalingPolicy, input domain.Analyz
 	}
 	spec := whatif.SpecDecode{Tokens: params.SpeculativeTokens(), Accepted: acceptedPerStep(input.ReplicaMetrics, vs.VariantName)}
 	eps := a.stepShare(input, vs.VariantName)
-	decode := whatif.Decode{Line: stepShareLine(r, line, eps), CapacityTokens: capTokens, SingleStepShare: eps}
+	decode := whatif.Decode{Line: stepShareLine(r, line, eps), CapacityTokens: capTokens, SingleStepShare: eps,
+		StepEngines: a.stepEngines(input, vs.VariantName)}
 	tail := whatif.NewAnalyticTail(decode, float64(p)/100,
 		fleet.shape.KVreq, fleet.shape.AvgOutputTokens, spec)
 	if !tail.Valid() {
