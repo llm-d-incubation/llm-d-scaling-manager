@@ -192,6 +192,45 @@ func TestSize_AggregatedSizesThePods(t *testing.T) {
 	assert.NotContains(t, ans, "plan", "no plan on a fleet with no prefill role")
 }
 
+// A plan of a fleet with no prefill role at a day plan's bucket
+// (traffic.mix.bucket) prices the pods as that day plan priced the bucket:
+// at its Needed pods and sized rate, the aggregated limit is the day plan's
+// own, and at the pods that ran, its hadLimit. On the parent the plan read
+// the whole window's step, at the pods the models were fitted at, and
+// matched no bucket's limit.
+func TestPlan_AggregatedAtABucketPricesTheDayPlansLimit(t *testing.T) {
+	e := aggDayEntry(t, 3000)
+	out := aggPlanOf(t, e, DayPlanRequest{SLO: aggSLO})
+	step := (time.Duration(out.Step) * time.Second).String()
+	one, checked := 1, 0
+	for _, b := range out.Buckets {
+		if b.Status != BucketSized || checked == 5 {
+			continue
+		}
+		checked++
+		at := b.Start
+		limitAt := func(n int) *float64 {
+			sc, err := scenarioOf(&e.doc, PlanRequest{Fleet: &FleetKnob{Decode: ptrInt(n), Prefill: &one},
+				Traffic: &Traffic{Classes: &Classes{Critical: &ClassRate{Rate: ptr(*b.SizedRate)}}, Mix: &Mix{Bucket: &at, Step: step}}, SLO: aggSLO})
+			require.NoError(t, err)
+			p, err := planAggregatedOf(e, sc)
+			require.NoError(t, err)
+			require.NotNil(t, p)
+			return p.Limit.Value
+		}
+		require.NotNil(t, b.Limit.Value)
+		got := limitAt(b.Needed.Decode)
+		require.NotNil(t, got, "%s", at)
+		assert.InDelta(t, *b.Limit.Value, *got, 1e-9, "%s: the limit at Needed %d", at, b.Needed.Decode)
+		if b.HadLimit != nil && b.HadLimit.Value != nil {
+			had := limitAt(b.Actual.Decode)
+			require.NotNil(t, had, "%s", at)
+			assert.InDelta(t, *b.HadLimit.Value, *had, 1e-9, "%s: the limit at the %d pods that ran", at, b.Actual.Decode)
+		}
+	}
+	require.Positive(t, checked, "a bucket was sized: %v", out.Refused)
+}
+
 // POST /v1/plan of a fleet with no prefill role carries its pods priced on
 // the aggregated models beside the planner's own figures: the limit at the
 // SLO and headroom, and the latency at the rate. A P/D fleet's plan carries

@@ -104,13 +104,27 @@ func (s *Server) sizeAggregated(ctx context.Context, e *inputsEntry, req SizeReq
 }
 
 // windowAgg is e's aggregated sizing of sc's rate on the whole window's
-// step, within bound: the question, the group, and how it is priced.
+// step, within bound: the question, the group, and how it is priced. A day
+// plan's bucket (Mix.Bucket) is priced as that day plan prices it: at the
+// bucket's own step and the pods that ran in it, with the knobs held to
+// what it measured (aggAtBucket), so a plan of a fleet at that bucket
+// prices the figure the day plan priced there.
 func windowAgg(e *inputsEntry, sc Scenario, k Knobs, bound FleetCounts, rate float64) (*dayQuestion, *dayGroup, *SizeAggregated, error) {
 	m := e.aggModels()
 	q := &dayQuestion{e: e, sc: sc, k: k, bound: bound, agg: m, noTTFT: !(sc.TTFT.Target > 0)}
 	first, last := e.series[0].At, e.series[len(e.series)-1].At
+	from, to, pods, gk := first.Add(-time.Nanosecond), last, m.fitPods, k
+	if at := sc.Mix.Bucket; at != nil {
+		// The day plan's knobs carry the window's TTFT anchor, which a
+		// bucket that measured none keeps (dayQuestionOf).
+		q.k.TTFTAnchor = e.ttftAnchor(q.k.TTFTPercentile, sc.TTFT.Target, q.k.Headroom)
+		var err error
+		if gk, from, to, pods, err = e.aggAtBucket(sc, q.k, *at, sc.Mix.bucketStep()); err != nil {
+			return nil, nil, nil, err
+		}
+	}
 	refused := []DayRefusal{}
-	g, err := q.aggGroup(first.Add(-time.Nanosecond), last, k, m.fitPods, rate, &refused)
+	g, err := q.aggGroup(from, to, gk, pods, rate, &refused)
 	if err != nil {
 		return nil, nil, nil, err
 	}

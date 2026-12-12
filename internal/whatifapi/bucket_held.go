@@ -181,6 +181,26 @@ func statedAtBucket(k Knobs, m Mix, sr dayShapeRead) Knobs {
 // and, where they are not e's own, the key that names them (bucketHists.key);
 // an InputError where no bucket of the window starts at start.
 func (e *inputsEntry) heldAtBucket(sc Scenario, k Knobs, start time.Time, step time.Duration) (Knobs, *experimentalModels, string, error) {
+	held, models, key, _, err := e.heldBucket(sc, k, start, step, e.models())
+	return held, models, key, err
+}
+
+// aggAtBucket is an aggregated fleet's plan priced as its day plan at step
+// prices the bucket starting at start (dayQuestion.priceLane): k held to
+// the bucket (heldBucket, on no experimental model, as an aggregated day
+// plan reads none), and the bucket's own step, from and to, and the pods
+// that ran in it, which the aggregated models read the bucket at
+// (dayQuestion.aggGroup).
+func (e *inputsEntry) aggAtBucket(sc Scenario, k Knobs, start time.Time, step time.Duration) (Knobs, time.Time, time.Time, int, error) {
+	held, _, _, b, err := e.heldBucket(sc, k, start, step, nil)
+	if err != nil {
+		return k, time.Time{}, time.Time{}, 0, err
+	}
+	return held, b.start.Add(-time.Nanosecond), b.start.Add(step - time.Nanosecond), actualOf(b.samples).Decode, nil
+}
+
+// heldBucket is heldAtBucket on models, and the bucket it read.
+func (e *inputsEntry) heldBucket(sc Scenario, k Knobs, start time.Time, step time.Duration, models *experimentalModels) (Knobs, *experimentalModels, string, dayBucket, error) {
 	buckets := bucketize(e.series, step)
 	bi := -1
 	for i, b := range buckets {
@@ -191,12 +211,12 @@ func (e *inputsEntry) heldAtBucket(sc Scenario, k Knobs, start time.Time, step t
 	}
 	if bi < 0 || len(buckets[bi].samples) == 0 {
 		if len(buckets) == 0 {
-			return k, nil, "", InputErrorf("traffic.mix.bucket %s: the inputs hold no cycle", start.UTC().Format(time.RFC3339))
+			return k, nil, "", dayBucket{}, InputErrorf("traffic.mix.bucket %s: the inputs hold no cycle", start.UTC().Format(time.RFC3339))
 		}
-		return k, nil, "", InputErrorf("traffic.mix.bucket %s: no %s bucket with cycles starts there; the window's run from %s to %s",
+		return k, nil, "", dayBucket{}, InputErrorf("traffic.mix.bucket %s: no %s bucket with cycles starts there; the window's run from %s to %s",
 			start.UTC().Format(time.RFC3339), step, buckets[0].start.Format(time.RFC3339), buckets[len(buckets)-1].start.Format(time.RFC3339))
 	}
-	q := &dayQuestion{models: e.models(), e: e, sc: sc, k: k, step: step, sizeFor: SizeForP95Modulation, minRequests: DefaultMinRequests}
+	q := &dayQuestion{models: models, e: e, sc: sc, k: k, step: step, sizeFor: SizeForP95Modulation, minRequests: DefaultMinRequests}
 	b := buckets[bi]
 	r := rateOf(b.samples)
 	cycle := sampleStep(e.series, q.step).Seconds()
@@ -227,5 +247,5 @@ func (e *inputsEntry) heldAtBucket(sc Scenario, k Knobs, start time.Time, step t
 	if sr.models != q.models {
 		key = "models at the bucket " + b.start.Format(time.RFC3339)
 	}
-	return held, sr.models, key, nil
+	return held, sr.models, key, b, nil
 }
