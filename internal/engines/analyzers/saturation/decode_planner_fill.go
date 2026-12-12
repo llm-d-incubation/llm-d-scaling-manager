@@ -438,6 +438,10 @@ func fillDecode(line itl.Model, cfg *config.ScalingPolicy, capacityTokens, kvReq
 // planner's figure, 18% more replicas at the default 0.85. A headroom
 // outside (0, 1] is read as 1: no operating point, scale 1, as before.
 //
+// Where the knee sets the fill (no target, or the operating point binds),
+// the replica is held at the knee's safe edge, never its point
+// (kneeEdgeShare): scale carries the share of the point's rate the edge is.
+//
 // refused is the reader's reason where it refused, or noFill where it
 // answered no fill in (0, 1]; "" where it priced one.
 func plannerFill(d whatif.Decode, tpot, headroom float64) (fill, scale float64, refused whatif.Reason) {
@@ -446,6 +450,7 @@ func plannerFill(d whatif.Decode, tpot, headroom float64) (fill, scale float64, 
 	}
 	scale = 1
 	var res whatif.Result
+	knee := true
 	if tpot > 0 && !math.IsInf(tpot, 0) {
 		res = whatif.RateForTPOT(d, whatif.RateQuery{Target: whatif.TPOTTarget{Seconds: tpot}, Headroom: headroom})
 		if a, isAnswer := res.(whatif.Answer); isAnswer {
@@ -454,7 +459,7 @@ func plannerFill(d whatif.Decode, tpot, headroom float64) (fill, scale float64, 
 				// threshold takes the headroom off the knee's fill.
 				res = whatif.KneeRate(d)
 			} else {
-				scale = 1 / headroom
+				knee, scale = false, 1/headroom
 			}
 		}
 	} else {
@@ -467,7 +472,40 @@ func plannerFill(d whatif.Decode, tpot, headroom float64) (fill, scale float64, 
 	if !isAnswer || !(a.Basis.Fill > 0) || a.Basis.Fill > 1 {
 		return 0, 0, noFill
 	}
+	if knee {
+		share, ok := kneeEdgeShare(d, a)
+		if !ok {
+			return 0, 0, noFill
+		}
+		scale *= share
+	}
 	return a.Basis.Fill, scale, ""
+}
+
+// kneeEdgeShare is the share of point, d's knee at its point
+// (whatif.KneeRate), that the knee's safe edge is: the knee read on d's
+// line raised by the line's own error against its readings
+// (Decode.FloorError) at every fill, each step slower by that error. The
+// knee's fill is the slots' or the band's top, which no line moves, so the
+// edge is a lower rate at the same fill, and the replica, priced in the
+// KV that rate holds, is that share of the point's. The planner holds its
+// knee at the resampled band's safe edge (whatif.KneeEdge); the
+// controller keeps no resamples, and the line's error is the spread it
+// reads. Held at the point, decode was sized at a knee no reading
+// supports below it, too few replicas. 1 with no error read; ok is false
+// where the raised line prices no knee under the point.
+func kneeEdgeShare(d whatif.Decode, point whatif.Answer) (share float64, ok bool) {
+	e := d.FloorError
+	if !(e > 0) || math.IsInf(e, 0) {
+		return 1, true
+	}
+	up := d
+	up.Line.B += e
+	edge, isAnswer := whatif.KneeRate(up).(whatif.Answer)
+	if !isAnswer || !(edge.Value > 0) || !(point.Value > 0) || math.IsInf(point.Value, 0) {
+		return 0, false
+	}
+	return min(edge.Value/point.Value, 1), true
 }
 
 // noFill is plannerFill's refusal of an answer with no fill in (0, 1].

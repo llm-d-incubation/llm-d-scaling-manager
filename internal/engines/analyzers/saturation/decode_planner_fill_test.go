@@ -75,6 +75,55 @@ func TestDecodeAtPlannerFill_TheFillIsThePlanners(t *testing.T) {
 	assert.False(t, ok, "no line, no fill")
 }
 
+// Where the knee sets the fill, a replica is priced at the knee's safe
+// edge, never its point (kneeEdgeShare): on a line with an error of 4 ms
+// against its readings, the knee read on the line raised by that error is
+// 240 x 1250 / 376,480 again (the band's top: no line moves it), at a
+// lower rate, 8 + 40 x 0.797 = 39.9 ms a step against 43.9; the replica
+// is that share of the point's KV, with no target and where the operating
+// point binds (headroom 0.85 under a loose 60 ms target). A target that
+// sets the fill itself is not the knee's, and moves by nothing. Before,
+// the knee's point priced the replica whatever the line's error: decode
+// sized at a knee no reading supports, too few replicas.
+func TestDecodeAtPlannerFill_TheKneeIsHeldAtItsSafeEdge(t *testing.T) {
+	line := itl.Model{A: 0.04, B: 0.008}
+	cfg := tpotFillPolicy(32 * time.Millisecond)
+	const e = 0.004
+	at := func(err, tpot, headroom float64) (fill, scale float64) {
+		t.Helper()
+		d := fillDecode(line, cfg, 376_480, 1250, 500, 256)
+		d.FloorError = err
+		fill, scale, ok := fillOK(plannerFill(d, tpot, headroom))
+		require.True(t, ok)
+		return fill, scale
+	}
+	lo, hi := cfg.ITLBand()
+	d := whatif.Decode{Line: line, Band: whatif.FillBand{Lo: lo, Hi: hi}, CapacityTokens: 376_480, KVPerRequest: 1250, OutputTokens: 500,
+		ReplicaCap: 256, Replicas: 1}
+	point, ok := whatif.KneeRate(d).(whatif.Answer)
+	require.True(t, ok)
+	d.Line.B += e
+	edge, ok := whatif.KneeRate(d).(whatif.Answer)
+	require.True(t, ok)
+	require.InDelta(t, point.Basis.Fill, edge.Basis.Fill, 1e-12, "no line moves the knee's fill")
+	require.Less(t, edge.Value, point.Value, "the raised line reads a lower knee")
+	share := edge.Value / point.Value
+	for name, c := range map[string]struct{ tpot, headroom float64 }{
+		"no target":                 {0, 1},
+		"the operating point binds": {0.060, 0.85},
+		"no target, headroom 0.85":  {0, 0.85},
+	} {
+		f0, s0 := at(0, c.tpot, c.headroom)
+		f1, s1 := at(e, c.tpot, c.headroom)
+		assert.InDelta(t, f0, f1, 1e-12, "%s: the knee's fill", name)
+		assert.Less(t, f1*s1, f0*s0, "%s: the edge prices less KV than the point", name)
+		assert.InDelta(t, share, (f1*s1)/(f0*s0), 1e-9, "%s: the edge's share of the point", name)
+	}
+	f0, s0 := at(0, 0.032, 1)
+	f1, s1 := at(e, 0.032, 1)
+	assert.Equal(t, f0*s0, f1*s1, "the target sets the fill: no knee is read")
+}
+
 // tpotFillRow is itlSettleRow at fill k with queue waiting requests.
 func tpotFillRow(pod string, k float64, queue int) domain.ReplicaMetrics {
 	rm := itlSettleRow(pod, k)
