@@ -35,7 +35,20 @@
       "blockSize": 128,
       "blockSizeSource": "not recorded",
       "attention": "unknown",
-      "moe": "unknown"
+      "moe": "unknown",
+      "layout": {
+        "speculativeTokens": 0,
+        "speculativeSource": "not stated",
+        "tensorParallel": 1,
+        "dataParallel": 1,
+        "pipelineParallel": 1,
+        "prefillContextParallel": 1,
+        "decodeContextParallel": 1,
+        "gpus": 1,
+        "kvCacheDtype": "auto",
+        "maxNumSeqs": 256,
+        "maxNumSeqsSource": "flag"
+      }
     },
     "decodeEngine": {
       "engine": "vllm",
@@ -47,7 +60,20 @@
       "blockSize": 128,
       "blockSizeSource": "not recorded",
       "attention": "unknown",
-      "moe": "unknown"
+      "moe": "unknown",
+      "layout": {
+        "speculativeTokens": 0,
+        "speculativeSource": "not stated",
+        "tensorParallel": 1,
+        "dataParallel": 1,
+        "pipelineParallel": 1,
+        "prefillContextParallel": 1,
+        "decodeContextParallel": 1,
+        "gpus": 1,
+        "kvCacheDtype": "auto",
+        "maxNumSeqs": 256,
+        "maxNumSeqsSource": "flag"
+      }
     }
   },
   "load": {

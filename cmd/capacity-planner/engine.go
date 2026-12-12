@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/engines/analyzers/learnreplay"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/inferenceengine"
@@ -200,7 +201,34 @@ func engineInfo(v *learnreplay.VariantState) *whatifapi.EngineInfo {
 		StepBudget: w.StepBudget, StepBudgetSource: w.StepBudgetSource,
 		GPUMemoryUtilization: w.GPUMemoryUtilization, GPUMemoryUtilizationSource: w.GPUMemoryUtilizationSource,
 		BlockSize: w.BlockSize, BlockSizeSource: w.BlockSizeSource,
-		Attention: w.Attention, MoE: w.MoE, ModelConfigSource: w.ModelConfigSource, Model: modelText(v.Params), StepBudgetBinding: w.StepBudgetBinding}
+		Attention: w.Attention, MoE: w.MoE, ModelConfigSource: w.ModelConfigSource, Model: modelText(v.Params), StepBudgetBinding: w.StepBudgetBinding,
+		Layout: engineLayout(v.Params)}
+}
+
+// engineLayout is how p's flags lay a replica out, as the Inputs drawer
+// shows it: speculative decoding with its source, the parallel sizes and
+// the GPUs they compose, the KV cache's dtype, the batch cap with its
+// source, and the flags read and mapped to nothing.
+func engineLayout(p *capacity.EngineParams) *whatifapi.EngineLayout {
+	if p == nil {
+		return nil
+	}
+	size := func(n int) int { return max(n, 1) }
+	l := &whatifapi.EngineLayout{SpeculativeTokens: p.SpeculativeTokens(), SpeculativeSource: "not stated",
+		TensorParallel: size(p.TensorParallelSize), DataParallel: size(p.DataParallelSize), PipelineParallel: size(p.PipelineParallelSize),
+		PrefillContextParallel: size(p.PrefillContextParallelSize), DecodeContextParallel: size(p.DecodeContextParallelSize),
+		DCPCommBackend: p.DCPCommBackend, GPUs: p.GroupGPUs(), KVCacheDtype: p.KvCacheDtype,
+		MaxNumSeqs: p.BatchCap(), MaxNumSeqsSource: engineDefault, Ignored: slices.Clone(p.Ignored)}
+	if p.SpeculativeConfig != "" {
+		l.SpeculativeSource = engineSetByFlag
+	}
+	switch {
+	case p.ExplicitMaxNumSeqs() > 0:
+		l.MaxNumSeqsSource = engineSetByFlag
+	case p.StatedBatchCap() > 0:
+		l.MaxNumSeqs, l.MaxNumSeqsSource = p.StatedBatchCap(), "annotation"
+	}
+	return l
 }
 
 // modelText is what the model config says of the model p serves, as the

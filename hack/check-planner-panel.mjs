@@ -1191,6 +1191,18 @@ await section("caveats strip", async () => {
   check("caveats: the unvalidated model and a weak self-check are to read first", list.filter(c => c.warn).map(c => c.kind).join(",") === "model,selfcheck");
   check("caveats: the defaulted engine parameters are named", list.some(c => /step budget, block size defaulted/.test(c.text)), JSON.stringify(list));
   check("caveats: the summary counts them", fn(ctx, "pvCaveatsSummary")(list) === "6 caveats on these figures · 2 to read first (show)", fn(ctx, "pvCaveatsSummary")(list));
+  // The engine's layout is said in one line (audit row 17): speculative k
+  // with its source, the parallel sizes and the GPUs they compose, context
+  // parallelism, the KV dtype, the batch cap, and the flags not read.
+  const layout = {speculativeTokens: 3, speculativeSource: "flag", tensorParallel: 1, dataParallel: 4, pipelineParallel: 1,
+    prefillContextParallel: 8, decodeContextParallel: 8, dcpCommBackend: "ag_rs", gpus: 32, kvCacheDtype: "fp8", maxNumSeqs: 64,
+    maxNumSeqsSource: "flag", ignored: ["moe_backend", "port"]};
+  const withLayout = fn(ctx, "pvCaveats")({fleet: {prefill: {engine: {summary: "vLLM 0.34", layout}}}}, null) || [];
+  const lay = withLayout.find(c => c.kind === "layout");
+  check("caveats: the engine's layout is one line", !!lay && lay.text ===
+    "prefill engine: speculative k 3 (flag), TP 1 × DP 4 × PCP 8 = 32 GPUs, DCP 8 (ag_rs) over those ranks, KV fp8, max-num-seqs 64 (flag), flags not read: --moe-backend --port",
+    JSON.stringify(withLayout));
+  check("caveats: no layout, no line", !(fn(ctx, "pvCaveats")({fleet: {decode: {engine: {summary: "vLLM 0.34"}}}}, null) || []).some(c => c.kind === "layout"));
   const d = domContext();
   d.c.__in = Object.assign({}, measuredIn, inputs);
   d.c.__day = Object.assign(JSON.parse(JSON.stringify(dayPlan)), dayC);

@@ -1643,11 +1643,28 @@ function pvBanner(day, slo, plan) {
   return items;
 }
 
+// pvLayoutText is an engine's layout (EngineInfo.layout) in one line:
+// speculative decoding with its source, the parallel sizes and the GPUs
+// they give a replica, the KV cache's dtype, the batch cap with its source,
+// and the flags the planner read and maps to nothing. "" with none.
+function pvLayoutText(l) {
+  if (!l) return "";
+  const spec = l.speculativeTokens > 0 ? `speculative k ${l.speculativeTokens} (${l.speculativeSource})` : "no speculative decoding (" + l.speculativeSource + ")";
+  let par = `TP ${l.tensorParallel} × DP ${l.dataParallel}`;
+  if (l.pipelineParallel > 1) par += ` × PP ${l.pipelineParallel}`;
+  if (l.prefillContextParallel > 1) par += ` × PCP ${l.prefillContextParallel}`;
+  par += ` = ${l.gpus} GPUs`;
+  if (l.decodeContextParallel > 1) par += `, DCP ${l.decodeContextParallel}` + (l.dcpCommBackend ? ` (${l.dcpCommBackend})` : "") + " over those ranks";
+  const parts = [spec, par, "KV " + l.kvCacheDtype, `max-num-seqs ${l.maxNumSeqs} (${l.maxNumSeqsSource})`];
+  if (l.ignored && l.ignored.length) parts.push("flags not read: " + l.ignored.map(k => "--" + k.replace(/_/g, "-")).join(" "));
+  return parts.join(", ");
+}
+
 // pvCaveats are what the figures on the page rest on that the source did
 // not give, for the strip under the title: the day plan's banner (an
 // unvalidated model), the self-check's status and line, each engine whose
 // vLLM release is unknown or whose parameters are the release's defaults,
-// the replayed controller running with no ScaledObject floor or ceiling,
+// each engine's layout (pvLayoutText), the replayed controller running with no ScaledObject floor or ceiling,
 // and every input the inputs assumed (inputs.assumed). warn says it is
 // one to read before acting.
 function pvCaveats(inputs, day) {
@@ -1664,6 +1681,8 @@ function pvCaveats(inputs, day) {
     if (/release (unknown|not recorded)/.test(e.summary || "")) out.push({kind: "engine", warn: false, text: role + " engine: " + e.summary});
     const dflt = [["step budget", e.stepBudgetSource], ["memory share", e.gpuMemoryUtilizationSource], ["block size", e.blockSizeSource]].filter(x => x[1] === "default").map(x => x[0]);
     if (dflt.length) out.push({kind: "engine", warn: false, text: role + " engine: " + dflt.join(", ") + " defaulted (the release's defaults, not read from the engine's flags)"});
+    const lay = pvLayoutText(e.layout);
+    if (lay) out.push({kind: "layout", warn: false, text: role + " engine: " + lay});
   }
   const rep = day && day.controllerReplay;
   if (rep && rep.detail && /no ScaledObject floor or ceiling/.test(rep.detail)) out.push({kind: "keda", warn: false, text: "Controller replay: " + rep.detail});

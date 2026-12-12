@@ -378,6 +378,41 @@ type EngineInfo struct {
 	// engine's tokens per iteration; absent where no row of the variant carried
 	// that series (a recording made before it was recorded, or SGLang).
 	StepBudgetBinding *StepBudgetBinding `json:"stepBudgetBinding,omitempty"`
+	// Layout is how the engine's flags lay a replica out: speculative
+	// decoding, the parallel sizes, the KV cache's dtype and the batch cap,
+	// each as the flags state it or the engine's default. Absent where the
+	// state holds no parameters. Reported, not priced here.
+	Layout *EngineLayout `json:"layout,omitempty"`
+}
+
+// EngineLayout is an engine's layout as its flags state it.
+//
+// SpeculativeTokens is num_speculative_tokens of --speculative-config, the
+// most draft tokens a step proposes (0 with none), and SpeculativeSource
+// where it was read: "flag" or "not stated". TensorParallel, DataParallel,
+// PipelineParallel, PrefillContextParallel and DecodeContextParallel are the
+// parallel sizes (1 where not stated); GPUs is the GPUs they give a replica,
+// pipeline x tensor x prefill-context x data parallel, as vLLM composes its
+// world size (decode context parallelism reuses those ranks).
+// DCPCommBackend is --dcp-comm-backend, empty where not stated.
+// KVCacheDtype is --kv-cache-dtype ("auto" by default). MaxNumSeqs is one
+// rank's batch cap and MaxNumSeqsSource "flag", "annotation" or "default".
+// Ignored is the flags the planner read and maps to nothing, normalized
+// (port, served-model-name, and any capacity flag it does not know yet).
+type EngineLayout struct {
+	SpeculativeTokens      int      `json:"speculativeTokens"`
+	SpeculativeSource      string   `json:"speculativeSource"`
+	TensorParallel         int      `json:"tensorParallel"`
+	DataParallel           int      `json:"dataParallel"`
+	PipelineParallel       int      `json:"pipelineParallel"`
+	PrefillContextParallel int      `json:"prefillContextParallel"`
+	DecodeContextParallel  int      `json:"decodeContextParallel"`
+	DCPCommBackend         string   `json:"dcpCommBackend,omitempty"`
+	GPUs                   int      `json:"gpus"`
+	KVCacheDtype           string   `json:"kvCacheDtype"`
+	MaxNumSeqs             int64    `json:"maxNumSeqs"`
+	MaxNumSeqsSource       string   `json:"maxNumSeqsSource"`
+	Ignored                []string `json:"ignored,omitempty"`
 }
 
 // StepBudgetBinding is whether a variant's step budget binds, read from the
