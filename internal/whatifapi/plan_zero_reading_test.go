@@ -21,7 +21,7 @@ func TestAZeroKneeReadingIsNoCapacity(t *testing.T) {
 	var zero whatif.KneeReading
 	require.Equal(t, whatif.KneeRefused, zero.How)
 
-	c := OperatingCap(whatif.Answer{Value: 20}, true, whatif.Answer{Value: 0}, zero, true, 0.85)
+	c := OperatingCap(CapInput{Prefill: whatif.Answer{Value: 20}, PrefillRole: true, DecodeKnee: whatif.Answer{Value: 0}, Decode: zero, TPOTAsked: true}, 0.85)
 	assert.Nil(t, c.Value)
 	if assert.NotNil(t, c.Refused) {
 		assert.Equal(t, string(whatif.NoCapacity), c.Refused.Reason)

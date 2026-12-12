@@ -234,6 +234,16 @@ type KneeReading struct {
 	Refusal *Unanswerable
 }
 
+// HoldsRate says r holds a fleet under a rate above 0: a knee read at its
+// safe edge, or held as refused at the rate served, with the answer Edge is
+// read off, at a finite positive Edge. KneeEdge gives no NaN or infinite
+// Edge (SafeEdge reads a band's lower edge only where it is finite and
+// positive, and AnswerRefused reads a rate served that is not finite as
+// 0); a reading made by hand may, and holds no rate.
+func (r KneeReading) HoldsRate() bool {
+	return r.How != KneeRefused && r.Answer != nil && FinitePositive(r.Edge)
+}
+
 // KneeEdge reads a knee k for the rate it holds a fleet under: k's safe
 // edge (SafeEdge) where it is known; else k's refusal (KneeRefusal)
 // answered at served, the rate the role was measured to serve (0 with

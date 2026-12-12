@@ -50,7 +50,9 @@ type curveSet struct {
 	// knees: with one refused, the other alone would claim a bound no rule
 	// gives, as at-replicas refuses the fleet. Decode's refusal is named
 	// first. A source with no prefill role at all has no prefill knee to
-	// read: its cap is decode's alone.
+	// read: its cap is decode's alone. priceCurves sets it, and it is
+	// recomputed only by withTTFTKnee (and OperatingCap): a copy that
+	// changes a field capRefusal reads must recompute it.
 	capRefused whatif.Result
 	// decode is decode's knee as the fleet's limit holds it, the reading
 	// the limits are priced on (Fleet.DecodeHold): its safe edge, or the
@@ -153,7 +155,7 @@ func (cs *curveSet) rateSource() string {
 // decodeHolds says decode's knee holds the fleet under a rate above 0
 // (decode.Edge): at its safe edge, or held as refused at the rate served.
 func (cs *curveSet) decodeHolds() bool {
-	return cs.decode.How != whatif.KneeRefused && cs.decode.Edge > 0
+	return cs.decode.HoldsRate()
 }
 
 // decodeRefusal is the refusal that leaves decode no rate to hold the fleet
@@ -268,22 +270,39 @@ func (cs *curveSet) operatingCap(headroom float64) Figure {
 	return noFloor(cs.capPrefill())
 }
 
+// CapInput is what a plan's operating-point cap is read from
+// (OperatingCap).
+type CapInput struct {
+	// Prefill is the knee the cap reads on the prefill side: the TTFT's
+	// own knee rate (TTFTKnee), else the prefill knee.
+	Prefill whatif.Result
+	// PrefillRole is false where the source has no prefill variant: its
+	// prefill knee is absent, not refused, and the cap is decode's alone.
+	PrefillRole bool
+	// DecodeKnee is decode's knee as the plan shows it (Fleet.DecodeKnee).
+	DecodeKnee whatif.Result
+	// Decode is decode's knee as the fleet's limit holds it
+	// (Fleet.DecodeHold).
+	Decode whatif.KneeReading
+	// TPOTAsked says the plan asks a TPOT target.
+	TPOTAsked bool
+}
+
 // OperatingCap is the plan's operating-point cap at headroom
-// (Markers.OperatingCap) on a fleet whose prefill knee is prefill
-// (prefillRole false where the source has no prefill variant), whose
-// decode knee is decodeKnee (Fleet.DecodeKnee) and holds the fleet by
-// decode (Fleet.DecodeHold), with a TPOT asked or not (tpotAsked): the cap
-// a plan writes, from those alone. It is the panel's side of the agreement with
-// the capacity planner's fleet limit (FleetLimitFigure), which the
-// planner checks against its own.
+// (Markers.OperatingCap) on the fleet in describes: the cap a plan writes,
+// from those alone. It is the panel's side of the agreement with the
+// capacity planner's fleet limit (FleetLimitFigure), which the planner
+// checks against its own.
 //
-// It and FleetLimitFigure are exported for that check alone
-// (cmd/capacity-planner TestFleetLimitAndPlanCapAgreeOnEveryKnee), which
-// sets them beside the planner's unexported fleetRate: an export_test.go
-// shim reaches this package's own tests only, and no test of this package
-// can reach fleetRate. No production code calls either.
-func OperatingCap(prefill whatif.Result, prefillRole bool, decodeKnee whatif.Result, decode whatif.KneeReading, tpotAsked bool, headroom float64) Figure {
-	cs := &curveSet{prefillKnee: prefill, decodeKnee: decodeKnee, decode: decode, tpotAsked: tpotAsked, prefillRole: prefillRole}
+// It is exported for that check alone (cmd/capacity-planner
+// TestFleetLimitAndPlanCapAgreeOnEveryKnee), which sets it beside the
+// planner's unexported fleetRate: an export_test.go shim reaches this
+// package's own tests only, and no test of this package can reach
+// fleetRate. No production code calls it; FleetLimitFigure and TTFTKnee
+// are also read by the plan itself (refusedLimit, withTTFTKnee) and by
+// the capacity planner's report (TTFTKnee).
+func OperatingCap(in CapInput, headroom float64) Figure {
+	cs := &curveSet{prefillKnee: in.Prefill, decodeKnee: in.DecodeKnee, decode: in.Decode, tpotAsked: in.TPOTAsked, prefillRole: in.PrefillRole}
 	cs.capRefused = cs.capRefusal()
 	return cs.operatingCap(headroom)
 }
@@ -336,7 +355,9 @@ func TTFTKnee(r whatif.Result) whatif.Result {
 }
 
 // withTTFTKnee is cs, a copy, whose cap reads the TTFT's own knee rate off
-// prefill, the plan's TTFT rate (TTFTKnee), on the prefill side.
+// prefill, the plan's TTFT rate (TTFTKnee), on the prefill side. capRefused is
+// recomputed here: it is the one place a curve set's copy changes a field
+// the cap reads.
 func (cs *curveSet) withTTFTKnee(prefill whatif.Result) *curveSet {
 	c := *cs
 	c.ttftKnee = TTFTKnee(prefill)

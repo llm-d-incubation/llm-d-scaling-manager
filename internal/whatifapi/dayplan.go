@@ -1714,7 +1714,7 @@ func heldDecodeLimit(fl Fleet, own whatif.Result, tpotAsked bool, headroom float
 		return u
 	}
 	h := fl.DecodeHold()
-	if h.How == whatif.KneeRefused || h.Answer == nil || !(h.Edge > 0) {
+	if !h.HoldsRate() {
 		return holdRefusal(h)
 	}
 	held := headroom * h.Edge

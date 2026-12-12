@@ -53,6 +53,7 @@ func TestFleetLimitRefusesAnUnpricedDecodeKnee(t *testing.T) {
 		})
 		t.Run(name+"/plan", func(t *testing.T) {
 			h := servedOne(t, path)
+			pricer := recordingPricer(t, c.recording)
 			in, _ := apiInputs(t, h, "run.jsonl.gz", "")
 			req := whatifapi.PlanRequest{InputsID: in.InputsID, Assume: &whatifapi.Assume{A: fp(0.02)},
 				SLO: &whatifapi.SLORequest{TTFT: &whatifapi.Objective{Statistic: "p90", Target: fp(2)},
@@ -70,8 +71,13 @@ func TestFleetLimitRefusesAnUnpricedDecodeKnee(t *testing.T) {
 				assert.Equal(t, whatifapi.RateSourcePrefillKnee, start.Limits.Chosen.RateSource, tpot.Statistic)
 				// The TTFT's own knee, which the planner's fleet limit reads, under
 				// the prefill knee here: decode's part of the TTFT binds first.
-				assert.Positive(t, start.Limits.Chosen.Rate, tpot.Statistic)
-				assert.Less(t, start.Limits.Chosen.Rate, start.Scenario.Headroom**pk.Value, tpot.Statistic)
+				fl, err := pricer.Fleet(whatifapi.Knobs{Prefill: start.Scenario.Fleet.Prefill, Decode: start.Scenario.Fleet.Decode,
+					Headroom: start.Scenario.Headroom, TTFTPercentile: 0.9, Assume: whatifapi.Assume{A: fp(0.02)}})
+				require.NoError(t, err)
+				tk, ok := whatifapi.TTFTKnee(fl.Limits(2, 0, start.Scenario.Headroom).Prefill).(whatif.Answer)
+				require.True(t, ok, "the TTFT's knee prices")
+				require.Less(t, tk.Value, *pk.Value, "decode's part of the TTFT binds first")
+				assert.InDelta(t, start.Scenario.Headroom*tk.Value, start.Limits.Chosen.Rate, 1e-9, tpot.Statistic)
 				if oc := start.TTFT.Markers.OperatingCap; assert.NotNil(t, oc) {
 					assert.Nil(t, oc.Value, "TPOT %s: a cap off prefill's knee alone", tpot.Statistic)
 					if assert.NotNil(t, oc.Refused) {
@@ -376,21 +382,19 @@ func agreeTPOTs() map[string]whatif.Result {
 func agreeAt(knee whatif.Result, served float64, always bool, p agreeSide, tpot whatif.Result) (limit, capFig whatifapi.Figure) {
 	const headroom = 0.85
 	limit = whatifapi.FleetLimitFigure(fleetRate(ttftQuestion{q: 0.95}, headroom, agreeDecode(knee, tpot), kneeHold(knee, served, always), p.ttft))
-	capFig = whatifapi.OperatingCap(whatifapi.TTFTKnee(p.ttft), true, knee, whatif.KneeEdge(knee, served, always), tpot != nil, headroom)
+	capFig = whatifapi.OperatingCap(whatifapi.CapInput{Prefill: whatifapi.TTFTKnee(p.ttft), PrefillRole: true, DecodeKnee: knee,
+		Decode: whatif.KneeEdge(knee, served, always), TPOTAsked: tpot != nil}, headroom)
 	return limit, capFig
 }
 
 // agreeDecode is decode's rate as the planner feeds it to the fleet limit:
-// the TPOT's where one is asked; with none, decode's knee's refusal where
-// the knee is refused (kneeRefusal), else nil.
+// the TPOT's where one is asked; with none, what kneeRefusal reads off the
+// knee (kneeRefusalOf): its refusal where it is refused, else nil.
 func agreeDecode(knee, tpot whatif.Result) whatif.Result {
 	if tpot != nil {
 		return tpot
 	}
-	if u, ok := knee.(whatif.Unanswerable); ok {
-		return u
-	}
-	return nil
+	return kneeRefusalOf(knee)
 }
 
 // The planner's fleet limit and the plan's operating-point cap read
@@ -510,7 +514,10 @@ func TestFleetLimitAndPlanCapByHand(t *testing.T) {
 			capWhy: string(whatif.PinnedDefaultB), limitWhy: string(whatif.PinnedDefaultB)},
 		// The TTFT's own knee (25 r/s) apart from the prefill knee (20):
 		// both read the TTFT's, which carries decode's part of the TTFT,
-		// 0.85 x 25. The cap read the prefill knee's 17.
+		// 0.85 x 25. The cap read the prefill knee's 17. The row is made by
+		// hand: priced, the TTFT's knee is at most the prefill knee (the
+		// lowest of the prefill knee at the served work and decode's part),
+		// and no recording reads it above.
 		{name: "knees apart", knee: "known, not binding", side: "prefill 20, TTFT knee 25", tpot: "no TPOT", capV: 21.25, limitV: 21.25},
 		// The same, decode's safe edge (8 r/s) under both: 0.85 x 8 each.
 		{name: "knees apart, decode's edge binds", knee: "known, binding", side: "prefill 20, TTFT knee 25", tpot: "no TPOT", capV: 6.8, limitV: 6.8},
@@ -580,7 +587,8 @@ func TestAlwaysAnsweredFleetIsHeldAtTheCap(t *testing.T) {
 			require.IsType(t, whatif.Unanswerable{}, r, "no TPOT asked, the knee refused: the fleet's rate is its refusal")
 			limit := whatifapi.FleetLimitFigure(answeredFleet(r, ttft, pinned, hold, headroom))
 			planKnee := whatif.AnswerRefused(pinned, 0, false)
-			capFig := whatifapi.OperatingCap(whatifapi.TTFTKnee(ttft), true, planKnee, whatif.KneeEdge(pinned, c.served, true), false, headroom)
+			capFig := whatifapi.OperatingCap(whatifapi.CapInput{Prefill: whatifapi.TTFTKnee(ttft), PrefillRole: true, DecodeKnee: planKnee,
+				Decode: whatif.KneeEdge(pinned, c.served, true)}, headroom)
 			if c.refused != "" {
 				require.NotNil(t, capFig.Refused, "the cap: %v", capFig.Value)
 				require.NotNil(t, limit.Refused, "the fleet limit: %v", limit.Value)

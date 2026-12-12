@@ -196,7 +196,7 @@ func (s *daySizing) price(ctx context.Context, i int, kb sizedBucket, n FleetCou
 // rate above 0 holds no rate under it.
 func underHeldKnee(fl Fleet, rate float64) bool {
 	h := fl.DecodeHold()
-	return h.How != whatif.KneeRefused && h.Answer != nil && h.Edge > 0 && rate < h.Edge
+	return h.HoldsRate() && rate < h.Edge
 }
 
 // refusedFor is r's refusal reason (reasonOf), "" where r is answered.

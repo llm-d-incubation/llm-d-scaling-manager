@@ -223,3 +223,38 @@ func TestAtLeastKneeRate_FromVPThenTheFallback(t *testing.T) {
 	fl.Prefill.PromptTokens = 0
 	assert.Zero(t, fl.AtLeastKneeRate())
 }
+
+// HoldsRate is true for a reading that holds a fleet under a finite
+// positive rate, and KneeEdge never reads an Edge at no finite rate, what
+// it is given: a NaN or infinite point, band edge or rate served.
+func TestKneeReadingHoldsRate(t *testing.T) {
+	a := &Answer{Value: 12}
+	for name, c := range map[string]struct {
+		r    KneeReading
+		want bool
+	}{
+		"known":            {KneeReading{Edge: 8, How: KneeKnown, Answer: a}, true},
+		"held as refused":  {KneeReading{Edge: 3, How: KneeHeldAsRefused, Answer: a}, true},
+		"held at 0":        {KneeReading{How: KneeHeldAsRefused, Answer: a}, false},
+		"refused":          {KneeReading{Edge: 8, How: KneeRefused, Answer: a}, false},
+		"no answer":        {KneeReading{Edge: 8, How: KneeKnown}, false},
+		"edge NaN":         {KneeReading{Edge: math.NaN(), How: KneeKnown, Answer: a}, false},
+		"edge +Inf":        {KneeReading{Edge: math.Inf(1), How: KneeKnown, Answer: a}, false},
+		"edge negative":    {KneeReading{Edge: -1, How: KneeKnown, Answer: a}, false},
+		"the zero reading": {KneeReading{}, false},
+	} {
+		assert.Equal(t, c.want, c.r.HoldsRate(), name)
+	}
+	nan, inf := math.NaN(), math.Inf(1)
+	knees := []Result{Answer{Value: nan}, Answer{Value: inf}, Answer{Value: 12, Band: &Interval{Lo: nan, Hi: 14}},
+		Answer{Value: 12, Band: &Interval{Lo: inf, Hi: inf}}, Answer{Value: 12, Band: &Interval{Lo: 8, Hi: nan}},
+		Unanswerable{Reason: PinnedDefaultB}, Answer{Value: 12}}
+	for i, k := range knees {
+		for _, served := range []float64{0, 15, nan, inf, -1} {
+			for _, always := range []bool{false, true} {
+				r := KneeEdge(k, served, always)
+				assert.True(t, Finite(r.Edge) && r.Edge >= 0, "knee %d, served %g, always %t: edge %g", i, served, always, r.Edge)
+			}
+		}
+	}
+}

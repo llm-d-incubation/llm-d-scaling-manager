@@ -632,57 +632,85 @@ func secondsWords(x float64) string {
 // fleetEval is one fleet checked at the load: its knees, the SLO figures at
 // the load, and whether it holds them with headroom.
 type fleetEval struct {
-	np, nd                  int
-	prefillKnee, decodeKnee whatif.Result
-	// knee is the fleet knee, the lower of the roles' that priced; kneeOK
-	// says one priced, and prefillPriced that the prefill knee did. binds
-	// names the role that sets it.
-	knee          float64
-	kneeOK        bool
+	// np and nd are the fleet's prefill and decode replicas.
+	np, nd int
+	// prefillKnee is the prefill knee as the model priced it, served-floored
+	// (modelKnee): shown, and what the fleet knee reads on the prefill side.
+	prefillKnee whatif.Result
+	// decodeKnee is decode's knee as the model priced it, at its point.
+	decodeKnee whatif.Result
+	// knee is the fleet knee, the lower of the roles' points that priced:
+	// shown, never judged at (held is).
+	knee float64
+	// kneeOK says a role's knee priced, so knee is set.
+	kneeOK bool
+	// prefillPriced says the prefill knee priced.
 	prefillPriced bool
-	binds         string
-	// held is the knee the fleet is judged at: the lower of the prefill
-	// knee and decodeHeld, decode's knee as the planner's fleet limit holds
-	// it (fleetRate, holdFor: its safe edge, never its point), prefill's on
-	// a tie as the hold binds only strictly under it; heldBinds names its
-	// role. op, dOp and satKnee read it, not knee, which is shown.
+	// binds names the role that sets knee.
+	binds string
+	// held is the knee the fleet is judged at: the lower of prefill's
+	// (reporter.prefillHeld: the TTFT's own knee with a TTFT target) and
+	// decodeHeld, prefill's on a tie as the hold binds only strictly under
+	// it. op, pOp and satKnee read it, not knee.
+	held float64
+	// decodeHeld is decode's knee as the planner's fleet limit holds it
+	// (fleetRate, holdFor: its safe edge, never its point); dOp reads it.
+	decodeHeld float64
+	// heldBinds names the role that sets held.
+	heldBinds string
 	// decodeBelowPoint says decode is held under its knee's point.
-	held, decodeHeld float64
-	heldBinds        string
 	decodeBelowPoint bool
 	// prefillBelowPoint says the prefill side is judged under the prefill
 	// knee's point: at the TTFT's own knee, which decode's part of the
 	// TTFT sets lower (reporter.prefillHeld).
 	prefillBelowPoint bool
-	// ttftAt and tpotAt are the targets' statistics at the load, nil with no
+	// ttftAt is the TTFT target's statistic at the load, nil with no
 	// target or no load.
-	ttftAt, tpotAt whatif.Result
-	// holds and known are the check: with headroom, every target met; known
-	// false when a figure it needs was refused for its data.
-	holds, known bool
-	// under is a known miss: the load past the headroom (pastOperating, the
-	// operating point op), or a target missed (slo says which).
-	under         bool
+	ttftAt whatif.Result
+	// tpotAt is the TPOT target's statistic at the load, nil with no
+	// target or no load.
+	tpotAt whatif.Result
+	// holds is the check: with headroom, every target met.
+	holds bool
+	// known is false when a figure the check needs was refused for its
+	// data.
+	known bool
+	// under is a known miss: the load past the operating point
+	// (pastOperating), or a target missed (slo says which).
+	under bool
+	// pastOperating says the load is past the operating point op.
 	pastOperating bool
-	op            float64
-	// lowerBound says the fleet knee is a prefill knee priced from a lower
-	// bound of V_P (whatif.VPLowerBound): the true knee may be higher, so the
-	// fleet's knee is at least that rate. pastLowerBound is a load past its
-	// operating point while decode's own holds: whether the fleet saturates
-	// there is not priced, and the check is not judged unless a target is
-	// missed. satKnee and satRole are the knee a load past the operating
-	// point is judged against, and its role: the fleet knee, or decode's
-	// where the fleet knee is a lower bound.
-	lowerBound, pastLowerBound bool
-	satKnee                    float64
-	satRole                    string
-	slo                        sloAt
-	reason                     string
-	// decodeOK and prefillOK are each role's own check at the rate: its knee
-	// with headroom (dOp, pOp) and its own target (TPOT for decode, TTFT
-	// for prefill).
-	decodeOK, prefillOK bool
-	dOp, pOp            float64
+	// op is the operating point: headroom times held, or decode's where a
+	// lower-bound prefill knee is passed (satKnee).
+	op float64
+	// lowerBound says held is a prefill knee priced from a lower bound of
+	// V_P (whatif.VPLowerBound): the true knee may be higher, so the
+	// fleet's knee is at least that rate.
+	lowerBound bool
+	// pastLowerBound is a load past that knee's operating point while
+	// decode's own holds: whether the fleet saturates there is not priced,
+	// and the check is not judged unless a target is missed.
+	pastLowerBound bool
+	// satKnee is the knee a load past the operating point is judged
+	// against: held, or decode's where held is a lower bound.
+	satKnee float64
+	// satRole names satKnee's role.
+	satRole string
+	// slo is the targets judged at the load.
+	slo sloAt
+	// reason is the check in words.
+	reason string
+	// decodeOK is decode's own check at the rate: under dOp, and its TPOT
+	// target met.
+	decodeOK bool
+	// prefillOK is the prefill side's own check at the rate: under pOp,
+	// and its TTFT target met.
+	prefillOK bool
+	// dOp is decode's operating point: headroom times decodeHeld.
+	dOp float64
+	// pOp is the prefill side's operating point: headroom times its held
+	// knee (reporter.prefillHeld).
+	pOp float64
 	// fAssumed names an f the prefill side was priced with that no run
 	// learned at its count, "" with none.
 	fAssumed string
@@ -811,8 +839,9 @@ func (r *reporter) evaluateAt(np, nd int, rate float64, words bool) (fleetEval, 
 	// Decode is judged at its knee as the fleet's limit holds it (fleetRate,
 	// holdFor): its safe edge, never the point the fleet knee shows; a knee
 	// that holds no fleet under a rate above 0 leaves the fleet unjudged.
-	h := holdOf(sf.DecodeHold())
-	if h.refused != nil || !(h.rate > 0) {
+	reading := sf.DecodeHold()
+	h := holdOf(reading)
+	if !reading.HoldsRate() {
 		why := "decode's knee holds no fleet under a rate above 0"
 		if h.refused != nil {
 			why += ": " + refusedText(*h.refused)
@@ -1097,9 +1126,7 @@ func (r *reporter) capacity(c *whatifapi.ReportLimits, base *servedFleet, ev fle
 	ol := r.pv.shape.AvgOutputTokens
 	r.results = append(r.results, ev.prefillKnee, ev.decodeKnee)
 	c.PrefillKnee = r.rate(ev.prefillKnee, ol, prefillBinds(base))
-	if a, ok := ev.prefillKnee.(whatif.Answer); ok && slices.Contains(a.Flags, whatif.VPLowerBound) {
-		c.PrefillKnee.LowerBound = true
-	}
+	c.PrefillKnee.LowerBound = pointLowerBound(ev.prefillKnee)
 	plateauValidation(&c.PrefillKnee, whatif.FigurePrefillKnee, ev.prefillKnee)
 	c.DecodeKnee = r.rate(ev.decodeKnee, ol, decodeBinds(ev.decodeKnee))
 	r.kneeV = decodeKneeValidation(r.pv.class(), ev.decodeKnee)

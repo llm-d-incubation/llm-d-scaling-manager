@@ -141,7 +141,7 @@ func routerTPOT(l LatencySample, q float64) *float64 {
 //
 // A scale is of decode's steps, so it is read only where the fleet that ran
 // was priced as taking steps, under its decode knee, before the scale and
-// after it (underKnee). Past the knee a fleet queues, and the TPOT measured
+// after it (underKneePoint). Past the knee a fleet queues, and the TPOT measured
 // is its backlog's: on a staircase 2 decode pods at 41 r/s, past their
 // 40.7 r/s knee, measured 32 ms, and 40 ms in the next bucket draining it;
 // held to those, decode's steps read 2.2 and 9.2 times as long at every
@@ -180,7 +180,7 @@ func (q *dayQuestion) bucketTPOTScale(samples []SeriesSample, measured *tpotMeas
 			return 0, false
 		}
 		fl = models.fleet(fl, at)
-		if !underKnee(fl, peak) {
+		if !underKneePoint(fl, peak) {
 			return math.Inf(1), true
 		}
 		mean, pct := fl.TPOTAt(rate)
@@ -260,7 +260,8 @@ const (
 	tpotScaleGap = 0.10
 )
 
-// underKnee says fl's decode knee lies above rate: where the knee is
+// underKneePoint says fl's decode knee's point lies above rate (where
+// underHeldKnee reads its safe edge): where the knee is
 // refused, nothing says the fleet queued, and it holds. A knee always
 // answer answered in place of its refusal (whatif.AnsweredRefusal) is not
 // refused: it is read at the value it stands at, 0 (decode's at-least
@@ -279,7 +280,7 @@ const (
 // measured TPOT dropped (no scale) and the scales whose knee falls under
 // the load cut from the search, each reading decode's steps shorter than
 // measured, and asking fewer decode pods.
-func underKnee(fl Fleet, rate float64) bool {
+func underKneePoint(fl Fleet, rate float64) bool {
 	knee, ok := valueOf(fl.DecodeKnee())
 	return !ok || rate < knee
 }

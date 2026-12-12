@@ -188,8 +188,17 @@ func decodeRate(pv pricedVariant, query whatif.RateQuery, r resolvedRatio) whati
 // is the line's checks and one closed form, no resample sweep, so the sizer
 // reads it with each fleet's limits rather than once a search.
 func kneeRefusal(pv pricedVariant) whatif.Result {
-	if u, ok := whatif.KneeRate(pv.decode).(whatif.Unanswerable); ok {
+	if u, ok := kneeRefusalOf(whatif.KneeRate(pv.decode)).(whatif.Unanswerable); ok {
 		return pv.qualify(u)
+	}
+	return nil
+}
+
+// kneeRefusalOf is k, a decode knee, where it is refused, else nil: the
+// refusal kneeRefusal reads, before pv qualifies it.
+func kneeRefusalOf(k whatif.Result) whatif.Result {
+	if u, ok := k.(whatif.Unanswerable); ok {
+		return u
 	}
 	return nil
 }
