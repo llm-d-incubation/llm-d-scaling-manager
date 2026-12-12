@@ -293,6 +293,11 @@ type Fleet interface {
 	PrefillKnee() whatif.Result
 	// DecodeKnee is decode's knee, banded.
 	DecodeKnee() whatif.Result
+	// DecodeServed is the rate a fleet of decode's variant was measured to
+	// serve, scaled to this fleet's decode replicas; 0 with none measured.
+	// A knee with no known safe edge is held as a refused one at it
+	// (whatif.KneeEdge), as the fleet's limit holds it.
+	DecodeServed() float64
 	// Onsets is the flow-control onsets, nil with flow control off.
 	Onsets() whatif.Result
 	// TTFTAt is the TTFT at rate, with its span: a curve's point.

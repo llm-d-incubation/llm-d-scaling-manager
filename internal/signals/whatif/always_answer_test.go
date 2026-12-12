@@ -1,6 +1,7 @@
 package whatif
 
 import (
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -48,6 +49,73 @@ func TestAnswerRefused_EveryRefusalAtItsSafeEdge(t *testing.T) {
 	assert.Equal(t, Result(ans), AnswerRefused(ans, 12, true), "an answer stands")
 	a := AnswerRefused(Unanswerable{Reason: NoLine}, 12, false).(Answer)
 	assert.Nil(t, a.Basis.TTFT, "a decode rate carries no TTFT basis")
+}
+
+// KneeEdge is the one rule a knee holds a fleet by: an answer at a known
+// safe edge is read there; any other knee (refused, read at no finite
+// positive rate, banded with no known safe edge, or answered in place of a
+// refusal) is held as a refused one at the rate served over the factor
+// squared, 0 with nothing served; a refusal that stands has no edge.
+func TestKneeEdge_OneRuleForEveryKnee(t *testing.T) {
+	const served = 30.0
+	held := served / AlwaysAnswerFactor / AlwaysAnswerFactor
+	pinned := Unanswerable{Reason: PinnedDefaultB, Flags: []Flag{BelowFittedBand}}
+	for name, c := range map[string]struct {
+		knee   Result
+		served float64
+		edge   float64
+		how    KneeHow
+	}{
+		"no band":                       {Answer{Value: 12}, served, 12, KneeKnown},
+		"band below the point":          {Answer{Value: 12, Band: &Interval{Lo: 8, Hi: 14}}, served, 8, KneeKnown},
+		"band above the point":          {Answer{Value: 12, Band: &Interval{Lo: 13, Hi: 15}}, served, 12, KneeKnown},
+		"point NaN, band from 8":        {Answer{Value: math.NaN(), Band: &Interval{Lo: 8, Hi: 14}}, served, held, KneeHeldAsRefused},
+		"point NaN, nothing served":     {Answer{Value: math.NaN(), Band: &Interval{Lo: 8, Hi: 14}}, 0, 0, KneeHeldAsRefused},
+		"point 0":                       {Answer{Value: 0}, served, held, KneeHeldAsRefused},
+		"point -3, band from 8":         {Answer{Value: -3, Band: &Interval{Lo: 8, Hi: 14}}, served, held, KneeHeldAsRefused},
+		"point +Inf":                    {Answer{Value: math.Inf(1)}, served, held, KneeHeldAsRefused},
+		"band from 0":                   {Answer{Value: 12, Band: &Interval{Lo: 0, Hi: 14}}, served, held, KneeHeldAsRefused},
+		"band from NaN":                 {Answer{Value: 12, Band: &Interval{Lo: math.NaN(), Hi: 14}}, served, held, KneeHeldAsRefused},
+		"refused":                       {pinned, served, held, KneeHeldAsRefused},
+		"refused, nothing served":       {pinned, 0, 0, KneeHeldAsRefused},
+		"answered refusal":              {AnswerRefused(pinned, 0, false), served, held, KneeHeldAsRefused},
+		"answered refusal, at a served": {AnswerRefused(pinned, served, false), served, held, KneeHeldAsRefused},
+		"no knee":                       {nil, served, held, KneeHeldAsRefused},
+		"a refusal that stands":         {Unanswerable{Reason: InvalidInput}, served, 0, KneeRefused},
+	} {
+		t.Run(name, func(t *testing.T) {
+			edge, how, r := KneeEdge(c.knee, c.served)
+			assert.Equal(t, c.how, how)
+			assert.InDelta(t, c.edge, edge, 1e-12)
+			require.NotNil(t, r)
+			switch how {
+			case KneeKnown:
+				assert.Equal(t, c.knee, r, "read off the knee itself")
+				_, refused := KneeRefusal(c.knee)
+				assert.False(t, refused)
+			case KneeHeldAsRefused:
+				a, ok := r.(Answer)
+				require.True(t, ok, "%+v", r)
+				assert.True(t, a.HasFlag(AnsweredRefusal), "%v", a.Flags)
+				want := AtLeastFromKnee
+				if c.served == 0 {
+					want = NothingKnown
+				}
+				assert.True(t, a.HasFlag(want), "%v", a.Flags)
+				assert.False(t, a.HasFlag(AtLeastFromKnee) && a.HasFlag(NothingKnown), "one stood-in kind: %v", a.Flags)
+			case KneeRefused:
+				assert.Equal(t, c.knee, r, "the refusal that stands")
+			}
+		})
+	}
+	// An answer in place of a refusal is held for the refusal it stood in
+	// for, its own flags kept, the stand-in's taken off.
+	u, ok := KneeRefusal(AnswerRefused(pinned, 0, false))
+	require.True(t, ok)
+	assert.Equal(t, PinnedDefaultB, u.Reason)
+	assert.Equal(t, []Flag{BelowFittedBand}, u.Flags)
+	_, _, r := KneeEdge(AnswerRefused(pinned, 0, false), served)
+	assert.ElementsMatch(t, []Flag{BelowFittedBand, AnsweredRefusal, RefusedReason(PinnedDefaultB), AtLeastFromKnee}, r.(Answer).Flags)
 }
 
 // The prefill role's at-least rate: its V_P, else the fallback's, else the

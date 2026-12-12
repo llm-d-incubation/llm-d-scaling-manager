@@ -922,6 +922,9 @@ function rateNote(source) {
   case "decode knee; prefill not priced":
     return "started at headroom times the decode knee: the prefill knee is not priced, so there is no operating point " +
       "and the fleet limit is refused. Type your request rate.";
+  case "decode knee held as refused":
+    return "started at headroom times the decode knee held as refused: its safe edge is not known, so it is held " +
+      "under the rate decode served, as the fleet limit holds it. Type your request rate.";
   default:
     return "";
   }

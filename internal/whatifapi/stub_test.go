@@ -76,6 +76,12 @@ type stubResolver struct {
 	// decodeBand, when set, is the band of decode's knee: the cap's knee
 	// reads its lower edge (curveSet.capKnee).
 	decodeBand *whatif.Interval
+	// decodeKneeAs, when set, is decode's knee in place of the banded 12
+	// r/s a replica: a point that is no rate, or a knee answered in place
+	// of a refusal. decodeServed is the rate decode's variant served
+	// (Fleet.DecodeServed).
+	decodeKneeAs whatif.Result
+	decodeServed float64
 }
 
 var pinnedB = whatif.Unanswerable{Reason: whatif.PinnedDefaultB, Detail: "stub: a pinned-b line on the default intercept"}
@@ -198,8 +204,13 @@ func (f *stubFleet) DecodeKnee() whatif.Result {
 	if f.r.pinnedLine {
 		return pinnedB
 	}
+	if f.r.decodeKneeAs != nil {
+		return f.r.decodeKneeAs
+	}
 	return whatif.Answer{Value: f.decodeKnee(), Basis: whatif.Basis{BoundBy: []whatif.Bound{whatif.BoundBatchCap}}, Band: f.r.decodeBand}
 }
+
+func (f *stubFleet) DecodeServed() float64 { return f.r.decodeServed }
 
 func (f *stubFleet) Onsets() whatif.Result { return nil }
 

@@ -1,6 +1,10 @@
 package whatif
 
-import "slices"
+import (
+	"fmt"
+	"slices"
+	"strings"
+)
 
 // Always answer (slo.SwitchAlwaysAnswer, off by default): a rate question the
 // model refuses is answered anyway, at its band's safe edge, so a sizer
@@ -89,6 +93,98 @@ func AnswerRefused(r Result, atLeast float64, ttft bool) Result {
 		a.Band = &Interval{}
 	}
 	return a
+}
+
+// KneeHow says how KneeEdge read a knee's safe edge.
+type KneeHow int
+
+const (
+	// KneeKnown is a knee answered at a finite positive rate whose band
+	// leaves its safe edge known: the edge is SafeEdge's.
+	KneeKnown KneeHow = iota
+	// KneeHeldAsRefused is a knee with no known safe edge (KneeRefusal),
+	// held as always answer answers its refusal (AnswerRefused) at the rate
+	// served: the edge is that answer's safe edge, the rate served over
+	// AlwaysAnswerFactor squared, 0 with nothing served.
+	KneeHeldAsRefused
+	// KneeRefused is a knee refused for a reason that stands (Stands): no
+	// edge, and the refusal is the fleet's.
+	KneeRefused
+)
+
+// KneeRefusal is the refusal a knee k stands for where its safe edge is not
+// known: k's own refusal; for an answer in place of one (AnsweredRefusal),
+// the refusal it was answered for, at any rate; else NoCapacity, with k's
+// flags, for a point that is no finite positive rate or a band whose lower
+// edge leaves the edge unknown (SafeEdge). ok is false where k is an answer
+// at a known safe edge.
+func KneeRefusal(k Result) (u Unanswerable, ok bool) {
+	switch v := k.(type) {
+	case Unanswerable:
+		return v, true
+	case Answer:
+		switch {
+		case v.HasFlag(AnsweredRefusal):
+			return refusalAnswered(v), true
+		case !Finite(v.Value) || !(v.Value > 0):
+			return Unanswerable{Reason: NoCapacity, Flags: slices.Clone(v.Flags),
+				Detail: fmt.Sprintf("the knee reads %g r/s, no finite positive rate: its safe edge is not known", v.Value)}, true
+		}
+		if _, known := SafeEdge(v.Value, v.Band); known {
+			return u, false
+		}
+		return Unanswerable{Reason: NoCapacity, Flags: slices.Clone(v.Flags),
+			Detail: fmt.Sprintf("the knee's band has its lower edge at %g r/s, its point at %.4g r/s: its safe edge is not known", v.Band.Lo, v.Value)}, true
+	}
+	return Unanswerable{Reason: NoCapacity, Detail: "no knee is priced: its safe edge is not known"}, true
+}
+
+// refusalAnswered is the refusal a, flagged AnsweredRefusal, was answered
+// for (AnswerRefused): its reason from the last Refused<Reason> flag
+// (NoCapacity with none), and the flags the answer added taken off.
+func refusalAnswered(a Answer) Unanswerable {
+	u := Unanswerable{Reason: NoCapacity, Detail: "the knee is answered in place of a refusal: its safe edge is not known"}
+	reason := Flag("")
+	for _, f := range a.Flags {
+		if r, ok := strings.CutPrefix(string(f), "Refused"); ok && r != "" {
+			u.Reason, reason = Reason(r), f
+		}
+	}
+	for _, f := range a.Flags {
+		switch f {
+		case AnsweredRefusal, reason, SLOBelowFloor, AtLeastFromKnee, NothingKnown:
+			continue
+		}
+		u.Flags = append(u.Flags, f)
+	}
+	return u
+}
+
+// KneeEdge is the rate a knee k holds a fleet under, before headroom, and
+// how it was read: k's safe edge (SafeEdge) where it is known; else k's
+// refusal (KneeRefusal) answered at served, the rate the role was measured
+// to serve (0 with none), at that answer's safe edge: served over
+// AlwaysAnswerFactor squared, 0 with nothing served. A refusal that stands
+// (Stands) has no edge. r is what the edge is read off: k, the answer
+// standing in for its refusal, or the refusal that stands.
+//
+// It is the one rule both the capacity planner's fleet limit and the
+// plan's operating-point cap read decode's knee by, so that they cannot
+// disagree on it.
+func KneeEdge(k Result, served float64) (edge float64, how KneeHow, r Result) {
+	u, refused := KneeRefusal(k)
+	if !refused {
+		a := k.(Answer)
+		e, _ := SafeEdge(a.Value, a.Band)
+		return e, KneeKnown, a
+	}
+	held, ok := AnswerRefused(u, served, false).(Answer)
+	if !ok {
+		return 0, KneeRefused, u
+	}
+	// SafeEdge is 0 where the held answer's band reaches 0: nothing served.
+	e, _ := SafeEdge(held.Value, held.Band)
+	return e, KneeHeldAsRefused, held
 }
 
 // UnboundedLatency is the latency, in seconds, an answer stands at where

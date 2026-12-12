@@ -279,34 +279,53 @@ func TestPlanStartsAtTheCappedKnee(t *testing.T) {
 	assert.InDelta(t, 0.85, cs.kneeShare(0.85*8), 1e-12, "the rate's share of the cap's knee")
 }
 
-// The cap reads decode's knee at its safe edge (whatif.SafeEdge), as the
-// planner's fleet limit holds it: the point with no band, the band's lower
-// edge where it reaches under the point, the point where the band sits
-// above it. A band whose lower edge is 0, NaN or +Inf leaves that edge
-// unknown, and the fleet's limit is held as under a refused knee: the cap
-// is refused, never read at decode's point, and a plan given no rate starts
-// at headroom times the prefill knee, as with decode's knee refused. Before,
-// such a band left the cap at headroom times the point (10.2 r/s).
-// Prefill 20 r/s (2 replicas), decode 12. A NaN or infinite band is not
-// written on the wire (the decode knee's marker carries it), so those cases
-// are read off the curve set the plan prices; the rest through a plan too.
+// The cap reads decode's knee as the planner's fleet limit holds it
+// (whatif.KneeEdge): at its safe edge, the point with no band, the band's
+// lower edge where it reaches under the point, the point where the band
+// sits above it. A knee with no known safe edge (a band whose lower edge is
+// 0, NaN or +Inf, a point NaN, or a knee answered at 0 in place of a
+// refusal) is held as a refused one: at the rate decode served over the
+// always-answer factor squared, the cap and the rate there, named "decode
+// knee held as refused"; with nothing served the cap is refused, never read
+// at decode's point or written as 0, and a plan given no rate starts at
+// headroom times the prefill knee, as with decode's knee refused.
+// Before, a point NaN banded from 8 left the cap at headroom times the
+// prefill knee (17 r/s), over any rate decode is known to hold, and a knee
+// answered at 0 in place of a refusal a cap of 0 named the operating point,
+// where the planner holds the fleet at headroom times the served rate over
+// the factor squared. Prefill 20 r/s (2 replicas), decode 12. A NaN or
+// infinite band is not written on the wire (the decode knee's marker
+// carries it), so those cases are read off the curve set the plan prices;
+// the rest through a plan too.
 func TestPlanCapReadsDecodesSafeEdge(t *testing.T) {
+	const served = 15.0
+	held := served / whatif.AlwaysAnswerFactor / whatif.AlwaysAnswerFactor
+	nan := whatif.Answer{Value: math.NaN(), Band: &whatif.Interval{Lo: 8, Hi: 14}}
+	answered := whatif.AnswerRefused(pinnedB, 0, false)
 	for name, c := range map[string]struct {
 		band   *whatif.Interval
+		knee   whatif.Result // in place of decode's 12 r/s, banded
+		served float64
 		cap    float64 // 0: refused
+		reason whatif.Reason
 		rate   float64
 		source string
 		wire   bool
 	}{
-		"no band":              {nil, 0.85 * 12, 0.85 * 12, RateSourceOperatingPoint, true},
-		"band below the point": {&whatif.Interval{Lo: 8, Hi: 14}, 0.85 * 8, 0.85 * 8, RateSourceOperatingPoint, true},
-		"band above the point": {&whatif.Interval{Lo: 13, Hi: 15}, 0.85 * 12, 0.85 * 12, RateSourceOperatingPoint, true},
-		"lower edge 0":         {&whatif.Interval{Lo: 0, Hi: 14}, 0, 0.85 * 20, RateSourcePrefillKnee, true},
-		"lower edge NaN":       {&whatif.Interval{Lo: math.NaN(), Hi: 14}, 0, 0.85 * 20, RateSourcePrefillKnee, false},
-		"lower edge +Inf":      {&whatif.Interval{Lo: math.Inf(1), Hi: math.Inf(1)}, 0, 0.85 * 20, RateSourcePrefillKnee, false},
+		"no band":                         {nil, nil, 0, 0.85 * 12, "", 0.85 * 12, RateSourceOperatingPoint, true},
+		"band below the point":            {&whatif.Interval{Lo: 8, Hi: 14}, nil, 0, 0.85 * 8, "", 0.85 * 8, RateSourceOperatingPoint, true},
+		"band above the point":            {&whatif.Interval{Lo: 13, Hi: 15}, nil, 0, 0.85 * 12, "", 0.85 * 12, RateSourceOperatingPoint, true},
+		"lower edge 0":                    {&whatif.Interval{Lo: 0, Hi: 14}, nil, 0, 0, whatif.NoCapacity, 0.85 * 20, RateSourcePrefillKnee, true},
+		"lower edge 0, a served rate":     {&whatif.Interval{Lo: 0, Hi: 14}, nil, served, 0.85 * held, "", 0.85 * held, RateSourceDecodeHeld, true},
+		"lower edge NaN":                  {&whatif.Interval{Lo: math.NaN(), Hi: 14}, nil, 0, 0, whatif.NoCapacity, 0.85 * 20, RateSourcePrefillKnee, false},
+		"lower edge +Inf":                 {&whatif.Interval{Lo: math.Inf(1), Hi: math.Inf(1)}, nil, 0, 0, whatif.NoCapacity, 0.85 * 20, RateSourcePrefillKnee, false},
+		"point NaN, band from 8, served":  {nil, nan, served, 0.85 * held, "", 0.85 * held, RateSourceDecodeHeld, true},
+		"point NaN, nothing served":       {nil, nan, 0, 0, whatif.NoCapacity, 0.85 * 20, RateSourcePrefillKnee, true},
+		"answered refusal, a served rate": {nil, answered, served, 0.85 * held, "", 0.85 * held, RateSourceDecodeHeld, true},
+		"answered refusal, none served":   {nil, answered, 0, 0, whatif.PinnedDefaultB, 0.85 * 20, RateSourcePrefillKnee, true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			r := &stubResolver{decodeBand: c.band}
+			r := &stubResolver{decodeBand: c.band, decodeKneeAs: c.knee, decodeServed: c.served}
 			fl, err := r.Fleet(Knobs{Prefill: 2, Decode: 1})
 			require.NoError(t, err)
 			cs, err := priceCurves(t.Context(), fl, false, true)
@@ -314,13 +333,15 @@ func TestPlanCapReadsDecodesSafeEdge(t *testing.T) {
 			check := func(what string, oc *Figure, source string, rate float64) {
 				require.NotNil(t, oc, what)
 				if c.cap == 0 {
-					assert.Nil(t, oc.Value, "%s: the cap at decode's point", what)
+					assert.Nil(t, oc.Value, "%s: the cap at decode's point, or at 0", what)
 					if assert.NotNil(t, oc.Refused, what) {
-						assert.Equal(t, string(whatif.NoCapacity), oc.Refused.Reason, what)
-						assert.Contains(t, oc.Refused.Detail, "safe edge is not known", what)
+						assert.Equal(t, string(c.reason), oc.Refused.Reason, what)
 					}
 				} else if assert.NotNil(t, oc.Value, "%s: %+v", what, oc.Refused) {
 					assert.InDelta(t, c.cap, *oc.Value, 1e-9, what)
+					if c.source == RateSourceDecodeHeld {
+						assert.Contains(t, oc.Flags, string(whatif.AnsweredRefusal), "%s: a cap held as refused says so", what)
+					}
 				}
 				assert.Equal(t, c.source, source, what)
 				assert.InDelta(t, c.rate, rate, 1e-9, what)
@@ -337,12 +358,20 @@ func TestPlanCapReadsDecodesSafeEdge(t *testing.T) {
 			check("plan", out.TTFT.Markers.OperatingCap, out.Limits.Chosen.RateSource, out.Limits.Chosen.Rate)
 		})
 	}
-	// With no prefill knee to start from, an unknown edge leaves no rate.
+	// With no prefill knee to start from, an unknown edge with nothing
+	// served leaves no rate, as the planner refuses the fleet; with a rate
+	// served, the plan starts at the knee held as refused.
 	r := &stubResolver{noPrefillRole: true, decodeBand: &whatif.Interval{Lo: 0, Hi: 14}}
 	h := New(Config{Resolver: r, WhatifSchema: "schema-v3"}).Handler()
 	code, body := post(t, h, "/v1/plan", PlanRequest{InputsID: inputsOf(t, h)})
 	assert.Equal(t, http.StatusBadRequest, code, "%s", body)
 	assert.Contains(t, string(body), "known safe edge")
+	r = &stubResolver{noPrefillRole: true, decodeKneeAs: pinnedB, decodeServed: served}
+	h = New(Config{Resolver: r, WhatifSchema: "schema-v3"}).Handler()
+	out, body := plan(t, h, PlanRequest{InputsID: inputsOf(t, h)})
+	assert.Empty(t, apitest.CheckFigures(body), "%s", body)
+	assert.Equal(t, RateSourceDecodeHeld, out.Limits.Chosen.RateSource)
+	assert.InDelta(t, 0.85*held, out.Limits.Chosen.Rate, 1e-9)
 }
 
 // The checker itself: a refusal beside a number, and a refusal written as 0,

@@ -923,6 +923,11 @@ func (sf *servedFleet) DecodeKnee() whatif.Result {
 	return sf.pv.answerRate(sf.modelDecodeKnee())
 }
 
+// DecodeServed is the fleet's share of the rate decode's variant was
+// measured to serve, the rate its knee is held at where its safe edge is not
+// known (holdFor).
+func (sf *servedFleet) DecodeServed() float64 { return servedDecodeRate(sf.pv) }
+
 // modelDecodeKnee is the decode knee as the model priced it, a refusal not
 // answered: the report judges a fleet against the knees the model priced
 // (reporter.evaluateAt), since a knee stood in at 0 is no capacity to

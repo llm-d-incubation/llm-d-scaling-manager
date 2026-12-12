@@ -2,7 +2,6 @@ package whatifapi
 
 import (
 	"context"
-	"fmt"
 	"slices"
 
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/constants"
@@ -38,7 +37,8 @@ const banner = "TTFT model UNVALIDATED. " + constants.SLOTTFTPredictionCaveat
 type curveSet struct {
 	prefillKnee, decodeKnee whatif.Result
 	onsets                  whatif.Result
-	// lowerKnee is the lower of the knees answered; ok false with neither.
+	// lowerKnee is the lower of the knees answered at a finite positive
+	// rate; ok false with neither.
 	// The curves stop past it.
 	lowerKnee float64
 	kneeOK    bool
@@ -49,6 +49,15 @@ type curveSet struct {
 	// first. A source with no prefill role at all has no prefill knee to
 	// read: its cap is decode's alone.
 	capRefused whatif.Result
+	// decodeEdge is decode's knee as the fleet's limit holds it
+	// (whatif.KneeEdge at Fleet.DecodeServed): its safe edge, or the edge
+	// it is held at as a refused knee. decodeHow says which, and
+	// decodeHeld is what the edge is read off: the knee, the answer
+	// standing in for its refusal, or the refusal that stands. The cap,
+	// the rate source and the share all read this one decision.
+	decodeEdge float64
+	decodeHow  whatif.KneeHow
+	decodeHeld whatif.Result
 	ttft       []Point
 	tpot       []Point
 	// ttftFloor and tpotFloor are each curve's floor, read off its first
@@ -63,18 +72,19 @@ type curveSet struct {
 func priceCurves(ctx context.Context, fl Fleet, tpotAsked, prefillRole bool) (*curveSet, error) {
 	cs := &curveSet{prefillKnee: fl.PrefillKnee(), decodeKnee: fl.DecodeKnee(), onsets: fl.Onsets()}
 	for _, k := range []whatif.Result{cs.prefillKnee, cs.decodeKnee} {
-		if v, ok := valueOf(k); ok && (!cs.kneeOK || v < cs.lowerKnee) {
+		// A knee read at no finite positive rate (NaN, or 0 in place of a
+		// refusal) stops no curve.
+		if v, ok := valueOf(k); ok && whatif.Finite(v) && v > 0 && (!cs.kneeOK || v < cs.lowerKnee) {
 			cs.lowerKnee, cs.kneeOK = v, true
 		}
 	}
-	unknown, edgeUnknown := decodeEdgeUnknown(cs.decodeKnee)
+	cs.decodeEdge, cs.decodeHow, cs.decodeHeld = whatif.KneeEdge(cs.decodeKnee, fl.DecodeServed())
 	switch {
-	case isRefusal(cs.decodeKnee):
-		cs.capRefused = cs.decodeKnee
-	case edgeUnknown:
-		// Held as under a refused knee, the fleet's limit never reads
-		// decode's point: neither does the cap.
-		cs.capRefused = unknown
+	case !cs.decodeHolds():
+		// No rate to hold the fleet under: the knee's refusal stands, or
+		// it is held as refused with nothing served. The fleet's limit
+		// never reads decode's point: neither does the cap.
+		cs.capRefused = cs.decodeRefusal()
 	case prefillRole && isRefusal(cs.prefillKnee):
 		cs.capRefused = cs.prefillKnee
 	}
@@ -121,21 +131,41 @@ func priceCurves(ctx context.Context, fl Fleet, tpotAsked, prefillRole bool) (*c
 	return cs, nil
 }
 
-// rateSource is what sets a plan's rate where the scenario gave none, with a
-// knee answered: the operating point, or with the cap refused, headroom times
-// the one knee that priced (decode's at a known safe edge, decodeCapKnee).
-// That is a rate to start from, not an operating point: the limits and the
-// cap stay refused.
+// rateSource is what sets a plan's rate where the scenario gave none, with
+// the cap's knee answered (capKnee): decode's knee held as refused where
+// that hold sets it, else the operating point, or with the cap refused,
+// headroom times the one knee that priced. That is a rate to start from,
+// not an operating point: the limits and the cap stay refused.
 func (cs *curveSet) rateSource() string {
-	_, decodeKnown := decodeCapKnee(cs.decodeKnee)
+	k, _ := cs.capKnee()
 	switch {
+	case !cs.decodeHolds():
+		return RateSourcePrefillKnee
+	case cs.decodeHow == whatif.KneeHeldAsRefused && cs.decodeEdge == k:
+		return RateSourceDecodeHeld
 	case cs.capRefused == nil:
 		return RateSourceOperatingPoint
-	case !decodeKnown:
-		return RateSourcePrefillKnee
 	default:
 		return RateSourceDecodeKnee
 	}
+}
+
+// decodeHolds says decode's knee holds the fleet under a rate above 0
+// (decodeEdge): at its safe edge, or held as refused at the rate served.
+func (cs *curveSet) decodeHolds() bool {
+	return cs.decodeHow != whatif.KneeRefused && cs.decodeEdge > 0
+}
+
+// decodeRefusal is the refusal that leaves decode no rate to hold the fleet
+// under (decodeHolds false): the knee's own, or the one it stands for
+// (whatif.KneeRefusal), said to be held at 0 where nothing was served.
+func (cs *curveSet) decodeRefusal() whatif.Unanswerable {
+	if u, ok := cs.decodeHeld.(whatif.Unanswerable); ok {
+		return u
+	}
+	u, _ := whatif.KneeRefusal(cs.decodeKnee)
+	u.Detail += "; held as a refused knee, the fleet's limit is 0 r/s with no served rate to hold it at"
+	return u
 }
 
 // noFloor is the floor of a line with no answered point: r's refusal.
@@ -159,46 +189,25 @@ func firstRefusal(points []Point, fallback whatif.Result) whatif.Result {
 
 // capKnee is the knee the operating-point cap is headroom times, and a plan
 // given no rate starts at headroom times: the lower of the prefill knee and
-// decode's at its safe edge (decodeCapKnee), as the planner's fleet limit
-// holds a fleet at decode's safe edge. ok is false where neither prices
-// there.
+// decode's edge as the planner's fleet limit holds it (decodeEdge). ok is
+// false where neither prices there.
 func (cs *curveSet) capKnee() (float64, bool) {
 	k, ok := valueOf(cs.prefillKnee)
-	if d, dok := decodeCapKnee(cs.decodeKnee); dok && (!ok || d < k) {
-		k, ok = d, true
+	if cs.decodeHolds() && (!ok || cs.decodeEdge < k) {
+		k, ok = cs.decodeEdge, true
 	}
 	return k, ok
 }
 
-// decodeCapKnee is decode's knee k at its safe edge (whatif.SafeEdge). ok is
-// false where k is refused, or its band leaves that edge unknown (its lower
-// edge 0, NaN or not finite): the planner's fleet limit then holds the fleet
-// as under a refused knee, never at the point, and the cap is refused with it
-// (decodeEdgeUnknown). A knee answered in place of a refusal
-// (whatif.AnsweredRefusal) is held at its own safe edge, 0 where that is not
-// known, as the fleet's limit holds one.
-func decodeCapKnee(k whatif.Result) (float64, bool) {
-	a, ok := k.(whatif.Answer)
-	if !ok {
-		return 0, false
+// capFlags are the flags of decode's knee held as refused where that hold
+// sets the cap (whatif.AnsweredRefusal and the refusal's reason): the cap
+// is a stood-in rate, not a knee priced.
+func (cs *curveSet) capFlags() []string {
+	if cs.rateSource() != RateSourceDecodeHeld {
+		return nil
 	}
-	e, ok := whatif.SafeEdge(a.Value, a.Band)
-	if !ok && a.HasFlag(whatif.AnsweredRefusal) {
-		return 0, true
-	}
-	return e, ok
-}
-
-// decodeEdgeUnknown is the cap's refusal where decode's knee k is answered
-// with a band that leaves its safe edge unknown (decodeCapKnee); ok false
-// where k is refused or its edge known.
-func decodeEdgeUnknown(k whatif.Result) (u whatif.Unanswerable, ok bool) {
-	a, isAnswer := k.(whatif.Answer)
-	if _, known := decodeCapKnee(k); !isAnswer || known {
-		return u, false
-	}
-	return whatif.Unanswerable{Reason: whatif.NoCapacity, Flags: a.Flags,
-		Detail: fmt.Sprintf("the decode knee's band has its lower edge at %g r/s, its point at %.4g r/s: its safe edge is not known, and the fleet's limit is held as under a refused knee", a.Band.Lo, a.Value)}, true
+	a, _ := cs.decodeHeld.(whatif.Answer)
+	return FlagNames(a.Flags)
 }
 
 // kneeShare is rate's share of the knee the operating-point cap is headroom
@@ -213,12 +222,19 @@ func (cs *curveSet) kneeShare(rate float64) float64 {
 }
 
 // markers are a curve set's markers at headroom: the cap is headroom times the
-// lower knee at decode's safe edge (capKnee), as the CLI's fleet row caps
-// it, and the refused knee's refusal where one is (capRefused), decode's
-// band leaving its safe edge unknown included (decodeEdgeUnknown).
+// lower knee at decode's edge as the CLI's fleet row holds it (capKnee),
+// flagged where decode's knee is held as refused there, and the refused
+// knee's refusal where one is (capRefused), decode's knee with no rate to
+// hold at included.
 func (cs *curveSet) markers(headroom float64) Markers {
 	m := Markers{}
 	pk, dk := figureOf(cs.prefillKnee, unitRate, false), figureOf(cs.decodeKnee, unitRate, false)
+	if v, ok := valueOf(cs.decodeKnee); ok && !(whatif.Finite(v) && v > 0) {
+		// A knee read at no finite positive rate, 0 in place of a refusal
+		// included, is written as the refusal it stands for, never as 0.
+		u, _ := whatif.KneeRefusal(cs.decodeKnee)
+		dk = noFloor(u)
+	}
 	m.PrefillKnee, m.DecodeKnee = &pk, &dk
 	k, capOK := cs.capKnee()
 	switch {
@@ -226,7 +242,7 @@ func (cs *curveSet) markers(headroom float64) Markers {
 		c := noFloor(cs.capRefused)
 		m.OperatingCap = &c
 	case capOK:
-		m.OperatingCap = &Figure{Value: ptr(headroom * k), Unit: unitRate}
+		m.OperatingCap = &Figure{Value: ptr(headroom * k), Unit: unitRate, Flags: cs.capFlags()}
 	default:
 		c := noFloor(cs.prefillKnee)
 		m.OperatingCap = &c
@@ -430,18 +446,17 @@ func (p *planner) plan(ctx context.Context) (*PlanResponse, error) {
 			return nil, err
 		}
 		rate, rateSource, fromConcurrency = cr.Rate, RateSourceConcurrency, &cr
-	case cs.kneeOK:
-		// The cap's knee, decode's at its safe edge: a rate at headroom
-		// times the point knee would sit above its own cap.
+	default:
+		// The cap's knee, decode's at the edge the fleet's limit holds it
+		// at: a rate at headroom times the point knee would sit above its
+		// own cap. Decode's knee held as refused at a rate served starts
+		// the plan with no knee answered, as the planner answers it.
 		knee, ok := cs.capKnee()
 		if !ok {
 			return nil, InputErrorf("no knee answered at a known safe edge to set the operating point (prefill: %s; decode: %s): give traffic.classes.critical.rate",
-				reasonOf(cs.prefillKnee), reasonOf(cs.capRefused))
+				reasonOf(cs.prefillKnee), reasonOf(cs.decodeRefusal()))
 		}
 		rate, rateSource = sc.Headroom*knee, cs.rateSource()
-	default:
-		return nil, InputErrorf("no knee answered to set the operating point (prefill: %s; decode: %s): give traffic.classes.critical.rate",
-			reasonOf(cs.prefillKnee), reasonOf(cs.decodeKnee))
 	}
 	le, err := p.limits(ctx, k, fl)
 	if err != nil {

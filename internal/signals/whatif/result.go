@@ -263,13 +263,8 @@ type Interval struct {
 // the lower of the point and b.Lo, the point with no band. ok is false, and
 // the edge 0, where b's lower edge is 0, NaN or not finite (+Inf included):
 // a band that says nothing of its safe side is a rate not known there, never
-// one read at its point. The point itself is not judged: a caller that reads
-// a refused or non-positive knee says so first.
-//
-// The capacity planner's fleet limit holds a fleet at headroom times this
-// edge of decode's knee (its decodeHold), and the plan's operating-point cap
-// marker is headroom times the same edge (whatifapi's capKnee), so that the
-// two cannot disagree on a band.
+// one read at its point. The point itself is not checked: the edge is
+// min(point, b.Lo), or the point, whatever the point is, NaN included.
 func SafeEdge(point float64, b *Interval) (edge float64, ok bool) {
 	if b == nil {
 		return point, true
