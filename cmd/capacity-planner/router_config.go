@@ -224,8 +224,12 @@ func (r *routerConfigFlags) flowControlRead(recorded *domain.RouterGate) domain.
 // recording nor a file gave is the router's default, source default.
 func (r *routerConfigFlags) routerParams(recorded *domain.RouterGate) []whatifapi.RouterParam {
 	g := r.gate(recorded)
-	var out []whatifapi.RouterParam
-	for _, l := range g.Lines() {
+	lines := g.Lines()
+	if len(lines) == 0 {
+		return nil
+	}
+	out := make([]whatifapi.RouterParam, 0, len(lines))
+	for _, l := range lines {
 		out = append(out, whatifapi.RouterParam{Role: l.Role, Stage: l.Stage, Detector: l.Detector, Param: l.Param,
 			Value: l.Value, Source: string(l.FromSource), SourceWords: l.Source})
 	}
