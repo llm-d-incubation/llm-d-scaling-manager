@@ -273,9 +273,13 @@ func (cs *curveSet) operatingCap(headroom float64) Figure {
 // CapInput is what a plan's operating-point cap is read from
 // (OperatingCap).
 type CapInput struct {
-	// Prefill is the knee the cap reads on the prefill side: the TTFT's
-	// own knee rate (TTFTKnee), else the prefill knee.
+	// Prefill is the prefill knee (Fleet.PrefillKnee).
 	Prefill whatif.Result
+	// TTFT is the plan's TTFT rate (Limits.Prefill), optional: the cap
+	// reads the TTFT's own knee rate off it (TTFTKnee) through
+	// withTTFTKnee, as the plan does. nil, or a rate that carries no TTFT
+	// basis, leaves the cap on the prefill knee.
+	TTFT whatif.Result
 	// PrefillRole is false where the source has no prefill variant: its
 	// prefill knee is absent, not refused, and the cap is decode's alone.
 	PrefillRole bool
@@ -304,6 +308,9 @@ type CapInput struct {
 func OperatingCap(in CapInput, headroom float64) Figure {
 	cs := &curveSet{prefillKnee: in.Prefill, decodeKnee: in.DecodeKnee, decode: in.Decode, tpotAsked: in.TPOTAsked, prefillRole: in.PrefillRole}
 	cs.capRefused = cs.capRefusal()
+	if in.TTFT != nil {
+		cs = cs.withTTFTKnee(in.TTFT)
+	}
 	return cs.operatingCap(headroom)
 }
 

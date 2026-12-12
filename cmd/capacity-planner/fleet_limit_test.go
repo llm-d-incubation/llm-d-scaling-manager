@@ -332,9 +332,11 @@ func agreeKnees() map[string]whatif.Result {
 
 // agreeSide is a prefill side of the agreement table: the TTFT answer the
 // fleet limit reads its knee rate off (fleetRate) and the cap reads it from
-// (whatifapi.TTFTKnee), its end to end far above.
+// (whatifapi.CapInput.TTFT, through withTTFTKnee), its end to end far
+// above; and the prefill knee (whatifapi.CapInput.Prefill).
 type agreeSide struct {
-	ttft whatif.Answer
+	ttft    whatif.Answer
+	prefill whatif.Result
 }
 
 // agreeTTFT is a TTFT answer at 1000 r/s end to end, its knee at knee.
@@ -348,14 +350,14 @@ var zeroPrefill = []whatif.Flag{"UnvalidatedTTFT", "AnsweredRefusal", "RefusedNo
 
 // agreeSides are the prefill sides: a knee at 20 r/s, the TTFT's knee at
 // the same rate or at 25, and a knee answered at 0, at NaN, and at 0 for
-// no refusal.
+// no refusal, the TTFT's knee with it.
 func agreeSides() map[string]agreeSide {
 	return map[string]agreeSide{
-		"prefill 20":               {agreeTTFT(20)},
-		"prefill 20, TTFT knee 25": {agreeTTFT(25)},
-		"prefill answered at 0":    {agreeTTFT(0, zeroPrefill...)},
-		"prefill NaN":              {agreeTTFT(math.NaN())},
-		"prefill at 0":             {agreeTTFT(0)},
+		"prefill 20":               {agreeTTFT(20), whatif.Answer{Value: 20}},
+		"prefill 20, TTFT knee 25": {agreeTTFT(25), whatif.Answer{Value: 20}},
+		"prefill answered at 0":    {agreeTTFT(0, zeroPrefill...), whatif.Answer{Value: 0, Flags: zeroPrefill}},
+		"prefill NaN":              {agreeTTFT(math.NaN()), whatif.Answer{Value: math.NaN()}},
+		"prefill at 0":             {agreeTTFT(0), whatif.Answer{Value: 0}},
 	}
 }
 
@@ -382,7 +384,7 @@ func agreeTPOTs() map[string]whatif.Result {
 func agreeAt(knee whatif.Result, served float64, always bool, p agreeSide, tpot whatif.Result) (limit, capFig whatifapi.Figure) {
 	const headroom = 0.85
 	limit = whatifapi.FleetLimitFigure(fleetRate(ttftQuestion{q: 0.95}, headroom, agreeDecode(knee, tpot), kneeHold(knee, served, always), p.ttft))
-	capFig = whatifapi.OperatingCap(whatifapi.CapInput{Prefill: whatifapi.TTFTKnee(p.ttft), PrefillRole: true, DecodeKnee: knee,
+	capFig = whatifapi.OperatingCap(whatifapi.CapInput{Prefill: p.prefill, TTFT: p.ttft, PrefillRole: true, DecodeKnee: knee,
 		Decode: whatif.KneeEdge(knee, served, always), TPOTAsked: tpot != nil}, headroom)
 	return limit, capFig
 }
