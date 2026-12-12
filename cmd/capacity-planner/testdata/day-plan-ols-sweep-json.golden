@@ -1186,8 +1186,8 @@
       "decode": 0.9166666666666667
     },
     "hadReplicaHoursAll": {
-      "prefill": 1.0833333333333333,
-      "decode": 1.0833333333333333
+      "prefill": 0.9416904550400002,
+      "decode": 0.9416904550400002
     },
     "heldReplicaHours": {
       "decode": 1.987777777777778
@@ -1196,7 +1196,7 @@
       "prefill": 1,
       "decode": 1
     },
-    "hadGpuHoursAll": 2.1666666666666665,
+    "hadGpuHoursAll": 1.8833809100800003,
     "underHours": [
       "2026-11-01T22:00:00Z"
     ],

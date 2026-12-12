@@ -1513,14 +1513,14 @@
       "atLeast": true
     },
     "neededReplicaHours": {
-      "decode": 3.5833333333333335
+      "decode": 3.44623370769
     },
     "hadReplicaHours": {
-      "decode": 2.666666666666666
+      "decode": 2.40867992606
     },
     "hadReplicaHoursAll": {
-      "prefill": 2.666666666666666,
-      "decode": 2.666666666666666
+      "prefill": 2.40867992606,
+      "decode": 2.40867992606
     },
     "heldReplicaHours": {
       "decode": 3.7379166666666666
@@ -1529,7 +1529,7 @@
       "prefill": 1,
       "decode": 1
     },
-    "hadGpuHoursAll": 5.333333333333332,
+    "hadGpuHoursAll": 4.81735985212,
     "underHours": [
       "2026-11-06T02:00:00Z",
       "2026-11-06T03:00:00Z"

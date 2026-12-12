@@ -622,7 +622,8 @@ type DaySummary struct {
 	PeakNotConfirmed bool       `json:"peakNotConfirmed,omitempty"`
 	MinNeeded        *DayNeeded `json:"minNeeded,omitempty"`
 	// NeededReplicaHours and HadReplicaHours are over the sized buckets;
-	// HadReplicaHoursAll over every bucket with data.
+	// HadReplicaHoursAll over every bucket with data. A bucket counts for the
+	// span its samples cover, never more than the step.
 	NeededReplicaHours *RoleHours `json:"neededReplicaHours,omitempty"`
 	HadReplicaHours    *RoleHours `json:"hadReplicaHours,omitempty"`
 	HadReplicaHoursAll RoleHours  `json:"hadReplicaHoursAll"`
@@ -2243,7 +2244,7 @@ func (q *dayQuestion) plan(ctx context.Context) (*DayPlanResponse, error) {
 		out.Notes = append(out.Notes, "Window gaps: "+g+". A bucket inside a gap has no data, and one a gap cuts into is sized "+
 			"from the cycles present: a gap over the busiest hours sizes them low.")
 	}
-	out.Summary = summaryOf(out.Buckets, out.Hours, q.step, gpus)
+	out.Summary = summaryOf(out.Buckets, out.Hours, q.step, sampleStep(series, q.step), gpus)
 	// The SLO as measured: how many buckets the router read a TTFT for, and
 	// how many of those missed the target, whatever the plan priced.
 	for _, b := range out.Buckets {
@@ -2728,10 +2729,10 @@ func hoursOf(series []SeriesSample, buckets []DayBucket) []DayHour {
 // the sized buckets of the highest and the lowest sized rate. Prefill's
 // replica-hours, and the GPU-hours, are given only when every sized bucket
 // priced prefill: over fewer, they would compare a subset under the label
-// of the whole.
-func summaryOf(buckets []DayBucket, hours []DayHour, step time.Duration, gpus FleetCounts) DaySummary {
+// of the whole. A bucket's replicas count for the span its samples cover
+// (bucketHours), so a bucket the window cuts into is not a whole step.
+func summaryOf(buckets []DayBucket, hours []DayHour, step, cycle time.Duration, gpus FleetCounts) DaySummary {
 	s := DaySummary{UnderHours: []time.Time{}, OverHours: []time.Time{}, DecodeOverHours: []time.Time{}, RefusedHours: []time.Time{}}
-	h := step.Hours()
 	var need, had RoleHours
 	var needP, hadP float64
 	var peak, least *DayBucket
@@ -2748,6 +2749,7 @@ func summaryOf(buckets []DayBucket, hours []DayHour, step time.Duration, gpus Fl
 		case BucketRefused:
 			s.Counts.Refused++
 		}
+		h := bucketHours(*b, step, cycle)
 		if b.Actual != nil {
 			s.HadReplicaHoursAll.Prefill = ptr(valueOr(s.HadReplicaHoursAll.Prefill) + float64(b.Actual.Prefill)*h)
 			s.HadReplicaHoursAll.Decode += float64(b.Actual.Decode) * h
@@ -2828,6 +2830,17 @@ func summaryOf(buckets []DayBucket, hours []DayHour, step time.Duration, gpus Fl
 		}
 	}
 	return s
+}
+
+// bucketHours is the hours bucket b counts for in the summary: the span its
+// samples cover, each one cycle, and never more than the step. A window of
+// 16:03:15 to 17:03:15 in 5-minute buckets has 7 cycles of 15 s in 16:00,
+// which counts for 1m45s, not for 5 minutes.
+func bucketHours(b DayBucket, step, cycle time.Duration) float64 {
+	if cycle <= 0 || b.Samples <= 0 {
+		return step.Hours()
+	}
+	return min(time.Duration(b.Samples)*cycle, step).Hours()
 }
 
 // valueOr is *p, or 0 when p is nil.
