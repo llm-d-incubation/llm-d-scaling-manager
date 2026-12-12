@@ -472,7 +472,11 @@ function pvLatChart(live, kind, slo, ctx, yFrozen, state, at) {
       `<title>${esc(panelLine(o.key).label + ": " + panelSec(o.v) + ", off this scale")}</title></path>`;
   }
   g += `<line class="xcross pcross" x1="0" x2="0" y1="${F.py0}" y2="${F.py1}" visibility="hidden"/>`;
+  // now is what was measured at the latest step the router read; pred is
+  // the planner's figure at Serving at the live point (POST /v1/plan, the
+  // fit of Planned and Needed), never the check's.
   const now = panelLatencyNow(live, kind, s, ctx);
+  const pred = panelPredictedNow(live, at, kind, ctx, s);
   // The share over the target counts the steps the check judged: a warm-up
   // or scaling step it excluded is no step of the check, as in
   // panelLatencyNow.
@@ -482,12 +486,13 @@ function pvLatChart(live, kind, slo, ctx, yFrozen, state, at) {
   if (now && now.measured != null) {
     const ok = now.measured <= T;
     tone = ok ? "good" : "bad";
-    verdict = (ok ? "meets" : "misses") + " the target now (" + panelSec(now.measured) + (ok ? " ≤ " : " > ") + panelSec(T) + ") · over it " +
+    verdict = (ok ? "meets" : "misses") + " the target now (measured " + panelSec(now.measured) + (ok ? " ≤ " : " > ") + panelSec(T) + ") · over it " +
       Math.round(overT / Math.max(1, judged.length) * 100) + " % of the " + judged.length + " steps checked";
   }
+  if (pred && pred.prov && pred.prov.value != null) verdict += " · predicted at Serving " + panelSec(pred.prov.value);
   const aria = name + " " + s + ": " + lines.map(l => panelLine(l.key).label).join(", ") + "; target " + panelSec(T);
   const markup = `<svg class="chart" viewBox="${F.vb}" data-chart="lat" data-kind="${kind}" data-ymax="${yMax}" role="img" aria-label="${esc(aria)}"><title>${esc(aria)}</title>${g}</svg>`;
-  return {markup, verdict, tone, now, stat: s, overloaded: over.length, yMax, lines, offScale: off.length};
+  return {markup, verdict, tone, now, pred, stat: s, overloaded: over.length, yMax, lines, offScale: off.length};
 }
 
 // pvLatYMax is a latency chart's y scale: the target with room above it
@@ -650,7 +655,7 @@ function pvRepNote(live, role) {
 // with the planner's prediction and its chip, each role provided and
 // suggested, and the headroom of the fleet provided at the SLO, read off
 // the provided fleet's plan in the candidate grid.
-function pvKpis(live, slo, ctx, grid, hasPrefill) {
+function pvKpis(live, slo, ctx, grid, hasPrefill, atFigs) {
   const at = pvLivePoint(live);
   const cards = [];
   const when = at ? " · " + pvAtWords(at, live) : "";
@@ -676,8 +681,14 @@ function pvKpis(live, slo, ctx, grid, hasPrefill) {
     }
     const ok = now.measured <= T;
     const sec = panelSec(now.measured).split(" ");
+    // The prediction beside it is the plan at Serving at the live point, the
+    // fit of Planned and Needed; the check of the planner is fitted on part
+    // of the window and is drawn as its own line, never as this figure.
+    const pred = panelPredictedNow(live, atFigs, kind, ctx, s);
+    const predHTML = pred && pred.prov ? `predicted at Serving ${panelFigureHTML(pred.prov)}` :
+      pred ? "predicted at Serving: pricing the plan at the running count" : "predicted at Serving: no running count at the live point";
     cards.push({label: kind.toUpperCase() + " " + s + " · measured", value: sec[0], unit: sec[1] || "", tone: ok ? "good" : "bad",
-      noteHTML: `${ok ? "meets" : "misses"} target ${esc(panelSec(T))} · ${esc(live.checkWords || PV_CHECK_WORDS.split)} predicted ${panelFigureHTML(now.prov)}`});
+      noteHTML: `${ok ? "meets" : "misses"} target ${esc(panelSec(T))} · ${predHTML}`});
   }
   for (const role of hasPrefill ? ["prefill", "decode"] : ["decode"]) {
     const has = at ? panelCounts(at.provided, role) : null, wants = at ? panelCounts(at.suggested, role) : null;
@@ -1965,6 +1976,11 @@ function pvRender() {
 // "recording".
 function pvSourceKind() { return pv.inputs && pv.inputs.source && pv.inputs.source.kind === "prometheus" ? "prometheus" : "recording"; }
 
+// pvAtMean says the lines at the counts are priced at each bucket's
+// measured mean (panelAtCountJobs' atMean): on "Check the model", where the
+// line at Running stands beside what was measured, so both read one load.
+function pvAtMean() { return !!pv.choice && pv.choice.preset === "check"; }
+
 // pvReadAtCounts prices the latency at Running, and at Planned and at
 // Needed where they are not Running's (panelAtCountJobs), on POST /v1/plan
 // at the SLO, one fit for all three, and draws
@@ -1974,7 +1990,7 @@ function pvSourceKind() { return pv.inputs && pv.inputs.source && pv.inputs.sour
 async function pvReadAtCounts() {
   if (!pv.inputs || !pv.day) return;
   const live = pvLiveNow(), inputs = pv.inputs;
-  const jobs = panelAtCountJobs(live, !!inputs.fleet.prefill);
+  const jobs = panelAtCountJobs(live, !!inputs.fleet.prefill, pvAtMean());
   const key = pvSLOKey(pv.slo) + "#" + jobs.map(j => j.key).join(";");
   if (key === pv.atKey || key === pv.atAsking) return;
   const seq = ++pv.atSeq;
@@ -2014,7 +2030,7 @@ function pvRenderLive() {
   pvRenderHead();
   if (pv.tab !== "live") return;
   const inputs = pv.inputs, ctx = panelCtx(pv.bt, inputs), hasPrefill = !!inputs.fleet.prefill;
-  el("pvkpis").innerHTML = pvKpis(live, pv.slo, ctx, pv.grid, hasPrefill).map(pvKpiHTML).join("");
+  el("pvkpis").innerHTML = pvKpis(live, pv.slo, ctx, pv.grid, hasPrefill, pv.at).map(pvKpiHTML).join("");
   for (const m of ["requests", "tokens"]) el("pvmode-" + m).setAttribute("aria-pressed", String(pv.mode === m));
   el("pvgrouptitle").textContent = PV_GROUPS[pv.mode].title;
   el("pvgroupsub").textContent = PV_GROUPS[pv.mode].sub;
@@ -2036,7 +2052,9 @@ function pvRenderLive() {
     }
     const c = pvLatChart(live, kind, pv.slo, ctx, pv.drag && pv.drag.kind === kind && pv.drag.chart === "lat" ? pv.drag.yMax : null, state, pv.at);
     const buttons = PANEL_STATS.map(x => `<button type="button" data-stat="${kind}" data-value="${x}" aria-pressed="${x === c.stat}">${x}</button>`).join("");
-    const nowFig = c.now ? `${esc(live.checkWords)} predicted now at Serving ${panelFigureHTML(c.now.prov)}` : "";
+    const nowFig = (c.pred ? (c.pred.prov ? `Predicted now at Serving (the plan at the running count, the fit of Planned and Needed): ${panelFigureHTML(c.pred.prov)}` :
+      "Predicted now at Serving: pricing the plan at the running count...") : "") +
+      (c.now ? `${c.pred ? " · " : ""}${esc(panelLine("check").label)} at its last judged step: ${panelFigureHTML(c.now.prov)}` : "");
     const tgt = ` <b class="tgtval">${esc(pvTargetText(kind, kind === "ttft" ? pv.slo.ttftT : pv.slo.tpotT))}</b>`;
     box.innerHTML = `<div class="lathead"><h2>${kind.toUpperCase()} ${esc(c.stat)}: measured vs predicted</h2>` +
       `<div class="stats" role="group" aria-label="${kind.toUpperCase()} statistic">${buttons}</div></div>` +
@@ -2066,10 +2084,11 @@ function pvRenderLive() {
   pvRenderGrid();
   el("pvwhy").innerHTML = pvWhy(live, inputs).map(r => `<div><span>${esc(r.k)}</span><span${r.tone ? ` class="${r.tone}"` : ""}>${esc(r.v)}</span></div>`).join("");
   el("pvfoot").textContent = "Traffic graphs: the planner's day plan of the source (POST /v1/dayplan), one bucket each " + PV_DAY_STEP + "; C and U are λ·I·h and λ·I·(1−h) of " +
-    "each bucket's own λ, I and h. Measured against predicted at Serving: the check of the planner (POST /v1/backtest). " +
+    "each bucket's own λ, I and h. Measured: the router's, per step (POST /v1/backtest). The planner's check (part of the window): POST /v1/backtest, fitted on part of the window and judged against what was measured; it is never a count's prediction. " +
     (live.controller ? "Needed and Planned come from the " + panelControllerSource(live, pvSourceKind()) + " (dayplan buckets[]." + (live.replayed ? "controllerReplayed" : "controller") + "); the planner's figure is the day plan's at the SLO. " :
       "Needed and Planned: the planner's, the day plan's at the SLO; the controller's are " + PANEL_NOT_ON_SOURCE + ". ") +
-    "Predicted at Planned and at Needed, and the grid: POST /v1/plan at each fleet." +
+    "Predicted at Serving, at Planned and at Needed, and the grid: POST /v1/plan at each fleet, one fit" +
+    (pvAtMean() ? ", at each bucket's measured mean rate (Check the model)." : ", at the rate the day plan sized each bucket for.") +
     " The SLO bar, the charts' statistic buttons and their target sliders set one SLO, shared by both tabs.";
   pvShowCross(pv.hover);
 }
@@ -2566,6 +2585,9 @@ function pvWire() {
     pv.choice = p ? panelChoosePreset(p.dataset.preset) : panelToggleLine(pv.choice, l.dataset.line);
     panelSaveChoice(pvStore, pv.choice);
     pvRenderLive();
+    // A preset moves the rate the lines at the counts are priced at
+    // (pvAtMean): re-price them; the same jobs post nothing.
+    if (p) pvReadAtCounts();
   });
   view.addEventListener("pointermove", e => {
     if (pv.drag) return;

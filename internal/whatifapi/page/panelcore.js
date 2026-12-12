@@ -1001,11 +1001,15 @@ function panelBucketMix(r, step) {
 // the day plan said it met. Planned is priced where it is not Running's
 // (where it is, the line at Running says the same), and Needed where it is
 // neither. Each job lists the buckets it prices (uses: {t, which}).
-function panelAtCountJobs(live, hasPrefill) {
+// With atMean (the "Check the model" preset, which sets the line at Running
+// beside what was measured) every job is priced at the bucket's measured
+// mean instead, so the prediction is read at the load the measurement saw,
+// not at the rate the day plan sized the bucket for.
+function panelAtCountJobs(live, hasPrefill, atMean) {
   const jobs = new Map();
   for (const r of live.traffic) {
     if (!(r.lambda > 0)) continue;
-    const priced = panelPricedRate(r);
+    const priced = atMean ? {rate: r.lambda, from: "mean", stat: "mean"} : panelPricedRate(r);
     for (const which of ["running", "planned", "needed"]) {
       const f = r[which];
       if (!f || (which !== "running" && panelSameCount(f, r.running, "fleet"))) continue;
@@ -1193,6 +1197,19 @@ function panelLatencyNow(live, kind, stat, ctx) {
     if (p && !live.latency[i].excluded) return {t: live.latency[i].t, measured: p.measured, prov: panelProvenance(p.predicted, kind, ctx, stat)};
   }
   return null;
+}
+
+// panelPredictedNow is the planner's figure of kind at Serving at the live
+// point (panelLastComplete), with its provenance: the plan at the running
+// count (at, panelAtCountRead), the same fit, model and load as the lines
+// at Planned and at Needed. The check of the planner is fitted on part of
+// the window and is never this figure. Null where the live point has no
+// running count; {t, prov: null} while its plan is still being priced.
+function panelPredictedNow(live, at, kind, ctx, stat) {
+  const lp = panelLastComplete(live);
+  if (!lp || !(lp.running || lp.provided)) return null;
+  const f = panelAtFigure(at && at[lp.t], "running", kind);
+  return {t: lp.t, prov: f ? panelProvenance(f, kind, ctx, stat) : null};
 }
 
 // panelCounts reads a role's count off a day plan's fleet, null where none.

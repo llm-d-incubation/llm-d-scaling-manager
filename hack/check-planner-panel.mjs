@@ -1014,17 +1014,48 @@ await section("latency scale", async () => {
   check("scale: a window within the scale marks nothing", plain.offScale === 0, plain.offScale);
 });
 
-// 7. The latency card says whose prediction it shows: the check of the
-// planner, fitted on the window's first half, not the full-window plan the
-// grid reads.
+// 7. The "now" figure at Serving is the plan at the running count (POST
+// /v1/plan, the fit of Planned and Needed), never the check of the planner,
+// which is fitted on part of the window: the card read the backtest's 1.2 s
+// as "predicted" beside lines at Planned and Needed priced on another fit.
 await section("latency card", async () => {
-  const one = {traffic: [{t: 0, lambda: 2, provided: {prefill: 1, decode: 2}, suggested: {prefill: 1, decode: 2}}],
-    latency: [{t: 0, excluded: "", ttft: {p90: {measured: 0.8, predicted: {value: 1.2}}}, tpot: {}}]};
-  const cards = pvKpis(one, {ttftStat: "p90", ttftT: 1, tpotStat: "mean", tpotT: 0.05}, {}, null, true);
-  const t = cards.find(x => /^TTFT/.test(x.label)) || {};
+  const one = {traffic: [{t: 0, lambda: 2, samples: 20, provided: {prefill: 1, decode: 2}, running: {prefill: 1, decode: 2}, suggested: {prefill: 1, decode: 2}}],
+    latency: [{t: 0, excluded: "", ttft: {p90: {measured: 0.8, predicted: {value: 1.2}}}, tpot: {mean: {measured: 0.011, predicted: {value: 0.02}}}}]};
+  const slo = {ttftStat: "p90", ttftT: 1, tpotStat: "mean", tpotT: 0.05};
+  const at = {0: {running: {ttft: {value: 0.7, unit: "s"}, tpot: {value: 0.0105, unit: "s"}}}};
+  const cards = pvKpis(one, slo, {}, null, true, at);
+  const t = cards.find(x => /^TTFT/.test(x.label)) || {}, p = cards.find(x => /^TPOT/.test(x.label)) || {};
   check("card: labelled measured", /TTFT p90 · measured/.test(t.label || ""), t.label);
-  check("card: the prediction is named as the planner's check fitted on the first half", /the planner(&#39;|')s check \(fitted on the window(&#39;|')s first half\) predicted/.test(t.noteHTML || ""),
-    t.noteHTML);
+  check("card: the TTFT prediction is the plan at Serving, not the check", /predicted at Serving/.test(t.noteHTML || "") && /<b>700 ms<\/b>/.test(t.noteHTML || "") &&
+    !/1\.2/.test(t.noteHTML || ""), t.noteHTML);
+  check("card: the TPOT prediction is the plan at Serving, not the check", /predicted at Serving/.test(p.noteHTML || "") && /<b>11 ms<\/b>/.test(p.noteHTML || "") &&
+    !/<b>20 ms<\/b>/.test(p.noteHTML || ""), p.noteHTML);
+  check("card: never names the check as the prediction", !/check/.test((t.noteHTML || "") + (p.noteHTML || "")), (t.noteHTML || "") + " | " + (p.noteHTML || ""));
+  const pending = pvKpis(one, slo, {}, null, true, {});
+  const tp = pending.find(x => /^TTFT/.test(x.label)) || {};
+  check("card: while the plan at Serving is priced, it says so and shows no check figure", /pricing the plan at the running count/.test(tp.noteHTML || "") &&
+    !/1\.2/.test(tp.noteHTML || ""), tp.noteHTML);
+  const now = fn(ctx, "panelPredictedNow")(one, at, "tpot", {}, "mean");
+  check("now: panelPredictedNow reads the live point's plan at Running", !!now && now.t === 0 && now.prov && now.prov.value === 0.0105, JSON.stringify(now));
+});
+
+// 7b. "Check the model" sets the line at Running beside what was measured,
+// so it is priced at the bucket's measured mean: priced at the rate the day
+// plan sized the bucket for (the P95-modulated sizedRate), it compared the
+// measurement with a prediction at another load.
+await section("check the model prices at the measured rate", async () => {
+  const day = {step: 300, buckets: [{start: "2026-12-12T16:20:00Z", samples: 20, requests: 1800, rate: {mean: 6.0222}, sizedFor: "p95-modulation", sizedRate: 6.8384,
+    status: "sized", shape: {source: "bucket", promptTokens: 97335, outputTokens: 887, prefixHitRate: 0.91}, needed: {prefill: 4, decode: 3}, actual: {prefill: 5, decode: 10}}]};
+  const lv = panelLive(day, {steps: []}, {I: 97335, O: 887, h: 0.91});
+  const runRates = jobs => jobs.filter(j => j.uses.some(u => u.which === "running")).map(j => j.rate);
+  const act = runRates(panelAtCountJobs(lv, true, false)), chk = runRates(panelAtCountJobs(lv, true, true));
+  check("check: Act on it prices Running at the sized rate", act.length === 1 && act[0] === 6.8384, JSON.stringify(act));
+  check("check: Check the model prices Running at the measured mean", chk.length === 1 && chk[0] === 6.0222, JSON.stringify(chk));
+  check("check: and says so", panelAtCountJobs(lv, true, true).every(j => j.rateFrom === "mean"), JSON.stringify(panelAtCountJobs(lv, true, true).map(j => j.rateFrom)));
+  vm.runInContext("pv.choice = panelChoosePreset('check')", ctx);
+  check("check: the page asks the mean on Check the model", fn(ctx, "pvAtMean")() === true, String(fn(ctx, "pvAtMean")()));
+  vm.runInContext("pv.choice = panelChoosePreset('act')", ctx);
+  check("check: and the sized rate on Act on it", fn(ctx, "pvAtMean")() === false, String(fn(ctx, "pvAtMean")()));
 });
 
 // 10b. One fit for every count. The check of the planner (the backtest,
