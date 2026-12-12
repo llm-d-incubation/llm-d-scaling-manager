@@ -36,11 +36,13 @@ const banner = "TTFT model UNVALIDATED. " + constants.SLOTTFTPredictionCaveat
 // curveSet is what a fleet's graphs draw that no rate or target moves: the
 // knees, the onsets and both curves. It is cached by the fleet's knobs.
 type curveSet struct {
+	// prefillKnee and decodeKnee are the knees at their points, as the
+	// markers show them; the cap reads decode's held edge (decode).
 	prefillKnee, decodeKnee whatif.Result
 	onsets                  whatif.Result
-	// lowerKnee is the lower of the knees answered at a finite positive
-	// rate; ok false with neither.
-	// The curves stop past it.
+	// lowerKnee is the lower of the knees' points answered at a finite
+	// positive rate; ok false with neither. The curves stop past it: a
+	// drawing's end, not a limit (the cap is capKnee's).
 	lowerKnee float64
 	kneeOK    bool
 	// capRefused is the knee refusal that leaves no operating-point cap,

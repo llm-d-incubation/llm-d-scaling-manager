@@ -2416,7 +2416,9 @@ type prediction struct {
 	ttft, tpot           []Figure
 	ttftBound, tpotBound []*float64
 	// knee is the lower knee of the fleet that priced, decodeKnee decode's
-	// and prefillKnee prefill's; nil with none.
+	// and prefillKnee prefill's; nil with none. Each is the knee's point:
+	// the load band a step is scored in and the markers drawn, not a limit
+	// (a plan holds decode at its safe edge, Fleet.DecodeHold).
 	knee, decodeKnee, prefillKnee *float64
 	// kneeLowerBound says knee is the prefill knee and rests on a lower
 	// bound of V_P (whatif.VPLowerBound).
@@ -2528,6 +2530,9 @@ func (p *predictor) predict(in stepInputs) (prediction, error) {
 			r, kind = pct, whatif.FigurePercentileTPOT
 		}
 		pf := figureOf(r, unitSeconds, true)
+		// The share of decode's knee at its point: the validation's region
+		// and the batch-past-fit mark, read where the model prices the
+		// step, not a limit the step is held under.
 		kneeShare := 0.0
 		if v, ok := valueOf(fl.DecodeKnee()); ok {
 			kneeShare = shareOf(in.rate, v)

@@ -431,6 +431,9 @@ func (mm *mainMixture) fleet(inner Fleet, k Knobs) Fleet {
 	}
 	f := &mixtureFleet{Fleet: inner, mm: mm, q: k.TTFTPercentile, scale: float64(mm.prefill) / float64(k.Prefill), n: k.Prefill}
 	f.computed, f.hitFlag, f.hitNote = mm.computedAt(k.Prefill)
+	// The knees' points bound where the model's curve is drawn and ends
+	// (curveCap, endAtLeast): a drawing, not a limit, which the plan's cap
+	// reads off decode's held edge (Fleet.DecodeHold).
 	pk, dk := inner.PrefillKnee(), inner.DecodeKnee()
 	f.lowerBound = isRefusal(pk) || slices.Contains(figureOf(pk, unitRate, false).Flags, string(whatif.VPLowerBound))
 	pv, pok := valueOf(pk)

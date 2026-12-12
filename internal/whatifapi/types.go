@@ -1177,7 +1177,10 @@ type TargetPoint struct {
 }
 
 // Markers are the rates the graphs mark: the knees, the operating-point cap
-// (headroom times the lower knee) and the flow-control onsets.
+// (headroom times the lower knee) and the flow-control onsets. PrefillKnee
+// and DecodeKnee mark each knee at its point, as priced: they are shown,
+// not limits. OperatingCap is the limit: it reads decode's knee as the
+// fleet's limit holds it, at its safe edge (curveSet.capKnee).
 type Markers struct {
 	PrefillKnee  *Figure `json:"prefillKnee,omitempty"`
 	DecodeKnee   *Figure `json:"decodeKnee,omitempty"`
