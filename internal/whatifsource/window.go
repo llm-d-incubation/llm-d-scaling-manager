@@ -157,7 +157,10 @@ func (w *windowAPI) Query(ctx context.Context, query string, _ time.Time, _ ...p
 // not the series ending, and reading it as gone made a Pod read not Ready,
 // or its group lose a Pod, for that step alone. A series with no sample
 // within that reach is absent. A sample the step holds always wins, so a
-// value that changed (a Ready that went 0) is read at once.
+// value that changed (a Ready that went 0) is read at once. A series of a
+// Pod is one per Pod name (carriedKey), not per series: a Pod recreated
+// under its name carries a new uid label, and the old uid's Ready=1,
+// carried and read after the new Pod's, overwrote the new Pod's Ready=0.
 func (w *windowAPI) queryCarried(ctx context.Context, query string, within time.Duration) (model.Vector, error) {
 	vec, _, _, err := w.Query(ctx, query, time.Time{})
 	if err != nil {
@@ -171,9 +174,9 @@ func (w *windowAPI) queryCarried(ctx context.Context, query string, within time.
 		return now, nil
 	}
 	out := slices.Clone(now)
-	seen := make(map[model.Fingerprint]bool, len(now))
+	seen := make(map[string]bool, len(now))
 	for _, s := range now {
-		seen[s.Metric.Fingerprint()] = true
+		seen[carriedKey(s.Metric)] = true
 	}
 	for back := step; back <= max(within, step); back += step {
 		t := at.Add(-back)
@@ -181,13 +184,24 @@ func (w *windowAPI) queryCarried(ctx context.Context, query string, within time.
 			break
 		}
 		for _, s := range a.byTime[model.TimeFromUnixNano(t.UnixNano())] {
-			if fp := s.Metric.Fingerprint(); !seen[fp] {
-				seen[fp] = true
+			if key := carriedKey(s.Metric); !seen[key] {
+				seen[key] = true
 				out = append(out, s)
 			}
 		}
 	}
 	return out, nil
+}
+
+// carriedKey is what queryCarried carries a series by: a Pod's namespace
+// and name where the series names a Pod, so that a sample the step holds
+// for a Pod name, or a later one carried, is never overridden by an older
+// series of that name (another uid, node or IP); else the series itself.
+func carriedKey(m model.Metric) string {
+	if p := m["pod"]; p != "" {
+		return "pod\x00" + string(m["namespace"]) + "\x00" + string(p)
+	}
+	return m.Fingerprint().String()
 }
 
 // fetch asks query over the window, in parts of at most w.points steps,
