@@ -22,7 +22,7 @@ func onsetInputs(t *testing.T, switches map[string]bool) ttftInputs {
 	return onsetInputsGated(t, switches, nil)
 }
 
-// onsetInputsGated is onsetInputs with the router's gate gate in every
+// onsetInputsGated is onsetInputs with the router's gate in every
 // cycle's input, as the collector reads it.
 func onsetInputsGated(t *testing.T, switches map[string]bool, gate *domain.RouterGate) ttftInputs {
 	t.Helper()

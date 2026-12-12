@@ -164,7 +164,7 @@ func (w *windowAPI) Query(ctx context.Context, query string, _ time.Time, _ ...p
 // Pod is one per Pod name (carriedKey), not per series: a Pod recreated
 // under its name carries a new uid label, and the old uid's Ready=1,
 // carried and read after the new Pod's, overwrote the new Pod's Ready=0.
-func (w *windowAPI) queryCarried(ctx context.Context, query string, within time.Duration) (model.Vector, error) {
+func (w *windowAPI) queryCarried(ctx context.Context, query string, within time.Duration) (model.Vector, error) { //nolint:unparam // one carry today (ksmCarry); the reach stays a parameter so each test states the one it reads
 	vec, _, _, err := w.Query(ctx, query, time.Time{})
 	if err != nil {
 		return nil, err
