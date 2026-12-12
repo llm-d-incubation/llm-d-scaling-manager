@@ -471,33 +471,48 @@ func TestPlanRefusesAPrefillKneeAtNoRate(t *testing.T) {
 // is held as refused whether or not its hold sets it. Prefill 20 r/s.
 // Before, a held knee whose hold sat above the prefill knee left the cap
 // with no AnsweredRefusal, where the planner's fleet limit carries it.
+// A refused knee is held with a TPOT asked; with none, only with always
+// answer on, where the plan reads the knee answered (AnsweredRefusal in
+// place of the refusal, servedFleet.DecodeKnee): with it off, the cap is
+// the knee's refusal (TestFleetLimitAndPlanCapByHand).
 func TestPlanCapCarriesTheHoldsFlags(t *testing.T) {
 	const prior = string(whatif.DecodeClassPrior)
 	f := whatif.AlwaysAnswerFactor
+	answered := whatif.AnswerRefused(pinnedB, 0, false)
 	for name, c := range map[string]struct {
-		knee   whatif.Result
-		served float64
-		want   []string // a subset of the cap's flags
-		absent string
+		knee      whatif.Result
+		served    float64
+		want      []string // a subset of the cap's flags
+		absent    string
+		noTPOT    bool // no TPOT asked, always answer on
+		capAtHold bool // the cap is 0.85 x served / f^2
 	}{
-		"held, binding":                {pinnedB, 15, []string{"AnsweredRefusal", "RefusedPinnedDefaultB"}, ""},
-		"held, not binding":            {pinnedB, 30 * f * f, []string{"AnsweredRefusal", "RefusedPinnedDefaultB"}, ""},
-		"known, binding":               {whatif.Answer{Value: 12, Flags: []whatif.Flag{whatif.DecodeClassPrior}}, 0, []string{prior}, ""},
-		"known, not binding":           {whatif.Answer{Value: 30, Flags: []whatif.Flag{whatif.DecodeClassPrior}}, 0, nil, prior},
-		"known, not binding, a served": {whatif.Answer{Value: 30, Flags: []whatif.Flag{whatif.DecodeClassPrior}}, 15, nil, prior},
+		"held, binding":                {knee: pinnedB, served: 15, want: []string{"AnsweredRefusal", "RefusedPinnedDefaultB"}, capAtHold: true},
+		"held, not binding":            {knee: pinnedB, served: 30 * f * f, want: []string{"AnsweredRefusal", "RefusedPinnedDefaultB"}},
+		"known, binding":               {knee: whatif.Answer{Value: 12, Flags: []whatif.Flag{whatif.DecodeClassPrior}}, want: []string{prior}},
+		"known, not binding":           {knee: whatif.Answer{Value: 30, Flags: []whatif.Flag{whatif.DecodeClassPrior}}, absent: prior},
+		"known, not binding, a served": {knee: whatif.Answer{Value: 30, Flags: []whatif.Flag{whatif.DecodeClassPrior}}, served: 15, absent: prior},
+		"held, binding, no TPOT, always answer": {knee: answered, served: 15, noTPOT: true,
+			want: []string{"AnsweredRefusal", "RefusedPinnedDefaultB"}, capAtHold: true},
+		"held, not binding, no TPOT, always answer": {knee: answered, served: 30 * f * f, noTPOT: true,
+			want: []string{"AnsweredRefusal", "RefusedPinnedDefaultB"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			r := &stubResolver{decodeKneeAs: c.knee, decodeServed: c.served}
+			r := &stubResolver{decodeKneeAs: c.knee, decodeServed: c.served, alwaysAnswer: c.noTPOT}
 			fl, err := r.Fleet(Knobs{Prefill: 2, Decode: 1})
 			require.NoError(t, err)
-			cs, err := priceCurves(t.Context(), fl, true, true) // a TPOT asked: with none a refused knee refuses the cap
+			cs, err := priceCurves(t.Context(), fl, !c.noTPOT, true)
 			require.NoError(t, err)
+			require.Equal(t, !c.noTPOT, cs.tpotAsked)
 			oc := cs.markers(0.85).OperatingCap
 			require.NotNil(t, oc)
 			require.NotNil(t, oc.Value, "%+v", oc.Refused)
 			assert.Subset(t, oc.Flags, c.want)
 			if c.absent != "" {
 				assert.NotContains(t, oc.Flags, c.absent)
+			}
+			if c.capAtHold {
+				assert.InDelta(t, 0.85*c.served/f/f, *oc.Value, 1e-9, "the hold sets the cap")
 			}
 		})
 	}
@@ -510,24 +525,37 @@ func TestPlanCapCarriesTheHoldsFlags(t *testing.T) {
 // comparing the cap's knee to decode's edge by value, which a tie passes.
 // Prefill 20 r/s; decode's pinned knee held at a rate served that holds it
 // at exactly 20.
+// The same with no TPOT asked and always answer on, where the plan reads
+// the knee answered in place of its refusal (with it off, the cap is the
+// refusal).
 func TestPlanRateSourceOnATieIsPrefills(t *testing.T) {
 	f := whatif.AlwaysAnswerFactor
 	served := 20 * f * f
 	for i := 0; i < 64 && served/f/f != 20; i++ {
 		served = math.Nextafter(served, math.Inf(int(math.Copysign(1, 20-served/f/f))))
 	}
-	r := &stubResolver{decodeKneeAs: pinnedB, decodeServed: served}
-	fl, err := r.Fleet(Knobs{Prefill: 2, Decode: 1})
-	require.NoError(t, err)
-	cs, err := priceCurves(t.Context(), fl, true, true) // a TPOT asked: with none a refused knee refuses the cap
-	require.NoError(t, err)
-	require.Equal(t, whatif.KneeHeldAsRefused, cs.decode.How)
-	require.Equal(t, 20.0, cs.decode.Edge, "the tie")
-	k, fromDecode, ok := cs.capKnee()
-	require.True(t, ok)
-	assert.Equal(t, 20.0, k)
-	assert.False(t, fromDecode, "a tie is prefill's")
-	assert.Equal(t, RateSourceOperatingPoint, cs.rateSource())
+	for name, c := range map[string]struct {
+		knee      whatif.Result
+		tpotAsked bool
+	}{
+		"a TPOT asked":              {pinnedB, true},
+		"no TPOT, always answer on": {whatif.AnswerRefused(pinnedB, 0, false), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := &stubResolver{decodeKneeAs: c.knee, decodeServed: served, alwaysAnswer: !c.tpotAsked}
+			fl, err := r.Fleet(Knobs{Prefill: 2, Decode: 1})
+			require.NoError(t, err)
+			cs, err := priceCurves(t.Context(), fl, c.tpotAsked, true)
+			require.NoError(t, err)
+			require.Equal(t, whatif.KneeHeldAsRefused, cs.decode.How)
+			require.Equal(t, 20.0, cs.decode.Edge, "the tie")
+			k, fromDecode, ok := cs.capKnee()
+			require.True(t, ok)
+			assert.Equal(t, 20.0, k)
+			assert.False(t, fromDecode, "a tie is prefill's")
+			assert.Equal(t, RateSourceOperatingPoint, cs.rateSource())
+		})
+	}
 }
 
 // With always answer on, decode's knee with no known safe edge and nothing

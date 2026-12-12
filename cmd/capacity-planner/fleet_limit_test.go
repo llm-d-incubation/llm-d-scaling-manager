@@ -542,6 +542,67 @@ func TestFleetLimitAndPlanCapByHand(t *testing.T) {
 	}
 }
 
+// With always answer on and no TPOT asked, decode's knee refused at its
+// point (PinnedDefaultB) refuses the fleet's rate before its hold
+// (kneeRefusal, fleetRate), and always answer answers that refusal
+// (answeredFleet), as slo-to-rate's fleet row and the API's fleet limit do.
+// The answer is held at headroom times the knee held as refused at the
+// rate served: the cap the plan writes on the same input
+// (whatifapi.OperatingCap, fed the knee as the plan reads it with always
+// answer on, answered: servedFleet.DecodeKnee). Where that hold binds the
+// two are equal; where it does not, the fleet is the prefill answer over
+// the factor, under the cap; with nothing served both refuse
+// PinnedDefaultB. Before, the hold was never read there: the fleet was
+// answered at the prefill rate over the factor alone, 20/1.57 = 12.7 r/s
+// against a cap of 0.85 x 15/1.57^2 = 5.17 (served 15 r/s), too few pods.
+func TestAlwaysAnsweredFleetIsHeldAtTheCap(t *testing.T) {
+	const headroom = 0.85
+	f := whatif.AlwaysAnswerFactor
+	pinned := agreeKnees()["refused"]
+	for _, c := range []struct {
+		name                     string
+		served, ttftRate, ttftKn float64
+		// equal says the hold binds, and the fleet is the cap; else it is
+		// want, under the cap. refused is the reason both refuse.
+		equal   bool
+		want    float64
+		refused string
+	}{
+		{name: "the reported case", served: 15, ttftRate: 20, ttftKn: 20, equal: true},
+		{name: "the TTFT's knee above", served: 15, ttftRate: 20, ttftKn: 25, equal: true},
+		{name: "a TTFT rate under the hold", served: 100, ttftRate: 20, ttftKn: 25, want: 20 / f},
+		{name: "nothing served", served: 0, ttftRate: 20, ttftKn: 20, refused: string(whatif.PinnedDefaultB)},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ttft := whatif.Answer{Value: c.ttftRate, Basis: whatif.Basis{TTFT: &whatif.TTFTBasis{KneeRate: c.ttftKn}}}
+			hold := kneeHold(pinned, c.served, true)
+			r := fleetRate(ttftQuestion{q: 0.95}, headroom, pinned, hold, ttft)
+			require.IsType(t, whatif.Unanswerable{}, r, "no TPOT asked, the knee refused: the fleet's rate is its refusal")
+			limit := whatifapi.FleetLimitFigure(answeredFleet(r, ttft, pinned, hold, headroom))
+			planKnee := whatif.AnswerRefused(pinned, 0, false)
+			capFig := whatifapi.OperatingCap(whatifapi.TTFTKnee(ttft), true, planKnee, whatif.KneeEdge(pinned, c.served, true), false, headroom)
+			if c.refused != "" {
+				require.NotNil(t, capFig.Refused, "the cap: %v", capFig.Value)
+				require.NotNil(t, limit.Refused, "the fleet limit: %v", limit.Value)
+				assert.Equal(t, c.refused, capFig.Refused.Reason)
+				assert.Equal(t, c.refused, limit.Refused.Reason)
+				return
+			}
+			require.NotNil(t, capFig.Value, "the cap: %+v", capFig.Refused)
+			require.NotNil(t, limit.Value, "the fleet limit: %+v", limit.Refused)
+			assert.LessOrEqual(t, *limit.Value, *capFig.Value*(1+1e-12), "the fleet limit is never above the cap")
+			if c.equal {
+				assert.InDelta(t, *capFig.Value, *limit.Value, 1e-12, "the hold binds: the fleet limit is the cap")
+				assert.InDelta(t, headroom*c.served/f/f, *limit.Value, 1e-12)
+			} else {
+				assert.InDelta(t, c.want, *limit.Value, 1e-12)
+			}
+			assert.Contains(t, limit.Flags, string(whatif.AnsweredRefusal))
+			assert.Contains(t, capFig.Flags, string(whatif.AnsweredRefusal))
+		})
+	}
+}
+
 // A fleet bound at no rate leaves the fleet's limit unknown: fleetRate
 // refuses it NoCapacity, never carrying a NaN through min as the limit,
 // and the plan never writes a limit at no finite rate as a figure

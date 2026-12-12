@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -203,8 +204,49 @@ func (a *rateAnswer) priceTTFT(t ttftQuestion, headroom float64) {
 	a.fleetRate = settled(a.fleetRate, a.fleet.rateValidation(t.q, a.fleetRate, a.ttft))
 	a.ttft = settled(a.ttft, a.fleet.rateValidation(t.q, a.ttft, a.ttft))
 	if a.always {
-		a.fleetRate = withRefusedBand(whatif.AnswerRefused(a.fleetRate, a.fleetAtLeast(), true), a.ttft, a.result)
+		a.fleetRate = answeredFleet(a.fleetRate, a.ttft, a.result, a.fleetHold(), headroom)
 	}
+}
+
+// answeredFleet is r, a fleet's rate from decode's rate and ttft, the
+// prefill role's, answered at its safe edge where refused (always answer):
+// under the prefill answer and decode's at-least rate (fleetAtLeastOf),
+// held at headroom times the edge of a knee held as refused
+// (heldAtAnsweredKnee), and banded where a role stood in (withRefusedBand).
+func answeredFleet(r, ttft, decode whatif.Result, hold decodeHold, headroom float64) whatif.Result {
+	answered := whatif.AnswerRefused(r, fleetAtLeastOf(ttft, hold), true)
+	return withRefusedBand(heldAtAnsweredKnee(answered, hold, headroom), ttft, decode)
+}
+
+// heldAtAnsweredKnee is r, a fleet's rate always answer answered in place of a
+// refusal (whatif.AnsweredRefusal), held at headroom times the rate a knee
+// held as refused holds the fleet at (decodeHold.answered), with its
+// flags, as fleetRate holds an answered fleet and the plan's cap is
+// headroom times it (whatifapi.OperatingCap). It is applied after
+// AnswerRefused, never fed to it: that edge is the rate served over the
+// factor squared already, and AnswerRefused would divide it by the factor
+// again. Unheld, a fleet whose decode knee is refused with no TPOT asked
+// was answered off the prefill rate alone (fleetRate refuses it before its
+// hold), over the cap. r is returned as is where it is no such answer or
+// the hold is no knee held as refused.
+func heldAtAnsweredKnee(r whatif.Result, hold decodeHold, headroom float64) whatif.Result {
+	a, ok := r.(whatif.Answer)
+	if !ok || !a.HasFlag(whatif.AnsweredRefusal) || !hold.set || !hold.answered || hold.refused != nil {
+		return r
+	}
+	a.Flags = mergeFlags(slices.Clone(a.Flags), hold.flags)
+	v := headroom * hold.rate
+	if !(v < a.Value) {
+		return a
+	}
+	a.Value = v
+	a.Basis.BoundBy = append(slices.Clone(a.Basis.BoundBy), boundDecodeKneeAsRefused)
+	if a.Band != nil {
+		b := *a.Band
+		b.Lo = min(b.Lo, v)
+		a.Band = &b
+	}
+	return a
 }
 
 // withRefusedBand is r, a fleet's rate, with a band where it is the smaller
@@ -235,17 +277,23 @@ func withRefusedBand(r whatif.Result, roles ...whatif.Result) whatif.Result {
 // decode with none (its knee refused, no TPOT asked) holds the fleet under
 // the prefill answer by the band's factor (whatif.AnswerRefused).
 func (a *rateAnswer) fleetAtLeast() float64 {
-	p, ok := a.ttft.(whatif.Answer)
+	// a.pv, not a.fleet.pv: the decode the fleet is priced on, scaled to a
+	// TPOT anchor and held to a served rate (servedState.Fleet).
+	return fleetAtLeastOf(a.ttft, a.fleetHold())
+}
+
+// fleetAtLeastOf is fleetAtLeast off ttft, the prefill role's answer, and
+// hold, decode's knee as it holds the fleet (the zero value with no decode
+// variant): the prefill answer, under the hold's rate where the knee is
+// known there (decodeAtLeast).
+func fleetAtLeastOf(ttft whatif.Result, hold decodeHold) float64 {
+	p, ok := ttft.(whatif.Answer)
 	if !ok {
 		return 0
 	}
 	v := p.Value
-	if a.fleet.pv != nil {
-		// a.pv, not a.fleet.pv: the decode the fleet is priced on, scaled
-		// to a TPOT anchor and held to a served rate (servedState.Fleet).
-		if d := decodeAtLeast(a.pv); d > 0 {
-			v = min(v, d)
-		}
+	if d := holdAtLeast(hold); d > 0 {
+		v = min(v, d)
 	}
 	return v
 }
@@ -255,7 +303,13 @@ func (a *rateAnswer) fleetAtLeast() float64 {
 // prices there; 0 where it does not, rather than the rate holdFor answers
 // a refused knee at, which AnswerRefused would discount a second time.
 func decodeAtLeast(pv pricedVariant) float64 {
-	if h := holdFor(pv); h.set && !h.answered && h.refused == nil {
+	return holdAtLeast(holdFor(pv))
+}
+
+// holdAtLeast is decodeAtLeast off a hold h: its rate where the knee is
+// known there, else 0.
+func holdAtLeast(h decodeHold) float64 {
+	if h.set && !h.answered && h.refused == nil {
 		return h.rate
 	}
 	return 0

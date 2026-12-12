@@ -36,13 +36,14 @@ func (pf *pricedFleet) answerRate(r whatif.Result) whatif.Result {
 
 // answerFleet is r, the fleet's rate from decode's rate and a.ttft, answered
 // at its safe edge where refused and the switch is on, as slo-to-rate's
-// fleet row is (rateAnswer.priceTTFT): under the prefill answer and
-// decode's knee, banded where a role stood in.
-func (a *rateAnswer) answerFleet(r, decode whatif.Result) whatif.Result {
+// fleet row is (rateAnswer.priceTTFT, answeredFleet): under the prefill
+// answer and decode's knee, held at headroom times a knee held as refused,
+// banded where a role stood in.
+func (a *rateAnswer) answerFleet(r, decode whatif.Result, headroom float64) whatif.Result {
 	if a.fleet == nil || !a.fleet.always {
 		return r
 	}
-	return withRefusedBand(whatif.AnswerRefused(r, a.fleetAtLeast(), true), a.ttft, decode)
+	return answeredFleet(r, a.ttft, decode, a.fleetHold(), headroom)
 }
 
 // answerTTFT is t, a TTFT at rate on pf at percentile q, answered at its safe

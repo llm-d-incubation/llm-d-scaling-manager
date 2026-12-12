@@ -988,8 +988,8 @@ func (sf *servedFleet) Limits(ttftSeconds, tpotSeconds, headroom float64) whatif
 	a := rateAnswer{pv: sf.pv, fleet: sf.pf, result: sf.pv.answerRate(sf.decodeRate(tpotSeconds, headroom))}
 	corners := a.priceTTFTRate(t)
 	a.ttft = sf.pf.answerRate(a.ttft)
-	return whatifapi.LimitSet{Decode: a.result, Prefill: a.ttft, Fleet: a.answerFleet(a.fleetAt(t, headroom, a.result, corners), a.result),
-		WithoutHeadroom: a.answerFleet(a.fleetAt(t, 1, sf.pv.answerRate(sf.decodeRate(tpotSeconds, 1)), corners), a.result),
+	return whatifapi.LimitSet{Decode: a.result, Prefill: a.ttft, Fleet: a.answerFleet(a.fleetAt(t, headroom, a.result, corners), a.result, headroom),
+		WithoutHeadroom: a.answerFleet(a.fleetAt(t, 1, sf.pv.answerRate(sf.decodeRate(tpotSeconds, 1)), corners), a.result, 1),
 		Notes:           slices.Clone(sf.pf.in.Assumed[n:])}
 }
 
@@ -1002,7 +1002,7 @@ func (sf *servedFleet) PlainLimits(ttftSeconds, tpotSeconds, headroom float64) (
 		return whatif.RateForTTFT(fl, whatif.TTFTTarget{Seconds: t.seconds, Percentile: t.q})
 	}))
 	a := rateAnswer{pv: sf.pv, fleet: sf.pf, result: decode, ttft: prefill}
-	return decode, prefill, a.answerFleet(fleetRate(t, headroom, decode, a.fleetHold(), prefill), decode)
+	return decode, prefill, a.answerFleet(fleetRate(t, headroom, decode, a.fleetHold(), prefill), decode, headroom)
 }
 
 // TPOTRatio is R_q as the percentile asked resolved it.
