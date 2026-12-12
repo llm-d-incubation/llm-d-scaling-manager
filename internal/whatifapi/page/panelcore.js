@@ -67,6 +67,19 @@ const PANEL_DECODE_FALLBACK = "decode-fallback-line";
 // fallback line could not price decode; shown as a fallback figure is.
 const PANEL_DECODE_CLASS_PRIOR = "decode-class-prior";
 
+// PANEL_TTFT_FALLBACK is the estimate source of a TTFT the TTFT fallback
+// priced where the TTFT model refused (whatif.EstimateTTFTFallback).
+const PANEL_TTFT_FALLBACK = "ttft-fallback";
+
+// panelFallbackSource says an estimate source is a fallback's: the TTFT
+// fallback's (and its law's), the decode fallback line's, or the decode
+// class prior's. A figure from one is marked a fallback whether or not
+// the figure itself carries the value.
+function panelFallbackSource(source) {
+  return source === PANEL_TTFT_FALLBACK || source === PANEL_TTFT_FALLBACK + "-law" ||
+    source === PANEL_DECODE_FALLBACK || source === PANEL_DECODE_CLASS_PRIOR;
+}
+
 // PANEL_MODEL_NAMES are the models' short names, as the panel prints them.
 const PANEL_MODEL_NAMES = {
   "rank-mixture-nl-line": "v2nl-line", "rank-mixture": "v2",
@@ -166,7 +179,7 @@ function panelProvenance(fig, kind, ctx, stat) {
     out.source = est.source;
     out.bound = est.bound;
     out.nearKnee = est.source === PANEL_NEAR_KNEE;
-    out.fallback = fig.value == null;
+    out.fallback = fig.value == null || panelFallbackSource(est.source);
     out.reason = est.reason || est.modelRefused || (fig.refused ? fig.refused.reason : "");
     if (est.band) out.boundBand = est.bound === "atLeast" ? {side: "lo", v: est.band.lo} : {side: "hi", v: est.band.hi};
     return out;
@@ -174,6 +187,12 @@ function panelProvenance(fig, kind, ctx, stat) {
   if (fig.value != null) {
     out.value = fig.value;
     out.source = est && est.source ? est.source : out.model;
+    // A figure the fallback priced carries its value as the figure's too:
+    // it is still the fallback's, and is marked so.
+    if (est && panelFallbackSource(est.source)) {
+      out.fallback = true;
+      out.reason = est.reason || est.modelRefused || "";
+    }
   } else if (est && est.value != null) {
     out.value = est.value;
     out.source = est.source;

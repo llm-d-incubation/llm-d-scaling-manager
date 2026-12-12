@@ -1094,6 +1094,28 @@ await section("a bucket priced as the day plan prices it", async () => {
   check("bucket: a moved length is stated, not the bucket", mix1 && !mix1.bucket && mix1.outputTokens === Math.round(wi.v.O * 2), JSON.stringify(mix1));
 });
 
+// 10d. A figure the fallback priced is marked a fallback even where the
+// figure carries the value. A live backtest's TTFT p90 at 16:55 read
+// 2.8087 s, its value equal to its estimate, whose source was the TTFT
+// fallback (the TTFT model refused, NoPrefillCapacity): it rendered with
+// no fallback mark, as the model's own figure.
+await section("a fallback's figure is marked", async () => {
+  const live = {value: 2.8087, estimate: {value: 2.8087, source: "ttft-fallback", modelRefused: "NoPrefillCapacity",
+    reason: "fallback: the TTFT model refused (NoPrefillCapacity)", band: {spread: 0.57, calibration: "class"}}};
+  const p = panelProvenance(live, "ttft", {});
+  check("fallback: a TTFT the fallback priced is marked, value and all", p.fallback === true && p.value === 2.8087, JSON.stringify(p));
+  const t = panelFigureText(p);
+  check("fallback: its chip says so, in words", /\(fallback\)/.test(t.chip) && /≈/.test(t.value || "") && /refused/.test(t.note || ""), JSON.stringify(t));
+  for (const source of ["decode-fallback-line", "decode-class-prior"]) {
+    const d = panelProvenance({value: 0.0118, estimate: {value: 0.0118, source, band: {spread: 0.39}}}, "tpot", {});
+    check("fallback: a decode figure on " + source + " is marked", d.fallback === true, JSON.stringify(d));
+  }
+  const b = panelProvenance({value: 3.1, estimate: {value: 3.1, bound: "atLeast", source: "ttft-fallback", band: {lo: 3.1}}}, "ttft", {});
+  check("fallback: a fallback's bound is marked too", b.fallback === true, JSON.stringify(b));
+  const m = panelProvenance({value: 1.2, estimate: {value: 1.2, source: "model", band: {spread: 0.2}}}, "ttft", {});
+  check("fallback: the model's own figure is not", !m.fallback, JSON.stringify(m));
+});
+
 // 11. The latency at Planned and at Needed: a job asked once, however many
 // day plans ask it, and the plans of a superseded SLO cut off on the wire.
 await section("at-count reads", async () => {
@@ -1692,7 +1714,9 @@ await section("operator wording", async () => {
   check("jargon: a TTFT trend estimate is said in words", !/ttft-fallback|PastLowerBoundKnee/.test(fbFig.chip + fbFig.note + fbFig.source) && /TTFT trend estimate/.test(fbFig.chip),
     JSON.stringify(fbFig));
   const viaFig = panelFigureText(panelProvenance({value: 2.33, estimate: {value: 2.33, source: "ttft-fallback", band: {spread: 0.57}}}, "ttft", {}));
-  check("jargon: no 'classic via ttft-fallback'", viaFig.chip === "classic, TTFT trend estimate", viaFig.chip);
+  // The fallback's figure carries its value as the figure's too, and is
+  // still the fallback's: named as one, in words (audit row 10).
+  check("jargon: no 'classic via ttft-fallback'", viaFig.chip === "TTFT trend estimate (fallback)", viaFig.chip);
   const dec = panelFigureText(panelProvenance({value: 0.011, estimate: {value: 0.011, source: "decode-fallback-line", band: {spread: 0.39}}}, "tpot", {}));
   check("jargon: no 'decode-fallback-line'", !/decode-fallback-line/.test(dec.chip) && /decode trend estimate/.test(dec.chip), dec.chip);
   const abst = panelFigureText(panelProvenance({value: 2}, "ttft", {models: {ttft: {model: "", reason: "classic: v2nl-line without modes abstained (fit window under 12h0m0s: too short for its own checks)"}}}));
