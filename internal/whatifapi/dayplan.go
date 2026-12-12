@@ -1623,7 +1623,18 @@ func (q *dayQuestion) decodeGroup(ctx context.Context, g *dayGroup, refused *[]D
 	if err != nil {
 		return nil, err
 	}
+	tpotRefused := false
 	if g.z.sc.TPOT != nil && isRefusal(lim) && !atFloor(lim) {
+		// The TPOT's own refusal drops it; decode's knee refused as the
+		// fleet's limit holds it (heldDecodeLimit) is the knee's, refused
+		// below with or without a TPOT.
+		fl, err := q.decodeFleet(ctx, g, 1)
+		if err != nil {
+			return nil, err
+		}
+		tpotRefused = isRefusal(ownDecodeLimit(fl, g.z.sc, g.z.sc.Headroom))
+	}
+	if tpotRefused {
 		tpot := lim
 		g.flags = append(g.flags, FlagTPOTNotPriced)
 		g.z.sc.TPOT = nil
@@ -1646,13 +1657,24 @@ func (q *dayQuestion) decodeGroup(ctx context.Context, g *dayGroup, refused *[]D
 	return g, nil
 }
 
-// decodeLimit is decode's own limit at d replicas: with a TPOT target, the
-// TPOT rate under the operating-point cap (the size's decode limit); with
-// none, decode's knee times headroom. Priced once per count.
+// decodeLimit is decode's own limit at d replicas (ownDecodeLimit) held
+// under decode's knee as the fleet's limit holds it (heldDecodeLimit).
+// Priced once per count.
 func (q *dayQuestion) decodeLimit(ctx context.Context, g *dayGroup, d int) (whatif.Result, error) {
 	if r, ok := g.limits[d]; ok {
 		return r, nil
 	}
+	fl, err := q.decodeFleet(ctx, g, d)
+	if err != nil {
+		return nil, err
+	}
+	r := heldDecodeLimit(fl, ownDecodeLimit(fl, g.z.sc, g.z.sc.Headroom), g.z.sc.TPOT != nil, g.z.sc.Headroom)
+	g.limits[d] = r
+	return r, nil
+}
+
+// decodeFleet is g's fleet at d decode replicas and one prefill replica.
+func (q *dayQuestion) decodeFleet(ctx context.Context, g *dayGroup, d int) (Fleet, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -1662,19 +1684,84 @@ func (q *dayQuestion) decodeLimit(ctx context.Context, g *dayGroup, d int) (what
 	if err != nil {
 		return nil, err
 	}
-	fl = g.z.models.fleet(fl, k)
-	var r whatif.Result
-	if g.z.sc.TPOT != nil {
-		r, _, _ = fl.PlainLimits(g.z.sc.TTFT.Target, g.z.sc.TPOT.Target, g.z.sc.Headroom)
-	} else {
-		r = fl.DecodeKnee()
-		if a, ok := r.(whatif.Answer); ok {
-			a.Value *= g.z.sc.Headroom
-			r = a
+	return g.z.models.fleet(fl, k), nil
+}
+
+// ownDecodeLimit is decode's rate on fl at headroom before decode's knee
+// holds it: with a TPOT target, the TPOT rate under the operating-point cap
+// (the size's decode limit); with none, decode's knee, read for its refusal
+// alone (heldDecodeLimit).
+func ownDecodeLimit(fl Fleet, sc Scenario, headroom float64) whatif.Result {
+	if sc.TPOT != nil {
+		d, _, _ := fl.PlainLimits(sc.TTFT.Target, sc.TPOT.Target, headroom)
+		return d
+	}
+	return fl.DecodeKnee()
+}
+
+// heldDecodeLimit is decode's limit on fl at headroom as the capacity
+// planner's fleet limit holds decode (fleetRate) and the plan's cap reads
+// it (curveSet.capKnee): own, decode's rate (ownDecodeLimit), where it is
+// refused; else the refusal of decode's knee as the fleet's limit holds it
+// (Fleet.DecodeHold) where that reading holds no fleet under a rate above
+// 0 (holdRefusal); else headroom times the reading's edge, the knee's safe
+// edge or the answer's standing in for its refusal, never its point. With
+// a TPOT target that edge caps own's rate, carrying the hold's flags where
+// it binds or stands in for a refused knee; with none it is the limit,
+// read off the answer it holds by.
+func heldDecodeLimit(fl Fleet, own whatif.Result, tpotAsked bool, headroom float64) whatif.Result {
+	if u, ok := own.(whatif.Unanswerable); ok {
+		return u
+	}
+	h := fl.DecodeHold()
+	if h.How == whatif.KneeRefused || h.Answer == nil || !(h.Edge > 0) {
+		return holdRefusal(h)
+	}
+	held := headroom * h.Edge
+	a, ok := own.(whatif.Answer)
+	if !tpotAsked || !ok {
+		a = *h.Answer
+		a.Flags = slices.Clone(a.Flags)
+		a.Value = held
+		return a
+	}
+	binds := held < a.Value
+	if binds {
+		a.Value = held
+	}
+	if binds || h.How == whatif.KneeHeldAsRefused {
+		a.Flags = slices.Clone(a.Flags)
+		for _, f := range h.Answer.Flags {
+			if !slices.Contains(a.Flags, f) {
+				a.Flags = append(a.Flags, f)
+			}
 		}
 	}
-	g.limits[d] = r
-	return r, nil
+	return a
+}
+
+// holdRefusal is the refusal of a reading h of decode's knee that holds no
+// fleet under a rate above 0: the knee's own, or the one it stands for
+// (whatif.KneeRefusal); held as refused at 0 r/s with nothing served
+// (always answer on), that refusal saying so. A reading with no refusal (a
+// zero KneeReading, which nobody made) is NoCapacity: it holds no fleet
+// under any rate.
+func holdRefusal(h whatif.KneeReading) whatif.Unanswerable {
+	u := whatif.Unanswerable{Reason: whatif.NoCapacity, Detail: "decode's knee was not read: no rate holds the fleet under it"}
+	if h.Refusal != nil {
+		u = *h.Refusal
+		u.Flags = slices.Clone(u.Flags)
+	}
+	if h.How != whatif.KneeHeldAsRefused {
+		return u
+	}
+	const held = "held as a refused knee at 0 r/s, no rate served to hold it at (always answer)"
+	if u.Detail == "" {
+		u.Detail = held
+	} else {
+		u.Detail += "; " + held
+	}
+	return u
 }
 
 // sizeBucket sizes db for rate on g, then judges the fleet it had: priced

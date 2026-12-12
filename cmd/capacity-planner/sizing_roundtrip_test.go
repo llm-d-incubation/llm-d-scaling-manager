@@ -782,7 +782,19 @@ func (p *roundTripPricer) planner(out *roundTripResult) {
 					out.fleet, b.Start.Format(time.TimeOnly), role, got, at.Rate, m)
 			case got > m && got-m <= capOver:
 				pt, _ := p.at(b.Start, less, whatifapi.PriceAtSized)
-				if !figureReachesRate(pt.LimitNoHeadroom, at.Rate) {
+				switch {
+				case figureReachesRate(pt.LimitNoHeadroom, at.Rate):
+				case role == roleDecodeRT && at.DecodeOnly && figureReachesRate(pt.DecodeKnee, at.Rate):
+					// Decode alone is held at its knee's safe edge, the
+					// band's lower edge, as the planner's fleet limit and
+					// the plan's cap hold it (heldDecodeLimit): one fewer
+					// reaches the rate at its point knee, not at that edge.
+					// The band buys the replica, on the safe side of a knee
+					// it does not know closer: reported, not asserted.
+					t.Logf("%s %s: the planner's %s %d is %d over the latency minimum %d on the knee's band (one fewer: point knee %s, "+
+						"held at headroom 1 %s, rate %.4g r/s): reported, not asserted", out.fleet, b.Start.Format(time.TimeOnly), role, got, got-m, m,
+						figureWords(pt.DecodeKnee), figureWords(pt.LimitNoHeadroom), at.Rate)
+				default:
 					over("%s %s: the planner's %s %d is %d over the latency minimum %d, and the knee cap does not bind there "+
 						"(limit at headroom 1 %s, rate %.4g r/s)", out.fleet, b.Start.Format(time.TimeOnly), role, got, got-m, m, figureWords(pt.LimitNoHeadroom), at.Rate)
 				}

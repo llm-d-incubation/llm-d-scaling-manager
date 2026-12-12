@@ -586,7 +586,7 @@
         "atLeast": true
       },
       "limit": {
-        "value": 4.690069994441407,
+        "value": 4.608219084986152,
         "unit": "r/s",
         "band": {
           "lo": 4.608219084986152,
@@ -614,7 +614,7 @@
         "atLeast": true
       },
       "hadLimit": {
-        "value": 4.690069994441407,
+        "value": 4.608219084986152,
         "unit": "r/s",
         "band": {
           "lo": 4.608219084986152,
@@ -675,7 +675,7 @@
         "atLeast": true
       },
       "limit": {
-        "value": 4.9096231374939965,
+        "value": 4.826661279232455,
         "unit": "r/s",
         "band": {
           "lo": 4.826661279232455,
@@ -698,7 +698,7 @@
         "atLeast": true
       },
       "hadLimit": {
-        "value": 2.4548115687469982,
+        "value": 2.4133306396162273,
         "unit": "r/s",
         "band": {
           "lo": 2.4133306396162273,
@@ -753,7 +753,7 @@
         "atLeast": true
       },
       "limit": {
-        "value": 1.7355882307058073,
+        "value": 1.7052763171229977,
         "unit": "r/s",
         "band": {
           "lo": 1.7052763171229977,
@@ -768,7 +768,8 @@
         "flags": [
           "LineNearGate",
           "AssumedShape",
-          "OutputSpreadUnread"
+          "OutputSpreadUnread",
+          "BatchBeyondFit"
         ]
       },
       "held": {
@@ -777,7 +778,7 @@
         "atLeast": true
       },
       "hadLimit": {
-        "value": 1.7355882307058073,
+        "value": 1.7052763171229977,
         "unit": "r/s",
         "band": {
           "lo": 1.7052763171229977,
@@ -792,7 +793,8 @@
         "flags": [
           "LineNearGate",
           "AssumedShape",
-          "OutputSpreadUnread"
+          "OutputSpreadUnread",
+          "BatchBeyondFit"
         ]
       },
       "actual": {
@@ -805,7 +807,8 @@
         "PrefillNotPriced",
         "LineNearGate",
         "AssumedShape",
-        "OutputSpreadUnread"
+        "OutputSpreadUnread",
+        "BatchBeyondFit"
       ]
     },
     {
@@ -1025,7 +1028,7 @@
         "atLeast": true
       },
       "limit": {
-        "value": 3.368760909309788,
+        "value": 3.310880180585631,
         "unit": "r/s",
         "band": {
           "lo": 3.3108801805856305,
@@ -1040,7 +1043,8 @@
         "flags": [
           "LineNearGate",
           "AssumedShape",
-          "OutputSpreadUnread"
+          "OutputSpreadUnread",
+          "BatchBeyondFit"
         ]
       },
       "held": {
@@ -1048,7 +1052,7 @@
         "atLeast": true
       },
       "hadLimit": {
-        "value": 1.684380454654894,
+        "value": 1.6554400902928155,
         "unit": "r/s",
         "band": {
           "lo": 1.6554400902928152,
@@ -1063,7 +1067,8 @@
         "flags": [
           "LineNearGate",
           "AssumedShape",
-          "OutputSpreadUnread"
+          "OutputSpreadUnread",
+          "BatchBeyondFit"
         ]
       },
       "actual": {
@@ -1076,7 +1081,8 @@
         "PrefillNotPriced",
         "LineNearGate",
         "AssumedShape",
-        "OutputSpreadUnread"
+        "OutputSpreadUnread",
+        "BatchBeyondFit"
       ]
     },
     {

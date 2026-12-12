@@ -147,17 +147,12 @@ func (s *daySizing) price(ctx context.Context, i int, kb sizedBucket, n FleetCou
 		if !g.decodeOnly {
 			return f
 		}
-		if z.sc.TPOT != nil {
-			return d
+		// Decode alone: its own limit held under its knee's safe edge, as
+		// the plan sizes it (dayQuestion.decodeLimit).
+		if z.sc.TPOT == nil {
+			d = fl.DecodeKnee()
 		}
-		// Decode alone with no TPOT: its knee times headroom
-		// (dayQuestion.decodeLimit).
-		r := fl.DecodeKnee()
-		if a, ok := r.(whatif.Answer); ok {
-			a.Value *= h
-			r = a
-		}
-		return r
+		return heldDecodeLimit(fl, d, z.sc.TPOT != nil, h)
 	}
 	lim := limitAt(z.sc.Headroom)
 	pt.Limit, pt.LimitNoHeadroom = figureOf(lim, unitRate, false), figureOf(limitAt(1), unitRate, false)

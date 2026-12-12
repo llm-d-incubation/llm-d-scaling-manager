@@ -76,7 +76,7 @@
         "atLeast": true
       },
       "limit": {
-        "value": 17.91933742036147,
+        "value": 17.711953150867725,
         "unit": "r/s",
         "band": {
           "lo": 20.837591942197324,
@@ -98,7 +98,7 @@
         "atLeast": true
       },
       "hadLimit": {
-        "value": 35.83867484072294,
+        "value": 35.42390630173545,
         "unit": "r/s",
         "band": {
           "lo": 41.67518388439465,
@@ -848,7 +848,7 @@
         "atLeast": true
       },
       "limit": {
-        "value": 35.83867484072294,
+        "value": 35.42390630173545,
         "unit": "r/s",
         "band": {
           "lo": 41.67518388439465,
@@ -865,11 +865,11 @@
         ]
       },
       "held": {
-        "decode": 2,
+        "decode": 3,
         "atLeast": true
       },
       "hadLimit": {
-        "value": 35.83867484072294,
+        "value": 35.42390630173545,
         "unit": "r/s",
         "band": {
           "lo": 41.67518388439465,
@@ -918,15 +918,15 @@
       },
       "status": "sized",
       "needed": {
-        "decode": 2,
+        "decode": 3,
         "atLeast": true
       },
       "limit": {
-        "value": 35.83867484072294,
+        "value": 53.13585945260318,
         "unit": "r/s",
         "band": {
-          "lo": 41.67518388439465,
-          "hi": 43.82968362151864,
+          "lo": 62.51277582659198,
+          "hi": 65.74452543227797,
           "blocks": 31
         },
         "kappa": 7.823275949049784,
@@ -943,7 +943,7 @@
         "atLeast": true
       },
       "hadLimit": {
-        "value": 35.83867484072294,
+        "value": 35.42390630173545,
         "unit": "r/s",
         "band": {
           "lo": 41.67518388439465,
@@ -963,7 +963,7 @@
         "prefill": 2,
         "decode": 2
       },
-      "verdict": "match",
+      "verdict": "under",
       "scope": "decode only",
       "measuredTTFT": 0.36908634222919934,
       "flags": [
@@ -996,7 +996,7 @@
         "atLeast": true
       },
       "limit": {
-        "value": 53.7580122610844,
+        "value": 53.13585945260318,
         "unit": "r/s",
         "band": {
           "lo": 62.51277582659198,
@@ -1017,7 +1017,7 @@
         "atLeast": true
       },
       "hadLimit": {
-        "value": 35.83867484072294,
+        "value": 35.42390630173545,
         "unit": "r/s",
         "band": {
           "lo": 41.67518388439465,
@@ -1070,7 +1070,7 @@
         "atLeast": true
       },
       "limit": {
-        "value": 53.7580122610844,
+        "value": 53.13585945260318,
         "unit": "r/s",
         "band": {
           "lo": 62.51277582659198,
@@ -1091,7 +1091,7 @@
         "atLeast": true
       },
       "hadLimit": {
-        "value": 35.83867484072294,
+        "value": 35.42390630173545,
         "unit": "r/s",
         "band": {
           "lo": 41.67518388439465,
@@ -1144,7 +1144,7 @@
         "atLeast": true
       },
       "limit": {
-        "value": 53.7580122610844,
+        "value": 53.13585945260318,
         "unit": "r/s",
         "band": {
           "lo": 62.51277582659198,
@@ -1165,7 +1165,7 @@
         "atLeast": true
       },
       "hadLimit": {
-        "value": 35.83867484072294,
+        "value": 35.42390630173545,
         "unit": "r/s",
         "band": {
           "lo": 41.67518388439465,
@@ -1218,7 +1218,7 @@
         "atLeast": true
       },
       "limit": {
-        "value": 53.7580122610844,
+        "value": 53.13585945260318,
         "unit": "r/s",
         "band": {
           "lo": 62.51277582659198,
@@ -1239,7 +1239,7 @@
         "atLeast": true
       },
       "hadLimit": {
-        "value": 35.83867484072294,
+        "value": 35.42390630173545,
         "unit": "r/s",
         "band": {
           "lo": 41.67518388439465,
@@ -1291,7 +1291,7 @@
         "atLeast": true
       },
       "limit": {
-        "value": 53.7580122610844,
+        "value": 53.13585945260318,
         "unit": "r/s",
         "band": {
           "lo": 62.51277582659198,
@@ -1312,7 +1312,7 @@
         "atLeast": true
       },
       "hadLimit": {
-        "value": 35.83867484072294,
+        "value": 35.42390630173545,
         "unit": "r/s",
         "band": {
           "lo": 41.67518388439465,
@@ -1365,7 +1365,7 @@
         "atLeast": true
       },
       "limit": {
-        "value": 17.91933742036147,
+        "value": 17.711953150867725,
         "unit": "r/s",
         "band": {
           "lo": 20.837591942197324,
@@ -1386,7 +1386,7 @@
         "atLeast": true
       },
       "hadLimit": {
-        "value": 35.83867484072294,
+        "value": 35.42390630173545,
         "unit": "r/s",
         "band": {
           "lo": 41.67518388439465,
@@ -1492,7 +1492,7 @@
       "atLeast": true
     },
     "neededReplicaHours": {
-      "decode": 3.5
+      "decode": 3.5833333333333335
     },
     "hadReplicaHours": {
       "decode": 2.666666666666666
@@ -1502,7 +1502,7 @@
       "decode": 2.666666666666666
     },
     "heldReplicaHours": {
-      "decode": 3.6545833333333335
+      "decode": 3.7379166666666666
     },
     "gpusPerReplica": {
       "prefill": 1,
@@ -1522,9 +1522,9 @@
       "refused": 0,
       "tooLittleData": 0,
       "noData": 0,
-      "under": 12,
+      "under": 13,
       "over": 2,
-      "match": 2,
+      "match": 1,
       "sizedForMean": 3,
       "sizedForP95": 0,
       "sizedForMax": 0,
@@ -1534,7 +1534,7 @@
       "measuredTTFTOver": 16
     }
   },
-  "searched": 155,
+  "searched": 156,
   "ttftModel": {
     "model": "rank-mixture-nl-line",
     "experimental": true,

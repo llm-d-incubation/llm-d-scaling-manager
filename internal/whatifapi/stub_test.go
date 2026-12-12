@@ -76,6 +76,9 @@ type stubResolver struct {
 	// decodeBand, when set, is the band of decode's knee: the cap's knee
 	// reads its lower edge (curveSet.capKnee).
 	decodeBand *whatif.Interval
+	// decodeBandPerReplica reads decodeBand as a replica's: the band at d
+	// decode replicas is d times it, as the knee's point is.
+	decodeBandPerReplica bool
 	// decodeKneeAs, when set, is decode's knee in place of the banded 12
 	// r/s a replica: a point that is no rate, or a knee answered in place
 	// of a refusal. decodeServed is the rate decode's variant served
@@ -219,7 +222,12 @@ func (f *stubFleet) DecodeKnee() whatif.Result {
 	if f.r.decodeKneeAs != nil {
 		return f.r.decodeKneeAs
 	}
-	return whatif.Answer{Value: f.decodeKnee(), Basis: whatif.Basis{BoundBy: []whatif.Bound{whatif.BoundBatchCap}}, Band: f.r.decodeBand}
+	band := f.r.decodeBand
+	if band != nil && f.r.decodeBandPerReplica {
+		n := float64(f.k.Decode)
+		band = &whatif.Interval{Lo: band.Lo * n, Hi: band.Hi * n}
+	}
+	return whatif.Answer{Value: f.decodeKnee(), Basis: whatif.Basis{BoundBy: []whatif.Bound{whatif.BoundBatchCap}}, Band: band}
 }
 
 func (f *stubFleet) DecodeHold() whatif.KneeReading {
