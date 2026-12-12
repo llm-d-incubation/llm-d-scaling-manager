@@ -151,3 +151,28 @@ func stairF2(t *testing.T) float64 {
 	require.True(t, ok)
 	return v
 }
+
+// More prefill pods never price less capacity, on either reading of f: P1
+// learned 1.52 at four pods, and five ran with a raw share of 2.44. Read
+// count by count, five pods were 5/2.44 = 2.05 effective pods against
+// four's 4/1.52 = 2.63, and the plan sized prefill at four in nine of twelve
+// buckets.
+func TestTTFT_ImbalanceMorePodsNeverServeLess(t *testing.T) {
+	ps := learnreplay.PrefillState{Pods: 5, RawShare: 2.44,
+		Estimate: prefill.Estimate{FByPods: map[int]float64{4: 1.52}, FSamplesByPods: map[int]int{4: 60}}}
+	for name, read := range map[string]func(*learnreplay.PrefillState, int) (float64, bool, string){
+		"across counts": imbalanceAcross, "at the count": imbalanceAt} {
+		prev := 0.0
+		for pods := 2; pods <= 12; pods++ {
+			f, _, source := read(&ps, pods)
+			eff := float64(pods) / f
+			assert.GreaterOrEqual(t, eff, prev-1e-12, "%s: %d pods read %.4g effective pods (%s), %d read %.4g",
+				name, pods, eff, source, pods-1, prev)
+			prev = eff
+		}
+		f, assumed, source := read(&ps, 5)
+		assert.InDelta(t, 5*1.52/4, f, 1e-12, "%s: five held to four's share", name)
+		assert.True(t, assumed, name)
+		assert.Contains(t, source, "held to 4 pods'", name)
+	}
+}

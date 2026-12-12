@@ -168,12 +168,56 @@ type imbalancePoint struct {
 // learned gives its own f. Any other count reads the curve, never below 1 nor
 // above pods, and with no count learned never below FreshImbalance; at the
 // raw share's own count, never below the raw share.
+//
+// More pods never serve less: the pods' effective count, pods over f, does
+// not fall as pods grow. Where a smaller count's own f (atCount) gives more,
+// f is held down to that count's effective share, flagged in Source. Read
+// count by count, a learned f of 1.52 at 4 pods beside the window's raw
+// share of 2.44 at 5 priced 5 pods at 2.05 effective pods against 4 pods'
+// 2.63, and the day plan sized prefill below the count that ran.
 func (r ImbalanceReadings) At(pods int) Imbalance {
+	out := r.atCount(pods)
+	if pods <= 1 {
+		return out
+	}
+	if f, held := HoldToFewerPods(pods, out.F, func(m int) float64 { return r.atCount(m).F }); held > 0 {
+		out.F, out.Assumed = f, true
+		out.Source = HeldSource(out.Source, held, r.atCount(held).F)
+	}
+	return r.multiRank(out)
+}
+
+// HoldToFewerPods is f on pods held so that pods never serve less than a
+// smaller count does: pods/f is at least m/f(m) for every m from 2 to
+// pods-1, fAt reading f at m alone. It returns f lowered to the tightest
+// such count's share, and that count, or f and 0 where none binds. An f
+// under 1 at m (one pod, or none read) holds nothing.
+func HoldToFewerPods(pods int, f float64, fAt func(m int) float64) (held float64, from int) {
+	held, n := f, float64(pods)
+	for m := 2; m < pods; m++ {
+		fm := fAt(m)
+		if !(fm >= 1) || !(held*float64(m) > fm*n) {
+			continue
+		}
+		held, from = fm*n/float64(m), m
+	}
+	return held, from
+}
+
+// HeldSource is source with the count f was held to (HoldToFewerPods) and
+// that count's f.
+func HeldSource(source string, from int, fFrom float64) string {
+	return fmt.Sprintf("%s, held to %d pods' %d/%.3g effective pods", source, from, from, fFrom)
+}
+
+// atCount is f at pods read at that count alone, before At holds it to
+// the counts below and multiRank flags it.
+func (r ImbalanceReadings) atCount(pods int) Imbalance {
 	if pods <= 1 {
 		return Imbalance{Source: ImbalanceOnePod}
 	}
 	if f, ok := r.ByPods[pods]; ok && learnedF(f) {
-		return r.multiRank(Imbalance{F: f, Source: ImbalanceLearned})
+		return Imbalance{F: f, Source: ImbalanceLearned}
 	}
 	learned := r.learnedPoints()
 	raw, rawOK := r.rawPoint()
@@ -208,7 +252,7 @@ func (r ImbalanceReadings) At(pods int) Imbalance {
 	if rawOK && pods == r.Pods && raw.f >= out.F {
 		out = Imbalance{F: raw.f, Assumed: true, Source: ImbalanceRawShare}
 	}
-	return r.multiRank(out)
+	return out
 }
 
 // multiRank flags i, and names why, when f was read from rows of several

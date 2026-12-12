@@ -188,3 +188,22 @@ func TestFreshImbalance_StandsAboveTheMeasuredRuns(t *testing.T) {
 	assert.Less(t, FreshImbalance, ImbalanceFloor)
 	assert.False(t, DefaultImbalanceAcrossCounts, "opt-in: off by default")
 }
+
+// More prefill pods never serve less: pods over f does not fall as pods
+// grow. P1 learned f 1.52 at four pods and the window's largest raw share
+// was 2.44 at five, the count that ran; read count by count, five pods were
+// 5/2.44 = 2.05 effective pods against four pods' 4/1.52 = 2.63, and the day
+// plan sized prefill below the count that ran. Five is held to four's share.
+func TestImbalanceAt_MorePodsNeverServeLess(t *testing.T) {
+	r := ImbalanceReadings{ByPods: map[int]float64{4: 1.52}, Minutes: map[int]int{4: 60}, Pods: 5, RawShare: 2.44}
+	five := r.At(5)
+	assert.InDelta(t, 5*1.52/4, five.F, 1e-12, "held to four pods' 4/1.52 effective pods")
+	assert.True(t, five.Assumed)
+	assert.Contains(t, five.Source, "held to 4 pods'")
+	prev := 0.0
+	for pods := 2; pods <= 12; pods++ {
+		eff := float64(pods) / r.At(pods).F
+		assert.GreaterOrEqual(t, eff, prev-1e-12, "%d pods: %.4g effective, %d pods: %.4g", pods, eff, pods-1, prev)
+		prev = eff
+	}
+}

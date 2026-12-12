@@ -1030,7 +1030,30 @@ func imbalanceAcross(ps *learnreplay.PrefillState, pods int) (f float64, assumed
 // min(pods, max(1.5, f)), f the learned figure at the recorded count or the
 // raw share. A learned f is never carried unchanged to another count, and one
 // pod's exact 1 never reaches two.
+//
+// More pods never serve less (whatif.HoldToFewerPods): f is held so pods/f
+// is at least every smaller count's. Read count by count, the raw share of
+// 2.44 at the five pods that ran beside f 1.52 learned at four priced five
+// pods at 2.05 effective pods against four's 2.63.
 func imbalanceAt(ps *learnreplay.PrefillState, pods int) (f float64, assumed bool, source string) {
+	f, assumed, source = imbalanceAtCount(ps, pods)
+	if pods <= 1 {
+		return f, assumed, source
+	}
+	held, from := whatif.HoldToFewerPods(pods, f, func(m int) float64 {
+		fm, _, _ := imbalanceAtCount(ps, m)
+		return fm
+	})
+	if from == 0 {
+		return f, assumed, source
+	}
+	fFrom, _, _ := imbalanceAtCount(ps, from)
+	return held, true, whatif.HeldSource(source, from, fFrom)
+}
+
+// imbalanceAtCount is imbalanceAt read at pods alone, before it is held to
+// the smaller counts.
+func imbalanceAtCount(ps *learnreplay.PrefillState, pods int) (f float64, assumed bool, source string) {
 	r := whatif.ImbalanceReadingsOf(ps.Estimate, ps.Pods, ps.RawShare)
 	if v, ok := r.LearnedAt(pods); ok {
 		return v, false, sourceLearned
