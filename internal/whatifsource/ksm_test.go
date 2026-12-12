@@ -1,6 +1,7 @@
 package whatifsource
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -216,19 +217,25 @@ func TestParseRoleOf(t *testing.T) {
 func TestCapture_AStepWithoutKubeStateMetricsFallsBackToTheRoleMap(t *testing.T) {
 	srv := promtest.New()
 	defer srv.Close()
-	// kube-state-metrics is scraped at the first step only.
+	// kube-state-metrics is scraped at the first step only. The steps
+	// within a scrape of it (ksmCarry) read its last listing; the step past
+	// that has none.
 	addKSMPod(srv, ksmPod{name: testPod, deployment: "m-dec", hash: "7c9d", node: "n1", ready: false,
 		created: t0.Add(-time.Hour), started: t0.Add(-time.Hour), during: func(at time.Time) bool { return at.Equal(t0) }})
 	baseFleet(t, srv, testPod)
 	opts := roleOfOpts(t, srv, "decode=app=m-dec")
 	opts.KubeStateMetrics = true
-	opts.To = t0.Add(15 * time.Second)
+	steps := int(ksmCarry/(15*time.Second)) + 2
+	opts.To = t0.Add(time.Duration(steps-1) * 15 * time.Second)
 	d, _ := capture(t, opts)
-	assert.Contains(t, d.window.Flags, "kube-state-metrics listed no Pod at 1 of 2 steps: those steps' Pods attributed by --role-of alone and read as Ready")
-	require.Len(t, d.cycles, 2)
-	require.Len(t, d.cycles[0].Input.ReplicaMetrics, 1)
-	assert.False(t, d.cycles[0].Input.ReplicaMetrics[0].Ready, "kube-state-metrics says not Ready")
-	require.Len(t, d.cycles[1].Input.ReplicaMetrics, 1, "the gap drops no row")
-	assert.True(t, d.cycles[1].Input.ReplicaMetrics[0].Ready, "no listing: read as Ready, as the collector fails open")
-	assert.Equal(t, 1, d.cycles[1].Input.VariantStates[0].CurrentReplicas, "counted from the rows")
+	assert.Contains(t, d.window.Flags, fmt.Sprintf("kube-state-metrics listed no Pod at 1 of %d steps: those steps' Pods attributed by --role-of alone and read as Ready", steps))
+	require.Len(t, d.cycles, steps)
+	for i := range steps - 1 {
+		require.Len(t, d.cycles[i].Input.ReplicaMetrics, 1, "step %d", i)
+		assert.False(t, d.cycles[i].Input.ReplicaMetrics[0].Ready, "step %d: kube-state-metrics says not Ready, carried over the missed scrapes", i)
+	}
+	last := d.cycles[steps-1].Input
+	require.Len(t, last.ReplicaMetrics, 1, "the gap drops no row")
+	assert.True(t, last.ReplicaMetrics[0].Ready, "no listing: read as Ready, as the collector fails open")
+	assert.Equal(t, 1, last.VariantStates[0].CurrentReplicas, "counted from the rows")
 }

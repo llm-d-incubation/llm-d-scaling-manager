@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -148,6 +149,45 @@ func (w *windowAPI) Query(ctx context.Context, query string, _ time.Time, _ ...p
 		vec = model.Vector{}
 	}
 	return vec, a.warnings, nil, nil
+}
+
+// queryCarried is Query at the step setStep set, with each series the step
+// does not hold taken at its latest sample in the steps before it, back to
+// within (at least one step): a scrape that missed a series at one step is
+// not the series ending, and reading it as gone made a Pod read not Ready,
+// or its group lose a Pod, for that step alone. A series with no sample
+// within that reach is absent. A sample the step holds always wins, so a
+// value that changed (a Ready that went 0) is read at once.
+func (w *windowAPI) queryCarried(ctx context.Context, query string, within time.Duration) (model.Vector, error) {
+	vec, _, _, err := w.Query(ctx, query, time.Time{})
+	if err != nil {
+		return nil, err
+	}
+	now, _ := vec.(model.Vector)
+	w.mu.Lock()
+	a, at, step := w.memo[query], w.at, w.step
+	w.mu.Unlock()
+	if a == nil || step <= 0 {
+		return now, nil
+	}
+	out := slices.Clone(now)
+	seen := make(map[model.Fingerprint]bool, len(now))
+	for _, s := range now {
+		seen[s.Metric.Fingerprint()] = true
+	}
+	for back := step; back <= max(within, step); back += step {
+		t := at.Add(-back)
+		if t.Before(w.start) {
+			break
+		}
+		for _, s := range a.byTime[model.TimeFromUnixNano(t.UnixNano())] {
+			if fp := s.Metric.Fingerprint(); !seen[fp] {
+				seen[fp] = true
+				out = append(out, s)
+			}
+		}
+	}
+	return out, nil
 }
 
 // fetch asks query over the window, in parts of at most w.points steps,

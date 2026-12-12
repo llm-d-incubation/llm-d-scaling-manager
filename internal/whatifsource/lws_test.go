@@ -7,6 +7,7 @@ import (
 	"math"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -48,7 +49,27 @@ type lwsRole struct {
 	// says whether a rank of a Pod that has an ITL mean (itl) reads one.
 	ranks   int
 	rankITL func(group, worker, rank int) bool
+	// missed, when not nil, says a kube-state-metrics series of a Pod is
+	// absent at an instant: a scrape that missed it. query is the KSM
+	// query's field (KSM.PodReady, KSM.PodLabels, ...).
+	missed func(query, pod string, at time.Time) bool
+	// zeroAt, when not nil, says a Pod's Ready reads 0 at an instant.
+	zeroAt func(pod string, at time.Time) bool
 }
+
+// ksm is a kube-state-metrics series of pod on query: v at every instant,
+// absent where r.missed says a scrape missed it.
+func (r lwsRole) ksm(query, pod string, labels map[string]string, v func(time.Time) float64) promtest.Series {
+	return promtest.Series{Labels: labels, Value: func(at time.Time) (float64, bool) {
+		if r.missed != nil && r.missed(query, pod, at) {
+			return 0, false
+		}
+		return v(at), true
+	}}
+}
+
+// always is a value that holds v at every instant.
+func always(v float64) func(time.Time) float64 { return func(time.Time) float64 { return v } }
 
 // lineITL is the ITL an engine reads at KV fill k: 6 ms at no load and
 // 20 ms more at a full cache.
@@ -86,21 +107,26 @@ func (r lwsRole) add(t *testing.T, srv *promtest.Server) {
 					ksmLabelName(constants.DisaggregatedSetNameLabelKey), "m",
 					ksmLabelName(constants.DisaggregatedSetRoleLabelKey), r.role)
 			}
-			srv.Add(k.PodLabels, promtest.Const(l(labels...), 1))
-			srv.Add(k.PodNode, promtest.Const(l("node", "n1"), 1))
+			srv.Add(k.PodLabels, r.ksm(k.PodLabels, name, l(labels...), always(1)))
+			srv.Add(k.PodNode, r.ksm(k.PodNode, name, l("node", "n1"), always(1)))
 			owner := fmt.Sprintf("%s-%d", r.lws(), g)
 			if w == 0 {
 				owner = r.lws()
 			}
-			srv.Add(k.PodOwner, promtest.Const(l("owner_kind", "StatefulSet", "owner_name", owner), 1))
-			srv.Add(k.PodRunning, promtest.Const(l(), 1))
+			srv.Add(k.PodOwner, r.ksm(k.PodOwner, name, l("owner_kind", "StatefulSet", "owner_name", owner), always(1)))
+			srv.Add(k.PodRunning, r.ksm(k.PodRunning, name, l(), always(1)))
 			ready := 1.0
 			if r.notReady[name] {
 				ready = 0
 			} else {
-				srv.Add(k.PodReadyTime, promtest.Const(l(), float64(t0.Unix()-3600)))
+				srv.Add(k.PodReadyTime, r.ksm(k.PodReadyTime, name, l(), always(float64(t0.Unix()-3600))))
 			}
-			srv.Add(k.PodReady, promtest.Const(l(), ready))
+			srv.Add(k.PodReady, r.ksm(k.PodReady, name, l(), func(at time.Time) float64 {
+				if r.zeroAt != nil && r.zeroAt(name, at) {
+					return 0
+				}
+				return ready
+			}))
 			srv.Add(k.PodGPUs, promtest.Const(map[string]string{"pod": name}, r.gpus))
 			if !r.reporting(g, w) {
 				continue

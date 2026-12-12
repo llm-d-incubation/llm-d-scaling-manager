@@ -209,6 +209,12 @@ func (f *fleet) replicaGPUs(p *pod) int {
 	return p.gpus
 }
 
+// ksmCarry is how far back a Pod's kube-state-metrics series is carried
+// over a step that does not hold it: a minute, one scrape at the intervals
+// kube-state-metrics is commonly scraped at, so a missed scrape is bridged
+// and a Pod gone for longer is gone.
+const ksmCarry = time.Minute
+
 // fleetAt reads the fleet at the step api is set to.
 func fleetAt(ctx context.Context, api *windowAPI, namespace string, ksm bool, roleOf []RoleOf) (*fleet, error) {
 	f := &fleet{namespace: namespace, ksm: ksm, roleOf: roleOf, pods: map[string]*pod{},
@@ -232,10 +238,28 @@ func fleetAt(ctx context.Context, api *windowAPI, namespace string, ksm bool, ro
 		vec, _ := v.(model.Vector)
 		return vec
 	}
-	labelsV, ownerV, rsV := ask(k.PodLabels), ask(k.PodOwner), ask(k.ReplicaSetOwner)
-	runningV, readyV, readyTimeV := ask(k.PodRunning), ask(k.PodReady), ask(k.PodReadyTime)
-	createdV, startedV, deletedV := ask(k.PodCreated), ask(k.PodStarted), ask(k.PodDeleted)
-	gpusV, nodeV, nodeLabelsV, replicasV := ask(k.PodGPUs), ask(k.PodNode), ask(k.NodeLabels), ask(k.DeploymentReplicas)
+	// A Pod's series are read carried over a missed scrape (ksmCarry): a
+	// sample absent at one step is its last within reach, never a 0. Read
+	// at the step alone, a worker whose Ready sample one scrape missed read
+	// not Ready, and its whole group not serving, and one whose labels it
+	// missed fell out of its group: the serving count moved by a group at a
+	// time on a fleet that never changed. A Ready that reads 0 at the step
+	// is still not Ready.
+	carried := func(q string) model.Vector {
+		if err != nil {
+			return nil
+		}
+		vec, qerr := api.queryCarried(ctx, q, ksmCarry)
+		if qerr != nil {
+			err = fmt.Errorf("kube-state-metrics: %w", qerr)
+			return nil
+		}
+		return vec
+	}
+	labelsV, ownerV, rsV := carried(k.PodLabels), carried(k.PodOwner), ask(k.ReplicaSetOwner)
+	runningV, readyV, readyTimeV := carried(k.PodRunning), carried(k.PodReady), carried(k.PodReadyTime)
+	createdV, startedV, deletedV := carried(k.PodCreated), carried(k.PodStarted), carried(k.PodDeleted)
+	gpusV, nodeV, nodeLabelsV, replicasV := carried(k.PodGPUs), carried(k.PodNode), ask(k.NodeLabels), ask(k.DeploymentReplicas)
 	containersV, annotationsV := ask(k.PodContainers), ask(k.DeploymentAnnotations)
 	if err != nil {
 		return nil, err
