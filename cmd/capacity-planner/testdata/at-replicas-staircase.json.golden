@@ -390,7 +390,7 @@
               }
             },
             "kappa": 0.7979552532834376,
-            "floor": 0.0037518681625127873,
+            "floorAtCount": 0.0037518681625127873,
             "flags": [
               "BelowFittedBand",
               "LineNearGate",
@@ -473,7 +473,7 @@
                 }
               },
               "kappa": 0.7979552532834376,
-              "floor": 0.0037518681625127873,
+              "floorAtCount": 0.0037518681625127873,
               "flags": [
                 "BelowFittedBand",
                 "LineNearGate",
@@ -523,7 +523,7 @@
               }
             },
             "kappa": 2.4494678470211295,
-            "floor": 0.006530103819589101,
+            "floorAtCount": 0.006530103819589101,
             "flags": [
               "LineNearGate",
               "AssumedShape"
@@ -583,7 +583,7 @@
                 }
               },
               "kappa": 2.4494678470211295,
-              "floor": 0.006530103819589101,
+              "floorAtCount": 0.006530103819589101,
               "flags": [
                 "LineNearGate",
                 "AssumedShape"
@@ -631,7 +631,7 @@
                 "calibration": "class"
               }
             },
-            "floor": 0.006530103819589101,
+            "floorAtCount": 0.006530103819589101,
             "flags": [
               "LatencyAtLeast",
               "AnsweredRefusal",
@@ -693,7 +693,7 @@
                   "calibration": "class"
                 }
               },
-              "floor": 0.006530103819589101,
+              "floorAtCount": 0.006530103819589101,
               "flags": [
                 "LatencyAtLeast",
                 "AnsweredRefusal",
@@ -745,7 +745,7 @@
               }
             },
             "kappa": 6.508594996981164,
-            "floor": 0.006530103819589101,
+            "floorAtCount": 0.006530103819589101,
             "flags": [
               "LineNearGate",
               "AssumedShape"
@@ -812,7 +812,7 @@
                 }
               },
               "kappa": 6.508594996981164,
-              "floor": 0.006530103819589101,
+              "floorAtCount": 0.006530103819589101,
               "flags": [
                 "LineNearGate",
                 "AssumedShape"

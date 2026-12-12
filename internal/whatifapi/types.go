@@ -573,7 +573,14 @@ type Figure struct {
 	// where the gain is not under 1.
 	Kappa       *float64 `json:"kappa,omitempty"`
 	Sensitivity *Span    `json:"sensitivity,omitempty"`
-	Floor       *float64 `json:"floor,omitempty"`
+	// Floor is a TTFT's no-queue floor (whatif.TTFT.Floor).
+	Floor *float64 `json:"floor,omitempty"`
+	// FloorAtCount is, on a decode figure, the lowest TPOT its own decode
+	// count reaches: the line read at the fewest sequences the count runs
+	// (whatif.Basis.Floor). It is not the plan's tpot.floor, the lowest any
+	// count reaches; named floor beside it, one block read 14.71 ms and
+	// 9.27 ms as the same word.
+	FloorAtCount *float64 `json:"floorAtCount,omitempty"`
 	// Continuous is a TTFT percentile before it was read off the scored
 	// histogram's bounds (whatif.TTFT.Continuous): a diagnostic.
 	Continuous *float64 `json:"continuous,omitempty"`

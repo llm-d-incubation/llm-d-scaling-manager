@@ -41,6 +41,7 @@ Figure.fixedSeconds number
 Figure.flags array
 Figure.flags[] string
 Figure.floor number
+Figure.floorAtCount number
 Figure.kappa number
 Figure.loopGain object
 Figure.loopGain.gain number

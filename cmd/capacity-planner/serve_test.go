@@ -129,7 +129,7 @@ func wantOf(r *wireResult) whatifapi.Figure {
 		f.Uncapped = fp(a.Basis.Uncapped)
 	}
 	if a.Basis.Floor > 0 {
-		f.Floor = fp(a.Basis.Floor)
+		f.FloorAtCount = fp(a.Basis.Floor)
 	}
 	if a.Basis.PrefillOnlyRate > 0 {
 		f.PrefillOnlyRate = fp(a.Basis.PrefillOnlyRate)
