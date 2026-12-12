@@ -2,6 +2,7 @@ package whatifapi
 
 import (
 	"context"
+	"fmt"
 	"slices"
 
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/constants"
@@ -264,7 +265,8 @@ func OperatingCap(prefill whatif.Result, prefillRole bool, decode whatif.KneeRea
 
 // FleetLimitFigure is a fleet's limit r as a plan writes it
 // (Limits.Fleet): a limit always answer gave at no finite positive rate is
-// written as the refusal it stands in for (refusedLimit).
+// written as the refusal it stands in for, and one at no finite rate as
+// NoCapacity (refusedLimit): never a NaN or an infinite figure.
 func FleetLimitFigure(r whatif.Result) Figure {
 	return figureOf(refusedLimit(r), unitRate, false)
 }
@@ -483,7 +485,9 @@ func (p *planner) priceLimits(ctx context.Context, k Knobs, fl Fleet) (*limitEnt
 // the fleet serves, nor one a headroom or a step is read against. The
 // planner answers it so (a sizer reads it as no count that holds); the
 // plan writes it as the refusal, with the reason the cap is refused for.
-// Any other r is itself.
+// A limit at no finite rate (NaN or infinite) is never written as a
+// figure: it is the refusal it stands in for, else NoCapacity. Any other r
+// is itself.
 func refusedLimit(r whatif.Result) whatif.Result {
 	a, ok := r.(whatif.Answer)
 	if !ok || whatif.FinitePositive(a.Value) {
@@ -491,6 +495,10 @@ func refusedLimit(r whatif.Result) whatif.Result {
 	}
 	if u, ok := whatif.RefusalAnswered(a); ok {
 		return u
+	}
+	if !whatif.Finite(a.Value) {
+		return whatif.Unanswerable{Reason: whatif.NoCapacity, Flags: slices.Clone(a.Flags),
+			Detail: fmt.Sprintf("the fleet's limit reads %g r/s, no finite rate: it is not known", a.Value)}
 	}
 	return r
 }

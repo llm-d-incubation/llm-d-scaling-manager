@@ -2030,9 +2030,20 @@ func fleetRate(q ttftQuestion, headroom float64, decode whatif.Result, hold deco
 		flags = mergeFlags(flags, d.Flags)
 		band = d.Basis.DecodeBand
 	}
+	// A bound at no rate (NaN, as a TTFT knee read at none gives) leaves
+	// the fleet's limit unknown: min would carry the NaN through as the
+	// limit. So would bounds all infinite.
 	lowest := bounds[0].rate
-	for _, b := range bounds[1:] {
+	for _, b := range bounds {
+		if math.IsNaN(b.rate) {
+			return whatif.Unanswerable{Reason: whatif.NoCapacity, Flags: flags,
+				Detail: fmt.Sprintf("the fleet's %s reads no rate (NaN): its limit is not known", b.by)}
+		}
 		lowest = min(lowest, b.rate)
+	}
+	if math.IsInf(lowest, 0) {
+		return whatif.Unanswerable{Reason: whatif.NoCapacity, Flags: flags,
+			Detail: fmt.Sprintf("the fleet's every bound reads %g r/s, no finite rate: its limit is not known", lowest)}
 	}
 	a := whatif.Answer{Value: lowest, Flags: flags}
 	if band != nil {

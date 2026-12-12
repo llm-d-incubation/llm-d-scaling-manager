@@ -354,3 +354,46 @@ func TestFleetLimitAndPlanCapAgreeOnEveryKnee(t *testing.T) {
 		}
 	}
 }
+
+// A fleet bound at no rate leaves the fleet's limit unknown: fleetRate
+// refuses it NoCapacity, never carrying a NaN through min as the limit,
+// and the plan never writes a limit at no finite rate as a figure
+// (whatifapi.FleetLimitFigure). A TTFT knee rate of NaN gave a fleet limit
+// of NaN, which the plan wrote as its value.
+func TestFleetRateRefusesABoundAtNoRate(t *testing.T) {
+	q := ttftQuestion{q: 0.95}
+	ttft := func(v, knee float64) whatif.Answer {
+		return whatif.Answer{Value: v, Basis: whatif.Basis{TTFT: &whatif.TTFTBasis{KneeRate: knee}}}
+	}
+	nan, inf := math.NaN(), math.Inf(1)
+	for name, c := range map[string]struct {
+		ttft   whatif.Answer
+		decode whatif.Result
+		hold   decodeHold
+	}{
+		"TTFT knee NaN":                     {ttft(9.5, nan), nil, decodeHold{}},
+		"TTFT knee NaN, decode's knee held": {ttft(9.5, nan), nil, kneeHold(whatif.Answer{Value: 12}, 0, false)},
+		"TTFT NaN end to end":               {ttft(nan, 10), nil, decodeHold{}},
+		"decode NaN":                        {ttft(9.5, 10), whatif.Answer{Value: nan}, decodeHold{}},
+		"every bound infinite":              {ttft(inf, inf), nil, decodeHold{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := fleetRate(q, 0.85, c.decode, c.hold, c.ttft)
+			u, ok := r.(whatif.Unanswerable)
+			require.True(t, ok, "%+v", r)
+			assert.Equal(t, whatif.NoCapacity, u.Reason)
+			f := whatifapi.FleetLimitFigure(r)
+			assert.Nil(t, f.Value)
+			if assert.NotNil(t, f.Refused) {
+				assert.Equal(t, string(whatif.NoCapacity), f.Refused.Reason)
+			}
+		})
+	}
+	for _, v := range []float64{nan, inf, math.Inf(-1)} {
+		f := whatifapi.FleetLimitFigure(whatif.Answer{Value: v})
+		assert.Nil(t, f.Value, "%g written as a figure", v)
+		if assert.NotNil(t, f.Refused, "%g", v) {
+			assert.Equal(t, string(whatif.NoCapacity), f.Refused.Reason)
+		}
+	}
+}
