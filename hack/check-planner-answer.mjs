@@ -100,6 +100,15 @@ try {
   const more = (tt.more || []).join(" | ");
   check("the drawer holds the hour, its buckets and the prediction", more.includes("Users saw (measured, busiest hour 13:00-14:00 UTC, 24 r/s): TTFT mean 3.6 s, p90 3 s-5 s (one histogram bucket)") && more.includes("Predicted at "), more);
   check("the measured row is badged measured", tt.badge === EXEC_BADGES.measured);
+  // Audit row 16: the busiest hour pools only the cycles the window holds,
+  // so its span is the clock hour cut to the window, not the whole hour.
+  {
+    const mh = {from: "2026-12-12T13:00:00Z", to: "2026-12-12T14:00:00Z", rate: 6.1, ttft: [{statistic: "mean", value: 1.2}], tpot: []};
+    const cut = (ctx.execMeasuredHour(mh, {from: "2026-12-12T13:03:15Z", to: "2026-12-12T14:03:15Z"}) || {}).text || "";
+    check("row 16: the busiest hour says the span it was measured over", cut.includes("busiest hour 13:03-14:00 UTC"), cut);
+    const whole = (ctx.execMeasuredHour(mh, {from: "2026-12-12T12:00:00Z", to: "2026-12-12T15:00:00Z"}) || {}).text || "";
+    check("row 16: an hour inside the window keeps its clock hour", whole.includes("busiest hour 13:00-14:00 UTC"), whole);
+  }
   check("a percentile not given says why, once", more.includes("TTFT p95: above the top bucket") && more.includes("TPOT p90/p95: the router's 10 ms-20 ms bucket cannot resolve them"), more);
   check("the prediction past the tested range says extrapolated", /Predicted at [0-9.]+ r\/s \(above the tested 20 r\/s, extrapolated\): TTFT p90 about [0-9.]+ s; at the top of the tested range, 20 r\/s, about [0-9.]+ s\./.test(more), more);
   check("no line heads not known or not judged", v.lines.every(l => !/^(not known|not judged)/i.test(l.text)), v.lines.map(l => l.text.slice(0, 30)).join(" | "));

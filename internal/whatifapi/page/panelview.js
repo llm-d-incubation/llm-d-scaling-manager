@@ -106,16 +106,10 @@ function pvMeasuredSeed(inputs, kind, stat) {
   if (!s) return {seed: null, why: "the window measures no " + kind.toUpperCase() + " " + stat};
   const v = s.value != null ? s.value : s.bucket && s.bucket.hi != null && isFinite(s.bucket.hi) ? s.bucket.hi : null;
   if (v == null) return {seed: null, why: kind.toUpperCase() + " " + stat + " not measured" + (s.why ? " (" + s.why + ")" : "")};
-  const src = (inputs && inputs.source) || {};
-  const t = x => x ? Date.parse(x) : NaN;
-  const w0 = t(src.firstAt || src.from), w1 = t(src.lastAt || src.to);
-  let from = t(m.from), to = t(m.to);
-  if (isFinite(w0) && isFinite(from)) from = Math.max(from, w0);
-  if (isFinite(w1) && isFinite(to)) to = Math.min(to, w1);
-  const iso = x => isFinite(x) ? new Date(x).toISOString() : null;
+  const span = measuredHourSpan(m, inputs && inputs.source);
   const bracket = s.value == null;
   return {seed: bracket ? pvAboveEdge(kind, v) : pvSeedUp(kind, v), measured: v, bracket,
-    lo: bracket && s.bucket ? s.bucket.lo : null, from: iso(from), to: iso(to)};
+    lo: bracket && s.bucket ? s.bucket.lo : null, from: span.from || null, to: span.to || null};
 }
 
 // PV_SLO_FROM are the words of where an objective came from.

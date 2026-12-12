@@ -1401,7 +1401,7 @@ function execView(o) {
 
   // TTFT and TPOT: what users saw, measured, first; then the prediction,
   // marked extrapolated where it lies past the tested range.
-  const meas = execMeasuredHour(inputs.measured);
+  const meas = execMeasuredHour(inputs.measured, inputs.source);
   let pred = "";
   if (plan && plan.ttft && seen != null) {
     const t = plan.ttft, at = execCurveAt(t.line.curve, seen), floor = figValue(t.line.floor);
@@ -1556,18 +1556,35 @@ function execTimes1(x) {
   return (x < 1 ? x.toFixed(2) : x.toFixed(1)) + "x";
 }
 
+// measuredHourSpan is the span the busiest hour (inputs.measured) was
+// measured over: its clock hour, cut to the source's window (src, the
+// inputs' source), since the hour pools only the cycles the window holds.
+// Times are ISO strings; one the hour or the window does not give stays
+// as the hour has it.
+function measuredHourSpan(mh, src) {
+  const t = x => x ? Date.parse(x) : NaN;
+  const s = src || {};
+  const w0 = t(s.firstAt || s.from), w1 = t(s.lastAt || s.to);
+  let from = t(mh.from), to = t(mh.to);
+  if (isFinite(w0) && isFinite(from)) from = Math.max(from, w0);
+  if (isFinite(w1) && isFinite(to)) to = Math.min(to, w1);
+  const iso = (x, raw) => isFinite(x) ? new Date(x).toISOString() : raw;
+  return {from: iso(from, mh.from), to: iso(to, mh.to)};
+}
+
 // execMeasuredHour is what users saw in the source's busiest hour, as the
 // router measured it (inputs.measured): each statistic placed, or as its
 // bucket where the bucket is too wide to place it; and one note on the
 // percentiles not given and why.
-function execMeasuredHour(mh) {
+function execMeasuredHour(mh, src) {
   if (!mh) return null;
   const word = s => s.value != null ? execTimes(s.value) : s.bucket ? `${execTimes(s.bucket.lo)}-${execTimes(s.bucket.hi)} (one histogram bucket)` : null;
   const row = list => (list || []).map(s => [s.statistic, word(s)]).filter(([, v]) => v).map(([st, v]) => `${st} ${v}`).join(", ");
   const why = (name, list) => (list || []).filter(s => s.value == null && !s.bucket).map(s => `${name} ${s.statistic}: ${s.why}`);
   const t = row(mh.ttft), p = row(mh.tpot);
   if (!t && !p) return null;
-  const at = String(mh.from).slice(11, 16) + "-" + String(mh.to).slice(11, 16);
+  const span = measuredHourSpan(mh, src);
+  const at = String(span.from).slice(11, 16) + "-" + String(span.to).slice(11, 16);
   const coarse = (mh.tpot || []).filter(s => s.bucket).map(s => s.statistic);
   const notes = why("TTFT", mh.ttft).concat(why("TPOT", mh.tpot));
   if (coarse.length) {
