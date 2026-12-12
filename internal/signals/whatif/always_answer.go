@@ -95,22 +95,36 @@ func AnswerRefused(r Result, atLeast float64, ttft bool) Result {
 	return a
 }
 
-// KneeHow says how KneeEdge read a knee's safe edge.
+// KneeHow says how KneeEdge read a knee's safe edge. The zero value is
+// KneeRefused: a reading nobody made holds no fleet under any rate.
 type KneeHow int
 
 const (
+	// KneeRefused is a knee refused for a reason that stands (Stands): no
+	// edge, and the refusal is the fleet's.
+	KneeRefused KneeHow = iota
 	// KneeKnown is a knee answered at a finite positive rate whose band
 	// leaves its safe edge known: the edge is SafeEdge's.
-	KneeKnown KneeHow = iota
+	KneeKnown
 	// KneeHeldAsRefused is a knee with no known safe edge (KneeRefusal),
 	// held as always answer answers its refusal (AnswerRefused) at the rate
 	// served: the edge is that answer's safe edge, the rate served over
 	// AlwaysAnswerFactor squared, 0 with nothing served.
 	KneeHeldAsRefused
-	// KneeRefused is a knee refused for a reason that stands (Stands): no
-	// edge, and the refusal is the fleet's.
-	KneeRefused
 )
+
+// String names h as the package documents it.
+func (h KneeHow) String() string {
+	switch h {
+	case KneeRefused:
+		return "KneeRefused"
+	case KneeKnown:
+		return "KneeKnown"
+	case KneeHeldAsRefused:
+		return "KneeHeldAsRefused"
+	}
+	return fmt.Sprintf("KneeHow(%d)", int(h))
+}
 
 // KneeRefusal is the refusal a knee k stands for where its safe edge is not
 // known: k's own refusal; for an answer in place of one (AnsweredRefusal),

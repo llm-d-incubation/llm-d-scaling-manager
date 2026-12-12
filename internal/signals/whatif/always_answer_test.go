@@ -118,6 +118,17 @@ func TestKneeEdge_OneRuleForEveryKnee(t *testing.T) {
 	assert.ElementsMatch(t, []Flag{BelowFittedBand, AnsweredRefusal, RefusedReason(PinnedDefaultB), AtLeastFromKnee}, r.(Answer).Flags)
 }
 
+// A KneeHow nobody set is a refusal, never a knee known: a zero reading
+// holds no fleet. Each value names itself, an unknown one by its number.
+func TestKneeHow_ZeroIsRefusedAndEachNamesItself(t *testing.T) {
+	var zero KneeHow
+	assert.Equal(t, KneeRefused, zero)
+	assert.Equal(t, "KneeRefused", zero.String())
+	assert.Equal(t, "KneeKnown", KneeKnown.String())
+	assert.Equal(t, "KneeHeldAsRefused", KneeHeldAsRefused.String())
+	assert.Equal(t, "KneeHow(7)", KneeHow(7).String())
+}
+
 // The prefill role's at-least rate: its V_P, else the fallback's, else the
 // fallback's served peak, over the busiest pod's prompt work.
 func TestAtLeastKneeRate_FromVPThenTheFallback(t *testing.T) {
