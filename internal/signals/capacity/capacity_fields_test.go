@@ -105,6 +105,14 @@ var (
 		// What the model's config.json says, read for the report only. The
 		// checkpoint that decides it, ModelPath and ModelRevision, is compared.
 		"ModelConfig": "decided by the compared checkpoint; reported, not priced",
+		// Context parallelism: recorded in the compared MemoryLayout, which
+		// tells two layouts apart; the fields read the sizes for the world
+		// size and the report.
+		"PrefillContextParallelSize": "recorded in the compared MemoryLayout",
+		"DecodeContextParallelSize":  "recorded in the compared MemoryLayout",
+		"DCPCommBackend":             "recorded in the compared MemoryLayout",
+		// The flags read and mapped to nothing: a report, not a setting.
+		"Ignored": "flags mapped to nothing; reported, not a setting",
 	}
 )
 

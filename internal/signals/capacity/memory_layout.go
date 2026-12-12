@@ -25,6 +25,8 @@ const (
 	layoutSGLangA2A
 	// layoutEPLBConfig is vLLM's --eplb-config, as canonicalJSON writes it.
 	layoutEPLBConfig
+	// layoutDCPBackend is vLLM's --dcp-comm-backend (dcpCommBackends).
+	layoutDCPBackend
 )
 
 // memoryLayoutFlags is every key MemoryLayout records, and what its value
@@ -39,6 +41,13 @@ var memoryLayoutFlags = map[string]layoutShape{
 	envAll2AllKey:           layoutVLLMAll2All,
 	"enable_dp_attention":   layoutSwitch,
 	"moe_a2a_backend":       layoutSGLangA2A,
+	// Context parallelism: prefill's adds ranks, decode's shards the KV
+	// cache over the ranks the group runs.
+	prefillCPKey:                   layoutCount,
+	decodeCPKey:                    layoutCount,
+	dcpBackendKey:                  layoutDCPBackend,
+	"dcp_kv_cache_interleave_size": layoutCount,
+	"cp_kv_cache_interleave_size":  layoutCount,
 }
 
 // vllmAll2AllBackends are the backends vLLM's --all2all-backend and
@@ -99,6 +108,8 @@ func (k layoutShape) holds(v string) bool {
 		return vllmAll2AllBackends[v]
 	case layoutSGLangA2A:
 		return sglangA2ABackends[v]
+	case layoutDCPBackend:
+		return dcpCommBackends[v]
 	case layoutEPLBConfig:
 		return knownEPLBConfig(v)
 	}

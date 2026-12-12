@@ -1513,8 +1513,9 @@ func flagRanks(role string, params *capacity.EngineParams, podsPerReplica, gpusP
 	if podsPerReplica > 1 {
 		return 1
 	}
-	rankGPUs := global * max(params.TensorParallelSize, 1) * max(params.PipelineParallelSize, 1)
-	if podsPerReplica == 0 && gpusPerReplica != rankGPUs {
+	// The GPUs the flags give a replica, prefill context parallelism
+	// included (capacity.EngineParams.GroupGPUs).
+	if podsPerReplica == 0 && gpusPerReplica != params.GroupGPUs() {
 		return 1
 	}
 	return int64(global)

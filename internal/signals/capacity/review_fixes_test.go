@@ -307,6 +307,8 @@ func TestTheValueKeySetMatchesBothApplyFunctions(t *testing.T) {
 		"speculative_config", "kv_transfer_config", "kv_offloading_size",
 		"kv_offloading_backend",
 		"kv_cache_memory_bytes", "num_redundant_experts", "eplb_config", "all2all_backend",
+		"prefill_context_parallel_size", "decode_context_parallel_size", "dcp_comm_backend",
+		"dcp_kv_cache_interleave_size", "cp_kv_cache_interleave_size",
 		// SGLang
 		"mem_fraction_static", "page_size", "tp_size", "tp",
 		"max_running_requests", "max_total_tokens", "context_length",

@@ -107,6 +107,14 @@ var fingerprintExcluded = []string{
 	// (ModelPath, ModelRevision) decides, read for the report only. Hashing
 	// it would move every stored digest.
 	"ModelConfig",
+	// Not hashed as fields: context parallelism is recorded in the hashed
+	// MemoryLayout, only where it is above 1, so a CP change splits the
+	// digest and an engine without it keeps its stored one.
+	"PrefillContextParallelSize",
+	"DecodeContextParallelSize",
+	"DCPCommBackend",
+	// Not hashed: the flags read and mapped to nothing, a report.
+	"Ignored",
 }
 
 func TestFingerprintCoversEveryEngineParamsField(t *testing.T) {
@@ -272,6 +280,16 @@ func TestFingerprintIgnoresTheResolvedInputs(t *testing.T) {
 			p.MaxNumPartialPrefills = 4
 		case "ModelConfig":
 			p.ModelConfig = ModelConfig{Source: "config.json", Attention: AttentionMLA, KVLoraRank: 512, NumExperts: 256}
+		// Hashed through MemoryLayout, which the parser writes; the field
+		// alone moves nothing (TestContextParallel_IsReadIntoTheWorldSizeAndTheIdentity).
+		case "PrefillContextParallelSize":
+			p.PrefillContextParallelSize = 8
+		case "DecodeContextParallelSize":
+			p.DecodeContextParallelSize = 8
+		case "DCPCommBackend":
+			p.DCPCommBackend = "ag_rs"
+		case "Ignored":
+			p.Ignored = []string{"port"}
 		default:
 			t.Fatalf("no case for excluded field %s", name)
 		}

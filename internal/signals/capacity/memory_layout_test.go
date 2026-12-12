@@ -137,6 +137,8 @@ func TestKnownMemoryLayout_HoldsWhatTheParsersWrite(t *testing.T) {
 		"--enable-eplb",
 		"--eplb-config", `{"window_size": 1000, "num_redundant_experts": 32, "use_async": true}`,
 		"--all2all-backend", "deepep_low_latency",
+		"--prefill-context-parallel-size", "8", "--decode-context-parallel-size", "8", "--dcp-comm-backend", "ag_rs",
+		"--dcp-kv-cache-interleave-size", "4", "--cp-kv-cache-interleave-size", "4",
 	}, corev1.EnvVar{Name: "VLLM_ALL2ALL_BACKEND", Value: "deepep_high_throughput"})))
 	sglang := ParseEngineArgs(inferenceengine.EngineSGLang, deploymentWithContainers(corev1.Container{
 		Name: "sglang", Image: "lmsysorg/sglang:v0.5", Command: []string{

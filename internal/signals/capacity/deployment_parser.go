@@ -327,6 +327,26 @@ type EngineParams struct {
 	// hashed, so it moves no digest; an unreadable value is left unstated
 	// rather than recorded as unresolved.
 	DataParallelSizeLocal int
+	// PrefillContextParallelSize and DecodeContextParallelSize are vLLM's
+	// --prefill-context-parallel-size (-pcp) and
+	// --decode-context-parallel-size (-dcp); 0 is not stated, which the
+	// engine runs as 1. Prefill context parallelism adds ranks: vLLM's world
+	// size is pipeline x tensor x prefill-context parallel, times the
+	// data-parallel size across a group (vllm/config/parallel.py,
+	// ParallelConfig.world_size). Decode context parallelism shards the KV
+	// cache over ranks the group already runs and adds none. DCPCommBackend
+	// is --dcp-comm-backend. All three are also recorded in MemoryLayout,
+	// which hashes and compares them. Left out of a recording while zero
+	// (learnrec's omitzero), so one written before them reads back byte for
+	// byte.
+	PrefillContextParallelSize int    `learnrec:"omitzero"`
+	DecodeContextParallelSize  int    `learnrec:"omitzero"`
+	DCPCommBackend             string `learnrec:"omitzero"`
+	// Ignored is every flag the parser read and maps to nothing, as
+	// normalized keys, sorted: flags such as --port that size nothing, and
+	// any capacity flag this parser does not know yet, said rather than
+	// dropped. Not hashed and not compared; shown with the engine.
+	Ignored []string `learnrec:"omitzero"`
 	// SpeculativeConfig is vLLM's --speculative-config, re-encoded so key
 	// order and spacing do not split it, or SGLang's --speculative-* flags as
 	// sorted key=value pairs. Empty is no speculative decoding.
@@ -447,6 +467,23 @@ func (p *EngineParams) localDataParallelSize() int {
 		return min(p.DataParallelSizeLocal, global)
 	}
 	return global
+}
+
+// WorldSize is the GPUs one data-parallel rank of the engine spans, as vLLM
+// composes it: pipeline x tensor x prefill-context parallel
+// (ParallelConfig.world_size). Decode context parallelism reuses those
+// ranks and adds none.
+func (p *EngineParams) WorldSize() int {
+	if p == nil {
+		return 0
+	}
+	return parallelSize(p.PipelineParallelSize) * parallelSize(p.TensorParallelSize) * parallelSize(p.PrefillContextParallelSize)
+}
+
+// GroupGPUs is the GPUs the engine's flags give a replica: WorldSize times
+// the global data-parallel size (ParallelConfig.world_size_across_dp).
+func (p *EngineParams) GroupGPUs() int {
+	return p.WorldSize() * parallelSize(p.DataParallelSize)
 }
 
 // Complete reports whether every flag this parser maps was actually read.
@@ -847,6 +884,14 @@ var mappedValueKeys = map[string]struct{}{
 	"num_redundant_experts":     {},
 	"eplb_config":               {},
 	"all2all_backend":           {},
+
+	// vLLM's context parallelism.
+	prefillCPKey:                   {},
+	decodeCPKey:                    {},
+	dcpBackendKey:                  {},
+	"dcp_kv_cache_interleave_size": {},
+	"cp_kv_cache_interleave_size":  {},
+
 	// SGLang
 	"mem_fraction_static":  {},
 	"page_size":            {},
@@ -902,6 +947,13 @@ var sharingOnlyKeys = map[string]struct{}{
 	"all2all_backend":       {},
 	"moe_a2a_backend":       {},
 	envAll2AllKey:           {},
+
+	// The context-parallel layout: parallel sizes too.
+	prefillCPKey:                   {},
+	decodeCPKey:                    {},
+	dcpBackendKey:                  {},
+	"dcp_kv_cache_interleave_size": {},
+	"cp_kv_cache_interleave_size":  {},
 }
 
 // envAll2AllKey is the key VLLM_ALL2ALL_BACKEND is recorded under, in
@@ -922,6 +974,14 @@ func isSharingOnlyKey(key string) bool {
 		return true
 	}
 	return strings.HasPrefix(key, speculativeDotted) || key == kvConnectorDotted
+}
+
+// noteIgnored records key in params.Ignored, once, sorted.
+func noteIgnored(params *EngineParams, key string) {
+	if !slices.Contains(params.Ignored, key) {
+		params.Ignored = append(params.Ignored, key)
+		slices.Sort(params.Ignored)
+	}
 }
 
 // noteSharingUnresolved records key's value as written, replacing an earlier
@@ -947,9 +1007,11 @@ func clearSharingUnresolved(params *EngineParams, key string) {
 // shortFlags are vLLM's single-dash aliases for flags this parser maps. No
 // other single-dash token is read as a flag.
 var shortFlags = map[string]string{
-	"-tp": "--tensor-parallel-size",
-	"-pp": "--pipeline-parallel-size",
-	"-dp": "--data-parallel-size",
+	"-tp":  "--tensor-parallel-size",
+	"-pp":  "--pipeline-parallel-size",
+	"-dp":  "--data-parallel-size",
+	"-pcp": "--prefill-context-parallel-size",
+	"-dcp": "--decode-context-parallel-size",
 }
 
 // optimizationLevelFlag is vLLM's --optimization-level, which -O0 to -O3
@@ -1139,6 +1201,11 @@ func parseArgsWith(args []string, params *EngineParams, env map[string]string,
 			// it is the whole decision; checking the set here as well would be
 			// the same condition written twice.
 			noteUnresolved(params, key)
+			// Ignored, it is still said: a capacity flag this parser does
+			// not know yet is named with the engine, not dropped.
+			if _, ok := mappedValueKeys[key]; !ok {
+				noteIgnored(params, key)
+			}
 		case applyOK:
 			// Recognised and used -- over an earlier occurrence that did not
 			// read, for a key that records one.
@@ -1291,6 +1358,33 @@ func applyParam(key, value string, params *EngineParams) applyResult {
 		return applyParallelSize(value, &params.DataParallelSizeLocal)
 	case "pipeline_parallel_size":
 		return applyParallelSize(value, &params.PipelineParallelSize)
+	case prefillCPKey, decodeCPKey:
+		// Recorded in MemoryLayout where above 1; 1, the engine's default,
+		// records nothing, so a stated 1 hashes as the flag left out.
+		field := &params.PrefillContextParallelSize
+		if key == decodeCPKey {
+			field = &params.DecodeContextParallelSize
+		}
+		if r := applyParallelSize(value, field); r != applyOK {
+			return r
+		}
+		if *field > 1 {
+			addLayoutPart(params, key, strconv.Itoa(*field))
+		} else {
+			removeLayoutPart(params, key)
+		}
+	case dcpBackendKey:
+		if !dcpCommBackends[value] {
+			return applyUnusable
+		}
+		params.DCPCommBackend = value
+		addLayoutPart(params, key, value)
+	case "dcp_kv_cache_interleave_size", "cp_kv_cache_interleave_size":
+		v, err := strconv.Atoi(value)
+		if err != nil || v < 1 {
+			return applyUnusable
+		}
+		addLayoutPart(params, key, strconv.Itoa(v))
 	case "enable_expert_parallel":
 		params.ExpertParallel = true
 	case "no_enable_expert_parallel":
@@ -1430,6 +1524,17 @@ func applyParallelSize(value string, field *int) applyResult {
 	*field = v
 	return applyOK
 }
+
+// The context-parallel flags' normalized keys.
+const (
+	prefillCPKey  = "prefill_context_parallel_size"
+	decodeCPKey   = "decode_context_parallel_size"
+	dcpBackendKey = "dcp_comm_backend"
+)
+
+// dcpCommBackends are the values vLLM's --dcp-comm-backend takes
+// (vllm/config/parallel.py, DCPCommBackend).
+var dcpCommBackends = map[string]bool{"ag_rs": true, "a2a": true}
 
 // applyOffloadSize reads a KV offloading size in GiB: finite and not negative.
 func applyOffloadSize(value string, params *EngineParams) applyResult {
