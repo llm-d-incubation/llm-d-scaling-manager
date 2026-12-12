@@ -464,6 +464,43 @@ func TestPlanRefusesAPrefillKneeAtNoRate(t *testing.T) {
 	}
 }
 
+// The cap carries decode's knee's flags as the planner's fleet limit
+// carries its hold's: where decode's edge sets the cap, and where the knee
+// is held as refused whether or not its hold sets it. Prefill 20 r/s.
+// Before, a held knee whose hold sat above the prefill knee left the cap
+// with no AnsweredRefusal, where the planner's fleet limit carries it.
+func TestPlanCapCarriesTheHoldsFlags(t *testing.T) {
+	const prior = string(whatif.DecodeClassPrior)
+	f := whatif.AlwaysAnswerFactor
+	for name, c := range map[string]struct {
+		knee   whatif.Result
+		served float64
+		want   []string // a subset of the cap's flags
+		absent string
+	}{
+		"held, binding":                {pinnedB, 15, []string{"AnsweredRefusal", "RefusedPinnedDefaultB"}, ""},
+		"held, not binding":            {pinnedB, 30 * f * f, []string{"AnsweredRefusal", "RefusedPinnedDefaultB"}, ""},
+		"known, binding":               {whatif.Answer{Value: 12, Flags: []whatif.Flag{whatif.DecodeClassPrior}}, 0, []string{prior}, ""},
+		"known, not binding":           {whatif.Answer{Value: 30, Flags: []whatif.Flag{whatif.DecodeClassPrior}}, 0, nil, prior},
+		"known, not binding, a served": {whatif.Answer{Value: 30, Flags: []whatif.Flag{whatif.DecodeClassPrior}}, 15, nil, prior},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := &stubResolver{decodeKneeAs: c.knee, decodeServed: c.served}
+			fl, err := r.Fleet(Knobs{Prefill: 2, Decode: 1})
+			require.NoError(t, err)
+			cs, err := priceCurves(t.Context(), fl, false, true)
+			require.NoError(t, err)
+			oc := cs.markers(0.85).OperatingCap
+			require.NotNil(t, oc)
+			require.NotNil(t, oc.Value, "%+v", oc.Refused)
+			assert.Subset(t, oc.Flags, c.want)
+			if c.absent != "" {
+				assert.NotContains(t, oc.Flags, c.absent)
+			}
+		})
+	}
+}
+
 // On a tie between the prefill knee and decode's knee held as refused, the
 // cap is prefill's, as the planner's hold binds only strictly under the
 // TTFT's knee (fleetRate): the plan's rate source is the operating point,

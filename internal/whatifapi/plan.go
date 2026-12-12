@@ -222,14 +222,18 @@ func (cs *curveSet) prefillRefusal() (whatif.Unanswerable, bool) {
 	return whatif.Unanswerable{}, false
 }
 
-// capFlags are the flags of decode's knee held as refused where that hold
-// sets the cap (whatif.AnsweredRefusal and the refusal's reason): the cap
-// is a stood-in rate, not a knee priced.
+// capFlags are the flags of decode's knee the cap carries, as the
+// planner's fleet limit carries its hold's (fleetRate: where the hold
+// binds, or stands in for a refused knee): the knee's where its edge sets
+// the cap; the answer's standing in for its refusal (whatif.AnsweredRefusal
+// and the refusal's reason) where it is held as refused, whether or not
+// that hold sets the cap.
 func (cs *curveSet) capFlags() []string {
-	if cs.rateSource() != RateSourceDecodeHeld {
-		return nil
+	_, fromDecode, _ := cs.capKnee()
+	if a := cs.decode.Answer; a != nil && cs.decodeHolds() && (fromDecode || cs.decode.How == whatif.KneeHeldAsRefused) {
+		return FlagNames(a.Flags)
 	}
-	return FlagNames(cs.decode.Answer.Flags)
+	return nil
 }
 
 // kneeShare is rate's share of the knee the operating-point cap is headroom
