@@ -1981,6 +1981,73 @@ await section("export learned state", async () => {
     /^Learned state loaded: warm from/.test(d.doc.els.pvstatus.textContent), JSON.stringify(posted) + " | " + d.doc.els.pvstatus.textContent);
 });
 
+// A rolling update (live-1600, 16:55): 4/8 serve, 1 prefill and 1 decode
+// starting, while the deployment settles at 5/10. The cards say how many of
+// how many serve and how many start, the grid prices the settled fleet
+// beside the one serving, and Headroom gives both, labelled, with how many
+// more the plan needs at the rate. A count saturated at the rate reads
+// "saturated", never a number.
+await section("rollout", async () => {
+  const slo = {ttftStat: "p90", ttftT: 3, tpotStat: "mean", tpotT: 0.011};
+  const day = {step: 300, buckets: [{start: "2026-12-12T16:55:00Z", samples: 20, status: "sized", rate: {mean: 5.904, p95: 6.3, max: 6.5},
+    sizedRate: 6.3011, sizedFor: "p95", actual: {prefill: 4, decode: 8}, notServing: {prefill: 1, decode: 1}, settled: {prefill: 5, decode: 10},
+    needed: {prefill: 4, decode: 9}, flags: ["BelowSettled"]}]};
+  const lv = panelLive(day, null, {});
+  const row = lv.traffic[0];
+  check("rollout: the live row carries the settled fleet and the replicas starting", row.settled && row.settled.decode === 10 && row.notServing && row.notServing.decode === 1,
+    JSON.stringify(row));
+  const fleets = panelGridFleets(row.provided, row.suggested, true, null, undefined, row.settled);
+  check("rollout: the grid prices the settled fleet, labelled, beside the one serving", fleets.some(x => x.key === "5/10" && x.labels.includes("settled")) &&
+    fleets.some(x => x.key === "4/8" && x.labels.includes("provided")), JSON.stringify(fleets.map(x => [x.key, x.labels])));
+  const plan = (limit, saturatedFrom) => ({ttft: {statistic: "p90", line: {atRate: {figure: {value: 2.65}}}},
+    tpot: {statistic: "mean", atRate: {figure: {value: 0.011, flags: []}},
+      curve: saturatedFrom ? [{rate: 1, figure: {value: 0.01, flags: []}}, {rate: saturatedFrom, figure: {value: 0.015, flags: ["RefusedSaturated"]}}] : []},
+    limits: {fleet: {value: limit}}});
+  const readGrid = async price => {
+    let g = null;
+    await fn(ctx, "panelReadGrid")({ask: async (m, path, body) => price(body.fleet), planBase: {inputsId: "x"}, hasPrefill: true, ctx: {},
+      current: () => true, grid: x => { g = x; }}, lv);
+    return g;
+  };
+  const grid = await readGrid(f => f.prefill === 5 && f.decode === 10 ? plan(6.55) : f.prefill === 4 && f.decode === 8 ? plan(5.863) : plan(6));
+  const cards = pvKpis(lv, slo, {}, grid, true) || [];
+  const head = cards.find(c => c.label === "Headroom") || {};
+  check("rollout: Headroom is at what serves, and gives the headroom at the settled fleet, labelled", head.value === "-7" &&
+    /during a rolling update or restart: 8 of 10 decode, 4 of 5 prefill serving; headroom at the settled 5\/10 would be \+4 %/.test(head.note || ""), JSON.stringify(head));
+  check("rollout: a negative headroom says how many more the plan needs at the rate", /^short at this rate: needs 1 more decode at the planned rate · /.test(head.note || ""), head.note);
+  const dec = cards.find(c => c.label === "Decode replicas") || {};
+  check("rollout: the decode card says 8 of 10 serving and 1 starting, the count left at 8", dec.value === "8" &&
+    /^8 of 10 serving: rolling update or restart, 1 starting · /.test(dec.note || ""), JSON.stringify(dec));
+  const pre = cards.find(c => c.label === "Prefill replicas") || {};
+  check("rollout: and the prefill card 4 of 5", pre.value === "4" && /^4 of 5 serving: rolling update or restart, 1 starting · /.test(pre.note || ""), JSON.stringify(pre));
+
+  // Saturated: decode cannot keep up at the rate.
+  const sat = panelGridRow({key: "4/3", fleet: {prefill: 4, decode: 3}, labels: []}, plan(2.2, 6.0), 6.3011, {});
+  check("saturated: a count saturated at the rate reads saturated, with no limit", sat.saturated === true && sat.maxText === "saturated" && sat.max == null &&
+    /^saturated at 6\.3/.test(sat.verdict), JSON.stringify({s: sat.saturated, m: sat.maxText, v: sat.verdict}));
+  const past = panelGridRow({key: "4/3", fleet: {prefill: 4, decode: 3}, labels: []}, plan(2.2, 7.8), 6.3011, {});
+  check("saturated: not where saturation starts past the rate (D=3 at 6.3 r/s saturates at 7.8)", !past.saturated && past.max === 2.2, JSON.stringify(past.verdict));
+  const satGrid = await readGrid(f => f.prefill === 4 && f.decode === 8 ? plan(5.863, 6.0) : plan(6.55));
+  const satHead = (pvKpis(lv, slo, {}, satGrid, true) || []).find(c => c.label === "Headroom") || {};
+  check("saturated: the Headroom card says saturated, not a percentage", satHead.value === "saturated" && satHead.unit === "" &&
+    /saturated at 6\.3/.test(satHead.note || "") && /headroom at the settled 5\/10 would be \+4 %/.test(satHead.note || ""), JSON.stringify(satHead));
+
+  // Off a rollout: no settled fleet, no words of one, and a negative
+  // headroom still says the shortfall.
+  const steady = panelLive({step: 300, buckets: [Object.assign({}, day.buckets[0], {settled: undefined, notServing: undefined, flags: []})]}, null, {});
+  const sGrid = await (async () => {
+    let g = null;
+    await fn(ctx, "panelReadGrid")({ask: async () => plan(5.863), planBase: {inputsId: "x"}, hasPrefill: true, ctx: {}, current: () => true, grid: x => { g = x; }}, steady);
+    return g;
+  })();
+  const sCards = pvKpis(steady, slo, {}, sGrid, true) || [];
+  const sHead = sCards.find(c => c.label === "Headroom") || {};
+  check("steady: no settled row priced, no rollout words", !sGrid.rows.some(r => r.cand.labels.includes("settled")) && !/rolling update/.test(sHead.note || "") &&
+    /^short at this rate: needs 1 more decode at the planned rate · /.test(sHead.note || ""), JSON.stringify(sHead));
+  const sDec = sCards.find(c => c.label === "Decode replicas") || {};
+  check("steady: the decode card has no serving words", /^running → planned/.test(sDec.note || ""), JSON.stringify(sDec));
+});
+
 // 6. While the window is read: the readout's bar moves, the Model list
 // says reading, and every card says what is read and for how long.
 await section("loading UI", async () => {

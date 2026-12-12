@@ -364,6 +364,8 @@ function dayTip(plan, b) {
   if (b.needed) row("needed", dayNeededText(b.needed, dayIsAgg(plan)));
   if (b.actual) row("had", dayIsAgg(plan) ? `${b.actual.decode} pods` : `${b.actual.prefill} prefill, ${b.actual.decode} decode`);
   if (b.notServing) row("asked, not serving", `${b.notServing.prefill} prefill, ${b.notServing.decode} decode`);
+  if (b.settled) row("settled fleet", (dayIsAgg(plan) ? `${b.settled.decode} pods` : `${b.settled.prefill} prefill, ${b.settled.decode} decode`) +
+    ": fewer served (rolling update or restart, replacements starting)");
   // Decode judged alone has no fleet limit: the figure would be decode's.
   if (b.hadLimit && b.hadLimit.value != null && b.scope !== "decode only") row("had fleet serves", dayFmt(b.hadLimit.value) + " r/s");
   if (dayVerdict(b)) row("verdict", dayVerdict(b));

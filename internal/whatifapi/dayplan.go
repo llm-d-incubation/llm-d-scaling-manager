@@ -192,6 +192,11 @@ const (
 	// variant other than the priced ones served: the rate is the model's,
 	// and part of it went to pods Actual does not count.
 	FlagOtherVariantsServed = "OtherVariantsServed"
+	// FlagBelowSettled is a bucket whose serving count is below the fleet
+	// the deployment last settled at (DayBucket.Settled): replicas out of
+	// serving and their replacements starting, as in a rolling update or a
+	// restart. Actual is still what served, and the verdict judges it.
+	FlagBelowSettled = "BelowSettled"
 	// FlagDecodeServedFloor is a bucket whose decode knee is held to at
 	// least the rate the decode fleet that ran in it served stably
 	// (Knobs.DecodeServed): figures past the knee decode's line reads on
@@ -515,6 +520,14 @@ type DayBucket struct {
 	// such as Kueue's; learnreplay.CycleSample). Actual leaves them out;
 	// absent when both are 0.
 	NotServing *FleetCounts `json:"notServing,omitempty"`
+	// Settled is the fleet the deployment last settled at, by the bucket's
+	// last cycle: each role's serving count over the latest run of at least
+	// two minutes in which every replica its scale target owned was serving
+	// (settledSeries). Given only where Actual is below it in some role, the
+	// bucket then flagged BelowSettled: groups out of serving and their
+	// replacements still starting, as in a rolling update or a restart.
+	// Actual stays what served; this is the count the fleet returns to.
+	Settled *FleetCounts `json:"settled,omitempty"`
 	// Controller is what the controller published over the bucket's
 	// cycles (DayController); absent where no cycle carried any of it: a
 	// source with no controller, or one the capture could not read. Needed
@@ -2057,6 +2070,7 @@ func (q *dayQuestion) plan(ctx context.Context) (*DayPlanResponse, error) {
 		kept = map[int]sizedBucket{}
 	}
 	gpus := FleetCounts{}
+	settled := settledSeries(series)
 	for _, x := range series {
 		gpus.Prefill, gpus.Decode = max(gpus.Prefill, x.PrefillGPUs), max(gpus.Decode, x.DecodeGPUs)
 	}
@@ -2084,6 +2098,10 @@ func (q *dayQuestion) plan(ctx context.Context) (*DayPlanResponse, error) {
 		db.Actual = &a
 		if n := notServingOf(b.samples); n != (FleetCounts{}) {
 			db.NotServing = &n
+		}
+		if s := settledOf(settled, b.samples, a); s != nil {
+			db.Settled = s
+			db.Flags = append(db.Flags, FlagBelowSettled)
 		}
 		db.Controller = controllerOf(b.samples)
 		if slices.ContainsFunc(b.samples, func(x SeriesSample) bool { return !x.RateKnown }) {
@@ -2327,6 +2345,12 @@ func (q *dayQuestion) plan(ctx context.Context) (*DayPlanResponse, error) {
 			"(notServing: replicas that exist and are not ready, starting, unschedulable, held by an admission gate such as Kueue's, or a "+
 			"rolling update's surge). An hour's had is each role's median over its buckets, and its (+n) is read off a bucket at that had; the verdict judges what served. A replica whose pod was never "+
 			"created (a ResourceQuota refusing it) is not in the recording.", n))
+	}
+	if n := countFunc(out.Buckets, func(b DayBucket) bool { return b.Settled != nil }); n > 0 {
+		out.Notes = append(out.Notes, fmt.Sprintf("In %d bucket(s) fewer replicas served than the fleet last settled at (settled, flagged %s): "+
+			"replicas out of serving and their replacements still starting, as in a rolling update or a restart. Had is what served, and the "+
+			"verdict judges it; settled is the count the fleet returns to, the serving count of the latest two minutes or more in which every "+
+			"replica asked for was serving.", n, FlagBelowSettled))
 	}
 	if q.noTTFT && q.agg == nil {
 		how := "its own limit"

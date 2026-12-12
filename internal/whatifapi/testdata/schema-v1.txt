@@ -1216,6 +1216,9 @@ dayPlan.buckets[].rate.p95Modulation number
 dayPlan.buckets[].requests number
 dayPlan.buckets[].samples number
 dayPlan.buckets[].scope string
+dayPlan.buckets[].settled object
+dayPlan.buckets[].settled.decode number
+dayPlan.buckets[].settled.prefill number
 dayPlan.buckets[].shape object
 dayPlan.buckets[].shape.model object
 dayPlan.buckets[].shape.model.computedP90 number

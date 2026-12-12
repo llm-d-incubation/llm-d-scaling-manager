@@ -696,22 +696,28 @@ function pvKpis(live, slo, ctx, grid, hasPrefill, atFigs) {
   for (const role of hasPrefill ? ["prefill", "decode"] : ["decode"]) {
     const has = at ? panelCounts(at.provided, role) : null, wants = at ? panelCounts(at.suggested, role) : null;
     cards.push({label: role[0].toUpperCase() + role.slice(1) + " replicas", value: has == null ? "-" : String(has),
-      after: "→ " + (wants == null ? "none" : (at.suggested.atLeast ? "≥ " : "") + wants), note: "running → planned" + when + " · " + panelControllerSource(live, pvSourceKind())});
+      after: "→ " + (wants == null ? "none" : (at.suggested.atLeast ? "≥ " : "") + wants),
+      note: pvServingWords(at, role) + "running → planned" + when + " · " + panelControllerSource(live, pvSourceKind())});
   }
   const prow = grid && grid.rows ? grid.rows.find(r => r.cand.labels.includes("provided") && r.plan) : null;
   if (prow && at) {
     const lim = prow.plan.limits.fleet, L = panelLimit(lim);
     const none = pvNoHeadroom(prow.plan, L);
-    if (none) {
-      cards.push({label: "Headroom", value: "no figure", unit: "", note: none});
+    // Over the rate the grid priced the fleet at: the rate the day plan
+    // sized the live point's bucket for, as Needed was sized.
+    const rate = grid.rate > 0 ? grid.rate : at.lambda;
+    const rateWords = panelPricedRateWords(rate, grid.rate > 0 ? grid.rateFrom : "mean", at.lambda);
+    const context = pvHeadroomContext(at, grid, rate, hasPrefill);
+    if (panelSaturatedAt(prow.plan, rate)) {
+      cards.push({label: "Headroom", value: "saturated", unit: "", tone: "bad",
+        note: "the fleet serving is saturated at " + rateWords + ": decode cannot keep up, so no TPOT holds there" + context.after});
+    } else if (none) {
+      cards.push({label: "Headroom", value: "no figure", unit: "", note: none + context.after});
     } else if (L.value != null) {
-      // Over the rate the grid priced the fleet at: the rate the day plan
-      // sized the live point's bucket for, as Needed was sized.
-      const rate = grid.rate > 0 ? grid.rate : at.lambda;
       const head = (L.value / rate - 1) * 100;
       cards.push({label: "Headroom", value: (L.rel ? L.rel + " " : "") + (head >= 0 ? "+" : "") + head.toFixed(0), unit: "%", tone: head >= 0 ? "" : "bad",
-        note: "serves up to " + panelLimitWords(L) + " at the SLO, " + panelLimitBinding(lim, L) + " · over " +
-          panelPricedRateWords(rate, grid.rate > 0 ? grid.rateFrom : "mean", at.lambda) + (L.fallback ? " · " + L.note : "")});
+        note: (head < 0 ? context.short : "") + "serves up to " + panelLimitWords(L) + " at the SLO, " + panelLimitBinding(lim, L) + " · over " +
+          rateWords + (L.fallback ? " · " + L.note : "") + context.after});
     } else {
       cards.push({label: "Headroom", value: "no figure", unit: "", note: L.note});
     }
@@ -719,6 +725,62 @@ function pvKpis(live, slo, ctx, grid, hasPrefill, atFigs) {
     cards.push({label: "Headroom", value: "-", unit: "", note: grid ? "the provided fleet was not priced" : "pricing the provided fleet"});
   }
   return cards;
+}
+
+// pvServingWords says, for a replicas card, how many of the role serve
+// against the fleet the deployment settles at (at.settled: a rolling update
+// or a restart takes replicas out of serving until their replacements are
+// Ready) and how many are starting (at.notServing). Each is said apart and
+// none is subtracted from the count serving; "" with neither.
+function pvServingWords(at, role) {
+  if (!at) return "";
+  const has = panelCounts(at.provided, role), full = panelCounts(at.settled, role), starting = panelCounts(at.notServing, role);
+  const parts = [];
+  if (has != null && full != null && full > has) parts.push(`${has} of ${full} serving: rolling update or restart`);
+  if (starting > 0) parts.push(`${starting} starting`);
+  return parts.length ? parts.join(", ") + " · " : "";
+}
+
+// pvFleetText is a fleet as the page writes a count pair: "5/10", or the
+// decode pods alone on a fleet with no prefill role.
+function pvFleetText(f, hasPrefill) {
+  return hasPrefill ? `${f.prefill}/${f.decode}` : String(f.decode);
+}
+
+// pvHeadroomContext is what the Live Headroom card says beside the
+// headroom of the fleet serving at rate. after: where fewer serve than the
+// deployment settles at (at.settled), that a rollout or restart is under
+// way, how many of each role serve, and the headroom at the settled fleet,
+// priced in the grid (PANEL_GRID_SETTLED). short: for a negative headroom,
+// how many more of each role the plan needs at the rate (at.needed, else
+// at.suggested), so a shortfall reads as one.
+function pvHeadroomContext(at, grid, rate, hasPrefill) {
+  const out = {short: "", after: ""};
+  if (!at) return out;
+  const roles = hasPrefill ? ["decode", "prefill"] : ["decode"];
+  const need = at.needed || at.suggested || null;
+  const more = roles.map(role => {
+    const has = panelCounts(at.provided, role), want = panelCounts(need, role);
+    return has != null && want != null && want > has ? `${want - has} more ${role}` : "";
+  }).filter(Boolean);
+  out.short = "short at this rate" + (more.length ? ": needs " + more.join(" and ") + " at the planned rate" : "") + " · ";
+  const s = at.settled;
+  const below = s ? roles.filter(role => panelCounts(s, role) > panelCounts(at.provided, role)) : [];
+  if (!below.length) return out;
+  const serving = below.map(role => `${panelCounts(at.provided, role)} of ${panelCounts(s, role)} ${role}`).join(", ");
+  const srow = grid && grid.rows ? grid.rows.find(r => r.cand.labels.includes(PANEL_GRID_SETTLED) && r.plan) : null;
+  const full = "the settled " + pvFleetText(s, hasPrefill);
+  let at2 = full + " is being priced";
+  if (srow) {
+    const L = panelLimit(srow.plan.limits.fleet);
+    if (panelSaturatedAt(srow.plan, rate)) at2 = full + " is saturated at this rate too";
+    else if (L.value != null) {
+      const h = (L.value / rate - 1) * 100;
+      at2 = "headroom at " + full + " would be " + (L.rel ? L.rel + " " : "") + (h >= 0 ? "+" : "") + h.toFixed(0) + " %";
+    } else at2 = "no headroom figure at " + full;
+  }
+  out.after = ` · during a rolling update or restart: ${serving} serving; ${at2}`;
+  return out;
 }
 
 // pvNoHeadroom says why a plan gives no headroom figure, or "" where it
@@ -1201,7 +1263,10 @@ function pvWiKpis(plan, slo, wi, size, ctx) {
   cards.push({label: "Max requests at SLO", value: L.value != null ? L.text + " r/s" : L.text,
     noteHTML: L.fallback || L.value == null ? `<span title="${esc(L.note)}">${esc(maxNote)}</span>` : esc(maxNote)});
   const none = pvNoHeadroom(plan, L);
-  if (none) {
+  if (panelSaturatedAt(plan, wi.v.lambda)) {
+    cards.push({label: "Headroom", value: "saturated", tone: "bad",
+      note: "saturated at " + panelNum(wi.v.lambda, "r/s") + " r/s: decode cannot keep up at this count, so no TPOT holds there"});
+  } else if (none) {
     cards.push({label: "Headroom", value: "no figure", note: none});
   } else if (L.value != null) {
     const head = (L.value / wi.v.lambda - 1) * 100;
@@ -2169,21 +2234,22 @@ function pvGridMatrix(grid, inputs) {
   const dAll = ds.length ? Array.from({length: ds[ds.length - 1] - ds[0] + 1}, (_, i) => ds[0] + i) : [];
   const at = new Map(rows.map(r => [r.cand.key, r]));
   const cheapest = pvGridCheapest(grid, inputs);
-  const tag = {provided: "R", suggested: "S", [PANEL_GRID_PLANNER]: "PL"};
+  const tag = {provided: "R", suggested: "S", [PANEL_GRID_PLANNER]: "PL", [PANEL_GRID_SETTLED]: "ST"};
   const cell = (p, d) => {
     const r = at.get(p + "/" + d);
     if (!r) return `<td class="muted" title="${esc(p + " / " + d)}: not priced">·</td>`;
     const tags = r.cand.labels.map(l => tag[l] || l).join(" ");
     const cost = pvGridCost(r.cand.fleet, inputs);
     if (r.error) return `<td class="bad" title="${esc(r.cand.key + ": could not price: " + r.error)}">?</td>`;
-    const word = r.meets ? "meets" : r.max == null ? "no figure" : "misses";
-    const most = r.limit && r.limit.value != null ? r.limit.text : r.maxText;
+    const word = r.meets ? "meets" : r.saturated ? "misses" : r.max == null ? "no figure" : "misses";
+    const most = r.saturated ? "saturated" : r.limit && r.limit.value != null ? r.limit.text : r.maxText;
     const best = r.cand.key === cheapest;
     return `<td class="${r.meets ? "good" : "bad"}${best ? " gridbest" : ""}" data-fleet="${esc(r.cand.key)}" title="${esc(p + " prefill / " + d + " decode · " + cost.value + " " + cost.unit + " · " + r.verdict + (r.cand.labels.length ? " · " + r.cand.labels.join(", ") : "") + (best ? " · the cheapest that meets" : ""))}">` +
       `${best ? "★ " : ""}${esc(word === "meets" ? "✓" : word === "misses" ? "✗" : "–")} ${esc(most || "")}${tags ? ` <span class="tiny">${esc(tags)}</span>` : ""}</td>`;
   };
   const head = (grid.rows.some(r => r.cand.fleet.prefill > 0) ? "P \\ D" : "pods");
-  return `<div class="gridwrap"><table class="ptab small gridmatrix" id="pvgridmatrix"><caption class="chartnote">every pair around the provided (R), suggested (S) and planner's (PL) fleets: ` +
+  return `<div class="gridwrap"><table class="ptab small gridmatrix" id="pvgridmatrix"><caption class="chartnote">every pair around the provided (R), suggested (S) and planner's (PL) fleets` +
+    (rows.some(r => r.cand.labels.includes(PANEL_GRID_SETTLED)) ? `, and the settled fleet (ST) while fewer serve` : "") + `: ` +
     `✓ meets or ✗ misses the SLO at the rate, with the most r/s it serves there; ★ the cheapest that meets` +
     (cheapest ? ` (${esc(cheapest)}, ${esc(String(pvGridCost(at.get(cheapest).cand.fleet, inputs).value))} ${esc(pvGridCost(at.get(cheapest).cand.fleet, inputs).unit)})` : ": none meets") + `</caption>` +
     `<thead><tr><th>${esc(head)}</th>${dAll.map(d => `<th>${d}</th>`).join("")}</tr></thead><tbody>` +

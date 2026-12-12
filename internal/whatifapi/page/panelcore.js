@@ -403,7 +403,7 @@ function panelLive(day, bt, win) {
     const own = b.controller || null, rep = anyOwn ? null : b.controllerReplayed || null;
     const c = own || rep || {}, l = own || {};
     const row = {t: dayTime(b.start), lambda: lam, I, h, O, shape: sh.source || "", status: b.status || "", samples: b.samples != null ? b.samples : null,
-      provided: b.actual || null, controller: c.planned || null, ctlNeeded: c.needed || null, short: c.short || null,
+      provided: b.actual || null, settled: b.settled || null, notServing: b.notServing || null, controller: c.planned || null, ctlNeeded: c.needed || null, short: c.short || null,
       ctlFrom: own ? "own" : rep ? "replayed" : "", warmUp: !!(rep && b.controllerReplayedWarmUp),
       ctlLat: {ttft: l.ttft || null, tpot: l.tpot || null}, planner: b.needed || null, verdict: b.verdict || "",
       sizedBy: c.sizedBy || null, paths: c.paths || null, measuredTTFT: b.measuredTTFT != null ? b.measuredTTFT : null,
@@ -1290,8 +1290,11 @@ const PANEL_GRID_BUDGET = 36;
 // fleet can miss a target the planner's meets, and the grid then shows
 // both. The unlabelled pairs are taken nearest the suggested fleet first,
 // up to budget fleets in all; the list's cut is how many pairs were left
-// out, and total how many the matrix holds.
-function panelGridFleets(provided, suggested, hasPrefill, planner, budget) {
+// out, and total how many the matrix holds. settled, where given, is the
+// fleet the deployment settles at while fewer serve (a rolling update or a
+// restart: DayBucket.Settled), labelled PANEL_GRID_SETTLED so the headroom
+// at the full fleet is priced beside the headroom at what served.
+function panelGridFleets(provided, suggested, hasPrefill, planner, budget, settled) {
   const cap = budget > 0 ? budget : PANEL_GRID_BUDGET;
   const out = [];
   const fleetOf = (p, d) => (d >= 1 && (!hasPrefill || p >= 1)) ? {prefill: hasPrefill ? p : 0, decode: d} : null;
@@ -1302,7 +1305,7 @@ function panelGridFleets(provided, suggested, hasPrefill, planner, budget) {
     out.push({key, fleet: f, labels: label ? [label] : []});
   };
   const pv = provided || {}, sv = suggested || provided || {};
-  for (const [c, label] of [[pv, "provided"], [sv, "suggested"], [planner, PANEL_GRID_PLANNER]]) {
+  for (const [c, label] of [[pv, "provided"], [sv, "suggested"], [planner, PANEL_GRID_PLANNER], [settled || null, PANEL_GRID_SETTLED]]) {
     const f = c ? fleetOf(c.prefill, c.decode) : null;
     if (f) add(f, label);
   }
@@ -1347,10 +1350,27 @@ function panelGridCutWords(grid) {
 
 // PANEL_GRID_PLANNER labels the planner's fleet at the SLO in the grid.
 const PANEL_GRID_PLANNER = "planner at this SLO";
+// PANEL_GRID_SETTLED labels the fleet the deployment settles at, priced in
+// the grid where fewer serve at the live point (DayBucket.Settled).
+const PANEL_GRID_SETTLED = "settled";
+
+// panelSaturatedAt says plan's decode is saturated at rate: the TPOT at the
+// rate, or a point of its TPOT curve at or under the rate, is refused as
+// saturated (RefusedSaturated). No TPOT holds there, so a limit or a
+// headroom percentage read as a plain number would be a figure that is not
+// there; the page says "saturated" instead.
+function panelSaturatedAt(plan, rate) {
+  const tp = plan && plan.tpot;
+  if (!tp || !(rate > 0)) return false;
+  const sat = f => !!(f && (f.flags || []).includes("RefusedSaturated"));
+  if (tp.atRate && sat(tp.atRate.figure)) return true;
+  return (tp.curve || []).some(p => p && p.rate <= rate * (1 + 1e-9) && sat(p.figure));
+}
 
 // panelGridRow is one candidate fleet's row from its plan at the rate:
 // the TTFT and TPOT there with their provenance, the most it serves under
-// the SLO, and whether that reaches the rate.
+// the SLO, and whether that reaches the rate; a fleet saturated at the
+// rate (panelSaturatedAt) reads "saturated", with no limit.
 function panelGridRow(cand, plan, rate, ctx) {
   // A fleet with no prefill role is priced on the aggregated models
   // (plan.aggregated): its pods' TTFT, TPOT and limit, provisional.
@@ -1362,6 +1382,10 @@ function panelGridRow(cand, plan, rate, ctx) {
   const on = (L.fallback ? " (on the fallback figure, " + L.text + " r/s)" : "") +
     (agg ? " · provisional, aggregated" + ((agg.flags || []).includes("TTFTNotPriced") ? ": TTFT not priced, a lower bound" : "") : "");
   let verdict, meets = false;
+  if (panelSaturatedAt(plan, rate)) {
+    return {cand, ttft, tpot, max: null, maxText: "saturated", limit: L, saturated: true,
+      verdict: "saturated at " + panelNum(rate, "r/s") + " r/s: decode cannot keep up, so no TPOT holds there" + on, meets};
+  }
   if (L.value == null) verdict = "no figure: " + L.note;
   else if (L.bound === "atMost" && L.value >= rate) verdict = "not known: at most " + panelNum(L.value, "r/s") + " r/s" + on;
   else if (L.value >= rate) { verdict = "meets the SLO at " + panelNum(rate, "r/s") + " r/s" + on; meets = true; }
@@ -1807,7 +1831,7 @@ function panelGridLast(live) {
 function panelGridKey(live, hasPrefill) {
   const last = live ? panelGridLast(live) : null;
   if (!last) return "none";
-  return panelGridFleets(last.provided, last.suggested, hasPrefill, live.controller ? last.planner : null)
+  return panelGridFleets(last.provided, last.suggested, hasPrefill, live.controller ? last.planner : null, undefined, last.settled)
     .map(c => c.key + "=" + c.labels.join("+")).join(";") + "@" + panelPricedRate(last).rate + "@" + (last.start || "");
 }
 
@@ -1828,7 +1852,7 @@ async function panelReadGrid(o, live) {
   const priced = panelPricedRate(last), mix = panelBucketMix(last, live.step);
   const rate = Math.round(priced.rate * 1e4) / 1e4;
   const rows = [];
-  const cands = panelGridFleets(last.provided, last.suggested, o.hasPrefill, live.controller ? last.planner : null);
+  const cands = panelGridFleets(last.provided, last.suggested, o.hasPrefill, live.controller ? last.planner : null, undefined, last.settled);
   const shape = {cut: cands.cut, total: cands.total, budget: cands.budget};
   // One plan at a time, the labelled fleets first: the server prices them
   // one after another anyway (three at once took 1.9 s a pair against 2.2 s
