@@ -73,6 +73,9 @@ type stubResolver struct {
 	// meet, the sequences a replica holds there raising the floor.
 	tpotFloor      whatif.Reason
 	tpotFloorUnder int
+	// decodeBand, when set, is the band of decode's knee: the cap's knee
+	// reads its lower edge (curveSet.capKnee).
+	decodeBand *whatif.Interval
 }
 
 var pinnedB = whatif.Unanswerable{Reason: whatif.PinnedDefaultB, Detail: "stub: a pinned-b line on the default intercept"}
@@ -195,7 +198,7 @@ func (f *stubFleet) DecodeKnee() whatif.Result {
 	if f.r.pinnedLine {
 		return pinnedB
 	}
-	return whatif.Answer{Value: f.decodeKnee(), Basis: whatif.Basis{BoundBy: []whatif.Bound{whatif.BoundBatchCap}}}
+	return whatif.Answer{Value: f.decodeKnee(), Basis: whatif.Basis{BoundBy: []whatif.Bound{whatif.BoundBatchCap}}, Band: f.r.decodeBand}
 }
 
 func (f *stubFleet) Onsets() whatif.Result { return nil }

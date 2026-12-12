@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/whatifapi/apitest"
 )
 
@@ -248,6 +249,33 @@ func TestPlanStartsOffTheKneeThatPrices(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A plan with no rate starts at the operating-point cap: headroom times the
+// lower knee at decode's safe edge, never above that cap. With decode's knee
+// (12 r/s) banded down to 8, under the prefill knee (10), the cap is 0.85
+// times 8, and so is the rate. Before, the rate was 0.85 times the point
+// knee (8.5 r/s) over its own cap (6.8), and an estimate read its trend at
+// the rate's share of the point knee (0.68) where the cap's share is 0.85.
+func TestPlanStartsAtTheCappedKnee(t *testing.T) {
+	r := &stubResolver{decodeBand: &whatif.Interval{Lo: 8, Hi: 14}}
+	h := New(Config{Resolver: r, WhatifSchema: "schema-v3"}).Handler()
+	id := inputsOf(t, h)
+	for _, tpot := range []*Objective{nil, {Statistic: "mean"}, {Statistic: "none"}} {
+		out, body := plan(t, h, PlanRequest{InputsID: id, SLO: &SLORequest{TPOT: tpot}})
+		assert.Empty(t, apitest.CheckFigures(body), "%s", body)
+		assert.Equal(t, RateSourceOperatingPoint, out.Limits.Chosen.RateSource)
+		oc := out.TTFT.Markers.OperatingCap
+		require.NotNil(t, oc)
+		require.NotNil(t, oc.Value, "the cap: %+v", oc.Refused)
+		assert.InDelta(t, 0.85*8, *oc.Value, 1e-9, "the cap at decode's safe edge")
+		assert.InDelta(t, *oc.Value, out.Limits.Chosen.Rate, 1e-9, "the rate at the cap, not above it")
+	}
+	fl, err := r.Fleet(Knobs{Prefill: 1, Decode: 1})
+	require.NoError(t, err)
+	cs, err := priceCurves(t.Context(), fl, false, true)
+	require.NoError(t, err)
+	assert.InDelta(t, 0.85, cs.kneeShare(0.85*8), 1e-12, "the rate's share of the cap's knee")
 }
 
 // The checker itself: a refusal beside a number, and a refusal written as 0,

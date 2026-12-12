@@ -134,3 +134,42 @@ func TestFleetLimitWithATPOTHoldsAtTheBandsSafeEdge(t *testing.T) {
 		}
 	}
 }
+
+// A plan given no rate on a recording whose decode knee is banded under its
+// point starts at the operating-point cap, headroom times decode's safe
+// edge, not over it: before, prefill 64 on one decode pod started at
+// 18.12 r/s, headroom times the point knee, over its cap (17.91) and the
+// fleet's limit (16.59), and 54.37 against 53.73 on three.
+func TestServePlanStartsAtTheCappedKnee(t *testing.T) {
+	dir := t.TempDir()
+	b, err := os.ReadFile(stair("ttft-staircase-b-on"))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "run.jsonl.gz"), b, 0o600))
+	h := whatifapi.New(whatifapi.Config{Resolver: &servedSources{recordings: dir, warn: io.Discard}, WhatifSchema: "schema-v3"}).Handler()
+	in, _ := apiInputs(t, h, "run.jsonl.gz", "")
+	for _, d := range []int{1, 3} {
+		for _, tpot := range []*whatifapi.Objective{{Statistic: "none"}, {Statistic: statMean, Target: fp(1)}} {
+			t.Run(fmt.Sprintf("decode %d tpot %s", d, tpot.Statistic), func(t *testing.T) {
+				out, body := apiPlan(t, h, whatifapi.PlanRequest{InputsID: in.InputsID,
+					Fleet:  &whatifapi.FleetKnob{Prefill: ip(64), Decode: ip(d)},
+					Assume: &whatifapi.Assume{A: fp(0.02), VP: fp(1e9)},
+					SLO:    &whatifapi.SLORequest{TTFT: &whatifapi.Objective{Statistic: "p90", Target: fp(1000)}, TPOT: tpot}})
+				dk := out.TTFT.Markers.DecodeKnee
+				require.NotNil(t, dk)
+				require.NotNil(t, dk.Value, "%s", body)
+				require.NotNil(t, dk.Band, "decode's knee is banded")
+				require.Less(t, dk.Band.Lo, *dk.Value, "a band reaching under the point")
+				oc := out.TTFT.Markers.OperatingCap
+				require.NotNil(t, oc)
+				require.NotNil(t, oc.Value, "%+v", oc.Refused)
+				rate := out.Limits.Chosen.Rate
+				if f := out.Limits.Fleet.Value; f != nil {
+					t.Logf("rate %.6g, cap %.6g, fleet %.6g", rate, *oc.Value, *f)
+				}
+				assert.Equal(t, whatifapi.RateSourceOperatingPoint, out.Limits.Chosen.RateSource)
+				assert.InDelta(t, *oc.Value, rate, 1e-9*rate, "the rate at its cap")
+				assert.LessOrEqual(t, rate, *oc.Value*(1+1e-9), "the rate over its own cap")
+			})
+		}
+	}
+}

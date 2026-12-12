@@ -163,6 +163,16 @@ func (cs *curveSet) capKnee() float64 {
 	return k
 }
 
+// kneeShare is rate's share of the knee the operating-point cap is headroom
+// times (capKnee), the share an estimate reads its trend at; 0 with no knee
+// answered.
+func (cs *curveSet) kneeShare(rate float64) float64 {
+	if !cs.kneeOK {
+		return 0
+	}
+	return shareOf(rate, cs.capKnee())
+}
+
 // markers are a curve set's markers at headroom: the cap is headroom times the
 // lower knee at decode's safe edge (capKnee), as the CLI's fleet row caps
 // it, and the refused knee's refusal where one is (capRefused).
@@ -380,7 +390,9 @@ func (p *planner) plan(ctx context.Context) (*PlanResponse, error) {
 		}
 		rate, rateSource, fromConcurrency = cr.Rate, RateSourceConcurrency, &cr
 	case cs.kneeOK:
-		rate, rateSource = sc.Headroom*cs.lowerKnee, cs.rateSource()
+		// The cap's knee, decode's at its safe edge: a rate at headroom
+		// times the point knee would sit above its own cap.
+		rate, rateSource = sc.Headroom*cs.capKnee(), cs.rateSource()
 	default:
 		return nil, InputErrorf("no knee answered to set the operating point (prefill: %s; decode: %s): give traffic.classes.critical.rate",
 			reasonOf(cs.prefillKnee), reasonOf(cs.decodeKnee))
@@ -437,11 +449,7 @@ func (p *planner) plan(ctx context.Context) (*PlanResponse, error) {
 	out.Limits.Fleet.WithoutHeadroom = p.e.tpotModel.mark(k, 0, out.Limits.Fleet.WithoutHeadroom)
 	validatePlan(out, k, fl.Class(), cs, rate)
 	if p.s.estimates {
-		knee := 0.0
-		if cs.kneeOK {
-			knee = cs.lowerKnee
-		}
-		p.estimate(out, k, rate, shareOf(rate, knee))
+		p.estimate(out, k, rate, cs.kneeShare(rate))
 	}
 	out.Marginal = p.marginal(le, ls.Fleet)
 	if sc.Views.AllTrafficPerBucket {
