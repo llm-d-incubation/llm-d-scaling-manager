@@ -268,7 +268,7 @@ func kneeSafeEdge(t *testing.T, k whatif.Answer) float64 {
 // prior through that floor (DecodeClassPrior), where it once refused
 // NoLine: slo-to-rate answers the fleet, flagged, never above prefill's
 // limit, with no decode row (no TPOT asked and the knee priced), and exits
-// 0; /v1/plan starts at the operating point and prices the fleet's limit.
+// 0; /v1/plan prices the fleet's limit and starts there, under its cap.
 // The fleet's TTFT prices decode's part on the decode engine's measured
 // TTFT (DecodeEngineMeasured), not on the prior's line: a measurement
 // wins over the prior where one was read.
@@ -289,8 +289,13 @@ func TestFleetLimitPricesAMissingDecodeLineOnTheClassPrior(t *testing.T) {
 	in, _ := apiInputs(t, h, "run.jsonl.gz", "")
 	plan, _ := apiPlan(t, h, whatifapi.PlanRequest{InputsID: in.InputsID, Assume: &whatifapi.Assume{A: fp(0.02)},
 		SLO: &whatifapi.SLORequest{TTFT: &whatifapi.Objective{Statistic: "p90", Target: fp(2)}, TPOT: &whatifapi.Objective{Statistic: "none"}}})
-	assert.Equal(t, whatifapi.RateSourceOperatingPoint, plan.Limits.Chosen.RateSource)
-	assert.NotNil(t, plan.Limits.Fleet.Value, "the fleet limit: %+v", plan.Limits.Fleet.Refused)
+	// The fleet's limit (its TTFT end to end) is under the cap: the plan
+	// starts there, never over it.
+	require.NotNil(t, plan.Limits.Fleet.Value, "the fleet limit: %+v", plan.Limits.Fleet.Refused)
+	require.NotNil(t, plan.TTFT.Markers.OperatingCap.Value, "the cap: %+v", plan.TTFT.Markers.OperatingCap.Refused)
+	require.Less(t, *plan.Limits.Fleet.Value, *plan.TTFT.Markers.OperatingCap.Value)
+	assert.Equal(t, whatifapi.RateSourceFleetLimit, plan.Limits.Chosen.RateSource)
+	assert.Equal(t, *plan.Limits.Fleet.Value, plan.Limits.Chosen.Rate)
 	assert.Nil(t, plan.Limits.Decode, "no TPOT asked and the decode knee priced: no decode limit, as no decode row")
 	assert.Contains(t, plan.Limits.Fleet.Flags, string(whatif.DecodeEngineMeasured))
 	assert.NotNil(t, plan.Limits.Prefill.Value)

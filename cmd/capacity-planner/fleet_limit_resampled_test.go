@@ -149,9 +149,11 @@ func TestFleetLimitWithATPOTHoldsAtTheBandsSafeEdge(t *testing.T) {
 
 // A plan given no rate on a recording whose decode knee is banded under its
 // point starts at the operating-point cap, headroom times decode's safe
-// edge, not over it: before, prefill 64 on one decode pod started at
-// 18.12 r/s, headroom times the point knee, over its cap (17.91) and the
-// fleet's limit (16.59), and 54.37 against 53.73 on three.
+// edge, or at the fleet's own limit where that is lower, never over
+// either: prefill 64 on one decode pod started at 18.12 r/s, headroom times
+// the point knee, over its cap (17.91) and the fleet's limit (16.59, the
+// TTFT end to end), and 54.37 against 53.73 on three; then at the cap
+// (17.91), still over the fleet's limit.
 func TestServePlanStartsAtTheCappedKnee(t *testing.T) {
 	dir := t.TempDir()
 	b, err := os.ReadFile(stair("ttft-staircase-b-on"))
@@ -175,12 +177,16 @@ func TestServePlanStartsAtTheCappedKnee(t *testing.T) {
 				require.NotNil(t, oc)
 				require.NotNil(t, oc.Value, "%+v", oc.Refused)
 				rate := out.Limits.Chosen.Rate
-				if f := out.Limits.Fleet.Value; f != nil {
-					t.Logf("rate %.6g, cap %.6g, fleet %.6g", rate, *oc.Value, *f)
-				}
-				assert.Equal(t, whatifapi.RateSourceOperatingPoint, out.Limits.Chosen.RateSource)
-				assert.InDelta(t, *oc.Value, rate, 1e-9*rate, "the rate at its cap")
+				f := out.Limits.Fleet.Value
+				require.NotNil(t, f, "the fleet's limit: %+v", out.Limits.Fleet.Refused)
+				t.Logf("rate %.6g, cap %.6g, fleet %.6g", rate, *oc.Value, *f)
 				assert.LessOrEqual(t, rate, *oc.Value*(1+1e-9), "the rate over its own cap")
+				assert.LessOrEqual(t, rate, *f, "the rate over the fleet's own limit")
+				// Here the TTFT end to end binds under the cap: the plan
+				// starts at the fleet's limit.
+				require.Less(t, *f, *oc.Value, "the fleet's limit under the cap")
+				assert.Equal(t, whatifapi.RateSourceFleetLimit, out.Limits.Chosen.RateSource)
+				assert.Equal(t, *f, rate, "the rate at the fleet's limit")
 			})
 		}
 	}

@@ -463,6 +463,16 @@ func (p *planner) plan(ctx context.Context) (*PlanResponse, error) {
 		return nil, err
 	}
 	ls := le.set
+	if sc.Rate == nil && sc.Concurrency == nil {
+		// Start at the cap, or at the fleet's own limit where that is lower
+		// (its TTFT end to end, or decode's TPOT, binding under the cap): a
+		// plan never starts at a rate its fleet limit says it cannot serve.
+		// A limit of 0 is nothing known in place of a refusal, not a rate
+		// to start at.
+		if f, ok := ls.Fleet.(whatif.Answer); ok && whatif.Finite(f.Value) && f.Value > 0 && f.Value < rate {
+			rate, rateSource = f.Value, RateSourceFleetLimit
+		}
+	}
 
 	out := &PlanResponse{SchemaVersion: SchemaVersion, WhatifSchema: p.s.whatifSchema, InputsID: p.e.id, Banner: banner, Scenario: sc}
 	markers := cs.markers(sc.Headroom)

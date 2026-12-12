@@ -219,10 +219,19 @@ func TestPlanStartsOffTheKneeThatPrices(t *testing.T) {
 			h := New(Config{Resolver: c.r, WhatifSchema: "schema-v3"}).Handler()
 			id := inputsOf(t, h)
 			for _, tpot := range []*Objective{nil, {Statistic: "mean"}, {Statistic: "none"}} {
-				out, body := plan(t, h, PlanRequest{InputsID: id, SLO: &SLORequest{TPOT: tpot}})
+				// A TTFT target loose enough (10 s) that the TTFT's limit
+				// sits over the cap. With a TPOT asked (the policy's 12 ms,
+				// nil or mean) decode's TPOT limit is 7 r/s by hand, (0.012
+				// - 0.005) x 1000: a fleet limit under the knee's start is
+				// where the plan starts.
+				out, body := plan(t, h, PlanRequest{InputsID: id, SLO: &SLORequest{TTFT: looseTTFT, TPOT: tpot}})
 				assert.Empty(t, apitest.CheckFigures(body), "%s", body)
-				assert.Equal(t, c.source, out.Limits.Chosen.RateSource)
-				assert.InDelta(t, c.rate, out.Limits.Chosen.Rate, 1e-9)
+				rate, source := c.rate, c.source
+				if c.fleet == "" && (tpot == nil || tpot.Statistic == "mean") && 7 < c.rate {
+					rate, source = 7, RateSourceFleetLimit
+				}
+				assert.Equal(t, source, out.Limits.Chosen.RateSource)
+				assert.InDelta(t, rate, out.Limits.Chosen.Rate, 1e-9)
 				oc := out.TTFT.Markers.OperatingCap
 				require.NotNil(t, oc)
 				if c.capRefused == "" {
@@ -252,25 +261,43 @@ func TestPlanStartsOffTheKneeThatPrices(t *testing.T) {
 	}
 }
 
+// looseTTFT is a TTFT target (10 s) the stub's fleet limit sits over the
+// cap at: 0.99 times the lower knee.
+var looseTTFT = &Objective{Statistic: "p90", Target: ptr(10)}
+
 // A plan with no rate starts at the operating-point cap: headroom times the
 // lower knee at decode's safe edge, never above that cap. With decode's knee
 // (12 r/s) banded down to 8, under the prefill knee (10), the cap is 0.85
 // times 8, and so is the rate. Before, the rate was 0.85 times the point
 // knee (8.5 r/s) over its own cap (6.8), and an estimate read its trend at
 // the rate's share of the point knee (0.68) where the cap's share is 0.85.
+// Under the policy's 0.2 s TTFT the stub's fleet limit is the TTFT's, 10
+// times (1 - 0.1/0.2) = 5 r/s, under the cap: the plan starts there, at
+// the rate its own fleet limit says it serves. Before, it started at the
+// cap, 6.8, over that limit.
 func TestPlanStartsAtTheCappedKnee(t *testing.T) {
 	r := &stubResolver{decodeBand: &whatif.Interval{Lo: 8, Hi: 14}}
 	h := New(Config{Resolver: r, WhatifSchema: "schema-v3"}).Handler()
 	id := inputsOf(t, h)
 	for _, tpot := range []*Objective{nil, {Statistic: "mean"}, {Statistic: "none"}} {
-		out, body := plan(t, h, PlanRequest{InputsID: id, SLO: &SLORequest{TPOT: tpot}})
-		assert.Empty(t, apitest.CheckFigures(body), "%s", body)
-		assert.Equal(t, RateSourceOperatingPoint, out.Limits.Chosen.RateSource)
-		oc := out.TTFT.Markers.OperatingCap
-		require.NotNil(t, oc)
-		require.NotNil(t, oc.Value, "the cap: %+v", oc.Refused)
-		assert.InDelta(t, 0.85*8, *oc.Value, 1e-9, "the cap at decode's safe edge")
-		assert.InDelta(t, *oc.Value, out.Limits.Chosen.Rate, 1e-9, "the rate at the cap, not above it")
+		for _, c := range []struct {
+			ttft   *Objective
+			rate   float64
+			source string
+		}{{looseTTFT, 0.85 * 8, RateSourceOperatingPoint}, {nil, 10 * (1 - 0.1/0.2), RateSourceFleetLimit}} {
+			out, body := plan(t, h, PlanRequest{InputsID: id, SLO: &SLORequest{TTFT: c.ttft, TPOT: tpot}})
+			assert.Empty(t, apitest.CheckFigures(body), "%s", body)
+			assert.Equal(t, c.source, out.Limits.Chosen.RateSource)
+			oc := out.TTFT.Markers.OperatingCap
+			require.NotNil(t, oc)
+			require.NotNil(t, oc.Value, "the cap: %+v", oc.Refused)
+			assert.InDelta(t, 0.85*8, *oc.Value, 1e-9, "the cap at decode's safe edge")
+			assert.InDelta(t, c.rate, out.Limits.Chosen.Rate, 1e-9)
+			assert.LessOrEqual(t, out.Limits.Chosen.Rate, *oc.Value, "the rate over its cap")
+			if f := out.Limits.Fleet.Value; assert.NotNil(t, f, "the fleet's limit: %+v", out.Limits.Fleet.Refused) {
+				assert.LessOrEqual(t, out.Limits.Chosen.Rate, *f, "the rate over the fleet's own limit")
+			}
+		}
 	}
 	fl, err := r.Fleet(Knobs{Prefill: 1, Decode: 1})
 	require.NoError(t, err)
@@ -353,9 +380,18 @@ func TestPlanCapReadsDecodesSafeEdge(t *testing.T) {
 				return
 			}
 			h := New(Config{Resolver: r, WhatifSchema: "schema-v3"}).Handler()
-			out, body := plan(t, h, PlanRequest{InputsID: inputsOf(t, h), Fleet: &FleetKnob{Prefill: intp(2)}})
+			out, body := plan(t, h, PlanRequest{InputsID: inputsOf(t, h), Fleet: &FleetKnob{Prefill: intp(2)}, SLO: &SLORequest{TTFT: looseTTFT, TPOT: &Objective{Statistic: "none"}}})
 			assert.Empty(t, apitest.CheckFigures(body), "%s", body)
-			check("plan", out.TTFT.Markers.OperatingCap, out.Limits.Chosen.RateSource, out.Limits.Chosen.Rate)
+			// The stub's fleet limit is headroom times decode's point
+			// (0.85 x 12 r/s), whatever its band: a plan started off the
+			// prefill knee (17) starts under it, at it.
+			rate, source := out.Limits.Chosen.Rate, out.Limits.Chosen.RateSource
+			if c.rate > 0.85*12 {
+				assert.Equal(t, RateSourceFleetLimit, source)
+				assert.InDelta(t, 0.85*12, rate, 1e-9)
+				rate, source = c.rate, c.source
+			}
+			check("plan", out.TTFT.Markers.OperatingCap, source, rate)
 		})
 	}
 	// With no prefill knee to start from, an unknown edge with nothing

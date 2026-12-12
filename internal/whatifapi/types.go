@@ -1275,6 +1275,11 @@ const (
 	// served over the always-answer factor squared, as the fleet's limit
 	// holds it.
 	RateSourceDecodeHeld = "decode knee held as refused"
+	// RateSourceFleetLimit is the fleet's limit (Limits.Fleet), where the
+	// scenario gave no rate and that limit is under headroom times the cap's
+	// knee: the TTFT end to end, or decode's TPOT, binds under the cap, and
+	// the plan starts at the rate the fleet is known to serve.
+	RateSourceFleetLimit = "fleet limit"
 )
 
 // Marginal is the fleet's limit with one more replica of each role.
