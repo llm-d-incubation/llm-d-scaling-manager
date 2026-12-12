@@ -64,7 +64,9 @@ func TestEveryRateSourceIsOnThePageAndInTheGuide(t *testing.T) {
 	start := strings.Index(js, "function rateNote(source)")
 	require.Positive(t, start)
 	note := js[start:]
-	note = note[:strings.Index(note, "\n}\n")]
+	end := strings.Index(note, "\n}\n")
+	require.Positive(t, end, "rateNote's closing brace")
+	note = note[:end]
 	b, err := os.ReadFile("../../docs/guides/capacity-planner/api.md")
 	require.NoError(t, err)
 	guide := string(b)
