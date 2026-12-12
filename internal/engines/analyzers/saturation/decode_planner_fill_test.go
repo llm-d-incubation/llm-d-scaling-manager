@@ -119,9 +119,119 @@ func TestDecodeAtPlannerFill_TheKneeIsHeldAtItsSafeEdge(t *testing.T) {
 		assert.Less(t, f1*s1, f0*s0, "%s: the edge prices less KV than the point", name)
 		assert.InDelta(t, share, (f1*s1)/(f0*s0), 1e-9, "%s: the edge's share of the point", name)
 	}
-	f0, s0 := at(0, 0.032, 1)
-	f1, s1 := at(e, 0.032, 1)
+	// 25 ms is met at fill 0.425, 10.24 r/s, under the edge's 10.93: the
+	// target sets the fill and no knee is read.
+	f0, s0 := at(0, 0.025, 1)
+	f1, s1 := at(e, 0.025, 1)
 	assert.Equal(t, f0*s0, f1*s1, "the target sets the fill: no knee is read")
+}
+
+// fillRate is the rate one replica of the fixture (376,480 tokens of KV,
+// 1250 a request, 500 output tokens) carries where plannerFill priced it at
+// fill and scale, after the threshold's headroom: headroom x scale x the
+// rate the fill holds on line by Little's law. The replica's demand is
+// divided by headroom x its priced KV, and residenceScale carries the KV to
+// today's ITL on both sides, so this is the rate the controller sizes one
+// replica for.
+func fillRate(line itl.Model, headroom, fill, scale float64) float64 {
+	return headroom * scale * fill * 376_480 / 1250 / (500 * line.ITLAt(fill))
+}
+
+// The controller's decode rate per replica rises with the TPOT target and
+// never passes headroom x the knee's safe edge, the planner's hold
+// (fleetRate). On 8 ms + 40 ms x k with a 4 ms error at headroom 0.85 the
+// edge is 10.93 r/s and the hold 9.29; the operating point, headroom x the
+// point, is 10.23. Before, a target whose rate fell between the two was
+// read as the target's and priced as it stood: 21 to 24 ms sold 9.32 to
+// 10.04 r/s a replica, up to 8% fewer replicas than the planner, and 25 ms,
+// where the operating point binds, fell back to 9.29.
+func TestDecodeAtPlannerFill_ATargetIsHeldAtTheKneesEdge(t *testing.T) {
+	line := itl.Model{A: 0.04, B: 0.008}
+	cfg := tpotFillPolicy(32 * time.Millisecond)
+	const e, headroom = 0.004, 0.85
+	d := fillDecode(line, cfg, 376_480, 1250, 500, 256)
+	d.FloorError = e
+	raised := d
+	raised.Line.B += e
+	edge, ok := whatif.KneeRate(raised).(whatif.Answer)
+	require.True(t, ok)
+	hold := headroom * edge.Value
+	prev := 0.0
+	held := 0
+	for ms := 20.0; ms <= 26; ms += 0.5 {
+		fill, scale, ok := fillOK(plannerFill(d, ms/1000, headroom))
+		require.True(t, ok, "%g ms", ms)
+		got := fillRate(line, headroom, fill, scale)
+		assert.GreaterOrEqual(t, got, prev*(1-1e-12), "%g ms: %.4g r/s, under %.4g at a tighter target", ms, got, prev)
+		assert.LessOrEqual(t, got, hold*(1+1e-9), "%g ms: %.4g r/s past the planner's hold %.4g", ms, got, hold)
+		if math.Abs(got-hold) <= 1e-9*hold {
+			held++
+		}
+		prev = got
+	}
+	got20, s20, ok := fillOK(plannerFill(d, 0.020, headroom))
+	require.True(t, ok)
+	assert.Less(t, fillRate(line, headroom, got20, s20), hold, "20 ms: the target binds under the edge")
+	assert.Positive(t, held, "a target past the edge is held at it")
+	// At a headroom of 1, a target past the knee itself is bound by the
+	// knee (no operating point is named), and is held at the edge too.
+	fill, scale, ok := fillOK(plannerFill(d, 0.060, 1))
+	require.True(t, ok)
+	assert.InDelta(t, edge.Value, fillRate(line, 1, fill, scale), 1e-9*edge.Value, "past the knee at headroom 1")
+}
+
+// noisyReadings is n cycles of two replicas' readings on line, k cycling
+// over [lo, hi], each ITL off the line by noise of it, in alternating sign.
+func noisyReadings(line itl.Model, n int, lo, hi, noise float64) itl.KeyReadings {
+	t0 := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	out := make([]itl.Observation, 0, 2*n)
+	for c := range n {
+		at := t0.Add(time.Duration(c) * 15 * time.Second)
+		for r, f := range []float64{float64(c%7) / 6, float64((c+3)%7) / 6} {
+			k := lo + (hi-lo)*f
+			sign := 1.0
+			if (c+r)%2 == 1 {
+				sign = -1
+			}
+			out = append(out, itl.Observation{K: k, ITLSec: line.ITLAt(k) * (1 + sign*noise), Timestamp: at})
+		}
+	}
+	return itl.KeyReadings{All: out, Steady: out}
+}
+
+// On the same readings, the controller's knee edge (the line raised by its
+// own error, kneeEdgeShare) is at or under the planner's (the knee banded
+// over the line's block-bootstrap resamples, read at its safe edge by
+// whatif.KneeEdge, the hold fleetRate reads): the line's error is the
+// readings' spread about it, wider than the spread of the line's own fit,
+// so the controller never sizes decode for more than the planner holds.
+func TestDecodeAtPlannerFill_TheEdgeIsNoHigherThanThePlanners(t *testing.T) {
+	line := itl.Model{A: 0.04, B: 0.008}
+	cfg := tpotFillPolicy(32 * time.Millisecond)
+	for _, noise := range []float64{0.02, 0.05, 0.10} {
+		readings := noisyReadings(line, 40, 0.2, 0.8, noise)
+		d := fillDecode(line, cfg, 376_480, 1250, 500, 256)
+		d.FloorError = itl.LineError(readings.All, line)
+		require.Positive(t, d.FloorError, "noise %g: the line's error is read", noise)
+		point, ok := whatif.KneeRate(d).(whatif.Answer)
+		require.True(t, ok)
+		rs := whatif.BootstrapLines(readings, whatif.Refit{Tier: whatif.TierOLS, Line: line, Baseline: line.B}, whatif.DefaultResampling())
+		require.NotEmpty(t, rs.Lines, "noise %g: the resamples fit", noise)
+		banded := whatif.BandAnswer(point, rs, func(l itl.Model) (float64, bool) {
+			r := d
+			r.Line = l
+			a, ok := whatif.KneeRate(r).(whatif.Answer)
+			return a.Value, ok
+		})
+		require.NotNil(t, banded.Band, "noise %g: the knee is banded", noise)
+		planner := whatif.KneeEdge(banded, 0, false)
+		require.True(t, planner.HoldsRate(), "noise %g", noise)
+		require.Less(t, planner.Edge, point.Value, "noise %g: the planner's edge is under the point", noise)
+		fill, scale, ok := fillOK(plannerFill(d, 0, 1))
+		require.True(t, ok)
+		got := fillRate(line, 1, fill, scale)
+		assert.LessOrEqual(t, got, planner.Edge*(1+1e-9), "noise %g: the controller's edge %.4g r/s, the planner's %.4g", noise, got, planner.Edge)
+	}
 }
 
 // tpotFillRow is itlSettleRow at fill k with queue waiting requests.

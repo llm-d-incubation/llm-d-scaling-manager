@@ -114,7 +114,7 @@ measured ttft-staircase-b-on/-/- planner decode ok=1 over=13 under=0 none=2 coun
 measured ttft-staircase-c-on/-/- ctl-planner decode ok=4 over=0 under=0 none=3 counts=2
 measured ttft-staircase-c-on/-/- ctl-shipped decode ok=10 over=0 under=0 none=3 counts=2
 measured ttft-staircase-c-on/-/- planner decode ok=5 over=6 under=0 none=4 counts=2
-measured ttft-three-pods/-/- ctl-planner decode ok=2 over=6 under=0 none=0 counts=3
+measured ttft-three-pods/-/- ctl-planner decode ok=2 over=4 under=0 none=2 counts=3
 measured ttft-three-pods/-/- ctl-shipped decode ok=6 over=4 under=0 none=0 counts=3
 measured ttft-three-pods/-/- planner decode ok=4 over=6 under=0 none=1 counts=3
 shares acceptance/model-01/variant-01 ctl-planner decode consistent=0 over=2 under=0 under2=0 maxOver=8 maxUnder=0 unpriced=- atRefused=- asserted=false
@@ -264,7 +264,7 @@ shares ttft-staircase-c-on/-/- ctl-shipped decode consistent=7 over=4 under=2 un
 shares ttft-staircase-c-on/-/- ctl-shipped prefill consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=PrefillNotPriced:TargetBelowFloor:13 atRefused=2:11,4:2 asserted=true
 shares ttft-staircase-c-on/-/- planner decode consistent=10 over=5 under=0 under2=0 maxOver=1 maxUnder=0 unpriced=- atRefused=- asserted=true
 shares ttft-staircase-c-on/-/- planner prefill consistent=0 over=0 under=0 under2=0 maxOver=0 maxUnder=0 unpriced=PrefillNotPriced:TargetBelowFloor:15 atRefused=1:15 asserted=true
-shares ttft-three-pods/-/- ctl-planner decode consistent=0 over=8 under=0 under2=0 maxOver=2 maxUnder=0 unpriced=- atRefused=- asserted=false
+shares ttft-three-pods/-/- ctl-planner decode consistent=0 over=8 under=0 under2=0 maxOver=3 maxUnder=0 unpriced=- atRefused=- asserted=false
 shares ttft-three-pods/-/- ctl-planner prefill consistent=1 over=7 under=0 under2=0 maxOver=2 maxUnder=0 unpriced=- atRefused=- asserted=false
 shares ttft-three-pods/-/- ctl-shipped decode consistent=3 over=7 under=0 under2=0 maxOver=2 maxUnder=0 unpriced=- atRefused=- asserted=false
 shares ttft-three-pods/-/- ctl-shipped prefill consistent=1 over=9 under=0 under2=0 maxOver=4 maxUnder=0 unpriced=- atRefused=- asserted=false

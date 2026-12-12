@@ -438,9 +438,14 @@ func fillDecode(line itl.Model, cfg *config.ScalingPolicy, capacityTokens, kvReq
 // planner's figure, 18% more replicas at the default 0.85. A headroom
 // outside (0, 1] is read as 1: no operating point, scale 1, as before.
 //
-// Where the knee sets the fill (no target, or the operating point binds),
-// the replica is held at the knee's safe edge, never its point
-// (kneeEdgeShare): scale carries the share of the point's rate the edge is.
+// Where the knee sets the fill, the replica is held at the knee's safe
+// edge, never its point (kneeEdgeShare): scale carries the share of the
+// point's rate the edge is. The knee sets it with no target, and wherever
+// the target's rate is above headroom x the edge: the planner holds decode
+// there (fleetRate: headroom times the hold's edge), so a target whose rate
+// falls between headroom x the edge and headroom x the point, which
+// RateForTPOT still names the target's, is held at the edge too, as is one
+// past the knee itself at a headroom of 1.
 //
 // refused is the reader's reason where it refused, or noFill where it
 // answered no fill in (0, 1]; "" where it priced one.
@@ -448,38 +453,41 @@ func plannerFill(d whatif.Decode, tpot, headroom float64) (fill, scale float64, 
 	if !(headroom > 0 && headroom <= 1) {
 		headroom = 1
 	}
-	scale = 1
-	var res whatif.Result
-	knee := true
-	if tpot > 0 && !math.IsInf(tpot, 0) {
-		res = whatif.RateForTPOT(d, whatif.RateQuery{Target: whatif.TPOTTarget{Seconds: tpot}, Headroom: headroom})
-		if a, isAnswer := res.(whatif.Answer); isAnswer {
-			if slices.Contains(a.Basis.BoundBy, whatif.BoundOperatingPoint) {
-				// The planner's rate is headroom x the knee: the
-				// threshold takes the headroom off the knee's fill.
-				res = whatif.KneeRate(d)
-			} else {
-				knee, scale = false, 1/headroom
-			}
+	var target whatif.Answer
+	asked := tpot > 0 && !math.IsInf(tpot, 0)
+	if asked {
+		res := whatif.RateForTPOT(d, whatif.RateQuery{Target: whatif.TPOTTarget{Seconds: tpot}, Headroom: headroom})
+		if u, isRefusal := res.(whatif.Unanswerable); isRefusal {
+			return 0, 0, u.Reason
 		}
-	} else {
-		res = whatif.KneeRate(d)
+		a, isAnswer := res.(whatif.Answer)
+		if !isAnswer || !(a.Basis.Fill > 0) || a.Basis.Fill > 1 {
+			return 0, 0, noFill
+		}
+		target = a
 	}
+	res := whatif.KneeRate(d)
 	if u, isRefusal := res.(whatif.Unanswerable); isRefusal {
 		return 0, 0, u.Reason
 	}
-	a, isAnswer := res.(whatif.Answer)
-	if !isAnswer || !(a.Basis.Fill > 0) || a.Basis.Fill > 1 {
+	point, isAnswer := res.(whatif.Answer)
+	if !isAnswer || !(point.Basis.Fill > 0) || point.Basis.Fill > 1 {
 		return 0, 0, noFill
 	}
-	if knee {
-		share, ok := kneeEdgeShare(d, a)
-		if !ok {
-			return 0, 0, noFill
-		}
-		scale *= share
+	share, ok := kneeEdgeShare(d, point)
+	if !ok {
+		return 0, 0, noFill
 	}
-	return a.Basis.Fill, scale, ""
+	if asked && !slices.Contains(target.Basis.BoundBy, whatif.BoundOperatingPoint) &&
+		!(target.Value > headroom*point.Value*share) {
+		// The target's rate, at or under headroom x the edge: priced at
+		// the target's fill over the headroom, which the threshold takes
+		// back.
+		return target.Basis.Fill, 1 / headroom, ""
+	}
+	// headroom x the knee's edge: the threshold takes the headroom off
+	// the knee's fill, and the share takes the point to its edge.
+	return point.Basis.Fill, share, ""
 }
 
 // kneeEdgeShare is the share of point, d's knee at its point
