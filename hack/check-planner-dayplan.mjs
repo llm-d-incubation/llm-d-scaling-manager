@@ -21,7 +21,15 @@ const ctx = vm.createContext({URLSearchParams});
 for (const f of [scen, day]) vm.runInContext(fs.readFileSync(f, "utf8"), ctx, {filename: f});
 const {dayPlanSVG, dayBucketAt, dayTip, dayTipHTML, dayHoursTable, dayBucketsTable, dayRefusedHTML, daySummaryText, dayLegend, dayModelsText} = ctx;
 const plan = JSON.parse(fs.readFileSync(golden, "utf8"));
+// The b-on staircase golden prices prefill in some buckets (partly): half is
+// it made decode-only, every bucket's prefill not sized, as a plan whose
+// source priced no prefill at all reads.
+const partly = JSON.parse(fs.readFileSync(decodeOnly, "utf8"));
 const half = JSON.parse(fs.readFileSync(decodeOnly, "utf8"));
+half.buckets.forEach(b => { if (b.needed && b.needed.prefill != null) { delete b.needed.prefill; b.scope = "decode only"; } });
+delete half.summary.peakNeeded.prefill;
+half.refused[0].buckets = half.summary.counts.sized;
+half.summary.counts.prefillNotPriced = half.summary.counts.sized;
 const copy = x => JSON.parse(JSON.stringify(x));
 
 let passed = 0;
@@ -169,8 +177,23 @@ try {
   check("the tip says at least", dayTip(half, half.buckets.find(x => x.needed)).rows.some(r => r[0] === "needed" && r[1].startsWith("at least")));
   check("no hatch for a refusal of the source", attrs(hg, "rect").filter(a => a["data-unmet"]).length === 0);
   // The b-on staircase's prefill pods never queued: V_P is the served peak, a
-  // lower bound (prefill-vp-served-unqueued), and a is what it lacks.
-  check("the decode-only golden lacks a", half.refused[0].reason === "NoFixedLatency", half.refused[0].reason);
+  // lower bound (prefill-vp-served-unqueued), and a is what it lacks. The
+  // TTFT fallback stands in for that refusal (NoFixedLatency), and no rate
+  // meets the target on it where prefill is not sized: TargetBelowFloor,
+  // naming the refusal it stood in for.
+  check("the decode-only golden lacks a", half.refused[0].reason === "TargetBelowFloor" && half.refused[0].detail.includes("NoFixedLatency"),
+    `${half.refused[0].reason}: ${half.refused[0].detail}`);
+  // Unmodified, the golden prices prefill in some buckets: the prefill needed
+  // line is drawn where it is, the summary says prefill is not sized in some
+  // buckets, and nothing says the plan is no fleet recommendation.
+  check("the golden prices prefill in some buckets, not all", partly.buckets.some(b => b.needed && b.needed.prefill != null) &&
+    partly.buckets.some(b => b.needed && b.needed.prefill == null));
+  check("partly priced: the prefill needed line is drawn",
+    new Set(attrs(dayPlanSVG(partly).markup, "path").map(a => a["data-series"])).has("prefill-needed"));
+  check("partly priced: the summary says prefill not sized in some buckets",
+    daySummaryText(partly).some(l => l.startsWith("Needed to hold") && l.includes("(prefill not sized in some buckets)")), daySummaryText(partly).join(" | "));
+  check("partly priced: no fleet-recommendation line", !daySummaryText(partly).some(l => l.includes("not a fleet recommendation")),
+    daySummaryText(partly).join(" | "));
   check("the refusals say what to do", dayRefusedHTML(half).includes("--assume-a"));
   check("decode-only summary names no prefill figure", daySummaryText(half).some(l => l.startsWith("Needed to hold") && l.includes("prefill not sized")));
   const nothing = copy(half);
