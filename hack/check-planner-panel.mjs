@@ -1116,6 +1116,20 @@ await section("a fallback's figure is marked", async () => {
   check("fallback: the model's own figure is not", !m.fallback, JSON.stringify(m));
 });
 
+// 10e. The capacity table's prefix hit is the decode rows' observed hit
+// (0.946 on a live window). On a P/D fleet that hit is reported, not
+// priced: the prefill pods' computed tokens price the prompt. It was
+// labelled "Prefix hit (priced)".
+await section("the prefix hit is not called priced", async () => {
+  const cap = fn(ctx, "pvCapacity");
+  const slo = {ttftStat: "p90", ttftT: 3, tpotStat: "mean", tpotT: 0.011};
+  const obs = {prefixHitRate: {value: 0.946}};
+  const pd = (cap(null, null, slo, {fleet: {prefill: {replicas: 5}, decode: {replicas: 10}}, observed: obs}) || []).find(r => /^Prefix hit/.test(r.what)) || {};
+  check("hit: on P/D it is the decode rows', reported and not priced", pd.what === "Prefix hit (decode rows; reported, not priced)" && pd.per === "0.95", JSON.stringify(pd));
+  const agg = (cap(null, null, slo, {fleet: {decode: {replicas: 4}}, observed: obs}) || []).find(r => /^Prefix hit/.test(r.what)) || {};
+  check("hit: never labelled priced", !/priced\)$/.test(agg.what || "x (priced)") && !/\(priced\)/.test(pd.what || "(priced)"), (agg.what || "") + " | " + (pd.what || ""));
+});
+
 // 11. The latency at Planned and at Needed: a job asked once, however many
 // day plans ask it, and the plans of a superseded SLO cut off on the wire.
 await section("at-count reads", async () => {

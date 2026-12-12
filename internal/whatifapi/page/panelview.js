@@ -825,8 +825,13 @@ function pvCapacity(grid, at, slo, inputs) {
       busy: at ? (L.rel === "≥" ? "≤ " : L.rel === "≤" ? "≥ " : rel) + Math.round(at.lambda / L.value * 100) + " %" : "-",
       title: "the role's limit at the SLO, " + panelLimitWords(L) + ", over its " + n + " replicas" + (L.fallback ? "; " + L.note : "")});
   }
+  // The hit observed is the decode rows': on a P/D fleet it is reported,
+  // not priced (the prefill pods' computed tokens price the prompt), so it
+  // is never called priced there.
   const ph = inputs.observed && inputs.observed.prefixHitRate;
-  rows.push({what: "Prefix hit (priced)", per: ph && ph.value != null ? ph.value.toFixed(2) : PANEL_NOT_ON_SOURCE, busy: "external tier: " + PANEL_NOT_ON_SOURCE});
+  rows.push({what: inputs.fleet.prefill ? "Prefix hit (decode rows; reported, not priced)" : "Prefix hit (measured)",
+    per: ph && ph.value != null ? ph.value.toFixed(2) : PANEL_NOT_ON_SOURCE, busy: "external tier: " + PANEL_NOT_ON_SOURCE,
+    title: inputs.fleet.prefill ? "the decode rows' prefix-cache hit over the window; the prefill pods' computed tokens per request price the prompt" : ""});
   return rows;
 }
 
