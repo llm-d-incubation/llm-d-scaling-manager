@@ -1272,11 +1272,9 @@ const (
 	// scenario gave no rate and the prefill knee is refused.
 	RateSourceDecodeKnee = "decode knee; prefill not priced"
 	// RateSourceDecodeHeld is headroom times decode's knee held as refused
-	// (whatif.KneeHeldAsRefused), where the scenario gave no rate and that
-	// hold is the lower: the knee refused, read at no finite positive
-	// rate, or banded with no known safe edge, held at the rate decode
-	// served over the always-answer factor squared, as the fleet's limit
-	// holds it.
+	// (whatif.KneeHeldAsRefused: no known safe edge, held under the rate
+	// decode served), where the scenario gave no rate and that hold is the
+	// lower knee.
 	RateSourceDecodeHeld = "decode knee held as refused"
 	// RateSourceFleetLimit is the fleet's limit (Limits.Fleet), where the
 	// scenario gave no rate and that limit is under headroom times the cap's

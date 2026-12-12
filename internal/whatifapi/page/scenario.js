@@ -910,10 +910,15 @@ function reportMissing(status, error) {
 }
 
 // rateNote is what the page says under the rate a plan started at, from its
-// limits.chosen.rateSource: nothing for a rate typed. With one knee refused
-// the rate is a place to start, not an operating point, and the note says so.
+// limits.chosen.rateSource, one case for each value the API writes
+// (RateSource* in internal/whatifapi/types.go): nothing for a rate or a
+// concurrency typed. With one knee refused the rate is a place to start,
+// not an operating point, and the note says so.
 function rateNote(source) {
   switch (source) {
+  case "request":
+  case "concurrency":
+    return "";
   case "operating point":
     return "started at the operating point: the source carries no request rate";
   case "prefill knee; decode not priced":

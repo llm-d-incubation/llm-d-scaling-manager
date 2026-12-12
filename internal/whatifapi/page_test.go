@@ -8,6 +8,7 @@ import (
 	"go/token"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -36,6 +37,41 @@ func pageText(t *testing.T, name string) string {
 	b, err := pageFS.ReadFile("page/" + name)
 	require.NoError(t, err)
 	return strings.ReplaceAll(string(b), "\r\n", "\n")
+}
+
+// Every value of limits.chosen.rateSource is named where a reader meets
+// it: a case of the page's rateNote, and the API guide's limits row. The
+// values are read off the RateSource constants in types.go, so a source
+// added there and not to the page or the guide fails here.
+func TestEveryRateSourceIsOnThePageAndInTheGuide(t *testing.T) {
+	f, err := parser.ParseFile(token.NewFileSet(), "types.go", nil, 0)
+	require.NoError(t, err)
+	var sources []string
+	ast.Inspect(f, func(n ast.Node) bool {
+		v, ok := n.(*ast.ValueSpec)
+		if !ok || len(v.Names) != 1 || !strings.HasPrefix(v.Names[0].Name, "RateSource") || len(v.Values) != 1 {
+			return true
+		}
+		if lit, ok := v.Values[0].(*ast.BasicLit); ok {
+			s, err := strconv.Unquote(lit.Value)
+			require.NoError(t, err)
+			sources = append(sources, s)
+		}
+		return true
+	})
+	require.Len(t, sources, 7, "the RateSource constants: %q", sources)
+	js := pageText(t, "scenario.js")
+	start := strings.Index(js, "function rateNote(source)")
+	require.Positive(t, start)
+	note := js[start:]
+	note = note[:strings.Index(note, "\n}\n")]
+	b, err := os.ReadFile("../../docs/guides/capacity-planner/api.md")
+	require.NoError(t, err)
+	guide := string(b)
+	for _, s := range sources {
+		assert.Contains(t, note, `case "`+s+`":`, "rateNote names %q", s)
+		assert.Contains(t, guide, "`"+s+"`", "the API guide names %q", s)
+	}
 }
 
 // The page is served from the binary at / with its files under /page/, each

@@ -247,7 +247,7 @@ func saturatedPricer(t *testing.T) whatifapi.Pricer {
 }
 
 // kneeSafeEdge is the rate holdFor holds a fleet with no TPOT asked at,
-// read off the knee by hand, not through kneeSafeRate: the point with no
+// read off the knee by hand, not through whatif.KneeEdge: the point with no
 // band, else k.Band.Lo, never above the point. A band whose lower edge is
 // 0, NaN or infinite has no safe edge (the fleet is then held as under a
 // refused knee), and fails the test: read as the point, it would agree with
