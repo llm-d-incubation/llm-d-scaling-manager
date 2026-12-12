@@ -410,7 +410,8 @@ func ParseRouterConfigFlag(v string) (RouterConfigFile, error) {
 }
 
 // ProvidedRouterGate is the gate the --router-config files give, every value
-// source domain.ParamProvided: one EPP per role file, the coordinator's
+// source domain.ParamProvided. A file is the configuration, or the ConfigMap
+// that holds it as kubectl get -o yaml writes it: one EPP per role file, the coordinator's
 // steps, and the layout the roles imply (role EPPs behind a coordinator, or
 // one EPP, with a prefill/decode profile handler or without). read reads a
 // file. Two files for one role, or a file that does not parse, is an error.
@@ -432,6 +433,13 @@ func ProvidedRouterGate(files []RouterConfigFile, read func(path string) ([]byte
 		seen[key] = true
 		data, err := read(f.Path)
 		if err != nil {
+			return domain.RouterGate{}, fmt.Errorf("--router-config %s: %w", f.Path, err)
+		}
+		what, holds := eppConfigKind, isEPPConfig
+		if f.Coordinator {
+			what, holds = "coordinator configuration", isCoordinatorConfig
+		}
+		if data, err = fromConfigMap(data, what, holds); err != nil {
 			return domain.RouterGate{}, fmt.Errorf("--router-config %s: %w", f.Path, err)
 		}
 		if f.Coordinator {
@@ -544,7 +552,9 @@ func (o RouterGateOverrides) Apply(g domain.RouterGate) domain.RouterGate {
 		if out.EPP(role) == nil && out.EPP(domain.RolePrefill) != nil {
 			role = domain.RolePrefill
 		}
-		s := gateStage(epp(role), domain.DetectorUtilization, domain.RoleDecode)
+		// The utilization detector that holds prefill: the one flow control
+		// prices (domain.RouterGate.FlowControlRead).
+		s := gateStage(epp(role), domain.DetectorUtilization, domain.RolePrefill)
 		if o.Threshold > 0 {
 			s.Cap = provided(o.Threshold, "--gate-threshold")
 		}
