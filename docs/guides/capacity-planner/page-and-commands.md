@@ -170,6 +170,9 @@ planner's own terms:
   the router's histogram buckets are wide, it is read at the bucket's top, or
   lower where the measured mean proves it, flagged
   `MeanBoundedTPOTPercentile`; p90 and p99 in one wide bucket read the same.
+  A percentile under the p90 that reads the p90's own ratio off the same wide
+  bucket is priced at that ratio, a bound and not the percentile, flagged
+  `P90BoundedTPOTPercentile`.
   The ratio is the median window's plus a margin; from 6 windows or fewer, in
   all or in one fill band, it is the worst window, and the CLI says so.
   Finer router TPOT buckets give a firmer figure. On a decode variant whose

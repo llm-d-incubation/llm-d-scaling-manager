@@ -159,6 +159,12 @@ const (
 	// the true percentile, and different for percentiles that share the
 	// bucket where the mean allows it. It comes with CoarseTPOTBucket.
 	MeanBoundedTPOTPercentile Flag = "MeanBoundedTPOTPercentile"
+	// P90BoundedTPOTPercentile is a percentile under the p90 whose R_q a
+	// coarse bucket reads as the p90's own: the histogram cannot tell the
+	// two apart, so it is priced at the p90's R_q, its safe edge, never
+	// below the true percentile (which is never above the p90) and likely
+	// above it. It comes with CoarseTPOTBucket.
+	P90BoundedTPOTPercentile Flag = "P90BoundedTPOTPercentile"
 	// GlobalTPOTRatio is a percentile TPOT priced at a fill whose bucket of
 	// R_q by fill held fewer than MinFillRatioWindows windows: the global
 	// R_q stood in for the bucket's own.

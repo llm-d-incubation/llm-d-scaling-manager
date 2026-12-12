@@ -160,6 +160,7 @@ var notOnTheTTFTPath = map[string]string{
 	"ExtrapolatedBelowFloor":        "TPOT: the floor by running count is read only by the planner's TPOT figure",
 	"GlobalTPOTRatio":               "TPOT",
 	"MeanBoundedTPOTPercentile":     "TPOT",
+	"P90BoundedTPOTPercentile":      "TPOT",
 	"HeldLine":                      "decode line",
 	"LineNearGate":                  "decode line",
 	"TierUnstable":                  "decode line",

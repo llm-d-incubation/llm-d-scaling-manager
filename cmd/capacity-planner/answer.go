@@ -1411,16 +1411,18 @@ func (f *answerFlags) tpotRatioFor(st *learnreplay.State, q float64) (whatif.TPO
 	// the p90's own R_q, the histogram cannot tell the two apart, and the
 	// p90's ratio is not a lower percentile's. On a live window the p50,
 	// p90 and p95 all read the router's 10-15 ms bucket's edge, and the
-	// planner priced a median 35% over the mean.
+	// planner priced a median 35% over the mean, unflagged. It is answered
+	// at its safe edge, the p90's R_q (a percentile under the p90 is never
+	// above it), with the figure's band, and flagged
+	// P90BoundedTPOTPercentile, so it reads as the bound it is, never as a
+	// median: always answer, never no figure.
 	engine := f.engineTPOT
 	r90, _, refused90 := f.tpotRatioRead(st, ratioReferenceQ)
 	f.engineTPOT = engine
 	if refused90 != nil || r90.Value != r.Value {
 		return r, flags, refused
 	}
-	return whatif.TPOTRatio{}, nil, &whatif.Unanswerable{Reason: whatif.TPOTBucketTooWide, Flags: slices.Clone(flags),
-		Detail: fmt.Sprintf("the TPOT histogram reads the p%g's R_q as the p90's, %.3g, off the same coarse bucket: it cannot tell the two apart, "+
-			"and the p90's ratio is not a lower percentile's; ask for the mean or the p90, or pass --assume-tpot-ratio for a flagged answer", q*100, r.Value)}
+	return r, append(slices.Clone(flags), whatif.P90BoundedTPOTPercentile), nil
 }
 
 // ratioReferenceQ is the percentile a lower one's R_q must be told apart
