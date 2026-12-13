@@ -156,6 +156,11 @@ type answerFlags struct {
 	// whole prompt inputTokens; 0 none. No flag sets it, and it is priced
 	// only with slo.SwitchTTFTPrefixAttention on (stepComputedPrompt).
 	prefillComputed float64
+	// promptMissScale is a stated hit's move off a day plan bucket's own,
+	// as a ratio of misses (whatifapi.Knobs.PromptMissScale): the prompt
+	// netted from the read one is priced that many times as long
+	// (prefillShape). 0 or 1 moves none; no flag sets it.
+	promptMissScale float64
 	// assumeA is --assume-a, a TTFT flag (ttft.go).
 	assumeA time.Duration
 	// assumeTransferBase is --assume-transfer-base, a TTFT flag (ttft.go,

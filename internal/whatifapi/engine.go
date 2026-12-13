@@ -234,6 +234,11 @@ type Knobs struct {
 	// it: that hit nets the decode variant's prompt too, with the switch off
 	// as on.
 	PrefillComputedTokens float64
+	// PromptMissScale is a stated prefix hit's move off a bucket's own, as
+	// a ratio of misses, (1 - stated) / (1 - the bucket's): the prompt the
+	// bucket's prefill pods compute a request is priced that many times as
+	// long, netted as the bucket's is (statedAtBucket). 0 or 1 moves none.
+	PromptMissScale float64
 	// CachedTokenCost is phi, the cost of a cached prompt token, priced in
 	// place of the one the pricer fitted (CachedTokenCost); nil is the
 	// pricer's own. It moves a figure only where the replay turned

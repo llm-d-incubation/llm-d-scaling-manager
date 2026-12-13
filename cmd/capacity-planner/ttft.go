@@ -1092,6 +1092,13 @@ func (f *answerFlags) prefillShape(pf *pricedFleet, ps *learnreplay.PrefillState
 	switch {
 	case f.set["assume-input-tokens"]:
 		p.PromptTokens, p.PromptHitRate = pf.effectivePrompt(f.inputTokens)
+		if s := f.promptMissScale; s > 0 && s != 1 && f.inputTokens > 0 {
+			// A hit moved off the bucket's: what the netting leaves
+			// computed scales by the ratio of misses.
+			p.PromptTokens = min(p.PromptTokens*s, f.inputTokens)
+			p.PromptHitRate = max(1-(1-p.PromptHitRate)*s, 0)
+			pf.assume("prompt's computed share x%.4g, the stated hit's misses over the bucket's", s)
+		}
 		p.WholePromptTokens = f.inputTokens
 		pf.in.PromptSource = shapeAssumed
 		pf.assume("prompt %s tokens "+f.promptWords(), num(round(p.PromptTokens)))

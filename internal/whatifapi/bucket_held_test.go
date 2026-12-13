@@ -34,6 +34,7 @@ func TestStatedAtBucketKeepsWhatItMeasured(t *testing.T) {
 		read               bool
 		statedHit          *float64
 		wantScale          float64
+		wantMiss           float64
 		wantServedReplicas int
 	}{
 		{name: "the bucket's own output", m: Mix{OutputTokens: 500}, prompt: 10250, output: 512, computed: 1025, served: 6, read: true, wantScale: 1, wantServedReplicas: 4},
@@ -44,8 +45,9 @@ func TestStatedAtBucketKeepsWhatItMeasured(t *testing.T) {
 		{name: "a prompt 1% longer", m: Mix{PromptTokens: 10100}, prompt: 10352.5, output: 512, computed: 1035.25,
 			served: 6 * (10250 + 512) / (10352.5 + 512), read: true, wantScale: 1.01, wantServedReplicas: 4},
 		{name: "a shorter prompt", m: Mix{PromptTokens: 8000}, prompt: 8200, output: 512, computed: 820, served: 6, read: true, wantScale: 0.8, wantServedReplicas: 4},
-		{name: "a higher hit", m: Mix{PromptTokens: 10000, PrefixHitRate: &higher}, prompt: 10250, output: 512, served: 6, statedHit: &higher, wantScale: 1, wantServedReplicas: 4},
-		{name: "a lower hit", m: Mix{PromptTokens: 10000, PrefixHitRate: &lower}, prompt: 10250, output: 512, statedHit: &lower, wantScale: 1},
+		{name: "the bucket's own hit", m: Mix{PromptTokens: 10000, PrefixHitRate: &h}, prompt: 10250, output: 512, computed: 1025, served: 6, read: true, wantScale: 1, wantServedReplicas: 4},
+		{name: "a higher hit", m: Mix{PromptTokens: 10000, PrefixHitRate: &higher}, prompt: 10250, output: 512, computed: 1025 * 0.5, served: 6, read: true, wantScale: 1, wantMiss: 0.5, wantServedReplicas: 4},
+		{name: "a lower hit", m: Mix{PromptTokens: 10000, PrefixHitRate: &lower}, prompt: 10250, output: 512, computed: 1025 * 5, read: true, wantScale: 1, wantMiss: 5},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			k, scale := statedAtBucket(held, c.m, sr)
@@ -53,15 +55,16 @@ func TestStatedAtBucketKeepsWhatItMeasured(t *testing.T) {
 			assert.Equal(t, 1.3, k.TPOTScale, "the TPOT scale holds")
 			assert.Equal(t, 1.6, k.TPOTRatioAnchor, "R_q holds")
 			assert.InDelta(t, c.wantScale, scale, 1e-12, "the prompt's scale")
+			assert.InDelta(t, c.wantMiss, k.PromptMissScale, 1e-12, "the ratio of misses a stated hit moves the computed prompt by")
 			assert.InDelta(t, c.prompt, k.PromptTokens, 1e-9, "the prompt priced")
 			assert.InDelta(t, c.output, k.OutputTokens, 1e-9, "the output priced")
 			assert.InDelta(t, c.computed, k.PrefillComputedTokens, 1e-9, "the computed prompt")
-			assert.Equal(t, c.read, k.PromptTokensRead, "a moved prompt stays a read one; a stated hit nets a stated one")
+			assert.Equal(t, c.read, k.PromptTokensRead, "a moved prompt or hit stays a read one")
 			if c.statedHit != nil {
 				require.NotNil(t, k.PrefixHit)
 				assert.Equal(t, *c.statedHit, *k.PrefixHit)
 			} else {
-				assert.Nil(t, k.PrefixHit, "no hit stated: the bucket's computed share nets the prompt")
+				assert.Nil(t, k.PrefixHit, "the bucket's computed share nets the prompt")
 			}
 			assert.Equal(t, c.wantServedReplicas, k.DecodeServed.Replicas)
 			assert.InDelta(t, c.served, k.DecodeServed.Rate, 1e-9, "the served rate")
@@ -75,6 +78,11 @@ func TestStatedAtBucketKeepsWhatItMeasured(t *testing.T) {
 		assert.Equal(t, 300.0, k.OutputTokens)
 		assert.False(t, k.PromptTokensRead)
 		assert.Zero(t, k.DecodeServed, "carried at lengths the bucket did not read")
+		hit := 0.6
+		k, _ = statedAtBucket(win, Mix{PrefixHitRate: &hit}, dayShapeRead{})
+		require.NotNil(t, k.PrefixHit, "no hit shown to move off: the hit is priced as stated")
+		assert.Equal(t, hit, *k.PrefixHit)
+		assert.Zero(t, k.PromptMissScale)
 	})
 }
 
@@ -84,14 +92,18 @@ func TestScaledPromptsMovesTheBucketsHistograms(t *testing.T) {
 	inf := math.Inf(1)
 	mm := &mainMixture{bucket: true, pooled: whatif.MixtureStep{Prompt: map[float64]float64{1000: 2, inf: 3}, Computed: map[float64]float64{100: 1, inf: 3}}}
 	m := &experimentalModels{ttft: mm}
-	got := scaledPrompts(m, 1.5)
+	got := scaledPrompts(m, 1.5, 0)
 	require.NotSame(t, m, got)
 	assert.Equal(t, map[float64]float64{1500: 2, inf: 3}, got.ttft.pooled.Prompt)
 	assert.Equal(t, map[float64]float64{150: 1, inf: 3}, got.ttft.pooled.Computed)
 	assert.Equal(t, map[float64]float64{1000: 2, inf: 3}, mm.pooled.Prompt, "the bucket's own copy is not moved")
-	assert.Same(t, m, scaledPrompts(m, 1), "scale 1 moves nothing")
+	assert.Same(t, m, scaledPrompts(m, 1, 0), "scale 1 moves nothing")
+	assert.Same(t, m, scaledPrompts(m, 1, 1), "a ratio of misses of 1 moves nothing")
+	hit := scaledPrompts(m, 1, 0.5)
+	assert.Equal(t, map[float64]float64{1000: 2, inf: 3}, hit.ttft.pooled.Prompt, "a hit moves no whole prompt")
+	assert.Equal(t, map[float64]float64{50: 1, inf: 3}, hit.ttft.pooled.Computed, "a hit moves the computed prompts by the ratio of misses")
 	window := &experimentalModels{ttft: &mainMixture{pooled: mm.pooled}}
-	assert.Same(t, window, scaledPrompts(window, 1.5), "the window's model prices its own shape")
+	assert.Same(t, window, scaledPrompts(window, 1.5, 0.5), "the window's model prices its own shape")
 }
 
 // A bucket's mix names the step of the day plan it is one of: a plan of

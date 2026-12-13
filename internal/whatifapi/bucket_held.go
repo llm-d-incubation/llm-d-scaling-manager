@@ -153,8 +153,17 @@ func (q *dayQuestion) bucketHeld(k Knobs, samples []SeriesSample, lat map[time.T
 // bucket priced at the window's shape (no DayShape length) shows the
 // window's lengths, and a length stated there is priced as stated.
 //
-// A stated hit is priced as a stated one is: it nets the whole prompt, no
-// computed prompt read beside it. The TTFT anchor carries the shape it was
+// A stated hit is a move off the hit the bucket shows (its DayShape's, the
+// slider's start), as a length is: the prompt the bucket's prefill pods
+// compute scales by the ratio of misses, (1 - h) / (1 - h0)
+// (Knobs.PromptMissScale), and the prompt stays a read one, netted as the
+// bucket's is. At the bucket's own hit it prices the bucket exactly.
+// Stated in place of the bucket's, it netted the whole prompt by the decode
+// rows' hit, not the prefill pods' computed share the bucket was priced at:
+// on a live P/D bucket the first touch of the slider, at the bucket's own
+// hit, moved the fleet's limit 6% and handed the TTFT to another model. A
+// bucket with no read prompt, or no hit shown, prices a stated hit as
+// stated: it nets the whole prompt. The TTFT anchor carries the shape it was
 // measured at and widens with the work moved off it, and decode's TPOT
 // scale and R_q are ratios to the line: both hold. The served rate is a
 // rate the fleet carried at the bucket's work a request. A longer output
@@ -184,9 +193,21 @@ func statedAtBucket(k Knobs, m Mix, sr dayShapeRead) (Knobs, float64) {
 	}
 	lowerHit := false
 	if h := m.PrefixHitRate; h != nil {
-		lowerHit = sr.shape.PrefixHitRate == nil || *h < *sr.shape.PrefixHitRate
-		k.PromptTokensRead, k.PrefixHitRead, k.PrefillComputedTokens = false, false, 0
-		k.PrefixHit = ptr(*h)
+		h0 := sr.shape.PrefixHitRate
+		lowerHit = h0 == nil || *h < *h0
+		if h0 != nil && *h0 >= 0 && *h0 < 1 && k.PromptTokensRead {
+			// A move off the hit the bucket shows: its computed prompt
+			// scaled by the ratio of misses, still netted as the bucket's.
+			miss := (1 - *h) / (1 - *h0)
+			k.PrefillComputedTokens = min(k.PrefillComputedTokens*miss, k.PromptTokens)
+			k.PromptMissScale = 0
+			if miss != 1 {
+				k.PromptMissScale = miss
+			}
+		} else {
+			k.PromptTokensRead, k.PrefixHitRead, k.PrefillComputedTokens = false, false, 0
+			k.PrefixHit = ptr(*h)
+		}
 	}
 	k.DecodeServed = servedAtLengths(k.DecodeServed, p0, o0, k.PromptTokens, k.OutputTokens, lowerHit)
 	return k, scale
@@ -216,17 +237,22 @@ func servedAtLengths(s whatif.ServedRate, p0, o0, p1, o1 float64, lowerHit bool)
 }
 
 // scaledPrompts is m with the TTFT model at a bucket's histograms drawing
-// every prompt, and every computed prompt, scale times as long: a prompt
-// moved off the bucket's by a ratio, its spread and its prefix reuse kept
-// (statedAtBucket). m is returned as it is at scale 1, or where its TTFT
-// model is not a bucket's (it prices the source's own shape and steps
-// aside at a stated one).
-func scaledPrompts(m *experimentalModels, scale float64) *experimentalModels {
-	if m == nil || scale == 1 || m.ttft == nil || !m.ttft.bucket {
+// every prompt scale times as long, and every computed prompt scale times
+// miss times as long: a prompt moved off the bucket's by a ratio, its
+// spread and its prefix reuse kept, and a hit moved off the bucket's by a
+// ratio of misses (statedAtBucket, Knobs.PromptMissScale; 0 is 1). m is
+// returned as it is where neither moves, or where its TTFT model is not a
+// bucket's (it prices the source's own shape and steps aside at a stated
+// one).
+func scaledPrompts(m *experimentalModels, scale, miss float64) *experimentalModels {
+	if miss == 0 {
+		miss = 1
+	}
+	if m == nil || (scale == 1 && miss == 1) || m.ttft == nil || !m.ttft.bucket {
 		return m
 	}
 	c := *m.ttft
-	c.pooled.Prompt, c.pooled.Computed = scaledHistogram(c.pooled.Prompt, scale), scaledHistogram(c.pooled.Computed, scale)
+	c.pooled.Prompt, c.pooled.Computed = scaledHistogram(c.pooled.Prompt, scale), scaledHistogram(c.pooled.Computed, scale*miss)
 	c.prices, c.atTarget = map[mixturePriceKey]mixturePrice{}, map[mixturePriceKey]mixturePrice{}
 	return &experimentalModels{ttft: &c, tpot: m.tpot}
 }
@@ -318,7 +344,7 @@ func (e *inputsEntry) heldBucket(sc Scenario, k Knobs, start time.Time, step tim
 	scale, priced := 1.0, sr.models
 	if stated {
 		held, scale = statedAtBucket(held, sc.Mix, sr)
-		priced = scaledPrompts(sr.models, scale)
+		priced = scaledPrompts(sr.models, scale, held.PromptMissScale)
 	}
 	// The models at a bucket's shape draw from the histograms around that
 	// bucket: they are named by it, and by the scale its prompts moved by.
@@ -327,6 +353,9 @@ func (e *inputsEntry) heldBucket(sc Scenario, k Knobs, start time.Time, step tim
 		key = "models at the bucket " + b.start.Format(time.RFC3339)
 		if priced != sr.models {
 			key += " prompts x" + strconv.FormatFloat(scale, 'g', -1, 64)
+			if held.PromptMissScale != 0 {
+				key += " misses x" + strconv.FormatFloat(held.PromptMissScale, 'g', -1, 64)
+			}
 		}
 	}
 	return held, priced, key, b, nil

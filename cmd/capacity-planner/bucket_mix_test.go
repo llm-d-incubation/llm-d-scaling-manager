@@ -242,7 +242,13 @@ func TestServe_BucketMixKeepsWhatItMeasuredAtStatedLengths(t *testing.T) {
 			return m
 		}
 		alone := price(f, rate, withMix())
-		for _, mix := range []map[string]any{withMix("outputTokens", so), withMix("promptTokens", sp), withMix("promptTokens", sp, "outputTokens", so)} {
+		own := []map[string]any{withMix("outputTokens", so), withMix("promptTokens", sp), withMix("promptTokens", sp, "outputTokens", so)}
+		if s.PrefixHitRate != nil {
+			// The hit slider's start: the bucket's own hit, as the page
+			// sends it after a touch, with the prompt.
+			own = append(own, withMix("prefixHitRate", *s.PrefixHitRate), withMix("promptTokens", sp, "prefixHitRate", *s.PrefixHitRate))
+		}
+		for _, mix := range own {
 			p := price(f, rate, mix)
 			assert.True(t, relNear(p.ttft, alone.ttft, 1e-9) && relNear(p.tpot, alone.tpot, 1e-9) && relNear(p.limit, alone.limit, 1e-9),
 				"bucket %s: %v, the lengths it shows, prices %+v; the bucket alone %+v", bk.Start, mix, p, alone)
@@ -259,6 +265,18 @@ func TestServe_BucketMixKeepsWhatItMeasuredAtStatedLengths(t *testing.T) {
 			"bucket %s: a prompt 1%% either side moves the TTFT from %g to %g and %g: a step, not a nudge", bk.Start, alone.ttft, lo.ttft, hi.ttft)
 		t.Logf("bucket %s: TTFT %.12g; output -0.5 %.12g, +0.5 %.12g (of %.4g tokens); prompt -1%% %.12g, +1%% %.12g",
 			bk.Start, alone.ttft, down.ttft, up.ttft, so, lo.ttft, hi.ttft)
+		if h0 := s.PrefixHitRate; h0 != nil {
+			// A hit 1e-4 either side of the bucket's moves the figures by a
+			// nudge, not a step.
+			for _, d := range []float64{-1e-4, 1e-4} {
+				if *h0+d < 0 || *h0+d >= 1 {
+					continue
+				}
+				p := price(f, rate, withMix("promptTokens", sp, "prefixHitRate", *h0+d))
+				assert.True(t, relNear(p.ttft, alone.ttft, 0.005) && relNear(p.limit, alone.limit, 0.005),
+					"bucket %s: a hit %g off the bucket's %g prices %+v; the bucket alone %+v", bk.Start, d, *h0, p, alone)
+			}
+		}
 		// At or under the bucket's own: no more work a request than it carried.
 		o := math.Max(1, math.Floor(*s.OutputTokens))
 		base := price(f, rate, map[string]any{"bucket": bk.Start})
