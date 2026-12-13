@@ -1237,6 +1237,10 @@ dayPlan.buckets[].sizedFor string
 dayPlan.buckets[].sizedRate number
 dayPlan.buckets[].start string
 dayPlan.buckets[].status string
+dayPlan.buckets[].tpotFloor object
+dayPlan.buckets[].tpotFloor.floor number
+dayPlan.buckets[].tpotFloor.target number
+dayPlan.buckets[].tpotFloor.words string
 dayPlan.buckets[].tpotScaled object
 dayPlan.buckets[].tpotScaled.decode number
 dayPlan.buckets[].tpotScaled.measured number

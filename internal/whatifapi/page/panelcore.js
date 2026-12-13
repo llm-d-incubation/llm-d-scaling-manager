@@ -414,7 +414,8 @@ function panelLive(day, bt, win) {
       ctlFrom: own ? "own" : rep ? "replayed" : "", warmUp: !!(rep && b.controllerReplayedWarmUp),
       ctlLat: {ttft: l.ttft || null, tpot: l.tpot || null}, planner: b.needed || null, verdict: b.verdict || "",
       sizedBy: c.sizedBy || null, paths: c.paths || null, measuredTTFT: b.measuredTTFT != null ? b.measuredTTFT : null,
-      start: b.start || null, sizedRate: b.sizedRate != null ? b.sizedRate : null, sizedFor: b.sizedFor || ""};
+      start: b.start || null, sizedRate: b.sizedRate != null ? b.sizedRate : null, sizedFor: b.sizedFor || "",
+      tpotFloor: b.tpotFloor || null};
     const ok = x => x != null && isFinite(x);
     row.lI = ok(lam) && ok(I) ? lam * I : null;
     row.C = ok(row.lI) && ok(h) ? row.lI * h : null;
@@ -914,6 +915,14 @@ function panelEqualNotes(r, role) {
 // chart offers, hidden ones too (hidden says so), with its value there, and
 // which counts are the same. chart is "rep" (of role) or "lat" (of kind,
 // at stat).
+// panelTPOTFloorWords is, where a bucket's TPOT target is within the
+// measurement error under the lowest TPOT measured (the day plan's
+// tpotFloor), that in plain words: the floor priced against the target,
+// and that the target is not met as priced. "" otherwise.
+function panelTPOTFloorWords(bucket) {
+  return bucket && bucket.tpotFloor && bucket.tpotFloor.words ? bucket.tpotFloor.words : "";
+}
+
 function panelTooltip(live, t, o) {
   const bucket = panelNearest(live.traffic, t);
   const step = panelNearest(live.latency, t);
@@ -930,12 +939,14 @@ function panelTooltip(live, t, o) {
     }
     const notes = panelEqualNotes(bucket, o.role);
     if (bucket && bucket.warmUp) notes.push(PANEL_WARMUP_NOTE);
+    if (o.role === "decode" && panelTPOTFloorWords(bucket)) notes.push("planner's decode: " + panelTPOTFloorWords(bucket));
     return {t: bucket ? bucket.t : t, items, notes};
   }
   const lines = panelLatLines(live, o.kind, o.stat, all, o.at);
   const shownLines = panelLatLines(live, o.kind, o.stat, o.state, o.at);
   const notes = panelEqualNotes(bucket, "fleet");
   if (bucket && bucket.warmUp) notes.push(PANEL_WARMUP_NOTE);
+  if (o.kind === "tpot" && panelTPOTFloorWords(bucket)) notes.push(panelTPOTFloorWords(bucket));
   const priced = panelAtRateNote(o.at, bucket);
   if (priced) notes.push(priced);
   for (const l of panelLinesOffered(live, "lat")) {

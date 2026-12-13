@@ -697,7 +697,8 @@ function pvKpis(live, slo, ctx, grid, hasPrefill, atFigs) {
     const has = at ? panelCounts(at.provided, role) : null, wants = at ? panelCounts(at.suggested, role) : null;
     cards.push({label: role[0].toUpperCase() + role.slice(1) + " replicas", value: has == null ? "-" : String(has),
       after: "→ " + (wants == null ? "none" : (at.suggested.atLeast ? "≥ " : "") + wants),
-      note: pvServingWords(at, role) + "running → planned" + when + " · " + panelControllerSource(live, pvSourceKind())});
+      note: pvServingWords(at, role) + "running → planned" + when + " · " + panelControllerSource(live, pvSourceKind()) +
+        (role === "decode" && panelTPOTFloorWords(at) ? " · planner's decode: " + panelTPOTFloorWords(at) : "")});
   }
   const prow = grid && grid.rows ? grid.rows.find(r => r.cand.labels.includes("provided") && r.plan) : null;
   if (prow && at) {
@@ -993,7 +994,8 @@ function pvPlannerVsController(live, roles) {
   if (at) {
     return roles.map(role => {
       const c = panelCounts(at.controller, role), p = panelCounts(at.planner, role);
-      const pl = p == null ? null : (at.planner.atLeast ? "≥ " : "") + p;
+      const floor = role === "decode" && p != null ? panelTPOTFloorWords(at) : "";
+      const pl = p == null ? null : (at.planner.atLeast ? "≥ " : "") + p + (floor ? " (" + floor + ")" : "");
       if (c != null && p != null) return `${role}: controller ${c}, planner ${pl}`;
       if (c == null && p == null) return `${role}: neither the controller nor the planner sized it at this bucket`;
       if (p == null) return `${role}: controller ${c}; the planner reads no ${role} limit at this SLO, so it sizes no ${role} count`;
@@ -1005,12 +1007,13 @@ function pvPlannerVsController(live, roles) {
     for (let i = live.traffic.length - 1; i >= 0; i--) {
       const r = live.traffic[i], c = panelCounts(r.controller, role), p = panelCounts(r.planner, role);
       if (ctl == null && c != null) ctl = {n: c, t: r.t};
-      if (pl == null && p != null) pl = {n: p, atLeast: !!r.planner.atLeast, t: r.t};
-      if (c != null && p != null) return `${role}: controller ${c}, planner ${(r.planner.atLeast ? "≥ " : "") + p}`;
+      const floor = role === "decode" && p != null && panelTPOTFloorWords(r) ? " (" + panelTPOTFloorWords(r) + ")" : "";
+      if (pl == null && p != null) pl = {n: p, atLeast: !!r.planner.atLeast, t: r.t, floor};
+      if (c != null && p != null) return `${role}: controller ${c}, planner ${(r.planner.atLeast ? "≥ " : "") + p}${floor}`;
     }
     if (ctl == null && pl == null) return `${role}: neither the controller nor the planner sized it in this window`;
     if (pl == null) return `${role}: controller ${ctl.n}; the planner reads no ${role} limit at this SLO in this window, so it sizes no ${role} count`;
-    return `${role}: planner ${(pl.atLeast ? "≥ " : "") + pl.n}; the controller published no ${role} count in this window`;
+    return `${role}: planner ${(pl.atLeast ? "≥ " : "") + pl.n}${pl.floor}; the controller published no ${role} count in this window`;
   }).join("; ");
 }
 

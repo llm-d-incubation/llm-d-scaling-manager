@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -73,6 +74,12 @@ type stubResolver struct {
 	// meet, the sequences a replica holds there raising the floor.
 	tpotFloor      whatif.Reason
 	tpotFloorUnder int
+	// tpotUnderFloor, when set, flags decode's TPOT rate with it
+	// (whatif.TargetWithinFloorError) and sets its Basis.Floor to
+	// tpotFloorAt seconds: a target under the floor the decode line was
+	// measured at, within the line's error.
+	tpotUnderFloor whatif.Flag
+	tpotFloorAt    float64
 	// decodeBand, when set, is the band of decode's knee: the cap's knee
 	// reads its lower edge (curveSet.capKnee).
 	decodeBand *whatif.Interval
@@ -341,6 +348,11 @@ func (f *stubFleet) PlainLimits(ttftSeconds, tpotSeconds, headroom float64) (dec
 	}
 	if tpotSeconds > 0 && f.r.tpotFloor != "" && f.k.Decode < f.r.tpotFloorUnder {
 		decode = whatif.Unanswerable{Reason: f.r.tpotFloor, Detail: fmt.Sprintf("stub: the TPOT target is at the floor at %d decode replicas", f.k.Decode)}
+	}
+	if a, ok := decode.(whatif.Answer); ok && tpotSeconds > 0 && f.r.tpotUnderFloor != "" {
+		a.Flags = append(slices.Clone(a.Flags), f.r.tpotUnderFloor)
+		a.Basis.Floor = f.r.tpotFloorAt
+		decode = a
 	}
 	if f.r.pinnedLine {
 		// With a TPOT target or none: the line prices neither TPOT nor the

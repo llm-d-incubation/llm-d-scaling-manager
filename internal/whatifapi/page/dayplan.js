@@ -362,6 +362,7 @@ function dayTip(plan, b) {
   if (b.sizedRate != null) row("sized for", dayFmt(b.sizedRate) + " r/s (" + b.sizedFor + ")");
   row("requests", b.requests ? b.requests.toFixed(0) : "0");
   if (b.needed) row("needed", dayNeededText(b.needed, dayIsAgg(plan)));
+  if (b.tpotFloor && b.tpotFloor.words) row("TPOT target", b.tpotFloor.words);
   if (b.actual) row("had", dayIsAgg(plan) ? `${b.actual.decode} pods` : `${b.actual.prefill} prefill, ${b.actual.decode} decode`);
   if (b.notServing) row("asked, not serving", `${b.notServing.prefill} prefill, ${b.notServing.decode} decode`);
   if (b.settled) row("settled fleet", (dayIsAgg(plan) ? `${b.settled.decode} pods` : `${b.settled.prefill} prefill, ${b.settled.decode} decode`) +
@@ -482,6 +483,14 @@ function daySummaryText(plan) {
   if (c.measuredTTFT && plan.ttft && c.measuredTTFTOver) {
     out.push(`SLO risk: measured TTFT ${plan.ttft.statistic} was over ${dayFmt(plan.ttft.target)} s in ` +
       (c.measuredTTFTOver === c.measuredTTFT ? "every interval measured" : `${c.measuredTTFTOver} of ${c.measuredTTFT} intervals`) + dayUnpricedWords(plan) + ".");
+  }
+  // Buckets whose TPOT target is within the measurement error under the
+  // lowest TPOT measured are not met as priced: said before the need,
+  // never left to a flag name in a tooltip.
+  const floored = (plan.buckets || []).filter(b => b.tpotFloor && b.tpotFloor.words);
+  if (floored.length) {
+    out.push(`TPOT target not met as priced in ${floored.length} bucket(s): the target is within the measurement error under the lowest TPOT measured. ` +
+      `For example: ${floored[0].tpotFloor.words}`);
   }
   if (s.peakNeeded && agg) {
     // One count, the pods': none of the P/D fleet's prefill lines apply.

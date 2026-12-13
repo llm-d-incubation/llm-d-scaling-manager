@@ -119,7 +119,7 @@ const FLAG_WORDS = {
   ExtrapolatedFill: ["The fill is above the highest fill the ITL line was read at: extrapolated.", "readings at higher load"],
   ExtrapolatedBelowFloor: ["Each replica runs fewer sequences than any reading of the floor below the band ran: the figure is held to that floor extended down to this count, an extrapolation.", "readings at this light a load"],
   AtTPOTFloor: ["At its floor: more decode pods do not lower TPOT at this load. Each pod already runs at the lowest step time its readings show for this many sequences.", "nothing: a property of the model at this load"],
-  TargetWithinFloorError: ["The TPOT target is under the decode floor by less than the ITL line's own error: the two cannot be told apart, so the rate is the most the pods carry at that floor, and the TPOT there is the floor, up to that error above the target.", "a target above the floor, or readings at fewer sequences a pod"],
+  TargetWithinFloorError: ["The TPOT target is under the lowest TPOT measured by less than the ITL line's own error: the two cannot be told apart. The rate is read between that floor and the floor extended below the loads it was measured at, so the decode it sizes can run at the floor, above the target: the target is not met as priced.", "a target at or above the floor, or readings at fewer sequences a pod"],
   AssumedShape: ["Priced at a prompt or output length you set, not the measured one.", "price at the current mix"],
   ExtrapolatedShape: ["The request shape is outside the prompt and output lengths the source saw: the figures extrapolate the learned lines past the traffic they were fitted on.", "a source that served this shape"],
   DecodeOnly: ["The prefill side is not priced: the report judged decode alone, gives no fleet rate at the SLO, and never calls the fleet over-provisioned.", "a learned or assumed prefill speed (--assume-vp)"],
@@ -2088,7 +2088,8 @@ function renderTPOT() {
   const A = val(t.atRate.figure), B = val(t.atTarget.rate);
   const aSide = "right";
   if (A != null) dots.push({x: rate, y: A, cls: "c-mix", label: `${fmtSec(A)} at ${fmtRate(rate)}`, below: true, side: aSide});
-  if (B != null) dots.push({x: B, y: t.target, cls: "c-mix", filled: true, label: `${fmtRate(B)} meets it${aboveCap(p, B)}`, side: aSide === "left" ? "right" : "left"});
+  const floorWords = tpotFloorWords(t.atTarget.rate, t.target);
+  if (B != null) dots.push({x: B, y: t.target, cls: "c-mix", filled: true, label: `${fmtRate(B)} ${floorWords ? "at the floor, above it" : "meets it"}${aboveCap(p, B)}`, side: aSide === "left" ? "right" : "left"});
   const belowFloor = t.atTarget.rate.refused && t.atTarget.rate.refused.reason === "TargetBelowFloor";
   const markers = [];
   if (knee != null) markers.push({x: knee, label: "decode limit"});
@@ -2105,7 +2106,21 @@ function renderTPOT() {
     `<div>Filled circle, the rate at ${fmtSec(t.target)}: <b>${figText(t.atTarget.rate, fmtRate)}${dagger(t.atTarget.rate)}</b>${esc(aboveCap(p, val(t.atTarget.rate)))}` +
     (u != null ? ` (TPOT alone would allow ${fmtRate(u)})` : "") +
     (t.atTarget.rate.refused ? " " + esc(plainReasonWord(t.atTarget.rate.refused)) : "") + ` ${flagChips(t.atTarget.rate)}</div>` +
+    (floorWords ? `<div class="warn">${esc(floorWords)}</div>` : "") +
     `<div>Floor: ${figText(t.floor, fmtSec)}</div>`;
+}
+
+// tpotFloorWords is, where a rate at a TPOT target is under the measured
+// floor within the line's error (TargetWithinFloorError), that in plain
+// words: the floor (floorAtCount) priced against the target, and that the
+// target is not met as priced. "" otherwise. The day plan's buckets say
+// the same (tpotFloor.words).
+function tpotFloorWords(f, target) {
+  const flags = (f && f.flags) || [];
+  if (!flags.includes("TargetWithinFloorError")) return "";
+  const ms = v => v != null && v > 0 ? (1000 * v).toFixed(2) + " ms" : "unknown";
+  const floor = f.floorAtCount != null ? f.floorAtCount : f.floor;
+  return `Within the measurement error of the lowest TPOT seen: ${ms(floor)} priced vs ${ms(target)} target. The target is not met as priced.`;
 }
 
 // legend names every series and the guides, so that no line is told by its

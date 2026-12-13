@@ -557,6 +557,11 @@ type DayBucket struct {
 	// TPOTScaled is, on a bucket flagged FlagTPOTScaled, the scale decode's
 	// steps were held to and where it was solved; absent otherwise.
 	TPOTScaled *TPOTScaled `json:"tpotScaled,omitempty"`
+	// TPOTFloor is, where the TPOT target is under the lowest TPOT the
+	// needed decode was measured to run at, that floor against the target
+	// and the same in plain words: Needed is sized at the floor, and does
+	// not meet the target as priced. Absent otherwise.
+	TPOTFloor *DayTPOTFloor `json:"tpotFloor,omitempty"`
 	// Trust is what the source's self-check says of Verdict, as a
 	// report's verdict's: "not trusted: ..." when the verdict rests on
 	// figures it found inconsistent (the day plan then exits
@@ -1859,6 +1864,7 @@ func (q *dayQuestion) sizeBucket(ctx context.Context, g *dayGroup, db *DayBucket
 		}
 		db.Status, db.Needed, db.Limit = BucketSized, &DayNeeded{Decode: d, AtLeast: true}, &lim
 		db.Flags = appendNew(db.Flags, lim.Flags...)
+		q.markTPOTFloor(db, g.limits[d], g.z.sc.TPOT != nil)
 		return q.hadVerdict(ctx, g, db, rate)
 	}
 	z := g.z
@@ -1896,6 +1902,7 @@ func (q *dayQuestion) sizeBucket(ctx context.Context, g *dayGroup, db *DayBucket
 	lim.Extrapolated = z.seen[n].extrapolated
 	db.Status, db.Needed, db.Limit = BucketSized, &DayNeeded{Prefill: &p, Decode: n.Decode}, &lim
 	db.Flags = appendNew(db.Flags, lim.Flags...)
+	q.markTPOTFloor(db, z.seen[n].decode, z.sc.TPOT != nil)
 	return q.hadVerdict(ctx, g, db, rate)
 }
 

@@ -221,6 +221,18 @@ try {
   check("a scaled bucket's tip says the scale and the count", !!scaledRow && scaledRow[1] ===
     "decode steps priced 0.82 times the line's, so 10 decode replicas read the mean TPOT measured here, 10.9 ms", JSON.stringify(scaledRow));
   check("an unscaled bucket's tip says nothing of it", !dayTip(missed, mb).rows.some(r => r[0] === "TPOT held to measured"));
+  // A bucket whose TPOT target is within the error under the lowest TPOT
+  // measured (DayBucket.tpotFloor), says so in its tip and in the summary, in words,
+  // with the TPOT priced against the target: never one raw flag among many.
+  const words = "Within the measurement error of the lowest TPOT seen: 11.07 ms priced vs 10.70 ms target. The target is not met as priced.";
+  const flooredB = Object.assign(copy(mb), {tpotFloor: {target: 0.0107, floor: 0.01107, words}});
+  const floored = Object.assign(copy(missed), {buckets: [flooredB]});
+  check("a bucket at the TPOT floor says so in its tip", dayTip(floored, flooredB).rows.some(r => r[0] === "TPOT target" && r[1] === words),
+    JSON.stringify(dayTip(floored, flooredB).rows));
+  check("the summary says the TPOT target is not met as priced", daySummaryText(floored).some(l => l.startsWith("TPOT target not met as priced in 1 bucket(s)") && l.includes(words)),
+    daySummaryText(floored).join(" | "));
+  check("a bucket off the floor says nothing of it", !dayTip(missed, mb).rows.some(r => r[0] === "TPOT target") &&
+    !daySummaryText(missed).some(l => l.startsWith("TPOT target not met")));
   check("a whole fleet's over withheld on a measured TTFT miss says so", dayTip(missed, mb).rows.some(r => r[0] === "verdict" && r[1] === "not judged: measured TTFT over target"));
   check("the summary leads with the measured TTFT misses, as risk", /^SLO risk: measured TTFT p95 was over 0\.19 s in every interval measured \(prefill not sized\)\.$/.test(daySummaryText(half)[0]),
     daySummaryText(half).join(" | "));

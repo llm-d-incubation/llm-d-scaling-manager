@@ -48,6 +48,7 @@ and under **Inputs**; the API puts it in `refused`.
 | `KVBelowContext` | One decode engine rank's KV cache holds fewer tokens than its `--max-model-len`. vLLM does not start such an engine, so the recording is not of one that serves: a simulator, or a context window or a KV capacity read wrong. The detail names both figures. Models with sliding-window or hybrid layers, and a model whose config was not read, are not checked. | Record an engine that runs, or check the `--max-model-len` the engine arguments state against the KV cache the engine reports. |
 | `NoTPOTHistogram` | A TPOT percentile asked with no ratio R_q of percentile to mean. | Type an assumed ratio (**TPOT percentile**, API `assume.tpotRatio`), or ask for the mean. |
 | `TargetBelowFloor` | The target is under what any number of replicas reaches. | Raise the target. More replicas do not help. |
+| `TargetWithinFloorError` (flag) | The TPOT target is under the lowest TPOT decode was measured to reach, by less than the ITL line's own error: the decode sized can run at that floor, and the target is not met as priced. See [A TPOT target under the lowest TPOT measured](#a-tpot-target-under-the-lowest-tpot-measured). | Raise the TPOT target to the floor. |
 | `TargetNearFloor` | The TPOT target is above the decode line's floor by less than the line's own error against its readings. The fill that meets it cannot be read: a little error in the line would move the answer several times over. The controller refuses the same target and keeps its k1/k2 capacity (`boundBy=target-near-floor`). | Raise the TPOT target, or record a window where decode ran at more than one load. |
 | `DecodeTTFTUnderLoad` | Decode has no ITL line, so TTFT uses the decode engine's measured TTFT. That TTFT was measured while requests waited on decode capacity, so it is a queue, not a floor. | For a recording, answer at the cycle the message names: the **Cycle** box (API `source.cycle`). For a Prometheus window, end the window at the time the message names (API `source.to`). On the CLI these are `--cycle` and `--to`. |
 | `Saturated` | The rate is at or past the lower knee. | Lower the rate, or add replicas of the role whose knee is lower. |
@@ -137,11 +138,36 @@ when it was read, and for more. A figure the floor would hold up, at fewer
 requests a replica than any of those readings, is held instead to the floor
 extended down to its own count, and carries `ExtrapolatedBelowFloor`.
 
-A TPOT target under that floor by no more than the ITL line's own error is not
-read that way: the target and the floor cannot be told apart, so the rate is
-the most the replicas carry at the floor, and the figure carries
-`TargetWithinFloorError`. Its TPOT is the floor, up to that error above the
-target.
+### A TPOT target under the lowest TPOT measured
+
+The lowest TPOT the planner measured decode at is the floor at the fewest
+requests a replica its readings ran. Below that count the floor is extended
+down to fewer requests, an extrapolation (`ExtrapolatedBelowFloor`).
+
+| Target | What you get | Flag |
+| --- | --- | --- |
+| At or above the floor | The rate that meets it, as usual. | none |
+| Under the floor by no more than the ITL line's own error | A decode count between the one that runs at the floor and the one the extended floor needs at the far edge of that error. The target and the floor cannot be told apart, and the count can price the floor, above the target, so it is not reported as met. | `TargetWithinFloorError` |
+| Under the floor by more than that error | The decode count the extended floor needs. | `ExtrapolatedBelowFloor` |
+| Within that error of the extended floor at no requests | Refused. | `TargetNearFloor` |
+
+Every surface says it in plain words, with the TPOT priced against your target:
+the day plan's bucket tooltip and summary, the Live tab's replica and TPOT
+tooltips and its planner-versus-controller line, and the main planner's TPOT
+panel. For example: *Within the measurement error of the lowest TPOT seen:
+11.12 ms priced vs 10.70 ms target.*
+
+The decode count does not jump as you tighten the target past the floor: it
+rises step by step across the error, to the count the extended floor needs at
+its far edge, and never 2x between two targets 0.01 ms apart. On one live
+bucket with a floor of 11.12 ms and an error of 0.42 ms, 11.12 ms needed 11
+decode, 11.0 ms 14 and 10.70 ms 22; 10.68 ms and under were refused. To meet a
+target under the floor as measured, raise the target to the floor, or record a
+window in which the decode replicas ran fewer requests each, so the floor is
+measured lower.
+
+The controller prices such a target the same way when
+`SwitchDecodeAtPlannerFill` is on.
 
 ## API errors
 

@@ -763,6 +763,27 @@ try {
   check("planner vs controller: no dash", !/-(;|$)|≥ -/.test(pvc), pvc);
   check("planner vs controller: prefill from the latest bucket with both", /^prefill: controller 5, planner 4;/.test(pvc), pvc);
   check("planner vs controller: decode at the latest bucket, the bound kept", /decode: controller 11, planner ≥ 3$/.test(pvc), pvc);
+  // A bucket whose decode the planner sized at the lowest TPOT measured, the
+  // target under it (the day plan's tpotFloor), says so on Live in words:
+  // in the replicas and TPOT tooltips and beside the planner's decode.
+  {
+    const words = "Within the measurement error of the lowest TPOT seen: 11.07 ms priced vs 10.70 ms target. The target is not met as priced.";
+    const fd = JSON.parse(JSON.stringify(dayPlan));
+    const fb = fd.buckets.find(b => b.needed);
+    fb.tpotFloor = {target: 0.0107, floor: 0.01107, words};
+    const fl = panelLive(fd, bt, {I: 900, O: 300, h: 0.2});
+    const frow = fl.traffic.find(r => r.tpotFloor);
+    check("floor: the Live row carries the day plan's words", !!frow && frow.tpotFloor.words === words);
+    const st = panelLineState(panelChoosePreset("all"));
+    const rt = frow ? panelTooltip(fl, frow.t, {chart: "rep", role: "decode", state: st, sourceKind: "recording"}) : {notes: []};
+    check("floor: the decode replicas tooltip says it", rt.notes.some(n => n.endsWith(words)), JSON.stringify(rt.notes));
+    const pt = frow ? panelTooltip(fl, frow.t, {chart: "rep", role: "prefill", state: st, sourceKind: "recording"}) : {notes: []};
+    check("floor: the prefill replicas tooltip does not", !!frow && !pt.notes.some(n => n.includes(words)), JSON.stringify(pt.notes));
+    const lt = frow ? panelTooltip(fl, frow.t, {chart: "lat", kind: "tpot", stat: "mean", state: st, at: {}, target: 0.0107, sourceKind: "recording"}) : {notes: []};
+    check("floor: the TPOT tooltip says it", lt.notes.includes(words), JSON.stringify(lt.notes));
+    const pvf = pvPlannerVsController({traffic: [{t: 1, lambda: 6, controller: {prefill: 4, decode: 9}, planner: {prefill: 4, decode: 11}, tpotFloor: {words}}]}, ["prefill", "decode"]);
+    check("floor: planner vs controller says it beside the planner's decode", pvf.endsWith(`decode: controller 9, planner 11 (${words})`) && !/prefill: [^;]*priced vs/.test(pvf), pvf);
+  }
   const pvNone = pvPlannerVsController({traffic: [{t: 2, controller: {prefill: 17, decode: 11}, planner: {decode: 4, atLeast: true}}]}, ["prefill", "decode"]);
   check("planner vs controller: a role the planner did not size says why", /prefill: controller 17; the planner reads no prefill limit at this SLO/.test(pvNone) && !/≥ -/.test(pvNone), pvNone);
 

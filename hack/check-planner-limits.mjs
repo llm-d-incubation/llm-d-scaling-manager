@@ -93,11 +93,19 @@ try {
   const o = render(planOf(undefined, undefined));
   check("no estimate: the hero says what decode allows or is unmeasured", !/r\/s \(/.test(o.fleet.textContent), o.fleet.textContent);
   check("no estimate: the margin is not known", /margin is not known/.test(o.chosen), o.chosen);
+
+  // A rate at a TPOT target within the error under the measured floor says
+  // so in words on the main planner, the floor priced against the target,
+  // never as met.
+  const within = run(`tpotFloorWords({flags: ["TargetWithinFloorError"], floorAtCount: 0.01107}, 0.0107)`);
+  check("floor: within the error, priced against the target", within.startsWith("Within the measurement error of the lowest TPOT seen: 11.07 ms priced vs 10.70 ms target. The target is not met as priced"), within);
+  check("floor: extrapolated below it says nothing", run(`tpotFloorWords({flags: ["ExtrapolatedBelowFloor"], floorAtCount: 0.01065}, 0.0105)`) === "");
+  check("floor: a target met says nothing", run(`tpotFloorWords({flags: ["BelowFittedBand"], floorAtCount: 0.011}, 0.012)`) === "");
 } catch (e) {
   failures.push("threw: " + (e.stack || e));
 }
 
-const want = 12;
+const want = 15;
 if (passed + failures.length !== want) failures.push(`ran ${passed + failures.length} checks, want ${want}`);
 if (failures.length) {
   console.error(`check-planner-limits: ${failures.length} failed, ${passed} passed`);
