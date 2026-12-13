@@ -1,0 +1,166 @@
+# The decode EPP's EndpointPickerConfig, as the router runs it.
+# Give it to the panel with --router-config role=decode:router-config-decode.yaml.
+apiVersion: llm-d.ai/v1alpha1
+kind: EndpointPickerConfig
+requestHandler:
+  # Keep the coordinator's prompt_token_ids and kv_transfer_params.
+  bodyFieldsSanitizationPolicy: trustCaller
+plugins:
+- type: disaggregatedset-rollout-screener
+  parameters:
+    scope:
+      labelSelector: llm-d.ai/guide=glm53-production,ops.llm-d.ai/production-released=true
+    revisionGating:
+      mode: max-role
+      disableCoordination: true
+      requiredRoles:
+      - prefill
+      - decode
+      affinity:
+        mode: prefix
+      overflow:
+        guardPluginName: prefill-concurrency-guard
+- type: k8s-peer-discovery
+  name: router-peers
+  parameters:
+    selector: llm-d-router-gateway in (glm53-g1-epp,glm53-g1-decode-epp)
+    port: '9005'
+    namespace: glm53-serving
+- type: p2p-syncer
+  name: shared-load
+  parameters:
+    port: '9005'
+- type: single-profile-handler
+- type: token-producer
+  parameters:
+    modelName: zai-org/GLM-5.3
+    vllm:
+      prefillOnly: true
+      messagesRenderMode: native
+      responsesRenderMode: native
+      timeout: 15s
+      url: http://glm53-production-tokenizer:8000
+- type: endpoint-notification-source
+- type: endpoint-notification-source
+  name: decode-endpoint-notification-source
+- type: precise-prefix-cache-producer
+  name: prefill-prefix-producer
+  parameters:
+    tokenProcessorConfig:
+      # The prefill engines' KV event block: --block-size 64 x DCP 8.
+      blockSizeTokens: 512
+    indexerConfig:
+      kvBlockIndexConfig:
+        enableMetrics: true
+        inMemoryConfig:
+          size: 40000000
+          podCacheSize: 1024
+      kvCacheBackendConfigs:
+      - name: gpu
+        weight: 1.0
+      - name: cpu
+        weight: 0.7
+    kvEventsConfig:
+      concurrency: 64
+      podDiscoveryConfig:
+        podLabelSelector: llm-d.ai/guide=glm53-production,ops.llm-d.ai/production-released=true,llm-d.ai/role=prefill
+        snapshotSocketPort: 6557
+- type: inflight-load-producer
+  parameters:
+    prefixMatchInfoProducerName: prefill-prefix-producer
+- type: concurrency-detector
+  name: prefill-concurrency-guard
+  parameters:
+    concurrencyMode: hybrid
+    maxConcurrency: 8
+    maxTokenConcurrency: 1400000
+    headroom: 0.5
+    failOpen: false
+- type: active-request-scorer
+- type: max-score-picker
+- type: precise-prefix-cache-producer
+  name: decode-prefix-producer
+  parameters:
+    tokenProcessorConfig:
+      # Must equal the engines' --block-size.
+      blockSizeTokens: 64
+    indexerConfig:
+      kvBlockIndexConfig:
+        enableMetrics: true
+        inMemoryConfig:
+          size: 40000000
+          podCacheSize: 1024
+      kvCacheBackendConfigs:
+      - name: gpu
+        weight: 1.0
+      - name: cpu
+        weight: 0.7
+    kvEventsConfig:
+      concurrency: 64
+      podDiscoveryConfig:
+        podLabelSelector: llm-d.ai/guide=glm53-production,ops.llm-d.ai/production-released=true,llm-d.ai/role=decode
+        snapshotSocketPort: 6557
+- type: prefix-cache-scorer
+  name: decode-prefix-scorer
+  parameters:
+    prefixMatchInfoProducerName: decode-prefix-producer
+- name: metrics-source
+  type: metrics-data-source
+- name: metrics-extractor
+  type: core-metrics-extractor
+- type: round-robin-fairness-policy
+- type: fcfs-ordering-policy
+# 20 per TP8 engine (--max-num-seqs 64): binds before KV does.
+- type: concurrency-detector
+  name: decode-concurrency
+  parameters:
+    maxConcurrency: 20
+    failOpen: false
+dataLayer:
+  injectDefaults: false
+  discovery:
+    peers:
+      pluginRef: router-peers
+  crossReplicaSyncerPluginRef: shared-load
+  crossReplicaSyncInterval: 20ms
+  sources:
+  - pluginRef: endpoint-notification-source
+    extractors:
+    - pluginRef: prefill-prefix-producer
+  - pluginRef: decode-endpoint-notification-source
+    extractors:
+    - pluginRef: decode-prefix-producer
+  - pluginRef: metrics-source
+    extractors:
+    - pluginRef: metrics-extractor
+schedulingProfiles:
+- name: decode
+  plugins:
+  - pluginRef: decode-concurrency
+  - pluginRef: decode-prefix-scorer
+  - pluginRef: active-request-scorer
+  - pluginRef: max-score-picker
+featureGates:
+- flowControl
+flowControl:
+  defaultRequestTTL: 20s
+  maxBytes: 4294967296
+  defaultPriorityBand:
+    maxRequests: 100000
+    fairnessPolicyRef: round-robin-fairness-policy
+    orderingPolicyRef: fcfs-ordering-policy
+  defaultNegativePriorityBand:
+    maxRequests: 100000
+    fairnessPolicyRef: round-robin-fairness-policy
+    orderingPolicyRef: fcfs-ordering-policy
+  priorityBands:
+  - priority: 80
+    maxRequests: 100000
+    fairnessPolicyRef: round-robin-fairness-policy
+    orderingPolicyRef: fcfs-ordering-policy
+  - priority: 0
+    maxRequests: 100000
+    fairnessPolicyRef: round-robin-fairness-policy
+    orderingPolicyRef: fcfs-ordering-policy
+  saturationDetector:
+    pluginRef: decode-concurrency

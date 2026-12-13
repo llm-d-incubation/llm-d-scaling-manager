@@ -1,0 +1,31 @@
+# The coordinator's configuration, as the router runs it.
+# Give it to the panel with --router-config coordinator=router-coordinator.yaml.
+log_level: 2
+server:
+  read_timeout: 120s
+  shutdown_timeout: 860s
+  drain_timeout: 15s
+gateway:
+  max_idle_conns_per_host: 1024
+  idle_conn_timeout: 90s
+  timeout: 7200s
+pipeline:
+  kv_connector: kv-nixl
+  use_openai_format: true
+  steps:
+  - type: replace-media-urls
+    params:
+      download_timeout: 10s
+      max_concurrent_downloads: 10
+      allowed_domains:
+      - media-url-downloads-are-disabled.invalid
+  - type: render
+    params:
+      address: http://glm53-production-tokenizer:8000
+      timeout: 15s
+  - type: prefill
+    params:
+      forward_prompt_token_ids: true
+  - type: decode
+    params:
+      forward_prompt_token_ids: true
