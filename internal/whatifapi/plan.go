@@ -2,8 +2,10 @@ package whatifapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
+	"sync"
 
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/constants"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
@@ -588,23 +590,44 @@ func (p *planner) priceLimits(ctx context.Context, k Knobs, fl Fleet) (*limitEnt
 	}
 	defer StageOf(ctx, StageLimits)()
 	tpot := p.tpotTarget()
-	le := &limitEntry{set: fl.Limits(sc.TTFT.Target, tpot, sc.Headroom)}
-	le.set.Fleet, le.set.WithoutHeadroom = refusedLimit(le.set.Fleet), refusedLimit(le.set.WithoutHeadroom)
+	le := &limitEntry{}
+	// The fleet's limits and those of one replica more of each role are
+	// three fleets apart, each priced on its own, so they are priced at
+	// once: on the live P/D recording the three in turn were 2.3-4.2 s of a
+	// 3.4-5.7 s plan, and the panel asks some sixty plans of a window.
+	// The two run on a context with no Timing: their stages would
+	// interleave on the request's one stack, so their time is charged
+	// to the limits stage, whole.
+	var wg sync.WaitGroup
+	var errs [2]error
+	gctx := withTiming(ctx, nil)
 	for i, add := range []func(*Knobs){func(k *Knobs) { k.Prefill++ }, func(k *Knobs) { k.Decode++ }} {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
 		kk := k
 		add(&kk)
-		more, err := fleetFor(ctx, p.e.pricer, kk)
-		if err != nil {
-			return nil, err
-		}
-		more = p.models.fleet(more, kk)
-		d, pr, f := more.PlainLimits(sc.TTFT.Target, tpot, sc.Headroom)
-		f = refusedLimit(f)
-		le.plusOne[i] = [3]whatif.Result{d, pr, f}
-		le.plusOneExtrapolated[i] = p.models.markLimit(more, kk, figureOf(f, unitRate, false)).Extrapolated
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := gctx.Err(); err != nil {
+				errs[i] = err
+				return
+			}
+			more, err := fleetFor(gctx, p.e.pricer, kk)
+			if err != nil {
+				errs[i] = err
+				return
+			}
+			more = p.models.fleet(more, kk)
+			d, pr, f := more.PlainLimits(sc.TTFT.Target, tpot, sc.Headroom)
+			f = refusedLimit(f)
+			le.plusOne[i] = [3]whatif.Result{d, pr, f}
+			le.plusOneExtrapolated[i] = p.models.markLimit(more, kk, figureOf(f, unitRate, false)).Extrapolated
+		}()
+	}
+	le.set = fl.Limits(sc.TTFT.Target, tpot, sc.Headroom)
+	le.set.Fleet, le.set.WithoutHeadroom = refusedLimit(le.set.Fleet), refusedLimit(le.set.WithoutHeadroom)
+	wg.Wait()
+	if err := errors.Join(errs[:]...); err != nil {
+		return nil, err
 	}
 	if sc.Views.AllTrafficPerBucket {
 		le.buckets = map[string]whatif.Result{}
