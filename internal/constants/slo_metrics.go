@@ -287,9 +287,13 @@ const (
 	SLOTTFTReasonAboveDecodeOnset  = "above-decode-onset"
 	SLOTTFTReasonSaturated         = "saturated"
 	SLOTTFTReasonTargetBelowFloor  = "target-below-floor"
-	SLOTTFTReasonNoTraffic         = "no-traffic"
-	SLOTTFTReasonTooManySlots      = "too-many-slots"
-	SLOTTFTReasonInputInvalid      = "input-invalid"
+	// SLOTTFTReasonTargetNearFloor: the target is over the TTFT at no load,
+	// but under the top of that floor's band over V_P and f: it is at the
+	// prefill TTFT floor for the prompt, and no count is shown to meet it.
+	SLOTTFTReasonTargetNearFloor = "target-near-floor"
+	SLOTTFTReasonNoTraffic       = "no-traffic"
+	SLOTTFTReasonTooManySlots    = "too-many-slots"
+	SLOTTFTReasonInputInvalid    = "input-invalid"
 	// SLOTTFTReasonAggregatedUnsupported: the model has no prefill role, its
 	// pods serve prefill and decode on one engine, and no aggregated TTFT
 	// model is validated (issue #636): the TTFT is unsupported, said, not
@@ -304,7 +308,7 @@ var SLOTTFTReasons = []string{
 	SLOTTFTReasonNoPrefillCapacity, SLOTTFTReasonNoFixedLatency, SLOTTFTReasonNoImbalance,
 	SLOTTFTReasonNoPrefillReplicas, SLOTTFTReasonNoDecodeReplicas, SLOTTFTReasonNoCapacity,
 	SLOTTFTReasonNoBatchCap, SLOTTFTReasonAboveDecodeOnset, SLOTTFTReasonSaturated,
-	SLOTTFTReasonTargetBelowFloor, SLOTTFTReasonNoTraffic, SLOTTFTReasonTooManySlots,
+	SLOTTFTReasonTargetBelowFloor, SLOTTFTReasonTargetNearFloor, SLOTTFTReasonNoTraffic, SLOTTFTReasonTooManySlots,
 	SLOTTFTReasonInputInvalid, SLOTTFTReasonAggregatedUnsupported,
 }
 

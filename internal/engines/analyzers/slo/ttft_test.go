@@ -1375,6 +1375,7 @@ func TestTTFT_TheReasonSet(t *testing.T) {
 		seen[p.reason] = true
 		return p.reason
 	}
+	seen[ttftReason(whatif.Unanswerable{Reason: whatif.TargetNearFloor})] = true
 	assert.Equal(t, constants.SLOTTFTReasonNoDecodeReplicas, price(func(in *ttftInputs) { in.decode.Replicas = 0 }))
 	assert.Equal(t, constants.SLOTTFTReasonNoCapacity, price(func(in *ttftInputs) { in.decode.CapacityTokens = 0 }))
 	assert.Equal(t, constants.SLOTTFTReasonNoBatchCap, price(func(in *ttftInputs) { in.decode.ReplicaCap = 0 }))

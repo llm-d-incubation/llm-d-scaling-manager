@@ -327,11 +327,20 @@ func holdAtLeast(h decodeHold) float64 {
 // and returns the rate at each corner of the span.
 func (a *rateAnswer) priceTTFTRate(t ttftQuestion) []whatif.Result {
 	price := func(fl whatif.TTFTFleet) whatif.Result {
-		return whatif.RateForTTFT(fl, whatif.TTFTTarget{Seconds: t.seconds, Percentile: t.q})
+		return whatif.RateForTargetTTFT(fl, whatif.TTFTTarget{Seconds: t.seconds, Percentile: t.q})
+	}
+	point, asked := a.fleet.priced(price), price
+	// A target at the prefill floor (TargetNearFloor) is answered, with
+	// always answer, at the least target clear of the floor's band: its
+	// corners are priced at that target too, so the span is the answer's.
+	if u, ok := point.(whatif.Unanswerable); ok && u.Reason == whatif.TargetNearFloor && u.Achievable > 0 {
+		price = func(fl whatif.TTFTFleet) whatif.Result {
+			return whatif.RateForTTFT(fl, whatif.TTFTTarget{Seconds: u.Achievable, Percentile: t.q})
+		}
 	}
 	corners := a.fleet.corners(price)
-	a.ttft = withSpan(a.fleet.priced(price), corners)
-	a.fleet.noteAssumedTerm(a.ttft, price)
+	a.ttft = withSpan(point, corners)
+	a.fleet.noteAssumedTerm(a.ttft, asked)
 	return corners
 }
 

@@ -277,7 +277,7 @@ func parityCases() []parityCase {
 		}, replicasQuestion},
 		{"ttft-rate-worked-json", "ols-sweep.jsonl.gz", "model-02", func(float64) whatifapi.PlanRequest {
 			return whatifapi.PlanRequest{Fleet: workedFleet, Traffic: worked, Assume: vp(30000),
-				SLO: &whatifapi.SLORequest{TTFT: obj("p95", 0.2), TPOT: obj(statMean, 0.004)}}
+				SLO: &whatifapi.SLORequest{TTFT: obj("p95", 0.3), TPOT: obj(statMean, 0.004)}}
 		}, rateQuestion},
 		{"ttft-replicas-stated-inputs-json", "ols-sweep.jsonl.gz", "model-02", func(r float64) whatifapi.PlanRequest {
 			stated := &whatifapi.Traffic{Mix: worked.Mix, ArrivalCV2: fp(1.5)}

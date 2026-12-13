@@ -94,6 +94,18 @@ func AnswerRefused(r Result, atLeast float64, ttft bool) Result {
 		a.Basis.TTFT = &TTFTBasis{KneeRate: atLeast}
 	}
 	switch {
+	case u.Reason == TargetNearFloor && u.AtAchievable != nil:
+		// A TTFT target at the prefill floor (RateForTargetTTFT): the rate
+		// at the least target clear of the floor's band, with its band.
+		at := *u.AtAchievable
+		a.Value, a.Band, a.Basis = at.Value, at.Band, at.Basis
+		if at.Band != nil {
+			a.Sensitivity = &Sensitivity{Lo: at.Band.Lo, Hi: at.Band.Hi}
+		}
+		if ttft && a.Basis.TTFT == nil {
+			a.Basis.TTFT = &TTFTBasis{KneeRate: atLeast}
+		}
+		a.Flags = addFlags(a.Flags, at.Flags...)
 	case u.Reason == TargetBelowFloor || u.Reason == TargetNearFloor:
 		a.Flags = addFlags(a.Flags, SLOBelowFloor)
 		a.Band = &Interval{Lo: 0, Hi: atLeast}

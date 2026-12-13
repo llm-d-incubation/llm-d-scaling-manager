@@ -44,7 +44,7 @@ func TestServeParityWithoutHeadroomAndMarginal(t *testing.T) {
 	req := workedRate()
 	req.InputsID = in.InputsID
 	out, _ := apiPlan(t, h, req)
-	question := workedTTFT("slo-to-rate", "--tpot", "4ms", "--ttft", "200ms@p95")
+	question := workedTTFT("slo-to-rate", "--tpot", "4ms", "--ttft", "300ms@p95")
 
 	sameFigure(t, "without headroom", wantOf(cliRole(t, "fleet", append(slices.Clone(question), "--headroom", "1")...).Results.Rate),
 		out.Limits.Fleet.WithoutHeadroom)

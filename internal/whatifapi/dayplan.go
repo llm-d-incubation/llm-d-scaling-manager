@@ -176,6 +176,12 @@ const (
 	// FlagPrefillNotPriced is a bucket whose prefill replicas are not sized,
 	// the source being unable to price its TTFT (Refused).
 	FlagPrefillNotPriced = "PrefillNotPriced"
+	// FlagTTFTAtFloor is a bucket whose TTFT target is at the prefill TTFT
+	// floor for its prompt, inside the floor's band over V_P and f
+	// (whatif.TargetNearFloor): prefill is sized at the least target clear
+	// of that band (Unanswerable.Achievable), said in the plan's refusals,
+	// never at a count the floor's error decides.
+	FlagTTFTAtFloor = "TTFTAtFloor"
 	// FlagFleetRefused is a bucket whose fleet limit the source refuses at
 	// more replicas than one (Refused, term fleet).
 	FlagFleetRefused = "FleetRefused"
@@ -1578,6 +1584,9 @@ func refusalHint(term string, reason whatif.Reason) string {
 		return noPrefillCapacityHint
 	case reason == whatif.NoFixedLatency:
 		return "The source learned no fixed prefill latency a (too few low-load minutes). Assume one: --assume-a, or on the page Assume a term, a."
+	case reason == whatif.TargetNearFloor && term == termTTFT:
+		return "The TTFT target is at the prefill TTFT floor for this prompt, inside the floor's band over V_P and f: no replica count is shown " +
+			"to meet it, and more pods barely move the rate that does. Prefill is sized at the target in the detail instead; raise the TTFT target to it."
 	case reason == whatif.TargetBelowFloor && term == termTTFT:
 		return "The TTFT target is under the TTFT at zero load: no replica count meets it. Raise the TTFT target above the floor in the detail."
 	case reason == whatif.TargetBelowFloor:
@@ -1626,6 +1635,25 @@ func (q *dayQuestion) group(ctx context.Context, k Knobs, models *experimentalMo
 	if err != nil {
 		return nil, err
 	}
+	if near, ok := ttftNearFloor(v.prefill); ok {
+		// The TTFT target is at the prefill TTFT floor for this prompt,
+		// inside the floor's band: no count is shown to meet it, and the
+		// rate that does barely grows with pods. Prefill is sized at the
+		// least target clear of that band, and the plan says so; the
+		// search never runs to the bound for a target no count reaches.
+		at := sc
+		at.TTFT.Target = near.Achievable
+		asked := sc.TTFT
+		sc = at
+		g.z = newSizer()
+		if v, err = g.z.at(ctx, one); err != nil {
+			return nil, err
+		}
+		g.flags = append(g.flags, FlagTTFTAtFloor)
+		r := dayRefusalOf(rolePrefill, termTTFT, near, fmt.Sprintf("Prefill is sized at a TTFT %s of %.4g s, the least target clear of the floor's band, "+
+			"in place of %.4g s.", asked.Statistic, near.Achievable, asked.Target))
+		add(r)
+	}
 	if sc.TPOT != nil && isRefusal(v.decode) && !atFloor(v.decode) {
 		tpot := v.decode
 		g.flags = append(g.flags, FlagTPOTNotPriced)
@@ -1667,6 +1695,15 @@ func (q *dayQuestion) group(ctx context.Context, k Knobs, models *experimentalMo
 		g.refused, g.refusedFor = true, reasonOf(lim)
 	}
 	return g, nil
+}
+
+// ttftNearFloor is r's refusal where it refuses a TTFT target as at the
+// prefill TTFT floor, inside the floor's band (whatif.TargetNearFloor),
+// with the least target clear of it (Unanswerable.Achievable); ok is false
+// otherwise.
+func ttftNearFloor(r whatif.Result) (whatif.Unanswerable, bool) {
+	u, ok := r.(whatif.Unanswerable)
+	return u, ok && u.Reason == whatif.TargetNearFloor && u.Achievable > 0
 }
 
 // atFloor reports whether r refuses a TPOT target as at or under decode's
@@ -2652,6 +2689,9 @@ func (q *dayQuestion) countRefused(out *DayPlanResponse) {
 			termWindow: FlagWindowGapAtPeak, termBudget: FlagBucketBudgetExceeded}[r.Term]
 		if q.agg != nil && r.Term == termTTFT {
 			flag = FlagTTFTNotPriced
+		}
+		if r.Term == termTTFT && r.Reason == string(whatif.TargetNearFloor) {
+			flag = FlagTTFTAtFloor
 		}
 		for _, b := range out.Buckets {
 			if (flag != "" && slices.Contains(b.Flags, flag)) || (r.Term == termDecodeKnee && (b.Status == BucketRefused || slices.Contains(b.Flags, string(whatif.RefusedReason(whatif.Reason(r.Reason))))) && !slices.Contains(b.Flags, FlagWindowGapAtPeak) &&

@@ -72,6 +72,11 @@ const (
 	// the fill that meets it is read inside that error, so a line a little
 	// high, or a little low, moves the rate by several times. The target is
 	// not refused as unreachable: what prices it is refused as unread.
+	// A TTFT target above the prefill TTFT floor, but under the top of the
+	// floor's band over V_P and f (TTFTFloorBand), is refused so too
+	// (RateForTargetTTFT): the
+	// target is at the floor for this prompt, and Unanswerable.Achievable
+	// is the least target clear of that band.
 	TargetNearFloor Reason = "TargetNearFloor"
 	// Saturated is a rate at or above the knee, where the decode replicas
 	// cannot drain their arrivals: question 2's operating rate (FillAtRate)
@@ -124,6 +129,15 @@ type Unanswerable struct {
 	AssumedTermDecides bool
 	FixedSteps         []TTFTStep `json:",omitempty"`
 	Band               *Interval  `json:",omitempty"`
+	// Achievable is, on a TTFT target refused TargetNearFloor, the least
+	// target stated as clear of the floor's band (AchievableTTFTTarget),
+	// in seconds: the target a sizer sizes at in its place. 0 otherwise.
+	Achievable float64 `json:",omitempty"`
+	// AtAchievable is, with Achievable, the rate that meets the achievable
+	// target, in r/s, with its span over the corners of V_P and f as its
+	// Band: the figure always answer gives the refusal (AnswerRefused).
+	// nil where that target is refused too.
+	AtAchievable *Answer `json:",omitempty"`
 }
 
 func (Unanswerable) result() {}

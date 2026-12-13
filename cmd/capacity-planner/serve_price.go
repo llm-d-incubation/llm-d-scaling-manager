@@ -1020,7 +1020,7 @@ func (sf *servedFleet) PlainLimits(ttftSeconds, tpotSeconds, headroom float64) (
 // on. Its TTFT knee rate is Limits' prefill's: a span moves no basis.
 func (sf *servedFleet) plainPrefill(ttftSeconds float64) whatif.Result {
 	return sf.pf.answerRate(sf.pf.priced(func(fl whatif.TTFTFleet) whatif.Result {
-		return whatif.RateForTTFT(fl, whatif.TTFTTarget{Seconds: ttftSeconds, Percentile: sf.q.q})
+		return whatif.RateForTargetTTFT(fl, whatif.TTFTTarget{Seconds: ttftSeconds, Percentile: sf.q.q})
 	}))
 }
 

@@ -30,17 +30,17 @@ capacity            req/s     out tok/s   in system   bound by
   decode knee       144.88    3702        unbounded   decode band top at fill 0.798
                     OUTSIDE VALIDATED REGION (flow control unknown, measured off)
   fleet knee        >=4.15    106         not known   prefill; at least: V_P is a lower bound
-  operating (0.85)  >=3.44    88          27          0.85 x the TTFT's knee, under the prefill knee (scaleUpThreshold); at least: V_P is a lower bound
-  max at SLO        0.12      3           0.1         TTFT p90, end to end
+  operating (0.85)  >=3.53    90          33          0.85 x fleet knee (scaleUpThreshold); at least: V_P is a lower bound
+  max at SLO        refused                           TTFT target 2 s is at the prefill TTFT floor for this prompt: the floor is 1.825 s, 1.641 to 2.074 s over V_P and f each 15% either way, so no replica count is shown to meet it; 2.323 s is the least target clear of that band
 SLO vs load         r/s    TTFT p50/90 ms           TPOT mean/p90 ms  e2e mean (sum)           in system (mean)
   50% of knee       2.07   884.6/5265.0             11.24/19.10       2.02 s                   4.2
   80% of knee       3.32   4294.2/15890.7           11.32/19.23       6.59 s                   22
   100% of knee      4.15   past a lower-bound knee  11.36/19.31       past a lower-bound knee  not known
   load seen (300%)  12.46  past a lower-bound knee  11.87/20.17       past a lower-bound knee  not known
 checks
-  2 prefill + 2 decode  not judged: 12.46 r/s is 3.1x a TTFT knee of at least 4.04 r/s (V_P is a lower bound): whether the fleet saturates is not priced; TTFT p90 not judged (past a lower-bound knee)
+  2 prefill + 2 decode  not judged: 12.46 r/s is 3.0x a prefill knee of at least 4.15 r/s (V_P is a lower bound): whether the fleet saturates is not priced; TTFT p90 not judged (past a lower-bound knee)
 assumed: prompt cv 2 (no computed-prompt histogram); flow control off (no queue series); Poisson arrivals
-flags: UnvalidatedTTFT; VPLowerBound; VPScaledToPrompt; AssumedPromptSpread; KneeAtServedWork; HeldLine; SpreadBeyondProcessorSharing; FlowControlInferredOff; BelowFittedBand; KVBoundSlots; AssumedPoissonArrivals; TransferHeld; PromptSpreadAbovePeak; CoarseTPOTBucket; MeanBoundedTPOTPercentile; TTFTFallback; FallbackForPastLowerBoundKnee; ShapeLoadMismatch; MeasuredFillAbovePriced
+flags: UnvalidatedTTFT; VPLowerBound; VPScaledToPrompt; AssumedPromptSpread; KneeAtServedWork; HeldLine; KVBoundSlots; SpreadBeyondProcessorSharing; FlowControlInferredOff; BelowFittedBand; AssumedPoissonArrivals; TransferHeld; PromptSpreadAbovePeak; CoarseTPOTBucket; MeanBoundedTPOTPercentile; TTFTFallback; FallbackForPastLowerBoundKnee; ShapeLoadMismatch; MeasuredFillAbovePriced
 
 not validated:
   - decode knee: outside its validated region (see its label); inside the region the q32 staircase measured (1000-token prompts, 1000 out, Ca^2 1) it read at most +10%, and outside it, on the 0.6B goldens, 30% to 91% high, sized as 99% high (docs/proposals/slo-capacity-planner.md, Measured on the goldens)

@@ -1546,6 +1546,11 @@ The `llmsm_slo_ttft_reason` values:
   at or above it. `llmsm_slo_ttft_unmet` reads `1` at any rate, with no prediction.
   Where only an assumed decode term puts the floor over the target (the flags
   name it), `llmsm_slo_ttft_unmet` is absent instead: learn or supply the term first.
+- **`target-near-floor`:** the target is over the TTFT at no load, but under
+  the top of that floor's band when V_P and f are each 15% worse than learned:
+  it is at the prefill TTFT floor for the prompt, and no fleet is shown to meet
+  it. `llmsm_slo_ttft_unmet` reads `1` at any rate. The capacity planner sizes
+  prefill at the least target clear of that band instead, and says so.
 - **`no-prefill-replicas`**, **`no-decode-replicas`**, **`no-capacity`**,
   **`no-batch-cap`**, **`too-many-slots`**, **`input-invalid`:** a reading the
   model needs is missing or unusable. At verbosity 3, the `slo-ttft-variant`

@@ -148,7 +148,7 @@
           "moe": "unknown"
         },
         "percentile": 0.95,
-        "targetSeconds": 0.2,
+        "targetSeconds": 0.3,
         "replicas": 1,
         "replicasFrom": "--prefill",
         "vp": 30000,
@@ -185,17 +185,16 @@
           "router hop 20 ms (no fit: NoRouterMean); --assume-router-hop supplies one",
           "no output-length histogram: KVreq is ILeff + OL/2, which over-promises by 7-44% on a real spread",
           "flow control off (no queue series)",
-          "Poisson arrivals",
-          "an assumed decode term moves this answer from 1.081 to 0.1463"
+          "Poisson arrivals"
         ]
       },
       "results": {
         "rate": {
           "answer": {
-            "value": 0.1463048763565973,
+            "value": 5.142319177105802,
             "unit": "r/s",
             "basis": {
-              "fill": 0.0028490149765463203,
+              "fill": 0.12801611532516874,
               "kneeRate": 12.965103139599472,
               "floor": 0.19685177889786526,
               "uncapped": 0,
@@ -203,7 +202,7 @@
                 "TTFT"
               ],
               "tier": "ols",
-              "prefillOnlyRate": 0.1463048763565973
+              "prefillOnlyRate": 5.1423191778297355
             },
             "flags": [
               "UnvalidatedTTFT",
@@ -220,9 +219,8 @@
               "AssumedPoissonArrivals"
             ],
             "sensitivity": {
-              "lo": 0.1463048763565973,
-              "hi": 1.4981188724931889,
-              "refused": "TargetBelowFloor"
+              "lo": 2.5996342895306324,
+              "hi": 8.303584850373705
             },
             "validation": {
               "validated": false,
@@ -239,7 +237,7 @@
       "results": {
         "rate": {
           "answer": {
-            "value": 0.1463048763565973,
+            "value": 5.142319177105802,
             "unit": "r/s",
             "basis": {
               "fill": 0,
@@ -268,9 +266,8 @@
               "BatchBeyondFit"
             ],
             "sensitivity": {
-              "lo": 0.1463048763565973,
-              "hi": 1.4981188724931889,
-              "refused": "TargetBelowFloor"
+              "lo": 2.5996342895306324,
+              "hi": 8.303584850373705
             },
             "validation": {
               "validated": false,

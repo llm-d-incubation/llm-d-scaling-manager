@@ -481,6 +481,7 @@ var ttftReasons = map[whatif.Reason]string{
 	whatif.AboveDecodeOnset:  constants.SLOTTFTReasonAboveDecodeOnset,
 	whatif.Saturated:         constants.SLOTTFTReasonSaturated,
 	whatif.TargetBelowFloor:  constants.SLOTTFTReasonTargetBelowFloor,
+	whatif.TargetNearFloor:   constants.SLOTTFTReasonTargetNearFloor,
 	whatif.NoTraffic:         constants.SLOTTFTReasonNoTraffic,
 	whatif.TooManySlots:      constants.SLOTTFTReasonTooManySlots,
 	whatif.InvalidInput:      constants.SLOTTFTReasonInputInvalid,
@@ -523,7 +524,7 @@ func priceTTFT(in ttftInputs, rate float64, target whatif.TTFTTarget) ttftPricin
 	out := ttftPricing{predicted: math.NaN(), perReplica: math.NaN()}
 	fl, own := ttftFleet(in, in.pods)
 	out.f = fl.Prefill.Imbalance
-	switch r := whatif.RateForTTFT(fl, target).(type) {
+	switch r := whatif.RateForTargetTTFT(fl, target).(type) {
 	case whatif.Answer:
 		out.rate = &r
 	case whatif.Unanswerable:
@@ -565,6 +566,11 @@ func priceTTFT(in ttftInputs, rate float64, target whatif.TTFTTarget) ttftPricin
 		// the fleet serves is still a miss.
 		if out.rateRefused.Reason == whatif.TargetBelowFloor {
 			out.unmet = !out.rateRefused.AssumedTermDecides || out.atRefused != nil && out.unmet
+		}
+		// At the floor, inside its band (whatif.TargetNearFloor): no count
+		// is shown to meet the target either.
+		if out.rateRefused.Reason == whatif.TargetNearFloor {
+			out.unmet = true
 		}
 	}
 	if out.rate != nil || out.at != nil || len(flags) > 0 {

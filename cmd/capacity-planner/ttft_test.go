@@ -75,8 +75,17 @@ func TestTTFTGolden(t *testing.T) {
 		{"ttft-replicas-worked", slices.Concat(workedTTFT("replicas-to-slo", "--ttft-percentile", "90"),
 			[]string{"--tpot-percentile", "90", "--assume-tpot-ratio", "1.3"}), 0},
 		{"ttft-replicas-worked-json", slices.Concat(workedTTFT("replicas-to-slo", "--ttft-percentile", "90"), []string{"-o", "json"}), 0},
-		{"ttft-rate-worked", workedTTFT("slo-to-rate", "--tpot", "4ms", "--ttft", "200ms@p95"), 0},
-		{"ttft-rate-worked-json", slices.Concat(workedTTFT("slo-to-rate", "--tpot", "4ms", "--ttft", "200ms@p95"), []string{"-o", "json"}), 0},
+		// The worked fleet's rate at a TTFT target clear of the prefill
+		// floor's band (its p95 floor 0.197 s, 0.176 to 0.225 s over V_P and
+		// f): 300 ms.
+		{"ttft-rate-worked", workedTTFT("slo-to-rate", "--tpot", "4ms", "--ttft", "300ms@p95"), 0},
+		{"ttft-rate-worked-json", slices.Concat(workedTTFT("slo-to-rate", "--tpot", "4ms", "--ttft", "300ms@p95"), []string{"-o", "json"}), 0},
+		// The same fleet at 200 ms, inside that band: the target is at the
+		// prefill TTFT floor for this prompt (TargetNearFloor), refused with
+		// the least target clear of the band, 0.254 s; with always answer,
+		// answered at the rate that meets it, with its band.
+		{"ttft-rate-near-floor", workedTTFT("slo-to-rate", "--tpot", "4ms", "--ttft", "200ms@p95"), 3},
+		{"ttft-rate-near-floor-answered", slices.Concat(workedTTFT("slo-to-rate", "--tpot", "4ms", "--ttft", "200ms@p95"), []string{alwaysOn}), 0},
 		// The fleet's assumed inputs stated: the worked fleet, at cv 1.
 		{"ttft-rate-stated-inputs", workedTTFT("slo-to-rate", "--tpot", "4ms", "--ttft", "200ms@p95",
 			"--assume-prompt-cv", "1", "--arrival-cv2", "1.5"), 0},

@@ -54,6 +54,15 @@
       "hint": "The TTFT target is under the TTFT at zero load: no replica count meets it. Raise the TTFT target above the floor in the detail.",
       "effect": "Prefill is not sized: decode is sized alone, on its TPOT target and its knee times headroom.",
       "buckets": 2
+    },
+    {
+      "role": "prefill",
+      "term": "ttft",
+      "reason": "TargetNearFloor",
+      "detail": "TTFT target 0.5 s is at the prefill TTFT floor for this prompt: the floor is 0.4944 s, 0.4345 to 0.5754 s over V_P and f each 15% either way, so no replica count is shown to meet it; 0.6563 s is the least target clear of that band",
+      "hint": "The TTFT target is at the prefill TTFT floor for this prompt, inside the floor's band over V_P and f: no replica count is shown to meet it, and more pods barely move the rate that does. Prefill is sized at the target in the detail instead; raise the TTFT target to it.",
+      "effect": "Prefill is sized at a TTFT p95 of 0.6563 s, the least target clear of the floor's band, in place of 0.5 s.",
+      "buckets": 1
     }
   ],
   "buckets": [
@@ -697,6 +706,7 @@
         ]
       },
       "held": {
+        "prefill": 3,
         "decode": 2,
         "atLeast": true
       },
@@ -751,22 +761,71 @@
         "prefixHitRate": 0,
         "source": "bucket"
       },
-      "status": "unmet",
+      "status": "sized",
+      "needed": {
+        "prefill": 3,
+        "decode": 2
+      },
+      "limit": {
+        "value": 1.8032552729159117,
+        "unit": "r/s",
+        "boundBy": [
+          "TTFT p95, end to end"
+        ],
+        "flags": [
+          "UnvalidatedTTFT",
+          "AssumedVP",
+          "AssumedImbalance",
+          "AssumedPromptSpread",
+          "TransferOmitted",
+          "DecodeTermOmitted",
+          "RouterHopAssumed",
+          "SpreadBeyondProcessorSharing",
+          "FlowControlInferredOff",
+          "HeldByDecodeAdmission",
+          "BelowFittedBand",
+          "AssumedShape",
+          "OutputSpreadUnread",
+          "AssumedPoissonArrivals",
+          "LineNearGate",
+          "BatchBeyondFit"
+        ]
+      },
       "held": {
         "prefill": 3,
         "decode": 2
       },
-      "unmet": {
-        "reason": "ReplicaBoundReached",
-        "detail": "At 32 prefill and 32 decode replicas, the bound searched, the prefill role's limit (TTFT) is 0.689 r/s, short of 1.676 r/s: raise maxReplicas (up to 64) or lower the rate"
+      "hadLimit": {
+        "value": 0.9016276364579558,
+        "unit": "r/s",
+        "boundBy": [
+          "TTFT p95, end to end"
+        ],
+        "flags": [
+          "UnvalidatedTTFT",
+          "AssumedVP",
+          "AssumedPromptSpread",
+          "TransferOmitted",
+          "DecodeTermOmitted",
+          "RouterHopAssumed",
+          "SpreadBeyondProcessorSharing",
+          "FlowControlInferredOff",
+          "HeldByDecodeAdmission",
+          "BelowFittedBand",
+          "AssumedShape",
+          "OutputSpreadUnread",
+          "AssumedPoissonArrivals",
+          "LineNearGate",
+          "BatchBeyondFit"
+        ]
       },
-      "unmetRole": "prefill",
       "actual": {
         "prefill": 1,
         "decode": 1
       },
       "verdict": "under",
       "flags": [
+        "TTFTAtFloor",
         "UnvalidatedTTFT",
         "AssumedVP",
         "AssumedImbalance",
@@ -776,6 +835,7 @@
         "RouterHopAssumed",
         "SpreadBeyondProcessorSharing",
         "FlowControlInferredOff",
+        "HeldByDecodeAdmission",
         "BelowFittedBand",
         "AssumedShape",
         "OutputSpreadUnread",
@@ -1149,8 +1209,8 @@
         "decode": 1
       },
       "verdict": "under",
-      "sized": 9,
-      "unmet": 1
+      "sized": 10,
+      "unmet": 0
     }
   ],
   "summary": {
@@ -1168,17 +1228,17 @@
       "decode": 1
     },
     "neededReplicaHours": {
-      "decode": 1.6666666666666667
+      "decode": 1.8333333333333335
     },
     "hadReplicaHours": {
-      "decode": 0.8333333333333334
+      "decode": 0.9166666666666667
     },
     "hadReplicaHoursAll": {
       "prefill": 0.9416904550400002,
       "decode": 0.9416904550400002
     },
     "heldReplicaHours": {
-      "decode": 1.944074074074074
+      "decode": 2.0314814814814817
     },
     "gpusPerReplica": {
       "prefill": 1,
@@ -1192,24 +1252,24 @@
     "decodeOverHours": [],
     "refusedHours": [],
     "counts": {
-      "sized": 10,
-      "unmet": 1,
+      "sized": 11,
+      "unmet": 0,
       "refused": 0,
       "tooLittleData": 2,
       "noData": 0,
-      "under": 8,
+      "under": 9,
       "over": 0,
       "match": 2,
       "sizedForMean": 0,
       "sizedForP95": 0,
       "sizedForMax": 0,
-      "sizedForP95Modulation": 10,
+      "sizedForP95Modulation": 11,
       "prefillNotPriced": 2,
       "measuredTTFT": 0,
       "measuredTTFTOver": 0
     }
   },
-  "searched": 290,
+  "searched": 113,
   "ttftModel": {
     "model": "rank-mixture-nl-line",
     "experimental": true,
