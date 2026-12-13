@@ -1,61 +1,64 @@
-# Install and run the capacity panel on a Mac
+# Build and run the capacity panel on a Mac
 
-Use this when someone gave you the capacity planner as a pack of files and
-you want the [capacity panel](page-and-commands.md#the-capacity-panel) on
-your Mac. The planner runs on your Mac, reads your Prometheus through
-Grafana, and changes nothing in the cluster.
+Use this to build the [capacity panel](page-and-commands.md#the-capacity-panel)
+from source and run it on your Mac. The planner runs on your Mac, reads your
+Prometheus through Grafana, and changes nothing in the cluster.
 
 **You need:**
 
-- A Mac with Apple silicon (arm64) or an Intel CPU (amd64).
+- A Mac, Apple silicon or Intel.
+- Read access to this repository, and `git` with your GitHub SSH key or a
+  token set up.
+- The Xcode command line tools, for `make`: `xcode-select --install`.
+- Go, at the version `go.mod` names (`go 1.26.0` or newer):
+  `brew install go`, or the installer from <https://go.dev/dl/>.
 - Grafana access that can query the Prometheus data source of the cluster
   your models run in.
 - The namespace your models run in, and the engine arguments of the decode
   and prefill Deployments.
 - Your router's configuration files, one per role.
 
-## 1. Download
-
-Put these files in one folder, for example `~/capacity-planner`:
-
-- the binary for your Mac: `capacity-planner-<version>-darwin-arm64` on
-  Apple silicon, `capacity-planner-<version>-darwin-amd64` on Intel;
-- `SHA256SUMS`;
-- the router configuration files and `run-panel.sh` from
-  [examples/router](examples/router/): a prefill EPP
-  (`router-config.yaml`), a decode EPP (`router-config-decode.yaml`) and the
-  coordinator in front of them (`router-coordinator.yaml`). If your router
-  runs other settings, export your own instead
-  ([how](README.md#give-the-panel-your-router-configuration)) and keep the
-  same file names.
-
-Not sure which Mac you have? `uname -m` prints `arm64` on Apple silicon and
-`x86_64` on Intel.
-
-## 2. Check the download
+Check the tools first:
 
 ```bash
-cd ~/capacity-planner
-B=capacity-planner-<version>-darwin-arm64   # or -darwin-amd64 on Intel
-grep " ${B}$" SHA256SUMS | shasum -a 256 -c -
+git --version
+make --version
+go version        # must print go1.26.0 or newer
 ```
 
-It must print the file name and `OK`. If it prints `FAILED`, or nothing, download the
-file again; do not run it.
-
-## 3. Let macOS run it
-
-A file downloaded with a browser is quarantined, and macOS refuses to open
-it ("cannot be opened because the developer cannot be verified"). Remove the
-quarantine mark and make the file executable:
+## 1. Get the source
 
 ```bash
-xattr -d com.apple.quarantine ${B}   # "No such xattr" means it was not quarantined: fine
-chmod +x ${B}
-./${B} version
+git clone --branch client/capacity-planner-panel \
+  git@github.com:llm-d-incubation/llm-d-scaling-manager.git
+cd llm-d-scaling-manager
+git log -1 --format='%h %s'
 ```
 
-`version` prints the release and the commit it was built from.
+The last line prints the commit you are building. Keep it: the panel shows
+the same commit, so you and whoever supports you know which code you run.
+
+## 2. Build
+
+```bash
+make capacity-planner
+./bin/capacity-planner version
+```
+
+The build takes a minute or two the first time, while Go downloads the
+modules. `version` prints `unreleased (commit <sha>)`, the commit of step 1.
+
+A binary you build yourself is not quarantined, so macOS runs it without a
+Gatekeeper prompt.
+
+## 3. The router files
+
+[examples/router](examples/router/) holds `run-panel.sh` and the router
+configuration of the example fleet: a prefill EPP (`router-config.yaml`), a
+decode EPP (`router-config-decode.yaml`) and the coordinator in front of
+them (`router-coordinator.yaml`). If your router runs other settings, export
+your own ([how](README.md#give-the-panel-your-router-configuration)) and
+replace these files, keeping the same names.
 
 ## 4. Connect to Grafana
 
@@ -71,37 +74,39 @@ and router files of the example fleet. Give it your Grafana address and
 your credential file:
 
 ```bash
-chmod +x run-panel.sh
 export GRAFANA_URL=https://<your-grafana-url>
-export GRAFANA_COOKIE_FILE=grafana-cookie   # or GRAFANA_TOKEN_FILE=grafana-token
-./run-panel.sh
+export GRAFANA_COOKIE_FILE=~/grafana-cookie   # or GRAFANA_TOKEN_FILE=~/grafana-token
+docs/guides/capacity-planner/examples/router/run-panel.sh
 ```
 
-It finds the darwin binary next to it for your Mac's CPU (or set
+It runs the `bin/capacity-planner` you built in step 2 (or set
 `PLANNER=<path to the binary>`). `NAMESPACE`, `ACCELERATOR` and `LISTEN`
 override its defaults. It stops with a plain message when a setting or a
 file is missing.
 
-For another fleet, or to see every flag, run `serve` yourself:
+For another fleet, or to see every flag, run `serve` yourself from the top
+of the checkout:
 
 ```bash
+B=bin/capacity-planner
+R=docs/guides/capacity-planner/examples/router
 export GRAFANA=https://<your-grafana-url>
 export NAMESPACE=<namespace>
 export DECODE_ARGS="<the decode Deployment's engine arguments, space-separated>"
 export PREFILL_ARGS="<the prefill Deployment's engine arguments, space-separated>"
 ./${B} serve --grafana ${GRAFANA} \
-  --grafana-cookie-file grafana-cookie \
+  --grafana-cookie-file ~/grafana-cookie \
   --namespace ${NAMESPACE} --kube-state-metrics --engine vllm \
   --accelerator <accelerator, e.g. NVIDIA-H100-80GB-HBM3> \
   --engine-args "${DECODE_ARGS}" --prefill-engine-args "${PREFILL_ARGS}" \
-  --router-config role=prefill:router-config.yaml \
-  --router-config role=decode:router-config-decode.yaml \
-  --router-config coordinator=router-coordinator.yaml \
+  --router-config role=prefill:${R}/router-config.yaml \
+  --router-config role=decode:${R}/router-config-decode.yaml \
+  --router-config coordinator=${R}/router-coordinator.yaml \
   --listen 127.0.0.1:8080
 ```
 
-- With a token, replace `--grafana-cookie-file grafana-cookie` with
-  `--bearer-token-file grafana-token`. Give one of the two, not both.
+- With a token, replace `--grafana-cookie-file ~/grafana-cookie` with
+  `--bearer-token-file ~/grafana-token`. Give one of the two, not both.
 - The three `--router-config` flags give the panel the gate your router
   runs: a prefill EPP, a decode EPP and the coordinator in front of them.
   With a single EPP, give `--router-config <file>` alone. See
@@ -129,10 +134,11 @@ minute or two, because every query goes through Grafana.
 
 | What you see | What to do |
 | --- | --- |
-| macOS says the file "cannot be opened" or "is damaged" | Run the `xattr -d com.apple.quarantine` line of step 3 on that file. |
-| `permission denied` when you run it | Run `chmod +x` on it (step 3). |
-| `bad CPU type in executable` | You have the binary for the other CPU. Check `uname -m` and use the matching file. |
-| `shasum` prints `FAILED` | The download is damaged or not the one listed. Download it again. |
+| `git clone` says `Permission denied (publickey)` or `Repository not found` | Your GitHub account has no read access to the repository, or your SSH key is not set up. Ask for access, or clone over HTTPS with a token. |
+| `make: command not found` | Install the Xcode command line tools: `xcode-select --install`. |
+| `go: command not found`, or `go.mod requires go >= 1.26.0` | Install or upgrade Go (see "You need"), open a new terminal, and run `make capacity-planner` again. |
+| the build stops downloading modules | Check the Mac can reach `proxy.golang.org`; behind a proxy, set `HTTPS_PROXY`. |
+| `run-panel.sh: no planner found` | Run `make capacity-planner` at the top of the checkout (step 2), or set `PLANNER`. |
 | `access to Prometheus refused`, `401` | Your Grafana session ended or the token expired. Write a fresh value to the same file; a running server reads it on its next request. |
 | `access to Prometheus refused`, `403` | Your Grafana user may not query the data source. Ask a Grafana admin for access. |
 | `address already in use` | Port 8080 is taken. Use `--listen 127.0.0.1:8081` and open that port. |

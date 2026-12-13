@@ -10,7 +10,8 @@
 #   NAMESPACE    the namespace the models run in (default below)
 #   ACCELERATOR  the accelerator, used where kube-state-metrics gives none (default below)
 #   LISTEN       the address to serve on (default 127.0.0.1:8080; loopback only)
-#   PLANNER      the planner binary (default: the darwin binary next to this script for this Mac's CPU)
+#   PLANNER      the planner binary (default: bin/capacity-planner of this checkout, built with
+#                make capacity-planner; else a downloaded darwin binary next to this script)
 #
 # The engine arguments are the fleet's as last read; check them against the cluster when they change.
 set -euo pipefail
@@ -44,11 +45,16 @@ else
   die "set GRAFANA_COOKIE_FILE (a file holding your grafana_session value) or GRAFANA_TOKEN_FILE (a file holding a Grafana token); see install-macos.md, step 4"
 fi
 
+repo_planner="${here}/../../../../../bin/capacity-planner"
+if [ -z "${PLANNER:-}" ] && [ -x "${repo_planner}" ]; then
+  # Built from this checkout with make capacity-planner (install-macos.md, step 2).
+  PLANNER="$(cd "$(dirname "${repo_planner}")" && pwd)/capacity-planner"
+fi
 if [ -z "${PLANNER:-}" ]; then
   case "$(uname -s)/$(uname -m)" in
     Darwin/arm64) arch=darwin-arm64 ;;
     Darwin/x86_64) arch=darwin-amd64 ;;
-    *) die "this pack has macOS binaries only ($(uname -s)/$(uname -m)); set PLANNER to a planner binary for this machine" ;;
+    *) die "no planner found: build it with make capacity-planner at the top of this checkout, or set PLANNER to a planner binary for this machine ($(uname -s)/$(uname -m))" ;;
   esac
   # A loop, not an array: macOS ships bash 3.2, where an empty array under set -u is an error.
   n=0
@@ -58,9 +64,9 @@ if [ -z "${PLANNER:-}" ]; then
       PLANNER="${f}"
     fi
   done
-  [ "${n}" -eq 1 ] || die "expected one capacity-planner-*-${arch} next to this script, found ${n}; or set PLANNER to the planner binary"
+  [ "${n}" -eq 1 ] || die "no planner found: run make capacity-planner at the top of this checkout (install-macos.md, step 2), or set PLANNER to the planner binary"
 fi
-[ -x "${PLANNER}" ] || die "${PLANNER} is not executable: run chmod +x on it, and xattr -d com.apple.quarantine (install-macos.md, step 3)"
+[ -x "${PLANNER}" ] || die "${PLANNER} is not executable: rebuild it with make capacity-planner, or run chmod +x on it"
 
 for f in router-config.yaml router-config-decode.yaml router-coordinator.yaml; do
   [ -r "${here}/${f}" ] || die "missing ${f} next to this script (${here})"
