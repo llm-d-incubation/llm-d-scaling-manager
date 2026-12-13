@@ -140,6 +140,45 @@ func (d Decode) shareKneeAnswer() Answer {
 	return a
 }
 
+// shareCeilingKnee is ceilingKnee with the share: the fleet rate C at which
+// each replica, its steps stretched at C's own share, runs the measured
+// ceiling's sequences, C = atRate(C).ceilingKnee(). The ceiling's rate on the stretched line falls as the rate
+// rises, so the fixed point is bisected under knee, the share's knee. ok
+// is false with no ceiling, or one not under the knee, which then holds
+// nothing.
+func (d Decode) shareCeilingKnee(knee float64) (rate float64, ok bool) {
+	if !(d.Measured.Ceiling() > 0) || !FinitePositive(knee) {
+		return 0, false
+	}
+	// at is the ceiling's rate on the line stretched at r's share; past
+	// the stretched knee the ceiling holds nothing there.
+	at := func(r float64) float64 {
+		if ck, _, ok := d.atRate(r).ceilingKnee(); ok {
+			return ck
+		}
+		return math.Inf(1)
+	}
+	if at(knee) >= knee {
+		return 0, false
+	}
+	lo, hi := 0.0, knee
+	for range 100 {
+		mid := (lo + hi) / 2
+		if mid == lo || mid == hi {
+			break
+		}
+		if at(mid) > mid {
+			lo = mid
+		} else {
+			hi = mid
+		}
+	}
+	if _, _, ok := d.atRate(lo).ceilingKnee(); !ok || !(lo > 0) {
+		return 0, false
+	}
+	return lo, true
+}
+
 // shareFillAtRate is FillAtRate with the share.
 func (d Decode) shareFillAtRate(rate float64) Result {
 	if u := checkRate(rate); u != nil {
@@ -172,6 +211,13 @@ func (d Decode) shareSLOAtReplicas(q ReplicasQuery) DecodeSLO {
 		rate = q.Rate
 	default:
 		rate, rateBy = q.Headroom*knee, []Bound{BoundOperatingPoint}
+		// The measured ceiling with the share (shareCeilingKnee): the
+		// operating point is held to it, not to headroom times it, as
+		// SLOAtReplicas holds it. A rate asked past it is refused by the
+		// SLOAtReplicas below, on the line stretched at that rate.
+		if ck, ok := d.shareCeilingKnee(knee); ok && ck < rate {
+			rate, rateBy = ck, []Bound{BoundMeasuredSequences}
+		}
 	}
 	if rate >= knee {
 		// The forward never refuses (SLOAtReplicas): the TPOTs at
@@ -229,6 +275,14 @@ func (d Decode) shareRateForTPOT(q RateQuery) Result {
 	if capped {
 		rate = q.Headroom * knee
 	}
+	// The measured ceiling with the share caps the rate as it stands, not
+	// scaled by the headroom (ceilingKnee), and names it alone, as
+	// RateForTPOT does.
+	ck, atCeiling := d.shareCeilingKnee(knee)
+	atCeiling = atCeiling && ck < rate
+	if atCeiling {
+		rate, capped = ck, false
+	}
 	res := RateForTPOT(d.atRate(rate), RateQuery{Target: q.Target, Headroom: 1})
 	a, ok := res.(Answer)
 	if !ok {
@@ -238,6 +292,9 @@ func (d Decode) shareRateForTPOT(q RateQuery) Result {
 	a.Value = rate
 	if capped {
 		a.Basis.BoundBy = append([]Bound{BoundOperatingPoint}, a.Basis.BoundBy...)
+	}
+	if atCeiling {
+		a.Basis.BoundBy = []Bound{BoundMeasuredSequences}
 	}
 	return withKnee(a, knee)
 }
