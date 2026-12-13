@@ -90,20 +90,21 @@
       "results": {
         "knee": {
           "answer": {
-            "value": 412.8605689121503,
+            "value": 48.69227484347765,
             "unit": "r/s",
-            "kappa": 2.2089959924492857,
+            "kappa": 0.08835983969797143,
             "basis": {
-              "fill": 0.7887581205631957,
-              "kneeRate": 412.8605689121503,
+              "fill": 0.03155032482252783,
+              "kneeRate": 48.69227484347765,
               "floor": 0,
               "uncapped": 0,
               "boundBy": [
-                "band top"
+                "measured sequences"
               ],
               "tier": "fallback"
             },
             "flags": [
+              "BelowFittedBand",
               "DecodeClassPrior"
             ],
             "validation": {
@@ -120,7 +121,7 @@
             "kappa": 0.004932946266842422,
             "basis": {
               "fill": 0.0017613890833544318,
-              "kneeRate": 412.8605689121503,
+              "kneeRate": 48.69227484347765,
               "floor": 0,
               "uncapped": 0,
               "boundBy": [],
@@ -158,7 +159,7 @@
             "kappa": 0.004932946266842422,
             "basis": {
               "fill": 0.0017613890833544318,
-              "kneeRate": 412.8605689121503,
+              "kneeRate": 48.69227484347765,
               "floor": 0.0025122913770824493,
               "uncapped": 0,
               "boundBy": [],

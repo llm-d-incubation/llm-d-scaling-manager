@@ -24,7 +24,7 @@ func TestAssumeA_AnswersWhatARefusalLeftOpen(t *testing.T) {
 
 	fallback, code := runCmd(t, q...)
 	require.Equal(t, 0, code, fallback)
-	assert.Contains(t, fallback, "flags: "+string(whatif.DecodeClassPrior)+";", "decode on its class prior, flagged")
+	assert.Contains(t, fallback, string(whatif.DecodeClassPrior)+";", "decode on its class prior, flagged in the flags line")
 	assert.NotContains(t, fallback, "refused:")
 	assert.Contains(t, fallback, string(whatif.FallbackForNoFixedLatency))
 	assert.Contains(t, fallback, string(whatif.FallbackInterceptClamped))

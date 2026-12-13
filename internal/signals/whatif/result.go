@@ -330,6 +330,12 @@ const (
 	// past what it was fitted on, so the knee is at least this rate, never
 	// an extrapolation above it.
 	BoundFitTop Bound = "fit top"
+	// BoundMeasuredSequences is the knee held at the most sequences a
+	// replica was measured to run, times the band of the line it is priced
+	// on (Decode.Measured): a line not fitted on the variant's own readings
+	// is not read past what was measured, so the knee is at least this
+	// rate, never an extrapolation above it.
+	BoundMeasuredSequences Bound = "measured sequences"
 )
 
 // Basis is what an answer rests on, for the operator to check it against.

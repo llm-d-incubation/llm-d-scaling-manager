@@ -150,10 +150,11 @@ func (l *lineSamples) leastBelowBand(variant string) (itlSec, fill float64) {
 // belowBand is a variant's floor below the band as a state reads it: the
 // floor and its fill (leastBelowBand), the fewest sequences its readings ran
 // and the floor kept by them (belowBandLeastSequences), and the most
-// sequences they ran (belowBandMostSequences).
+// sequences they ran (belowBandMostSequences), and the most sequences a
+// replica ran on average in any cycle (itl.BelowBandKeeper.MostSequences).
 type belowBand struct {
-	itlSec, fill, least, most float64
-	byCount                   itl.Model
+	itlSec, fill, least, most, measured float64
+	byCount                             itl.Model
 }
 
 // belowBandLeastSequences is the fewest sequences a replica ran in the

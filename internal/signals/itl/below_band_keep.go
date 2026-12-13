@@ -25,6 +25,26 @@ type BelowBandKeeper struct {
 	fills map[string][]rampReading
 	// below is each variant's readings below the band.
 	below map[string]*Evidence
+	// cycles is each variant's sequences per replica in the cycle being
+	// read, and the most of any cycle before it (MostSequences).
+	cycles map[string]*sequenceCycles
+}
+
+// sequenceCycles is one variant's sequences per replica, cycle by cycle:
+// the sum and count of the rows of the cycle read at at, and the highest
+// mean of the cycles read before it.
+type sequenceCycles struct {
+	at        time.Time
+	sum, most float64
+	rows      int
+}
+
+// mean is the cycle's mean sequences per replica, 0 with no row.
+func (c *sequenceCycles) mean() float64 {
+	if c.rows == 0 {
+		return 0
+	}
+	return c.sum / float64(c.rows)
 }
 
 // rampReading is one reading of a replica's fill and the KV a request held.
@@ -65,6 +85,7 @@ func (b *BelowBandKeeper) Note(rm domain.ReplicaMetrics, k float64, step domain.
 func (b *BelowBandKeeper) NoteEngine(rm domain.ReplicaMetrics, engines int, k float64, step domain.ITLStep, at time.Time,
 	s Steadiness, bottom float64) (ramp bool) {
 	ramp = b.OnRamp(rm.PodName, k, RowShape(rm).KVreq, at, s)
+	b.noteSequences(rm.VariantName, RowSequences(rm, step.MaxAccepted)*float64(max(engines, 1)), at)
 	if ramp || !(k > 0) || !(k < bottom) || rm.ITLState() != domain.ITLFinite || !(rm.AvgITL > 0) || math.IsInf(rm.AvgITL, 0) {
 		return ramp
 	}
@@ -83,6 +104,48 @@ func (b *BelowBandKeeper) NoteEngine(rm domain.ReplicaMetrics, engines int, k fl
 	}
 	e.KeepBelowBand(Observation{K: k, ITLSec: itlSec, Timestamp: at}, RowSequences(rm, drafts)*float64(max(engines, 1)))
 	return false
+}
+
+// noteSequences adds a row's sequences, n, a replica's (RowSequences times
+// its engines), to its variant's cycle read at at. A row read at another
+// time starts a new cycle, the last one's mean kept where it is the most.
+// A row that read none (0) is not counted.
+func (b *BelowBandKeeper) noteSequences(variant string, n float64, at time.Time) {
+	if !(n > 0) || math.IsInf(n, 0) {
+		return
+	}
+	if b.cycles == nil {
+		b.cycles = map[string]*sequenceCycles{}
+	}
+	c := b.cycles[variant]
+	if c == nil {
+		c = &sequenceCycles{at: at}
+		b.cycles[variant] = c
+	}
+	if !c.at.Equal(at) {
+		c.most = max(c.most, c.mean())
+		c.at, c.sum, c.rows = at, 0, 0
+	}
+	c.sum += n
+	c.rows++
+}
+
+// MostSequences is the most sequences the variant's replicas ran on
+// average in any one cycle the keeper read: each cycle's mean over its
+// serving rows (every row the caller notes, on a ramp or off it, below the
+// band or in it) of the sequences their replica ran (RowSequences, times
+// the engines a replica runs), and the highest of those means. It is the
+// fleet's mean per replica, the unit whatif.Decode prices a replica in, so
+// a count priced at more sequences a replica than this was never measured
+// (whatif.MeasuredSequences). Unlike the readings below the band it is
+// never pruned: it is the most ever read. 0 with no row read. Read after
+// a cycle's rows are noted, it counts that cycle whole.
+func (b *BelowBandKeeper) MostSequences(variant string) float64 {
+	c := b.cycles[variant]
+	if c == nil {
+		return 0
+	}
+	return max(c.most, c.mean())
 }
 
 // perTokenITL is the row's mean ITL per generated token, the unit the ITL

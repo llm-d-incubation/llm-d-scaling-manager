@@ -146,6 +146,16 @@ type Decode struct {
 	// (FloorOf): priced at its own top reading, a fleet held under that top
 	// reads a lower one at each window, and the count ratchets up.
 	FitTop float64
+	// Measured is the most sequences a replica of the variant was measured
+	// to run, and the band its line may be read past it
+	// (MeasuredSequences): a fourth limit on the slots, a lower bound
+	// (BoundMeasuredSequences), so no count is priced as running more
+	// sequences a replica than were measured, times that band. The
+	// capacity planner sets it on a line not fitted on the variant's own
+	// readings, the class prior and the fallback line, whose bands it
+	// carries; the zero value holds nothing, as on an own line, where
+	// FitTop holds the knee instead.
+	Measured MeasuredSequences
 	// SingleStepShare is eps, the share of the line's intercept B a busy
 	// step running one sequence does not pay (C38, itl.SingleStepFraction):
 	// the step is read B (1 - eps pi1(n)) + A k, n the sequences at fill k,
@@ -208,6 +218,13 @@ type BelowBand struct {
 	// ones the floor was read on. 0 reads them at the Decode's own
 	// KVPerRequest, as a figure priced at the window's own shape is.
 	KVPerRequest float64
+	// Replicas is the decode replicas the fleet ran where the floor was
+	// read. A TPOT at that count or more is held to the floor, as before;
+	// at fewer, each replica runs more sequences than any of that fleet's,
+	// and the floor does not hold the figure flat: it is the line through
+	// the figure that fleet is held to (Decode.fleetScale). 0, unknown,
+	// holds the floor at every count, as the controller prices.
+	Replicas int
 }
 
 // BelowBandOf is the floor below the band e's readings give, read (Read):
@@ -439,6 +456,31 @@ func (d Decode) floorFill(f, k, n, most float64) float64 {
 	return max(fill, 0)
 }
 
+// fleetScale is what the line is multiplied by at d's count, below the fleet
+// the floor was read on (BelowBand.Replicas): the ITL that fleet is priced
+// at for the same rate, held to its floor (readFill), over the line's own
+// ITL there. That fleet's replicas run at fill seen*N/F, below the band a
+// replica's fill being near proportional to its share of the arrivals (as
+// flatAtFloor reads it). The line scaled by it passes through the figure
+// the measured fleet is held to and rises with the line's slope from
+// there, so fewer replicas never read faster than the fleet that ran, and
+// the floor does not hold every count under it at one TPOT. 1 where the
+// line reads above the floor at that fleet. ok is false at or above that
+// fleet, with it unknown (0), or where the line reads no positive ITL.
+func (d Decode) fleetScale(seen float64) (float64, bool) {
+	f := d.BelowBand.Replicas
+	if f < 1 || d.Replicas < 1 || d.Replicas >= f || !(seen > 0) || !Finite(seen) {
+		return 0, false
+	}
+	kf := seen * float64(d.Replicas) / float64(f)
+	at, _ := d.readFill(kf)
+	held, line := d.itlAt(at), d.itlAt(kf)
+	if !(line > 0) || !(held > 0) || !Finite(held/line) {
+		return 0, false
+	}
+	return max(held/line, 1), true
+}
+
 // flatAtFloor reports whether a TPOT read at fill seen is held to a floor,
 // lowest (lowestFillAt), that one replica more does not lower: the line
 // reads under it, and the floor at the fill each replica would run with
@@ -495,9 +537,10 @@ type fullPoint struct {
 // slotLimits is the lowest of the limits on a replica's sequences (LeastOf):
 // the batch cap, which the engine's flags state, the sequences the band's
 // top holds, floor(band.Hi*C/KVreq), which the policy's band sets, and the
-// sequences the line's top reading holds (fitTopSlots), a lower bound. The
-// batch cap is given first, so it names a tie, and the band's top before
-// the fit's. Where a k2 was measured (SaturatedKV), the sequences it holds,
+// sequences the line's top reading holds (fitTopSlots), a lower bound, and
+// the most sequences a replica was measured to run times the line's band
+// (measuredSlots), a lower bound too. The batch cap is given first, so it
+// names a tie, and the band's top before the fit's. Where a k2 was measured (SaturatedKV), the sequences it holds,
 // floor(SaturatedKV/KVreq), are the last: a measured k2 names the knee only
 // where it is under the others.
 func (d Decode) slotLimits() Least {
@@ -505,6 +548,7 @@ func (d Decode) slotLimits() Least {
 		{By: BoundBatchCap, Value: float64(d.ReplicaCap), Source: LimitStated},
 		{By: BoundBandTop, Value: math.Floor(d.Band.Hi * d.CapacityTokens / d.KVPerRequest), Source: LimitDerived},
 		d.fitTopSlots(),
+		d.measuredSlots(),
 	}
 	if d.SaturatedKV > 0 && Finite(d.SaturatedKV) {
 		limits = append(limits, Limit{By: BoundKVAtSaturation, Value: math.Floor(d.SaturatedKV / d.KVPerRequest), Source: LimitMeasured})
@@ -1401,7 +1445,11 @@ func (d Decode) saturationFill() float64 {
 // fewer sequences than the floor was read at is held to the floor at its own
 // count (lowestFillAt), and says so where the floor read at those counts
 // would have held it up; one the line reads above that floor is the line's,
-// as before.
+// as before. At fewer replicas than the fleet the floor was read on
+// (BelowBand.Replicas) the floor does not flatten the curve: the TPOT is the
+// line scaled through the figure that fleet is held to at the same rate
+// (fleetScale), where that is above the floor, and is not flagged
+// AtTPOTFloor.
 func (d Decode) tpotAt(k, knee float64, r TPOTRatio, flags []Flag) Answer {
 	seen := d.seenFill(k)
 	lowest, extrapolated := d.lowestFillAt(seen)
@@ -1414,10 +1462,20 @@ func (d Decode) tpotAt(k, knee float64, r TPOTRatio, flags []Flag) Answer {
 	if seen < d.Band.Lo {
 		flags = append(flags, BelowFittedBand)
 	}
-	if d.flatAtFloor(seen, lowest) {
+	v, global := d.tpotAtFill(at, r)
+	// Fewer replicas than the fleet that read the floor: the line through
+	// the figure that fleet is held to (fleetScale), where that is higher.
+	// Each replica runs more sequences than any of that fleet's did at the
+	// same rate, and steps no faster.
+	held := true
+	if s, ok := d.fleetScale(seen); ok {
+		if line, _ := d.tpotAtFill(seen, r); line*s > v {
+			v, held = line*s, false
+		}
+	}
+	if held && d.flatAtFloor(seen, lowest) {
 		flags = append(flags, AtTPOTFloor)
 	}
-	v, global := d.tpotAtFill(at, r)
 	if global {
 		flags = append(flags, GlobalTPOTRatio)
 	}
