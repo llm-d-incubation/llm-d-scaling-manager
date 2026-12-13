@@ -1978,6 +1978,21 @@ await section("what-if newest wins", async () => {
   check("edge: no NaN anywhere on the cards", !/NaN|undefined/.test(allText), (allText.match(/.{40}(NaN|undefined).{40}/) || [""])[0]);
 });
 
+// 9x item 4. The What-if starts at the live bucket's sized rate (its p95
+// modulation), above every bucket's mean on the evening recording: the
+// measured range of lambda spans the sized rates too, so the default point
+// is not warned as extrapolated; a rate typed past them still is.
+await section("lambda range spans the sized rates", async () => {
+  const traffic = [{lambda: 1.6, sizedRate: 2.1, I: 900, O: 200}, {lambda: 14.3, sizedRate: 15.68, I: 1000, O: 210},
+    {lambda: 9, I: 950, O: 205}];
+  const day = fn(ctx, "panelDayRange")(traffic);
+  check("lambda range: from the least mean to the most sized rate", day && day.lambda[0] === 1.6 && day.lambda[1] === 15.68, JSON.stringify(day));
+  const at = fn(ctx, "panelTieMeasured")({lambda: 15.68, I: 1000, O: 210}, day);
+  check("lambda range: no warning at the default (sized) point", at === "", at);
+  const past = fn(ctx, "panelTieMeasured")({lambda: 20, I: 1000, O: 210}, day);
+  check("lambda range: a rate past every sized rate still warns", /λ 20\.0 r\/s is beyond the measured range \(1\.6\.\.15\.7\)/.test(past), past);
+});
+
 // 9x item 3. At a rate past the most sequences measured (the decode
 // ceiling, PastMeasuredSequences) the line still carries the rate: the
 // page gives the TPOT with its band and says it is past the measured

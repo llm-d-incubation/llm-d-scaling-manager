@@ -1846,13 +1846,20 @@ function panelTieLimits(live, day, at) {
 
 // panelDayRange is the least and the most of lambda, I and O the window's
 // buckets measured ({lambda: [lo, hi], I, O}; a quantity no bucket read is
-// absent), over the buckets that served traffic; null with none.
+// absent), over the buckets that served traffic; null with none. lambda
+// spans the rates the day plan sized the buckets for as well as their
+// means (panelPricedRate): a bucket is sized at its p95 modulation, a rate
+// its own minutes ran, and the What-if starts there. Over the means alone,
+// the evening's live point, sized at 15.7 r/s, read as past the measured
+// 1.6..14.3 before any slider moved.
 function panelDayRange(traffic) {
   const rows = (traffic || []).filter(r => r && r.lambda > 0);
   if (!rows.length) return null;
   const out = {};
+  const ok = x => x != null && isFinite(x) && x > 0;
   for (const k of PANEL_TIE_TYPED) {
-    const xs = rows.map(r => r[k]).filter(x => x != null && isFinite(x) && x > 0);
+    const xs = rows.map(r => r[k]).filter(ok);
+    if (k === "lambda") xs.push(...rows.map(r => r.sizedRate).filter(ok));
     if (xs.length) out[k] = [Math.min(...xs), Math.max(...xs)];
   }
   return out;
