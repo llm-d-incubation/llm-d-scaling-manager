@@ -158,7 +158,7 @@ var notOnTheTTFTPath = map[string]string{
 	"EngineTPOTHistogram":           "TPOT",
 	"ExtrapolatedFill":              "decode line",
 	"ExtrapolatedBelowFloor":        "TPOT: the floor by running count is read only by the planner's TPOT figure",
-	"TargetWithinFloorError":        "TPOT: a rate at a TPOT target held at the floor by running count, which only the planner reads",
+	"TargetWithinFloorError":        "TPOT: a rate at a TPOT target within the line's error under the floor measured by running count (the controller reads it too, with SwitchDecodeAtPlannerFill on)",
 	"GlobalTPOTRatio":               "TPOT",
 	"MeanBoundedTPOTPercentile":     "TPOT",
 	"P90BoundedTPOTPercentile":      "TPOT",

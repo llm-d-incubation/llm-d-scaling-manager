@@ -1067,9 +1067,11 @@ type RateQuery struct {
 // longer small; a headroom of 1 lifts the cap. A final fill below the band is
 // flagged BelowFittedBand, and one priced at the floor by count below every
 // count the floor saw ExtrapolatedBelowFloor, as SLOAtReplicas's TPOT is.
-// A target under the floor at the fewest sequences the floor saw by no more
-// than the line's own error is answered at that floor instead, flagged
-// TargetWithinFloorError (atFloorWithinError).
+// A target under the floor at the fewest sequences its readings ran
+// (measuredFloor) by no more than the line's own error is answered between
+// that floor and the floor extended below those counts, flagged
+// TargetWithinFloorError: its TPOT as priced is over the target
+// (withinFloorError).
 //
 // Basis.Uncapped is the rate the target alone allows, Basis.Fill the fill the
 // answer runs at, Basis.Floor the floor at its own count, and Basis.BoundBy
@@ -1092,24 +1094,28 @@ func RateForTPOT(d Decode, q RateQuery) Result {
 	if !(q.Headroom > 0 && q.Headroom <= 1) {
 		return refuse(InvalidInput, fmt.Sprintf("headroom %g, want 0 < headroom <= 1 for question 1", q.Headroom))
 	}
-	// The lowest TPOT any rate prices is the one at fill 0, read at the
-	// floor of the fewest sequences (readFill): under the floor's counts the
-	// floor by count sits below lowestFill's.
-	least := d.tpotRead(0, r)
-	if least >= t.Seconds {
-		return refuse(TargetBelowFloor, fmt.Sprintf("target %.4g ms at or below the floor %.4g ms", 1000*t.Seconds, 1000*least))
-	}
-	if u := d.nearFloor(t.Seconds, least, r); u != nil {
-		return *u
-	}
+	// A target under the floor measured at the fewest sequences, by no more
+	// than the line's own error, is answered between that floor and the
+	// floor extended below those counts (withinFloorError), flagged: the
+	// fill moves from the floor's, at the floor, to the extended floor's at
+	// the error's far edge, so the decode needed rises with no step. Any
+	// other target is read through the floor at each count (fillForTPOTRead);
+	// the lowest TPOT any rate prices is the one at fill 0 (readFill), and a
+	// target at or just over it is refused.
+	var held Flag
 	p := d.full()
-	k, global := d.fillForTPOTRead(t.Seconds, r)
-	// A target under the floor at the fewest sequences its readings ran, by
-	// no more than the line's own error, is answered at that floor, not
-	// below every count the floor saw (atFloorWithinError).
-	held := false
-	if kf, g, ok := d.atFloorWithinError(t.Seconds, k, r); ok {
-		k, global, held = kf, g, true
+	k, global, within := d.withinFloorError(t.Seconds, r)
+	if within {
+		held = TargetWithinFloorError
+	} else {
+		least := d.tpotRead(0, r)
+		if least >= t.Seconds {
+			return refuse(TargetBelowFloor, fmt.Sprintf("target %.4g ms at or below the floor %.4g ms", 1000*t.Seconds, 1000*least))
+		}
+		if u := d.nearFloor(t.Seconds, least, r); u != nil {
+			return *u
+		}
+		k, global = d.fillForTPOTRead(t.Seconds, r)
 	}
 	by := []Bound{BoundTPOT}
 	e := d.burstFill()
@@ -1197,8 +1203,13 @@ func RateForTPOT(d Decode, q RateQuery) Result {
 	if _, extrapolated := d.readFill(seen); extrapolated {
 		flags = append(flags, ExtrapolatedBelowFloor)
 	}
-	if held {
-		flags = append(flags, TargetWithinFloorError)
+	if held != "" {
+		// The floor the target is under, not the one at the answer's own
+		// count, which the extended floor can read under the target.
+		if mf, _, ok := d.measuredFloor(r); ok {
+			floor = max(floor, mf)
+		}
+		flags = append(flags, held)
 	}
 	// The thin bucket's stand-in matters only where the target sets the rate:
 	// k* is then the answer's fill.
