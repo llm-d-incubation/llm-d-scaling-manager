@@ -693,6 +693,10 @@ func (p *planner) plan(ctx context.Context) (*PlanResponse, error) {
 	}
 	if sc.Mix.Latest {
 		k = p.e.latestShape(k)
+	} else if sc.Mix.Bucket == nil {
+		// A prompt stated with no hit is netted by the hit measured
+		// nearest it, not the window's (withNearestComputed).
+		k = p.e.withNearestComputed(k)
 	}
 	k.TTFTAnchor = p.e.ttftAnchor(k.TTFTPercentile, sc.TTFT.Target, k.Headroom)
 	p.models, p.modelsKey = p.e.models(), ""

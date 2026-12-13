@@ -282,9 +282,9 @@ const SwitchTTFTPrefillV3 = "slo-ttft-prefill-v3"
 // token served from a host, disk or peer tier is attended over all the same
 // (issue llm-d-incubation/llm-d-scaling-manager#383). A backtest's step
 // states the prompt its prefill pods computed beside its whole prompt
-// (whatifapi.Knobs.PrefillComputedTokens): on, the step is priced at that
-// computed prompt with the rest as its cached context, not at its whole
-// prompt netted by the fit's hit. Off, as before. Planner-only: off from the constructor, and
+// (whatifapi.Knobs.PrefillComputedTokens), priced at that computed prompt
+// with the switch on or off; on, the rest of the whole prompt is its cached
+// context too. Planner-only: off from the constructor, and
 // not in learnreplay.PlannerSwitches, so it is off in the planner too until
 // a backtest turns it on. The analyzer itself reads no whole prompt and
 // prices nothing with it; the planner reads it through the replay

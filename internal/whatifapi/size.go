@@ -163,6 +163,10 @@ func (s *Server) size(ctx context.Context, req SizeRequest) ([]byte, error) {
 	}
 	if sc.Mix.Latest {
 		k = e.latestShape(k)
+	} else if sc.Mix.Bucket == nil {
+		// A prompt stated with no hit is netted by the hit measured
+		// nearest it, not the window's (withNearestComputed).
+		k = e.withNearestComputed(k)
 	}
 	k.TTFTAnchor = e.ttftAnchor(k.TTFTPercentile, sc.TTFT.Target, k.Headroom)
 	models := e.models()

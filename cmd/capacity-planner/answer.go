@@ -153,9 +153,13 @@ type answerFlags struct {
 	prefixHitRead bool
 	// prefillComputed is the prompt a backtest step's prefill pods computed
 	// a request (whatifapi.Knobs.PrefillComputedTokens), read beside the
-	// whole prompt inputTokens; 0 none. No flag sets it, and it is priced
-	// only with slo.SwitchTTFTPrefixAttention on (stepComputedPrompt).
+	// whole prompt inputTokens; 0 none. No flag sets it; the prefill pods
+	// are priced at it (stepComputedPrompt).
 	prefillComputed float64
+	// prefillComputedFrom names where prefillComputed was read where it is
+	// not the step's own (whatifapi.Knobs.PrefillComputedFrom); empty is
+	// the step's.
+	prefillComputedFrom string
 	// promptMissScale is a stated hit's move off a day plan bucket's own,
 	// as a ratio of misses (whatifapi.Knobs.PromptMissScale): the prompt
 	// netted from the read one is priced that many times as long
@@ -852,6 +856,10 @@ type pricedVariant struct {
 	// fallback is the decode fallback line the variant is priced on
 	// (applyFallbackLine), nil where it is priced on its own.
 	fallback *itl.FallbackFit
+	// fallbackHeld is the held line fallback is, where the window's
+	// readings gave none and the last line they gave stands
+	// (learnreplay.FallbackHold), nil otherwise.
+	fallbackHeld *learnreplay.FallbackHold
 	// always is slo.SwitchAlwaysAnswer, as the replay read it
 	// (learnreplay.State.AlwaysAnswer): a figure the model refuses is
 	// answered at its band's safe edge (always_answer.go).
@@ -1145,6 +1153,9 @@ func (f *answerFlags) decodeVariants(st *learnreplay.State) ([]pricedVariant, er
 		}
 		if pv.fallback != nil {
 			pv.flags = append(pv.flags, whatif.DecodeFallbackLine)
+		}
+		if pv.fallbackHeld != nil {
+			pv.flags = append(pv.flags, whatif.DecodeFallbackHeld)
 		}
 		if pv.prior != nil {
 			pv.flags = append(pv.flags, whatif.DecodeClassPrior)

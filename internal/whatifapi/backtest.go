@@ -2444,7 +2444,7 @@ func (p *predictor) predict(in stepInputs) (prediction, error) {
 		if in.hasShape {
 			k.prompt, k.output = shapeKnob(in.prompt), shapeKnob(in.output)
 			// The computed prompt on the same grid, never above the whole
-			// one: it is read only with slo.SwitchTTFTPrefixAttention on.
+			// one: the prefill pods are priced at it (Knobs.PrefillComputedTokens).
 			if in.computed > 0 {
 				k.computed = min(shapeKnob(in.computed), k.prompt)
 			}

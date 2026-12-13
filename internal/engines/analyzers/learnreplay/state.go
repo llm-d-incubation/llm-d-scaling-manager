@@ -431,6 +431,11 @@ type VariantState struct {
 	// for a line at any other tier, and for a held line that is not the line
 	// last fitted.
 	HeldBand *HeldBand
+	// FallbackHold is the last decode fallback line the variant's readings
+	// gave by this cycle (FallbackHold), zero with none: the planner prices
+	// it, flagged whatif.DecodeFallbackHeld, where the readings left give
+	// none.
+	FallbackHold FallbackHold
 	// MaxFill is the highest KV fill a steady reading of the variant's
 	// replicas read up to the cycle (the fill its line reads, fillForITL), 0
 	// with none: under the line's least fill (itl.DefaultMinObservableK), no
@@ -1276,6 +1281,8 @@ func newStatesReader(opts *Options, ns, model string, cycle int, early func(n in
 	// (VariantState.HeldBand).
 	heldTier := opts.Switches[PackageSaturation][saturation.SwitchITLBandHeldTier]
 	carried := map[string]HeldBand{}
+	// holds keeps each decode variant's last fallback line (FallbackHold).
+	holds := map[string]FallbackHold{}
 	censored := opts.Switches[PackageSaturation][saturation.SwitchTPOTRatioCensored]
 	residence := opts.Switches[PackageSaturation][saturation.SwitchDecodeResidencePull]
 	burst := opts.Switches[PackageSaturation][saturation.SwitchDecodeBurstFill]
@@ -1390,6 +1397,9 @@ func newStatesReader(opts *Options, ns, model string, cycle int, early func(n in
 				}
 			}
 		}
+		if fallback {
+			r.noteFallbackHolds(holds, in, lines, ev.Now)
+		}
 		batch.note(in)
 		ttft.noteTerm(in, ev.Now, args)
 		if n == cycle || early(n) {
@@ -1407,6 +1417,7 @@ func newStatesReader(opts *Options, ns, model string, cycle int, early func(n in
 					v.Resident = residentOf(resident[v.Variant], v.Shape, ownContextFor(ownContext, v.Params))
 				}
 				v.HeldBand = heldBandFor(*v, carried, heldTier)
+				v.FallbackHold = holds[v.Variant]
 				v.SaturationEvents = satTally[v.Variant].Counts()
 			}
 			// The window's first cycle, for the age of a V_P read before the

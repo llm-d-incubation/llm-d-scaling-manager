@@ -1111,7 +1111,7 @@ func (f *answerFlags) prefillShape(pf *pricedFleet, ps *learnreplay.PrefillState
 				pf.servedComputed, pf.servedUnsteady = ps.ServedComputed, ps.ServedUnsteady
 			}
 		}
-		pf.stepComputedPrompt(f.inputTokens, f.prefillComputed)
+		pf.stepComputedPrompt(f.inputTokens, f.prefillComputed, f.prefillComputedFrom)
 	case ps.PromptTokens > 0:
 		p.PromptTokens, pf.in.PromptSource = ps.PromptTokens, shapeMeasured
 		pf.servedComputed, pf.servedUnsteady = ps.ServedComputed, ps.ServedUnsteady
@@ -1311,20 +1311,27 @@ func (pf *pricedFleet) prefixCachePrompt(il float64) (float64, float64) {
 	return pf.pv.shape.ILeff, pf.pv.shape.PrefixHitRate
 }
 
-// stepComputedPrompt prices the prompt a backtest step's prefill pods
-// computed, computed tokens of a whole prompt of whole, with
-// slo.SwitchTTFTPrefixAttention on (issue
-// llm-d-incubation/llm-d-scaling-manager#311): the prefill work is what
-// those pods computed, and the rest of the whole prompt is the cached
-// context its attention spans (cachedContext). Without it a step's whole
-// prompt is netted by the hit of the fit's rows, so a step whose prefill
-// pods hit, fitted on rows that did not, is priced as if they computed all
-// of it. A stated hit governs; off, with no computed prompt read, or with
-// the step's hit at most whatif.MaterialPrefixHitMove (the two prompts are
-// read off different rows, decode's and prefill's, and agree only to within
-// that with no cache), nothing moves.
-func (pf *pricedFleet) stepComputedPrompt(whole, computed float64) {
-	if !pf.prefixAttention || !(computed > 0) || !(whole > 0) || !(1-computed/whole > whatif.MaterialPrefixHitMove) {
+// stepComputedPrompt prices the prompt a backtest step's or a day plan
+// bucket's prefill pods computed, computed tokens of a whole prompt of
+// whole (issue llm-d-incubation/llm-d-scaling-manager#311): the prefill
+// work is what those pods computed. The request-time law and V_P are both
+// in computed tokens (prefill.Law), so a step is priced at its own; netted
+// instead by the hit of the fit's rows, a step whose prefill pods hit more
+// than those rows was priced as if they computed a share of the prompt
+// they never did: the evening's fit, read at a 0.83 hit, priced the
+// midday's 115k-token prompts, hit 0.95 or more, at 3.4 times the tokens
+// they computed, and past the knee. With slo.SwitchTTFTPrefixAttention on,
+// the rest of the whole prompt is also the cached context the attention
+// spans (cachedContext); off, it costs nothing, as before.
+//
+// computedFrom names where computed was read where it is not the step's
+// own (whatifapi.Knobs.PrefillComputedFrom): an estimate for a question
+// that stated a prompt and no hit. A stated hit governs; with no computed
+// prompt read, or with the hit at most whatif.MaterialPrefixHitMove (the
+// two prompts are read off different rows, decode's and prefill's, and
+// agree only to within that with no cache), nothing moves.
+func (pf *pricedFleet) stepComputedPrompt(whole, computed float64, computedFrom string) {
+	if !(computed > 0) || !(whole > 0) || !(1-computed/whole > whatif.MaterialPrefixHitMove) {
 		return
 	}
 	if pf.pv != nil && pf.pv.assumedHit && !pf.pv.hitRead {
@@ -1333,6 +1340,10 @@ func (pf *pricedFleet) stepComputedPrompt(whole, computed float64) {
 	p := &pf.fleet.Prefill
 	p.PromptTokens, p.PromptHitRate, p.WholePromptTokens = computed, 1-computed/whole, whole
 	pf.stepComputed = true
+	if computedFrom != "" {
+		pf.assume("prompt %s tokens computed of %s, hit %.3f: no hit stated, so %s", num(round(computed)), num(round(whole)), 1-computed/whole, computedFrom)
+		return
+	}
 	pf.assume("prompt %s tokens computed of %s, as the step's prefill pods computed them", num(round(computed)), num(round(whole)))
 }
 

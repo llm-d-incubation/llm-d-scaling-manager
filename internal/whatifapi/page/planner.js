@@ -112,6 +112,7 @@ const FLAG_WORDS = {
   FallbackSlopeUncertain: ["The law's per-token slope has a standard error above a tenth of it.", "more timed minutes with spread prompts"],
   FallbackLawHeld: ["The minutes kept read no law (their prompts do not spread): the last law read stands.", "timed minutes whose prompts spread"],
   DecodeFallbackLine: ["No full ITL line fits: decode is priced on a line through the floor read below the band with its readings' slope, provisional, with a calibrated band (its model class's, shown with the figure).", "a window where decode ran at more than one load"],
+  DecodeFallbackHeld: ["The decode readings that drew the fallback line aged out (a reading is taken only at a fill at or above the band's floor and is kept 30 minutes), so the last line they gave is held.", "decode run at a fill at or above the band's floor"],
   DecodeClassPrior: ["Too few readings for any decode line of its own: decode is priced on its model class's prior, a line through the latest readings at the slope its class holds, provisional, with the prior's calibrated band.", "a few minutes of decode readings at its load"],
   HeldLine: ["The ITL line was held from an earlier fit: the window had too few readings.", "a window with more steady readings"],
   TierUnstable: ["Resamples fit the ITL line at another tier and move the answer by more than 5%.", "more steady readings"],

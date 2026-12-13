@@ -214,6 +214,7 @@ Decode
 DecodeChecked
 DecodeClassPrior
 DecodeEngineMeasured
+DecodeFallbackHeld
 DecodeFallbackLine
 DecodeLoopGain
 DecodeOnsetUnchecked

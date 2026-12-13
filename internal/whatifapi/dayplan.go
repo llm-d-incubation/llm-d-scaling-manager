@@ -1367,8 +1367,8 @@ func readShape(k Knobs, prompt, output float64) Knobs {
 // withComputed is k with the prompt the prefill pods computed a request
 // over samples (bucketComputed), held at k's prompt and on the shape grid, as
 // a backtest's step prices it (Knobs.PrefillComputedTokens): the bucket's
-// own, not the source's. It moves a figure only where the replay turned
-// slo.SwitchTTFTPrefixAttention on, as it does a step's. k is returned as it
+// own, not the source's: the prefill pods are priced at it, as a step's
+// are. k is returned as it
 // is where no prompt was read or no sample read a computed prompt.
 func withComputed(k Knobs, samples []SeriesSample) Knobs {
 	if c, ok := bucketComputed(samples); ok && k.PromptTokens > 0 {

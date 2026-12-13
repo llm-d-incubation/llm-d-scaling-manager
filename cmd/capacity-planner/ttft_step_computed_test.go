@@ -31,11 +31,13 @@ func TestTTFT_PrefixAttentionPricesTheStepsComputedPrompt(t *testing.T) {
 	assert.Contains(t, sf.pf.in.Assumed, "prompt 6000 tokens computed of 24000, as the step's prefill pods computed them")
 }
 
-// Off, the computed prompt moves nothing: the whole prompt is netted as
-// before. On, a step whose hit is at most whatif.MaterialPrefixHitMove
+// Off, the step is priced at its computed prompt too (it was netted by the
+// fit's hit before 9u, and a step whose pods hit more than the fit's rows
+// was priced at tokens they never computed), with no cached context: that
+// is the switch's. A step whose hit is at most whatif.MaterialPrefixHitMove
 // (the decode and prefill rows' readings agree only to within it with no
-// cache) moves nothing either.
-func TestTTFT_TheStepsComputedPromptMovesNothingOffOrImmaterial(t *testing.T) {
+// cache) moves nothing, on or off.
+func TestTTFT_TheStepsComputedPromptOffAndImmaterial(t *testing.T) {
 	t.Parallel()
 	st := tierState(t, tierRecording(t, true))
 	const whole = 24000.0
@@ -43,12 +45,16 @@ func TestTTFT_TheStepsComputedPromptMovesNothingOffOrImmaterial(t *testing.T) {
 
 	withStep := plain
 	withStep.PrefillComputedTokens = whole / 4
-	assert.Equal(t, tierFleet(t, st, false, false, false, plain).pf.fleet.Prefill,
-		tierFleet(t, st, false, false, false, withStep).pf.fleet.Prefill, "off")
+	p := tierFleet(t, st, false, false, false, withStep).pf.fleet.Prefill
+	assert.InDelta(t, whole/4, p.PromptTokens, 1e-9, "off: the step's computed prompt")
+	assert.InDelta(t, 0.75, p.PromptHitRate, 1e-12)
+	assert.False(t, p.CachedContextRead, "off: no cached context")
 
 	withStep.PrefillComputedTokens = 0.95 * whole
-	assert.Equal(t, tierFleet(t, st, false, true, false, plain).pf.fleet.Prefill,
-		tierFleet(t, st, false, true, false, withStep).pf.fleet.Prefill, "on, a 0.05 hit")
+	for _, on := range []bool{false, true} {
+		assert.Equal(t, tierFleet(t, st, false, on, false, plain).pf.fleet.Prefill,
+			tierFleet(t, st, false, on, false, withStep).pf.fleet.Prefill, "a 0.05 hit, switch on %v", on)
+	}
 }
 
 // With saturation.SwitchPrefillHitAtCount on too, a step's computed prompt

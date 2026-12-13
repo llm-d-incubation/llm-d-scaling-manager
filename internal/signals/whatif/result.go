@@ -189,6 +189,12 @@ const (
 	// fill range too narrow for the tracker's fit. Its figures carry the
 	// band DecodeFallbackBand calibrates, and are provisional.
 	DecodeFallbackLine Flag = "DecodeFallbackLine"
+	// DecodeFallbackHeld is an answer on a held decode fallback line: the
+	// readings left in the window give none (they enter only at a fill at
+	// or above the band's floor and age out 30 minutes after), so the last
+	// line they gave stands, as the prefill law holds its last
+	// (prefill.Law.Held). Always beside DecodeFallbackLine.
+	DecodeFallbackHeld Flag = "DecodeFallbackHeld"
 	// DecodeClassPrior is an answer priced on the decode class prior
 	// (DecodeClassPriorLine): too few readings for even the fallback line,
 	// so the line runs through the latest readings at the slope over

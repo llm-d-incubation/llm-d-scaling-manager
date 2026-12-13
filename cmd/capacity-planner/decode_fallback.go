@@ -83,9 +83,21 @@ func (pv *pricedVariant) applyFallbackLine(fallback, byClass, classPrior, markSt
 	moe := whatif.MoEClassName(vs.Params.MoEClass())
 	if fallback && !agg {
 		floor := itl.Observation{K: vs.BelowBandFill, ITLSec: vs.BelowBandITL}
-		if fit, ok := itl.FallbackLine(floor, vs.Readings.All); ok {
+		fit, ok := itl.FallbackLine(floor, vs.Readings.All)
+		var held *learnreplay.FallbackHold
+		if h := vs.FallbackHold; !ok && !h.IsZero() {
+			// The readings left give none: the last line they gave stands
+			// (learnreplay.FallbackHold), on the readings it was fitted on.
+			if fit, ok = itl.FallbackLine(h.Floor, h.Readings); ok {
+				held = &h
+			}
+		}
+		if ok {
 			pv.onLine(fit.Model)
-			pv.fallback = &fit
+			pv.fallback, pv.fallbackHeld = &fit, held
+			if held != nil {
+				vs.LineReadings = held.Readings
+			}
 			if byClass {
 				b := whatif.DecodeFallbackBandFor(moe)
 				pv.decodeBand = &b
@@ -267,12 +279,19 @@ func (pv pricedVariant) fallbackWords() string {
 	if f == nil {
 		return ""
 	}
+	floor := itl.Observation{K: pv.state.BelowBandFill, ITLSec: pv.state.BelowBandITL}
+	held := ""
+	if h := pv.fallbackHeld; h != nil {
+		floor = h.Floor
+		held = fmt.Sprintf("; held from %s UTC: the readings it was fitted on aged out of the window (%s after each was taken), and none taken since gives a line",
+			h.At.UTC().Format("15:04:05"), itl.DefaultObservationMaxAge)
+	}
 	from := fmt.Sprintf("through the floor read below the band (%s at fill %.2f), its slope from %d readings about it",
-		ms(pv.state.BelowBandITL), pv.state.BelowBandFill, f.Readings)
+		ms(floor.ITLSec), floor.K, f.Readings)
 	if f.Source == itl.FallbackFromReadings {
 		from = fmt.Sprintf("the least-squares line of %d readings, no floor below the band giving one", f.Readings)
 	}
-	return fmt.Sprintf("decode line B %s, slope %s per unit of fill (standard error %s), %s over a fill spread of %.2f, under the %.2f a full fit needs; "+
+	return fmt.Sprintf("decode line B %s, slope %s per unit of fill (standard error %s), %s over a fill spread of %.2f, under the %.2f a full fit needs%s; "+
 		"every decode figure on it is provisional, %s",
-		ms(f.Model.B), ms(f.Model.A), ms(f.SlopeError), from, f.Spread, itl.DefaultMinKSpread, band.Words())
+		ms(f.Model.B), ms(f.Model.A), ms(f.SlopeError), from, f.Spread, itl.DefaultMinKSpread, held, band.Words())
 }

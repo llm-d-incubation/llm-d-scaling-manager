@@ -234,13 +234,19 @@ type Knobs struct {
 	// PrefillComputedTokens is the prompt the prefill pods computed a
 	// request, read over the same cycles as PromptTokens (a backtest's
 	// step), off the prefill pods' rows where PromptTokens is read off the
-	// decode rows; 0 is none. It moves a figure only where the replay turned
-	// slo.SwitchTTFTPrefixAttention on: the prefill work is then this
-	// prompt, and PromptTokens less it is the cached context its attention
+	// decode rows; 0 is none. The prefill work is this prompt, not
+	// PromptTokens netted by the hit of the fit's rows: the request-time
+	// law is in computed tokens, and a whole prompt netted by another mix's
+	// hit prices tokens no pod computed. With slo.SwitchTTFTPrefixAttention
+	// on, PromptTokens less it is also the cached context its attention
 	// spans (whatif.Prefill.CachedContextRead). PrefixHit is not used for
-	// it: that hit nets the decode variant's prompt too, with the switch off
-	// as on.
+	// it: that hit nets the decode variant's prompt too.
 	PrefillComputedTokens float64
+	// PrefillComputedFrom names where PrefillComputedTokens was read where
+	// it is not the cycles of PromptTokens themselves: an estimate for a
+	// stated prompt with no hit stated (withNearestComputed). Empty is the
+	// step's or the bucket's own.
+	PrefillComputedFrom string
 	// PromptMissScale is a stated prefix hit's move off a bucket's own, as
 	// a ratio of misses, (1 - stated) / (1 - the bucket's): the prompt the
 	// bucket's prefill pods compute a request is priced that many times as

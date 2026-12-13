@@ -48,6 +48,8 @@ type stubResolver struct {
 	// refused, and with no TPOT asked decode's limit and the fleet's are the
 	// knee's refusal, as Fleet.Limits says.
 	pinnedLine bool
+	// series, when set, is the source's series (Resolved.Series).
+	series []SeriesSample
 	// noPrefillRole, when set, is a source with no prefill variant: the
 	// inputs carry no prefill role, and every prefill figure is refused
 	// NoPrefillReplicas, as the CLI refuses a role the recording does not
@@ -156,7 +158,7 @@ func (r *stubResolver) Resolve(_ context.Context, req InputsRequest) (*Resolved,
 	case "ctx-zero":
 		in.Terms = []Term{{Name: TermMaxModelLen, Figure: Figure{Value: ptr(0.0), Unit: "tokens"}}}
 	}
-	return &Resolved{Inputs: in, Content: fmt.Sprintf("stub %v %s", r.refusePrefill, req.Model), Pricer: r}, nil
+	return &Resolved{Inputs: in, Content: fmt.Sprintf("stub %v %s", r.refusePrefill, req.Model), Pricer: r, Series: r.series}, nil
 }
 
 func (r *stubResolver) Fleet(k Knobs) (Fleet, error) {
