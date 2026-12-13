@@ -1115,7 +1115,13 @@ function pvWiStart(live, inputs) {
   // the window's.
   const pick = (k, wv) => at && at[k] != null && isFinite(at[k]) && (k === "h" || at[k] > 0) ? at[k] : wv;
   const I = pick("I", w.I), h = pick("h", w.h), O = pick("O", w.O);
-  const v = {lambda: at && at.lambda > 0 ? at.lambda : 1, I: I > 0 ? I : 1000, h: h != null ? Math.min(h, 0.99) : 0, O: O > 0 ? O : 200};
+  // The rate the Live tab prices this bucket's fleets at (panelPricedRate):
+  // the rate the day plan sized it for, so the What-if's start and the Live
+  // grid price one point for one fleet (REVIEW-9r M1, M2). Started at the
+  // measured mean, 5.90 r/s where the grid priced 6.30, the same 4/8 fleet
+  // read 2.56 s beside the grid's 2.65 s, and 3 prefill needed beside 4.
+  const priced = panelPricedRate(at);
+  const v = {lambda: priced ? priced.rate : 1, I: I > 0 ? I : 1000, h: h != null ? Math.min(h, 0.99) : 0, O: O > 0 ? O : 200};
   const live0 = Object.assign({}, v);
   return {v, live: live0, liveFleet: Object.assign({}, fleet), fleet, locks: {lambda: false, I: false, h: false, O: true}, touched: {},
     start: at && at.start ? at.start : null, step: live && live.step > 0 ? live.step : 0, hitRange: pvHitRange(live),
@@ -1149,14 +1155,14 @@ function pvPointWords(at, live) {
   return "the bucket " + hhmm(at.t) + "–" + hhmm(at.t + live.step) + " UTC, " + which + pvRateWords(at);
 }
 
-// pvRateWords says which rate the What-if starts at where the Live tab
-// prices another for the same bucket: the What-if at the bucket's measured
-// mean, the Live tab's Headroom and grid at the rate the day plan sized it
-// for (PAGE-AUDIT-9q dev 5). "" where they are one.
+// pvRateWords says which rate the What-if starts at where it is not the
+// bucket's measured mean: the rate the day plan sized it for, the one the
+// Live tab prices the bucket's fleets at (PAGE-AUDIT-9q dev 5). "" where
+// they are one.
 function pvRateWords(at) {
   if (!(at && at.lambda > 0 && at.sizedRate > 0) || Math.abs(at.sizedRate - at.lambda) < 0.005) return "";
-  return "; at its measured mean, " + panelNum(at.lambda, "r/s") + " r/s (the Live tab prices the rate the day plan sized it for" +
-    (at.sizedFor ? ", its " + at.sizedFor : "") + ", " + panelNum(at.sizedRate, "r/s") + " r/s)";
+  return "; at the rate the day plan sized it for" + (at.sizedFor ? ", its " + at.sizedFor : "") + ", " + panelNum(at.sizedRate, "r/s") +
+    " r/s, as the Live tab prices it (its measured mean is " + panelNum(at.lambda, "r/s") + " r/s)";
 }
 
 // pvWiMix is the plan's mix from the sliders. With a start bucket, the
@@ -1970,7 +1976,7 @@ function pvTTFTCheckWords(c, inputs) {
   const cv = o.promptCV && o.promptCV.value != null ? o.promptCV.value : null;
   const way = c.bias < 1 ? panelPct(1 - c.bias) + " under" : c.bias > 1 ? panelPct(c.bias - 1) + " over" : "on";
   return `TTFT model UNVALIDATED. On this window's own check the ${c.stat} TTFT reads ${way} what the router measured ` +
-    `(median over ${c.steps} step${c.steps === 1 ? "" : "s"}` + (c.p90Error != null ? `; 90th percentile error ${panelPct(c.p90Error)}` : "") + ")" +
+    `(median over ${c.steps} step${c.steps === 1 ? "" : "s"}` + (c.steps < 3 ? ", indicative only" : "") + (c.p90Error != null ? `; 90th percentile error ${panelPct(c.p90Error)}` : "") + ")" +
     (cv != null ? `, at prompt cv ${panelShort(cv)}` : "") + "." +
     (c.bias < 1 ? " The TTFT bands are widened by it, toward safety." : "");
 }
@@ -2124,7 +2130,11 @@ async function pvReadLive(sloOnly) {
 // live point moved, so a later day plan does not re-price the same start.
 function pvWiEnsure(inputs) {
   if (pv.inputs !== inputs || !pv.live) return;
-  if (pv.wi && pv.wi.moved) return;
+  // The hit range is the window's, not the user's: it is read again as the
+  // window lands, moved sliders or not. Read off the first, latest-bucket
+  // day plan alone it said "measured 95.7-95.7 %" (REVIEW-9r M3).
+  if (pv.wi) pv.wi.hitRange = pvHitRange(pv.live);
+  if (pv.wi && pv.wi.moved) { pvRenderWhatIf(); return; }
   const next = pvWiStart(pv.live, inputs);
   if (!next) return;
   const same = pv.wi && JSON.stringify([pv.wi.live, pv.wi.liveFleet]) === JSON.stringify([next.live, next.liveFleet]);

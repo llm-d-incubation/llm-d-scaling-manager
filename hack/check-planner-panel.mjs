@@ -1365,6 +1365,10 @@ await section("a bucket priced as the day plan prices it", async () => {
   const wi = pvWiStart(lv, wiIn);
   const mix0 = pvWiMix(wi, wiIn);
   check("bucket: What-if sends the start bucket from the start", mix0 && mix0.bucket === "2026-12-12T16:20:00Z" && Object.keys(mix0).length === 1, JSON.stringify(mix0));
+  // REVIEW-9r M1/M2: the What-if starts at the rate the Live grid prices
+  // the bucket's fleets at, so one fleet reads one figure on both tabs.
+  check("M1: What-if starts at the rate the grid priced (sized), not the mean", wi.v.lambda === 6.8384 && wi.live.lambda === 6.8384 && wi.v.lambda === grid.rate,
+    JSON.stringify({wi: wi.v.lambda, grid: grid.rate}));
   const moved = Object.assign({}, wi, {v: Object.assign({}, wi.v, {O: wi.v.O * 2})});
   const mix1 = pvWiMix(moved, wiIn);
   // A slider move keeps the bucket, so what it measured still holds: the
@@ -1634,6 +1638,14 @@ await section("what-if start", async () => {
   vm.runInContext("pv.inputs = __in; pv.live = __live; pv.tab = 'live'; pvRenderHead();", d.c);
   const chip = d.doc.els.pvchip.textContent, head = d.doc.els.pvwindow.textContent;
   check("what-if: chip and header name the same window", /Prometheus, the last 1\.1 h$/.test(chip) && head === "Last 1.1 h", chip + " | " + head);
+  // REVIEW-9r M3: the hit range is the window's. Started off the first,
+  // latest-bucket day plan it read one hit; when the window lands it is
+  // read again, sliders moved or not.
+  d.c.__one = {step: 300, t0, t1: t0 + 300, traffic: [Object.assign(row(0, 5, 2000, 10), {h: 0.957})]};
+  d.c.__all = {step: 300, t0, t1: t0 + 600, traffic: [Object.assign(row(0, 5, 2000, 10), {h: 0.834}), Object.assign(row(1, 6, 2100, 10), {h: 0.957})]};
+  const hr = vm.runInContext("pv.live = __one; pv.wi = pvWiStart(__one, __in); pv.wi.moved = true; const r0 = pv.wi.hitRange; " +
+    "pv.live = __all; pvWiEnsure(__in); JSON.stringify([r0, pv.wi.hitRange])", d.c);
+  check("M3: the hit range is read again when the window lands, sliders moved", hr === "[[0.957,0.957],[0.834,0.957]]", hr);
 });
 
 // 8. The replayed controller is replayed over what the source is: the
@@ -2016,6 +2028,12 @@ await section("ttft window check", async () => {
   check("panelShort: 3 significant figures, zeros dropped", ctx.panelShort(3) === "3" && ctx.panelShort(1.234) === "1.23" && ctx.panelShort(0.04567) === "0.0457" && ctx.panelShort(123.6) === "124",
     [3, 1.234, 0.04567, 123.6].map(v => ctx.panelShort(v)).join(" "));
   const fixed = (fn(ctx, "pvCaveats")(inp, {banner: "TTFT model UNVALIDATED. fixed"}, null) || []).find(c => c.kind === "model");
+  const one = JSON.parse(JSON.stringify(low));
+  for (const r of one.summary.ttft) if (r.all) r.all.steps = 1;
+  const oneCav = (fn(ctx, "pvCaveats")(inp, {banner: "x"}, one) || []).find(c => c.kind === "model");
+  // REVIEW-9r m2: a check over fewer than 3 steps is said to be indicative.
+  check("m2: a check over one step is indicative only", oneCav && /median over 1 step, indicative only/.test(oneCav.text) &&
+    !/indicative/.test(cav.text), oneCav && oneCav.text);
   check("ttft check: with no check read the banner stays", fixed && fixed.text === "TTFT model UNVALIDATED. fixed", fixed && fixed.text);
   const c = ctx.panelCtx(low, {});
   const p = ctx.panelProvenance({value: 2.5, estimate: {value: 2.5, source: "ttft-fallback", band: {spread: 0.57}}}, "ttft", c, "mean");
@@ -2037,7 +2055,8 @@ await section("formatting 9r", async () => {
   check("dev 11: a TPOT target keeps 0.1 ms", fn(ctx, "pvTargetText")("tpot", 0.0107) === "10.7 ms");
   const rw = fn(ctx, "pvPointWords")({t: 1700000000, lambda: 5.904, sizedRate: 6.30, sizedFor: "p95-modulation", provided: {decode: 8}},
     {step: 300, traffic: [{lambda: 5.904, provided: {decode: 8}}]});
-  check("dev 5: the What-if says its rate is the measured mean, and the Live tab's the sized one", /at its measured mean, 5\.90 r\/s/.test(rw || "") && /sized it for, its p95-modulation, 6\.30 r\/s/.test(rw || ""), rw);
+  check("dev 5: the What-if says it starts at the sized rate, as the Live tab, with the measured mean beside", /at the rate the day plan sized it for, its p95-modulation, 6\.30 r\/s, as the Live tab prices it/.test(rw || "") &&
+    /its measured mean is 5\.90 r\/s/.test(rw || ""), rw);
   const sn = fn(ctx, "pvSizeNote")({unmet: {role: "decode", refused: {reason: "ReplicaBoundReached"}}});
   check("W6: the bound is said in words", sn === "no fleet within the replica bound (decode is still short at the bound)", sn);
   const need = (fn(ctx, "pvNeed")(null, null, {fleet: {prefill: 4, decode: 8}, v: {I: 1000, h: 0, O: 200, lambda: 1}}, true, "sizing") || []).map(r => r.v).join(" | ");

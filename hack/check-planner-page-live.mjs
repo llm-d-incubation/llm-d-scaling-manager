@@ -246,7 +246,7 @@ for (const slo of SLOS) {
     return {wi:{ttft:a(pv.plan,'ttft'),tpot:a(pv.plan,'tpot'),fleet:pv.wi&&pv.wi.fleet,rate:pv.wi&&pv.wi.v.lambda}, grid:g?{ttft:a(g.plan,'ttft'),tpot:a(g.plan,'tpot'),fleet:g.cand.fleet,rate:pv.grid.rate}:null}})()`);
   report.whatif[slo.tag] = {start: same, ms: wiMs};
   const twoRates = same && same.grid && same.grid.rate > 0 && Math.abs(same.grid.rate - same.wi.rate) > 0.005 * same.grid.rate;
-  if (twoRates && !/the Live tab prices the rate the day plan sized it for/.test(ws0.all || ""))
+  if (twoRates && !/as the Live tab prices it/.test(ws0.all || ""))
     dev("b", "what-if " + slo.tag + " vs Live grid", `What-if at ${same.wi.rate} r/s, the Live grid at ${same.grid.rate} r/s, with no word on the page`, "one rate, or the page says why they differ", 1);
   if (same && same.grid && same.wi.ttft != null && !twoRates) {
     for (const k of ["ttft", "tpot"]) if (same.grid[k] != null && Math.abs(same.wi[k] - same.grid[k]) > 0.02 * same.grid[k])
