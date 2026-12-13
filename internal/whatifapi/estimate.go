@@ -48,7 +48,43 @@ type trendSet struct {
 	// (whatif.ClassAxisMoE): the class its bands are read by. Empty reads
 	// the pooled rows only.
 	moe string
+	// hitLo and hitHi are the lowest and highest prefix-cache hit rate of
+	// the steps the TTFT trends were read from, each step's rate-weighted
+	// over its cycles (bucketShape); hitOK says any step read one. A TTFT
+	// trend was measured at those hits only (offHit).
+	hitLo, hitHi float64
+	hitOK        bool
+	// offHit is why the TTFT trends do not stand in for a figure the model
+	// refused: a plan at a stated hit outside [hitLo, hitHi] (withHit).
+	// Empty reads them.
+	offHit string
 }
+
+// withHit is ts for a plan priced at the prefix hit k states: ts itself
+// where k states none (or reads its hit from the source) or the hit lies
+// within the hits the TTFT trends were measured at; else a copy whose TTFT
+// trends stand in for nothing (offHit). A TTFT trend reads the latency the
+// source measured at its own hits against load per pod: below them the
+// prompt computed per request grows by the ratio of misses, and the trend
+// read a What-if at a hit of 0.5 at the bucket's 0.957, a TTFT under target
+// where the prefill limit the model priced at 0.8 was 0.09 r/s.
+func (ts *trendSet) withHit(k Knobs) *trendSet {
+	if k.PrefixHit == nil || k.PrefixHitRead || !ts.hitOK {
+		return ts
+	}
+	h := *k.PrefixHit
+	if h >= ts.hitLo-hitTolerance && h <= ts.hitHi+hitTolerance {
+		return ts
+	}
+	out := *ts
+	out.offHit = fmt.Sprintf("hit outside the measured range: %.3g stated, %.3g–%.3g measured; the source's TTFT trend was read at those hits only", h, ts.hitLo, ts.hitHi)
+	return &out
+}
+
+// hitTolerance is how far a stated hit may lie outside the steps' hits and
+// still be read on their trends: a bucket's own hit, rate-weighted over
+// cycles that steps of another layout split, may sit a hair past them.
+const hitTolerance = 1e-3
 
 // trendsOf is the trends of e's cycles idx, laid out in steps as a
 // backtest's test (layoutOf) and excluded as its steps are (excludedOf),
@@ -86,17 +122,25 @@ func trendsOf(e *inputsEntry, idx []int, step, settle time.Duration, source stri
 			continue
 		}
 		m := measuredOf(e.latency[st.anchor], source, st.windowSeconds, pd)
+		ttftRead := false
 		for i, q := range backtestStats {
-			add := func(family string, v *float64, why string, requests float64) {
+			add := func(family string, v *float64, why string, requests float64) bool {
 				x, ok := loadPerPod(family, pd, in.rate, in.prefill, in.decode)
 				if !ok || v == nil || math.IsInf(*v, 0) || why != "" || requests < minRequestsFor(q) {
-					return
+					return false
 				}
 				k := trendKey{family, q}
 				points[k] = append(points[k], whatif.TrendPoint{X: x, Y: *v})
+				return true
 			}
-			add(whatif.EstimateTTFT, m.ttft[i], m.ttftWhy[i], m.requests)
+			ttftRead = add(whatif.EstimateTTFT, m.ttft[i], m.ttftWhy[i], m.requests) || ttftRead
 			add(whatif.EstimateTPOT, m.tpot[i], m.tpotWhy[i], m.tpotRequests)
+		}
+		if _, _, h, ok := bucketShape(seriesAt(e.series, st.window)); ttftRead && ok {
+			if !ts.hitOK {
+				ts.hitLo, ts.hitHi, ts.hitOK = h, h, true
+			}
+			ts.hitLo, ts.hitHi = min(ts.hitLo, h), max(ts.hitHi, h)
 		}
 	}
 	for _, k := range keys {
@@ -218,6 +262,8 @@ func (ts *trendSet) estimate(f Figure, family string, q, x float64, xOK bool, pr
 	}
 	t, ok := ts.trends[trendKey{family, q}]
 	switch {
+	case family == whatif.EstimateTTFT && ts.offHit != "":
+		reasons = append(reasons, "no trend: "+ts.offHit)
 	case !ok:
 		why := ts.why[trendKey{family, q}]
 		if why == "" {
@@ -278,6 +324,8 @@ func (ts *trendSet) limitEstimate(f Figure, family string, q, target float64, pr
 	t, ok := ts.trends[trendKey{family, q}]
 	perPod, podsOK := loadPerPod(family, ts.pd, 1, prefill, decode)
 	switch {
+	case family == whatif.EstimateTTFT && ts.offHit != "":
+		reasons = append(reasons, "no trend: "+ts.offHit)
 	case !ok:
 		why := ts.why[trendKey{family, q}]
 		if why == "" {
@@ -802,7 +850,7 @@ func moeClassOf(doc *InputsResponse) string {
 // the fleet k prices, read off the source's own trends (measuredTrends);
 // share is the rate over the lower knee, 0 where none priced.
 func (p *planner) estimate(out *PlanResponse, k Knobs, rate, share float64) {
-	ts := p.e.measuredTrends()
+	ts := p.e.measuredTrends().withHit(k)
 	f := &out.TTFT.Line.AtRate.Figure
 	x, ok := loadPerPod(whatif.EstimateTTFT, ts.pd, rate, k.Prefill, k.Decode)
 	f.Estimate = ts.estimate(*f, whatif.EstimateTTFT, k.TTFTPercentile, x, ok, k.Prefill, share)
@@ -836,6 +884,13 @@ func (p *planner) limitEstimates(ts *trendSet, out *PlanResponse, k Knobs) {
 		roles = append(roles, roleLimit{role: roleDecode, f: *d, est: d.Estimate})
 	}
 	lim.Fleet.Estimate = fleetLimitEstimate(lim.Fleet.Figure, roles)
+	if e := lim.Fleet.Estimate; e != nil && ts.offHit != "" && lim.Prefill.Value == nil && e.Source != string(whatif.EstimateTTFTFallback) {
+		// The prefill limit is not known at a hit off the trends: the
+		// fleet's is not the decode limit's, which reads as if prefill
+		// kept up at the measured hit.
+		lim.Fleet.Estimate = &Estimate{Unit: unitRate, Source: EstimateNone, ModelRefused: e.ModelRefused,
+			Reason: "the prefill limit is not known: " + ts.offHit + "; the fleet's limit may be far lower than the decode limit"}
+	}
 	if lim.Chosen.Headroom.Value == nil {
 		lim.Chosen.Headroom.Estimate = headroomEstimate(lim.Fleet.Estimate, lim.Chosen.Rate)
 	}

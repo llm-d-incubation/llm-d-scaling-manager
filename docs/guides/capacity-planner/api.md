@@ -555,6 +555,15 @@ and so does `limits.fleet.withoutHeadroom`.
   role's where that one reads lower. There is no operating-point cap: a
   refused knee leaves none. `reason` names the role that binds, and never
   says a role known only as at least its value binds.
+- A plan at a stated prefix hit (`traffic.mix.prefixHitRate`) outside the
+  hits the source's TTFT trend was read at reads no TTFT trend: the TTFT at
+  the rate and `limits.prefill` the model refused carry an estimate with no
+  value, `source` `none`, and a `reason` that starts `hit outside the
+  measured range:` and names the stated hit and the range. `limits.fleet`
+  then has no value either, rather than the decode limit's, and the headroom
+  no estimate. The trend was measured at the source's own hits, and read at
+  a lower one it priced a TTFT under target where the prefill limit was a
+  small share of the rate.
 - `limits.chosen.headroom` the model refused carries the fleet's estimate
   less the chosen rate, on the same side, its band's ends moved by the rate
   and with no `spread`: a headroom can be 0 or below, so no share of it is a
