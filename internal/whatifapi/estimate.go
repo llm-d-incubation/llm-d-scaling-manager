@@ -857,17 +857,65 @@ func moeClassOf(doc *InputsResponse) string {
 
 // estimate sets the plan's TTFT and TPOT at its rate their estimates, at
 // the fleet k prices, read off the source's own trends (measuredTrends);
-// share is the rate over the lower knee, 0 where none priced.
-func (p *planner) estimate(out *PlanResponse, k Knobs, rate, share float64) {
+// share is the rate over the lower knee, 0 where none priced. A TTFT the
+// model refused past the fleet's capacity is at least what fl prices at
+// that knee (atLeastPriced).
+func (p *planner) estimate(out *PlanResponse, k Knobs, fl Fleet, rate, share float64) {
 	ts := p.e.measuredTrends().withHit(k)
 	f := &out.TTFT.Line.AtRate.Figure
 	x, ok := loadPerPod(whatif.EstimateTTFT, ts.pd, rate, k.Prefill, k.Decode)
-	f.Estimate = ts.estimate(*f, whatif.EstimateTTFT, k.TTFTPercentile, x, ok, k.Prefill, share)
+	knee := 0.0
+	if share > 0 {
+		knee = rate / share
+	}
+	f.Estimate = atLeastPriced(ts.estimate(*f, whatif.EstimateTTFT, k.TTFTPercentile, x, ok, k.Prefill, share), *f, fl.TTFTAt, rate, knee)
 	if t := out.TPOT; t != nil {
 		x, ok := loadPerPod(whatif.EstimateTPOT, ts.pd, rate, k.Prefill, k.Decode)
 		t.AtRate.Figure.Estimate = ts.estimate(t.AtRate.Figure, whatif.EstimateTPOT, k.TPOTPercentile, x, ok, k.Prefill, 0)
 	}
 	p.limitEstimates(ts, out, k)
+}
+
+// atLeastPriced is e, the estimate of f, a TTFT at rate that the model
+// refused past the fleet's capacity (whatif.PastCapacity), raised to the
+// TTFT price gives at the fleet's knee, knee (whatif.KneeLatency), where e
+// is read off the source's trend (a point or a bound) or has no value, and
+// reads under it. A latency rises with the rate, so that TTFT is a lower
+// bound of the one refused. The trend reads load per pod alone: past the
+// highest load measured it is one value whatever the load asked, and
+// inside it one value whatever the prompt, so it read the same figure for
+// every refused fleet, rate and shape, under the figure the model priced
+// at a lower rate: a latency that fell as the load rose. The answer is
+// then an at-least bound, its band e's on that side about the new value.
+// Any other e is returned as it is.
+func atLeastPriced(e *Estimate, f Figure, price func(rate float64) whatif.Result, rate, knee float64) *Estimate {
+	if e == nil || f.Refused == nil || !whatif.PastCapacity(whatif.Reason(f.Refused.Reason)) {
+		return e
+	}
+	switch e.Source {
+	case string(whatif.EstimateTrend), string(whatif.EstimateBound), EstimateNone:
+	default:
+		return e
+	}
+	v, at := whatif.KneeLatency(price, rate, knee)
+	if !(v > 0) || e.Value != nil && *e.Value >= v {
+		return e
+	}
+	out := *e
+	out.Band = nil
+	if b := e.Band; b != nil && e.Value != nil && *e.Value > 0 {
+		scaled := *b
+		scale := v / *e.Value
+		scaled.Lo *= scale
+		if b.Hi != nil {
+			scaled.Hi = ptr(*b.Hi * scale)
+		}
+		out.Band = onSide(&scaled, v, whatif.AtLeast)
+	}
+	out.Value, out.Source, out.Bound = ptr(v), string(whatif.EstimateBound), string(whatif.AtLeast)
+	out.Reason = strings.TrimPrefix(e.Reason+"; ", "; ") + fmt.Sprintf("at least the TTFT the model prices at %s, "+
+		"at or under the fleet's knee: %.3g s", rateWords(at), v)
+	return &out
 }
 
 // limitEstimates sets the estimate of each limit the model refused: a

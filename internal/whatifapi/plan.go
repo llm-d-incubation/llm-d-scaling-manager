@@ -814,7 +814,7 @@ func (p *planner) plan(ctx context.Context) (*PlanResponse, error) {
 	out.Limits.Fleet.WithoutHeadroom = p.tpotModel().mark(k, 0, out.Limits.Fleet.WithoutHeadroom)
 	validatePlan(out, k, fl.Class(), cs, rate)
 	if p.s.estimates {
-		p.estimate(out, k, rate, cs.kneeShare(rate))
+		p.estimate(out, k, fl, rate, cs.kneeShare(rate))
 	}
 	out.Marginal = p.marginal(le, ls.Fleet)
 	if sc.Views.AllTrafficPerBucket {

@@ -387,6 +387,54 @@ func AtLeastLatency(price func(rate float64) Result, rate float64) float64 {
 	return 0
 }
 
+// KneeLatency is a lower bound of the latency at rate, a rate the model
+// refused past capacity, and the rate it is read at: the latency price
+// gives at knee, the fleet's knee, where knee is under rate and priced,
+// else the latency at the first rate AtLeastLatency's descent from the
+// lower of the two answers. A latency rises with the rate, so either is a
+// lower bound, and the knee's is the highest the model prices where it
+// prices reliably. It is not read at the very edge of what the model
+// prices: just under a refusal priced from a lower bound of capacity
+// (PastLowerBoundKnee), the queue term grows without bound, and a bound
+// read there with it. A refusal answered at its safe edge
+// (AnsweredRefusal) is no answer here. 0, 0 where none answers.
+func KneeLatency(price func(rate float64) Result, rate, knee float64) (latency, at float64) {
+	edge := rate
+	if knee > 0 && Finite(knee) && knee < rate {
+		edge = knee
+		if v := PricedLatency(price(edge)); v > 0 {
+			return v, edge
+		}
+	}
+	if !(edge > 0) || !Finite(edge) {
+		return 0, 0
+	}
+	for x, i := edge, 0; i < atLeastSteps; i++ {
+		x *= atLeastStep
+		if v := PricedLatency(price(x)); v > 0 {
+			return v, x
+		}
+	}
+	return 0, 0
+}
+
+// PricedLatency is r's latency where the model priced it, 0 where it
+// refused it, answered the refusal at its safe edge, or read no latency
+// above 0.
+func PricedLatency(r Result) float64 {
+	switch v := r.(type) {
+	case Answer:
+		if Finite(v.Value) && v.Value > 0 && !slices.Contains(v.Flags, AnsweredRefusal) {
+			return v.Value
+		}
+	case TTFT:
+		if Finite(v.Seconds) && v.Seconds > 0 && !slices.Contains(v.Flags, AnsweredRefusal) {
+			return v.Seconds
+		}
+	}
+	return 0
+}
+
 // AtLeastKneeRate is the prefill role's at-least rate on fl, in requests
 // per second: its pods' V_P (else the fallback's, else the fallback's
 // served peak) over the busiest pod's prompt work, 0 where neither is known.
