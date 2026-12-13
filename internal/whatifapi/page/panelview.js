@@ -2671,7 +2671,13 @@ function pvRenderWhatIf() {
   const plan = pvWiFresh(), size = pvWiSizeFresh();
   const drawn = plan || (pv.planErr ? null : pv.plan);
   const waitWords = pv.planErr ? "not priced: " + pv.planErr : "re-pricing the sliders...";
-  el("pvwkpis").innerHTML = plan ? pvWiKpis(plan, pv.slo, wi, size, panelCtx(pv.bt, inputs)).map(pvKpiHTML).join("") :
+  // The cards sit above the graphs: one wait card in place of four made
+  // the page shorter above them while a move was priced, so the graphs
+  // jumped up and back. They keep their height until the answer lands.
+  const kpis = el("pvwkpis");
+  if (plan) kpis.style.minHeight = "";
+  else if (!kpis.style.minHeight && kpis.offsetHeight) kpis.style.minHeight = kpis.offsetHeight + "px";
+  kpis.innerHTML = plan ? pvWiKpis(plan, pv.slo, wi, size, panelCtx(pv.bt, inputs)).map(pvKpiHTML).join("") :
     pvKpiHTML({label: "What-if", value: pv.planErr ? "not priced" : "pricing", unit: "", tone: pv.planErr ? "bad" : "", note: waitWords});
   // The live point is the provided fleet's plan from the grid, which is
   // re-priced after an SLO change: until the grid of this SLO lands it is not
