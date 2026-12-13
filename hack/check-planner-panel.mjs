@@ -2009,7 +2009,12 @@ await section("ttft window check", async () => {
   const inp = {observed: {promptCV: {value: 3}}};
   const cav = (fn(ctx, "pvCaveats")(inp, {banner: "TTFT model UNVALIDATED. Not a bound ... At the assumed cv 2 ..."}, low) || []).find(c => c.kind === "model");
   check("ttft check: the caveat says this window's own check and its cv", cav && /reads 23 % under what the router measured/.test(cav.text) &&
-    /at prompt cv 3\.00/.test(cav.text) && !/assumed cv 2/.test(cav.text), cav && cav.text);
+    /at prompt cv 3\./.test(cav.text) && !/assumed cv 2/.test(cav.text), cav && cav.text);
+  // The cv reads as the assumed line writes it (shortNum): 3, never 3.00
+  // beside it (page-live: "prompt cv shown as 3.00 and 3").
+  check("ttft check: the cv is written as the assumed line writes it", cav && /at prompt cv 3\./.test(cav.text) && !/cv 3\.0/.test(cav.text), cav && cav.text);
+  check("panelShort: 3 significant figures, zeros dropped", ctx.panelShort(3) === "3" && ctx.panelShort(1.234) === "1.23" && ctx.panelShort(0.04567) === "0.0457" && ctx.panelShort(123.6) === "124",
+    [3, 1.234, 0.04567, 123.6].map(v => ctx.panelShort(v)).join(" "));
   const fixed = (fn(ctx, "pvCaveats")(inp, {banner: "TTFT model UNVALIDATED. fixed"}, null) || []).find(c => c.kind === "model");
   check("ttft check: with no check read the banner stays", fixed && fixed.text === "TTFT model UNVALIDATED. fixed", fixed && fixed.text);
   const c = ctx.panelCtx(low, {});

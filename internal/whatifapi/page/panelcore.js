@@ -1320,6 +1320,17 @@ function panelNum(v, unit) {
   return v.toFixed(a >= 10 ? 1 : 2);
 }
 
+// panelShort is v to three significant figures, trailing zeros dropped,
+// as the server's assumed lines write a learned figure (shortNum): a prompt
+// cv of 3 reads 3 in both, never 3 beside 3.00.
+function panelShort(v) {
+  if (v == null || !isFinite(v)) return "-";
+  const a = Math.abs(v);
+  if (a >= 100 || a === 0) return String(Math.round(v));
+  const d = 2 - Math.floor(Math.log10(a));
+  return String(Number(v.toFixed(d)));
+}
+
 // PANEL_W and PANEL_H are a chart's viewBox; PANEL_PAD its margins.
 const PANEL_W = 640, PANEL_H = 150;
 const PANEL_PAD = {l: 48, r: 10, t: 8, b: 20};

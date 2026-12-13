@@ -1963,7 +1963,7 @@ function pvTTFTCheckWords(c, inputs) {
   const way = c.bias < 1 ? panelPct(1 - c.bias) + " under" : c.bias > 1 ? panelPct(c.bias - 1) + " over" : "on";
   return `TTFT model UNVALIDATED. On this window's own check the ${c.stat} TTFT reads ${way} what the router measured ` +
     `(median over ${c.steps} step${c.steps === 1 ? "" : "s"}` + (c.p90Error != null ? `; 90th percentile error ${panelPct(c.p90Error)}` : "") + ")" +
-    (cv != null ? `, at prompt cv ${panelNum(cv, "")}` : "") + "." +
+    (cv != null ? `, at prompt cv ${panelShort(cv)}` : "") + "." +
     (c.bias < 1 ? " The TTFT bands are widened by it, toward safety." : "");
 }
 
