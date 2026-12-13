@@ -136,6 +136,7 @@ var notOnTheTTFTPath = map[string]string{
 	"AnalyticTPOTTail":              "TPOT: a percentile priced on the analytic tail (slo-tpot-analytic-tail)",
 	"AssumedTPOTRatio":              "TPOT",
 	"AtTPOTFloor":                   "TPOT: informational, a TPOT held to the floor below the band",
+	"PastMeasuredSequences":         "TPOT: a TPOT read past the most sequences measured (Decode.Measured); a TTFT answer does not carry it",
 	"BorrowedLine":                  "decode line",
 	"CoarseTPOTBucket":              "TPOT",
 	"TPOTPercentileUnresolved":      "TPOT: a percentile target refused inside the floor's histogram bucket; a TTFT answer does not carry it",
