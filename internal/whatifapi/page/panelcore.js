@@ -100,10 +100,17 @@ function panelModelName(m) { return PANEL_MODEL_NAMES[m] || m; }
 // sources, refusal reasons and the experimental models' names. The page
 // shows the words; the code stays in the markup's data-source and in a
 // hover, for a developer.
+// panelFallbackName is a fallback source in words, marked a fallback once:
+// "TTFT fallback estimate", never "TTFT fallback estimate (fallback)".
+function panelFallbackName(source) {
+  const w = panelPlain(source);
+  return /fallback/i.test(w) ? w : w + " (fallback)";
+}
+
 const PANEL_PLAIN = [
   [/\bv2nl-line without modes\b/g, "the experimental TTFT model"],
   [/\bv2nl-line\b/g, "the experimental TTFT model"],
-  [/\bttft-fallback(-law)?\b/g, "TTFT trend estimate"],
+  [/\bttft-fallback(-law)?\b/g, "TTFT fallback estimate"],
   [/\bdecode-fallback-line\b/g, "decode trend estimate"],
   [/\bdecode-class-prior\b/g, "typical figures for this model class"],
   [/\bmodel-near-knee\b/g, "near-knee estimate"],
@@ -122,6 +129,11 @@ const PANEL_PLAIN = [
   [/\bNoTraffic\b/g, "no traffic"],
   [/\bKVBelowContext\b/g, "the KV cache is smaller than one context"],
   [/\bTooManySlots\b/g, "more slots than the engine holds"],
+  [/\bAssumedPromptSpread\b/g, "the prompt spread assumed, not measured"],
+  [/\bSpreadBeyondProcessorSharing\b/g, "a prompt spread past what the TTFT model covers"],
+  [/\bTooFewDecodeMinutes\b/g, "too few minutes of decode measured"],
+  [/\bTooFewHopWindows\b/g, "too few windows to fit the router hop"],
+  [/\bReplicaBoundReached\b/g, "the replica bound is reached"],
   [/(\d+)h0m0s\b/g, "$1 h"],
 ];
 
@@ -213,6 +225,15 @@ function panelProvenance(fig, kind, ctx, stat) {
   } else if (fig.value != null && fig.sensitivity) {
     out.band = panelSpread(fig.value, fig.sensitivity.lo, fig.sensitivity.hi);
     out.bandFrom = out.band != null ? "span over V_P and f" : "";
+  } else if (out.value != null && est) {
+    // A fallback with no band object states its factor in its reason
+    // ("within a factor of 1.57 either way (-36% to +57%..."): that is its
+    // band, not "band not yet available" (PAGE-AUDIT-9q dev 14).
+    const m = /within a factor of [\d.]+ either way \(-(\d+(?:\.\d+)?)% to \+(\d+(?:\.\d+)?)%/.exec(est.reason || "");
+    if (m) {
+      out.bandRange = {lo: +m[1] / 100, hi: +m[2] / 100};
+      out.bandFrom = "the fallback's stated factor";
+    }
   }
   // A percentile under the p90 priced at the p90's R_q is an upper bound
   // (P90BoundedTPOTPercentile): shown "≤ x", never as a point, which read
@@ -221,6 +242,10 @@ function panelProvenance(fig, kind, ctx, stat) {
     out.bound = "atMost";
     if (fig.band && fig.band.hi != null) out.boundBand = {side: "hi", v: fig.band.hi};
   }
+  // A TTFT this window's own check reads low: its band reaches up by that
+  // error too, toward safety (panelFigureText), and says so.
+  const chk = kind === "ttft" ? panelTTFTCheckFor(ctx.ttftCheck, stat) : null;
+  if (panelTTFTLow(chk) > 0) out.checkLow = {under: panelTTFTLow(chk), stat: chk.stat, steps: chk.steps};
   return out;
 }
 
@@ -236,9 +261,18 @@ function panelPct(x) { return Math.round(100 * x) + " %"; }
 // band ("±38 %", "may read down to 12.5 r/s", "band too wide to plan on"),
 // rel how a figure off it reads ("" a priced one, "≈", "≥" or "≤"), note
 // why it is a fallback.
-function panelLimit(lim) {
+// limits, where given, are the plan's role limits: a fleet limit a prefill
+// limit binds carries prefill's band and source, never the decode
+// fallback's beside it (PAGE-AUDIT-9q dev 15).
+function panelLimit(lim, limits) {
   lim = lim || {};
   const fb = lim.estimate && (lim.estimate.source === PANEL_DECODE_FALLBACK || lim.estimate.source === PANEL_DECODE_CLASS_PRIOR) ? lim.estimate : null;
+  const binds = lim.binding || [];
+  if (lim.value != null && fb && limits && binds.length && !binds.includes("decode") && limits[binds[0]]) {
+    const R = panelLimit(limits[binds[0]]);
+    if (R.fallback) return Object.assign({}, R, {value: lim.value, text: R.rel + " " + panelNum(lim.value, "r/s")});
+    return {value: lim.value, fallback: false, bound: "", rel: "", text: panelNum(lim.value, "r/s"), band: "", source: "model", note: ""};
+  }
   if (lim.value != null && fb) {
     const band = fb.band && fb.band.wide ? "band too wide to plan on" : fb.band && fb.band.spread != null ? "±" + panelPct(fb.band.spread) : "no band";
     return {value: lim.value, fallback: true, bound: "", rel: "≈", text: "≈ " + panelNum(lim.value, "r/s"), band, source: panelPlain(fb.source) + " (provisional)",
@@ -259,7 +293,7 @@ function panelLimit(lim) {
   else if (b && bound === "atMost" && b.hi != null) band = "may read up to " + panelNum(b.hi, "r/s") + " r/s";
   else if (b && b.spread != null) band = "±" + panelPct(b.spread);
   const rel = bound === "atLeast" ? "≥" : bound === "atMost" ? "≤" : "≈";
-  return {value: e.value, fallback: true, bound, rel, text: rel + " " + panelNum(e.value, "r/s"), band, source: panelPlain(e.source) + " (fallback)",
+  return {value: e.value, fallback: true, bound, rel, text: rel + " " + panelNum(e.value, "r/s"), band, source: panelFallbackName(e.source),
     note: panelPlain(panelRefusedWords(e.reason || why)), code: e.source + (lim.refused ? ", " + lim.refused.reason : ""),
     reason: lim.refused ? lim.refused.reason : ""};
 }
@@ -306,7 +340,7 @@ function panelSec(v) {
 // it, and the estimate's source where it is not the model's own; a
 // fallback's source; or the classic mean beside TPOT v2.
 function panelChip(p) {
-  if (p.fallback) return panelPlain(p.source) + " (fallback)";
+  if (p.fallback) return panelFallbackName(p.source);
   if (p.meanOfClassic) return p.model;
   const via = p.source && p.source !== p.model && p.source !== "model" ? ", " + panelPlain(p.source) : "";
   return panelPlain(p.model) + (p.provisional ? " · provisional" : "") + via;
@@ -333,13 +367,20 @@ function panelFigureText(p) {
       ? (p.boundBand.side === "lo" ? "may read down to " : "may read up to ") + panelSec(p.boundBand.v) : "";
     const band = p.nearKnee ? "(" + PANEL_NEAR_KNEE_WORDS + (reach ? "; " + reach : "") + ")" : reach ? "(" + reach + ")" : "(a bound: no band)";
     const value = (p.bound === "atLeast" ? "≥ " : "≤ ") + panelSec(p.value);
-    const source = p.fallback ? panelPlain(p.source) + " (fallback)" : panelPlain(p.model) + ", " + panelPlain(p.source);
+    const source = p.fallback ? panelFallbackName(p.source) : panelPlain(p.model) + ", " + panelPlain(p.source);
     const note = panelPlain(p.fallback ? panelRefusedWords(p.reason) : p.reason);
     return {value, band, source, chip, why: panelPlain(p.why), note};
   }
-  const band = p.band != null ? "±" + panelPct(p.band) : "band " + PANEL_NOT_YET;
+  const r = p.bandRange || (p.band != null ? {lo: p.band, hi: p.band} : null);
+  let band = p.band != null ? "±" + panelPct(p.band) : r ? "-" + panelPct(r.lo) + " to +" + panelPct(r.hi) : "band " + PANEL_NOT_YET;
+  if (p.checkLow) {
+    // Widened toward safety: the upper edge over the window's own bias.
+    const up = (1 + (r ? r.hi : 0)) / (1 - p.checkLow.under) - 1;
+    band = (r ? "-" + panelPct(r.lo) + " to +" : "up to +") + panelPct(up) +
+      " (widened: this window's own check reads the TTFT " + panelPct(p.checkLow.under) + " low)";
+  }
   const value = (p.fallback ? "≈ " : "") + panelSec(p.value);
-  const source = p.fallback ? panelPlain(p.source) + " (fallback)" : p.source === p.model ? panelPlain(p.model) : panelPlain(p.model) + ", " + panelPlain(p.source);
+  const source = p.fallback ? panelFallbackName(p.source) : p.source === p.model ? panelPlain(p.model) : panelPlain(p.model) + ", " + panelPlain(p.source);
   const note = p.fallback ? panelPlain(panelRefusedWords(p.reason)) : p.atFloor ? PANEL_AT_TPOT_FLOOR : "";
   return {value, band, source, chip, why: panelPlain(p.why), note};
 }
@@ -382,7 +423,39 @@ function panelFoot() {
 // panelCtx is what an answer says of the models, for panelProvenance.
 function panelCtx(answer, inputs) {
   const a = answer || {}, i = inputs || {};
-  return {models: a.models || i.models || null, ttftModel: a.ttftModel || i.ttftModel || null, tpotModel: a.tpotModel || i.tpotModel || null};
+  return {models: a.models || i.models || null, ttftModel: a.ttftModel || i.ttftModel || null, tpotModel: a.tpotModel || i.tpotModel || null,
+    ttftCheck: panelTTFTCheck(answer)};
+}
+
+// panelTTFTCheck is this window's own TTFT check, off its backtest
+// (summary.ttft): per statistic scored, bias (the median of predicted over
+// measured), steps, and the median and 90th percentile error. null with no
+// backtest or no statistic scored on a step.
+function panelTTFTCheck(bt) {
+  const rows = (bt && bt.summary && bt.summary.ttft) || [];
+  const out = {};
+  for (const r of rows) {
+    const a = r.all || {};
+    if (a.steps > 0 && a.bias != null && isFinite(a.bias) && a.bias > 0) {
+      out[r.statistic] = {stat: r.statistic, bias: a.bias, steps: a.steps, medianError: a.medianError, p90Error: a.p90Error};
+    }
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+// panelTTFTCheckFor is the check at stat, else the one scored on the most
+// steps: a p90 the histogram cannot resolve on any step is judged by its
+// mean's check, and says which statistic it was.
+function panelTTFTCheckFor(checks, stat) {
+  if (!checks) return null;
+  if (stat && checks[stat]) return checks[stat];
+  return Object.values(checks).sort((a, b) => b.steps - a.steps)[0] || null;
+}
+
+// panelTTFTLow is how far under the router's measurement this window's
+// check reads the TTFT (1 - bias), where it reads low; 0 otherwise.
+function panelTTFTLow(c) {
+  return c && c.bias < 1 ? 1 - c.bias : 0;
 }
 
 // panelLive is the Live view's series: per day-plan bucket the traffic
@@ -417,7 +490,10 @@ function panelLive(day, bt, win) {
       ctlLat: {ttft: l.ttft || null, tpot: l.tpot || null}, planner: b.needed || null, verdict: b.verdict || "",
       sizedBy: c.sizedBy || null, paths: c.paths || null, measuredTTFT: b.measuredTTFT != null ? b.measuredTTFT : null,
       start: b.start || null, sizedRate: b.sizedRate != null ? b.sizedRate : null, sizedFor: b.sizedFor || "",
-      tpotFloor: b.tpotFloor || null};
+      tpotFloor: b.tpotFloor || null,
+      // A bucket no count meets at the TPOT target (under the floor, or a
+      // percentile the histogram cannot resolve), in the day plan's words.
+      floorUnmet: dayFloorKind(b) ? dayUnmetWhy(b) : ""};
     const ok = x => x != null && isFinite(x);
     row.lI = ok(lam) && ok(I) ? lam * I : null;
     row.C = ok(row.lI) && ok(h) ? row.lI * h : null;
@@ -698,9 +774,22 @@ function panelSaveControllerSet(store, set) {
 // panelWantsReplay says whether a day plan of inputs asks for the
 // replayed controller: on a recording or a live Prometheus window, unless a
 // day plan of it already carried the controller's own figures (own).
-function panelWantsReplay(inputs, own) {
+// policy is the server's (GET /v1/sources, controllerPolicy) and on says
+// the viewer turned the replayed controller's line on: without --policy
+// (source "defaults") the replay is no plan, and it priced dozens of
+// fleets ahead of the What-if on every load, so it is asked only once the
+// viewer turns its line on.
+function panelWantsReplay(inputs, own, policy, on) {
   const kind = inputs && inputs.source && inputs.source.kind;
-  return (kind === "recording" || kind === "prometheus") && !own;
+  return (kind === "recording" || kind === "prometheus") && !own && (!!on || !!(policy && policy.source === "file"));
+}
+
+// panelReplayLineOffered says the replayed controller's line is offered before
+// its replay is read: a source with no controller of its own, on a server
+// with no --policy.
+function panelReplayLineOffered(inputs, own, policy) {
+  const kind = inputs && inputs.source && inputs.source.kind;
+  return (kind === "recording" || kind === "prometheus") && !own && !(policy && policy.source === "file");
 }
 
 // panelSourceKey names the source of inputs for what the panel remembers of
@@ -825,7 +914,7 @@ function panelLineLabel(key, live, sourceKind) {
 // ran at the default policy (live.advisory) and Planned is the planner's.
 function panelLinesOffered(live, chart) {
   return PANEL_LINES.filter(l => l.chart === chart && (l.key !== "planner" || live.controller) && (l.key !== "controllerLat" || live.controllerLatency) &&
-    (l.key !== "ctlReplay" || !!live.advisory));
+    (l.key !== "ctlReplay" || !!live.advisory || !!live.replayOffered));
 }
 
 // panelSameCount says role's count is the same in fleets a and b (role
@@ -989,6 +1078,7 @@ function panelEqualNotes(r, role) {
 // tpotFloor), that in plain words: the floor priced against the target,
 // and that the target is not met as priced. "" otherwise.
 function panelTPOTFloorWords(bucket) {
+  if (bucket && bucket.floorUnmet) return bucket.floorUnmet;
   return bucket && bucket.tpotFloor && bucket.tpotFloor.words ? bucket.tpotFloor.words : "";
 }
 
@@ -1487,7 +1577,7 @@ function panelGridRow(cand, plan, rate, ctx) {
   const ttftFig = agg ? agg.ttftAt || null : plan.ttft && plan.ttft.line ? plan.ttft.line.atRate.figure : null;
   const ttft = panelProvenance(ttftFig, "ttft", ctx, plan.ttft && plan.ttft.statistic);
   const tpot = plan.tpot ? panelProvenance(agg ? agg.tpotAt || null : plan.tpot.atRate.figure, "tpot", ctx, plan.tpot.statistic) : null;
-  const L = panelLimit(agg ? agg.limit : plan.limits && plan.limits.fleet ? plan.limits.fleet : {});
+  const L = panelLimit(agg ? agg.limit : plan.limits && plan.limits.fleet ? plan.limits.fleet : {}, agg ? null : plan.limits);
   const on = (L.fallback ? " (on the fallback figure, " + L.text + " r/s)" : "") +
     (agg ? " · provisional, aggregated" + ((agg.flags || []).includes("TTFTNotPriced") ? ": TTFT not priced, a lower bound" : "") : "");
   let verdict, meets = false;
@@ -1527,11 +1617,17 @@ const PANEL_TIE_DEFS = {
   lambda: {sym: "λ", label: "Request rate λ", unit: "r/s", why: "λ = G / O", fmt: x => panelFixed(x, 1)},
   I: {sym: "I", label: "Mean input I", unit: "tok/req", why: "I = (C + U) / λ", fmt: x => panelFixed(x, 0)},
   h: {sym: "h", label: "Cache hit rate h", unit: "%", why: "h = C / (C + U)", fmt: x => (x * 100).toFixed(1)},
-  O: {sym: "O", label: "Mean output O", unit: "tok/req", why: "O = G / λ", fmt: x => panelFixed(x, 1)},
+  O: {sym: "O", label: "Mean output O", unit: "tok/req", why: "O = G / λ", fmt: x => panelTokens(x)},
   C: {sym: "C", label: "Cached input C", unit: "tok/s", why: "C = λ·I·h", fmt: x => panelFixed(x, 0)},
   U: {sym: "U", label: "Uncached input U", unit: "tok/s", why: "U = λ·I·(1−h)", fmt: x => panelFixed(x, 0)},
   G: {sym: "G", label: "Output G", unit: "tok/s", why: "G = λ·O", fmt: x => panelFixed(x, 0)},
 };
+
+// panelTokens is a token count: whole from 100 up ("1,057", never
+// "1,057.0"), one decimal under it (PAGE-AUDIT-9q dev 12).
+function panelTokens(x) {
+  return panelFixed(x, x != null && Math.abs(x) >= 100 ? 0 : 1);
+}
 
 // panelFixed is x with d decimals and thousands separated by commas.
 function panelFixed(x, d) {

@@ -153,7 +153,7 @@ function pvSLO(inputs) {
       notes.push(kind.toUpperCase() + " " + def.statistic + " target " + panelSec(m.seed) + ": " + (m.bracket ?
         "the router's histogram puts the " + def.statistic + over + " in its bucket " + (m.lo != null ? panelSec(m.lo) + " to " : "up to ") + panelSec(m.measured) +
         " (a bucket edge, not a measured value: the " + def.statistic + " is somewhere in that bucket); the target is set just above the edge, " +
-        "at two significant figures (5 s becomes 5.1 s)" :
+        "at two significant figures (here " + panelSec(m.measured) + " becomes " + panelSec(m.seed) + ")" :
         "measured " + panelSec(m.measured) + over + ", rounded up") + "; the policy sets none");
     } else {
       src[kind] = "page";
@@ -325,9 +325,11 @@ function pvFigValue(f) {
   return f.estimate && f.estimate.value != null ? f.estimate.value : null;
 }
 
-// pvTargetText is a target as the slider's thumb writes it, in ms.
+// pvTargetText is a target as the slider's thumb writes it: a TTFT as
+// every other TTFT on the page (panelSec: "4.10 s", never "4101 ms"), a
+// TPOT in ms to 0.1 ms (PAGE-AUDIT-9q dev 11).
 function pvTargetText(kind, T) {
-  return kind === "ttft" ? Math.round(T * 1000) + " ms" : (Math.round(T * 10000) / 10) + " ms";
+  return kind === "ttft" ? panelSec(T) : (Math.round(T * 10000) / 10) + " ms";
 }
 
 // pvRoundTarget snaps a dragged target: 10 ms for TTFT, 1 ms for TPOT.
@@ -482,7 +484,10 @@ function pvLatChart(live, kind, slo, ctx, yFrozen, state, at) {
   // panelLatencyNow.
   const judged = live.latency.filter(r => !r.excluded).map(r => r[kind][s] ? r[kind][s].measured : null).filter(v => v != null && isFinite(v));
   const overT = judged.filter(v => v > T).length;
-  let verdict = "the check of the planner has not judged a step", tone = "";
+  // A step the check judged with no measured figure at this statistic (a
+  // p90 the histogram cannot resolve) is not "no step judged": the note
+  // under the chart shows the check's figure there (PAGE-AUDIT-9q dev 6).
+  let verdict = now ? "the router measured no " + s + " at the check's last judged step" : "the check of the planner has not judged a step", tone = "";
   if (now && now.measured != null) {
     const ok = now.measured <= T;
     tone = ok ? "good" : "bad";
@@ -709,12 +714,14 @@ function pvKpis(live, slo, ctx, grid, hasPrefill, atFigs) {
     const has = at ? panelCounts(at.provided, role) : null, wants = at ? panelCounts(at.suggested, role) : null;
     cards.push({label: role[0].toUpperCase() + role.slice(1) + " replicas", value: has == null ? "-" : String(has),
       after: "→ " + (wants == null ? "none" : (at.suggested.atLeast ? "≥ " : "") + wants),
-      note: pvServingWords(at, role) + "running → planned" + when + " · " + panelControllerSource(live, pvSourceKind()) +
+      // Nothing plans on a source with no controller: the arrow is to the
+      // planner's need there, never "planned" (PAGE-AUDIT-9q dev 2).
+      note: pvServingWords(at, role) + (live.controller ? "running → planned" : "serving → needed at your SLO") + when + " · " + panelControllerSource(live, pvSourceKind()) +
         (role === "decode" && panelTPOTFloorWords(at) ? " · planner's decode: " + panelTPOTFloorWords(at) : "") + pvCtlCardWords(live, at, role, atFigs, slo)});
   }
   const prow = grid && grid.rows ? grid.rows.find(r => r.cand.labels.includes("provided") && r.plan) : null;
   if (prow && at) {
-    const lim = prow.plan.limits.fleet, L = panelLimit(lim);
+    const lim = prow.plan.limits.fleet, L = panelLimit(lim, prow.plan.limits);
     const none = pvNoHeadroom(prow.plan, L);
     // Over the rate the grid priced the fleet at: the rate the day plan
     // sized the live point's bucket for, as Needed was sized.
@@ -817,7 +824,7 @@ function pvHeadroomContext(at, grid, rate, hasPrefill) {
   const full = "the settled " + pvFleetText(s, hasPrefill);
   let at2 = full + " is being priced";
   if (srow) {
-    const L = panelLimit(srow.plan.limits.fleet);
+    const L = panelLimit(srow.plan.limits.fleet, srow.plan.limits);
     if (panelSaturatedAt(srow.plan, rate)) at2 = full + " is saturated at this rate too";
     else if (L.value != null) {
       const h = (L.value / rate - 1) * 100;
@@ -909,8 +916,15 @@ function pvSizeNote(s) {
     return "no fleet meets the TTFT target: it is below " + (u.role || "prefill") + "'s TTFT at zero load" + (m ? " (" + panelSec(+m[1]) + ")" : "") +
       ", whatever the replicas";
   }
-  return "no fleet within the replica bound" + (r && r.reason ? " (" + (u.role ? u.role + ": " : "") + r.reason + ")" : "");
+  // In words, never the reason's name (PAGE-AUDIT-9q W6).
+  if (r && r.reason === "ReplicaBoundReached") return "no fleet within the replica bound" + (u.role ? " (" + u.role + " is still short at the bound)" : "");
+  return "no fleet within the replica bound" + (r && r.reason ? " (" + (u.role ? u.role + ": " : "") + panelPlain(r.reason) + ")" : "");
 }
+
+// PV_SIZING_WORDS is the need card while the size is searched: past the
+// knee the search runs up to the bound and takes tens of seconds, so it
+// says so (PAGE-AUDIT-9q W5).
+const PV_SIZING_WORDS = "sizing (searching fleets; past the knee this can take up to a minute)";
 
 // pvSizeLegend is a size note (pvSizeNote) short enough for a chart's
 // legend entry, which does not wrap; the full note is in the need card.
@@ -1010,7 +1024,7 @@ function pvGridRows(grid, slo, foot) {
 // that abstained is fitted but does not price). Without a selection, the
 // experimental model fitted, unless it abstained.
 function pvModels(inputs) {
-  const ctx = panelCtx(null, inputs);
+  const ctx = panelCtx(pv.bt, inputs);
   const name = kind => {
     const sel = ctx.models ? ctx.models[kind] : null;
     const info = kind === "ttft" ? ctx.ttftModel : ctx.tpotModel;
@@ -1096,9 +1110,18 @@ function pvWiStart(live, inputs) {
   const v = {lambda: at && at.lambda > 0 ? at.lambda : 1, I: I > 0 ? I : 1000, h: h != null ? Math.min(h, 0.99) : 0, O: O > 0 ? O : 200};
   const live0 = Object.assign({}, v);
   return {v, live: live0, liveFleet: Object.assign({}, fleet), fleet, locks: {lambda: false, I: false, h: false, O: true}, touched: {},
-    start: at && at.start ? at.start : null, step: live && live.step > 0 ? live.step : 0,
+    start: at && at.start ? at.start : null, step: live && live.step > 0 ? live.step : 0, hitRange: pvHitRange(live),
     last: null, anchor: null, anchorKey: null, limits: panelTieLimits(v), ttftAxis: "U", tpotAxis: "G", from: pvPointWords(at, live),
     note: h == null ? "h: the source states no prefix hit; 0 is assumed until moved" : "", moved: false};
+}
+
+// pvHitRange is the lowest and highest prefix-cache hit the window's
+// buckets measured, [lo, hi], or null with none: the TTFT trend was read at
+// those hits only, so a hit outside them is refused or extrapolated, and
+// the hit slider marks the range.
+function pvHitRange(live) {
+  const hs = ((live && live.traffic) || []).filter(r => r.lambda > 0 && r.h != null && isFinite(r.h)).map(r => r.h);
+  return hs.length ? [Math.min(...hs), Math.max(...hs)] : null;
 }
 
 // pvLastComplete is the live point the What-if tab starts from: the same
@@ -1115,7 +1138,17 @@ function pvPointWords(at, live) {
   const which = last && last !== at ? "the last complete one (the newest is partial)" : "the window's last";
   if (!isFinite(at.t) || !(live.step > 0)) return "the bucket that is " + which;
   const hhmm = t => new Date(t * 1000).toISOString().slice(11, 16);
-  return "the bucket " + hhmm(at.t) + "–" + hhmm(at.t + live.step) + " UTC, " + which;
+  return "the bucket " + hhmm(at.t) + "–" + hhmm(at.t + live.step) + " UTC, " + which + pvRateWords(at);
+}
+
+// pvRateWords says which rate the What-if starts at where the Live tab
+// prices another for the same bucket: the What-if at the bucket's measured
+// mean, the Live tab's Headroom and grid at the rate the day plan sized it
+// for (PAGE-AUDIT-9q dev 5). "" where they are one.
+function pvRateWords(at) {
+  if (!(at && at.lambda > 0 && at.sizedRate > 0) || Math.abs(at.sizedRate - at.lambda) < 0.005) return "";
+  return "; at its measured mean, " + panelNum(at.lambda, "r/s") + " r/s (the Live tab prices the rate the day plan sized it for" +
+    (at.sizedFor ? ", its " + at.sizedFor : "") + ", " + panelNum(at.sizedRate, "r/s") + " r/s)";
 }
 
 // pvWiMix is the plan's mix from the sliders. With a start bucket, the
@@ -1298,7 +1331,7 @@ function pvWiChart(o) {
   return {
     title: name + " " + stat + " against " + (isReq ? "request rate" : axName + " tok/s"),
     sub: isT ? wi.fleet.prefill + " prefill · input " + panelFixed(v.I, 0) + " tok · hit " + (v.h * 100).toFixed(1) + "%" :
-      wi.fleet.decode + " decode · output " + panelFixed(v.O, 1) + " tok/req",
+      wi.fleet.decode + " decode · output " + panelTokens(v.O) + " tok/req",
     markup: `<svg class="chart" viewBox="${F.vb}" data-chart="wi" data-kind="${kind}" data-ymax="${yMax}" role="img" aria-label="${esc(aria)}"><title>${esc(aria)}</title>${g}</svg>`,
     axes,
     setText: "set: " + setN + " " + role + (curve.length ? "" : " (no curve in this range)"),
@@ -1341,7 +1374,7 @@ function pvWiKpis(plan, slo, wi, size, ctx) {
   };
   cards.push(lat("Predicted TTFT " + slo.ttftStat, ttft, slo.ttftT));
   cards.push(lat("Predicted TPOT " + slo.tpotStat, tpot, slo.tpotT));
-  const L = panelLimit(lim);
+  const L = panelLimit(lim, plan.limits);
   const bound = panelLimitBinding(lim, L);
   const maxNote = pvMaxNote(L, bound);
   cards.push({label: "Max requests at SLO", value: L.value != null ? L.text + " r/s" : L.text,
@@ -1375,7 +1408,7 @@ function pvNeed(plan, size, wi, hasPrefill, sizeNote) {
   for (const role of hasPrefill ? ["prefill", "decode"] : ["decode"]) {
     const set = wi.fleet[role];
     rows.push({k: role[0].toUpperCase() + role.slice(1), v: fl ? `${fl[role]} needed · ${set} set · ${spare(set, fl[role])}` :
-      `${sizeNote || "sizing"} · ${set} set`});
+      `${sizeNote && sizeNote !== "sizing" ? sizeNote : PV_SIZING_WORDS} · ${set} set`});
   }
   for (const role of hasPrefill ? ["prefill", "decode"] : ["decode"]) {
     const lim = plan ? plan.limits[role] : null, n = wi.fleet[role], L = panelLimit(lim);
@@ -1383,7 +1416,7 @@ function pvNeed(plan, size, wi, hasPrefill, sizeNote) {
     rows.push({k: label, v: !lim ? "pricing the set fleet" : L.value != null && n > 0 ?
       (L.rel ? L.rel + " " : "") + panelNum(L.value / n, "r/s") + " r/s" + (L.fallback ? " (" + L.band + ", " + L.source + ")" : "") : L.text + " (" + L.note + ")"});
   }
-  rows.push({k: "Uncached tokens / request", v: panelFixed(wi.v.I * (1 - wi.v.h), 1) + " tokens"});
+  rows.push({k: "Uncached tokens / request", v: panelTokens(wi.v.I * (1 - wi.v.h)) + " tokens"});
   return rows;
 }
 
@@ -1422,8 +1455,20 @@ function pvSliderView(wi, k) {
   const tone = isClamp || (isMoved && L.clamp === k) ? "clamp" : isLinked ? "linked" : "";
   const span = lim[1] - lim[0];
   const step = k === "h" ? 0.001 : k === "lambda" ? Math.max(0.01, +(span / 1000).toPrecision(1)) : Math.max(1, +(span / 1000).toPrecision(1));
-  return {k, id: "pvs-" + k, label: d.label, unit: d.unit, text: d.fmt(t[k]), liveText: d.fmt(panelTied(wi.live)[k]), value: t[k],
-    min: lim[0], max: lim[1], step, lockable, locked, note, tone, flash: !!(isLinked || isClamp)};
+  // A range input snaps its value to min + n*step: the grid starts at the
+  // live value, so the thumb sits on it and a first touch does not move the
+  // load (U sat 7.7 % off its live value; PAGE-AUDIT-9q, slider grid).
+  const live = panelTied(wi.live)[k];
+  const min = live != null && isFinite(live) && live >= lim[0] ? live - Math.floor((live - lim[0]) / step + 1e-9) * step : lim[0];
+  // The hit slider marks the hits the window measured; outside them the
+  // TTFT is refused or extrapolated, and the note says so.
+  const hr = k === "h" ? wi.hitRange : null;
+  const off = hr && (t.h < hr[0] - 0.0005 || t.h > hr[1] + 0.0005);
+  const hitNote = hr ? (off ? "outside the hits measured (" + d.fmt(hr[0]) + "–" + d.fmt(hr[1]) + " %): the TTFT here is refused or extrapolated" :
+    "measured " + d.fmt(hr[0]) + "–" + d.fmt(hr[1]) + " %") : "";
+  const band = hr && span > 0 ? {lo: (hr[0] - min) / (lim[1] - min), hi: (hr[1] - min) / (lim[1] - min)} : null;
+  return {k, id: "pvs-" + k, label: d.label, unit: d.unit, text: d.fmt(t[k]), liveText: d.fmt(live), value: t[k],
+    min, max: lim[1], step, lockable, locked, note: note || hitNote, tone: tone || (off ? "clamp" : ""), flash: !!(isLinked || isClamp), band, off: !!off};
 }
 
 // pvLockIcon is a lock's icon, shut or open.
@@ -1440,7 +1485,8 @@ function pvSliderHTML(s) {
     `title="${esc((s.locked ? "Unlock " : "Lock ") + D.sym)}">${pvLockIcon(s.locked)}</button>` : "";
   return `<div class="srow${s.flash ? " flash" : ""}" data-row="${s.k}"><div class="srowhead"><label for="${s.id}">${esc(s.label)} <span class="muted">live ${esc(s.liveText)}</span></label>` +
     `<div class="srowval"><span class="sval${s.tone ? " " + s.tone : ""}">${esc(s.text)}</span><span class="muted tiny">${esc(s.unit)}</span>${lock}</div></div>` +
-    `<input id="${s.id}" data-tie="${s.k}" type="range" min="${s.min}" max="${s.max}" step="${s.step}" value="${s.value}">` +
+    `<input id="${s.id}" data-tie="${s.k}" type="range" min="${s.min}" max="${s.max}" step="${s.step}" value="${s.value}"` +
+    (s.band ? ` class="hitband" style="--blo:${(100 * s.band.lo).toFixed(1)}%;--bhi:${(100 * s.band.hi).toFixed(1)}%"` : "") + `>` +
     `<div class="snote${s.tone ? " " + s.tone : ""}">${esc(s.note || " ")}</div></div>`;
 }
 
@@ -1486,7 +1532,13 @@ function pvLiveSignal() {
 // pvCtlSet is the switch set the day plan asks the replayed controller for
 // on inputs: none where the source carries the controller's own figures.
 function pvCtlSet(inputs) {
-  return panelWantsReplay(inputs, pv.ctlOwn[panelSourceKey(inputs)]) ? pv.ctlSet : "";
+  return panelWantsReplay(inputs, pv.ctlOwn[panelSourceKey(inputs)], pvServerPolicy(), panelLineState(pv.choice).ctlReplay === "on") ? pv.ctlSet : "";
+}
+
+// pvServerPolicy is the policy the server replays the controller at
+// (GET /v1/sources, controllerPolicy), null before the sources are read.
+function pvServerPolicy() {
+  return (pv.sources && pv.sources.controllerPolicy) || null;
 }
 
 // pvStore is the browser storage the choice of lines is remembered in: it
@@ -1798,8 +1850,20 @@ function pvBanner(day, slo, plan) {
       detail = detail.replace(/floor [0-9.]+ s/g, "floor " + panelSec(floor)) + " (the floor at the latest bucket, as Headroom reads it)";
     }
     items.push({tone: "bad", kind: "refused", reason: r.reason || "",
-      head: who + " not sized" + (r.buckets ? " in " + r.buckets + " bucket" + (r.buckets === 1 ? "" : "s") : "") + " (" + (r.reason || "refused") + ")",
+      head: who + " not sized" + (r.buckets ? " in " + r.buckets + " bucket" + (r.buckets === 1 ? "" : "s") : "") + " (" + panelPlain(r.reason || "refused") + ")",
       hint: r.hint || "", effect: r.effect || "", detail});
+  }
+  // Every bucket no count meets at the TPOT target is named, by time, with
+  // why (PAGE-AUDIT-9q dev 17): the day plan's summary lists them.
+  const s = (day && day.summary) || {};
+  const at = ts => ts.map(t => String(t).slice(11, 16)).join(", ") + " UTC";
+  if ((s.unreachable || []).length) {
+    items.push({tone: "bad", kind: "floor", reason: "TargetBelowFloor", head: "Decode: no replica count meets the TPOT target at " + at(s.unreachable),
+      hint: "", effect: "", detail: DAY_FLOOR_UNREACHABLE});
+  }
+  if ((s.unresolved || []).length) {
+    items.push({tone: "bad", kind: "floor", reason: "TPOTPercentileUnresolved", head: "Decode: the TPOT target cannot be told met or missed at " + at(s.unresolved),
+      hint: "", effect: "", detail: "the data cannot resolve the TPOT this close to the lowest measured (each bucket's tip says why)"});
   }
   if (slo && slo.src) {
     const notes = slo.notes || [];
@@ -1837,13 +1901,19 @@ function pvLayoutText(l) {
 // each engine's layout (pvLayoutText), the replayed controller running with no ScaledObject floor or ceiling,
 // and every input the inputs assumed (inputs.assumed). warn says it is
 // one to read before acting.
-function pvCaveats(inputs, day) {
+function pvCaveats(inputs, day, bt) {
   const out = [];
-  if (day && day.banner) out.push({kind: "model", warn: true, text: day.banner});
+  // The banner's fixed factors come from other recordings, at an assumed
+  // prompt cv: with this window's own TTFT check read, the strip says that
+  // check and the cv this window priced at instead (PAGE-AUDIT-9q dev 3/4).
+  const chk = panelTTFTCheckFor(panelTTFTCheck(bt), null);
+  if (day && day.banner) out.push({kind: "model", warn: true, text: chk ? pvTTFTCheckWords(chk, inputs) : day.banner});
   const sc = (day && day.selfCheck) || (inputs && inputs.selfCheck);
-  // The source's line opens with its own "Self-check:", said once here.
-  const scLine = sc && sc.line ? String(sc.line).replace(/^\s*Self-check:\s*/i, "") : "";
-  if (sc && sc.status) out.push({kind: "selfcheck", warn: sc.status !== "ok", text: "Self-check " + sc.status + (scLine ? ": " + scLine : "") + (sc.trust ? " " + sc.trust : "")});
+  // The status in words (PV_SC_WORDS), never its enum; the source's line
+  // opens with its own "Self-check:" or "Self-check not run:", said once
+  // here.
+  const scLine = sc && sc.line ? String(sc.line).replace(/^\s*Self-check( not run)?:?\s*/i, "") : "";
+  if (sc && sc.status) out.push({kind: "selfcheck", warn: sc.status !== "ok", text: "Self-check: " + (PV_SC_WORDS[sc.status] || sc.status) + (scLine ? ": " + scLine : "") + (sc.trust ? " " + sc.trust : "")});
   const fleet = (inputs && inputs.fleet) || {};
   for (const role of ["prefill", "decode"]) {
     const e = fleet[role] && fleet[role].engine;
@@ -1857,20 +1927,48 @@ function pvCaveats(inputs, day) {
   const rep = day && day.controllerReplay;
   if (rep && rep.detail && /no ScaledObject floor or ceiling/.test(rep.detail)) out.push({kind: "keda", warn: false, text: "Controller replay: " + rep.detail});
   if (rep && rep.policy && rep.policy.words) out.push({kind: "policy", warn: rep.policy.source !== "file", text: "Controller replay: " + rep.policy.words});
-  for (const a of (inputs && inputs.assumed) || []) out.push({kind: "assumed", warn: false, text: "Assumed: " + a});
   // The router's gate flow control is priced on: each parameter with its
   // source. Nothing given or recorded is one line, the defaults assumed; a
   // default beside read values, or a read the API refused, is one to read
-  // first.
+  // first; the values your files or the cluster give are one line. An
+  // assumed line naming the router says the same again: it is left to the
+  // router lines whenever there are any.
   const router = (inputs && inputs.router) || [];
+  for (const a of (inputs && inputs.assumed) || []) {
+    if (router.length && /^router\b/i.test(a)) continue;
+    out.push({kind: "assumed", warn: false, text: "Assumed: " + panelPlain(a)});
+  }
   if (router.length && router.every(r => r.source === "default")) {
     out.push({kind: "router", warn: true, text: "Router gate: the router's defaults, assumed (queue 5, KV 0.8, TTL 60 s). " +
       "Give the panel your router configuration: --router-config"});
   } else {
-    for (const r of router) out.push({kind: "router", warn: r.source === "default" || /read forbidden/.test(r.sourceWords || ""), text: pvRouterLine(r)});
+    const plain = r => r.source !== "default" && !/read forbidden|^default/.test(r.sourceWords || "");
+    const given = router.filter(plain);
+    if (given.length) {
+      out.push({kind: "router", warn: false, text: `Router configuration: ${given.length} parameter${given.length === 1 ? "" : "s"} read from your files or the cluster: ` +
+        given.map(r => pvRouterLine(r).replace(/^Router /, "")).join("; ")});
+    }
+    for (const r of router.filter(r => !plain(r))) out.push({kind: "router", warn: r.source === "default" || /read forbidden/.test(r.sourceWords || ""), text: pvRouterLine(r)});
   }
   return out;
 }
+
+// pvTTFTCheckWords is this window's own TTFT check in words: how far the
+// predicted TTFT reads from what the router measured, over how many steps,
+// at the prompt cv this window priced, and that a low reading widens the
+// TTFT band by it.
+function pvTTFTCheckWords(c, inputs) {
+  const o = (inputs && inputs.observed) || {};
+  const cv = o.promptCV && o.promptCV.value != null ? o.promptCV.value : null;
+  const way = c.bias < 1 ? panelPct(1 - c.bias) + " under" : c.bias > 1 ? panelPct(c.bias - 1) + " over" : "on";
+  return `TTFT model UNVALIDATED. On this window's own check the ${c.stat} TTFT reads ${way} what the router measured ` +
+    `(median over ${c.steps} step${c.steps === 1 ? "" : "s"}` + (c.p90Error != null ? `; 90th percentile error ${panelPct(c.p90Error)}` : "") + ")" +
+    (cv != null ? `, at prompt cv ${panelNum(cv, "")}` : "") + "." +
+    (c.bias < 1 ? " The TTFT bands are widened by it, toward safety." : "");
+}
+
+// PV_SC_WORDS is the self-check's status in words.
+const PV_SC_WORDS = {ok: "held on this window's own steps", weak: "weak on this window", inconsistent: "inconsistent with this window", notRun: "not run on this window"};
 
 // pvRouterLine is one router gate parameter in words: where it is (the EPP
 // role, the stage, the detector), its value and its source (metric,
@@ -1890,7 +1988,7 @@ function pvCaveatsSummary(list) {
 
 // pvRenderCaveats draws the strip under the title, collapsed.
 function pvRenderCaveats() {
-  const list = pvCaveats(pv.inputs, pv.day);
+  const list = pvCaveats(pv.inputs, pv.day, pv.bt);
   el("pvcaveats").hidden = !list.length;
   el("pvcavsum").textContent = pvCaveatsSummary(list);
   el("pvcavlist").innerHTML = list.map(c => `<li class="${c.warn ? "warn" : ""}" data-caveat="${esc(c.kind)}">${esc(c.text)}</li>`).join("");
@@ -1975,7 +2073,7 @@ async function pvReadLive(sloOnly) {
     const read = await panelReadLive({
       keepBt: keep,
       ask, dayReq: pvDayRequest(inputs, pv.slo, pvCtlSet(inputs)), btReq: pvBacktestRequest(inputs.inputsId, replayed), planBase: pvBase(inputs, pv.slo),
-      hasPrefill: !!inputs.fleet.prefill, win: panelWin(inputs), ctx: panelCtx(null, inputs),
+      hasPrefill: !!inputs.fleet.prefill, win: panelWin(inputs), ctx: panelCtx(pv.bt, inputs),
       clip: replayed ? live => replayClip(live, replayWindow(replay.st)) : null,
       current: () => pv.inputs === inputs && seq === pv.liveSeq,
       // With no day plan held, the latest complete bucket is drawn first:
@@ -1991,7 +2089,7 @@ async function pvReadLive(sloOnly) {
       day: d => { pvTakeDay(d, inputs); pvWiEnsure(inputs); },
       dayNow: () => pv.day,
       hold: pvWiHold,
-      bt: (b, err) => { pv.bt = b; pv.btErr = err; pvRenderLive(); },
+      bt: (b, err) => { pv.bt = b; pv.btErr = err; pvRenderLive(); pvRenderCaveats(); },
       grid: g => { g.sloKey = sloKey; pv.grid = g; pvRenderLive(); pvRenderBanner(); if (pv.tab !== "live") pvRender(); if (g.done) pvRegrid(inputs); },
     });
     if (!read) return;
@@ -2080,7 +2178,7 @@ function pvRegrid(inputs) {
   const seq = pv.liveSeq, sloKey = pvSLOKey(pv.slo);
   const when = pvAtWords(pvLivePoint(live), live);
   pvStatus("Updating the candidate fleets for the planned fleet" + (when ? " at " + when : "") + "...");
-  panelReadGrid({ask: api, planBase: pvBase(inputs, pv.slo), hasPrefill, ctx: panelCtx(null, inputs),
+  panelReadGrid({ask: api, planBase: pvBase(inputs, pv.slo), hasPrefill, ctx: panelCtx(pv.bt, inputs),
     current: () => pv.inputs === inputs && seq === pv.liveSeq && pv.regridKey === key,
     grid: g => {
       if (!g.done) return;
@@ -2131,6 +2229,9 @@ function pvLiveNow() {
   if (live) live.policy = (pv.inputs && pv.inputs.policy) || null;
   // What the controller was replayed over, which its note names.
   if (live) live.sourceKind = pvSourceKind();
+  // The replayed controller's line, offered before its replay is read: it
+  // is asked when the viewer turns it on (pvCtlSet).
+  if (live && pv.inputs) live.replayOffered = panelReplayLineOffered(pv.inputs, pv.ctlOwn[panelSourceKey(pv.inputs)], pvServerPolicy());
   // Which check of the planner priced the latency at Serving.
   if (live) live.checkWords = typeof replayActive === "function" && replayActive() ? PV_CHECK_WORDS.replay : PV_CHECK_WORDS.split;
   // A replay still running is the first one over the window until the SLO
@@ -2525,7 +2626,7 @@ function pvRenderWhatIf() {
   // request is on the wire the cards say so, and a failure says why.
   const plan = pvWiFresh(), size = pvWiSizeFresh();
   const waitWords = pv.planErr ? "not priced: " + pv.planErr : "re-pricing the sliders...";
-  el("pvwkpis").innerHTML = plan ? pvWiKpis(plan, pv.slo, wi, size, panelCtx(null, inputs)).map(pvKpiHTML).join("") :
+  el("pvwkpis").innerHTML = plan ? pvWiKpis(plan, pv.slo, wi, size, panelCtx(pv.bt, inputs)).map(pvKpiHTML).join("") :
     pvKpiHTML({label: "What-if", value: pv.planErr ? "not priced" : "pricing", unit: "", tone: pv.planErr ? "bad" : "", note: waitWords});
   // The live point is the provided fleet's plan from the grid, which is
   // re-priced after an SLO change: until the grid of this SLO lands it is not
@@ -2553,7 +2654,7 @@ function pvRenderWhatIf() {
       (c.offScale ? `<span><span class="sw offscale"></span> off this scale (${c.offScale}): hover the mark for its value</span>` : "") + `</div></div>`;
   }).join("");
   el("pvwsweep").hidden = pv.mode !== "tokens";
-  el("pvwsweep").textContent = `Sweeping load at the current shape: input ${panelFixed(wi.v.I, 0)} tok/req, hit ${(wi.v.h * 100).toFixed(1)}%, output ${panelFixed(wi.v.O, 1)} tok/req. ` +
+  el("pvwsweep").textContent = `Sweeping load at the current shape: input ${panelFixed(wi.v.I, 0)} tok/req, hit ${(wi.v.h * 100).toFixed(1)}%, output ${panelTokens(wi.v.O)} tok/req. ` +
     "A token rate here is the request rate times tokens per request, so these are the request-rate curves relabelled.";
   el("pvneed").innerHTML = pvNeed(plan, size, wi, hasPrefill, size ? pv.sizeNote : pv.sizeNote && /^could not/.test(pv.sizeNote) ? pv.sizeNote : "sizing").map(r => `<div><span>${esc(r.k)}</span><span>${esc(r.v)}</span></div>`).join("");
   const req = pvWiRequest(pvBase(inputs, pv.slo), wi, inputs);
@@ -2590,6 +2691,7 @@ function pvRenderSliders(wi) {
     val.className = "sval" + (s.tone ? " " + s.tone : "");
     note.textContent = s.note || " ";
     note.className = "snote" + (s.tone ? " " + s.tone : "");
+    if (input.min !== String(s.min)) input.min = String(s.min);
     if (document.activeElement !== input || wi.anchorKey !== k) input.value = String(s.value);
     const lock = row.querySelector("button[data-lock]");
     if (lock) {
@@ -2816,8 +2918,15 @@ function pvWire() {
     }
     const p = e.target.closest("button[data-preset]"), l = e.target.closest("button[data-line]");
     if (!p && !l) return;
+    const hadReplay = !!pvCtlSet(pv.inputs || {});
     pv.choice = p ? panelChoosePreset(p.dataset.preset) : panelToggleLine(pv.choice, l.dataset.line);
     panelSaveChoice(pvStore, pv.choice);
+    // The replayed controller's line turned on where its replay was not
+    // asked: the day plan is asked again with it.
+    if (pv.inputs && !hadReplay && pvCtlSet(pv.inputs)) {
+      pvReadLive("controller");
+      return;
+    }
     pvRenderLive();
   });
   view.addEventListener("pointermove", e => {

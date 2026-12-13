@@ -109,6 +109,12 @@ source.
   off.
 - **Right-size**: the fleet judged at the traffic's own shape, with your
   shapes and loads beside it, as described below for the CLI.
+- **Capacity panel, TTFT caveat**: once the window's own check has run,
+  the first caveat says how far that check read the TTFT from what the
+  router measured, and the prompt cv the window was priced at. Where the
+  check reads low, every TTFT band on the panel reaches up by that error,
+  for example `-57 % to +104 % (widened: this window's own check reads the
+  TTFT 23 % low)`.
 - **Capacity panel, Live**: Planned and Needed are the planner's counts,
   `sized to your SLO`, unless `serve` was given your scaling policy
   (`--policy`). The controller replayed at the default policy is a dashed

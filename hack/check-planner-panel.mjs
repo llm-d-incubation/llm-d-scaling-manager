@@ -676,8 +676,15 @@ try {
   // in the day plan; remembered where the store works.
   const recIn = {inputsId: "i1", source: {kind: "recording", name: "r.jsonl.gz"}, fleet: {decode: {}}};
   const promIn = {inputsId: "i2", source: {kind: "prometheus", namespace: "ns"}, fleet: {decode: {}}};
-  check("chooser: a recording and a live window ask for the replay, unless they carry the controller's own", panelWantsReplay(recIn, false) && panelWantsReplay(promIn, false) &&
-    !panelWantsReplay(recIn, true) && !panelWantsReplay(promIn, true));
+  // Coordinator MUST-FIX 1: with serve --policy the replay is asked by
+  // default; without it (defaults) only once the viewer turns its line on.
+  const pfile = {source: "file"}, pdflt = {source: "defaults"};
+  check("chooser: a recording and a live window ask for the replay with --policy, unless they carry the controller's own", panelWantsReplay(recIn, false, pfile) && panelWantsReplay(promIn, false, pfile) &&
+    !panelWantsReplay(recIn, true, pfile) && !panelWantsReplay(promIn, true, pfile));
+  check("chooser: without --policy the replay is not asked until its line is on", !panelWantsReplay(recIn, false, pdflt) && !panelWantsReplay(promIn, false, pdflt) &&
+    !panelWantsReplay(promIn, false, null) && panelWantsReplay(promIn, false, pdflt, true) && !panelWantsReplay(promIn, true, pdflt, true));
+  check("chooser: without --policy its line is offered before the replay is read", (ctx.panelReplayLineOffered || (() => null))(promIn, false, pdflt) === true &&
+    (ctx.panelReplayLineOffered || (() => null))(promIn, false, pfile) === false && (ctx.panelReplayLineOffered || (() => null))(promIn, true, pdflt) === false);
   check("chooser: the day plan carries the set", pvDayRequest(recIn, {ttftStat: "p90", ttftT: 1, tpotStat: "p90", tpotT: 0.05}, "planner").controllerReplay === "planner" &&
     !("controllerReplay" in pvDayRequest(recIn, {ttftStat: "p90", ttftT: 1, tpotStat: "p90", tpotT: 0.05}, "")));
   {
@@ -690,6 +697,7 @@ try {
       req.controllerReplaySLOSource === "edited" && !("controllerReplaySLOSource" in pvDayRequest(recIn, edited, "")), JSON.stringify(req));
   }
   pvState.ctlSet = "planner";
+  pvState.sources = {controllerPolicy: {source: "file"}};
   const askedSet = pvCtlSet(recIn);
   pvState.ctlOwn["r.jsonl.gz"] = panelDayOwnController(both);
   check("chooser: the panel asks the set chosen, and stops where the recording has its own", askedSet === "planner" && pvCtlSet(recIn) === "" && pvCtlSet(promIn) === "planner",
@@ -1048,7 +1056,7 @@ await section("refusal banner", async () => {
     hint: "Raise the TTFT target above the floor in the detail.", effect: "Prefill is not sized: decode is sized alone.", buckets: 12}]};
   const items = fn(ctx, "pvBanner")(refusedDay, fn(ctx, "pvSLO")({policy: {}})) || [];
   const r = items.find(i => i.kind === "refused");
-  check("banner: a refusal reads its role, buckets and reason", r && r.head === "Prefill not sized in 12 buckets (TargetBelowFloor)", JSON.stringify(r));
+  check("banner: a refusal reads its role, buckets and reason", r && r.head === "Prefill not sized in 12 buckets (the target is below the zero-load latency)", JSON.stringify(r));
   check("banner: with its hint and its effect", r && /Raise the TTFT target/.test(r.hint) && /decode is sized alone/.test(r.effect), JSON.stringify(r));
   check("banner: the page's default SLO is said not to be the policy's", items.some(i => i.kind === "slo" && i.tone === "warn" && /page's default, not the policy's/.test(i.head)),
     JSON.stringify(items));
@@ -1135,6 +1143,13 @@ await section("latency scale", async () => {
   check("scale: no point of a line is drawn on the top edge", flat === 0, pathOf("check").slice(0, 200));
   const plain = pvLat(live, "ttft", {ttftStat: "p90", ttftT: 0.5, tpotStat: "mean", tpotT: 0.05}, {}, null, st, {}) || {};
   check("scale: a window within the scale marks nothing", plain.offScale === 0, plain.offScale);
+  // PAGE-AUDIT-9q dev 6: a judged step with no measured p90 is not "has
+  // not judged a step", beside the check's figure at it.
+  const unm = JSON.parse(JSON.stringify(lat));
+  unm.latency.forEach(r => { r.ttft.p90.measured = null; });
+  const u = pvLat(unm, "ttft", {ttftStat: "p90", ttftT: 1, tpotStat: "mean", tpotT: 0.05}, {}, null, st, {}) || {};
+  check("dev 6: a judged step with no measured figure is not said to be no judged step", u.now && !/has not judged a step/.test(u.verdict || "") &&
+    /measured no p90 at the check's last judged step/.test(u.verdict || ""), u.verdict);
 });
 
 // 7. The "now" figure at Serving is the plan at the running count (POST
@@ -1410,7 +1425,7 @@ await section("a fallback's figure is marked", async () => {
   const p = panelProvenance(live, "ttft", {});
   check("fallback: a TTFT the fallback priced is marked, value and all", p.fallback === true && p.value === 2.8087, JSON.stringify(p));
   const t = panelFigureText(p);
-  check("fallback: its chip says so, in words", /\(fallback\)/.test(t.chip) && /≈/.test(t.value || "") && /refused/.test(t.note || ""), JSON.stringify(t));
+  check("fallback: its chip says so, in words", /fallback/.test(t.chip) && /≈/.test(t.value || "") && /refused/.test(t.note || ""), JSON.stringify(t));
   for (const source of ["decode-fallback-line", "decode-class-prior"]) {
     const d = panelProvenance({value: 0.0118, estimate: {value: 0.0118, source, band: {spread: 0.39}}}, "tpot", {});
     check("fallback: a decode figure on " + source + " is marked", d.fallback === true, JSON.stringify(d));
@@ -1525,10 +1540,20 @@ await section("caveats strip", async () => {
     {role: "single", stage: "", detector: "<b>x</b>", param: "kv", value: "0.8", source: "provided", sourceWords: "provided"},
   ];
   const rl = (fn(ctx, "pvCaveats")({router}, null) || []).filter(c => c.kind === "router");
-  check("caveats: each router gate parameter is a line with its source", rl.length === 4 &&
-    rl[0].text === "Router decode EPP, stage decode, detector dc-cap: cap 16 (cluster)" && rl[1].text === "Router decode EPP: ttl 30 s (metric)" &&
-    /prefill EPP: ttl 60 s \(default \(band; read forbidden: get configmaps epp-cfg in ns team-a\)\)$/.test(rl[2].text) && /\(provided\)$/.test(rl[3].text), JSON.stringify(rl));
-  check("caveats: a forbidden router read is to read first, the others are not", rl.map(c => c.warn).join(",") === "false,false,true,false", JSON.stringify(rl.map(c => c.warn)));
+  // PAGE-AUDIT-9q dev 10: the values read are one line, each with its
+  // source; a default or a forbidden read is its own line, to read first.
+  check("caveats: the read router parameters are one line, each with its source", rl.length === 2 &&
+    rl[0].text === "Router configuration: 3 parameters read from your files or the cluster: decode EPP, stage decode, detector dc-cap: cap 16 (cluster); decode EPP: ttl 30 s (metric); single EPP, detector <b>x</b>: kv 0.8 (provided)" &&
+    /prefill EPP: ttl 60 s \(default \(band; read forbidden: get configmaps epp-cfg in ns team-a\)\)$/.test(rl[1].text), JSON.stringify(rl));
+  check("caveats: a forbidden router read is to read first, the others are not", rl.map(c => c.warn).join(",") === "false,true", JSON.stringify(rl.map(c => c.warn)));
+  const dup = fn(ctx, "pvCaveats")({router, assumed: ["router prefill EPP: ttl 900 s (provided) (--router-config)", "prompt cv 1.2"]}, null) || [];
+  check("caveats: an assumed line naming the router is not said again beside the router lines", !dup.some(c => c.kind === "assumed" && /router prefill EPP/.test(c.text)) &&
+    dup.some(c => c.kind === "assumed" && /prompt cv 1\.2/.test(c.text)), JSON.stringify(dup));
+  // PAGE-AUDIT-9q dev 13: no raw reason name in an assumed line.
+  const raw = (fn(ctx, "pvCaveats")({assumed: ["router hop 20 ms (no fit: TooFewHopWindows)", "decode (no fit: TooFewDecodeMinutes)"]}, null) || []).map(c => c.text).join(" | ");
+  check("caveats: assumed lines say reasons in words", !/TooFewHopWindows|TooFewDecodeMinutes/.test(raw) && /too few windows to fit the router hop/.test(raw), raw);
+  const sc0 = (fn(ctx, "pvCaveats")({selfCheck: {status: "notRun", line: "Self-check not run: too few steps were scored (2)."}}, null) || []).find(c => c.kind === "selfcheck");
+  check("caveats: a self-check not run is said in words, once", sc0 && sc0.text === "Self-check: not run on this window: too few steps were scored (2).", sc0 && sc0.text);
   check("caveats: no router line where the inputs carry no gate", !(fn(ctx, "pvCaveats")({assumed: ["x"]}, null) || []).some(c => c.kind === "router"));
   // Nothing given or recorded: every parameter a default, one line to read
   // first that says so and names the flag.
@@ -1803,7 +1828,7 @@ await section("seed from a bucket edge", async () => {
   const s = fn(ctx, "pvSLO")(inB) || {};
   const n = (s.notes || []).find(x => /^TTFT/.test(x)) || "";
   check("edge: the target is 5.1 s, above the 5 s edge", s.ttftT === 5.1, JSON.stringify(s.ttftT));
-  check("edge: the note calls it a bucket edge, not a measured value, and states the rule", /a bucket edge, not a measured value/.test(n) && /5 s becomes 5\.1 s/.test(n) &&
+  check("edge: the note calls it a bucket edge, not a measured value, and states the rule", /a bucket edge, not a measured value/.test(n) && /here 5\.00 s becomes 5\.10 s/.test(n) &&
     !/at most 5\.00 s/.test(n), n);
   check("edge: it names the drawn window, not the hour bucket", /over 10:20–10:50 UTC/.test(n) && !/10:00–11:00/.test(n), n);
 });
@@ -1949,6 +1974,101 @@ await section("tpot floor on the What-if", async () => {
   check("tpot floor: a prefill floor is still the TTFT's", /^no fleet meets the TTFT target/.test(fn(ctx, "pvSizeNote")(ttftSize) || ""), fn(ctx, "pvSizeNote")(ttftSize));
 });
 
+// 9q review MAJ-2 on the Live tab: a bucket no count meets at the TPOT
+// target says so in the decode and TPOT tooltips, not a gap with no words.
+await section("live unmet words", async () => {
+  const d0 = JSON.parse(JSON.stringify(dayPlan));
+  const b = d0.buckets.find(x => x.status === "sized" && x.actual);
+  Object.assign(b, {status: "unmet", unmetRole: "decode", unmet: {reason: "TargetBelowFloor", detail: "x"}});
+  delete b.needed;
+  const lv = panelLive(d0, bt, {});
+  const t = lv.traffic.find(r => r.start === b.start).t;
+  const st = panelLineState(panelChoosePreset("act"));
+  const rep = panelTooltip(lv, t, {chart: "rep", role: "decode", state: st, sourceKind: "recording"});
+  check("live unmet: the decode tooltip says no count reaches the TPOT target", rep.notes.some(n => /not reachable by adding replicas/.test(n)), JSON.stringify(rep.notes));
+  const lat = panelTooltip(lv, t, {chart: "lat", kind: "tpot", stat: "mean", target: 0.011, state: st, sourceKind: "recording", at: {}});
+  check("live unmet: the TPOT tooltip says it too", lat.notes.some(n => /not reachable by adding replicas/.test(n)), JSON.stringify(lat.notes));
+});
+
+// 9q review m7: a build from a modified tree reads "+dirty" after its
+// commit; a clean one does not.
+await section("dirty build", async () => {
+  const bv = fn(ctx, "buildVersionLine");
+  const c = "0123456789abcdef0123456789abcdef01234567";
+  check("version: a modified build reads +dirty", bv({build: {release: "unreleased", commit: c, modified: true}}).text === "capacity-planner unreleased · commit 012345678+dirty");
+  check("version: a clean one does not", bv({build: {release: "unreleased", commit: c}}).text === "capacity-planner unreleased · commit 012345678");
+});
+
+// Priority 3: the TTFT caveat says this window's own check and the prompt
+// cv it priced, not the fixed factors from other recordings at cv 2; where
+// the check reads low, the TTFT band reaches up by that error.
+await section("ttft window check", async () => {
+  const low = JSON.parse(JSON.stringify(bt));
+  const m = low.summary.ttft.find(r => r.statistic === "mean");
+  m.all.bias = 0.77; m.all.p90Error = 0.30;
+  const inp = {observed: {promptCV: {value: 3}}};
+  const cav = (fn(ctx, "pvCaveats")(inp, {banner: "TTFT model UNVALIDATED. Not a bound ... At the assumed cv 2 ..."}, low) || []).find(c => c.kind === "model");
+  check("ttft check: the caveat says this window's own check and its cv", cav && /reads 23 % under what the router measured/.test(cav.text) &&
+    /at prompt cv 3\.00/.test(cav.text) && !/assumed cv 2/.test(cav.text), cav && cav.text);
+  const fixed = (fn(ctx, "pvCaveats")(inp, {banner: "TTFT model UNVALIDATED. fixed"}, null) || []).find(c => c.kind === "model");
+  check("ttft check: with no check read the banner stays", fixed && fixed.text === "TTFT model UNVALIDATED. fixed", fixed && fixed.text);
+  const c = ctx.panelCtx(low, {});
+  const p = ctx.panelProvenance({value: 2.5, estimate: {value: 2.5, source: "ttft-fallback", band: {spread: 0.57}}}, "ttft", c, "mean");
+  const t = ctx.panelFigureText(p);
+  check("ttft check: a low check widens the band toward safety", /^-57 % to \+104 % \(widened: this window's own check reads the TTFT 23 % low\)$/.test(t.band), t.band);
+  const hi = ctx.panelFigureText(ctx.panelProvenance({value: 2.5, estimate: {value: 2.5, source: "ttft-fallback", band: {spread: 0.57}}}, "ttft", ctx.panelCtx(bt, {}), "mean"));
+  check("ttft check: a check that reads high leaves the band", hi.band === "±57 %", hi.band);
+  // PAGE-AUDIT-9q dev 14: a fallback with no band object reads its stated factor.
+  const st = ctx.panelFigureText(ctx.panelProvenance({estimate: {value: 2.56, source: "ttft-fallback", reason: "the TTFT model refused; within a factor of 1.57 either way (-36% to +57%; it held 90% of 40 held-out TTFT figures)"}}, "ttft", {}, "mean"));
+  check("dev 14: the fallback's stated factor is its band", st.band === "-36 % to +57 %", st.band);
+  const tp = ctx.panelFigureText(ctx.panelProvenance({value: 0.011, band: {lo: 0.010, hi: 0.012}}, "tpot", c, "mean"));
+  check("ttft check: TPOT bands are not touched", !/widened/.test(tp.band), tp.band);
+});
+
+// PAGE-AUDIT-9q dev 11/12: a TTFT target reads as every TTFT on the page,
+// and a token count from 100 up carries no ".0".
+await section("formatting 9r", async () => {
+  check("dev 11: a TTFT target thumb reads seconds", fn(ctx, "pvTargetText")("ttft", 4.101) === "4.10 s", fn(ctx, "pvTargetText")("ttft", 4.101));
+  check("dev 11: a TPOT target keeps 0.1 ms", fn(ctx, "pvTargetText")("tpot", 0.0107) === "10.7 ms");
+  const rw = fn(ctx, "pvPointWords")({t: 1700000000, lambda: 5.904, sizedRate: 6.30, sizedFor: "p95-modulation", provided: {decode: 8}},
+    {step: 300, traffic: [{lambda: 5.904, provided: {decode: 8}}]});
+  check("dev 5: the What-if says its rate is the measured mean, and the Live tab's the sized one", /at its measured mean, 5\.90 r\/s/.test(rw || "") && /sized it for, its p95-modulation, 6\.30 r\/s/.test(rw || ""), rw);
+  const sn = fn(ctx, "pvSizeNote")({unmet: {role: "decode", refused: {reason: "ReplicaBoundReached"}}});
+  check("W6: the bound is said in words", sn === "no fleet within the replica bound (decode is still short at the bound)", sn);
+  const need = (fn(ctx, "pvNeed")(null, null, {fleet: {prefill: 4, decode: 8}, v: {I: 1000, h: 0, O: 200, lambda: 1}}, true, "sizing") || []).map(r => r.v).join(" | ");
+  check("W5: the need card says a size past the knee can take a while", /past the knee this can take up to a minute/.test(need), need);
+  // PAGE-AUDIT-9q dev 15: a fleet limit prefill binds carries prefill's band.
+  const fleetLim = {value: 5.23, binding: ["prefill"], estimate: {value: 5.23, source: "decode-fallback-line", band: {spread: 0.39}}};
+  const roles = {prefill: {refused: {reason: "PastLowerBoundKnee"}, estimate: {value: 5.23, source: "ttft-fallback", band: {spread: 0.57}}}, fleet: fleetLim};
+  const BL = ctx.panelLimit(fleetLim, roles);
+  check("dev 15: the binding role's band, not decode's", BL.band === "±57 %" && !/decode/.test(BL.source), JSON.stringify(BL));
+  // PAGE-AUDIT-9q dev 17: the banner names every bucket no count meets.
+  const bi = fn(ctx, "pvBanner")({refused: [{role: "decode", reason: "TargetNearFloor", buckets: 1}], summary: {unreachable: ["2026-12-12T16:15:00Z"], unresolved: ["2026-12-12T16:20:00Z", "2026-12-12T16:25:00Z"]}}, null, null) || [];
+  check("dev 17: the banner names the unreachable and unresolved buckets by time, in words", bi.some(i => /16:15 UTC/.test(i.head) && /no replica count meets/.test(i.head)) &&
+    bi.some(i => /16:20, 16:25 UTC/.test(i.head)) && !bi.some(i => /\(TargetNearFloor\)/.test(i.head)), JSON.stringify(bi.map(i => i.head)));
+  check("dev 12: a token count from 100 up is whole", typeof ctx.panelTokens === "function" && ctx.panelTokens(1057) === "1,057" && ctx.panelTokens(4716.04) === "4,716" && ctx.panelTokens(42.25) === "42.3");
+  check("dev 12: the O shape box is whole", vm.runInContext("PANEL_TIE_DEFS.O.fmt(1057)", ctx) === "1,057");
+});
+
+// Coordinator MUST-FIX 5: a slider's grid starts at its live value, so a
+// first touch does not move the load; the hit slider marks the hits the
+// window measured and says when it is outside them.
+await section("slider grid and hit range", async () => {
+  const v = {lambda: 5.904, I: 109791, h: 0.9367, O: 1057};
+  const wi = {v: Object.assign({}, v), live: Object.assign({}, v), limits: ctx.panelTieLimits(v), locks: {}, last: null, hitRange: [0.917, 0.957]};
+  for (const k of ["lambda", "U", "C", "G", "I"]) {
+    const s = fn(ctx, "pvSliderView")(wi, k);
+    const snapped = s.min + Math.round((s.value - s.min) / s.step) * s.step;
+    check(`slider ${k}: the live value sits on the grid`, Math.abs(snapped - s.value) <= 1e-6 * Math.max(1, Math.abs(s.value)), `${s.value} snaps to ${snapped} (min ${s.min}, step ${s.step})`);
+  }
+  const h = fn(ctx, "pvSliderView")(wi, "h");
+  check("hit slider: marks the measured hits", h.band && h.band.lo > 0 && h.band.hi < 1 && /measured 91\.7–95\.7 %/.test(h.note), JSON.stringify(h));
+  const out = fn(ctx, "pvSliderView")(Object.assign({}, wi, {v: Object.assign({}, v, {h: 0.5})}), "h");
+  check("hit slider: off the measured hits it says the TTFT is refused or extrapolated", out.off && /outside the hits measured/.test(out.note), out.note);
+  check("hit slider: the band is drawn", /class="hitband"/.test(fn(ctx, "pvSliderHTML")(h) || ""));
+  check("hit range: read off the window's buckets", JSON.stringify(fn(ctx, "pvHitRange")({traffic: [{lambda: 1, h: 0.93}, {lambda: 2, h: 0.95}, {lambda: 0, h: 0.1}]})) === "[0.93,0.95]");
+});
+
 // Leftover 6. The What-if chart caps its scale as the Live chart does and
 // marks what is over it, never a flat line along the top.
 await section("what-if scale", async () => {
@@ -2007,7 +2127,7 @@ await section("one live point, plain assumptions", async () => {
     slo: {ttft: {statistic: "p90", target: 1}, tpot: {statistic: "mean", target: 0.05}}}) || {};
   check("assume: a moved slider is stated", /lengths stated \(input as measured, output 900 tok\/req\)/.test(moved.assume || ""), moved.assume);
   const cav = (fn(ctx, "pvCaveats")({selfCheck: {status: "weak", line: "Self-check: tested on the last 30 min"}}, null) || []).find(c => c.kind === "selfcheck") || {};
-  check("caveats: the self-check is said once", cav.text === "Self-check weak: tested on the last 30 min", cav.text);
+  check("caveats: the self-check is said once", cav.text === "Self-check: weak on this window: tested on the last 30 min", cav.text);
 });
 // 11. The header says when the window was read and how much of it was
 // held; Refresh asks the window again, and a same answer moves only the
@@ -2157,12 +2277,14 @@ await section("operator wording", async () => {
   const ct = fn(ctx, "pvCheckText")({lambda: 2, I: 1000, h: 0.5, O: 200}) || "", cd = fn(ctx, "pvCheckDetail")({lambda: 2, I: 1000, h: 0.5, O: 200}) || "";
   check("jargon: the sliders' check is words, the relative error its hover", /^The seven sliders agree/.test(ct) && !/1e-15|relative/.test(ct) && /1e-15/.test(cd), ct + " | " + cd);
   const fbFig = panelFigureText(panelProvenance({refused: {reason: "PastLowerBoundKnee"}, estimate: {value: 2.33, source: "ttft-fallback", band: {spread: 0.57}}}, "ttft", {}));
-  check("jargon: a TTFT trend estimate is said in words", !/ttft-fallback|PastLowerBoundKnee/.test(fbFig.chip + fbFig.note + fbFig.source) && /TTFT trend estimate/.test(fbFig.chip),
+  // 9q review m5: the per-rank law fallback is no trend: "TTFT fallback
+  // estimate", said a fallback once.
+  check("jargon: a TTFT fallback estimate is said in words", !/ttft-fallback|PastLowerBoundKnee|trend/.test(fbFig.chip + fbFig.note + fbFig.source) && /TTFT fallback estimate/.test(fbFig.chip),
     JSON.stringify(fbFig));
   const viaFig = panelFigureText(panelProvenance({value: 2.33, estimate: {value: 2.33, source: "ttft-fallback", band: {spread: 0.57}}}, "ttft", {}));
   // The fallback's figure carries its value as the figure's too, and is
   // still the fallback's: named as one, in words (audit row 10).
-  check("jargon: no 'classic via ttft-fallback'", viaFig.chip === "TTFT trend estimate (fallback)", viaFig.chip);
+  check("jargon: no 'classic via ttft-fallback'", viaFig.chip === "TTFT fallback estimate", viaFig.chip);
   const dec = panelFigureText(panelProvenance({value: 0.011, estimate: {value: 0.011, source: "decode-fallback-line", band: {spread: 0.39}}}, "tpot", {}));
   check("jargon: no 'decode-fallback-line'", !/decode-fallback-line/.test(dec.chip) && /decode trend estimate/.test(dec.chip), dec.chip);
   const abst = panelFigureText(panelProvenance({value: 2}, "ttft", {models: {ttft: {model: "", reason: "classic: v2nl-line without modes abstained (fit window under 12h0m0s: too short for its own checks)"}}}));
@@ -2287,7 +2409,10 @@ await section("rollout", async () => {
   check("steady: no settled row priced, no rollout words", !sGrid.rows.some(r => r.cand.labels.includes("settled")) && !/rolling update/.test(sHead.note || "") &&
     /^short at this rate: the planner needs 1 more decode at the sized rate · /.test(sHead.note || ""), JSON.stringify(sHead));
   const sDec = sCards.find(c => c.label === "Decode replicas") || {};
-  check("steady: the decode card has no serving words", /^running → planned/.test(sDec.note || ""), JSON.stringify(sDec));
+  // PAGE-AUDIT-9q dev 2: a source with no controller plans nothing, so the
+  // arrow is to the planner's need.
+  check("steady: the decode card has no serving words", /^serving → needed at your SLO/.test(sDec.note || ""), JSON.stringify(sDec));
+  check("dev 2: the card is Why Planned ≠ Serving", /Why Planned ≠ Serving/.test(fs.readFileSync(view.replace(/panelview\.js$/, "panelview.html"), "utf8")));
 });
 
 // 6. While the window is read: the readout's bar moves, the Model list

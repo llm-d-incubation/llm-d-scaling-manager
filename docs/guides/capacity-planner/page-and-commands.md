@@ -434,14 +434,16 @@ policy. Without `--policy` the replay runs at the default policy (0.85 /
   `planner, sized to your SLO`.
 - The replay is its own dashed line, off by default: `our controller,
   default policy 0.85/0.70 (your cluster has no autoscaler): not sized to
-  your SLO`. Turn it on from the chips above the replica charts.
+  your SLO`. Turn it on from the chips above the replica charts. The
+  replay is not run until you do: it priced dozens of fleets on every
+  load, ahead of the What-if.
 - Where the replay's count misses the SLO at the planner's price, a red dot
   on its line, the tooltip and the decode card say so, for example
   `misses TPOT mean 11.0 ms: 14.9 ms`.
 
 With `--policy`, Planned stays the controller's, and the same mark shows
-where Planned misses the SLO. No flag turns the replay off: it costs one
-background replay, and its line is off until you turn it on.
+where Planned misses the SLO. No flag is needed to turn the replay off:
+without `--policy` it runs only once you turn its line on.
 
 - The replay runs in the background. Until it reaches the window's end the
   replica charts say "re-pricing", and the page asks again each second.

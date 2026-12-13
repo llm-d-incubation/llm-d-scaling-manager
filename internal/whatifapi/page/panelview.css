@@ -340,6 +340,8 @@ svg .mark text { fill: var(--amber); font-size: 13px; font-weight: 600; }
 .sw.ln-band { height: 8px; background: var(--band-fill); }
 .sw.ln-ctl { border-top: 2px dashed var(--amber); }
 .sw.ln-ctlreplay { border-top: 2px dashed var(--amber); }
+/* The hit slider's measured hits: outside them the TTFT is refused or extrapolated. */
+input[type=range].hitband { background: linear-gradient(to right, transparent var(--blo), color-mix(in srgb, var(--accent, #2a7) 30%, transparent) var(--blo), color-mix(in srgb, var(--accent, #2a7) 30%, transparent) var(--bhi), transparent var(--bhi)); border-radius: 3px; }
 /* The replayed controller cycle by cycle: the recommendation as a step
    line over the running count, each move a dot. */
 svg .ln-rec { fill: none; stroke: var(--amber); stroke-width: 1.8; }
