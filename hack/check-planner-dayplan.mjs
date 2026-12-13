@@ -65,6 +65,12 @@ try {
   const sized = plan.buckets.filter(b => b.status === "sized");
   check("the golden plan sizes some buckets", sized.length > 0);
   const g = dayPlanSVG(plan);
+  // The golden's own buckets beyond the bound (a golden may have some: the
+  // ols-sweep plan prices 22:30 past the 32-replica bound). The checks below
+  // count from them, so a golden that moves does not need the harness edited.
+  const offBound = new Set([...(plan.summary.unreachable || []), ...(plan.summary.unresolved || [])]);
+  const ownBeyond = plan.buckets.filter(b => b.status === "unmet" && !offBound.has(b.start));
+  const ownRects = (key, role) => attrs(g.markup, "rect").filter(a => a[key] === role).length;
   const panels = attrs(g.markup, "g").filter(a => a.class === "panel");
   check("three panels", panels.length === 3, panels.map(p => p["data-panel"]).join(","));
   check("panels in order", panels.map(p => p["data-panel"]).join(",") === "rate,prefill,decode");
@@ -98,9 +104,9 @@ try {
   check("a fleet that serves whole is not washed", attrs(dayPlanSVG(fine).markup, "rect").filter(a => a["data-under"]).length ===
     attrs(g.markup, "rect").filter(a => a["data-under"]).length - (plan.buckets.find(b => b.start === fb.start).verdict === "under" ? (fb.needed.prefill != null ? 2 : 1) : 0));
 
-  // The hatch: only in the panel of the role short (both for the fleet). The
-  // golden has no bucket beyond the bound: three sized ones are made so,
-  // one short of prefill, one of decode, one of both.
+  // The hatch: only in the panel of the role short (both for the fleet).
+  // Three sized buckets are put beyond the bound, one short of prefill, one
+  // of decode, one of both; each adds one hatch to the golden's own.
   const bound = copy(plan);
   const made = bound.buckets.filter(b => b.status === "sized").slice(0, 3);
   check("three sized buckets to put beyond the bound", made.length === 3);
@@ -115,14 +121,20 @@ try {
   const bg = dayPlanSVG(bound).markup;
   for (const role of ["prefill", "decode"]) {
     const got = attrs(bg, "rect").filter(a => a["data-unmet"] === role).length;
-    check(`${role} hatched only where it is short`, got === 2, `${got} hatched, want 2`);
+    const want = 2 + ownRects("data-unmet", role);
+    check(`${role} hatched only where it is short`, got === want, `${got} hatched, want ${want}`);
   }
   for (const role of ["prefill", "decode"]) {
     const got = attrs(bg, "rect").filter(a => a["data-under-unmet"] === role).length;
-    check(`${role} washed red where beyond the bound too`, got === 2, `${got}`);
+    const want = 2 + ownRects("data-under-unmet", role);
+    check(`${role} washed red where beyond the bound too`, got === want, `${got}, want ${want}`);
   }
   check("the hatch is the pattern", attrs(bg, "rect").filter(a => a["data-unmet"]).every(a => a.fill === "url(#dayhatch)") && bg.includes('<pattern id="dayhatch"'));
-  check("no hatch where nothing is beyond the bound", attrs(g.markup, "rect").filter(a => a["data-unmet"]).length === 0);
+  // On the golden: a hatch for each role its own beyond-the-bound buckets are
+  // short of (both for the fleet), and none where nothing is beyond the bound.
+  const ownWant = ownBeyond.reduce((n, b) => n + (b.unmetRole === "fleet" ? 2 : 1), 0);
+  check("no hatch where nothing is beyond the bound", attrs(g.markup, "rect").filter(a => a["data-unmet"]).length === ownWant,
+    `${attrs(g.markup, "rect").filter(a => a["data-unmet"]).length} hatched, want ${ownWant} (${ownBeyond.map(b => b.start.slice(11, 16) + " " + b.unmetRole).join(", ")})`);
   // The labels name the series, never a value.
   const labels = attrs(g.markup, "text").filter(a => a.class === "lbl");
   const names = texts(g.markup).filter(t => /^(mean|p95|needed|had)(, (mean|p95|needed|had))*$/.test(t));
@@ -280,7 +292,10 @@ try {
     const iU = lines.findIndex(l => l.startsWith("Not reachable at this TPOT target in 1 bucket(s)")), iP = lines.findIndex(l => /^Needed to hold every/.test(l));
     check("MAJ-2: the unreachable bucket is said, before the peak", iU >= 0 && iP > iU, lines.join(" | "));
     check("MAJ-2: the peak no longer says every bucket", iP >= 0 && lines[iP].startsWith("Needed to hold every sized bucket"), lines[iP]);
-    check("MAJ-2: counted apart from beyond the bound", lines.some(l => /1 not reachable \(TPOT floor\)/.test(l)) && !lines.some(l => /\b1 beyond the bound/.test(l) && !/0 beyond/.test(l)),
+    // The bucket made unreachable is not added to the golden's own beyond the bound.
+    const notOne = new RegExp(`\\b${ownBeyond.length + 1} beyond the bound`);
+    check("MAJ-2: counted apart from beyond the bound", lines.some(l => /1 not reachable \(TPOT floor\)/.test(l)) && !lines.some(l => notOne.test(l)) &&
+      (ownBeyond.length === 0 || lines.some(l => new RegExp(`\\b${ownBeyond.length} beyond the bound`).test(l))),
       lines.filter(l => /beyond the bound/.test(l)).join(" | "));
     check("MAJ-2: the GPU-hours say they leave it out", sp.summary.neededGpuHours == null || lines.some(l => /GPU-hours needed .*the 1 bucket\(s\) no count is shown to meet are not in it/.test(l)),
       lines.filter(l => /GPU-hours/.test(l)).join(" | "));
@@ -302,7 +317,9 @@ try {
     check("m2: a target near the floor is not resolvable, in words", dayTip(rp, rb).rows.some(r => r[0] === "status" && r[1] === "not resolvable") &&
       dayTip(rp, rb).rows.some(r => /within the measurement error/.test(r[1] || "")) && !/TargetNearFloor/.test(dayBucketsTable(rp)), JSON.stringify(dayTip(rp, rb).rows));
   }
-  check("the summary says the need that holds every bucket", daySummaryText(plan)[0].startsWith("Needed to hold every bucket"));
+  // A golden with a bucket beyond the bound says "every sized bucket" (MAJ-2).
+  const holdsAll = ownBeyond.length || offBound.size ? "Needed to hold every sized bucket" : "Needed to hold every bucket";
+  check("the summary says the need that holds every bucket", daySummaryText(plan)[0].startsWith(holdsAll), daySummaryText(plan)[0]);
   check("and the busiest bucket's own", daySummaryText(plan)[0].includes("the busiest bucket alone"));
   check("the hour table has the busiest bucket's fleet", dayHoursTable(plan).includes("<th>busiest bucket</th>"));
 
