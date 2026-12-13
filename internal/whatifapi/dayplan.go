@@ -193,9 +193,10 @@ const (
 	// and part of it went to pods Actual does not count.
 	FlagOtherVariantsServed = "OtherVariantsServed"
 	// FlagBelowSettled is a bucket whose serving count is below the fleet
-	// the deployment last settled at (DayBucket.Settled): replicas out of
-	// serving and their replacements starting, as in a rolling update or a
-	// restart. Actual is still what served, and the verdict judges it.
+	// the deployment last settled at, capped at what it asked for in the
+	// bucket (DayBucket.Settled): replicas out of serving and their
+	// replacements starting, as in a rolling update or a restart. Actual is
+	// still what served, and the verdict judges it.
 	FlagBelowSettled = "BelowSettled"
 	// FlagDecodeServedFloor is a bucket whose decode knee is held to at
 	// least the rate the decode fleet that ran in it served stably
@@ -523,7 +524,9 @@ type DayBucket struct {
 	// Settled is the fleet the deployment last settled at, by the bucket's
 	// last cycle: each role's serving count over the latest run of at least
 	// two minutes in which every replica its scale target owned was serving
-	// (settledSeries). Given only where Actual is below it in some role, the
+	// (settledSeries), capped at the most each role asked for (serving and
+	// not serving) at any of the bucket's cycles, so a count the deployment
+	// no longer asks for is not given. Given only where Actual is below it in some role, the
 	// bucket then flagged BelowSettled: groups out of serving and their
 	// replacements still starting, as in a rolling update or a restart.
 	// Actual stays what served; this is the count the fleet returns to.
@@ -2350,7 +2353,7 @@ func (q *dayQuestion) plan(ctx context.Context) (*DayPlanResponse, error) {
 		out.Notes = append(out.Notes, fmt.Sprintf("In %d bucket(s) fewer replicas served than the fleet last settled at (settled, flagged %s): "+
 			"replicas out of serving and their replacements still starting, as in a rolling update or a restart. Had is what served, and the "+
 			"verdict judges it; settled is the count the fleet returns to, the serving count of the latest two minutes or more in which every "+
-			"replica asked for was serving.", n, FlagBelowSettled))
+			"replica asked for was serving, capped at the most asked for (serving and not serving) in the bucket.", n, FlagBelowSettled))
 	}
 	if q.noTTFT && q.agg == nil {
 		how := "its own limit"

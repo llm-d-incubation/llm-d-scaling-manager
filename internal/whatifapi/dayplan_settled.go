@@ -65,18 +65,31 @@ func settledSeries(series []SeriesSample) map[time.Time]settledState {
 }
 
 // settledOf is the bucket's settled fleet beside its Actual: each role's
-// settled count at the bucket's last cycle (settledSeries), never below
-// Actual, a role not yet settled read at Actual; nil unless some role's
-// Actual is below it.
+// settled count at the bucket's last cycle (settledSeries), capped at the
+// most the role asked for at any of the bucket's cycles (serving and not
+// serving), never below Actual, a role not yet settled read at Actual; nil
+// unless some role's Actual is below it.
+//
+// The cap keeps the settled fleet one the deployment still asks for. A
+// count that settled before a scale down, read through a rollout or a
+// replica held Pending, priced a fleet nobody asked for; and with nothing
+// pending, a fleet serving under its last settled count was scaled down or
+// lost a replica, not in a rolling update: on a live window the last
+// bucket served 9 decode of 9 asked and read 9 of a settled 10. The most
+// over the bucket, not its last cycle, so that a group deleted a cycle
+// before its replacement is created does not read as a scale down.
 func settledOf(states map[time.Time]settledState, samples []SeriesSample, actual FleetCounts) *FleetCounts {
 	if len(samples) == 0 {
 		return nil
 	}
 	last := samples[0].At
-	for _, x := range samples[1:] {
+	var asked FleetCounts
+	for _, x := range samples {
 		if x.At.After(last) {
 			last = x.At
 		}
+		asked.Prefill = max(asked.Prefill, x.Prefill+x.PrefillNotServing)
+		asked.Decode = max(asked.Decode, x.Decode+x.DecodeNotServing)
 	}
 	st, ok := states[last]
 	if !ok {
@@ -84,10 +97,10 @@ func settledOf(states map[time.Time]settledState, samples []SeriesSample, actual
 	}
 	out := actual
 	if st.prefillKnown {
-		out.Prefill = max(out.Prefill, st.fleet.Prefill)
+		out.Prefill = max(out.Prefill, min(st.fleet.Prefill, asked.Prefill))
 	}
 	if st.decodeKnown {
-		out.Decode = max(out.Decode, st.fleet.Decode)
+		out.Decode = max(out.Decode, min(st.fleet.Decode, asked.Decode))
 	}
 	if out == actual {
 		return nil
