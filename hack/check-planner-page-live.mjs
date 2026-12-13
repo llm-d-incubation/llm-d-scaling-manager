@@ -268,7 +268,7 @@ for (const slo of SLOS) {
 async function graphsStay() {
   const res = [];
   const STATE = `(()=>{const b=document.getElementById('pvwcharts');return {svgs:b.querySelectorAll('svg').length,y:Math.round(window.scrollY),
-    sig:[...b.querySelectorAll('svg')].map(s=>s.innerHTML.length).join(',')+'|'+[...b.querySelectorAll('.tgt')].map(l=>l.getAttribute('y1')).join(',')}})()`;
+    sig:[...b.querySelectorAll('svg')].map(s=>{let h=5381;for(const ch of s.innerHTML)h=(h*33+ch.charCodeAt(0))|0;return h}).join(',')}})()`;
   const ctrls = await ev(`[...document.querySelectorAll('#pvwiflex input[type=range]')].filter(e=>!e.closest('.field[hidden]')).map(e=>({id:e.id,min:+e.min,max:+e.max,step:+e.step,value:+e.value}))`) || [];
   const moves = [
     {name: "TTFT target thumb (key)", js: `(()=>{const t=document.querySelector('#pvwcharts .thumb[data-drag=ttft]');t.focus();t.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp',bubbles:true}))})()`,
