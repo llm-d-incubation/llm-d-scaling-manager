@@ -1552,6 +1552,10 @@ dayPlan.summary.sizedOnGpus.decode number
 dayPlan.summary.sizedOnGpus.prefill number
 dayPlan.summary.underHours array
 dayPlan.summary.underHours[] string
+dayPlan.summary.unreachable array
+dayPlan.summary.unreachable[] string
+dayPlan.summary.unresolved array
+dayPlan.summary.unresolved[] string
 dayPlan.to string
 dayPlan.tpot object
 dayPlan.tpot.bucketTargets object

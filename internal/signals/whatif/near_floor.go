@@ -101,8 +101,44 @@ func (d Decode) belowMeasuredFloor(t float64, r TPOTRatio) *Unanswerable {
 	if !ok || !(t < edge) {
 		return nil
 	}
+	if _, rq, ok := d.measuredFloor(r); ok {
+		if u := unresolvedPercentile(t, floor, edge, rq, r); u != nil {
+			return u
+		}
+	}
 	u := refuse(TargetBelowFloor, fmt.Sprintf("%s (target %.4g ms; the lowest TPOT measured is %.4g ms, and the line's own error %.3g ms)",
 		TPOTFloorUnreachable, 1000*t, 1000*floor, 1000*(floor-edge)))
+	return &u
+}
+
+// TPOTPercentileUnresolved is the words a TPOT percentile target under the
+// priced floor, but not under the least the histogram allows there, is
+// refused with (unresolvedPercentile).
+const TPOTPercentileUnresolved = "the TPOT percentile cannot be resolved this low with this histogram: the target may or may not be met at the floor, and the planner cannot tell"
+
+// unresolvedPercentile is the refusal of a percentile target t under a
+// floor priced at R_q (floor, its edge less the line's error, rq the R_q
+// there) where t is not under the least the histogram allows: the floor's
+// mean times r.Lower, the q bucket's lower edge over the mean. R_q reads
+// the q bucket at its upper edge (readWindow), so the priced floor is an
+// upper bound on the percentile there, and a target in the bucket is no
+// more shown unreachable than reachable. On the live P/D window a TPOT p90
+// of 12 ms read "not reachable by adding replicas" against a p90 floor of
+// 12.8-14.1 ms that was the 10-15 ms bucket's upper edge read through R_q.
+// Refused as TargetBelowFloor (no count is shown to meet it), flagged
+// TPOTPercentileUnresolved, in its own words. Nil for the mean (no Lower),
+// or a t under the lower bound too.
+func unresolvedPercentile(t, floor, edge, rq float64, r TPOTRatio) *Unanswerable {
+	if !(r.Lower > 0) || !Finite(r.Lower) || !(rq > r.Lower) || !(rq > 0) {
+		return nil
+	}
+	lo := edge / rq * r.Lower
+	if !Finite(lo) || t < lo {
+		return nil
+	}
+	u := refuse(TargetBelowFloor, fmt.Sprintf("%s (target %.4g ms; at the lowest TPOT measured the percentile lies between %.4g and %.4g ms, one histogram bucket read at its upper edge)",
+		TPOTPercentileUnresolved, 1000*t, 1000*floor/rq*r.Lower, 1000*floor))
+	u.Flags = []Flag{TPOTPercentileUnresolvedFlag}
 	return &u
 }
 

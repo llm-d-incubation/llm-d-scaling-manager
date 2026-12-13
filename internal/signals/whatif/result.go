@@ -239,6 +239,12 @@ const (
 	// not one read below every count the floor saw. The TPOT at that rate
 	// is the floor, above the target by at most the error.
 	TargetWithinFloorError Flag = "TargetWithinFloorError"
+	// TPOTPercentileUnresolvedFlag is a TPOT percentile target refused
+	// under the priced floor where the histogram cannot tell it from the
+	// floor: it lies inside the q bucket the floor's R_q reads at its upper
+	// edge (unresolvedPercentile). No count is shown to meet it, and none
+	// is shown not to.
+	TPOTPercentileUnresolvedFlag Flag = "TPOTPercentileUnresolved"
 	// AssumedShape is an answer priced at a prompt or output length the
 	// caller assumed rather than the one the fleet measured.
 	AssumedShape Flag = "AssumedShape"

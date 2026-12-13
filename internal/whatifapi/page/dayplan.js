@@ -170,17 +170,46 @@ function dayUnderIn(b, role) {
 // count reaches it, so the bucket shows none, and never the bound.
 const DAY_FLOOR_UNREACHABLE = "target below the measured TPOT floor: not reachable by adding replicas";
 
+// DAY_PCT_UNRESOLVED is a bucket unmet because its TPOT percentile target
+// lies inside the histogram bucket the floor's percentile is read from
+// (flag TPOTPercentileUnresolved): no count is shown to meet it, and none
+// is shown not to.
+const DAY_PCT_UNRESOLVED = "the TPOT percentile cannot be resolved this low with this histogram: the target may or may not be met, and the planner cannot tell";
+
+// dayFloorKind is "unreachable" for a bucket unmet under the TPOT floor,
+// "unresolved" for one whose percentile the histogram cannot resolve
+// there, else "".
+// A target within the line's own error over the floor (TargetNearFloor)
+// is "near": no count is shown to meet it, and none is shown not to.
+function dayFloorKind(b) {
+  if (!b || b.status !== "unmet" || !b.unmet || b.unmetRole !== "decode") return "";
+  if (b.unmet.reason === "TargetNearFloor") return "near";
+  if (b.unmet.reason !== "TargetBelowFloor") return "";
+  return (b.unmet.flags || []).includes("TPOTPercentileUnresolved") ? "unresolved" : "unreachable";
+}
+
+// DAY_NEAR_FLOOR is a bucket unmet because its TPOT target is within the
+// decode line's own error over the floor (TargetNearFloor).
+const DAY_NEAR_FLOOR = "the TPOT target is within the measurement error of the lowest TPOT measured: the rate that meets it cannot be read";
+
 // dayUnmetWhy is why a bucket is unmet, in words: the TPOT floor's
-// (DAY_FLOOR_UNREACHABLE), else the role short and the reason.
+// (DAY_FLOOR_UNREACHABLE), the histogram's (DAY_PCT_UNRESOLVED), else the
+// role short and the reason.
 function dayUnmetWhy(b) {
-  if (b.unmetRole === "decode" && b.unmet.reason === "TargetBelowFloor") return DAY_FLOOR_UNREACHABLE;
+  const k = dayFloorKind(b);
+  if (k === "unresolved") return DAY_PCT_UNRESOLVED;
+  if (k === "near") return DAY_NEAR_FLOOR;
+  if (k === "unreachable") return DAY_FLOOR_UNREACHABLE;
   return `${b.unmetRole || "fleet"}: ${b.unmet.reason}`;
 }
 
 // dayStatusWords is a bucket's status in words (DAY_STATUS): "not
-// reachable" for one unmet under the TPOT floor, not "beyond the bound".
+// reachable" for one unmet under the TPOT floor, "not resolvable" for one
+// the histogram cannot resolve, not "beyond the bound".
 function dayStatusWords(b) {
-  if (b.status === "unmet" && b.unmet && dayUnmetWhy(b) === DAY_FLOOR_UNREACHABLE) return "not reachable";
+  const k = dayFloorKind(b);
+  if (k === "unreachable") return "not reachable";
+  if (k === "unresolved" || k === "near") return "not resolvable";
   return DAY_STATUS[b.status] || b.status;
 }
 
@@ -316,7 +345,7 @@ function dayLegend() {
     `<rect class="${cls}"${fill ? ` fill="url(#dayhatch-l)"` : ""} x="1" y="1" width="16" height="8"/></svg>`;
   return `<span>${sw("c-rate")}rate, mean of the bucket's cycles</span><span>${box("dband")}spread within the bucket, mean to p95</span>` +
     `<span>${sw("c-need")}replicas needed</span><span>${sw("c-had")}replicas the fleet had</span>` +
-    `<span>${box("dunder")}the fleet it had falls short of the rate (SLO risk)</span><span>${box("dunmet", true)}no fleet within the bound serves the rate</span>`;
+    `<span>${box("dunder")}the fleet it had falls short of the rate (SLO risk)</span><span>${box("dunmet", true)}no fleet within the bound serves the rate, or none reaches the TPOT target</span>`;
 }
 
 // DAY_STATUS is a bucket's status in words.
@@ -390,7 +419,7 @@ function dayTip(plan, b) {
   if (b.hadLimit && b.hadLimit.value != null && b.scope !== "decode only") row("had fleet serves", dayFmt(b.hadLimit.value) + " r/s");
   if (dayVerdict(b)) row("verdict", dayVerdict(b));
   if (b.trust) row("self-check", b.trust);
-  if (b.unmet) row(dayUnmetWhy(b) === DAY_FLOOR_UNREACHABLE ? "not reachable" : "beyond the bound", dayUnmetWhy(b));
+  if (b.unmet) row(dayStatusWords(b), dayUnmetWhy(b));
   if (b.shape && b.shape.promptTokens != null) row("prompt, output", `${b.shape.promptTokens.toFixed(0)}, ${b.shape.outputTokens != null ? b.shape.outputTokens.toFixed(0) : "-"} tokens (${b.shape.source})`);
   if (b.tpotScaled) row("TPOT held to measured", dayTPOTScaledText(b.tpotScaled));
   if (b.flags && b.flags.length) row("flags", b.flags.map(f => f === "Extrapolated" ? "EXTRAPOLATED" : f).join(", "));
@@ -506,6 +535,16 @@ function daySummaryText(plan) {
   // Buckets whose TPOT target is within the measurement error under the
   // lowest TPOT measured are not met as priced: said before the need,
   // never left to a flag name in a tooltip.
+  // Buckets no count reaches (the TPOT target under the floor) or the
+  // histogram cannot resolve are said before the peak, which leaves them
+  // out: a peak "to hold every bucket" beside one no count holds read as
+  // a plan for it, and the GPU-hours needed fell as the target tightened.
+  const unreach = s.unreachable || [], unres = s.unresolved || [];
+  const at = ts => ts.slice(0, 4).map(t => new Date(t).toISOString().slice(11, 16)).join(", ") + (ts.length > 4 ? ", ..." : "") + " UTC";
+  if (unreach.length) out.push(`Not reachable at this TPOT target in ${unreach.length} bucket(s) (${at(unreach)}): the target is under the lowest TPOT measured, and no replica count meets it. The need below leaves them out.`);
+  if (unres.length) out.push(`TPOT ${plan.tpot && plan.tpot.statistic ? plan.tpot.statistic + " " : ""}not resolvable at this target in ${unres.length} bucket(s) (${at(unres)}): ` +
+    `the data cannot tell whether any count meets it (each bucket's tip says why). The need below leaves them out.`);
+  const every = c.unmet > 0 || unreach.length || unres.length ? "Needed to hold every sized bucket" : "Needed to hold every bucket";
   const floored = (plan.buckets || []).filter(b => b.tpotFloor && b.tpotFloor.words);
   if (floored.length) {
     out.push(`TPOT target not met as priced in ${floored.length} bucket(s): the target is within the measurement error under the lowest TPOT measured. ` +
@@ -515,20 +554,21 @@ function daySummaryText(plan) {
     // One count, the pods': none of the P/D fleet's prefill lines apply.
     const a = plan.aggregated;
     const busiest = s.busiestNeeded ? `; the busiest bucket alone ${dayNeededText(s.busiestNeeded, true)}` : "";
-    out.push(`Needed to hold every bucket ${dayNeededText(s.peakNeeded, true)}${s.peakNotConfirmed ? " (not confirmed: it falls short at a bucket)" : ""}` +
+    out.push(`${every} ${dayNeededText(s.peakNeeded, true)}${s.peakNotConfirmed ? " (not confirmed: it falls short at a bucket)" : ""}` +
       `${busiest}; at the quietest ${dayNeededText(s.minNeeded, true)}.`);
     out.push(`Provisional: a fleet with no prefill role (${a.role}), its pods sized on the aggregated models. TTFT: ${a.ttft}. TPOT: ${a.tpot}. Knee: ${a.knee}.`);
     if (s.heldReplicaHours) out.push(`Held with the scale-up lead (each scale-up's pods from one lead before their bucket): ${s.heldReplicaHours.decode.toFixed(2)} pod-hours.`);
     out.push(`Hours under (SLO risk): ${hours(s.underHours)}. Hours over (waste): ${hours((s.overHours || []).concat(s.decodeOverHours || []))}.`);
   } else if (s.peakNeeded) {
     const busiest = s.busiestNeeded ? `; the busiest bucket alone ${dayNeededText(s.busiestNeeded)}` : "";
-    out.push(`Needed to hold every bucket ${dayNeededText(s.peakNeeded)}${s.peakNotConfirmed ? " (not confirmed: it falls short at a bucket)" : ""}` +
+    out.push(`${every} ${dayNeededText(s.peakNeeded)}${s.peakNotConfirmed ? " (not confirmed: it falls short at a bucket)" : ""}` +
       `${busiest}; at the quietest ${dayNeededText(s.minNeeded)}.`);
     const g = s.sizedOnGpus;
     out.push("Each role's most over the buckets, priced again at each; a bucket's own need is " +
       (g ? `the fewest GPUs, at ${g.prefill} a prefill and ${g.decode} a decode replica` : "the fewest replicas in all") +
       ", and another mix may serve it too. The fleet the bucket had is judged whole, at the bucket's rate.");
-    if (s.neededGpuHours != null) out.push(`Over the ${c.sized} sized buckets: GPU-hours needed ${s.neededGpuHours.toFixed(1)}, had ${s.hadGpuHours.toFixed(1)}.`);
+    if (s.neededGpuHours != null) out.push(`Over the ${c.sized} sized buckets: GPU-hours needed ${s.neededGpuHours.toFixed(1)}, had ${s.hadGpuHours.toFixed(1)}` +
+      (unreach.length + unres.length ? `; the ${unreach.length + unres.length} bucket(s) no count is shown to meet are not in it.` : ".")); 
     else if (c.prefillNotPriced) {
       out.push(`No GPU-hours of the need: prefill is not sized in ${c.prefillNotPriced} of the ${c.sized} sized buckets.` +
         ((plan.refused || []).some(r => r.reason === "NoPrefillCapacity") ? " " + DAY_TYPE_VP : ""));
@@ -553,7 +593,8 @@ function daySummaryText(plan) {
   if (s.hadGpuHoursAll != null) out.push(`The fleet ran ${s.hadGpuHoursAll.toFixed(1)} GPU-hours over every bucket with data.`);
   const p95 = plan.sizeFor === "p95-modulation" ? `${c.sizedForP95Modulation || 0} for their p95 less counting noise` : `${c.sizedForP95} for their p95`;
   out.push(`${c.sized} buckets sized (${p95}, ${c.sizedForMean} for their mean, ${c.sizedForMax} for their max), ` +
-    `${c.unmet} beyond the bound, ${c.refused} refused, ${c.tooLittleData} with too little data, ${c.noData} with no data.`);
+    `${c.unmet - unreach.length - unres.length} beyond the bound, ` + (unreach.length ? `${unreach.length} not reachable (TPOT floor), ` : "") +
+    (unres.length ? `${unres.length} not resolvable (TPOT histogram), ` : "") + `${c.refused} refused, ${c.tooLittleData} with too little data, ${c.noData} with no data.`);
   if (c.measuredTTFT && plan.ttft && !c.measuredTTFTOver) {
     out.push(`Measured TTFT ${plan.ttft.statistic} was within ${dayFmt(plan.ttft.target)} s in all ${c.measuredTTFT} intervals measured.`);
   }

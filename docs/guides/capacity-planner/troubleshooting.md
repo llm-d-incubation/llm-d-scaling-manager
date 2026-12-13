@@ -150,6 +150,12 @@ adding decode does not lower it according to the data.
 | At or above the floor | The rate that meets it, as usual. | none |
 | Under the floor by no more than the ITL line's own error | The decode count that runs at the floor. The target and the floor cannot be told apart, so the count is not reported as meeting it. | `TargetWithinFloorError` |
 | Under the floor by more than that error | Refused: target below the measured TPOT floor, not reachable by adding replicas. The day plan shows no count for the bucket and leaves it out of the peak. | `TargetBelowFloor` |
+| A p90 or p95 target under the floor, but inside the histogram bucket the floor's percentile is read from | Refused, and said as "the TPOT percentile cannot be resolved this low with this histogram". The floor's percentile is read at that bucket's upper edge, so the target may be met, and the planner cannot tell. | `TargetBelowFloor`, flag `TPOTPercentileUnresolved` |
+
+The day plan's summary lists those buckets before the need, by time
+(`summary.unreachable` and `summary.unresolved`). It counts them apart from
+"beyond the bound", and the need then holds "every sized bucket", not every
+bucket. The GPU-hours needed leave them out.
 
 Every surface says it in plain words: the day plan's bucket tooltip and
 summary, the Live tab's replica and TPOT tooltips and its

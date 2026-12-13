@@ -619,6 +619,7 @@ TPOTBucketTooWide
 TPOTDistribution
 TPOTDistributionAbstained
 TPOTDistributionShortFit
+TPOTPercentileUnresolved
 TPOTQuantileUnbounded
 TTFT
 TTFTFallback
@@ -2290,6 +2291,7 @@ let
 level
 levels
 lfm2
+lies
 liftReason
 lifted
 light
@@ -2538,6 +2540,7 @@ mem_fraction_static
 memory
 memory-bound
 memory_layout
+met
 metric
 metricName
 metrics

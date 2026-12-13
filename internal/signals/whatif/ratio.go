@@ -115,7 +115,7 @@ func ratioAndWidth(windows []TPOTWindow, q float64) (TPOTRatio, []Flag, float64,
 	if !(q > 0 && q < 1) {
 		return fail(InvalidInput, fmt.Sprintf("percentile %g, want 0 < q < 1", q))
 	}
-	var ratios, widths []float64
+	var ratios, widths, lowers []float64
 	bounded := false
 	coarse := false
 	for i, w := range windows {
@@ -141,6 +141,7 @@ func ratioAndWidth(windows []TPOTWindow, q float64) (TPOTRatio, []Flag, float64,
 		}
 		ratios = append(ratios, rd.ratio)
 		widths = append(widths, rd.width)
+		lowers = append(lowers, rd.lower)
 		coarse, bounded = coarse || rd.coarse, bounded || rd.bounded
 	}
 	if len(ratios) == 0 {
@@ -148,6 +149,7 @@ func ratioAndWidth(windows []TPOTWindow, q float64) (TPOTRatio, []Flag, float64,
 	}
 	slices.Sort(ratios)
 	slices.Sort(widths)
+	slices.Sort(lowers)
 	rank := ratioRank(len(ratios))
 	var flags []Flag
 	if coarse {
@@ -157,7 +159,7 @@ func ratioAndWidth(windows []TPOTWindow, q float64) (TPOTRatio, []Flag, float64,
 		flags = append(flags, MeanBoundedTPOTPercentile)
 	}
 	global := max(1, ratios[rank])
-	return TPOTRatio{Value: global, ByFill: fillRatios(windows, q, global)}, flags, widths[rank], nil
+	return TPOTRatio{Value: global, ByFill: fillRatios(windows, q, global), Lower: min(lowers[rank], global)}, flags, widths[rank], nil
 }
 
 // ratioRank is the index, in n sorted per-window ratios, R_q is read at: the
@@ -193,12 +195,13 @@ func medianRank(n int) int {
 }
 
 // windowReading is one window's reading of the q quantile: its ratio to the
-// window's mean, the width of the q bucket over the mean, whether that bucket
+// window's mean, the width of the q bucket over the mean, the bucket's lower
+// edge over the mean (the least the quantile can be), whether that bucket
 // is coarse, and whether the window's mean bounded the reading below the
 // bucket's upper edge.
 type windowReading struct {
-	ratio, width    float64
-	coarse, bounded bool
+	ratio, width, lower float64
+	coarse, bounded     bool
 }
 
 // readWindow reads the q quantile of one window with observations (Count and
@@ -218,7 +221,7 @@ func readWindow(w TPOTWindow, q float64) (windowReading, bool, error) {
 		return windowReading{}, empty, err
 	}
 	mean := w.Sum / w.Count
-	rd := windowReading{ratio: qr.upper / mean, width: (qr.upper - qr.lower) / mean}
+	rd := windowReading{ratio: qr.upper / mean, width: (qr.upper - qr.lower) / mean, lower: qr.lower / mean}
 	if rd.width > coarseBucketWidth {
 		rd.coarse = true
 		if b := qr.meanBound(w); b < qr.upper {

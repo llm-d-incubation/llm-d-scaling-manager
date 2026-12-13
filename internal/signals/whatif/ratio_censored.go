@@ -56,6 +56,7 @@ func TPOTRatioCensoredFit(windows []TPOTWindow, q float64) (TPOTRatio, []Flag, *
 		return edge, flags, nil, false
 	}
 	r := TPOTRatio{Value: max(1, min(global, edge.Value))}
+	r.Lower = min(edge.Lower, r.Value)
 	if len(edge.ByFill) > 0 {
 		r.ByFill = make([]FillRatio, len(edge.ByFill))
 		for i, b := range edge.ByFill {

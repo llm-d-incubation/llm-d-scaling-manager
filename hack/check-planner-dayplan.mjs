@@ -264,6 +264,44 @@ try {
     JSON.stringify(dayTip(floorPlan, floorB).rows));
   check("its status is not reachable, not beyond the bound", dayTip(floorPlan, floorB).rows.some(r => r[0] === "status" && r[1] === "not reachable"));
   check("the bucket table says it too",dayBucketsTable(floorPlan).includes(unreachable) && !dayBucketsTable(floorPlan).includes("decode: TargetBelowFloor"));
+  // 9q review MAJ-2: a bucket no count reaches is said before the peak,
+  // which is then "every sized bucket", never "every bucket"; it is
+  // counted apart from "beyond the bound", and the GPU-hours say they
+  // leave it out. A TPOT percentile the histogram cannot resolve is said
+  // as that, never "not reachable".
+  {
+    const sp = copy(plan);
+    const sb = sp.buckets.find(x => x.status === "sized");
+    Object.assign(sb, {status: "unmet", unmetRole: "decode", unmet: {reason: "TargetBelowFloor", detail: "target below the measured TPOT floor: not reachable by adding replicas (target 10.69 ms)"}});
+    delete sb.needed;
+    sp.summary.counts.unmet = (sp.summary.counts.unmet || 0) + 1;
+    sp.summary.unreachable = [sb.start];
+    const lines = daySummaryText(sp);
+    const iU = lines.findIndex(l => l.startsWith("Not reachable at this TPOT target in 1 bucket(s)")), iP = lines.findIndex(l => /^Needed to hold every/.test(l));
+    check("MAJ-2: the unreachable bucket is said, before the peak", iU >= 0 && iP > iU, lines.join(" | "));
+    check("MAJ-2: the peak no longer says every bucket", iP >= 0 && lines[iP].startsWith("Needed to hold every sized bucket"), lines[iP]);
+    check("MAJ-2: counted apart from beyond the bound", lines.some(l => /1 not reachable \(TPOT floor\)/.test(l)) && !lines.some(l => /\b1 beyond the bound/.test(l) && !/0 beyond/.test(l)),
+      lines.filter(l => /beyond the bound/.test(l)).join(" | "));
+    check("MAJ-2: the GPU-hours say they leave it out", sp.summary.neededGpuHours == null || lines.some(l => /GPU-hours needed .*the 1 bucket\(s\) no count is shown to meet are not in it/.test(l)),
+      lines.filter(l => /GPU-hours/.test(l)).join(" | "));
+    check("MAJ-2: the legend names the TPOT target too", /none reaches the TPOT target/.test(dayLegend()));
+    const rp = copy(sp);
+    const rb = rp.buckets.find(x => x.start === sb.start);
+    rb.unmet = {reason: "TargetBelowFloor", flags: ["TPOTPercentileUnresolved"], detail: "the TPOT percentile cannot be resolved this low with this histogram"};
+    rp.summary.unreachable = [];
+    rp.summary.unresolved = [sb.start];
+    rp.tpot = {statistic: "p90", target: 0.012};
+    const rl = daySummaryText(rp);
+    check("P4: an unresolved percentile is said as not resolvable, never not reachable", rl.some(l => /^TPOT p90 not resolvable at this target in 1 bucket\(s\)/.test(l)) &&
+      !rl.some(l => /^Not reachable/.test(l)), rl.join(" | "));
+    check("P4: its tip says the histogram cannot tell", dayTip(rp, rb).rows.some(r => r[0] === "status" && r[1] === "not resolvable") &&
+      !dayTip(rp, rb).rows.some(r => /not reachable by adding replicas/.test(r[1] || "")), JSON.stringify(dayTip(rp, rb).rows));
+    // 9q review m2: a target within the error over the floor is not
+    // resolvable either, and says why, never a raw reason.
+    rb.unmet = {reason: "TargetNearFloor", detail: "x"};
+    check("m2: a target near the floor is not resolvable, in words", dayTip(rp, rb).rows.some(r => r[0] === "status" && r[1] === "not resolvable") &&
+      dayTip(rp, rb).rows.some(r => /within the measurement error/.test(r[1] || "")) && !/TargetNearFloor/.test(dayBucketsTable(rp)), JSON.stringify(dayTip(rp, rb).rows));
+  }
   check("the summary says the need that holds every bucket", daySummaryText(plan)[0].startsWith("Needed to hold every bucket"));
   check("and the busiest bucket's own", daySummaryText(plan)[0].includes("the busiest bucket alone"));
   check("the hour table has the busiest bucket's fleet", dayHoursTable(plan).includes("<th>busiest bucket</th>"));

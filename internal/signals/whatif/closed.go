@@ -898,6 +898,13 @@ type TPOTRatio struct {
 	// state (decode_tail.go) in place of Value and ByFill: R_q exp(m_q) at
 	// every fill, the C36 margin included.
 	Analytic *AnalyticTail
+	// Lower is the least R_q the histogram allows: the q bucket's lower
+	// edge over the window's mean, at the rank Value is read at. Value
+	// reads the bucket at or above the true quantile, so a percentile priced
+	// at Value is an upper bound, and one under Lower times the mean is
+	// below what any request ran. 0 where it was not read (an assumed or
+	// analytic ratio, the mean).
+	Lower float64
 }
 
 // one is the multiplier of the mean: R_q = 1 at every fill.
@@ -1106,6 +1113,11 @@ func RateForTPOT(d Decode, q RateQuery) Result {
 	// floor by count sits below lowestFill's.
 	least := d.tpotRead(0, r)
 	if least >= t.Seconds {
+		if rq0, _ := r.At(0); Finite(rq0) {
+			if u := unresolvedPercentile(t.Seconds, least, least, rq0, r); u != nil {
+				return *u
+			}
+		}
 		return refuse(TargetBelowFloor, fmt.Sprintf("target %.4g ms at or below the floor %.4g ms", 1000*t.Seconds, 1000*least))
 	}
 	if u := d.nearFloor(t.Seconds, least, r); u != nil {

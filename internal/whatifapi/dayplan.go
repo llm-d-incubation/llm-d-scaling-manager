@@ -642,6 +642,15 @@ type DaySummary struct {
 	BusiestNeeded    *DayNeeded `json:"busiestNeeded,omitempty"`
 	PeakNotConfirmed bool       `json:"peakNotConfirmed,omitempty"`
 	MinNeeded        *DayNeeded `json:"minNeeded,omitempty"`
+	// Unreachable are the buckets unmet because the TPOT target is under
+	// the lowest TPOT decode was measured at: no count reaches it, so
+	// PeakNeeded, which holds the sized buckets, does not hold them, and the
+	// needed hours leave them out. Unresolved are the buckets whose TPOT
+	// percentile target the histogram cannot tell from that floor
+	// (whatif.TPOTPercentileUnresolvedFlag): no count is shown to meet it,
+	// and none is shown not to. Each absent where none.
+	Unreachable []time.Time `json:"unreachable,omitempty"`
+	Unresolved  []time.Time `json:"unresolved,omitempty"`
 	// NeededReplicaHours and HadReplicaHours are over the sized buckets;
 	// HadReplicaHoursAll over every bucket with data. A bucket counts for the
 	// span its samples cover, never more than the step.
@@ -1816,17 +1825,51 @@ func heldDecodeLimit(fl Fleet, own whatif.Result, tpotAsked bool, headroom float
 // (whatif.TargetBelowFloor; under the measured floor by more than the
 // line's own error, whatif.TPOTFloorUnreachable), refused or answered at
 // the bound; nil for any other sizing. Adding replicas does not reach
-// such a target, so the bucket is unmet, not sized at the bound.
+// such a target, so the bucket is unmet, not sized at the bound. A target
+// within the line's own error over the floor (whatif.TargetNearFloor) is
+// one no count is shown to meet either: answered at the bound it read as
+// the bound's need (9q review m2), so it is unmet too.
 func tpotFloorRefusal(res *SizeResponse) *Refusal {
 	u := res.Unmet
 	if u == nil && res.Answer != nil {
 		u = res.Answer.Short
 	}
-	if u == nil || u.Role != roleDecode || u.Refused.Reason != string(whatif.TargetBelowFloor) {
+	if u == nil || u.Role != roleDecode ||
+		(u.Refused.Reason != string(whatif.TargetBelowFloor) && u.Refused.Reason != string(whatif.TargetNearFloor)) {
 		return nil
 	}
 	r := u.Refused
 	return &r
+}
+
+// floorUnmet's answers: a bucket unmet under the TPOT floor, unmet because
+// the histogram cannot resolve its percentile target from that floor, or
+// neither.
+const (
+	floorNone = iota
+	floorUnreachable
+	floorUnresolved
+)
+
+// floorUnmet is why b is unmet where it is the TPOT floor's: decode
+// refused TargetBelowFloor, unresolved where the refusal carries
+// whatif.TPOTPercentileUnresolvedFlag, or refused near the floor
+// (whatif.TargetNearFloor: the rate that meets it cannot be read). floorNone
+// for any other bucket.
+func floorUnmet(b *DayBucket) int {
+	if b.Status != BucketUnmet || b.UnmetRole != roleDecode || b.Unmet == nil {
+		return floorNone
+	}
+	if b.Unmet.Reason == string(whatif.TargetNearFloor) {
+		return floorUnresolved
+	}
+	if b.Unmet.Reason != string(whatif.TargetBelowFloor) {
+		return floorNone
+	}
+	if slices.Contains(b.Unmet.Flags, string(whatif.TPOTPercentileUnresolvedFlag)) {
+		return floorUnresolved
+	}
+	return floorUnreachable
 }
 
 // sizeBucket sizes db for rate on g, then judges the fleet it had: priced
@@ -2801,6 +2844,12 @@ func summaryOf(buckets []DayBucket, hours []DayHour, step, cycle time.Duration, 
 			s.Counts.TooLittleData++
 		case BucketUnmet:
 			s.Counts.Unmet++
+			switch floorUnmet(b) {
+			case floorUnreachable:
+				s.Unreachable = append(s.Unreachable, b.Start)
+			case floorUnresolved:
+				s.Unresolved = append(s.Unresolved, b.Start)
+			}
 		case BucketRefused:
 			s.Counts.Refused++
 		}
