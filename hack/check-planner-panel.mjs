@@ -2077,6 +2077,9 @@ await section("formatting 9r", async () => {
   const bi = fn(ctx, "pvBanner")({refused: [{role: "decode", reason: "TargetNearFloor", buckets: 1}], summary: {unreachable: ["2026-12-12T16:15:00Z"], unresolved: ["2026-12-12T16:20:00Z", "2026-12-12T16:25:00Z"]}}, null, null) || [];
   check("dev 17: the banner names the unreachable and unresolved buckets by time, in words", bi.some(i => /16:15 UTC/.test(i.head) && /no replica count meets/.test(i.head)) &&
     bi.some(i => /16:20, 16:25 UTC/.test(i.head)) && !bi.some(i => /\(TargetNearFloor\)/.test(i.head)), JSON.stringify(bi.map(i => i.head)));
+  // The reason is on the banner itself, not only in its hover.
+  check("dev 17: the floor items say why on the banner", bi.filter(i => i.kind === "floor").length === 2 &&
+    bi.filter(i => i.kind === "floor").every(i => /lowest TPOT measured/.test(i.hint || "")), JSON.stringify(bi.filter(i => i.kind === "floor").map(i => i.hint)));
   check("dev 12: a token count from 100 up is whole", typeof ctx.panelTokens === "function" && ctx.panelTokens(1057) === "1,057" && ctx.panelTokens(4716.04) === "4,716" && ctx.panelTokens(42.25) === "42.3");
   check("dev 12: the O shape box is whole", vm.runInContext("PANEL_TIE_DEFS.O.fmt(1057)", ctx) === "1,057");
 });

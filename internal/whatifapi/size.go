@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"sync"
 
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
 )
@@ -319,6 +320,9 @@ type sizer struct {
 	// seen is every fleet priced, by its counts; plain, with low, every
 	// fleet priced for decode's own limit alone, without the span.
 	seen, plain map[FleetCounts]sizeEval
+	// pre is the fleets prefetchColumn priced that the search has not
+	// asked yet: at moves each into seen as it is asked.
+	pre map[FleetCounts]sizeEval
 }
 
 // sizeEval is one fleet's limits at the scenario's targets and headroom:
@@ -336,6 +340,11 @@ type sizeEval struct {
 // with low the plan's own limits (Limits), whose fleet limit carries the
 // span the low end is read from.
 func (z *sizer) at(ctx context.Context, n FleetCounts) (sizeEval, error) {
+	if v, ok := z.pre[n]; ok {
+		delete(z.pre, n)
+		z.seen[n] = v
+		return v, nil
+	}
 	return z.priced(ctx, z.seen, n, z.low)
 }
 
@@ -352,6 +361,64 @@ func (z *sizer) atDecode(ctx context.Context, n FleetCounts) (sizeEval, error) {
 // objective that makes (ReplicaCost): the inputs' GPUs per replica.
 func (z *sizer) cost() (FleetCounts, string) {
 	return ReplicaCost(z.e.doc.Fleet.GPUsPerReplica())
+}
+
+// galloped is the prefill counts smallest gallops through in [1, hi]
+// before it bisects: 1, 2, 4, 8, ..., hi.
+func galloped(hi int) []int {
+	var out []int
+	for n, stride := 1, 1; ; n, stride = min(hi, n+stride), 2*stride {
+		out = append(out, n)
+		if n >= hi {
+			return out
+		}
+	}
+}
+
+// prefetchColumn prices, at once, every fleet of decode count d that the
+// prefill search gallops through up to the bound (galloped), and puts them
+// in z.pre, so the search, which runs in turn, reads them priced (at).
+// A fleet the search never asks stays there, out of its count (searched). The
+// search's answers do not change: each fleet is priced as z.at prices it.
+// It is asked only until a fleet meets the scenario, where the gallop runs
+// to the bound at every decode count: on the live P/D recording a size past
+// the prefill knee priced 101 fleets in turn, 0.72 s each, and took 73 s
+// with no fleet found. A fleet that fails here is left for the search to
+// price again and return its error.
+func (z *sizer) prefetchColumn(ctx context.Context, d int) {
+	var todo []FleetCounts
+	for _, p := range galloped(z.bound.Prefill) {
+		n := FleetCounts{Prefill: p, Decode: d}
+		_, seen := z.seen[n]
+		if _, pre := z.pre[n]; !seen && !pre {
+			todo = append(todo, n)
+		}
+	}
+	if len(todo) < 2 {
+		return
+	}
+	got := make([]*sizeEval, len(todo))
+	gctx := withTiming(ctx, nil)
+	var wg sync.WaitGroup
+	for i, n := range todo {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			one := map[FleetCounts]sizeEval{}
+			if v, err := z.priced(gctx, one, n, z.low); err == nil {
+				got[i] = &v
+			}
+		}()
+	}
+	wg.Wait()
+	if z.pre == nil {
+		z.pre = map[FleetCounts]sizeEval{}
+	}
+	for i, n := range todo {
+		if got[i] != nil {
+			z.pre[n] = *got[i]
+		}
+	}
 }
 
 // searched is how many fleets the search priced.
@@ -478,12 +545,21 @@ func smallest(lo, hi int, ok func(int) (bool, error)) (int, bool, error) {
 func (z *sizer) search(ctx context.Context) (*SizeResponse, error) {
 	defer StageOf(ctx, StageSearch)()
 	cost, _ := z.cost()
+	// held is whether any fleet has met the scenario yet: until one has,
+	// each decode count's prefill column is priced at once
+	// (prefetchColumn).
+	held := false
 	n, unmet, err := SmallestFleet(z.bound, cost, func(n FleetCounts) (bool, error) {
 		v, err := z.atDecode(ctx, n)
 		return err == nil && z.decodeMeets(v), err
 	}, func(n FleetCounts) (bool, error) {
+		if !held {
+			z.prefetchColumn(ctx, n.Decode)
+		}
 		v, err := z.at(ctx, n)
-		return err == nil && z.meets(v), err
+		ok := err == nil && z.meets(v)
+		held = held || ok
+		return ok, err
 	})
 	switch {
 	case err != nil:

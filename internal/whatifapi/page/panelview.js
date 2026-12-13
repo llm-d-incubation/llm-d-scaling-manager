@@ -1886,11 +1886,14 @@ function pvBanner(day, slo, plan) {
   const at = ts => ts.map(t => String(t).slice(11, 16)).join(", ") + " UTC";
   if ((s.unreachable || []).length) {
     items.push({tone: "bad", kind: "floor", reason: "TargetBelowFloor", head: "Decode: no replica count meets the TPOT target at " + at(s.unreachable),
-      hint: "", effect: "", detail: DAY_FLOOR_UNREACHABLE});
+      hint: "the target is under the lowest TPOT measured, and more decode does not lower it", effect: "", detail: DAY_FLOOR_UNREACHABLE});
   }
   if ((s.unresolved || []).length) {
+    // The reason is said on the banner, not only in its hover: the page
+    // audit read these slots as left blank.
     items.push({tone: "bad", kind: "floor", reason: "TPOTPercentileUnresolved", head: "Decode: the TPOT target cannot be told met or missed at " + at(s.unresolved),
-      hint: "", effect: "", detail: "the data cannot resolve the TPOT this close to the lowest measured (each bucket's tip says why)"});
+      hint: "the target lies within the TPOT histogram's bucket, or the line's own error, at the lowest TPOT measured: the data cannot resolve it, so no count is sized there",
+      effect: "", detail: "the data cannot resolve the TPOT this close to the lowest measured (each bucket's tip says why)"});
   }
   if (slo && slo.src) {
     const notes = slo.notes || [];
