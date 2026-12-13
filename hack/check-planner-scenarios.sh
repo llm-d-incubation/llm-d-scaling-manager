@@ -11,7 +11,8 @@
 # (check-planner-panel.mjs), how a latency estimate and its band are printed
 # (check-planner-estimates.mjs), replay mode's badge and window (check-planner-replay.mjs),
 # and the hero, Fleet bar and headroom line on a refused limit with and without its
-# estimate (check-planner-limits.mjs).
+# estimate (check-planner-limits.mjs); and, where PLANNER_PAGE_LIVE_SERVER names a running
+# server, the panel rendered in a headless browser (check-planner-page-live.mjs).
 #
 # The page saves scenarios in the browser and imports them from files, and
 # both are untrusted when read back. The Go tests can only read the page's
@@ -54,3 +55,11 @@ node hack/check-planner-replay.mjs internal/whatifapi/page/scenario.js internal/
   internal/whatifapi/page/replay.js cmd/capacity-planner/testdata/day-plan-ols-sweep-json.golden cmd/capacity-planner/testdata/backtest-q32-split-json.golden
 node hack/check-planner-limits.mjs internal/whatifapi/page/scenario.js internal/whatifapi/page/dayplan.js internal/whatifapi/page/backtest.js \
   internal/whatifapi/page/planner.js
+
+# The panel as a browser renders it against a running server
+# (check-planner-page-live.mjs): its syntax always; the run itself only where
+# PLANNER_PAGE_LIVE_SERVER names a server, since it needs one and a browser.
+node --check hack/check-planner-page-live.mjs
+if [ -n "${PLANNER_PAGE_LIVE_SERVER:-}" ]; then
+  node hack/check-planner-page-live.mjs --server "$PLANNER_PAGE_LIVE_SERVER" ${PLANNER_PAGE_LIVE_ARGS:-}
+fi
