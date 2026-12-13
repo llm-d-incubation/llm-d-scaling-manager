@@ -109,6 +109,12 @@ source.
   off.
 - **Right-size**: the fleet judged at the traffic's own shape, with your
   shapes and loads beside it, as described below for the CLI.
+- **Capacity panel, Live**: Planned and Needed are the planner's counts,
+  `sized to your SLO`, unless `serve` was given your scaling policy
+  (`--policy`). The controller replayed at the default policy is a dashed
+  line you can turn on; it is not sized to your SLO, and a red dot marks
+  where it misses it. See
+  [the controller, replayed on a live window](page-and-commands.md#the-controller-replayed-on-a-live-window).
 
 Every result card has **Copy link**, **Download CSV** and **Download JSON**.
 

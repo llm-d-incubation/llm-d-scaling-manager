@@ -293,10 +293,12 @@ function panelLimitWords(L) {
   return L.text + " r/s" + (L.fallback ? " (" + L.band + ", " + L.source + ")" : "");
 }
 
-// panelSec is seconds as ms under one second, else s.
+// panelSec is seconds as ms under one second, else s. Under 20 ms it keeps
+// 0.1 ms (0.01 ms under 10 ms): a TPOT of 11.4 ms against a target of
+// 11 ms read "11 ms, target 11 ms", a miss that looked like a meet.
 function panelSec(v) {
   if (v == null || !isFinite(v)) return "-";
-  return v < 1 ? (v * 1000).toFixed(v < 0.01 ? 2 : 0) + " ms" : v.toFixed(2) + " s";
+  return v < 1 ? (v * 1000).toFixed(v < 0.01 ? 2 : v < 0.02 ? 1 : 0) + " ms" : v.toFixed(2) + " s";
 }
 
 // panelChip is the short label of the model that priced a figure: its
@@ -437,15 +439,22 @@ function panelLive(day, bt, win) {
   // come, never the planner's under the controller's name.
   const replay = (day && day.controllerReplay) || null;
   const pending = !anyOwn && !!replay && replay.status === "replaying" && replay.caughtUp === false;
+  // advisory says the replayed controller ran at the default policy (serve
+  // without --policy): the cluster's own is not known, and may be none. Its
+  // counts are then not a plan and are not sized to the SLO, so Planned and
+  // Needed are the planner's, sized to the SLO, and the replay is its own
+  // line (ctlReplay), off unless the viewer turns it on.
+  const advisory = panelReplayAdvisory(replay, anyOwn);
   // Needed and Planned are the controller's (X and Y) where the source
   // carries them, and the planner's figure for both only where it carries
   // none of the controller's. Serving is what served (provided).
-  const controller = pending || traffic.some(r => r.controller != null || r.ctlNeeded != null);
+  const controller = !advisory && (pending || traffic.some(r => r.controller != null || r.ctlNeeded != null));
   for (const r of traffic) {
     r.running = r.provided;
     r.planned = controller ? r.controller : r.planner;
     r.needed = controller ? r.ctlNeeded : r.planner;
     r.suggested = r.planned;
+    r.ctlReplay = advisory ? r.controller : null;
   }
   const controllerLatency = traffic.some(r => r.ctlLat.ttft || r.ctlLat.tpot);
   // replayed says the controller's figures drawn are the replayed
@@ -453,7 +462,62 @@ function panelLive(day, bt, win) {
   const replayed = controller && !traffic.some(r => r.ctlFrom === "own");
   const ts = traffic.map(r => r.t).concat(latency.map(r => r.t));
   const step = (day && day.step) || (bt && bt.step) || 300;
-  return {traffic, latency, controller, controllerLatency, replayed, replay, pending, t0: ts.length ? Math.min(...ts) : 0, t1: ts.length ? Math.max(...ts) + step : 1, step};
+  return {traffic, latency, controller, controllerLatency, replayed, replay, pending, advisory, t0: ts.length ? Math.min(...ts) : 0, t1: ts.length ? Math.max(...ts) + step : 1, step};
+}
+
+// panelReplayAdvisory says a day plan's replayed controller (replay,
+// dayplan controllerReplay) ran at the default policy, not one given to
+// serve (--policy), and no bucket carries the controller's own figures
+// (anyOwn): its counts are then shown apart from Planned, never as it.
+function panelReplayAdvisory(replay, anyOwn) {
+  return !anyOwn && !!replay && !!replay.policy && replay.policy.source === "defaults";
+}
+
+// PANEL_SIZED_TO_SLO names Planned and Needed where they are the planner's:
+// sized to the SLO on screen.
+const PANEL_SIZED_TO_SLO = "planner, sized to your SLO";
+
+// panelCtlReplayLabel is the replayed controller's own line, where it ran at
+// the default policy (live.advisory): the policy's band, that the cluster
+// runs no autoscaler of ours, and that it is not sized to the SLO.
+function panelCtlReplayLabel(live) {
+  const p = (live && live.replay && live.replay.policy) || {};
+  const band = p.scaleUpThreshold > 0 && p.scaleDownBoundary > 0 ? p.scaleUpThreshold.toFixed(2) + "/" + p.scaleDownBoundary.toFixed(2) : "0.85/0.70";
+  return "our controller, default policy " + band + " (your cluster has no autoscaler): not sized to your SLO";
+}
+
+// panelAtFor is the planner's figures priced at bucket r's count which
+// (running, planned, needed or ctlReplay), from at (panelAtCountRead by
+// bucket time): a count the same as one priced before it reads that one's
+// figures, since panelAtCountJobs prices each fleet once. Null where none.
+function panelAtFor(at, r, which) {
+  const figs = at && r ? at[r.t] : null;
+  if (!figs || !r[which]) return null;
+  if (figs[which]) return figs[which];
+  for (const k of ["running", "planned", "needed"]) if (k !== which && figs[k] && panelSameCount(r[which], r[k], "fleet")) return figs[k];
+  return null;
+}
+
+// panelSLOMiss is where the planner's figures at a count (fig: {ttft, tpot},
+// panelAtFor) miss the SLO on screen (slo: ttftStat, ttftT, tpotStat,
+// tpotT), in words: "misses TPOT mean 11.0 ms: 14.9 ms", or "saturated"
+// where the plan refused the latency as saturated. "" where it meets both,
+// or nothing was priced.
+function panelSLOMiss(fig, slo) {
+  if (!fig || !slo) return "";
+  const out = [];
+  for (const [kind, stat, T] of [["ttft", slo.ttftStat, slo.ttftT], ["tpot", slo.tpotStat, slo.tpotT]]) {
+    const f = fig[kind];
+    if (!f || !(T > 0)) continue;
+    const v = f.value;
+    const name = kind.toUpperCase() + " " + (stat || "") + " " + panelSec(T);
+    if (v != null && isFinite(v)) {
+      if (v > T) out.push("misses " + name.replace(/ +/g, " ") + ": " + panelSec(v));
+    } else if (f.refused && f.refused.reason) {
+      out.push("misses " + name.replace(/ +/g, " ") + ": " + (/Saturat/.test(f.refused.reason) ? "saturated" : panelPlain(f.refused.reason)));
+    }
+  }
+  return out.join("; ");
 }
 
 // PANEL_SUGGESTED_CONTROLLER and PANEL_SUGGESTED_PLANNER name the suggested
@@ -486,6 +550,7 @@ const PANEL_LINES = [
   {key: "planned", chart: "rep", label: "Planned", cls: "ln-planned"},
   {key: "needed", chart: "rep", label: "Needed", cls: "ln-needed"},
   {key: "planner", chart: "rep", label: "planner's figure", cls: "ln-planner"},
+  {key: "ctlReplay", chart: "rep", label: "our controller", cls: "ln-ctlreplay"},
   {key: "measured", chart: "lat", label: "Measured", cls: "ln-measured"},
   {key: "check", chart: "lat", label: "planner's check (part of the window)", cls: "ln-check"},
   {key: "atRunning", chart: "lat", label: "predicted at Serving", cls: "ln-atrunning"},
@@ -576,6 +641,7 @@ function panelSaveChoice(store, choice) {
 // controller's, live or as a recording carried them, else the planner's,
 // and says so.
 function panelControllerSource(live, sourceKind) {
+  if (live && live.advisory) return PANEL_SIZED_TO_SLO;
   if (!live || !live.controller) return PANEL_SUGGESTED_PLANNER;
   if (live.replayed) return PANEL_REPLAYED + " · " + panelControllerSetLabel(live.replay);
   return sourceKind === "prometheus" ? "controller" : "controller (recorded)";
@@ -749,14 +815,17 @@ function panelLineLabel(key, live, sourceKind) {
   const l = panelLine(key);
   if (key === "planned" || key === "needed") return l.label + " · " + panelControllerSource(live, sourceKind);
   if (key === "controllerLat") return l.label + " · " + (sourceKind === "prometheus" ? "controller" : "controller (recorded)") + ", at Serving";
+  if (key === "ctlReplay") return panelCtlReplayLabel(live);
   return l.label;
 }
 
 // panelLinesOffered are the lines a chart of live offers: the planner's
 // figure only beside the controller's, its predicted latency only where the
-// source carries it.
+// source carries it, and the replayed controller's own line only where it
+// ran at the default policy (live.advisory) and Planned is the planner's.
 function panelLinesOffered(live, chart) {
-  return PANEL_LINES.filter(l => l.chart === chart && (l.key !== "planner" || live.controller) && (l.key !== "controllerLat" || live.controllerLatency));
+  return PANEL_LINES.filter(l => l.chart === chart && (l.key !== "planner" || live.controller) && (l.key !== "controllerLat" || live.controllerLatency) &&
+    (l.key !== "ctlReplay" || !!live.advisory));
 }
 
 // panelSameCount says role's count is the same in fleets a and b (role
@@ -923,6 +992,21 @@ function panelTPOTFloorWords(bucket) {
   return bucket && bucket.tpotFloor && bucket.tpotFloor.words ? bucket.tpotFloor.words : "";
 }
 
+// panelCountMissWords is where the controller's count in bucket r misses
+// the SLO at the planner's price (at, panelAtCountRead; slo, the screen's),
+// in words: the replayed controller's line where it ran at the default
+// policy (live.advisory), else Planned where it is the controller's. ""
+// where it meets the SLO, or nothing is priced there yet.
+function panelCountMissWords(live, r, at, slo) {
+  if (!live || !r) return "";
+  const which = live.advisory ? "ctlReplay" : live.controller ? "planned" : "";
+  if (!which || !r[which]) return "";
+  const miss = panelSLOMiss(panelAtFor(at, r, which), slo);
+  if (!miss) return "";
+  const n = r[which].prefill != null ? r[which].prefill + "/" + r[which].decode : String(r[which].decode);
+  return (live.advisory ? "our controller's " : "Planned ") + n + " " + miss + " at the planner's price";
+}
+
 function panelTooltip(live, t, o) {
   const bucket = panelNearest(live.traffic, t);
   const step = panelNearest(live.latency, t);
@@ -940,6 +1024,8 @@ function panelTooltip(live, t, o) {
     const notes = panelEqualNotes(bucket, o.role);
     if (bucket && bucket.warmUp) notes.push(PANEL_WARMUP_NOTE);
     if (o.role === "decode" && panelTPOTFloorWords(bucket)) notes.push("planner's decode: " + panelTPOTFloorWords(bucket));
+    const miss = panelCountMissWords(live, bucket, o.at, o.slo);
+    if (miss) notes.push(miss);
     return {t: bucket ? bucket.t : t, items, notes};
   }
   const lines = panelLatLines(live, o.kind, o.stat, all, o.at);
@@ -1036,11 +1122,12 @@ function panelAtCountJobs(live, hasPrefill) {
   for (const r of live.traffic) {
     if (!(r.lambda > 0)) continue;
     const mean = {rate: r.lambda, from: "mean", stat: "mean"}, sized = panelPricedRate(r);
-    for (const which of ["running", "planned", "needed", "atMeasured"]) {
+    for (const which of ["running", "planned", "needed", "ctlReplay", "atMeasured"]) {
       const priced = which === "atMeasured" ? mean : sized;
       const f = which === "atMeasured" ? r.running : r[which];
       if (!f || (which !== "running" && which !== "atMeasured" && panelSameCount(f, r.running, "fleet"))) continue;
-      if (which === "needed" && panelSameCount(f, r.planned, "fleet")) continue;
+      if ((which === "needed" || which === "ctlReplay") && panelSameCount(f, r.planned, "fleet")) continue;
+      if (which === "ctlReplay" && panelSameCount(f, r.needed, "fleet")) continue;
       const fleet = hasPrefill ? {prefill: f.prefill, decode: f.decode} : {decode: f.decode};
       if (!(fleet.decode >= 1) || (hasPrefill && !(fleet.prefill >= 1))) continue;
       const rate = Math.round(priced.rate * 1e4) / 1e4;
@@ -1657,6 +1744,11 @@ const PANEL_CONTROLLER_NOTE = panelControllerLatencyNote(null);
 // panelControllerReplicasNote is what the panel says of the controller's
 // replicas (llmsm_replicas_suggested and _provided) on live's source.
 function panelControllerReplicasNote(live) {
+  if (live && live.advisory) {
+    return "Needed and Planned: the planner's, sized to your SLO. Your cluster runs no autoscaler of ours, and serve was given no --policy, so the controller " +
+      "replayed over this " + panelReplayedOver(live) + " ran at the default policy: its counts are not a plan and are not sized to your SLO. " +
+      "Turn on the dashed line \"" + panelCtlReplayLabel(live) + "\" to see them; where its count misses the SLO at the planner's price, the chart marks it.";
+  }
   if (live && live.controller && live.replayed) {
     return (live.pending ? panelRepricingNote(live.replay, panelReplayedOver(live), live.firstReplay) : "") +
       "Needed and Planned: the controller replayed over this " + panelReplayedOver(live) + ", " + panelControllerSetLabel(live.replay) +

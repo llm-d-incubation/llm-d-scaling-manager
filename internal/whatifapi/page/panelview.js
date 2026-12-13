@@ -544,6 +544,18 @@ function pvRepChart(live, role, state, sourceKind) {
     }
   }
   for (const l of lines) g += `<path class="${l.cls}" data-series="${role}-${l.key}" d="${pvStepPath(l.pts, X, Y, live.step)}"/>`;
+  // Where the controller's count (the replay at the default policy, else
+  // Planned where it is the controller's) misses the SLO at the planner's
+  // price, a mark on its line says so.
+  const missKey = live.advisory ? "ctlReplay" : live.controller ? "planned" : "";
+  const missLine = lines.find(l => l.key === missKey);
+  if (missLine) {
+    for (const r of live.traffic) {
+      const words = panelCountMissWords(live, r, pv.at, pv.slo), v = panelCounts(r[missKey], role);
+      if (!words || v == null) continue;
+      g += `<circle class="slomiss" data-slomiss="${role}" cx="${X(r.t + live.step / 2).toFixed(1)}" cy="${Y(v).toFixed(1)}" r="3"><title>${esc(words)}</title></circle>`;
+    }
+  }
   for (const m of panelRepMarks(live, role)) {
     const x0 = X(m.t0), x1 = X(m.t1);
     g += `<g class="mark" data-mark="${role}"><line x1="${x0.toFixed(1)}" x2="${x1.toFixed(1)}" y1="14" y2="14"/>` +
@@ -698,7 +710,7 @@ function pvKpis(live, slo, ctx, grid, hasPrefill, atFigs) {
     cards.push({label: role[0].toUpperCase() + role.slice(1) + " replicas", value: has == null ? "-" : String(has),
       after: "→ " + (wants == null ? "none" : (at.suggested.atLeast ? "≥ " : "") + wants),
       note: pvServingWords(at, role) + "running → planned" + when + " · " + panelControllerSource(live, pvSourceKind()) +
-        (role === "decode" && panelTPOTFloorWords(at) ? " · planner's decode: " + panelTPOTFloorWords(at) : "")});
+        (role === "decode" && panelTPOTFloorWords(at) ? " · planner's decode: " + panelTPOTFloorWords(at) : "") + pvCtlCardWords(live, at, role, atFigs, slo)});
   }
   const prow = grid && grid.rows ? grid.rows.find(r => r.cand.labels.includes("provided") && r.plan) : null;
   if (prow && at) {
@@ -726,6 +738,23 @@ function pvKpis(live, slo, ctx, grid, hasPrefill, atFigs) {
     cards.push({label: "Headroom", value: "-", unit: "", note: grid ? "the provided fleet was not priced" : "pricing the provided fleet"});
   }
   return cards;
+}
+
+// pvCtlCardWords is what a replicas card adds of the controller at the
+// live point at: where it ran at the default policy (live.advisory), its
+// count, said as not sized to the SLO; and where its count (that one, or
+// Planned where it is the controller's) misses the SLO at the planner's
+// price (atFigs, slo), that too. "" where there is nothing to add.
+function pvCtlCardWords(live, at, role, atFigs, slo) {
+  if (!at || !live) return "";
+  let out = "";
+  if (live.advisory) {
+    const n = panelCounts(at.ctlReplay, role);
+    if (n != null) out += " · our controller at the default policy would run " + n + " (not sized to your SLO)";
+  }
+  const miss = panelCountMissWords(live, at, atFigs, slo);
+  if (miss) out += " · " + miss;
+  return out;
 }
 
 // pvServingWords says, for a replicas card, how many of the role serve
@@ -979,9 +1008,10 @@ function pvWhy(live, inputs) {
   if (at) rows.push({k: "Bucket", v: pvPointWords(at, live).replace(/^the bucket /, "")});
   for (const role of roles) rows.push({k: role[0].toUpperCase() + role.slice(1), v: pvRepNote(live, role)});
   rows.push(live.replayed ? {k: "Mode", v: "replayed offline over this " + panelReplayedOver(live) + ", " + panelControllerSetLabel(live.replay)} :
+    live.advisory ? {k: "Mode", v: "Planned and Needed are the planner's, sized to your SLO; " + panelCtlReplayLabel(live) + " is its own dashed line, off by default"} :
     {k: "Mode", v: "the controller's: " + PANEL_NOT_ON_SOURCE, tone: "muted"});
   rows.push({k: "Models", v: pvModels(inputs)});
-  rows.push(live.controller ? {k: "Planner vs controller", v: pvPlannerVsController(live, roles)} :
+  rows.push(live.controller || live.advisory ? {k: "Planner vs controller", v: pvPlannerVsController(live, roles)} :
     {k: "Planner vs controller", v: "the controller's replicas are " + PANEL_NOT_ON_SOURCE, tone: "muted"});
   return rows;
 }
@@ -2183,7 +2213,8 @@ function pvRenderLive() {
   el("pvwhy").innerHTML = pvWhy(live, inputs).map(r => `<div><span>${esc(r.k)}</span><span${r.tone ? ` class="${r.tone}"` : ""}>${esc(r.v)}</span></div>`).join("");
   el("pvfoot").textContent = "Traffic graphs: the planner's day plan of the source (POST /v1/dayplan), one bucket each " + PV_DAY_STEP + "; C and U are λ·I·h and λ·I·(1−h) of " +
     "each bucket's own λ, I and h. Measured: the router's, per step (POST /v1/backtest). The planner's check (part of the window): POST /v1/backtest, fitted on part of the window and judged against what was measured; it is never a count's prediction. " +
-    (live.controller ? "Needed and Planned come from the " + panelControllerSource(live, pvSourceKind()) + " (dayplan buckets[]." + (live.replayed ? "controllerReplayed" : "controller") + "); the planner's figure is the day plan's at the SLO. " :
+    (live.advisory ? "Needed and Planned: the planner's, the day plan's at the SLO (sized to your SLO); the dashed controller line is the replay at the default policy (dayplan buckets[].controllerReplayed), not a plan. " :
+      live.controller ? "Needed and Planned come from the " + panelControllerSource(live, pvSourceKind()) + " (dayplan buckets[]." + (live.replayed ? "controllerReplayed" : "controller") + "); the planner's figure is the day plan's at the SLO. " :
       "Needed and Planned: the planner's, the day plan's at the SLO; the controller's are " + PANEL_NOT_ON_SOURCE + ". ") +
     "Predicted at Serving, at Planned and at Needed, and the grid: POST /v1/plan at each fleet, one fit, all at the rate the day plan sized each bucket for, " +
     "so they differ only by their count. Predicted at Serving, at the measured load: the same plan at each bucket's measured mean rate, drawn beside Measured and never compared with a count." +
@@ -2319,7 +2350,7 @@ function pvShowCross(t) {
     if (!row) continue;
     const k = tip.dataset.tip, lat = k === "ttft" || k === "tpot";
     const o = lat ? {chart: "lat", kind: k, stat: k === "ttft" ? pv.slo.ttftStat : pv.slo.tpotStat, target: k === "ttft" ? pv.slo.ttftT : pv.slo.tpotT, at: pv.at} :
-      {chart: "rep", role: k};
+      {chart: "rep", role: k, at: pv.at, slo: pv.slo};
     const tt = panelTooltip(live, t, Object.assign(o, {state, sourceKind: pvSourceKind()}));
     tip.innerHTML = `<b>${esc(pvClock(tt.t, live.t1, live.step))}</b>` + tt.items.map(i =>
       `<div class="${i.hidden ? "hid" : ""}" data-tip-line="${i.key}"><span>${esc(i.label)}${i.hidden ? " (hidden)" : ""}</span><b>${esc(i.value)}</b></div>`).join("") +

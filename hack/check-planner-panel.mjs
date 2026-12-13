@@ -566,6 +566,91 @@ try {
   check("replayed: the note says the replay ran unbounded", /The controller replay: it ran with no ScaledObject floor or ceiling at 40 of the 40 cycles/.test(unbNote), unbNote);
   check("replayed: no predicted latency of its own", !rl.controllerLatency && !panelLinesOffered(rl, "lat").some(l => l.key === "controllerLat"));
   check("replayed: the planner's figure is offered beside it", panelLinesOffered(rl, "rep").some(l => l.key === "planner"));
+
+  // serve with no --policy (the client runs no autoscaler of ours): the
+  // replay ran at the default policy, so Planned and Needed are the
+  // planner's, sized to the SLO, and the replay is its own dashed line, off
+  // by default, marked where it misses the SLO at the planner's price. With
+  // --policy, Planned stays the controller's, and a miss is still marked.
+  {
+    const sloCB = {ttftStat: "p90", ttftT: 3, tpotStat: "mean", tpotT: 0.011};
+    const defDay = JSON.parse(JSON.stringify(repDay));
+    defDay.controllerReplay.status = "done";
+    defDay.controllerReplay.caughtUp = true;
+    defDay.controllerReplay.policy = {scaleUpThreshold: 0.85, scaleDownBoundary: 0.7, source: "defaults",
+      words: "scaling policy: defaults 0.85 / 0.70 (scale-up threshold / scale-down boundary, both roles), not read from the cluster; give serve --policy FILE to replay the deployed one"};
+    const dl = panelLive(defDay, bt, {});
+    const sized = dl.traffic.filter(r => r.planner);
+    check("no --policy: buckets the planner sized", sized.length > 4, sized.length);
+    check("no --policy: Planned and Needed are the planner's, not the replay's", dl.controller === false &&
+      dl.traffic.every(r => r.planned === r.planner && r.needed === r.planner), JSON.stringify(dl.traffic.slice(0, 2).map(r => [r.planned, r.controller])));
+    check("no --policy: Planned is labelled sized to your SLO", panelLineLabel("planned", dl, "prometheus") === "Planned · planner, sized to your SLO" &&
+      panelLineLabel("needed", dl, "prometheus") === "Needed · planner, sized to your SLO", panelLineLabel("planned", dl, "prometheus"));
+    const ctlLabel = panelLineLabel("ctlReplay", dl, "prometheus");
+    check("no --policy: the replay is its own line, labelled as the default policy, not sized to the SLO",
+      panelLinesOffered(dl, "rep").some(l => l.key === "ctlReplay") &&
+      ctlLabel === "our controller, default policy 0.85/0.70 (your cluster has no autoscaler): not sized to your SLO", ctlLabel);
+    const actState = panelLineState(panelChoosePreset("act"));
+    check("no --policy: the replay line is off by default", actState.ctlReplay === "off" &&
+      !panelRepLines(dl, "decode", actState).some(l => l.key === "ctlReplay"), actState.ctlReplay);
+    const onState = panelLineState(panelToggleLine(panelChoosePreset("act"), "ctlReplay"));
+    const onLine = panelRepLines(dl, "decode", onState).find(l => l.key === "ctlReplay");
+    check("no --policy: turned on, the replay line draws the replayed counts", onLine && onLine.pts.filter(p => p[1] != null).length === reached.length,
+      onLine && onLine.pts.filter(p => p[1] != null).length);
+    check("no --policy: the replay is not offered under a policy given to serve", !panelLinesOffered(rl, "rep").some(l => l.key === "ctlReplay"));
+    const jobsDef = panelAtCountJobs(dl, true);
+    check("no --policy: the replay's count is priced", jobsDef.some(j => j.uses.some(u => u.which === "ctlReplay")),
+      JSON.stringify(jobsDef.map(j => j.uses.map(u => u.which))));
+    // The planner prices the replay's count at 14.9 ms, over 11 ms.
+    const atDef = {};
+    for (const r of dl.traffic) atDef[r.t] = {running: {ttft: {value: 2.1}, tpot: {value: 0.0099}}, planned: {ttft: {value: 2.2}, tpot: {value: 0.0105}},
+      ctlReplay: {ttft: {value: 7.15}, tpot: {value: 0.0149}}};
+    const rr = dl.traffic.find(r => r.ctlReplay && r.planner);
+    const tipDef = panelTooltip(dl, rr.t, {chart: "rep", role: "decode", state: onState, sourceKind: "prometheus", at: atDef, slo: sloCB});
+    const missWords = tipDef.notes.find(n => /our controller's/.test(n)) || "";
+    check("no --policy: the tooltip marks the replay's SLO miss at the planner's price",
+      /misses TTFT p90 3\.00 s: 7\.15 s/.test(missWords) && /misses TPOT mean 11(\.0)? ms: 14\.9 ms/.test(missWords), JSON.stringify(tipDef.notes));
+    const okAt = {};
+    for (const r of dl.traffic) okAt[r.t] = {ctlReplay: {ttft: {value: 2}, tpot: {value: 0.0102}}};
+    check("no --policy: no mark where the replay meets the SLO",
+      !panelTooltip(dl, rr.t, {chart: "rep", role: "decode", state: onState, sourceKind: "prometheus", at: okAt, slo: sloCB}).notes.some(n => /misses/.test(n)));
+    const satAt = {};
+    for (const r of dl.traffic) satAt[r.t] = {ctlReplay: {ttft: {value: 2}, tpot: {refused: {reason: "RefusedSaturated"}}}};
+    check("no --policy: a saturated price is a miss, said as saturated",
+      panelTooltip(dl, rr.t, {chart: "rep", role: "decode", state: onState, sourceKind: "prometheus", at: satAt, slo: sloCB}).notes.some(n => /TPOT mean .*: saturated/.test(n)));
+    pvState.at = atDef;
+    pvState.slo = sloCB;
+    const chartDef = pvRepChart(dl, "decode", onState, "prometheus").markup;
+    check("no --policy: the chart draws the replay dashed and marks its misses", /data-series="decode-ctlReplay"/.test(chartDef) && /class="ln-ctlreplay"/.test(chartDef) &&
+      /data-slomiss="decode"/.test(chartDef), chartDef.slice(0, 200));
+    check("no --policy: the replay's note says Planned is the planner's, sized to your SLO", /sized to your SLO/.test(panelControllerReplicasNote(dl)) &&
+      /default policy/.test(panelControllerReplicasNote(dl)), panelControllerReplicasNote(dl));
+    // The decode card at the live point: the replay's count said as not
+    // sized to the SLO, and its miss.
+    const fullDef = JSON.parse(JSON.stringify(defDay));
+    for (const b of fullDef.buckets) if (b.actual && !b.controllerReplayed) b.controllerReplayed = {planned: {prefill: b.actual.prefill, decode: b.actual.decode + 1}};
+    const fdl = panelLive(fullDef, bt, {});
+    const atFull = {};
+    for (const r of fdl.traffic) atFull[r.t] = {ctlReplay: {ttft: {value: 2}, tpot: {value: 0.0149}}};
+    const decCard = pvKpis(fdl, sloCB, {}, null, true, atFull).find(c => /^Decode replicas/.test(c.label)) || {};
+    check("no --policy: the decode card names the replay as not sized to the SLO, and its miss",
+      /our controller at the default policy would run \d+ \(not sized to your SLO\)/.test(decCard.note || "") && /misses TPOT mean 11(\.0)? ms: 14\.9 ms/.test(decCard.note || "") &&
+      /planner, sized to your SLO/.test(decCard.note || ""), decCard.note);
+    // With --policy: Planned is the controller's; an SLO miss is still marked.
+    const fileDay = JSON.parse(JSON.stringify(defDay));
+    fileDay.controllerReplay.policy.source = "file";
+    const fl = panelLive(fileDay, bt, {});
+    check("--policy: Planned stays the controller's replay", fl.controller === true && fl.traffic.filter(r => r.ctlFrom === "replayed").every(r => r.planned === r.controller) &&
+      !panelLinesOffered(fl, "rep").some(l => l.key === "ctlReplay"));
+    const fr = fl.traffic.find(r => r.ctlFrom === "replayed" && !ctx.panelSameCount(r.planned, r.running, "fleet"));
+    const atFile = {[fr.t]: {planned: {ttft: {value: 2.2}, tpot: {value: 0.0149}}}};
+    const tipFile = panelTooltip(fl, fr.t, {chart: "rep", role: "decode", state: actState, sourceKind: "prometheus", at: atFile, slo: sloCB});
+    check("--policy: the tooltip marks Planned's SLO miss", tipFile.notes.some(n => /^Planned .*misses TPOT mean 11(\.0)? ms: 14\.9 ms/.test(n)), JSON.stringify(tipFile.notes));
+    pvState.at = atFile;
+    check("--policy: the chart marks Planned's miss", /data-slomiss="decode"/.test(pvRepChart(fl, "decode", actState, "prometheus").markup));
+    pvState.at = null;
+    pvState.slo = null;
+  }
   const both = JSON.parse(JSON.stringify(repDay));
   for (const b of both.buckets) if (b.controllerReplayed) b.controller = {planned: b.actual, needed: b.actual};
   const bl = panelLive(both, bt, {});
@@ -925,6 +1010,9 @@ await section("measured SLO seed", async () => {
   const seedUp = fn(ctx, "pvSeedUp");
   check("seed: 2.3831 s reads 2.4 s, never below it", seedUp("ttft", 2.3831) === 2.4 && seedUp("ttft", 2.4) === 2.4, seedUp("ttft", 2.3831));
   check("seed: 13.61 ms reads 14 ms", seedUp("tpot", 0.01361) === 0.014, seedUp("tpot", 0.01361));
+  // A TPOT under 20 ms keeps 0.1 ms: 11.003 ms against 11 ms read "11 ms, target 11 ms" in red.
+  check("panelSec: 0.1 ms under 20 ms", panelSec(0.011003) === "11.0 ms" && panelSec(0.0105) === "10.5 ms" && panelSec(0.0149) === "14.9 ms" &&
+    panelSec(0.011) === "11.0 ms" && panelSec(0.025) === "25 ms" && panelSec(0.0095) === "9.50 ms", [panelSec(0.011003), panelSec(0.0105), panelSec(0.025)].join(" "));
   check("seed: a figure at the resolution is kept", seedUp("tpot", 0.0094) === 0.0094 && seedUp("ttft", 0.123) === 0.13, seedUp("tpot", 0.0094));
   const m = fn(ctx, "pvSLO")(measuredIn) || {};
   check("seed: no policy, measured: the TTFT target is the measured p90, rounded up", m.ttftStat === "p90" && m.ttftT === 2.4 && m.src && m.src.ttft === "measured", JSON.stringify(m));
@@ -1064,7 +1152,7 @@ await section("latency card", async () => {
   check("card: labelled measured", /TTFT p90 · measured/.test(t.label || ""), t.label);
   check("card: the TTFT prediction is the plan at Serving, not the check", /predicted at Serving/.test(t.noteHTML || "") && /<b>700 ms<\/b>/.test(t.noteHTML || "") &&
     !/1\.2/.test(t.noteHTML || ""), t.noteHTML);
-  check("card: the TPOT prediction is the plan at Serving, not the check", /predicted at Serving/.test(p.noteHTML || "") && /<b>11 ms<\/b>/.test(p.noteHTML || "") &&
+  check("card: the TPOT prediction is the plan at Serving, not the check", /predicted at Serving/.test(p.noteHTML || "") && /<b>10\.5 ms<\/b>/.test(p.noteHTML || "") &&
     !/<b>20 ms<\/b>/.test(p.noteHTML || ""), p.noteHTML);
   check("card: never names the check as the prediction", !/check/.test((t.noteHTML || "") + (p.noteHTML || "")), (t.noteHTML || "") + " | " + (p.noteHTML || ""));
   const pending = pvKpis(one, slo, {}, null, true, {});
