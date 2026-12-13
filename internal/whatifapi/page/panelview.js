@@ -1491,6 +1491,19 @@ function pvLockIcon(locked) {
     `<path d="${locked ? "M5.5 7V5a2.5 2.5 0 0 1 5 0v2" : "M5.5 7V5a2.5 2.5 0 0 1 4.9-.7"}"></path></svg>`;
 }
 
+// pvHitBand marks the hits measured on the hit slider's track: its
+// --blo and --bhi set through the element's style object, which the page's
+// Content-Security-Policy allows where an inline style attribute is
+// refused (TestPageLoadsNothingExternal). Set on every render, so the band
+// follows the window as it lands. No band, no mark.
+function pvHitBand(input, band) {
+  if (!input) return;
+  input.classList.toggle("hitband", !!band);
+  if (!band || !input.style || !input.style.setProperty) return;
+  input.style.setProperty("--blo", (100 * band.lo).toFixed(1) + "%");
+  input.style.setProperty("--bhi", (100 * band.hi).toFixed(1) + "%");
+}
+
 // pvSliderHTML is a tied slider's markup.
 function pvSliderHTML(s) {
   const D = PANEL_TIE_DEFS[s.k];
@@ -1500,7 +1513,7 @@ function pvSliderHTML(s) {
   return `<div class="srow${s.flash ? " flash" : ""}" data-row="${s.k}"><div class="srowhead"><label for="${s.id}">${esc(s.label)} <span class="muted">live ${esc(s.liveText)}</span></label>` +
     `<div class="srowval"><span class="sval${s.tone ? " " + s.tone : ""}">${esc(s.text)}</span><span class="muted tiny">${esc(s.unit)}</span>${lock}</div></div>` +
     `<input id="${s.id}" data-tie="${s.k}" type="range" min="${s.min}" max="${s.max}" step="${s.step}" value="${s.value}"` +
-    (s.band ? ` class="hitband" style="--blo:${(100 * s.band.lo).toFixed(1)}%;--bhi:${(100 * s.band.hi).toFixed(1)}%"` : "") + `>` +
+    (s.band ? ` class="hitband"` : "") + `>` +
     `<div class="snote${s.tone ? " " + s.tone : ""}">${esc(s.note || " ")}</div></div>`;
 }
 
@@ -2717,6 +2730,7 @@ function pvRenderSliders(wi) {
     note.textContent = s.note || " ";
     note.className = "snote" + (s.tone ? " " + s.tone : "");
     if (input.min !== String(s.min)) input.min = String(s.min);
+    pvHitBand(input, s.band);
     if (document.activeElement !== input || wi.anchorKey !== k) input.value = String(s.value);
     const lock = row.querySelector("button[data-lock]");
     if (lock) {

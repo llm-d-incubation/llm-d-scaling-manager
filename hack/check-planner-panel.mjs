@@ -2097,6 +2097,13 @@ await section("slider grid and hit range", async () => {
   const out = fn(ctx, "pvSliderView")(Object.assign({}, wi, {v: Object.assign({}, v, {h: 0.5})}), "h");
   check("hit slider: off the measured hits it says the TTFT is refused or extrapolated", out.off && /outside the hits measured/.test(out.note), out.note);
   check("hit slider: the band is drawn", /class="hitband"/.test(fn(ctx, "pvSliderHTML")(h) || ""));
+  // The page's CSP refuses an inline style attribute: the band's edges are
+  // set on the element's style object (pvHitBand), never in the markup.
+  check("hit slider: no inline style attribute in the markup", !/ style="/.test(fn(ctx, "pvSliderHTML")(h) || ""), fn(ctx, "pvSliderHTML")(h));
+  const props = {}, cls = new Set();
+  const inp = {classList: {toggle: (c, on) => { if (on) cls.add(c); else cls.delete(c); }}, style: {setProperty: (k, v) => { props[k] = v; }}};
+  fn(ctx, "pvHitBand")(inp, {lo: 0.917, hi: 0.957});
+  check("hit slider: the band's edges are set on the element", cls.has("hitband") && props["--blo"] === "91.7%" && props["--bhi"] === "95.7%", JSON.stringify(props));
   check("hit range: read off the window's buckets", JSON.stringify(fn(ctx, "pvHitRange")({traffic: [{lambda: 1, h: 0.93}, {lambda: 2, h: 0.95}, {lambda: 0, h: 0.1}]})) === "[0.93,0.95]");
 });
 
