@@ -988,12 +988,12 @@ func (f *answerFlags) prefillInputs(pf *pricedFleet, ps *learnreplay.PrefillStat
 		// not a reading, and the floor below stands.
 		p.Imbalance, p.ImbalanceAssumed, pf.in.ImbalanceSource = imbalanceAcross(ps, p.Replicas)
 		if p.ImbalanceAssumed {
-			pf.assume("f %s on %d pods (%s)", num(p.Imbalance), p.Replicas, pf.in.ImbalanceSource)
+			pf.assume("f %s on %d pods (%s)", shortNum(p.Imbalance), p.Replicas, pf.in.ImbalanceSource)
 		}
 	default:
 		p.Imbalance, p.ImbalanceAssumed, pf.in.ImbalanceSource = imbalanceAt(ps, p.Replicas)
 		if p.ImbalanceAssumed {
-			pf.assume("f %s on %d pods (none learned at that count)", num(p.Imbalance), p.Replicas)
+			pf.assume("f %s on %d pods (none learned at that count)", shortNum(p.Imbalance), p.Replicas)
 		}
 	}
 	pf.in.Imbalance = max(p.Imbalance, 1)
@@ -1003,7 +1003,7 @@ func (f *answerFlags) prefillInputs(pf *pricedFleet, ps *learnreplay.PrefillStat
 		p.ImbalanceUtilization = whatif.ImbalanceUtilizationAt(ps.Estimate, p.Replicas, p.VP)
 		if p.Replicas >= 2 && p.Imbalance > 1 {
 			pf.assume("f %s held to %.2f utilization, then falling to 1 at the pooled prefill knee (--load-aware-router)",
-				num(p.Imbalance), p.ImbalanceUtilization)
+				shortNum(p.Imbalance), p.ImbalanceUtilization)
 		}
 	}
 	if f.fLoadCurve && f.fixedImbalance == 0 {
@@ -1161,13 +1161,13 @@ func (f *answerFlags) prefillShape(pf *pricedFleet, ps *learnreplay.PrefillState
 		pf.assume("prompt cv %s (--assume-prompt-cv, read %s)", num(f.assumePromptCV), num(read))
 	case spread.Assumed:
 		pf.in.PromptCVSource = shapeAssumed
-		pf.assume("prompt cv %s (no computed-prompt histogram)", num(spread.CV))
+		pf.assume("prompt cv %s (no computed-prompt histogram)", shortNum(spread.CV))
 	case spread.Clamped:
 		pf.in.PromptCVSource = shapeClamped
-		pf.assume("prompt cv %s (the histogram reads past its last bound, or above it)", num(spread.CV))
+		pf.assume("prompt cv %s (the histogram reads past its last bound, or above it)", shortNum(spread.CV))
 	case spread.ClosedAt > 0:
 		pf.assume("prompt cv %s, an upper bound: the histogram's mass past its last bound held under the context window, %s tokens",
-			num(spread.CV), num(spread.ClosedAt))
+			shortNum(spread.CV), shortNum(spread.ClosedAt))
 	}
 
 	if pv != nil && pv.state.DecodeTTFT.TransferSeconds > 0 && ps.PromptTokens > 0 {
@@ -1458,12 +1458,12 @@ func (pf *pricedFleet) decodeTerm() {
 		pf.in.DecodeTermSource = shapeAssumed
 		pf.in.TransferSource = termHoldsTransfer
 		pf.assume("decode TTFT %.1f ms held from a quiet speculating row (%.2f tokens a step), slope %s on ITL per token above %.2f ms (no fit: %s)",
-			1000*t.Engine.Base, t.StepTokens, num(t.PerStep), 1000*t.FromITL, t.EngineRefused)
+			1000*t.Engine.Base, t.StepTokens, shortNum(t.PerStep), 1000*t.FromITL, t.EngineRefused)
 	case t.StepAssumed:
 		pf.in.DecodeTermSource = shapeAssumed
 		pf.in.TransferSource = termHoldsTransfer
 		pf.assume("decode TTFT %.1f ms held from a quiet row, slope %s on ITL above %.2f ms (no fit: %s)",
-			1000*t.Engine.Base, num(t.PerStep), 1000*t.FromITL, t.EngineRefused)
+			1000*t.Engine.Base, shortNum(t.PerStep), 1000*t.FromITL, t.EngineRefused)
 	default:
 		pf.in.TransferSource = termHoldsTransfer
 	}

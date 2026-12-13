@@ -421,7 +421,9 @@ any detector is full, so the panel prices the stricter one.
 your files give is the router code's own default (queue 5, KV 0.8, TTL 60s),
 labelled `default` and flagged `FlowControlThresholdsAssumed`, with the
 reason. The Inputs drawer and the answer's assumed line list every value
-with its source: `provided` for your files, `default` for an assumption.
+with its source: `provided` for your files, `default` for an assumption,
+and `default (... not set: the router's default ...)` for a value your
+router configuration leaves unset, such as a decode EPP with no token cap.
 
 **An example.** With no file, the answer's assumed line reads:
 

@@ -1672,6 +1672,27 @@ func byFillNote(r whatif.TPOTRatio) string {
 // num prints a ratio or fill with no trailing zeros.
 func num(x float64) string { return strconv.FormatFloat(x, 'f', -1, 64) }
 
+// shortNum is a learned figure as a sentence on the page says it: three
+// significant figures, never an exponent, no trailing zeros, and a figure
+// of 100 or more whole ("1.73", "28.2", "9040"). num keeps every digit,
+// which an assumed line read as "f 1.734712603781142"; a flag's value, as
+// the user typed it, stays num's.
+func shortNum(x float64) string {
+	if math.IsNaN(x) || math.IsInf(x, 0) {
+		return num(x)
+	}
+	a := math.Abs(x)
+	if a >= 100 || a == 0 {
+		return num(math.Round(x))
+	}
+	d := 2 - int(math.Floor(math.Log10(a)))
+	s := strconv.FormatFloat(x, 'f', d, 64)
+	if strings.Contains(s, ".") {
+		s = strings.TrimRight(strings.TrimRight(s, "0"), ".")
+	}
+	return s
+}
+
 // parsePercent reads a percentile given in percent ("90", "99.9") as a
 // fraction. Zero is no percentile at all, and an error; the library refuses
 // any other outside (0, 1).

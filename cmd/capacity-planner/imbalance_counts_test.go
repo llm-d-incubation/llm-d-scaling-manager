@@ -86,7 +86,7 @@ func TestTTFT_ImbalanceAcrossCountsNamesItsSource(t *testing.T) {
 	assert.InDelta(t, 1.104, on.fleet.Prefill.Imbalance, 0.001)
 	assert.True(t, on.fleet.Prefill.ImbalanceAssumed)
 	assert.Equal(t, "fitted from counts {2}", on.in.ImbalanceSource)
-	assert.Contains(t, on.in.Assumed, "f "+num(on.fleet.Prefill.Imbalance)+" on 3 pods (fitted from counts {2})")
+	assert.Contains(t, on.in.Assumed, "f "+shortNum(on.fleet.Prefill.Imbalance)+" on 3 pods (fitted from counts {2})")
 }
 
 // On a committed recording (the staircase, two prefill pods, f learned

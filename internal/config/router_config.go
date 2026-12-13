@@ -105,7 +105,7 @@ func ParseEPPConfig(data []byte, role string, source domain.ParamSource) (domain
 		return domain.EPPGate{}, fmt.Errorf("the EPP configuration's kind is %q, want %s", doc.Kind, eppConfigKind)
 	}
 	out := domain.EPPGate{Role: role}
-	unset := func(what string) string { return what + " not set: the router's default" }
+	unset := func(what string) string { return what + " " + domain.RouterDefaultUnset }
 	if !slices.Contains(doc.FeatureGates, "flowControl") {
 		out.Notes = append(out.Notes, "the flowControl feature gate is not on: the EPP holds no request before dispatch")
 	}

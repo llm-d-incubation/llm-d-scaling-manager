@@ -259,7 +259,9 @@ func (p Param[T]) Read() bool { return p.Known() && p.Source != ParamDefault }
 
 // SourceWords is p's source as the panel and the planner's assumption lines
 // name it: metric, cluster, provided, or "default (band)" with the note of a
-// read that failed.
+// read that failed. A value the configuration read leaves unset (its note
+// says RouterDefaultUnset) is the router's default, said as one: the decode
+// EPP that sets no maxTokenConcurrency read "token cap 1e+06, provided".
 func (p Param[T]) SourceWords() string {
 	switch p.Source {
 	case ParamUnknown:
@@ -270,8 +272,15 @@ func (p Param[T]) SourceWords() string {
 		}
 		return "default (band)"
 	}
+	if strings.Contains(p.Note, RouterDefaultUnset) {
+		return "default (" + p.Note + "; the " + string(p.Source) + " configuration sets none)"
+	}
 	return string(p.Source)
 }
+
+// RouterDefaultUnset is what the note of a parameter the router's
+// configuration leaves unset says: the value is the router's default.
+const RouterDefaultUnset = "not set: the router's default"
 
 // fill is p, or lower where p is unknown.
 func fill[T any](p, lower Param[T]) Param[T] {
