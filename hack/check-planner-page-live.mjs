@@ -18,10 +18,10 @@
 // Usage:
 //   node hack/check-planner-page-live.mjs --server http://127.0.0.1:18089 \
 //     [--out DIR] [--browser PATH] [--max-wait 1500] [--slow 60] [--no-whatif]
-// Exit 0 only with no deviation; the report is DIR/report.json and stdout.
 // --server is required: it names no default, so it never reaches a server
 // nobody asked it to. hack/check-planner-scenarios.sh checks its syntax
 // always, and runs it where PLANNER_PAGE_LIVE_SERVER names a server.
+// Exit 0 only with no deviation; the report is DIR/report.json and stdout.
 import {spawn} from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -93,7 +93,7 @@ async function idle(quiet = 6000, cap = maxWait) {
 
 // ---- deviations ----
 const devs = [];
-const dev = (cls, where, shows, want, rank) => devs.push({cls, where, shows: String(shows).slice(0, 400), want, rank: rank || 3});
+const dev = (cls, where, shows, want, rank) => { devs.push({cls, where, shows: String(shows).slice(0, 400), want, rank: rank || 3}); fs.writeFileSync(path.join(out, "deviations.json"), JSON.stringify(devs, null, 1)); };
 const ID_TEXT = `(()=>{document.querySelectorAll('#pm details').forEach(d=>d.open=true);const t=i=>{const e=document.getElementById(i);return e?(e.hidden?'':e.innerText):null};` +
   `return {all:t('pm'),kpis:t('pvkpis'),caveats:t('pvcaveats'),status:t('pvstatus'),banner:t('pvbanner'),ttft:t('pvlat-ttft'),tpot:t('pvlat-tpot'),` +
   `repP:t('pvrep-prefill'),repD:t('pvrep-decode'),grid:t('pvgrid'),cap:t('pvcap'),why:t('pvwhy'),chip:t('pvchip'),wiwait:t('pvwiwait'),wkpis:t('pvwkpis'),` +
@@ -174,6 +174,7 @@ if (settle < 0) dev("d", "Live", "requests still on the wire after " + (3 * slow
 const loadS = (Date.now() - T0) / 1000;
 if (loadS > 3 * slowS) dev("d", "Live (all sections)", `settled at ${loadS.toFixed(0)} s, ${api().filter(r => r.url === "/v1/plan").length} plans sent`, `under ${3 * slowS} s`, 2);
 
+const pvStat = s => s || "mean";
 const SLOS = [
   {tag: "default"},
   {tag: "ttft-p90-3s-tpot-mean-11ms", ttft: 3000, ts: "p90", tpot: 11, ps: "mean"},
@@ -202,12 +203,26 @@ for (const slo of SLOS) {
   if (/running → planned/.test(kp) && /replayed/.test(kp + (s.repD || ""))) dev("c", tag + " replica KPIs", (/[^\n]*→ \d+[^\n]*\n[^\n]*/.exec(kp) || [""])[0], "a replay labelled as one, never as the plan of a client that runs no autoscaler", 1);
   if (/running → planned/.test(kp) && /planner \(controller not on this source\)/.test(kp)) dev("c", tag + " replica KPIs", "\"running → planned\" on the planner's count: " + (/Decode replicas\n\d+\n→ \d+/.exec(kp) || [""])[0].replace(/\n/g, " "), "\"needed at the SLO\", not \"planned\": nothing plans on this source", 2);
   // (b) the KPI's measured TTFT against the target line's measured TTFT.
-  const day = await ev(`JSON.stringify((pv.day&&pv.day.buckets||[]).map(b=>({start:b.start,needed:b.needed,unmet:b.unmet&&b.unmet.reason,unmetRole:b.unmetRole,flags:b.flags,tpotFloor:b.tpotFloor})))`);
+  const day = await ev(`JSON.stringify((pv.day&&pv.day.buckets||[]).map(b=>({start:b.start,needed:b.needed,unmet:b.unmet&&b.unmet.reason,unmetFlags:b.unmet&&b.unmet.flags||[],unmetRole:b.unmetRole,flags:b.flags,tpotFloor:b.tpotFloor})))`);
   const buckets = JSON.parse(day || "[]");
-  const unans = buckets.filter(b => b.unmet || !b.needed);
+  const sum = JSON.parse(await ev(`JSON.stringify((pv.day&&pv.day.summary)||{})`) || "{}");
+  // A slot unmet under the TPOT floor is one the planner cannot size, not a
+  // slot left blank: it is accepted where the day plan's summary lists it
+  // (unreachable or unresolved) and the page says why in words. A count
+  // given as a bound there ("at least N") is a follow-up.
+  const listed = new Set([...(sum.unreachable || []), ...(sum.unresolved || [])]);
+  const worded = /not reachable by adding replicas|below the measured TPOT floor|cannot be resolved|cannot tell|within the measurement error of the lowest TPOT/i.test(s.all);
+  const unans = buckets.filter(b => (b.unmet || !b.needed) && !(b.unmet && listed.has(b.start) && worded));
   if (unans.length) dev("d", tag + " day plan", `${unans.length} of ${buckets.length} slots with no answer: ` + unans.map(b => b.start.slice(11, 16) + " " + (b.unmet || "none")).join(", "), "an answer, or a bound, in every slot", 1);
-  const floorTxt = (/[^\n]*(TPOT floor|lowest TPOT measured)[^\n]*/.exec(s.all) || [""])[0];
-  if (floorTxt && /p90|p95|p50/.test(slo.ps || "") && /not reachable by adding replicas/.test(s.all)) dev("e", tag + " day plan", floorTxt, "a percentile floor read from a coarse histogram bucket is an upper bound: say the percentile is not resolvable inside the bucket, not that it is unreachable", 1);
+  // A percentile TPOT refused as below the floor: the floor is mean x R_q, and R_q reads the
+  // histogram bucket at its upper edge, so it is an upper bound, never a floor (PAGE-AUDIT-9q #1).
+  // A slot the histogram cannot resolve (TPOTPercentileUnresolved) or one
+  // near the floor (TargetNearFloor) is said as such, not as unreachable.
+  const floored = buckets.filter(b => b.unmet === "TargetBelowFloor" && b.unmetRole === "decode" && !(b.unmetFlags || []).includes("TPOTPercentileUnresolved"));
+  if (floored.length && /p50|p90|p95|p99/.test(pvStat(slo.ps))) dev("e", tag + " day plan", `${floored.length} slot(s) refused TargetBelowFloor at TPOT ${slo.ps} ${slo.tpot} ms: ` + floored.map(b => b.start.slice(11, 16)).join(", "),
+    "a percentile floor read from a histogram bucket is an upper bound: say the percentile is not resolvable inside the bucket", 1);
+  const described = (s.all.match(/not reachable by adding replicas|below the measured TPOT floor/g) || []).length;
+  if (floored.length && !described) dev("d", tag + " day plan", `${floored.length} slot(s) refused with no words on the page`, "each refused slot says why", 1);
   const rows = await ev(TRUST);
   fs.writeFileSync(path.join(out, "trust-" + slo.tag + ".json"), JSON.stringify(rows, null, 1));
   const st = trustChecks(tag, rows);
@@ -228,9 +243,12 @@ for (const slo of SLOS) {
   // At the live point the What-if must reproduce the Live tab's figure at
   // the same fleet: the grid's "provided" row.
   const same = await ev(`(()=>{const g=pv.grid&&pv.grid.rows?pv.grid.rows.find(r=>r.cand.labels.includes('provided')&&r.plan):null;const a=(p,k)=>{const f=p?pvAtRate(p,k):null;return f?panelFigValue(f.figure||f):null};
-    return {wi:{ttft:a(pv.plan,'ttft'),tpot:a(pv.plan,'tpot'),fleet:pv.wi&&pv.wi.fleet,rate:pv.wi&&pv.wi.v.lambda}, grid:g?{ttft:a(g.plan,'ttft'),tpot:a(g.plan,'tpot'),fleet:g.cand.fleet}:null}})()`);
+    return {wi:{ttft:a(pv.plan,'ttft'),tpot:a(pv.plan,'tpot'),fleet:pv.wi&&pv.wi.fleet,rate:pv.wi&&pv.wi.v.lambda}, grid:g?{ttft:a(g.plan,'ttft'),tpot:a(g.plan,'tpot'),fleet:g.cand.fleet,rate:pv.grid.rate}:null}})()`);
   report.whatif[slo.tag] = {start: same, ms: wiMs};
-  if (same && same.grid && same.wi.ttft != null) {
+  const twoRates = same && same.grid && same.grid.rate > 0 && Math.abs(same.grid.rate - same.wi.rate) > 0.005 * same.grid.rate;
+  if (twoRates && !/the Live tab prices the rate the day plan sized it for/.test(ws0.all || ""))
+    dev("b", "what-if " + slo.tag + " vs Live grid", `What-if at ${same.wi.rate} r/s, the Live grid at ${same.grid.rate} r/s, with no word on the page`, "one rate, or the page says why they differ", 1);
+  if (same && same.grid && same.wi.ttft != null && !twoRates) {
     for (const k of ["ttft", "tpot"]) if (same.grid[k] != null && Math.abs(same.wi[k] - same.grid[k]) > 0.02 * same.grid[k])
       dev("b", "what-if " + slo.tag + " vs Live grid", `${k} ${same.wi[k]} on What-if vs ${same.grid[k]} on the Live grid, same fleet ${JSON.stringify(same.wi.fleet)}`, "one figure for one fleet on every tab", 1);
   }
@@ -267,6 +285,7 @@ async function sweep() {
       const stale = r.req !== lastPlanBody();
       const row = {ctrl: c.id, set: v, ms: w < 0 ? -1 : ms, ttft: r.ttft, tpot: r.tpot, kpis: r.kpis.slice(0, 300), need: r.need.slice(0, 200), status: r.status.slice(0, 200), stale, v: r.v, fleet: r.fleet};
       res.push(row);
+      fs.writeFileSync(path.join(out, "sweep.json"), JSON.stringify(res, null, 1));
       const where = `what-if ${c.id}=${v}`;
       if (w < 0) dev("w", where, "still pricing after 120 s", "re-priced", 1);
       else if (ms > slowS * 1000) dev("w", where, `re-priced in ${(ms / 1000).toFixed(0)} s`, `under ${slowS} s`, 3);
@@ -304,9 +323,17 @@ function direction(id, a, b) {
   const bad = [];
   if (id === "pvrd" && up(a.tpot, b.tpot)) bad.push("more decode raised TPOT");
   if (id === "pvrp" && up(a.ttft, b.ttft)) bad.push("more prefill raised TTFT");
-  if (moved("lambda") > 0 && b.fleet.decode === a.fleet.decode && (dn(a.ttft, b.ttft) || dn(a.tpot, b.tpot))) bad.push("more rate lowered a latency");
+  const sat = r => /Predicted TTFT [^|]*\| saturated/.test(r.kpis || "");
+  if (moved("lambda") > 0 && b.fleet.decode === a.fleet.decode && !sat(b) && (dn(a.ttft, b.ttft) || dn(a.tpot, b.tpot))) bad.push("more rate lowered a latency");
   if (id === "pvs-h" && moved("h") > 0 && moved("I") === 0 && up(a.ttft, b.ttft)) bad.push("more hit raised TTFT");
   if (id === "pvs-O" && moved("O") > 0 && moved("lambda") === 0 && dn(a.tpot, b.tpot)) bad.push("longer output lowered TPOT");
+  // More uncached input a request (I up at the same hit, or U up at the
+  // same rate) never lowers TTFT.
+  if ((id === "pvs-I" || id === "pvs-U") && moved("lambda") === 0 && b.v.I * (1 - b.v.h) > a.v.I * (1 - a.v.h) * 1.005 && dn(a.ttft, b.ttft)) bad.push("more uncached input lowered TTFT");
+  // A figure that disappears (null) where the one before had a value, with
+  // no word on the page, is checked by textChecks; here: a value that
+  // stays fixed across a 2x move is a bound, not a prediction.
+  if (a.ttft != null && a.ttft === b.ttft && Math.abs(moved("lambda")) + Math.abs(moved("I")) > 0 && b.v.lambda * b.v.I > 1.5 * a.v.lambda * a.v.I) bad.push("TTFT did not move across a 1.5x load move (a bound shown as a figure)");
   for (const w of bad) dev("w", `what-if ${id} ${a.set} -> ${b.set}`, `${w}: TTFT ${a.ttft} -> ${b.ttft}, TPOT ${a.tpot} -> ${b.tpot}`, "the direction the physics gives", 2);
 }
 
