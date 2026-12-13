@@ -63,7 +63,9 @@ const (
 	TPOTBucketTooWide Reason = "TPOTBucketTooWide"
 	// TargetBelowFloor is a target below what any number of replicas
 	// reaches: the line's ITL at the bottom of the band, times R_q, already
-	// meets or exceeds it.
+	// meets or exceeds it. A mean TPOT target under the lowest TPOT the
+	// replicas were measured at by more than the line's own error is
+	// refused so too (TPOTFloorUnreachable).
 	TargetBelowFloor Reason = "TargetBelowFloor"
 	// TargetNearFloor is a TPOT target above the floor by no more than the
 	// line's own error against the readings it rests on (Decode.FloorError):
@@ -229,15 +231,13 @@ const (
 	// on, N/(N+1) of this one's, falls a little further than the fleet's
 	// does; Basis.Floor is that floor.
 	AtTPOTFloor Flag = "AtTPOTFloor"
-	// TargetWithinFloorError is a rate at a TPOT target under the measured
-	// floor, the floor at the fewest sequences the floor's readings ran
-	// (BelowBand.LeastSequences), by no more than the line's own error
-	// (Decode.FloorError) times R_q. The two cannot be told apart. The rate
-	// is read at a fill between the floor's, at the floor, and the one the
-	// floor extended below the counts it saw prices at the error's far edge
-	// (RateForTPOT), so the TPOT priced at it is over the target, by at most
-	// the error: the target is not met as priced. Basis.Floor is the
-	// measured floor.
+	// TargetWithinFloorError is a rate at a TPOT target under the floor at
+	// the fewest sequences the floor's readings ran
+	// (BelowBand.LeastSequences) by no more than the line's own error
+	// (Decode.FloorError): the target is met, within that error, at the
+	// floor, and the rate is the most the floor at those counts carries,
+	// not one read below every count the floor saw. The TPOT at that rate
+	// is the floor, above the target by at most the error.
 	TargetWithinFloorError Flag = "TargetWithinFloorError"
 	// AssumedShape is an answer priced at a prompt or output length the
 	// caller assumed rather than the one the fleet measured.

@@ -37,13 +37,15 @@ func measuredFloorCycle(t *testing.T, target time.Duration) *cycle {
 
 // The controller prices a TPOT target within the line's error under the
 // floor measured by count as the planner does, through the same
-// whatif.RateForTPOT: between the floor's price and the price of the floor
-// extended below the counts it saw at the error's far edge (10.70 ms),
-// tighter targets pricing less, never held on the k1/k2 path. A target
-// past the error, by the floor extended to no sequences (10.5 ms), is held
-// there as before. The negative control is the parent, 8fdd01aab: every
-// target in the error priced the floor's own capacity.
-func TestDecodeAtPlannerFill_ATargetWithinTheFloorsErrorIsPricedBetween(t *testing.T) {
+// whatif.RateForTPOT: every target from the floor down to the error's far
+// edge (11.0, 10.85, 10.70 ms) at one price, the floor's own count's,
+// never held on the k1/k2 path. A target past that edge (10.69 ms,
+// 10.5 ms) is refused as not reachable by adding replicas: the fill
+// prices nothing, and the k1/k2 path stands. The negative control is the
+// parent, 22d7b7658: tighter targets in the error priced less (a fill
+// between the floor's and the extrapolation's), and 10.69 ms priced off
+// the extrapolation.
+func TestDecodeAtPlannerFill_ATargetWithinTheFloorsErrorIsPricedAtTheFloor(t *testing.T) {
 	rm := fillGateRowAt(0.2)
 	price := func(us int) plannerFillPrice {
 		t.Helper()
@@ -52,14 +54,17 @@ func TestDecodeAtPlannerFill_ATargetWithinTheFloorsErrorIsPricedBetween(t *testi
 	floor := price(11130)
 	require.Empty(t, floor.heldBy, "premise: the floor itself is priced")
 	require.Positive(t, floor.capacity, "premise: the floor itself is priced")
-	prev := floor
-	for _, us := range []int{11000, 10850, 10700} {
+	at := price(11000)
+	require.Empty(t, at.heldBy, "11 ms: priced, not held on the k1/k2 path")
+	assert.InEpsilon(t, floor.capacity, at.capacity, 0.01, "11 ms: the floor's count, within 1% of 11.13 ms's price")
+	assert.LessOrEqual(t, at.capacity, floor.capacity, "11 ms: no more than 11.13 ms's price")
+	for _, us := range []int{10850, 10700} {
 		got := price(us)
 		require.Empty(t, got.heldBy, "%d us: priced, not held on the k1/k2 path", us)
-		assert.Less(t, got.capacity, prev.capacity, "%d us: under the looser target's price", us)
-		prev = got
+		assert.Equal(t, at.capacity, got.capacity, "%d us: the same price as 11 ms, the floor's", us)
 	}
-	assert.Positive(t, prev.capacity, "10.70 ms: the extended floor's price")
-	assert.NotEmpty(t, price(10500).heldBy, "10.5 ms is within the error of the floor at no sequences: held")
+	for _, us := range []int{10690, 10500} {
+		assert.Zero(t, price(us).capacity, "%d us is under the floor by more than the line's error: the fill prices nothing", us)
+	}
 	assert.GreaterOrEqual(t, price(12000).capacity, floor.capacity, "12 ms clears the floor: at least the floor's price")
 }

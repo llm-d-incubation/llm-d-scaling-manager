@@ -38,14 +38,8 @@ func (d Decode) nearFloor(t, least float64, r TPOTRatio) *Unanswerable {
 // read below the counts.
 //
 // Under those sequences the floor by count is extrapolated
-// (ExtrapolatedBelowFloor): no reading ran a replica that light. A target
-// under this floor by no more than the line's own error is answered
-// between it and that extrapolation (withinFloorError); one under it by
-// more is read off the extrapolation, as every figure below those counts
-// is. On a live P/D bucket the floor was 11.12 ms from 3.02 sequences a
-// replica and the line's error 0.42 ms; another fleet's recording measured
-// a decode count past the floor's meeting a target under it, which the
-// extrapolation priced and the floor alone did not.
+// (ExtrapolatedBelowFloor): no reading ran a replica that light. A mean
+// TPOT target is read against this floor and its edge (floorWindow).
 func (d Decode) measuredFloor(r TPOTRatio) (floor, rq float64, ok bool) {
 	least := d.BelowBand.LeastSequences
 	if !d.BelowBand.Read || !(least > 0) || !Finite(least) || !readsFloor(d.Tier, d.Line, d.BelowBand.LeastITL) {
@@ -71,38 +65,70 @@ func (d Decode) measuredFloor(r TPOTRatio) (floor, rq float64, ok bool) {
 	return floor, rq, true
 }
 
-// withinFloorError is the fill a mean TPOT target t is answered at where it
-// is under the measured floor (measuredFloor) by no more than the line's
-// own error times R_q there, e: ok false for any other target.
+// TPOTFloorUnreachable is the words a TPOT target under the measured floor
+// by more than the line's own error is refused with (belowMeasuredFloor):
+// no reading ran a replica at a lower TPOT, and more decode replicas do
+// not lower it.
+const TPOTFloorUnreachable = "target below the measured TPOT floor: not reachable by adding replicas"
+
+// floorWindow is the one floor RateForTPOT reads a mean TPOT target
+// against: the measured floor (measuredFloor), and its edge, that floor
+// less the line's own error (Decode.FloorError) times R_q there. ok is
+// false where no floor was measured or no error read. A target in
+// [edge, floor) is answered at the floor (atFloorWithinError); one under
+// the edge is refused (belowMeasuredFloor). Both read this one edge, so
+// no target between them is answered off the floor extended below the
+// counts it saw: on a live P/D bucket (floor 11.12 ms, edge 10.70 ms)
+// that read asked 22 decode at 10.69 ms where 10.70 ms asked 11, and
+// refused at 10.68 ms.
+func (d Decode) floorWindow(r TPOTRatio) (floor, edge float64, ok bool) {
+	if !(d.FloorError > 0) || !Finite(d.FloorError) {
+		return 0, 0, false
+	}
+	floor, rq, ok := d.measuredFloor(r)
+	if !ok {
+		return 0, 0, false
+	}
+	return floor, floor - d.FloorError*rq, true
+}
+
+// belowMeasuredFloor is RateForTPOT's refusal of a target t under the
+// floor's edge (floorWindow): TargetBelowFloor, in plain words
+// (TPOTFloorUnreachable); nil where t is at or over the edge, or no floor
+// was measured.
+func (d Decode) belowMeasuredFloor(t float64, r TPOTRatio) *Unanswerable {
+	floor, edge, ok := d.floorWindow(r)
+	if !ok || !(t < edge) {
+		return nil
+	}
+	u := refuse(TargetBelowFloor, fmt.Sprintf("%s (target %.4g ms; the lowest TPOT measured is %.4g ms, and the line's own error %.3g ms)",
+		TPOTFloorUnreachable, 1000*t, 1000*floor, 1000*(floor-edge)))
+	return &u
+}
+
+// atFloorWithinError is the fill RateForTPOT answers a target t at, and
+// whether the global R_q stood in there, where t is under the measured
+// floor and at or over its edge (floorWindow) and the fill t sets, k, is
+// read below every count the floor saw (ExtrapolatedBelowFloor): the most
+// fill the floor holds, the highest whose TPOT (tpotRead) is no more than
+// it. The answer is the floor's own count, flagged TargetWithinFloorError:
+// the target and the floor cannot be told apart, and nothing measured
+// says more decode lower the TPOT. ok is false wherever k stands.
 //
-// The fill moves geometrically in t from the floor's fill, at the floor, to
-// the fill the floor extended below the counts it saw prices at floor - e
-// (fillForTPOTRead), at that edge: each step the target tightens grows the
-// decode it needs by the same factor, so no step near the edge is larger
-// than another of its size. Past the edge a target is read off that
-// extended floor, so the decode a target needs is continuous across the
-// floor and the edge: answered at the floor alone, it held the floor's
-// count to the edge and then doubled (11 decode at 10.70 ms, 22 at 10.69 ms
-// on a live P/D bucket). Where the edge is refused (nearFloor, or at or
-// under tpotRead(0)) the fill stays the floor's: the targets past it are
-// refused too. The TPOT priced is over t: the caller flags it.
-func (d Decode) withinFloorError(t float64, r TPOTRatio) (fill float64, global, ok bool) {
-	floor, rq, measured := d.measuredFloor(r)
-	if !measured || !(t < floor) || !(d.FloorError > 0) || !Finite(d.FloorError) {
+// On a live P/D bucket the floor was 11.12 ms from 3.02 sequences a
+// replica and the line's error 0.42 ms. Read below those counts, 11 ms
+// needed 22 decode; read between the floor and that extrapolation, 14,
+// which the forward read priced at 11.12 ms as it priced 12 to 21. At the
+// floor it needs 11, which the forward read prices at 11.07 ms, under
+// every smaller count's.
+func (d Decode) atFloorWithinError(t, k float64, r TPOTRatio) (fill float64, global, ok bool) {
+	floor, edge, measured := d.floorWindow(r)
+	if !measured || !(t < floor) || t < edge {
 		return 0, false, false
 	}
-	e := d.FloorError * rq
-	if !(floor-t <= e) {
+	if _, ext := d.readFill(k); !ext {
 		return 0, false, false
 	}
-	top, global := d.fillForTPOTRead(math.Nextafter(floor, math.Inf(1)), r)
-	edge := floor - e
-	if least := d.tpotRead(0, r); !(least < edge) || d.nearFloor(edge, least, r) != nil {
-		return top, global, true
-	}
-	far, _ := d.fillForTPOTRead(edge, r)
-	if !(far > 0) || !(far < top) {
-		return top, global, true
-	}
-	return top * math.Pow(far/top, (floor-t)/e), global, true
+	fill, global = d.fillForTPOTRead(math.Nextafter(floor, math.Inf(1)), r)
+	return fill, global, true
 }
