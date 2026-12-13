@@ -731,6 +731,9 @@ function pvKpis(live, slo, ctx, grid, hasPrefill, atFigs) {
     if (panelSaturatedAt(prow.plan, rate)) {
       cards.push({label: "Headroom", value: "saturated", unit: "", tone: "bad",
         note: "the fleet serving is saturated at " + rateWords + ": decode cannot keep up, so no TPOT holds there" + context.after});
+    } else if (panelPastMeasuredAt(prow.plan, rate)) {
+      cards.push({label: "Headroom", value: "past the measured range", unit: "", tone: "bad",
+        note: "the fleet serving at " + rateWords + " is " + PANEL_PAST_MEASURED_WORDS + context.after});
     } else if (none) {
       cards.push({label: "Headroom", value: "no figure", unit: "", note: none + context.after});
     } else if (L.value != null) {
@@ -1376,12 +1379,22 @@ function pvWiKpis(plan, slo, wi, size, ctx) {
   // live rate). A figure that is only a lower bound under the target cannot
   // be said to meet it, so it is not green either.
   const saturated = panelSaturatedAt(plan, wi.v.lambda);
+  // Past the measured range is not saturation: the line still carries the
+  // rate, read past its data, so the figure is given with its band and
+  // said to be past what was measured (panelPastMeasuredAt).
+  const pastMeasured = panelPastMeasuredAt(plan, wi.v.lambda);
   const lat = (label, p, T) => {
     if (!p) return {label, value: "-", note: "no objective asked"};
     const t = panelFigureText(p);
     if (saturated) {
       return {label, value: "saturated", unit: "", tone: "bad",
         note: "saturated at " + panelNum(wi.v.lambda, "r/s") + " r/s: decode cannot keep up at this count, so no latency holds there (target " + panelSec(T) + ")"};
+    }
+    if (pastMeasured && p.value != null && isFinite(p.value)) {
+      return {label, value: t.value, tone: p.value <= T ? "" : "bad",
+        noteHTML: `target ${esc(panelSec(T))}` + (t.band ? ` · <span class="pband">${esc(t.band)}</span>` : "") +
+          ` <span class="psrc"${t.why ? ` title="${esc(t.why)}"` : ""}>${esc(t.chip)}</span>` +
+          `<span class="pwhy">${esc("at " + panelNum(wi.v.lambda, "r/s") + " r/s, " + PANEL_PAST_MEASURED_WORDS)}</span>`};
     }
     const ok = p.value != null && isFinite(p.value) && p.value <= T;
     const atLeast = p.bound === "atLeast" || p.bound === "≥";
@@ -1400,6 +1413,9 @@ function pvWiKpis(plan, slo, wi, size, ctx) {
   if (panelSaturatedAt(plan, wi.v.lambda)) {
     cards.push({label: "Headroom", value: "saturated", tone: "bad",
       note: "saturated at " + panelNum(wi.v.lambda, "r/s") + " r/s: decode cannot keep up at this count, so no TPOT holds there"});
+  } else if (pastMeasured) {
+    cards.push({label: "Headroom", value: "past the measured range", tone: "bad",
+      note: "at " + panelNum(wi.v.lambda, "r/s") + " r/s, " + PANEL_PAST_MEASURED_WORDS});
   } else if (none) {
     cards.push({label: "Headroom", value: "no figure", note: none});
   } else if (L.value != null) {

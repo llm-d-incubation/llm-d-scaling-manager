@@ -229,6 +229,13 @@ const (
 	// floor would have held the figure up: one the ITL line reads above it is
 	// not flagged.
 	ExtrapolatedBelowFloor Flag = "ExtrapolatedBelowFloor"
+	// PastMeasuredSequences is a TPOT priced at a rate that puts more
+	// sequences on each decode replica than the most any ran, times the
+	// band of the line it is priced on (Decode.Measured): the line read
+	// past its data, an estimate with the line's band. The rate itself is
+	// refused (PastMeasuredFlags), so no count is sized there. It is the
+	// edge of the data, not saturation: nothing queues there.
+	PastMeasuredSequences Flag = "PastMeasuredSequences"
 	// AtTPOTFloor is informational: a TPOT held to the floor below the band
 	// at a load where that floor does not move with the decode count (the
 	// floor by count read past the most sequences its readings ran, or no

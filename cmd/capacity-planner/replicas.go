@@ -383,7 +383,17 @@ func tpotRow(b *strings.Builder, label string, r whatif.Result, basis string) {
 		if v.Band != nil {
 			band = fmt.Sprintf("[%.2f .. %.2f]", 1000*v.Band.Lo, 1000*v.Band.Hi)
 		}
-		row(b, label, fmt.Sprintf("%.2f ms", 1000*v.Value), band, basis)
+		// Past the knee the figure is a lower bound (LatencyAtLeast), and
+		// the row says so; past the measured sequences it is the line's
+		// own, read past its data.
+		value := fmt.Sprintf("%.2f ms", 1000*v.Value)
+		if slices.Contains(v.Flags, whatif.LatencyAtLeast) {
+			value = "at least " + value
+		}
+		if slices.Contains(v.Flags, whatif.PastMeasuredSequences) {
+			basis = "past the measured range; " + basis
+		}
+		row(b, label, value, band, basis)
 	case whatif.Unanswerable:
 		fmt.Fprintf(b, "%-16s%s\n", label, refusedText(v))
 	}

@@ -137,7 +137,7 @@ func ContractTriggers(flags []Flag) []ContractFlag {
 			continue
 		}
 		switch f {
-		case ExtrapolatedFill, ExtrapolatedBelowFloor, BelowFittedBand, AnsweredRefusal, AtLeastFromKnee, SLOUnmetAtMax:
+		case ExtrapolatedFill, ExtrapolatedBelowFloor, PastMeasuredSequences, BelowFittedBand, AnsweredRefusal, AtLeastFromKnee, SLOUnmetAtMax:
 			add(ContractExtrapolated)
 		case DecodeClassPrior, DecodeFallbackLine, BorrowedLine, AssumedShape, AssumedTPOTRatio, NothingKnown:
 			add(ContractPriorOnly)

@@ -1569,12 +1569,36 @@ const PANEL_GRID_SETTLED = "settled";
 // saturated (RefusedSaturated). No TPOT holds there, so a limit or a
 // headroom percentage read as a plain number would be a figure that is not
 // there; the page says "saturated" instead.
+//
+// A figure past the measured ceiling (PastMeasuredSequences) is refused as
+// saturated too, but nothing queues there: the line still carries the
+// rate, read past its data. It is not saturation (panelPastMeasuredAt).
 function panelSaturatedAt(plan, rate) {
+  const flagged = f => (f && f.flags) || [];
+  return panelTPOTAtOrUnder(plan, rate, f => flagged(f).includes("RefusedSaturated") && !flagged(f).includes("PastMeasuredSequences"));
+}
+
+// panelPastMeasuredAt says plan's decode is past the measured range at
+// rate, and not saturated (panelSaturatedAt): the TPOT at the rate, or a
+// point of its curve at or under it, puts more sequences on each decode
+// replica than any was measured to run, times its line's band
+// (PastMeasuredSequences). The figure is the line read past its data,
+// with the line's band: an answer, never "decode cannot keep up".
+function panelPastMeasuredAt(plan, rate) {
+  return !panelSaturatedAt(plan, rate) && panelTPOTAtOrUnder(plan, rate, f => !!(f && (f.flags || []).includes("PastMeasuredSequences")));
+}
+
+// PANEL_PAST_MEASURED_WORDS say what a figure past the measured range is.
+const PANEL_PAST_MEASURED_WORDS = "past the measured range: each decode replica would run more sequences than any was measured to run, " +
+  "so this is the line read past its data, within its band, and no count is sized there";
+
+// panelTPOTAtOrUnder says the TPOT at rate, or a point of plan's TPOT
+// curve at or under rate, is a figure pick says yes to.
+function panelTPOTAtOrUnder(plan, rate, pick) {
   const tp = plan && plan.tpot;
   if (!tp || !(rate > 0)) return false;
-  const sat = f => !!(f && (f.flags || []).includes("RefusedSaturated"));
-  if (tp.atRate && sat(tp.atRate.figure)) return true;
-  return (tp.curve || []).some(p => p && p.rate <= rate * (1 + 1e-9) && sat(p.figure));
+  if (tp.atRate && pick(tp.atRate.figure)) return true;
+  return (tp.curve || []).some(p => p && p.rate <= rate * (1 + 1e-9) && pick(p.figure));
 }
 
 // panelGridRow is one candidate fleet's row from its plan at the rate:
@@ -1595,6 +1619,10 @@ function panelGridRow(cand, plan, rate, ctx) {
   if (panelSaturatedAt(plan, rate)) {
     return {cand, ttft, tpot, max: null, maxText: "saturated", limit: L, saturated: true,
       verdict: "saturated at " + panelNum(rate, "r/s") + " r/s: decode cannot keep up, so no TPOT holds there" + on, meets};
+  }
+  if (panelPastMeasuredAt(plan, rate)) {
+    return {cand, ttft, tpot, max: null, maxText: "past the measured range", limit: L, pastMeasured: true,
+      verdict: "at " + panelNum(rate, "r/s") + " r/s, " + PANEL_PAST_MEASURED_WORDS + on, meets};
   }
   if (L.value == null) verdict = "no figure: " + L.note;
   else if (L.bound === "atMost" && L.value >= rate) verdict = "not known: at most " + panelNum(L.value, "r/s") + " r/s" + on;

@@ -497,6 +497,7 @@ PROPSEED
 PSSlotsExceeded
 Passive
 PastLowerBoundKnee
+PastMeasuredSequences
 Pending
 Physical
 PinnedDefaultB

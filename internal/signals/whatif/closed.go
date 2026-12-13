@@ -1337,9 +1337,11 @@ type DecodeSLO struct {
 // At a rate at or past the knee, or one no fill carries, Rate is refused
 // Saturated and the TPOTs are answered at the saturation fill
 // (saturationFill), flagged PastKneeFlags: the forward never refuses. A rate
-// past the measured ceiling (ceilingKnee) is refused and answered the same
-// way, at the ceiling's fill; the operating point at a headroom is held to
-// the ceiling, not to headroom times it.
+// past the measured ceiling (ceilingKnee) is refused; under the knee its
+// TPOTs are the line's at the rate's own fill (PastMeasuredFlags), past it
+// they are read as past the knee, at no fill under the one the rate needs,
+// so more rate never shows a shorter TPOT. The operating point at a
+// headroom is held to the ceiling, not to headroom times it.
 func SLOAtReplicas(d Decode, q ReplicasQuery) DecodeSLO {
 	// every refuses each asked-for field with u.
 	every := func(out DecodeSLO, u Unanswerable) DecodeSLO {
@@ -1382,15 +1384,27 @@ func SLOAtReplicas(d Decode, q ReplicasQuery) DecodeSLO {
 		rate, rateBy = ck, []Bound{BoundMeasuredSequences}
 	}
 	res := d.fillAtRate(rate)
+	// beyond is the refusal of a rate past the measured ceiling that the
+	// line still carries, under the knee: an edge of the data, not
+	// saturation. The rate stays refused, so no count is sized there, and
+	// the TPOTs are the line's own at the rate's fill, flagged
+	// PastMeasuredSequences (PastMeasuredFlags), the answer the line gives
+	// past what was measured, with its band.
+	var beyond *Unanswerable
 	switch {
 	case atCeiling:
 		res = Answer{Value: ckFill}
 	case capped && rate > ck:
-		res = pastCeiling(rate, ck)
+		if _, carried := res.(Answer); carried {
+			u := pastMeasured(rate, ck)
+			beyond = &u
+		} else {
+			res = pastCeiling(rate, ck)
+		}
 	}
 	var k float64
-	// past is the flags of a TPOT priced past the knee (PastKneeFlags), nil
-	// under it.
+	// past is the flags of a TPOT priced past the knee (PastKneeFlags), or
+	// past the measured ceiling (PastMeasuredFlags), nil under both.
 	var past []Flag
 	// Every figure at the rate carries the loop's condition there, its own
 	// copy; it moves none of them. Past the knee there is none.
@@ -1399,6 +1413,9 @@ func SLOAtReplicas(d Decode, q ReplicasQuery) DecodeSLO {
 	case Answer:
 		k = v.Value
 		out.Rate = Answer{Value: rate, Flags: v.Flags, Basis: Basis{Fill: k, KneeRate: knee, BoundBy: rateBy, Tier: d.Tier, Kappa: kappa()}}
+		if beyond != nil {
+			out.Rate, past = *beyond, PastMeasuredFlags()
+		}
 	case Unanswerable:
 		if v.Reason != Saturated {
 			return every(out, v)
@@ -1407,9 +1424,12 @@ func SLOAtReplicas(d Decode, q ReplicasQuery) DecodeSLO {
 		// is not carried and stays refused, and the TPOTs are the ones the
 		// replica runs at saturation, its batch held at the slots.
 		out.Rate = v
+		// Read at the fill the rate needs, never under it: the ceiling's
+		// fill is under the saturation fill, and reading there showed more
+		// load as a shorter TPOT. A lower bound, flagged LatencyAtLeast.
 		k, past = d.saturationFill(), PastKneeFlags()
 		if capped && rate > ck {
-			k = ckFill
+			k = max(k, ckFill)
 		}
 		kappa = func() *float64 { return nil }
 	}
@@ -1442,6 +1462,19 @@ func SLOAtReplicas(d Decode, q ReplicasQuery) DecodeSLO {
 // which the answer contract reads as infeasible (ContractTriggers).
 func PastKneeFlags() []Flag {
 	return []Flag{LatencyAtLeast, AnsweredRefusal, RefusedReason(Saturated)}
+}
+
+// PastMeasuredFlags is the flags of a TPOT question 2 prices at a rate the
+// line carries past the measured ceiling (Decode.Measured, SLOAtReplicas):
+// PastMeasuredSequences, since each replica runs more sequences than any
+// measured times the line's band, and the line is read past its data; and
+// AnsweredRefusal with Refused<Saturated>, the refusal of the rate it
+// stands beside, so no count is sized there (ContractTriggers reads it as
+// infeasible, PastKnee as not carried). Not LatencyAtLeast: the figure is
+// the line's own at the rate's fill, an estimate with the line's band, not
+// a lower bound.
+func PastMeasuredFlags() []Flag {
+	return []Flag{PastMeasuredSequences, AnsweredRefusal, RefusedReason(Saturated)}
 }
 
 // PastKnee reports whether r is a figure at a rate the replicas do not

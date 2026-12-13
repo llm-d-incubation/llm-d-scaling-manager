@@ -1978,6 +1978,29 @@ await section("what-if newest wins", async () => {
   check("edge: no NaN anywhere on the cards", !/NaN|undefined/.test(allText), (allText.match(/.{40}(NaN|undefined).{40}/) || [""])[0]);
 });
 
+// 9x item 3. At a rate past the most sequences measured (the decode
+// ceiling, PastMeasuredSequences) the line still carries the rate: the
+// page gives the TPOT with its band and says it is past the measured
+// range, never "decode cannot keep up", which is saturation.
+await section("past the measured sequences on the What-if", async () => {
+  const est = {value: 0.0124, unit: "s", source: "decode-class-prior", band: {lo: 0.0124 / 1.152, hi: 0.0124 * 1.152, factor: 1.152, spread: 0.152}};
+  const fig = {value: 0.0124, flags: ["DecodeClassPrior", "PastMeasuredSequences", "AnsweredRefusal", "RefusedSaturated"], estimate: est};
+  const plan = {ttft: {statistic: "p90", line: {curve: [], atRate: {figure: {value: 1.2}}}},
+    tpot: {statistic: "mean", curve: [{rate: 15.7, figure: fig}], atRate: {figure: fig}}, limits: {fleet: {value: 9.3, binding: ["decode"]}}};
+  const wi = {v: {lambda: 15.7, I: 20000, h: 0, O: 1907}, fleet: {prefill: 5, decode: 10}};
+  const cards = fn(ctx, "pvWiKpis")(plan, {ttftStat: "p90", ttftT: 3, tpotStat: "mean", tpotT: 0.011}, wi, null, {}) || [];
+  const txt = c => String((c && (c.noteHTML != null ? c.noteHTML : c.note)) || "").replace(/<[^>]*>/g, "");
+  const tp = cards.find(c => /Predicted TPOT/.test(c.label)) || {}, head = cards.find(c => c.label === "Headroom") || {};
+  const all = cards.map(c => c.value + " " + txt(c)).join(" | ");
+  check("past measured: no card says decode cannot keep up", !/cannot keep up/.test(all) && !/saturated/.test(all), all);
+  check("past measured: the TPOT card gives the figure, not 'saturated'", /12\.4 ms/.test(String(tp.value)), JSON.stringify(tp));
+  check("past measured: the TPOT card carries a band", /%/.test(txt(tp)), txt(tp));
+  check("past measured: the TPOT card says past the measured range", /past the measured range/.test(txt(tp)), txt(tp));
+  check("past measured: Headroom says past the measured range", /past the measured range/.test(String(head.value) + " " + txt(head)), JSON.stringify(head));
+  check("past measured: panelSaturatedAt is false, panelPastMeasuredAt true",
+    fn(ctx, "panelSaturatedAt")(plan, 15.7) === false && fn(ctx, "panelPastMeasuredAt")(plan, 15.7) === true, "");
+});
+
 // 9q review MAJ-1. A TPOT target under the measured TPOT floor is said as
 // the TPOT floor, with the server's words, never as a TTFT problem.
 await section("tpot floor on the What-if", async () => {

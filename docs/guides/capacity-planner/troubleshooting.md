@@ -140,6 +140,16 @@ when it was read, and for more. A figure the floor would hold up, at fewer
 requests a replica than any of those readings, is held instead to the floor
 extended down to its own count, and carries `ExtrapolatedBelowFloor`.
 
+### "Past the measured range" on a decode figure
+
+A decode priced on its class prior or the fallback line is never sized past the
+most requests a replica ran in any one cycle, times that line's band. Ask for a
+rate past that, and the page says the figure is past the measured range: the
+TPOT is the line read past its data, within its band, and the rate itself is not
+sized there. It is not saturation: nothing queues at that rate. The figure
+carries `PastMeasuredSequences`. Record a window where decode ran more requests
+a replica to move the edge.
+
 ### A TPOT target under the lowest TPOT measured
 
 The lowest TPOT the planner measured decode at is the floor at the fewest

@@ -1,6 +1,6 @@
 knee            1042.99 r/s decode, band top binds at fill 0.798; OUTSIDE VALIDATED REGION (--assume-vp stated, which the run did not price)
-operating rate  refused: Saturated (rate 1000 r/s is past 38.22 r/s, where each replica runs the most sequences measured times the line's band; no figure past it is read off the line)
-mean TPOT       1.69 ms     [1.05 .. 2.71]   line fallback; OUTSIDE VALIDATED REGION (arrivals not measured (Poisson assumed), measured at Ca^2 0.8 to 1.25)
+operating rate  past the measured range (rate 1000 r/s: past 38.22 r/s each replica runs more than the most sequences measured times the line's band, and the figures there are the line's own, read past its data)
+mean TPOT       4.87 ms     [3.03 .. 7.82]   past the measured range; line fallback; OUTSIDE VALIDATED REGION (arrivals not measured (Poisson assumed), measured at Ca^2 0.8 to 1.25)
 prefill knee    8.14 r/s    [6.92 .. 9.36]   N_p 1 x V_P 130000 / (f 1 x 15975 tokens); OUTSIDE VALIDATED REGION (arrivals not measured (Poisson assumed), measured at Ca^2 0.8 to 1.25); V_P ASSUMED
 TTFT p90        refused: Saturated (1000 r/s at or above the prefill knee 8.138 r/s)
 ttft inputs     V_P 130000 ASSUMED, learned 11338; a 14.43 ms learned; f 1 (one pod); N_p 1 (recording); prompt 15975 tokens (measured, cycles 83-102); decode engine TTFT 73.9 ms at 16608 tokens, measured
@@ -8,6 +8,6 @@ assumed         decode line B 1.6 ms, slope 4.6 ms per unit of fill, from the cl
 shape           IL 10770 OL 16 (measured, cycles 83-102), output spread D 1.000 (measured)
 engine          vLLM release not recorded
 line check      not run: 0 rows to compare at fill 0.30 to 0.80, want 5 (0 on a ramp, 0 above the band, 0 older than 30m0s)
-flags: DecodeClassPrior; LatencyAtLeast; AnsweredRefusal; RefusedSaturated; BelowFittedBand; UnvalidatedTTFT; AssumedVP; AssumedPromptSpread
+flags: DecodeClassPrior; PastMeasuredSequences; AnsweredRefusal; RefusedSaturated; UnvalidatedTTFT; AssumedVP; AssumedPromptSpread
 estimate from no readings of the line's own of a 105-cycle recording, not a guarantee; see basis (-o json)
 TTFT is not a bound, and is validated only where its figure says so: at the assumed prompt cv 2 it read 1.2x to 4.1x the router's percentile on the P2 recordings; at the sent spread (cv 0.06) up to 33% under it. V_P ASSUMED.

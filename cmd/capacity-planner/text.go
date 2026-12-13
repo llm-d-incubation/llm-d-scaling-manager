@@ -14,6 +14,11 @@ import (
 // refusedText is a refusal as the output prints it: the reason, then what
 // caused it.
 func refusedText(u whatif.Unanswerable) string {
+	// Past the measured sequences, under the knee: the edge of the data,
+	// not saturation, said so (whatif.PastMeasuredSequences).
+	if slices.Contains(u.Flags, whatif.PastMeasuredSequences) && u.Detail != "" {
+		return "past the measured range (" + u.Detail + ")"
+	}
 	if u.Detail == "" {
 		return "refused: " + string(u.Reason)
 	}

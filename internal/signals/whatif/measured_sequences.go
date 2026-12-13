@@ -129,3 +129,14 @@ func pastCeiling(rate, ceiling float64) Unanswerable {
 	return refuse(Saturated, fmt.Sprintf("rate %.4g r/s is past %.4g r/s, where each replica runs the most sequences measured times the line's band; no figure past it is read off the line",
 		rate, ceiling))
 }
+
+// pastMeasured is the refusal of a rate past the measured ceiling that the
+// line still carries, under the knee (SLOAtReplicas): refused Saturated, so
+// no count is sized there, but flagged PastMeasuredSequences and worded as
+// the edge of the data it is, not as saturation.
+func pastMeasured(rate, ceiling float64) Unanswerable {
+	u := refuse(Saturated, fmt.Sprintf("rate %.4g r/s: past %.4g r/s each replica runs more than the most sequences "+
+		"measured times the line's band, and the figures there are the line's own, read past its data", rate, ceiling))
+	u.Flags = []Flag{PastMeasuredSequences}
+	return u
+}
