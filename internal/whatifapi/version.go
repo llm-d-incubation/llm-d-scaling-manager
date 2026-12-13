@@ -21,6 +21,9 @@ type BuildInfo struct {
 	// CommitTime is the commit's own time (RFC 3339), where Go stamped it
 	// into a binary built from a checkout; empty otherwise.
 	CommitTime string `json:"commitTime,omitempty"`
+	// Modified is true for a binary built from a tree with changes not
+	// committed (vcs.modified): Commit is then not all it was built from.
+	Modified bool `json:"modified,omitempty"`
 }
 
 // VersionResponse is GET /v1/version: the server's build, which every

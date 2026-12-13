@@ -108,6 +108,9 @@ func TestMainViewTPOT_ExperimentalModelPricesThePercentileCurve(t *testing.T) {
 	assert.Empty(t, apitest.CheckFigures(body), "%s", body)
 	priced, beyond := 0, 0
 	for _, p := range out.TPOT.Curve {
+		if pastDecodeKnee(p) {
+			continue
+		}
 		require.NotNil(t, p.Figure.Value, "the model prices %g r/s", p.Rate)
 		mean := 0.005 + p.Rate/1000
 		assert.InEpsilon(t, mt.ratio(0.9)*mean, *p.Figure.Value, 1e-9, "the planner's mean times the ratio at %g r/s", p.Rate)
@@ -184,6 +187,9 @@ func TestMainViewTPOT_PricesP90AndP95Only(t *testing.T) {
 		got, _ := tpotPlan(t, s, e.id, st, nil)
 		require.True(t, got.TPOT.Model.Priced, st)
 		for _, p := range got.TPOT.Curve {
+			if pastDecodeKnee(p) {
+				continue
+			}
 			require.NotNil(t, p.Figure.Value, "%s at %g r/s", st, p.Rate)
 			assert.InEpsilon(t, e.tpotModel.ratio(q)*(0.005+p.Rate/1000), *p.Figure.Value, 1e-9, "%s at %g r/s", st, p.Rate)
 			assert.Contains(t, p.Figure.Flags, string(whatif.TPOTDistribution))
@@ -364,6 +370,9 @@ func TestMainViewTPOT_MeasuredScalesWithDecodeReplicas(t *testing.T) {
 	assert.InDelta(t, 2*top, *out.TPOT.Model.MeasuredUpTo, 1e-9)
 	beyond := 0
 	for _, p := range out.TPOT.Curve {
+		if pastDecodeKnee(p) {
+			continue
+		}
 		require.NotNil(t, p.Figure.Value)
 		assert.Equal(t, p.Rate > 2*top, p.Figure.Extrapolated, "extrapolated at %g r/s (measured %g at 4 decode)", p.Rate, 2*top)
 		if p.Figure.Extrapolated {
@@ -652,4 +661,11 @@ func TestDayPlan_ExperimentalModelsSayWhyABucketIsThePlanners(t *testing.T) {
 		}
 	}
 	assert.Positive(t, priced, "the TPOT model prices buckets at their own shape")
+}
+
+// pastDecodeKnee is a TPOT curve point at or past decode's own knee, refused
+// Saturated: the TPOT curve runs to decode's knee (9q review m6), past the
+// prefill knee these fleets' TTFT curves stop at.
+func pastDecodeKnee(p Point) bool {
+	return p.Figure.Value == nil && p.Figure.Refused != nil && p.Figure.Refused.Reason == string(whatif.Saturated)
 }

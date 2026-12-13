@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"runtime/debug"
+	"strconv"
 
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/learnrec"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/whatifapi"
@@ -22,17 +23,27 @@ var buildTime = ""
 
 // buildInfo is the build the version command prints, for the server to
 // answer (GET /v1/version): the release, the commit, the build time where
-// stamped, and the commit's own time where Go stamped it (vcs.time).
+// stamped, the commit's own time where Go stamped it (vcs.time), and
+// whether the tree had changes not committed (vcs.modified).
 func buildInfo() whatifapi.BuildInfo {
 	b := whatifapi.BuildInfo{Release: version, Commit: learnrec.Commit(), BuildTime: buildTime}
 	if info, ok := debug.ReadBuildInfo(); ok {
-		for _, s := range info.Settings {
-			if s.Key == "vcs.time" {
-				b.CommitTime = s.Value
-			}
-		}
+		withVCS(&b, info.Settings)
 	}
 	return b
+}
+
+// withVCS reads the commit time and the modified mark off Go's build
+// settings into b.
+func withVCS(b *whatifapi.BuildInfo, settings []debug.BuildSetting) {
+	for _, s := range settings {
+		switch s.Key {
+		case "vcs.time":
+			b.CommitTime = s.Value
+		case "vcs.modified":
+			b.Modified, _ = strconv.ParseBool(s.Value)
+		}
+	}
 }
 
 // runVersion prints the release and the commit the binary was built from.

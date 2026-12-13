@@ -111,8 +111,20 @@ func priceCurves(ctx context.Context, fl Fleet, tpotAsked, prefillRole bool) (*c
 		if v, ok := t.(whatif.TTFT); ok && cs.ttftFloor.Value == nil {
 			cs.ttftFloor = Figure{Value: ptr(v.Floor), Unit: unitSeconds, Flags: FlagNames(v.Flags)}
 		}
+	}
+	// TPOT is decode's: its curve runs to decode's own knee, not to a
+	// prefill knee a low hit fraction pulls in, which left the TPOT chart
+	// empty over the rates the fleet serves (9q review m6).
+	tspan := span
+	if v, ok := valueOf(cs.decodeKnee); ok && whatif.FinitePositive(v) {
+		tspan = max(tspan, v)
+	}
+	for _, rate := range grid(tspan) {
 		if !tpotAsked {
-			continue
+			break
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
 		mean, pct := fl.TPOTAt(rate)
 		r := mean

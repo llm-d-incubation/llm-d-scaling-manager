@@ -4620,6 +4620,12 @@ sizeRequest.traffic.mix.outputTokens number
 sizeRequest.traffic.mix.prefixHitRate number
 sizeRequest.traffic.mix.promptTokens number
 sources object
+sources.controllerPolicy object
+sources.controllerPolicy.scaleDownBoundary number
+sources.controllerPolicy.scaleUpThreshold number
+sources.controllerPolicy.sloDisabled boolean
+sources.controllerPolicy.source string
+sources.controllerPolicy.words string
 sources.namespace string
 sources.namespaces array
 sources.namespaces[] string
@@ -4648,5 +4654,6 @@ version.build object
 version.build.buildTime string
 version.build.commit string
 version.build.commitTime string
+version.build.modified boolean
 version.build.release string
 version.schemaVersion number

@@ -450,6 +450,23 @@ function retryDelay(status, retryAfter, attempt) {
   return 1000 * (Number.isFinite(s) ? Math.min(Math.max(s, 1), 30) : 1);
 }
 
+// NET_RETRIES is how many times a request that never reached the server is
+// asked again, NET_RETRY_MS the wait before it, and API_UNREACHABLE what the
+// page says when it still does not.
+const NET_RETRIES = 1, NET_RETRY_MS = 1000;
+const API_UNREACHABLE = "Could not reach the capacity planner server: the connection failed twice. " +
+  "Check that the server is still running, then reload the page";
+
+// apiWait waits ms before a retry; the wait ends at the abort, not after it.
+function apiWait(ms, signal) {
+  return new Promise((resolve, reject) => {
+    const aborted = () => { clearTimeout(t); reject(new DOMException("aborted", "AbortError")); };
+    const t = setTimeout(resolve, ms);
+    if (signal && signal.aborted) aborted();
+    else if (signal) signal.addEventListener("abort", aborted, {once: true});
+  });
+}
+
 // apiLast is what the last answer said of itself: its Server-Timing
 // header, where the server names its stages.
 const apiLast = {serverTiming: ""};
@@ -457,12 +474,13 @@ const apiLast = {serverTiming: ""};
 // buildVersionLine is the server's build (GET v1/version) as every panel
 // page shows it: "capacity-planner <release> · commit <short sha>", and a
 // tooltip with the full commit and the build time (or, where the build did
-// not stamp one, the commit's own time). null where the build names no
-// commit.
+// not stamp one, the commit's own time). A build from a tree with changes
+// not committed reads "+dirty" after the commit. null where the build names
+// no commit.
 function buildVersionLine(v) {
   const b = v && v.build;
   if (!b || !b.commit) return null;
-  const short = /^[0-9a-f]{40}$/.test(b.commit) ? b.commit.slice(0, 9) : b.commit;
+  const short = (/^[0-9a-f]{40}$/.test(b.commit) ? b.commit.slice(0, 9) : b.commit) + (b.modified ? "+dirty" : "");
   const when = b.buildTime ? `built ${b.buildTime}` :
     b.commitTime ? `build time not stamped; committed ${b.commitTime}` : "build time not stamped";
   return {text: `capacity-planner ${b.release || "unreleased"} · commit ${short}`, title: `commit ${b.commit}; ${when}`};
@@ -484,13 +502,27 @@ async function showBuildVersion(doc) {
 // stopped at the server's plan budget. A signal aborts the request, and the
 // server stops pricing it.
 async function api(method, path, body, signal) {
-  for (let attempt = 0; ; attempt++) {
+  for (let attempt = 0, netTries = 0; ; attempt++) {
     const opt = {method, headers: {}, signal};
     if (body !== undefined) {
       opt.headers["Content-Type"] = "application/json";
       opt.body = JSON.stringify(body);
     }
-    const resp = await fetch(path, opt);
+    let resp;
+    try {
+      resp = await fetch(path, opt);
+    } catch (e) {
+      // A request that never reached the server (the browser's bare
+      // "Failed to fetch") is asked once more after a second; a second
+      // failure is said in words (PAGE-AUDIT-9q dev 7). Every API call
+      // only reads, so asking again changes nothing.
+      if (e && e.name === "AbortError") throw e;
+      if (netTries++ < NET_RETRIES) {
+        await apiWait(NET_RETRY_MS, signal);
+        continue;
+      }
+      throw new Error(API_UNREACHABLE + " (" + ((e && e.message) || "network error") + ")");
+    }
     // The server's own stages, where it names them (Server-Timing): the
     // tied traffic boxes say where a re-price spent its time.
     apiLast.serverTiming = resp.headers.get("Server-Timing") || "";
@@ -502,13 +534,7 @@ async function api(method, path, body, signal) {
     }
     const wait = retryDelay(resp.status, resp.headers.get("Retry-After"), attempt);
     if (wait >= 0) {
-      // The wait before a retry ends at the abort, not after it.
-      await new Promise((resolve, reject) => {
-        const aborted = () => { clearTimeout(t); reject(new DOMException("aborted", "AbortError")); };
-        const t = setTimeout(resolve, wait);
-        if (signal && signal.aborted) aborted();
-        else if (signal) signal.addEventListener("abort", aborted, {once: true});
-      });
+      await apiWait(wait, signal);
       continue;
     }
     if (!resp.ok) {

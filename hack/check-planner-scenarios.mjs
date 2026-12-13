@@ -811,6 +811,28 @@ check("retryDelay never retries a 500", retryDelay(500, "1", 0) === -1, retryDel
   check("measuredSplit: a TPOT curve meets at its last measured point", s.measured.length === 1 && s.beyond.map(p => p.x).join() === "1,2",
     JSON.stringify(s));
 }
+// PAGE-AUDIT-9q dev 7: a request that never reaches the server is asked
+// once more; a second failure is said in words, not "Failed to fetch".
+{
+  let calls = 0;
+  const ok = {ok: true, status: 200, headers: {get: () => null}, json: async () => ({fine: true})};
+  const net = vm.createContext({URLSearchParams, setTimeout, clearTimeout, DOMException,
+    fetch: async () => { calls++; if (calls === 1) throw new TypeError("Failed to fetch"); return ok; }});
+  vm.runInContext(fs.readFileSync(file, "utf8"), net, {filename: file});
+  const got = await vm.runInContext("api", net)("GET", "v1/inputs");
+  check("api: a network error is asked once more", got && got.fine === true && calls === 2, calls);
+  calls = 0;
+  net.fetch = async () => { calls++; throw new TypeError("Failed to fetch"); };
+  vm.runInContext("fetch = globalThis.fetch", net);
+  let msg = "";
+  try { await vm.runInContext("api", net)("GET", "v1/inputs"); } catch (e) { msg = e.message; }
+  check("api: a second network error is said in words", /^Could not reach the capacity planner server/.test(msg) && calls === 2, msg + " calls " + calls);
+  calls = 0;
+  net.fetch = async () => { calls++; throw new DOMException("aborted", "AbortError"); };
+  let name = "";
+  try { await vm.runInContext("api", net)("GET", "v1/inputs"); } catch (e) { name = e.name; }
+  check("api: an abort is not asked again", name === "AbortError" && calls === 1, name + " " + calls);
+}
 } catch (e) {
   failures.push("a case threw, and the cases after it did not run: " + e.message);
 }
@@ -822,7 +844,7 @@ if (failures.length) {
 }
 // EXPECTED_CASES is how many cases this file runs: a case that silently
 // stops running (an early return, a renamed function) fails the check.
-const EXPECTED_CASES = 386;
+const EXPECTED_CASES = 389;
 if (passed !== EXPECTED_CASES) {
   console.error(`check-planner-scenarios: ${passed} cases ran; expected ${EXPECTED_CASES}`);
   process.exit(1);

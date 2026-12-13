@@ -1416,6 +1416,13 @@ type SourcesResponse struct {
 	Replay bool `json:"replay,omitempty"`
 	// Upload is set when the server takes uploads (POST /v1/recordings).
 	Upload *UploadInfo `json:"upload,omitempty"`
+	// ControllerPolicy is the scaling policy a live source's controller
+	// replay runs at (Config.ControllerPolicy): source "file" where serve
+	// was given --policy, "defaults" where not. The panel asks the replay
+	// by default only with a file: with the defaults it is a line the user
+	// turns on, never the plan. Absent where the server replays no
+	// controller.
+	ControllerPolicy *ControllerPolicy `json:"controllerPolicy,omitempty"`
 	// Uploads are the uploads kept, newest first, as Recordings lists their
 	// names, each with the file name it was sent under, its size and when.
 	Uploads []UploadedRecording `json:"uploads,omitempty"`
