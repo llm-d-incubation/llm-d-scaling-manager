@@ -33,7 +33,8 @@ func TestDayPlanSaysATPOTTargetUnderTheMeasuredFloorInWords(t *testing.T) {
 				f := b.TPOTFloor
 				assert.InDelta(t, 0.012, f.Target, 1e-12, "the policy's 12 ms")
 				assert.InDelta(t, 0.01212, f.Floor, 1e-12)
-				assert.Contains(t, f.Words, "12.12 ms priced vs 12.00 ms target")
+				assert.Contains(t, f.Words, "measured at is 12.12 ms; adding decode will not lower it")
+				assert.Contains(t, f.Words, "The 12.00 ms target")
 				assert.Contains(t, f.Words, "not met as priced")
 				assert.NotContains(t, f.Words, " meets")
 			})

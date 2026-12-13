@@ -2120,7 +2120,7 @@ function tpotFloorWords(f, target) {
   if (!flags.includes("TargetWithinFloorError")) return "";
   const ms = v => v != null && v > 0 ? (1000 * v).toFixed(2) + " ms" : "unknown";
   const floor = f.floorAtCount != null ? f.floorAtCount : f.floor;
-  return `Within the measurement error of the lowest TPOT seen: ${ms(floor)} priced vs ${ms(target)} target. The target is not met as priced.`;
+  return `The lowest TPOT this fleet has been measured at is ${ms(floor)}; adding decode will not lower it according to the data. The ${ms(target)} target is within the measurement error of it, and not met as priced.`;
 }
 
 // legend names every series and the guides, so that no line is told by its

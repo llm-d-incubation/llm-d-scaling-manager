@@ -141,30 +141,27 @@ extended down to its own count, and carries `ExtrapolatedBelowFloor`.
 ### A TPOT target under the lowest TPOT measured
 
 The lowest TPOT the planner measured decode at is the floor at the fewest
-requests a replica its readings ran. Below that count the floor is extended
-down to fewer requests, an extrapolation (`ExtrapolatedBelowFloor`).
+requests a replica its readings ran. No reading ran a replica faster, and
+adding decode does not lower it according to the data.
 
-| Target | What you get | Flag |
+| Target | What you get | Flag or reason |
 | --- | --- | --- |
 | At or above the floor | The rate that meets it, as usual. | none |
-| Under the floor by no more than the ITL line's own error | A decode count between the one that runs at the floor and the one the extended floor needs at the far edge of that error. The target and the floor cannot be told apart, and the count can price the floor, above the target, so it is not reported as met. | `TargetWithinFloorError` |
-| Under the floor by more than that error | The decode count the extended floor needs. | `ExtrapolatedBelowFloor` |
-| Within that error of the extended floor at no requests | Refused. | `TargetNearFloor` |
+| Under the floor by no more than the ITL line's own error | The decode count that runs at the floor. The target and the floor cannot be told apart, so the count is not reported as meeting it. | `TargetWithinFloorError` |
+| Under the floor by more than that error | Refused: target below the measured TPOT floor, not reachable by adding replicas. The day plan shows no count for the bucket and leaves it out of the peak. | `TargetBelowFloor` |
 
-Every surface says it in plain words, with the TPOT priced against your target:
-the day plan's bucket tooltip and summary, the Live tab's replica and TPOT
-tooltips and its planner-versus-controller line, and the main planner's TPOT
-panel. For example: *Within the measurement error of the lowest TPOT seen:
-11.12 ms priced vs 10.70 ms target.*
+Every surface says it in plain words: the day plan's bucket tooltip and
+summary, the Live tab's replica and TPOT tooltips and its
+planner-versus-controller line, and the main planner's TPOT panel. For
+example: *The lowest TPOT this fleet has been measured at is 11.12 ms; adding
+decode will not lower it according to the data. The 11.00 ms target is within
+the measurement error of it, and not met as priced.*
 
-The decode count does not jump as you tighten the target past the floor: it
-rises step by step across the error, to the count the extended floor needs at
-its far edge, and never 2x between two targets 0.01 ms apart. On one live
-bucket with a floor of 11.12 ms and an error of 0.42 ms, 11.12 ms needed 11
-decode, 11.0 ms 14 and 10.70 ms 22; 10.68 ms and under were refused. To meet a
-target under the floor as measured, raise the target to the floor, or record a
-window in which the decode replicas ran fewer requests each, so the floor is
-measured lower.
+On one live bucket with a floor of 11.12 ms and an error of 0.42 ms, every
+target from 11.12 ms down to 10.70 ms needed 11 decode, and 10.69 ms and under
+were refused. To meet a target under the floor, raise the target to the floor,
+or record a window in which the decode replicas ran fewer requests each, so
+the floor is measured lower.
 
 The controller prices such a target the same way when
 `SwitchDecodeAtPlannerFill` is on.

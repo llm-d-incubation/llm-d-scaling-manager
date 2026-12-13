@@ -165,6 +165,25 @@ function dayUnderIn(b, role) {
   return b.status === "sized" && b.verdict === "under" && b.needed && b.needed[role] != null;
 }
 
+// DAY_FLOOR_UNREACHABLE is a bucket unmet because its TPOT target is under
+// the lowest TPOT decode was measured at (decode, TargetBelowFloor): no
+// count reaches it, so the bucket shows none, and never the bound.
+const DAY_FLOOR_UNREACHABLE = "target below the measured TPOT floor: not reachable by adding replicas";
+
+// dayUnmetWhy is why a bucket is unmet, in words: the TPOT floor's
+// (DAY_FLOOR_UNREACHABLE), else the role short and the reason.
+function dayUnmetWhy(b) {
+  if (b.unmetRole === "decode" && b.unmet.reason === "TargetBelowFloor") return DAY_FLOOR_UNREACHABLE;
+  return `${b.unmetRole || "fleet"}: ${b.unmet.reason}`;
+}
+
+// dayStatusWords is a bucket's status in words (DAY_STATUS): "not
+// reachable" for one unmet under the TPOT floor, not "beyond the bound".
+function dayStatusWords(b) {
+  if (b.status === "unmet" && b.unmet && dayUnmetWhy(b) === DAY_FLOOR_UNREACHABLE) return "not reachable";
+  return DAY_STATUS[b.status] || b.status;
+}
+
 // dayUnmetIn reports whether a bucket's unmet rate is short in role's
 // panel: the role short, or the fleet (both).
 function dayUnmetIn(b, role) {
@@ -353,7 +372,7 @@ function dayTPOTScaledText(s) {
 function dayTip(plan, b) {
   const rows = [];
   const row = (k, v) => rows.push([k, v]);
-  row("status", DAY_STATUS[b.status] || b.status);
+  row("status", dayStatusWords(b));
   if (b.rate) {
     row("rate mean", dayFmt(b.rate.mean) + " r/s");
     row("rate p95", dayFmt(b.rate.p95) + " r/s");
@@ -371,7 +390,7 @@ function dayTip(plan, b) {
   if (b.hadLimit && b.hadLimit.value != null && b.scope !== "decode only") row("had fleet serves", dayFmt(b.hadLimit.value) + " r/s");
   if (dayVerdict(b)) row("verdict", dayVerdict(b));
   if (b.trust) row("self-check", b.trust);
-  if (b.unmet) row("beyond the bound", `${b.unmetRole || "fleet"}: ${b.unmet.reason}`);
+  if (b.unmet) row(dayUnmetWhy(b) === DAY_FLOOR_UNREACHABLE ? "not reachable" : "beyond the bound", dayUnmetWhy(b));
   if (b.shape && b.shape.promptTokens != null) row("prompt, output", `${b.shape.promptTokens.toFixed(0)}, ${b.shape.outputTokens != null ? b.shape.outputTokens.toFixed(0) : "-"} tokens (${b.shape.source})`);
   if (b.tpotScaled) row("TPOT held to measured", dayTPOTScaledText(b.tpotScaled));
   if (b.flags && b.flags.length) row("flags", b.flags.map(f => f === "Extrapolated" ? "EXTRAPOLATED" : f).join(", "));
@@ -447,8 +466,8 @@ function dayBucketsTable(plan) {
   let s = "<table><tr><th>bucket (UTC)</th><th>status</th><th>rate mean</th><th>rate p95</th><th>sized for</th><th>needed P</th><th>needed D</th>" +
     "<th>had P</th><th>had D</th><th>verdict</th><th>why not sized</th><th>flags</th></tr>";
   for (const b of plan.buckets) {
-    const why = b.unmet ? `${b.unmetRole || "fleet"}: ${b.unmet.reason}` : b.status === "refused" ? "see the refusals above" : "";
-    s += `<tr><td>${esc(b.start.slice(0, 16).replace("T", " "))}</td><td>${esc(DAY_STATUS[b.status] || b.status)}</td>` +
+    const why = b.unmet ? dayUnmetWhy(b) : b.status === "refused" ? "see the refusals above" : "";
+    s += `<tr><td>${esc(b.start.slice(0, 16).replace("T", " "))}</td><td>${esc(dayStatusWords(b))}</td>` +
       `<td>${b.rate ? dayFmt(b.rate.mean) : "-"}</td><td>${b.rate ? dayFmt(b.rate.p95) : "-"}</td>` +
       `<td>${b.sizedRate != null ? dayFmt(b.sizedRate) + " (" + esc(b.sizedFor) + ")" : "-"}</td>` +
       `<td>${n(b.needed && b.needed.prefill)}${b.needed ? dayModelDagger(b.limit) : ""}</td><td>${n(b.needed && b.needed.decode)}${b.needed ? dayModelDagger(b.limit) : ""}</td>` +

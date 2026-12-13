@@ -38,11 +38,11 @@ func tpotFloorOf(decode whatif.Result, target float64) *DayTPOTFloor {
 }
 
 // TPOTFloorWords is a TPOT target within the decode line's error under the
-// lowest TPOT measured, in plain words: the floor priced against the
-// target, and that the target is not met as priced. floor or target 0 or
+// lowest TPOT measured, in plain words: the floor, that more decode does
+// not lower it by the data, and the target, not met as priced. floor or target 0 or
 // less leaves its figure out.
 func TPOTFloorWords(floor, target float64) string {
-	return fmt.Sprintf("Within the measurement error of the lowest TPOT seen: %s priced vs %s target. The target is not met as priced.",
+	return fmt.Sprintf("The lowest TPOT this fleet has been measured at is %s; adding decode will not lower it according to the data. The %s target is within the measurement error of it, and not met as priced.",
 		msWords(floor), msWords(target))
 }
 

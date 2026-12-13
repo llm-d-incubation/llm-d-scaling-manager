@@ -224,7 +224,7 @@ try {
   // A bucket whose TPOT target is within the error under the lowest TPOT
   // measured (DayBucket.tpotFloor), says so in its tip and in the summary, in words,
   // with the TPOT priced against the target: never one raw flag among many.
-  const words = "Within the measurement error of the lowest TPOT seen: 11.07 ms priced vs 10.70 ms target. The target is not met as priced.";
+  const words = "The lowest TPOT this fleet has been measured at is 11.07 ms; adding decode will not lower it according to the data. The 10.70 ms target is within the measurement error of it, and not met as priced.";
   const flooredB = Object.assign(copy(mb), {tpotFloor: {target: 0.0107, floor: 0.01107, words}});
   const floored = Object.assign(copy(missed), {buckets: [flooredB]});
   check("a bucket at the TPOT floor says so in its tip", dayTip(floored, flooredB).rows.some(r => r[0] === "TPOT target" && r[1] === words),
@@ -254,6 +254,16 @@ try {
   check("the bucket table has every bucket", (dayBucketsTable(plan).match(/<tr>/g) || []).length === plan.buckets.length + 1);
   check("the bucket table says why a bucket was not sized", dayBucketsTable(bound).includes("prefill: ReplicaBoundReached"));
   check("the tip says the bound", dayTip(bound, unmet[1]).rows.some(r => r[0] === "beyond the bound" && r[1] === "decode: ReplicaBoundReached"));
+  // A bucket whose TPOT target is under the measured floor by more than the
+  // error is unmet on decode, TargetBelowFloor: it says no count reaches it,
+  // never a bound or a count.
+  const floorB = Object.assign(copy(unmet[1]), {unmetRole: "decode", unmet: {reason: "TargetBelowFloor", detail: "stub"}});
+  const floorPlan = Object.assign(copy(bound), {buckets: [floorB]});
+  const unreachable = "target below the measured TPOT floor: not reachable by adding replicas";
+  check("the tip says a TPOT target under the floor is not reachable", dayTip(floorPlan, floorB).rows.some(r => r[0] === "not reachable" && r[1] === unreachable),
+    JSON.stringify(dayTip(floorPlan, floorB).rows));
+  check("its status is not reachable, not beyond the bound", dayTip(floorPlan, floorB).rows.some(r => r[0] === "status" && r[1] === "not reachable"));
+  check("the bucket table says it too",dayBucketsTable(floorPlan).includes(unreachable) && !dayBucketsTable(floorPlan).includes("decode: TargetBelowFloor"));
   check("the summary says the need that holds every bucket", daySummaryText(plan)[0].startsWith("Needed to hold every bucket"));
   check("and the busiest bucket's own", daySummaryText(plan)[0].includes("the busiest bucket alone"));
   check("the hour table has the busiest bucket's fleet", dayHoursTable(plan).includes("<th>busiest bucket</th>"));

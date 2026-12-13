@@ -42,10 +42,14 @@ func TestDayPlan_ATPOTTargetAtItsFloorAtOneReplicaIsStillPriced(t *testing.T) {
 	}
 }
 
-// A TPOT target at its floor at every count searched is not met at any:
-// the bucket is unmet, saying why, or answered at the largest count searched
-// and flagged, never sized on the knee with the target dropped. The negative control sized it at 1 decode
-// replica, flagged TPOTNotPriced.
+// A TPOT target at its floor at every count searched is not met at any, and
+// adding replicas does not reach it: the bucket is unmet on decode, saying
+// why (TargetBelowFloor), with no count, and the plan's peak leaves it out.
+// It is never sized on the knee with the target dropped, and never answered
+// at the largest count searched. The negative control is the parent,
+// 22d7b7658: the bucket was answered at the bound, 32 prefill and 32
+// decode, flagged SLOUnmetAtMax, and the peak read 32/32 (on a live bucket
+// 0.05 ms under the floor's edge, a day plan of 2048 GPUs).
 func TestDayPlan_ATPOTTargetAtItsFloorEverywhereSizesNoCount(t *testing.T) {
 	for name, r := range map[string]*stubResolver{
 		"ttft and tpot":      {},
@@ -58,21 +62,13 @@ func TestDayPlan_ATPOTTargetAtItsFloorEverywhereSizesNoCount(t *testing.T) {
 			require.Len(t, p.Buckets, 1)
 			b := p.Buckets[0]
 			assert.NotContains(t, b.Flags, FlagTPOTNotPriced)
-			assert.Contains(t, []string{BucketSized, BucketUnmet}, b.Status, "never refused")
-			if b.Status == BucketSized {
-				// A refusal the probe at one replica did not see is answered
-				// at the largest count searched (answerRefusedBucket).
-				require.NotNil(t, b.Needed)
-				assert.Equal(t, defaultSizeBound, b.Needed.Decode, "no count meets the target: the bound")
-				assert.True(t, b.Needed.AtLeast)
-				assert.Contains(t, b.Flags, "Refused"+string(whatif.TargetBelowFloor))
-				assert.Contains(t, b.Flags, FlagSLOUnmetAtMax)
-			} else {
-				assert.Nil(t, b.Needed, "no count meets the target")
-			}
-			if b.Unmet != nil {
-				assert.Equal(t, string(whatif.TargetBelowFloor), b.Unmet.Reason, "the refusal at the bound says why")
-			}
+			assert.NotContains(t, b.Flags, FlagSLOUnmetAtMax, "not answered at the bound")
+			require.Equal(t, BucketUnmet, b.Status, "not reachable by adding replicas")
+			assert.Nil(t, b.Needed, "no count meets the target")
+			assert.Equal(t, roleDecode, b.UnmetRole)
+			require.NotNil(t, b.Unmet)
+			assert.Equal(t, string(whatif.TargetBelowFloor), b.Unmet.Reason, "the refusal says why")
+			assert.Nil(t, p.Summary.PeakNeeded, "no peak from a bucket no count reaches")
 		})
 	}
 }

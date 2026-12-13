@@ -767,7 +767,7 @@ try {
   // target under it (the day plan's tpotFloor), says so on Live in words:
   // in the replicas and TPOT tooltips and beside the planner's decode.
   {
-    const words = "Within the measurement error of the lowest TPOT seen: 11.07 ms priced vs 10.70 ms target. The target is not met as priced.";
+    const words = "The lowest TPOT this fleet has been measured at is 11.07 ms; adding decode will not lower it according to the data. The 10.70 ms target is within the measurement error of it, and not met as priced.";
     const fd = JSON.parse(JSON.stringify(dayPlan));
     const fb = fd.buckets.find(b => b.needed);
     fb.tpotFloor = {target: 0.0107, floor: 0.01107, words};
@@ -782,7 +782,7 @@ try {
     const lt = frow ? panelTooltip(fl, frow.t, {chart: "lat", kind: "tpot", stat: "mean", state: st, at: {}, target: 0.0107, sourceKind: "recording"}) : {notes: []};
     check("floor: the TPOT tooltip says it", lt.notes.includes(words), JSON.stringify(lt.notes));
     const pvf = pvPlannerVsController({traffic: [{t: 1, lambda: 6, controller: {prefill: 4, decode: 9}, planner: {prefill: 4, decode: 11}, tpotFloor: {words}}]}, ["prefill", "decode"]);
-    check("floor: planner vs controller says it beside the planner's decode", pvf.endsWith(`decode: controller 9, planner 11 (${words})`) && !/prefill: [^;]*priced vs/.test(pvf), pvf);
+    check("floor: planner vs controller says it beside the planner's decode", pvf.endsWith(`decode: controller 9, planner 11 (${words})`) && !/prefill: [^;]*measured at is/.test(pvf), pvf);
   }
   // The Headroom card's fallback, with no planner need: the controller's
   // own need where it has one, else what it plans, said as a plan.

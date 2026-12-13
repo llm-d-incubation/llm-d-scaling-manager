@@ -98,7 +98,7 @@ try {
   // so in words on the main planner, the floor priced against the target,
   // never as met.
   const within = run(`tpotFloorWords({flags: ["TargetWithinFloorError"], floorAtCount: 0.01107}, 0.0107)`);
-  check("floor: within the error, priced against the target", within.startsWith("Within the measurement error of the lowest TPOT seen: 11.07 ms priced vs 10.70 ms target. The target is not met as priced"), within);
+  check("floor: within the error, priced against the target", within.startsWith("The lowest TPOT this fleet has been measured at is 11.07 ms; adding decode will not lower it according to the data. The 10.70 ms target is within the measurement error of it, and not met as priced"), within);
   check("floor: extrapolated below it says nothing", run(`tpotFloorWords({flags: ["ExtrapolatedBelowFloor"], floorAtCount: 0.01065}, 0.0105)`) === "");
   check("floor: a target met says nothing", run(`tpotFloorWords({flags: ["BelowFittedBand"], floorAtCount: 0.011}, 0.012)`) === "");
 } catch (e) {

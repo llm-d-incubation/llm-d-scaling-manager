@@ -1811,6 +1811,24 @@ func heldDecodeLimit(fl Fleet, own whatif.Result, tpotAsked bool, headroom float
 	return a
 }
 
+// tpotFloorRefusal is the refusal a bucket's sizing ended on where decode's
+// TPOT target is under the TPOT its replicas reach at any count
+// (whatif.TargetBelowFloor; under the measured floor by more than the
+// line's own error, whatif.TPOTFloorUnreachable), refused or answered at
+// the bound; nil for any other sizing. Adding replicas does not reach
+// such a target, so the bucket is unmet, not sized at the bound.
+func tpotFloorRefusal(res *SizeResponse) *Refusal {
+	u := res.Unmet
+	if u == nil && res.Answer != nil {
+		u = res.Answer.Short
+	}
+	if u == nil || u.Role != roleDecode || u.Refused.Reason != string(whatif.TargetBelowFloor) {
+		return nil
+	}
+	r := u.Refused
+	return &r
+}
+
 // sizeBucket sizes db for rate on g, then judges the fleet it had: priced
 // whole, at the same rate, targets and headroom (hadVerdict).
 func (q *dayQuestion) sizeBucket(ctx context.Context, g *dayGroup, db *DayBucket, rate float64, refused *[]DayRefusal) error {
@@ -1872,6 +1890,13 @@ func (q *dayQuestion) sizeBucket(ctx context.Context, g *dayGroup, db *DayBucket
 	res, err := z.search(ctx)
 	if err != nil {
 		return err
+	}
+	if r := tpotFloorRefusal(res); r != nil {
+		// No count reaches the target: none is published, not the bound
+		// as a need. Answered at the bound, a target 0.05 ms under the
+		// measured floor's edge read as 32 prefill and 32 decode.
+		db.Status, db.Unmet, db.UnmetRole, db.Verdict = BucketUnmet, r, roleDecode, DayVerdictUnder
+		return nil
 	}
 	if u := res.Unmet; u != nil {
 		if u.Refused.Reason != ReasonReplicaBound {
