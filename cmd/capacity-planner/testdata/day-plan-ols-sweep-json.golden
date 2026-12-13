@@ -53,7 +53,7 @@
       "detail": "target 0.5 s at or below the TTFT floor 0.6811 s",
       "hint": "The TTFT target is under the TTFT at zero load: no replica count meets it. Raise the TTFT target above the floor in the detail.",
       "effect": "Prefill is not sized: decode is sized alone, on its TPOT target and its knee times headroom.",
-      "buckets": 4
+      "buckets": 2
     }
   ],
   "buckets": [
@@ -751,69 +751,36 @@
         "prefixHitRate": 0,
         "source": "bucket"
       },
-      "status": "sized",
-      "needed": {
-        "decode": 1,
-        "atLeast": true
-      },
-      "limit": {
-        "value": 1.7052763171229977,
-        "unit": "r/s",
-        "band": {
-          "lo": 1.7052763171229977,
-          "hi": 1.7656097256706187,
-          "blocks": 30
-        },
-        "floor": 0.00225853105389641,
-        "floorAtCount": 0.00225853105389641,
-        "uncapped": 2.0418685067127145,
-        "boundBy": [
-          "operating-point cap"
-        ],
-        "flags": [
-          "LineNearGate",
-          "AssumedShape",
-          "OutputSpreadUnread",
-          "BatchBeyondFit"
-        ]
-      },
+      "status": "unmet",
       "held": {
         "prefill": 3,
-        "decode": 2,
-        "atLeast": true
+        "decode": 2
       },
-      "hadLimit": {
-        "value": 1.7052763171229977,
-        "unit": "r/s",
-        "band": {
-          "lo": 1.7052763171229977,
-          "hi": 1.7656097256706187,
-          "blocks": 30
-        },
-        "floor": 0.00225853105389641,
-        "floorAtCount": 0.00225853105389641,
-        "uncapped": 2.0418685067127145,
-        "boundBy": [
-          "operating-point cap"
-        ],
-        "flags": [
-          "LineNearGate",
-          "AssumedShape",
-          "OutputSpreadUnread",
-          "BatchBeyondFit"
-        ]
+      "unmet": {
+        "reason": "ReplicaBoundReached",
+        "detail": "At 32 prefill and 32 decode replicas, the bound searched, the prefill role's limit (TTFT) is 0.689 r/s, short of 1.676 r/s: raise maxReplicas (up to 64) or lower the rate"
       },
+      "unmetRole": "prefill",
       "actual": {
         "prefill": 1,
         "decode": 1
       },
-      "verdict": "match",
-      "scope": "decode only",
+      "verdict": "under",
       "flags": [
-        "PrefillNotPriced",
-        "LineNearGate",
+        "UnvalidatedTTFT",
+        "AssumedVP",
+        "AssumedImbalance",
+        "AssumedPromptSpread",
+        "TransferOmitted",
+        "DecodeTermOmitted",
+        "RouterHopAssumed",
+        "SpreadBeyondProcessorSharing",
+        "FlowControlInferredOff",
+        "BelowFittedBand",
         "AssumedShape",
         "OutputSpreadUnread",
+        "AssumedPoissonArrivals",
+        "LineNearGate",
         "BatchBeyondFit"
       ]
     },
@@ -962,8 +929,7 @@
       },
       "held": {
         "prefill": 5,
-        "decode": 2,
-        "atLeast": true
+        "decode": 2
       },
       "hadLimit": {
         "value": 5.745990074233567,
@@ -1030,52 +996,57 @@
       },
       "status": "sized",
       "needed": {
-        "decode": 2,
-        "atLeast": true
+        "prefill": 3,
+        "decode": 2
       },
       "limit": {
-        "value": 3.310880180585631,
+        "value": 2.001815298466835,
         "unit": "r/s",
-        "band": {
-          "lo": 3.3108801805856305,
-          "hi": 3.4257613424315396,
-          "blocks": 30
-        },
-        "floor": 0.00225853105389641,
-        "floorAtCount": 0.00225853105389641,
-        "uncapped": 3.9632481285997505,
         "boundBy": [
-          "operating-point cap"
+          "TTFT p95, end to end"
         ],
         "flags": [
-          "LineNearGate",
+          "UnvalidatedTTFT",
+          "AssumedVP",
+          "AssumedImbalance",
+          "AssumedPromptSpread",
+          "TransferOmitted",
+          "DecodeTermOmitted",
+          "RouterHopAssumed",
+          "SpreadBeyondProcessorSharing",
+          "FlowControlInferredOff",
+          "HeldByDecodeAdmission",
           "AssumedShape",
           "OutputSpreadUnread",
+          "AssumedPoissonArrivals",
+          "LineNearGate",
           "BatchBeyondFit"
         ]
       },
       "held": {
-        "decode": 2,
-        "atLeast": true
+        "prefill": 3,
+        "decode": 2
       },
       "hadLimit": {
-        "value": 1.6554400902928155,
+        "value": 1.0009076492334175,
         "unit": "r/s",
-        "band": {
-          "lo": 1.6554400902928152,
-          "hi": 1.7128806712157698,
-          "blocks": 30
-        },
-        "floor": 0.00225853105389641,
-        "floorAtCount": 0.00225853105389641,
-        "uncapped": 1.9816240642998753,
         "boundBy": [
-          "operating-point cap"
+          "TTFT p95, end to end"
         ],
         "flags": [
-          "LineNearGate",
+          "UnvalidatedTTFT",
+          "AssumedVP",
+          "AssumedPromptSpread",
+          "TransferOmitted",
+          "DecodeTermOmitted",
+          "RouterHopAssumed",
+          "SpreadBeyondProcessorSharing",
+          "FlowControlInferredOff",
+          "HeldByDecodeAdmission",
           "AssumedShape",
           "OutputSpreadUnread",
+          "AssumedPoissonArrivals",
+          "LineNearGate",
           "BatchBeyondFit"
         ]
       },
@@ -1084,12 +1055,21 @@
         "decode": 1
       },
       "verdict": "under",
-      "scope": "decode only",
       "flags": [
-        "PrefillNotPriced",
-        "LineNearGate",
+        "UnvalidatedTTFT",
+        "AssumedVP",
+        "AssumedImbalance",
+        "AssumedPromptSpread",
+        "TransferOmitted",
+        "DecodeTermOmitted",
+        "RouterHopAssumed",
+        "SpreadBeyondProcessorSharing",
+        "FlowControlInferredOff",
+        "HeldByDecodeAdmission",
         "AssumedShape",
         "OutputSpreadUnread",
+        "AssumedPoissonArrivals",
+        "LineNearGate",
         "BatchBeyondFit"
       ]
     },
@@ -1169,8 +1149,8 @@
         "decode": 1
       },
       "verdict": "under",
-      "sized": 10,
-      "unmet": 0
+      "sized": 9,
+      "unmet": 1
     }
   ],
   "summary": {
@@ -1188,17 +1168,17 @@
       "decode": 1
     },
     "neededReplicaHours": {
-      "decode": 1.75
+      "decode": 1.6666666666666667
     },
     "hadReplicaHours": {
-      "decode": 0.9166666666666667
+      "decode": 0.8333333333333334
     },
     "hadReplicaHoursAll": {
       "prefill": 0.9416904550400002,
       "decode": 0.9416904550400002
     },
     "heldReplicaHours": {
-      "decode": 1.987777777777778
+      "decode": 1.944074074074074
     },
     "gpusPerReplica": {
       "prefill": 1,
@@ -1212,24 +1192,24 @@
     "decodeOverHours": [],
     "refusedHours": [],
     "counts": {
-      "sized": 11,
-      "unmet": 0,
+      "sized": 10,
+      "unmet": 1,
       "refused": 0,
       "tooLittleData": 2,
       "noData": 0,
       "under": 8,
       "over": 0,
-      "match": 3,
+      "match": 2,
       "sizedForMean": 0,
       "sizedForP95": 0,
       "sizedForMax": 0,
-      "sizedForP95Modulation": 11,
-      "prefillNotPriced": 4,
+      "sizedForP95Modulation": 10,
+      "prefillNotPriced": 2,
       "measuredTTFT": 0,
       "measuredTTFTOver": 0
     }
   },
-  "searched": 95,
+  "searched": 290,
   "ttftModel": {
     "model": "rank-mixture-nl-line",
     "experimental": true,

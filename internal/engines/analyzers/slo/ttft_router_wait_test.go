@@ -141,6 +141,7 @@ var notOnTheTTFTPath = map[string]string{
 	"TPOTPercentileUnresolved":      "TPOT: a percentile target refused inside the floor's histogram bucket; a TTFT answer does not carry it",
 	"DecodeClassPrior":              "decode line: the class prior a cold start is priced on",
 	"DecodeFallbackLine":            "planner only: decode-fallback-line is off from the analyzer's constructor; decode line",
+	"DecodeFallbackHeld":            "planner only: a held decode-fallback-line, off from the analyzer's constructor; decode line",
 	"TTFTFallback":                  "planner only: slo-ttft-fallback-band is off from the analyzer's constructor",
 	"FallbackForNoPrefillCapacity":  "planner only: slo-ttft-fallback-band is off from the analyzer's constructor",
 	"FallbackForNoFixedLatency":     "planner only: slo-ttft-fallback-band is off from the analyzer's constructor",
