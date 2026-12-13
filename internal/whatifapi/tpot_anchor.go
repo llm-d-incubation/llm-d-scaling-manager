@@ -11,9 +11,10 @@ import (
 // tpotMeasured is a TPOT the router measured over a bucket: seconds, at
 // statistic (0 the mean, else a percentile in (0, 1)), and ratio, R_q as
 // the router measured it there where the percentile asked fell back to the
-// mean (routerTPOTRatio), 0 where none was read.
+// mean (routerTPOTRatio), 0 where none was read, and lower, the least R_q its histogram
+// allows there (routerTPOTRatioLower), 0 where none was read.
 type tpotMeasured struct {
-	seconds, statistic, ratio float64
+	seconds, statistic, ratio, lower float64
 }
 
 // measuredTPOT is the TPOT the router measured over a bucket of samples,
@@ -49,16 +50,44 @@ func (q *dayQuestion) measuredTPOT(samples []SeriesSample, lat map[time.Time]Lat
 	}
 	stat := q.k.TPOTPercentile
 	v := routerTPOT(l, stat)
-	ratio := 0.0
+	ratio, lower := 0.0, 0.0
 	if v == nil && stat != 0 {
 		ratio = routerTPOTRatio(l, stat)
+		if ratio > 0 {
+			lower = routerTPOTRatioLower(l, stat)
+		}
 		stat = 0
 		v = routerTPOT(l, stat)
 	}
 	if v == nil {
 		return nil
 	}
-	return &tpotMeasured{seconds: *v, statistic: stat, ratio: ratio}
+	return &tpotMeasured{seconds: *v, statistic: stat, ratio: ratio, lower: lower}
+}
+
+// routerTPOTRatioLower is the least R_q at the percentile q the router's
+// histogram allows over l's window: the lower edge of the bucket too wide
+// to place the quantile (routerTPOT), over the router's mean. The ratio
+// routerTPOTRatio reads inside that bucket is an estimate, not a
+// measurement: a live P/D fleet's p90 fell in the 10-15 ms bucket, and a
+// 12 ms p90 target read "not reachable" against a floor of 12.7-12.9 ms
+// priced at that estimate. 0 where the bucket is fine enough to place the
+// quantile, or no mean was read.
+func routerTPOTRatioLower(l LatencySample, q float64) float64 {
+	i := slices.Index(backtestStats, q)
+	if i <= 0 || l.Router == nil {
+		return 0
+	}
+	m := measuredOf(l, MeasuredRouter, measureWindowOf(l, MeasuredRouter), false)
+	b, mean := m.tpotBucket[i], m.tpot[0]
+	if b == nil || mean == nil || !(*mean > 0) || !(b.Lo >= 0) {
+		return 0
+	}
+	r := b.Lo / *mean
+	if !whatif.Finite(r) {
+		return 0
+	}
+	return r
 }
 
 // routerTPOTRatio is R_q at the percentile q as the router measured it over

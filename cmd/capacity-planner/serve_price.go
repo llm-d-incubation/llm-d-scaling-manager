@@ -796,7 +796,13 @@ func (s *servedState) fleetAtImbalance(k whatifapi.Knobs, fixedF float64) (*serv
 			// The router's own R_q at the fleet that ran, in place of the
 			// learned one, which a coarse bucket reads at its edge; an
 			// assumed R_q is the operator's and governs.
-			sf.ratio, sf.ratioAnchored = resolvedRatio{ratio: whatif.TPOTRatio{Value: r}}, true
+			// It is read inside a bucket too wide to place the percentile,
+			// so its lower edge stays the least R_q (whatif.TPOTRatio.Lower).
+			anchored := whatif.TPOTRatio{Value: r}
+			if lo := k.TPOTRatioAnchorLower; lo > 0 && whatif.Finite(lo) {
+				anchored.Lower = min(lo, r)
+			}
+			sf.ratio, sf.ratioAnchored = resolvedRatio{ratio: anchored}, true
 		}
 	}
 	if s := k.TPOTScale; s > 0 && whatif.Finite(s) && s != 1 {

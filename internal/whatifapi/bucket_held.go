@@ -14,7 +14,7 @@ import (
 type dayAnchorKey struct {
 	prefill, decode                         int
 	rate, seconds, prompt, output, computed float64
-	tpotScale, tpotRatio                    float64
+	tpotScale, tpotRatio, tpotRatioLower    float64
 	served                                  whatif.ServedRate
 }
 
@@ -117,13 +117,14 @@ func (q *dayQuestion) bucketHeld(k Knobs, samples []SeriesSample, lat map[time.T
 	var anchor dayAnchorKey
 	if a := bucketAnchor(samples, measured, mean, q.k.Headroom); a != nil {
 		k.TTFTAnchor = a
-		anchor = dayAnchorKey{a.At.Prefill, a.At.Decode, a.Rate, a.Seconds, a.At.PromptTokens, a.At.OutputTokens, a.At.PrefillComputedTokens, 0, 0, whatif.ServedRate{}}
+		anchor = dayAnchorKey{a.At.Prefill, a.At.Decode, a.Rate, a.Seconds, a.At.PromptTokens, a.At.OutputTokens, a.At.PrefillComputedTokens, 0, 0, 0, whatif.ServedRate{}}
 	}
 	m := q.measuredTPOT(samples, lat)
 	if s := q.bucketTPOTScale(samples, m, mean, k, models); s > 0 {
 		k.TPOTScale, anchor.tpotScale = s, s
 		if m.ratio > 0 {
 			k.TPOTRatioAnchor, anchor.tpotRatio = m.ratio, m.ratio
+			k.TPOTRatioAnchorLower, anchor.tpotRatioLower = m.lower, m.lower
 		}
 	}
 	if sv := q.bucketServedRate(samples, m); sv.Replicas > 0 {

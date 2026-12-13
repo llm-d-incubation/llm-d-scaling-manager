@@ -197,6 +197,13 @@ type Knobs struct {
 	// the window, unless one is assumed. Set only beside TPOTScale, under
 	// the knee. 0 prices the learned one. A backtest never sets it.
 	TPOTRatioAnchor float64
+	// TPOTRatioAnchorLower is the least R_q the router's histogram allows
+	// where TPOTRatioAnchor was read inside a bucket too wide to place the
+	// percentile: that bucket's lower edge over the mean. A percentile
+	// priced at TPOTRatioAnchor is an estimate inside the bucket, so a
+	// target under its floor but over this edge's is unresolved, not
+	// unreachable (whatif.TPOTRatio.Lower). 0 where none was read.
+	TPOTRatioAnchorLower float64
 	// DecodeServed is a decode rate the fleet that ran served stably at the
 	// fleet's operating point (bucketServedRate): the engine holds decode's
 	// knee at every count to at least that count's share of it
