@@ -239,6 +239,13 @@ type Knobs struct {
 	// bucket's prefill pods compute a request is priced that many times as
 	// long, netted as the bucket's is (statedAtBucket). 0 or 1 moves none.
 	PromptMissScale float64
+	// StatedHit is a prefix-cache hit stated at a bucket that shows its
+	// own, priced as a move off it (PromptMissScale): PrefixHit and
+	// PrefixHitRead stay the bucket's, so the TTFT model still nets the
+	// prompt as the bucket's. nil where none was stated there. What reads
+	// the source's measurements at their own hits judges the plan at this
+	// hit (trendSet.withHit).
+	StatedHit *float64
 	// CachedTokenCost is phi, the cost of a cached prompt token, priced in
 	// place of the one the pricer fitted (CachedTokenCost); nil is the
 	// pricer's own. It moves a figure only where the replay turned

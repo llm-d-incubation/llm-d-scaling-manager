@@ -157,7 +157,8 @@ func (q *dayQuestion) bucketHeld(k Knobs, samples []SeriesSample, lat map[time.T
 // slider's start), as a length is: the prompt the bucket's prefill pods
 // compute scales by the ratio of misses, (1 - h) / (1 - h0)
 // (Knobs.PromptMissScale), and the prompt stays a read one, netted as the
-// bucket's is. At the bucket's own hit it prices the bucket exactly.
+// bucket's is; Knobs.StatedHit carries the hit itself, which the source's
+// TTFT trends are judged at (trendSet.withHit). At the bucket's own hit it prices the bucket exactly.
 // Stated in place of the bucket's, it netted the whole prompt by the decode
 // rows' hit, not the prefill pods' computed share the bucket was priced at:
 // on a live P/D bucket the first touch of the slider, at the bucket's own
@@ -204,6 +205,7 @@ func statedAtBucket(k Knobs, m Mix, sr dayShapeRead) (Knobs, float64) {
 			if miss != 1 {
 				k.PromptMissScale = miss
 			}
+			k.StatedHit = ptr(*h)
 		} else {
 			k.PromptTokensRead, k.PrefixHitRead, k.PrefillComputedTokens = false, false, 0
 			k.PrefixHit = ptr(*h)

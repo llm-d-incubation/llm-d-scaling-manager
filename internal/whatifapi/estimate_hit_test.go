@@ -64,3 +64,43 @@ func TestATTFTTrendDoesNotStandInAtAHitOutsideTheMeasuredRange(t *testing.T) {
 		})
 	}
 }
+
+// The panel's hit slider states the hit at a bucket with the prompt it
+// nets (a bucket with a read prompt and its own hit shown), which
+// statedAtBucket prices as a move off the bucket's hit: PrefixHit stays
+// the bucket's. The hit stated there is the one the TTFT trends are judged
+// at. Live at 16:55 (4/8, 6.30 r/s, the bucket's hit 0.957), hits 0.85,
+// 0.8, 0.5 and 0 read a TTFT of 2.53 s off the trend beside a fleet limit
+// of 0.35, 0.09 and 5.90 r/s. The negative control is the parent,
+// 22d7b7658: withHit read only an unread PrefixHit, so every hit here kept
+// the trend.
+func TestAHitStatedAtABucketIsJudgedAgainstTheTrendsHits(t *testing.T) {
+	p90, _, ok := whatif.FitTrend([]whatif.TrendPoint{{X: 1, Y: 0.2}, {X: 2, Y: 0.3}, {X: 3, Y: 0.4}, {X: 4, Y: 0.5}})
+	require.True(t, ok)
+	measured := &trendSet{trends: map[trendKey]whatif.Trend{{whatif.EstimateTTFT, 0.9}: p90},
+		why: map[trendKey]string{}, pd: true, hitLo: 0.94, hitHi: 0.97, hitOK: true}
+	refused := Figure{Refused: &Refusal{Reason: string(whatif.TargetBelowFloor), Detail: "stub: the computed prompt alone exceeds the target"}}
+	own, prompt, output := 0.957, 109790.55, 2000.0
+	sr := dayShapeRead{prompt: prompt, output: output, shaped: true,
+		shape: DayShape{PromptTokens: &prompt, OutputTokens: &output, PrefixHitRate: &own}}
+	held := Knobs{Prefill: 4, Decode: 8, TTFTPercentile: 0.9, PromptTokens: prompt, PromptTokensRead: true,
+		PrefillComputedTokens: prompt * (1 - own), OutputTokens: output, PrefixHit: ptr(own), PrefixHitRead: true}
+	ttftAt := func(h float64) *Estimate {
+		k, _ := statedAtBucket(held, Mix{PromptTokens: prompt, PrefixHitRate: &h}, sr)
+		require.True(t, k.PromptTokensRead, "the prompt stays the bucket's read one")
+		ts := measured.withHit(k)
+		x, _ := loadPerPod(whatif.EstimateTTFT, true, 6.3011, k.Prefill, k.Decode)
+		return ts.estimate(refused, whatif.EstimateTTFT, 0.9, x, true, k.Prefill, 0)
+	}
+	for _, h := range []float64{0.85, 0.8, 0.5, 0} {
+		t.Run(fmt.Sprint(h), func(t *testing.T) {
+			e := ttftAt(h)
+			assert.Nil(t, e.Value, "a TTFT read off the trend at a hit it never measured: %s", e.Reason)
+			assert.Contains(t, e.Reason, "hit outside the measured range")
+		})
+	}
+	t.Run("the bucket's own hit", func(t *testing.T) {
+		e := ttftAt(own)
+		require.NotNil(t, e.Value, e.Reason)
+	})
+}

@@ -68,11 +68,20 @@ type trendSet struct {
 // prompt computed per request grows by the ratio of misses, and the trend
 // read a What-if at a hit of 0.5 at the bucket's 0.957, a TTFT under target
 // where the prefill limit the model priced at 0.8 was 0.09 r/s.
+//
+// A hit stated at a bucket is a move off the bucket's own
+// (Knobs.StatedHit), which leaves PrefixHit the bucket's: it is the hit
+// judged there. Read off PrefixHit alone, the panel's hit slider, which
+// always states the hit at a bucket, never reached this test.
 func (ts *trendSet) withHit(k Knobs) *trendSet {
-	if k.PrefixHit == nil || k.PrefixHitRead || !ts.hitOK {
+	stated := k.StatedHit
+	if stated == nil && !k.PrefixHitRead {
+		stated = k.PrefixHit
+	}
+	if stated == nil || !ts.hitOK {
 		return ts
 	}
-	h := *k.PrefixHit
+	h := *stated
 	if h >= ts.hitLo-hitTolerance && h <= ts.hitHi+hitTolerance {
 		return ts
 	}
