@@ -70,7 +70,7 @@ func TestSchemaIsPinned(t *testing.T) {
 	walked := map[string]reflect.Type{
 		"inputsRequest": reflect.TypeFor[InputsRequest](), "inputs": reflect.TypeFor[InputsResponse](),
 		"planRequest": reflect.TypeFor[PlanRequest](), "plan": reflect.TypeFor[PlanResponse](), "error": reflect.TypeFor[ErrorResponse](),
-		"sources": reflect.TypeFor[SourcesResponse](), "upload": reflect.TypeFor[UploadResponse](), "sizeRequest": reflect.TypeFor[SizeRequest](), "size": reflect.TypeFor[SizeResponse](),
+		"sources": reflect.TypeFor[SourcesResponse](), "version": reflect.TypeFor[VersionResponse](), "upload": reflect.TypeFor[UploadResponse](), "sizeRequest": reflect.TypeFor[SizeRequest](), "size": reflect.TypeFor[SizeResponse](),
 		"reportRequest": reflect.TypeFor[ReportRequest](), "report": reflect.TypeFor[ReportResponse](),
 		"backtestRequest": reflect.TypeFor[BacktestRequest](), "backtest": reflect.TypeFor[BacktestResponse](),
 		"predictRequest": reflect.TypeFor[PredictRequest](), "prediction": reflect.TypeFor[Prediction](),

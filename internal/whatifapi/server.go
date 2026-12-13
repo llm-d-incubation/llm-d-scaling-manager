@@ -68,6 +68,9 @@ type Config struct {
 	WhatifSchema string
 	// PlannerVersion is the planner's release, stamped on a prediction.
 	PlannerVersion string
+	// Build is the server's build, which GET /v1/version answers and every
+	// panel page shows.
+	Build BuildInfo
 	// SelfCheck is whether inputs self-check when the request does not say
 	// (InputsRequest.SelfCheck): the CLI's serve sets it unless
 	// --no-self-check.
@@ -204,6 +207,7 @@ type Server struct {
 	resolver       Resolver
 	whatifSchema   string
 	plannerVersion string
+	build          BuildInfo
 	selfCheck      bool
 	inputs         *lru[*inputsEntry]
 	plans          *lru[[]byte]
@@ -348,7 +352,7 @@ func New(c Config) *Server {
 	if uploadMax <= 0 {
 		uploadMax = DefaultUploadBytes
 	}
-	s := &Server{resolver: c.Resolver, whatifSchema: c.WhatifSchema, plannerVersion: c.PlannerVersion, selfCheck: c.SelfCheck, inputs: newWeighedLRU(defaultInputs, inputsBytes, entryBytes),
+	s := &Server{resolver: c.Resolver, whatifSchema: c.WhatifSchema, plannerVersion: c.PlannerVersion, build: c.Build, selfCheck: c.SelfCheck, inputs: newWeighedLRU(defaultInputs, inputsBytes, entryBytes),
 		plans: newWeighedLRU(defaultPlans, defaultResponseBytes, bodyBytes), sizes: newWeighedLRU(defaultSizes, defaultResponseBytes, bodyBytes),
 		searches: newLRU[*SizeResponse](defaultSizes), opens: newWeighedLRU(defaultOpens, defaultResponseBytes, openBytes), curves: newLRU[*curveSet](defaultCurves), limits: newLRU[*limitEntry](defaultCurves),
 		planSlots: make(chan struct{}, plans), inputSlots: make(chan struct{}, inputs), planBudget: budget, controllerPolicy: c.ControllerPolicy,
@@ -398,6 +402,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/predict", s.handlePredict)
 	mux.HandleFunc("POST /v1/compare", s.handleCompare)
 	mux.HandleFunc("GET /v1/sources", s.handleSources)
+	mux.HandleFunc("GET "+VersionPath, s.handleVersion)
 	mux.HandleFunc("GET /v1/state/export", s.handleStateExport)
 	mux.HandleFunc("POST "+StateImportPath, s.handleStateImport)
 	mux.HandleFunc("GET /v1/replay", s.handlePlayback)

@@ -1507,6 +1507,7 @@ async function pvStart() {
   pvTheme();
   pvWire();
   pvRenderSLO();
+  showBuildVersion(document);
   try {
     pv.sources = await api("GET", "v1/sources");
   } catch (e) {

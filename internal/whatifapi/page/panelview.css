@@ -80,6 +80,8 @@ body.light { background: #f6f7f9; }
 .slohead { font-size: 12px; font-weight: 600; color: var(--head); margin-right: 4px; }
 .vsep { width: 1px; height: 22px; background: var(--line); margin: 0 6px; }
 .pmhead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+/* The server's build, beside the title (buildVersionLine). */
+.buildver { white-space: nowrap; }
 .pmtitle { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .chip { font-size: 12px; color: var(--muted); border: 1px solid var(--ctl-line); border-radius: 4px; padding: 3px 8px; }
 .pmtabs { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }

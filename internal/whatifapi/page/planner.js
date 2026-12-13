@@ -361,6 +361,7 @@ function setStatus(text, error) {
 
 async function start() {
   wire();
+  showBuildVersion(document);
   try {
     state.sources = await api("GET", "v1/sources");
   } catch (e) {

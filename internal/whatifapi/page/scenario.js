@@ -454,6 +454,31 @@ function retryDelay(status, retryAfter, attempt) {
 // header, where the server names its stages.
 const apiLast = {serverTiming: ""};
 
+// buildVersionLine is the server's build (GET v1/version) as every panel
+// page shows it: "capacity-planner <release> · commit <short sha>", and a
+// tooltip with the full commit and the build time (or, where the build did
+// not stamp one, the commit's own time). null where the build names no
+// commit.
+function buildVersionLine(v) {
+  const b = v && v.build;
+  if (!b || !b.commit) return null;
+  const short = /^[0-9a-f]{40}$/.test(b.commit) ? b.commit.slice(0, 9) : b.commit;
+  const when = b.buildTime ? `built ${b.buildTime}` :
+    b.commitTime ? `build time not stamped; committed ${b.commitTime}` : "build time not stamped";
+  return {text: `capacity-planner ${b.release || "unreleased"} · commit ${short}`, title: `commit ${b.commit}; ${when}`};
+}
+
+// showBuildVersion reads the server's build and writes it into the page's
+// buildver element; a server that does not answer leaves it empty.
+async function showBuildVersion(doc) {
+  const el = doc.getElementById("buildver");
+  if (!el) return;
+  let line = null;
+  try { line = buildVersionLine(await api("GET", "v1/version")); } catch (e) { line = null; }
+  el.textContent = line ? line.text : "";
+  el.title = line ? line.title : "";
+}
+
 // api calls the API on this origin, by a path relative to the page,
 // retrying a busy server's 503 (retryDelay, in scenario.js), never a plan
 // stopped at the server's plan budget. A signal aborts the request, and the

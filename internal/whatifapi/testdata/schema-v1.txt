@@ -4639,3 +4639,10 @@ upload.fileName string
 upload.name string
 upload.schemaVersion number
 upload.uploadedAt string
+version object
+version.build object
+version.build.buildTime string
+version.build.commit string
+version.build.commitTime string
+version.build.release string
+version.schemaVersion number

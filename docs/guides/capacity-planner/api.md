@@ -155,6 +155,7 @@ targets, here about 11 r/s, so 6 r/s holds.
 | `GET /v1/state/export?namespace=&model=` | The learned state of the live window, as a gzip file: [The learned state](#the-learned-state). |
 | `POST /v1/state/import?model=` | Loads a learned state file (`Content-Type: application/gzip`), checked first: [The learned state](#the-learned-state). |
 | `GET /v1/replay`, `POST /v1/replay` | With `--replay` only (a 404 without it): the replay cursor, and a move of it: [replay mode](#replay-mode). |
+| `GET /v1/version` | The server's build, as `capacity-planner version` prints it: `build.release`, `build.commit` (the full commit), `build.buildTime` where the build stamped it (`-X main.buildTime=`), and `build.commitTime` where Go stamped the commit's time. It reads nothing and changes nothing. Every panel page (Live, What if, the day plan and the planner) shows it beside its title as `capacity-planner <release> · commit <short sha>`, with the full commit and the build time in the tooltip. |
 | `GET /` | The page, with its files under `/page/`. |
 
 Any other path is a 404.

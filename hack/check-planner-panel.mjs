@@ -2110,6 +2110,44 @@ await section("loading UI", async () => {
   failures.push("threw: " + (e.stack || e));
 }
 
+// The server's build shows on every panel page (GET v1/version): the Live
+// and What-if page (panelview.html) and the planner with its day plan
+// (index.html) each have the element, start() and pvStart() fill it, and it
+// reads "capacity-planner <release> · commit <short sha>" with the full
+// commit and the build time in its tooltip.
+try {
+  const pageDir = view.replace(/panelview\.js$/, "");
+  const vHTML = fs.readFileSync(pageDir + "panelview.html", "utf8");
+  const iHTML = fs.readFileSync(pageDir + "index.html", "utf8");
+  check("version: the Live page has the build element", /id="buildver"/.test(vHTML));
+  check("version: the planner and day plan page has the build element", /id="buildver"/.test(iHTML));
+  const vJS = fs.readFileSync(view, "utf8");
+  const pJS = fs.readFileSync(pageDir + "planner.js", "utf8");
+  check("version: the Live page fills it on start", /async function pvStart\(\) \{[^}]*showBuildVersion\(document\)/.test(vJS));
+  check("version: the planner page fills it on start", /async function start\(\) \{[^}]*showBuildVersion\(document\)/.test(pJS));
+  const vc = vm.createContext({URLSearchParams});
+  vm.runInContext(fs.readFileSync(scen, "utf8"), vc, {filename: scen});
+  const full = "22d7b7658fd9aba678ccccaa9a125bd7a808e217";
+  const asked = [];
+  vc.api = async (method, path) => {
+    asked.push(method + " " + path);
+    return {schemaVersion: 1, build: {release: "v0.14.1", commit: full, buildTime: "2026-12-13T09:00:00Z"}};
+  };
+  const el = {textContent: "", title: ""};
+  await vm.runInContext("showBuildVersion", vc)({getElementById: id => id === "buildver" ? el : null});
+  check("version: it reads GET v1/version", asked.join() === "GET v1/version", asked.join());
+  check("version: the element renders the release and the short commit", el.textContent === "capacity-planner v0.14.1 · commit 22d7b7658", el.textContent);
+  check("version: the tooltip has the full commit and the build time", el.title === `commit ${full}; built 2026-12-13T09:00:00Z`, el.title);
+  vc.api = async () => ({schemaVersion: 1, build: {release: "unreleased", commit: full, commitTime: "2026-12-13T07:25:46Z"}});
+  await vm.runInContext("showBuildVersion", vc)({getElementById: () => el});
+  check("version: no build time stamped says so, with the commit's time", el.title === `commit ${full}; build time not stamped; committed 2026-12-13T07:25:46Z`, el.title);
+  vc.api = async () => { throw new Error("404"); };
+  await vm.runInContext("showBuildVersion", vc)({getElementById: () => el});
+  check("version: a server without the route leaves it empty", el.textContent === "" && el.title === "", el.textContent);
+} catch (e) {
+  failures.push("version threw: " + (e.stack || e));
+}
+
 if (failures.length) {
   console.error(`check-planner-panel: ${failures.length} failed, ${passed} passed`);
   for (const f of failures) console.error("  FAIL " + f);
