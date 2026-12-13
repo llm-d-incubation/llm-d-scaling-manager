@@ -66,8 +66,11 @@ func TestMeasuredSequences_TheEveningMixNeedsThreeDecode(t *testing.T) {
 		assert.True(t, PastKnee(slo.Rate), "%d replicas: past the measured sequences", n)
 		k, ok := slo.KneeRate.(Answer)
 		require.True(t, ok)
-		assert.Equal(t, []Bound{BoundMeasuredSequences}, k.Basis.BoundBy, "%d replicas", n)
-		assert.Contains(t, k.Flags, BelowFittedBand)
+		assert.NotEqual(t, []Bound{BoundMeasuredSequences}, k.Basis.BoundBy, "%d replicas: the knee is the slots' own", n)
+		r, ok := RateForTPOT(eveningDecode(n), RateQuery{Target: TPOTTarget{Seconds: 0.011}, Headroom: 1}).(Answer)
+		require.True(t, ok)
+		assert.Equal(t, []Bound{BoundMeasuredSequences}, r.Basis.BoundBy, "%d replicas", n)
+		assert.Less(t, r.Value, eveningRate, "%d replicas", n)
 	}
 
 	none := func(n int) Decode {
@@ -98,9 +101,10 @@ func TestMeasuredSequences_Ceiling(t *testing.T) {
 }
 
 // A count whose sequences stay under the ceiling reads the same TPOT, to
-// the bit: ten replicas at the evening rate run 2.4 sequences each. Only
-// the knee moves, from 1071 r/s, where the batch cap holds 256 sequences a
-// replica, to 63 r/s, where the ceiling holds 10.
+// the bit: ten replicas at the evening rate run 2.4 sequences each. The knee
+// does not move either, 1071 r/s, where the batch cap holds 256 sequences a
+// replica: the ceiling is an edge of the data, not a knee. Only the rate a
+// target allows stops at 63 r/s, where the ceiling holds 10.
 func TestMeasuredSequences_UnderTheCeilingTheTPOTDoesNotMove(t *testing.T) {
 	with, without := eveningDecode(10), eveningDecode(10)
 	without.Measured = MeasuredSequences{}
@@ -112,7 +116,92 @@ func TestMeasuredSequences_UnderTheCeilingTheTPOTDoesNotMove(t *testing.T) {
 	assert.Equal(t, b.Flags, a.Flags)
 	assert.Equal(t, b.Basis.Fill, a.Basis.Fill)
 	assert.InDelta(t, 1071.46, b.Basis.KneeRate, 0.01)
-	assert.InDelta(t, 62.80, a.Basis.KneeRate, 0.01)
+	assert.InDelta(t, 1071.46, a.Basis.KneeRate, 0.01)
+	r, ok := RateForTPOT(with, RateQuery{Target: TPOTTarget{Seconds: 0.011}, Headroom: 1}).(Answer)
+	require.True(t, ok)
+	assert.InDelta(t, 62.80, r.Value, 0.01)
+	assert.Equal(t, []Bound{BoundMeasuredSequences}, r.Basis.BoundBy)
+}
+
+// eveningCeiling is the evening fleet's rate at the ceiling, ten replicas
+// running ten sequences each (TestMeasuredSequences_UnderTheCeilingTheTPOTDoesNotMove).
+const eveningCeiling = 62.80
+
+// The ceiling is an edge of the data, not a knee: the operating-point
+// headroom is not applied to it. At ten replicas and a headroom of 0.85 the
+// rate a mean TPOT of 11 ms allows is the ceiling's own, 62.8 r/s, not
+// 0.85 x 62.8 = 53.4; question 2's operating point is held there too, and
+// priced. Scaled, the plan would sit under the busiest cycle measured
+// (0.85 x 1.152 < 1), and the ceiling, read from the fleet's own cycles,
+// would never rise.
+func TestMeasuredSequences_TheCeilingIsNotScaledByHeadroom(t *testing.T) {
+	d := eveningDecode(10)
+	r, ok := RateForTPOT(d, RateQuery{Target: TPOTTarget{Seconds: 0.011}, Headroom: 0.85}).(Answer)
+	require.True(t, ok)
+	assert.InDelta(t, eveningCeiling, r.Value, 0.01)
+	assert.Equal(t, []Bound{BoundMeasuredSequences}, r.Basis.BoundBy)
+
+	slo := SLOAtReplicas(d, ReplicasQuery{Headroom: 0.85})
+	op, ok := slo.Rate.(Answer)
+	require.True(t, ok, "the operating point at the ceiling is carried: %+v", slo.Rate)
+	assert.InDelta(t, eveningCeiling, op.Value, 0.01)
+	assert.Equal(t, []Bound{BoundMeasuredSequences}, op.Basis.BoundBy)
+	m, ok := slo.MeanTPOT.(Answer)
+	require.True(t, ok)
+	assert.NotContains(t, m.Flags, RefusedReason(Saturated))
+
+	// The control: with no ceiling the headroom scales the slots' knee.
+	d.Measured = MeasuredSequences{}
+	r, ok = RateForTPOT(d, RateQuery{Target: TPOTTarget{Seconds: 0.011}, Headroom: 0.85}).(Answer)
+	require.True(t, ok)
+	assert.Greater(t, r.Value, eveningCeiling)
+}
+
+// fewestAtHeadroom is the fewest decode replicas, up to 20, whose rate at a
+// mean TPOT t and headroom h reaches rate, and that carry it: the count a
+// sizer reads off RateForTPOT.
+func fewestAtHeadroom(build func(int) Decode, rate, t, h float64) int {
+	for n := 1; n <= 20; n++ {
+		d := build(n)
+		r, ok := RateForTPOT(d, RateQuery{Target: TPOTTarget{Seconds: t}, Headroom: h}).(Answer)
+		if ok && r.Value >= rate && !PastKnee(SLOAtReplicas(d, ReplicasQuery{Rate: rate}).Rate) {
+			return n
+		}
+	}
+	return 0
+}
+
+// A load at or under the most measured times the band per replica, on the
+// fleet that ran it, is not sized past that fleet: the guard asks no more
+// than the line does where the line is read inside the data. On the
+// evening's 17:25 bucket ten replicas ran a mean TPOT of 9.6 ms against 11,
+// and the planner asked eleven: 0.85 x the ceiling, 8.5 sequences a
+// replica, sat under the 8.8 the busiest cycle ran. Here 58 r/s on ten
+// replicas is 9.2 sequences each, under the ceiling's 10 and over 8.5.
+func TestMeasuredSequences_AtTheMeasuredLoadTheGuardAsksNoMore(t *testing.T) {
+	const rate = 58.0
+	require.Greater(t, rate, 0.85*eveningCeiling)
+	require.Less(t, rate, eveningCeiling)
+	line := func(n int) Decode {
+		d := eveningDecode(n)
+		d.Measured = MeasuredSequences{}
+		return d
+	}
+	assert.Equal(t, 10, fewestAtHeadroom(eveningDecode, rate, 0.011, 0.85), "the fleet that ran it")
+	assert.LessOrEqual(t, fewestAtHeadroom(line, rate, 0.011, 0.85), 10, "the line alone meets the target there too")
+}
+
+// The short-prompt evening point stays guarded: at 15.68 r/s and a mean
+// TPOT of 11 ms the sizer still needs at least three decode replicas, as
+// before the headroom came off the ceiling; with no ceiling it reads one.
+func TestMeasuredSequences_TheShortPromptPointStaysGuarded(t *testing.T) {
+	assert.GreaterOrEqual(t, fewestAtHeadroom(eveningDecode, eveningRate, 0.011, 0.85), 3)
+	none := func(n int) Decode {
+		d := eveningDecode(n)
+		d.Measured = MeasuredSequences{}
+		return d
+	}
+	assert.Equal(t, 1, fewestAtHeadroom(none, eveningRate, 0.011, 0.85), "the control")
 }
 
 // At fewer replicas than the fleet that read the floor (ten), the floor no

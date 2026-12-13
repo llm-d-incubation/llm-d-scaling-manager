@@ -325,7 +325,7 @@ func TestExitCodes(t *testing.T) {
 		{"usage: a --tpot at p0", q1("--tpot", "4ms@p0", "--assume-tpot-ratio", "1.3"), 2, ""},
 		// No decode line, but a floor read below the band: decode is
 		// priced on its class prior there, flagged, and that is an answer.
-		{"answered: no decode line, on the class prior", []string{"replicas-to-slo", "--recording", saturatedRun}, 0, "; DecodeClassPrior"},
+		{"answered: no decode line, on the class prior", []string{"replicas-to-slo", "--recording", saturatedRun}, 0, "flags: DecodeClassPrior"},
 		{"refused: no line learned by the cycle", []string{"replicas-to-slo", "--recording", olsSweep, "--cycle", "1"}, 3,
 			"NoLine (no ITL line learned by cycle 1; "},
 		// The library's InvalidInput: printed as a refusal, exit 2.

@@ -1,4 +1,4 @@
-knee            48.69 r/s   decode, measured sequences binds at fill 0.032; OUTSIDE VALIDATED REGION (--assume-a stated, which the run did not price)
+knee            412.86 r/s  decode, band top binds at fill 0.789; OUTSIDE VALIDATED REGION (--assume-a stated, which the run did not price)
 operating rate  2.94 r/s    [2.50 .. 3.39]   0.85 x prefill knee (scaleUpThreshold); prefill knee OUTSIDE VALIDATED REGION (arrivals not measured (Poisson assumed), measured at Ca^2 0.8 to 1.25); a ASSUMED
 mean TPOT       2.51 ms     [1.56 .. 4.04]   line fallback; at the prefill knee's rate; OUTSIDE VALIDATED REGION (arrivals not measured (Poisson assumed), measured at Ca^2 0.8 to 1.25)
 prefill knee    3.46 r/s    [2.94 .. 3.98]   N_p 1 x V_P 134775 x (1 - 0.05 margin) / (f 1 x 36966 tokens); OUTSIDE VALIDATED REGION (arrivals not measured (Poisson assumed), measured at Ca^2 0.8 to 1.25); a ASSUMED
@@ -10,6 +10,6 @@ assumed         decode line B 2.4 ms, slope 6.8 ms per unit of fill, from the cl
 shape           IL 36661 OL 16 (measured, cycles 171-190), output spread D 1.000 (measured)
 engine          vLLM release not recorded
 line check      not run: 0 rows to compare at fill 0.30 to 0.80, want 5 (0 on a ramp, 0 above the band, 0 older than 30m0s)
-flags: BelowFittedBand; DecodeClassPrior; UnvalidatedTTFT; AssumedPromptSpread; AtTPOTFloor; DecodeEngineMeasured; SpreadBeyondProcessorSharing; FlowControlInferredOff; AssumedPoissonArrivals; AssumedA
+flags: DecodeClassPrior; UnvalidatedTTFT; AssumedPromptSpread; BelowFittedBand; AtTPOTFloor; DecodeEngineMeasured; SpreadBeyondProcessorSharing; FlowControlInferredOff; AssumedPoissonArrivals; AssumedA
 estimate from no readings of the line's own of a 193-cycle recording, not a guarantee; see basis (-o json)
 TTFT is not a bound, and is validated only where its figure says so: at the assumed prompt cv 2 it read 1.2x to 4.1x the router's percentile on the P2 recordings; at the sent spread (cv 0.06) up to 33% under it. a ASSUMED.

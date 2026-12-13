@@ -1,6 +1,9 @@
 package whatif
 
-import "math"
+import (
+	"fmt"
+	"math"
+)
 
 // MeasuredSequences is the most sequences a decode replica of the variant
 // was measured to run, and how far past that a line not fitted on the
@@ -52,4 +55,37 @@ func (d Decode) measuredSlots() Limit {
 		return NotSeen(BoundMeasuredSequences)
 	}
 	return Limit{By: BoundMeasuredSequences, Value: c, Source: LimitLowerBound}
+}
+
+// ceilingKnee is the fleet's rate where each replica runs the measured
+// ceiling's sequences (MeasuredSequences.Ceiling), and the fill a replica
+// runs there: the knee d's slots would have with the ceiling among them.
+// ok is false with no ceiling, or where the ceiling is not under the
+// knee, so it holds nothing.
+//
+// It is an edge of the data, not a saturation knee: a rate under it is
+// priced on the line, one past it is not, and nothing queues there. So the
+// operating-point headroom is not applied to it. The cap is the lower of
+// headroom times the knee and this rate; scaled by the headroom it would
+// keep the plan below the busiest cycle measured (0.85 x 1.152 < 1), a fleet
+// that follows the plan would never run more, and the ceiling would never
+// rise.
+func (d Decode) ceilingKnee() (rate, fill float64, ok bool) {
+	if !(d.Measured.Ceiling() > 0) {
+		return 0, 0, false
+	}
+	c := d
+	c.ceilingSlots = true
+	k, by := c.kneeBound()
+	if len(by) == 0 || by[0] != BoundMeasuredSequences || !(k > 0) || !Finite(k) {
+		return 0, 0, false
+	}
+	return k, c.saturationFill(), true
+}
+
+// pastCeiling is the refusal of a rate past the measured ceiling's
+// (ceilingKnee), as a rate past the knee is refused: Saturated.
+func pastCeiling(rate, ceiling float64) Unanswerable {
+	return refuse(Saturated, fmt.Sprintf("rate %.4g r/s is past %.4g r/s, where each replica runs the most sequences measured times the line's band; no figure past it is read off the line",
+		rate, ceiling))
 }

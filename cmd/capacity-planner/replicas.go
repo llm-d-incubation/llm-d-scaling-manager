@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/engines/analyzers/learnreplay"
@@ -310,6 +311,11 @@ func writeReplicasText(out io.Writer, f *answerFlags, st *learnreplay.State, var
 					of = "prefill knee"
 				}
 				why = fmt.Sprintf("%s x %s (%s)", num(a.headroom), of, src)
+				if slices.Contains(r.Basis.BoundBy, whatif.BoundMeasuredSequences) && (a.ttft == nil || !a.ttft.prefillBinds) {
+					// The ceiling holds the operating point, not headroom
+					// times it (whatif.Decode.Measured).
+					why = fmt.Sprintf("measured sequences, under %s x knee (%s)", num(a.headroom), src)
+				}
 				if a.ttft != nil && a.ttft.prefillBinds {
 					why += "; prefill knee " + a.ttft.fleet.verdict(a.ttft.fleet.kneeValidation(a.ttft.knee))
 				}

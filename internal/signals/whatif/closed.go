@@ -148,14 +148,19 @@ type Decode struct {
 	FitTop float64
 	// Measured is the most sequences a replica of the variant was measured
 	// to run, and the band its line may be read past it
-	// (MeasuredSequences): a fourth limit on the slots, a lower bound
-	// (BoundMeasuredSequences), so no count is priced as running more
-	// sequences a replica than were measured, times that band. The
-	// capacity planner sets it on a line not fitted on the variant's own
-	// readings, the class prior and the fallback line, whose bands it
-	// carries; the zero value holds nothing, as on an own line, where
-	// FitTop holds the knee instead.
+	// (MeasuredSequences): no count is priced as running more sequences a
+	// replica than were measured, times that band (BoundMeasuredSequences).
+	// It is an edge of the data, not a saturation knee (ceilingKnee): the
+	// knee stays the slots' own, the operating-point headroom scales that
+	// knee only, and the ceiling caps the rate unscaled. A rate past it is
+	// refused Saturated, as past the knee. The capacity planner sets it on
+	// a line not fitted on the variant's own readings, the class prior and
+	// the fallback line, whose bands it carries; the zero value holds
+	// nothing, as on an own line, where FitTop holds the knee instead.
 	Measured MeasuredSequences
+	// ceilingSlots counts the measured ceiling among the slots' limits
+	// (slotLimits), for ceilingKnee's copy only.
+	ceilingSlots bool
 	// SingleStepShare is eps, the share of the line's intercept B a busy
 	// step running one sequence does not pay (C38, itl.SingleStepFraction):
 	// the step is read B (1 - eps pi1(n)) + A k, n the sequences at fill k,
@@ -537,18 +542,20 @@ type fullPoint struct {
 // slotLimits is the lowest of the limits on a replica's sequences (LeastOf):
 // the batch cap, which the engine's flags state, the sequences the band's
 // top holds, floor(band.Hi*C/KVreq), which the policy's band sets, and the
-// sequences the line's top reading holds (fitTopSlots), a lower bound, and
-// the most sequences a replica was measured to run times the line's band
-// (measuredSlots), a lower bound too. The batch cap is given first, so it
-// names a tie, and the band's top before the fit's. Where a k2 was measured (SaturatedKV), the sequences it holds,
+// sequences the line's top reading holds (fitTopSlots), a lower bound. The
+// batch cap is given first, so it names a tie, and the band's top before the
+// fit's. Where a k2 was measured (SaturatedKV), the sequences it holds,
 // floor(SaturatedKV/KVreq), are the last: a measured k2 names the knee only
-// where it is under the others.
+// where it is under the others. The measured ceiling (measuredSlots) is
+// among them only on ceilingKnee's copy.
 func (d Decode) slotLimits() Least {
 	limits := []Limit{
 		{By: BoundBatchCap, Value: float64(d.ReplicaCap), Source: LimitStated},
 		{By: BoundBandTop, Value: math.Floor(d.Band.Hi * d.CapacityTokens / d.KVPerRequest), Source: LimitDerived},
 		d.fitTopSlots(),
-		d.measuredSlots(),
+	}
+	if d.ceilingSlots {
+		limits = append(limits, d.measuredSlots())
 	}
 	if d.SaturatedKV > 0 && Finite(d.SaturatedKV) {
 		limits = append(limits, Limit{By: BoundKVAtSaturation, Value: math.Floor(d.SaturatedKV / d.KVPerRequest), Source: LimitMeasured})
@@ -1115,7 +1122,9 @@ type RateQuery struct {
 // the fewest sequences, tpotRead(0), already reaches t, clamps k* to k_full,
 // and prices N_d * lambda_rep(k*). The rate is then capped at the operating
 // point, headroom times the knee, because past it the admission wait is no
-// longer small; a headroom of 1 lifts the cap. A final fill below the band is
+// longer small; a headroom of 1 lifts the cap. The measured ceiling
+// (ceilingKnee) then caps it as it stands, not scaled by the headroom, named
+// BoundMeasuredSequences. A final fill below the band is
 // flagged BelowFittedBand, and one priced at the floor by count below every
 // count the floor saw ExtrapolatedBelowFloor, as SLOAtReplicas's TPOT is.
 // A target under the floor measured at the fewest sequences the floor saw
@@ -1252,6 +1261,13 @@ func RateForTPOT(d Decode, q RateQuery) Result {
 		}
 		by = m.BoundBy
 	}
+	// The measured ceiling caps the rate as it stands, after the headroom,
+	// which it is not scaled by (ceilingKnee): an edge of the data, not a
+	// knee.
+	if ck, kf, ok := d.ceilingKnee(); ok && ck < rate {
+		rate, k, by = ck, kf, []Bound{BoundMeasuredSequences}
+		below = d.seenFill(k) < d.Band.Lo
+	}
 	if below {
 		flags = append(flags, BelowFittedBand)
 	}
@@ -1320,7 +1336,10 @@ type DecodeSLO struct {
 //
 // At a rate at or past the knee, or one no fill carries, Rate is refused
 // Saturated and the TPOTs are answered at the saturation fill
-// (saturationFill), flagged PastKneeFlags: the forward never refuses.
+// (saturationFill), flagged PastKneeFlags: the forward never refuses. A rate
+// past the measured ceiling (ceilingKnee) is refused and answered the same
+// way, at the ceiling's fill; the operating point at a headroom is held to
+// the ceiling, not to headroom times it.
 func SLOAtReplicas(d Decode, q ReplicasQuery) DecodeSLO {
 	// every refuses each asked-for field with u.
 	every := func(out DecodeSLO, u Unanswerable) DecodeSLO {
@@ -1354,7 +1373,21 @@ func SLOAtReplicas(d Decode, q ReplicasQuery) DecodeSLO {
 	default:
 		rate, rateBy = q.Headroom*knee, []Bound{BoundOperatingPoint}
 	}
+	// The measured ceiling (ceilingKnee): the operating point is held to it,
+	// not to headroom times it; a rate asked past it is refused as past the
+	// knee, its TPOTs read at the ceiling's fill.
+	ck, ckFill, capped := d.ceilingKnee()
+	atCeiling := capped && q.Rate == 0 && ck < rate
+	if atCeiling {
+		rate, rateBy = ck, []Bound{BoundMeasuredSequences}
+	}
 	res := d.fillAtRate(rate)
+	switch {
+	case atCeiling:
+		res = Answer{Value: ckFill}
+	case capped && rate > ck:
+		res = pastCeiling(rate, ck)
+	}
 	var k float64
 	// past is the flags of a TPOT priced past the knee (PastKneeFlags), nil
 	// under it.
@@ -1375,6 +1408,9 @@ func SLOAtReplicas(d Decode, q ReplicasQuery) DecodeSLO {
 		// replica runs at saturation, its batch held at the slots.
 		out.Rate = v
 		k, past = d.saturationFill(), PastKneeFlags()
+		if capped && rate > ck {
+			k = ckFill
+		}
 		kappa = func() *float64 { return nil }
 	}
 	mean := d.tpotAt(k, knee, one(), slices.Clone(past))

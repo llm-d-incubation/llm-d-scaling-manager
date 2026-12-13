@@ -17,8 +17,8 @@ import (
 // replica's 31.6M, 202 output tokens), a mean TPOT of 11 ms is met at a
 // fill of 0.13, 200 sequences a replica, where the most measured, 8.8,
 // times the prior's band, 1.152, allows 10. With the ceiling the replica
-// is held at the knee 10 sequences set (headroom 1), named so, and read at
-// the floor's fill; with none, at the target's fill, as before. The same
+// is held at the rate 10 sequences carry, named so, and read at the
+// floor's fill; with none, at the target's fill, as before. The same
 // whatif.Decode prices the planner's count, so the controller's replica
 // and the planner's agree on where the line stops.
 func TestDecodeAtPlannerFill_TheMeasuredSequencesHoldTheFill(t *testing.T) {
@@ -41,7 +41,12 @@ func TestDecodeAtPlannerFill_TheMeasuredSequencesHoldTheFill(t *testing.T) {
 	// knee below the floor is priced at, as one the batch cap sets there is.
 	assert.InDelta(t, (d.BelowBand.LeastITL-line.B)/line.A, held, 1e-12, "the knee's fill, at the floor")
 	assert.Less(t, held, open/10)
+	r, ok := whatif.RateForTPOT(d, whatif.RateQuery{Target: whatif.TPOTTarget{Seconds: 0.011}, Headroom: 1}).(whatif.Answer)
+	require.True(t, ok)
+	assert.Equal(t, []whatif.Bound{whatif.BoundMeasuredSequences}, r.Basis.BoundBy)
+	// The ceiling is an edge of the data, not a knee: the knee stays the
+	// slots' own, so the controller's headroom scales that knee only.
 	k, ok := whatif.KneeRate(d).(whatif.Answer)
 	require.True(t, ok)
-	assert.Equal(t, []whatif.Bound{whatif.BoundMeasuredSequences}, k.Basis.BoundBy)
+	assert.NotEqual(t, []whatif.Bound{whatif.BoundMeasuredSequences}, k.Basis.BoundBy)
 }
