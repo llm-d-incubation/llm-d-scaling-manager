@@ -273,6 +273,9 @@ type ttftSamples struct {
 	router balance.RouterPolicyWindow
 	// gate is the last router gate a cycle recorded (State.RouterGate).
 	gate *domain.RouterGate
+	// prefillArgs is each prefill variant's last known engine arguments
+	// (termArgs); nil until one is known.
+	prefillArgs map[string]string
 }
 
 // servedWorkOf is variant v's served work: its peaks over prefill.Retention
@@ -571,13 +574,14 @@ func (t *ttftSamples) noteTerm(in domain.AnalyzerInput, now time.Time, args func
 				accelerator = vs.AcceleratorName
 			}
 		}
-		w.Under(accelerator, args(v))
+		under := t.termArgs(roles, args, v)
+		w.Under(accelerator, under)
 		x := t.transfers[v]
 		if x == nil {
 			x = &prefill.TransferWindow{PullWork: t.pullWork}
 			t.transfers[v] = x
 		}
-		x.Under(accelerator, args(v))
+		x.Under(accelerator, under)
 		x.Observe(now, rowsOfVariant(in.ReplicaMetrics, v))
 		w.Observe(prefill.DecodeTermCycle{Now: now, Prefill: pre, Decode: rowsOfVariant(in.ReplicaMetrics, v),
 			PromptTokens: prompt, Router: in.RouterLatency,
