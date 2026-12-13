@@ -137,6 +137,12 @@ when it was read, and for more. A figure the floor would hold up, at fewer
 requests a replica than any of those readings, is held instead to the floor
 extended down to its own count, and carries `ExtrapolatedBelowFloor`.
 
+A TPOT target under that floor by no more than the ITL line's own error is not
+read that way: the target and the floor cannot be told apart, so the rate is
+the most the replicas carry at the floor, and the figure carries
+`TargetWithinFloorError`. Its TPOT is the floor, up to that error above the
+target.
+
 ## API errors
 
 | You see | Fix |

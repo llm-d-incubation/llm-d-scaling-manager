@@ -119,6 +119,7 @@ const FLAG_WORDS = {
   ExtrapolatedFill: ["The fill is above the highest fill the ITL line was read at: extrapolated.", "readings at higher load"],
   ExtrapolatedBelowFloor: ["Each replica runs fewer sequences than any reading of the floor below the band ran: the figure is held to that floor extended down to this count, an extrapolation.", "readings at this light a load"],
   AtTPOTFloor: ["At its floor: more decode pods do not lower TPOT at this load. Each pod already runs at the lowest step time its readings show for this many sequences.", "nothing: a property of the model at this load"],
+  TargetWithinFloorError: ["The TPOT target is under the decode floor by less than the ITL line's own error: the two cannot be told apart, so the rate is the most the pods carry at that floor, and the TPOT there is the floor, up to that error above the target.", "a target above the floor, or readings at fewer sequences a pod"],
   AssumedShape: ["Priced at a prompt or output length you set, not the measured one.", "price at the current mix"],
   ExtrapolatedShape: ["The request shape is outside the prompt and output lengths the source saw: the figures extrapolate the learned lines past the traffic they were fitted on.", "a source that served this shape"],
   DecodeOnly: ["The prefill side is not priced: the report judged decode alone, gives no fleet rate at the SLO, and never calls the fleet over-provisioned.", "a learned or assumed prefill speed (--assume-vp)"],
@@ -328,7 +329,7 @@ function shapeOf(p) {
 // is the banner, on every TTFT figure.
 const SHOWN_FLAGS = new Set(["AboveFlowControlOnset", "FlowControlWaitPriced", "SpreadBeyondProcessorSharing", "HeldByDecodeAdmission",
   "AssumedTPOTRatio", "AssumedVP", "AssumedA", "AssumedShape", "AssumedPromptSpread", "AssumedImbalance", "AssumedArrivalCV2",
-  "BatchBeyondFit", "AtTPOTFloor"]);
+  "BatchBeyondFit", "AtTPOTFloor", "TargetWithinFloorError"]);
 
 // flagChips is a figure's flags: the ones that change its trust by name,
 // with their words on hover, and how many more the drawer lists.

@@ -1067,6 +1067,9 @@ type RateQuery struct {
 // longer small; a headroom of 1 lifts the cap. A final fill below the band is
 // flagged BelowFittedBand, and one priced at the floor by count below every
 // count the floor saw ExtrapolatedBelowFloor, as SLOAtReplicas's TPOT is.
+// A target under the floor at the fewest sequences the floor saw by no more
+// than the line's own error is answered at that floor instead, flagged
+// TargetWithinFloorError (atFloorWithinError).
 //
 // Basis.Uncapped is the rate the target alone allows, Basis.Fill the fill the
 // answer runs at, Basis.Floor the floor at its own count, and Basis.BoundBy
@@ -1101,6 +1104,13 @@ func RateForTPOT(d Decode, q RateQuery) Result {
 	}
 	p := d.full()
 	k, global := d.fillForTPOTRead(t.Seconds, r)
+	// A target under the floor at the fewest sequences its readings ran, by
+	// no more than the line's own error, is answered at that floor, not
+	// below every count the floor saw (atFloorWithinError).
+	held := false
+	if kf, g, ok := d.atFloorWithinError(t.Seconds, k, r); ok {
+		k, global, held = kf, g, true
+	}
 	by := []Bound{BoundTPOT}
 	e := d.burstFill()
 	// Under a burst a target met at k_full itself is met at every fill a
@@ -1186,6 +1196,9 @@ func RateForTPOT(d Decode, q RateQuery) Result {
 	floor, _ := d.tpotAtFill(lowest, r)
 	if _, extrapolated := d.readFill(seen); extrapolated {
 		flags = append(flags, ExtrapolatedBelowFloor)
+	}
+	if held {
+		flags = append(flags, TargetWithinFloorError)
 	}
 	// The thin bucket's stand-in matters only where the target sets the rate:
 	// k* is then the answer's fill.

@@ -229,6 +229,14 @@ const (
 	// on, N/(N+1) of this one's, falls a little further than the fleet's
 	// does; Basis.Floor is that floor.
 	AtTPOTFloor Flag = "AtTPOTFloor"
+	// TargetWithinFloorError is a rate at a TPOT target under the floor at
+	// the fewest sequences the floor's readings ran
+	// (BelowBand.LeastSequences) by no more than the line's own error
+	// (Decode.FloorError): the target is met, within that error, at the
+	// floor, and the rate is the most the floor at those counts carries,
+	// not one read below every count the floor saw. The TPOT at that rate
+	// is the floor, above the target by at most the error.
+	TargetWithinFloorError Flag = "TargetWithinFloorError"
 	// AssumedShape is an answer priced at a prompt or output length the
 	// caller assumed rather than the one the fleet measured.
 	AssumedShape Flag = "AssumedShape"
