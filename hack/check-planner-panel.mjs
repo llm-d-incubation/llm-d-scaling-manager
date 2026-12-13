@@ -784,6 +784,15 @@ try {
     const pvf = pvPlannerVsController({traffic: [{t: 1, lambda: 6, controller: {prefill: 4, decode: 9}, planner: {prefill: 4, decode: 11}, tpotFloor: {words}}]}, ["prefill", "decode"]);
     check("floor: planner vs controller says it beside the planner's decode", pvf.endsWith(`decode: controller 9, planner 11 (${words})`) && !/prefill: [^;]*priced vs/.test(pvf), pvf);
   }
+  // The Headroom card's fallback, with no planner need: the controller's
+  // own need where it has one, else what it plans, said as a plan.
+  {
+    const hc = ctx.pvHeadroomContext;
+    const own = hc({provided: {prefill: 4, decode: 8}, ctlNeeded: {prefill: 4, decode: 10}, suggested: {prefill: 4, decode: 9}}, null, 6, true);
+    check("headroom: the controller's own need is named as a need", /the controller needs 2 more decode/.test(own.short), own.short);
+    const plans = hc({provided: {prefill: 4, decode: 8}, suggested: {prefill: 4, decode: 9}}, null, 6, true);
+    check("headroom: the controller's plan is never called a need", /the controller plans 1 more decode/.test(plans.short) && !/needs/.test(plans.short), plans.short);
+  }
   const pvNone = pvPlannerVsController({traffic: [{t: 2, controller: {prefill: 17, decode: 11}, planner: {decode: 4, atLeast: true}}]}, ["prefill", "decode"]);
   check("planner vs controller: a role the planner did not size says why", /prefill: controller 17; the planner reads no prefill limit at this SLO/.test(pvNone) && !/≥ -/.test(pvNone), pvNone);
 

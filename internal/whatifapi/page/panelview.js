@@ -764,8 +764,10 @@ function pvHeadroomContext(at, grid, rate, hasPrefill) {
   const out = {short: "", after: ""};
   if (!at) return out;
   const roles = hasPrefill ? ["decode", "prefill"] : ["decode"];
-  const need = at.planner || at.needed || at.suggested || null;
-  const who = at.planner ? "the planner needs" : "the controller needs";
+  // The planner's need, else the controller's own (ctlNeeded), else what
+  // the controller plans, said as a plan: Planned is no need.
+  const need = at.planner || at.ctlNeeded || at.suggested || null;
+  const who = at.planner ? "the planner needs" : at.ctlNeeded ? "the controller needs" : "the controller plans";
   const s = at.settled;
   const below = s ? roles.filter(role => panelCounts(s, role) > panelCounts(at.provided, role)) : [];
   const beyond = from => roles.map(role => {
