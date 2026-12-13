@@ -329,11 +329,11 @@ function direction(id, a, b) {
   if (id === "pvs-O" && moved("O") > 0 && moved("lambda") === 0 && dn(a.tpot, b.tpot)) bad.push("longer output lowered TPOT");
   // More uncached input a request (I up at the same hit, or U up at the
   // same rate) never lowers TTFT.
-  if ((id === "pvs-I" || id === "pvs-U") && moved("lambda") === 0 && b.v.I * (1 - b.v.h) > a.v.I * (1 - a.v.h) * 1.005 && dn(a.ttft, b.ttft)) bad.push("more uncached input lowered TTFT");
+  if ((id === "pvs-I" || id === "pvs-U") && moved("lambda") === 0 && b.v.I * (1 - b.v.h) > a.v.I * (1 - a.v.h) * 1.005 && !sat(b) && dn(a.ttft, b.ttft)) bad.push("more uncached input lowered TTFT");
   // A figure that disappears (null) where the one before had a value, with
   // no word on the page, is checked by textChecks; here: a value that
   // stays fixed across a 2x move is a bound, not a prediction.
-  if (a.ttft != null && a.ttft === b.ttft && Math.abs(moved("lambda")) + Math.abs(moved("I")) > 0 && b.v.lambda * b.v.I > 1.5 * a.v.lambda * a.v.I) bad.push("TTFT did not move across a 1.5x load move (a bound shown as a figure)");
+  if (!sat(a) && !sat(b) && a.ttft != null && a.ttft === b.ttft && Math.abs(moved("lambda")) + Math.abs(moved("I")) > 0 && b.v.lambda * b.v.I > 1.5 * a.v.lambda * a.v.I) bad.push("TTFT did not move across a 1.5x load move (a bound shown as a figure)");
   for (const w of bad) dev("w", `what-if ${id} ${a.set} -> ${b.set}`, `${w}: TTFT ${a.ttft} -> ${b.ttft}, TPOT ${a.tpot} -> ${b.tpot}`, "the direction the physics gives", 2);
 }
 

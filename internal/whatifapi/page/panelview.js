@@ -1990,7 +1990,14 @@ const PV_SC_WORDS = {ok: "held on this window's own steps", weak: "weak on this 
 function pvRouterLine(r) {
   const where = [r.role === "coordinator" ? "coordinator" : r.role ? r.role + " EPP" : "", r.stage ? "stage " + r.stage : "",
     r.detector ? "detector " + r.detector : ""].filter(Boolean).join(", ");
-  return "Router" + (where ? " " + where : "") + ": " + r.param + " " + r.value + " (" + (r.sourceWords || r.source || "unknown") + ")";
+  return "Router" + (where ? " " + where : "") + ": " + r.param + " " + r.value + " (" + pvFlatSource(r.sourceWords || r.source || "unknown") + ")";
+}
+
+// pvFlatSource is a parameter's source words with no parentheses inside
+// the line's own: "default (band; not read)" reads "default: band; not
+// read" (REVIEW-9r m3: "(default (band; ...))").
+function pvFlatSource(w) {
+  return String(w).replace(/\s*\(/g, ": ").replace(/\)/g, "");
 }
 
 // pvCaveatsSummary is the strip's one line: how many caveats, how many to

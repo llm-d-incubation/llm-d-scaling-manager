@@ -1548,7 +1548,9 @@ await section("caveats strip", async () => {
   // source; a default or a forbidden read is its own line, to read first.
   check("caveats: the read router parameters are one line, each with its source", rl.length === 2 &&
     rl[0].text === "Router configuration: 3 parameters read from your files or the cluster: decode EPP, stage decode, detector dc-cap: cap 16 (cluster); decode EPP: ttl 30 s (metric); single EPP, detector <b>x</b>: kv 0.8 (provided)" &&
-    /prefill EPP: ttl 60 s \(default \(band; read forbidden: get configmaps epp-cfg in ns team-a\)\)$/.test(rl[1].text), JSON.stringify(rl));
+    /prefill EPP: ttl 60 s \(default: band; read forbidden: get configmaps epp-cfg in ns team-a\)$/.test(rl[1].text), JSON.stringify(rl));
+  // REVIEW-9r m3: no parentheses nested in a router line.
+  check("m3: a router line nests no parentheses", rl.every(c => !/\([^)]*\(/.test(c.text)), JSON.stringify(rl.map(c => c.text)));
   check("caveats: a forbidden router read is to read first, the others are not", rl.map(c => c.warn).join(",") === "false,true", JSON.stringify(rl.map(c => c.warn)));
   const dup = fn(ctx, "pvCaveats")({router, assumed: ["router prefill EPP: ttl 900 s (provided) (--router-config)", "prompt cv 1.2"]}, null) || [];
   check("caveats: an assumed line naming the router is not said again beside the router lines", !dup.some(c => c.kind === "assumed" && /router prefill EPP/.test(c.text)) &&
