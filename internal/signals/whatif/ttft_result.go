@@ -123,6 +123,15 @@ const (
 	// AssumedDecodeStepSlope from the ITL it was measured at. It never reads
 	// under the old sum (DecodeTerm).
 	DecodeStepSlopeAssumed Flag = "DecodeStepSlopeAssumed"
+	// DecodeTermStepLaw is a TTFT on a decode line whose D is the decode step law
+	// (prefill.StepLawFit): x0 + x1*P learned on this deployment, plus k steps
+	// of the decode step time at the priced load, k pooled across the class's
+	// deployments.
+	DecodeTermStepLaw Flag = "DecodeTermStepLaw"
+	// DecodeStepCountPrior is a DecodeTermStepLaw whose k is the prior,
+	// prefill.StepCountPrior, read from data on other fleets: no deployment of
+	// the class has moved its load enough to read its own.
+	DecodeStepCountPrior Flag = "DecodeStepCountPrior"
 	// RouterHopAssumed is a TTFT on a decode line with no settled fit of the hop
 	// between the router and the engines: R is AssumedRouterHopSeconds, or the
 	// operator's (--assume-router-hop).

@@ -220,6 +220,9 @@ type ttftSamples struct {
 	backlogs  map[string]*backlogTrack
 	transfers map[string]*prefill.TransferWindow
 	terms     map[string]*prefill.DecodeTermWindow
+	// stepPool is the step law's k, pooled across the decode variants
+	// (prefill.StepCountPool).
+	stepPool *prefill.StepCountPool
 	// joint is the model's joint TTFT readings (noteJoint).
 	joint *prefill.JointWindow
 	// prefixAttention is slo.SwitchTTFTPrefixAttention
@@ -301,7 +304,7 @@ func newTTFTSamples(hopUnqueued bool) *ttftSamples {
 	return &ttftSamples{hopUnqueued: hopUnqueued, prompts: map[string]*whatif.PromptWindow{}, shares: map[string]*shareWindow{},
 		engineTTFT: map[string][]whatif.DecodeTTFT{}, backlogs: map[string]*backlogTrack{},
 		transfers: map[string]*prefill.TransferWindow{},
-		terms:     map[string]*prefill.DecodeTermWindow{}, joint: prefill.NewJointWindow(), served: map[string]*prefill.ServedWork{}}
+		terms:     map[string]*prefill.DecodeTermWindow{}, stepPool: prefill.NewStepCountPool(), joint: prefill.NewJointWindow(), served: map[string]*prefill.ServedWork{}}
 }
 
 // noteJoint folds one cycle's prefill and decode rows into the model's joint
@@ -565,7 +568,7 @@ func (t *ttftSamples) noteTerm(in domain.AnalyzerInput, now time.Time, args func
 		}
 		w := t.terms[v]
 		if w == nil {
-			w = prefill.NewDecodeTermWindow()
+			w = prefill.NewDecodeTermWindowIn(t.stepPool)
 			t.terms[v] = w
 		}
 		accelerator := ""

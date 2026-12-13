@@ -61,8 +61,17 @@ type DecodeTerm struct {
 	StepAssumed, EngineOmitted bool
 	// StepTokens is the tokens a step emitted on the speculating row a
 	// StepAssumed D is held from, its ITL read per token
-	// (prefill.HeldDecode.StepTokens); 0 for any other D.
+	// (prefill.HeldDecode.StepTokens), or on a StepLaw D's rows where its line
+	// is per token (prefill.StepLawFit.StepTokens); 0 for any other D.
 	StepTokens float64
+	// StepLaw is a D that is the decode step law (prefill.StepLawFit):
+	// Engine is x0 + x1*P, learned on this deployment, and StepCount is k, the
+	// steps a request waits before its first token, priced on the step time
+	// at the load (termPlan.stepTime). PerStep is k per second of the line,
+	// k*StepTokens where the line is per token. StepCountPrior says k is
+	// prefill.StepCountPrior, which no deployment has moved.
+	StepLaw, StepCountPrior bool
+	StepCount               float64
 	// HopAssumed is an R not learned: AssumedRouterHopSeconds, or the
 	// operator's.
 	HopAssumed bool
@@ -117,7 +126,16 @@ type DecodeTerm struct {
 // (slo.ttftFleet); each refusal travels with the term, for the caller to name.
 func TermFromEstimate(est prefill.DecodeTermEstimate) DecodeTerm {
 	t := DecodeTerm{WholePromptTokens: est.WholePromptTokens, StreamMix: est.StreamMix}
-	switch f, h := est.Decode, est.Held; {
+	switch f, h, l := est.Decode, est.Held, est.StepLaw; {
+	case l.Refused == "" && l.StepCount > 0:
+		// The step law stands ahead of both: its k is pooled, so it needs no
+		// load spread on this deployment, and its x1 is the transfer.
+		t.Engine = PromptLine{Base: l.Base, PerToken: l.PerToken, HeldPromptTokens: l.HeldPromptTokens}
+		t.StepLaw, t.StepCount, t.StepCountPrior = true, l.StepCount, l.StepCountFromPrior
+		t.PerStep = l.StepCount
+		if l.StepTokens > 1 {
+			t.PerStep, t.StepTokens = l.StepCount*l.StepTokens, l.StepTokens
+		}
 	case f.Refused == "" && f.PerStep > 0:
 		t.Engine = PromptLine{Base: f.Base, PerToken: f.PerToken, HeldPromptTokens: f.HeldPromptTokens}
 		t.PerStep = f.PerStep
@@ -170,7 +188,7 @@ func (t DecodeTerm) check() *Unanswerable {
 			return &u
 		}
 	}
-	if t.PerStep < 0 || t.FromITL < 0 || t.Engine.PerToken < 0 || t.Hop.PerToken < 0 ||
+	if t.PerStep < 0 || t.FromITL < 0 || t.StepCount < 0 || !Finite(t.StepCount) || t.Engine.PerToken < 0 || t.Hop.PerToken < 0 ||
 		t.Engine.HeldPromptTokens < 0 || t.Hop.HeldPromptTokens < 0 || t.WholePromptTokens < 0 || t.StepTokens < 0 {
 		u := refuse(InvalidInput, fmt.Sprintf("decode term %+v", t))
 		return &u
@@ -210,8 +228,13 @@ func WithoutAssumedTerms(fl TTFTFleet) (TTFTFleet, bool) {
 type termPlan struct {
 	// engine and hop are the fixed parts, seconds.
 	engine, hop float64
-	perStep     float64
-	fromITL     float64
+	// perStep is TTFT seconds per second of stepTime; fromITL is in the
+	// line's units.
+	perStep float64
+	fromITL float64
+	// stepTokens is the tokens a step emits where the line is per token and D
+	// is the step law; 1 otherwise, where perStep already reads the line.
+	stepTokens float64
 	// omitted is no D at all: the step is the old sum's own first step.
 	omitted bool
 	// oldTransfer is the T_xfer per token of the old sum, which floors the
@@ -233,7 +256,12 @@ func termOn(t DecodeTerm, pf *prefillPlan) *termPlan {
 		// it is a prompt's own work, which a queue would stretch.
 		hop, hopToken = max(hop+hopToken*i, 0), 0
 	}
-	tp := &termPlan{engine: engine, hop: hop, perStep: t.PerStep, fromITL: t.FromITL, omitted: t.EngineOmitted, oldTransfer: pf.xfer}
+	tp := &termPlan{engine: engine, hop: hop, perStep: t.PerStep, fromITL: t.FromITL, stepTokens: 1, omitted: t.EngineOmitted,
+		oldTransfer: pf.xfer}
+	if t.StepLaw {
+		tp.perStep = t.StepCount
+		tp.stepTokens = max(t.StepTokens, 1)
+	}
 	if t.HopFromRest && !t.StreamSplit && t.RestFit.Share > 0 && t.RestFit.OutputTokens > 0 {
 		tp.nsShare, tp.nsOut = min(t.RestFit.Share, 1), t.RestFit.OutputTokens
 	}
@@ -251,6 +279,11 @@ func termOn(t DecodeTerm, pf *prefillPlan) *termPlan {
 		pf.flags = append(pf.flags, DecodeTermOmitted)
 	case t.StepAssumed:
 		pf.flags = append(pf.flags, DecodeStepSlopeAssumed)
+	case t.StepLaw:
+		pf.flags = append(pf.flags, DecodeTermStepLaw)
+		if t.StepCountPrior {
+			pf.flags = append(pf.flags, DecodeStepCountPrior)
+		}
 	}
 	if t.HopAssumed {
 		pf.flags = append(pf.flags, RouterHopAssumed)
@@ -290,10 +323,18 @@ func netOfPull(fixed, perToken, pull, i float64) (float64, float64) {
 	return fixed - (pull-perToken)*i, 0
 }
 
+// stepTime is the decode step time where the line reads itl: the line's
+// figure times the tokens a step emits where D is the step law and the line is
+// per token, the line's figure otherwise. Every step time the term prices is
+// read here.
+func (t termPlan) stepTime(itl float64) float64 {
+	return itl * max(t.stepTokens, 1)
+}
+
 // at is the term's D and R at step time itl, the line at the actual fill.
 // oldStep is the line at the clamped fill, which an omitted D prices.
 func (t termPlan) at(itl, oldStep float64) (engine, hop float64) {
-	engine = t.engine + t.perStep*max(itl-t.fromITL, 0)
+	engine = t.engine + t.perStep*max(t.stepTime(itl)-t.fromITL, 0)
 	if t.omitted {
 		engine = oldStep
 	}
@@ -303,7 +344,7 @@ func (t termPlan) at(itl, oldStep float64) (engine, hop float64) {
 // floorFlags are the flags that say what a floor rests on, the decode term and
 // the prompt's own prefill: a refusal keeps them. Nothing that sets only a wait
 // is here: a floor has none.
-var floorFlags = []Flag{DecodeTermOmitted, DecodeStepSlopeAssumed, RouterHopAssumed, RouterRestLearned, DecodeTermFloored, DecodeTermPrefixHits,
+var floorFlags = []Flag{DecodeTermOmitted, DecodeStepSlopeAssumed, DecodeTermStepLaw, DecodeStepCountPrior, RouterHopAssumed, RouterRestLearned, DecodeTermFloored, DecodeTermPrefixHits,
 	AssumedVP, VPLowerBound, VPAboveSlopeBound, VPFromPlateau, ExperimentalTTFT, VPScaledToPrompt, VPShapeMoved, VPPromptNotCovered,
 	AssumedPromptSpread}
 

@@ -199,7 +199,11 @@ type wireTTFT struct {
 	DecodeTermSource            string   `json:"decodeTermSource,omitempty"`
 	RouterHopSource             string   `json:"routerHopSource,omitempty"`
 	DecodePerStep               float64  `json:"decodePerStep,omitempty"`
-	FlowControl                 string   `json:"flowControl,omitempty"`
+	// DecodeStepCount is k of the decode step law, where the term is the
+	// law (whatif.DecodeTerm.StepLaw): the steps a request waits before its
+	// first token, pooled across the class's deployments, or the prior.
+	DecodeStepCount float64 `json:"decodeStepCount,omitempty"`
+	FlowControl     string  `json:"flowControl,omitempty"`
 	// RouterPolicy is what the router scores, read from its series
 	// (learnreplay.State.RouterPolicy); absent where the source holds none
 	// of them. It sets no price: --load-aware-router still does.
@@ -289,6 +293,10 @@ type wireShape struct {
 const (
 	shapeMeasured = "measured"
 	shapeAssumed  = "assumed"
+	// stepLawSource is a decode term that is the decode step law, k read on
+	// the class's deployments; stepLawPrior one whose k is the prior.
+	stepLawSource = "step law"
+	stepLawPrior  = "step law, k the prior"
 	// shapeClamped is a measured prompt spread held at whatif.PromptCVStop.
 	shapeClamped = "clamped"
 )

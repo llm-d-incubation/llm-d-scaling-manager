@@ -1462,6 +1462,16 @@ func (pf *pricedFleet) decodeTerm() {
 	pf.in.DecodeTermSource = shapeMeasured
 	pf.in.DecodeTermRefused, pf.in.RouterHopRefused = string(t.EngineRefused), string(t.HopRefused)
 	switch {
+	case t.StepLaw:
+		pf.in.TransferSource = termHoldsTransfer
+		pf.in.DecodeStepCount = t.StepCount
+		pf.in.DecodeTermSource = stepLawSource
+		if t.StepCountPrior {
+			pf.in.DecodeTermSource = stepLawPrior
+			pf.assume("decode TTFT by the step law: %.1f ms + %.3g ms per 1k whole-prompt tokens + k = %.2f steps at the priced step time; "+
+				"k is the prior %.1f, read from data on other fleets: no deployment here moved its load enough to read its own",
+				1000*t.Engine.Base, 1e6*t.Engine.PerToken, t.StepCount, prefill.StepCountPrior)
+		}
 	case t.EngineOmitted:
 		pf.in.DecodeTermSource = sideOmitted
 		pf.assume("decode term omitted (no fit, %s, and no quiet decode row): T_xfer + ITL stands for it", t.EngineRefused)

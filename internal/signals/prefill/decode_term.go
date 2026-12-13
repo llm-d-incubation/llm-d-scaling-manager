@@ -215,6 +215,9 @@ type DecodeTermEstimate struct {
 	// StreamMix is the non-streamed share and output length (stream_mix.go),
 	// read on every router window; the zero value with none read.
 	StreamMix StreamMixFit
+	// StepLaw is the decode step law (decode_step_law.go), which stands for
+	// D ahead of Decode and Held wherever it is not refused.
+	StepLaw StepLawFit
 }
 
 // DecodeTermCycle is what one cycle gives a window.
@@ -377,6 +380,12 @@ type DecodeTermWindow struct {
 	decodeLatch, hopLatch  fitLatch
 	decodeFit, stoodDecode DecodeFit
 	hopFit, stoodHop       HopFit
+	// law is the current deployment's running sums of the step law
+	// (decode_step_law.go), pool the class's k it reads and feeds, and
+	// itlPerToken the last cycle's DecodeTermCycle.ITLPerToken.
+	law         stepLawSums
+	pool        *StepCountPool
+	itlPerToken bool
 }
 
 // fitLatch is the choice between a fit and its fall-back. It is not persisted: a
@@ -407,6 +416,10 @@ func (l *fitLatch) step(admissible bool) bool {
 
 // settle fits this cycle's readings and latches each fit against its fall-back.
 func (w *DecodeTermWindow) settle() {
+	if w.pool != nil {
+		k, precision := w.law.stepCount()
+		w.pool.set(w, k, precision)
+	}
 	d, h := fitDecode(w.decode), fitHop(w.hops)
 	if w.windowMeans {
 		h = fitHopMeans(w.hops)
@@ -439,9 +452,18 @@ func (w *DecodeTermWindow) settle() {
 	}
 }
 
-// NewDecodeTermWindow returns an empty window.
+// NewDecodeTermWindow returns an empty window, with a pool of its own.
 func NewDecodeTermWindow() *DecodeTermWindow {
-	w := &DecodeTermWindow{lastAt: map[string]time.Time{}}
+	return NewDecodeTermWindowIn(nil)
+}
+
+// NewDecodeTermWindowIn returns an empty window that reads and feeds the class's
+// pooled k (StepCountPool); nil gives it a pool of its own.
+func NewDecodeTermWindowIn(pool *StepCountPool) *DecodeTermWindow {
+	if pool == nil {
+		pool = NewStepCountPool()
+	}
+	w := &DecodeTermWindow{lastAt: map[string]time.Time{}, pool: pool}
 	w.settle()
 	return w
 }
@@ -450,6 +472,8 @@ func NewDecodeTermWindow() *DecodeTermWindow {
 // the engine, so a change of accelerator or of engine arguments sweeps the
 // window, as the line's does (slo.linesUnderArgs): the old engine's minutes are
 // neither refitted nor held as the new one's. An unknown value changes nothing.
+// The step law's x0 and x1 start over with the rest; its k does not: the old
+// deployment's reading is handed to the pool, which keeps it.
 func (w *DecodeTermWindow) Under(accelerator, args string) {
 	moved := accelerator != "" && w.accelerator != "" && accelerator != w.accelerator ||
 		args != "" && w.args != "" && args != w.args
@@ -460,8 +484,9 @@ func (w *DecodeTermWindow) Under(accelerator, args string) {
 		w.args = args
 	}
 	if moved {
+		w.pool.finish(w)
 		*w = DecodeTermWindow{lastAt: map[string]time.Time{}, now: w.now, routerSeen: w.routerSeen,
-			accelerator: w.accelerator, args: w.args}
+			accelerator: w.accelerator, args: w.args, pool: w.pool}
 	}
 }
 
@@ -470,6 +495,7 @@ func (w *DecodeTermWindow) Observe(c DecodeTermCycle) {
 	defer w.settle()
 	w.now = c.Now
 	w.windowMeans = c.HopWindowMeans
+	w.itlPerToken = c.ITLPerToken
 	w.prune(c.Now)
 	if whole, ok := wholePrompt(c.Decode); ok {
 		w.whole = whole
@@ -478,8 +504,9 @@ func (w *DecodeTermWindow) Observe(c DecodeTermCycle) {
 		return
 	}
 	for _, rm := range c.Decode {
-		speculating := c.SpeculatingHeld && rm.SpecAcceptedPerStep > 0
-		itl, ttft, prompt, ok := admittedDecodeRow(rm, speculating)
+		// Every quiet row reads the step law, speculating or not: its AvgITL
+		// is a step, which is what the law is in.
+		itl, ttft, prompt, ok := admittedDecodeRow(rm, true)
 		if !ok || !c.Settled.Settled(rm, c.Now) {
 			continue
 		}
@@ -487,6 +514,11 @@ func (w *DecodeTermWindow) Observe(c DecodeTermCycle) {
 			continue
 		}
 		w.lastAt[rm.PodName] = c.Now
+		w.law.add(c.Now, prompt, itl, ttft, 1+max(rm.SpecAcceptedPerStep, 0))
+		speculating := rm.SpecAcceptedPerStep > 0
+		if speculating && !c.SpeculatingHeld {
+			continue
+		}
 		s := decodeSample{at: c.Now, ttft: ttft, itl: itl, prompt: prompt}
 		if !speculating {
 			w.decode = append(w.decode, s)
@@ -780,7 +812,8 @@ func (w *DecodeTermWindow) prune(now time.Time) {
 // Estimate is what the window supports now, as of its last cycle: each fit past
 // its latch, or its fall-back with the reason.
 func (w *DecodeTermWindow) Estimate() DecodeTermEstimate {
-	est := DecodeTermEstimate{Decode: w.decodeFit, Hop: w.hopFit, Held: w.held(), WholePromptTokens: w.whole}
+	est := DecodeTermEstimate{Decode: w.decodeFit, Hop: w.hopFit, Held: w.held(), WholePromptTokens: w.whole,
+		StepLaw: w.stepLaw()}
 	if len(w.rests) > 0 {
 		est.Rest = fitRest(w.rests, w.now, w.restHalfLife)
 	}
@@ -788,6 +821,20 @@ func (w *DecodeTermWindow) Estimate() DecodeTermEstimate {
 		est.StreamMix = fitStreamMix(w.mixes, w.now, w.restHalfLife)
 	}
 	return est
+}
+
+// stepLaw is the step law at the pool's k, as of the last cycle.
+func (w *DecodeTermWindow) stepLaw() StepLawFit {
+	if w.pool == nil {
+		return StepLawFit{Refused: TooFewDecodeMinutes}
+	}
+	k, prior := w.pool.StepCount()
+	out := w.law.fit(k)
+	out.StepCountFromPrior = prior
+	if w.itlPerToken && w.law.w > 0 {
+		out.StepTokens = w.law.tokens / w.law.w
+	}
+	return out
 }
 
 // held is the largest TTFT of the last HeldDecodeAge's quiet rows, a pair from

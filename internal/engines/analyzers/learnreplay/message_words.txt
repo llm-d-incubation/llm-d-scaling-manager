@@ -220,12 +220,14 @@ DecodeLoopGain
 DecodeOnsetUnchecked
 DecodeServedFloor
 DecodeSideOmitted
+DecodeStepCountPrior
 DecodeStepSlopeAssumed
 DecodeTTFTUnderLoad
 DecodeTTFTUnmeasured
 DecodeTermFloored
 DecodeTermOmitted
 DecodeTermPrefixHits
+DecodeTermStepLaw
 Deleted
 Deployment
 Deployments

@@ -80,6 +80,8 @@ const FLAG_WORDS = {
   DecodeEngineMeasured: ["Decode's part of the TTFT is the decode engine's measured TTFT, in place of the admission wait.", "a decode ITL line"],
   DecodeTermOmitted: ["The decode engine's TTFT has no fit: the older, smaller sum stands for it, and the TTFT over-promises.", "readings of the decode engine's TTFT across load"],
   DecodeStepSlopeAssumed: ["The decode term rises with an assumed slope from where it was measured.", "readings of the decode engine's TTFT across load"],
+  DecodeTermStepLaw: ["Decode's TTFT is the step law: a fixed part and the KV transfer, learned on this deployment, plus k decode steps at the priced load, k pooled across deployments.", "nothing: the law is learned"],
+  DecodeStepCountPrior: ["The step law's k, the decode steps before the first token, is the prior read from data on other fleets.", "readings of the decode engine's TTFT across load"],
   DecodeTermFloored: ["The decode term read under the older sum, which stands in its place: its fit does not hold here.", "readings of the decode engine's TTFT at this prompt"],
   DecodeTermPrefixHits: ["Prefix-cache hits are high: the decode term reads low.", "nothing: a property of the traffic"],
   RouterHopAssumed: ["The router-to-engine hop is an assumed constant, not a fit.", "a settled fit of the router hop"],
