@@ -10,6 +10,7 @@ import (
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/logging"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/capacity"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/itl"
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/shape"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
 )
 
@@ -86,6 +87,33 @@ func (c *cycle) classPriorLine(variant, role, key string, params *capacity.Engin
 		"anchorFill", anchor.K, "anchorITL", anchor.ITLSec, "a", m.A, "b", m.B,
 		"muFactor", p.Mu.Factor, "muWide", p.Mu.Wide())
 	return m, p, true
+}
+
+// priorAtMeasuredSequences is mu, priced for rm on its class's prior
+// (classPriorMu), held to the rate where each replica runs the most
+// sequences its replicas were measured to run times the prior's band
+// (whatif.MuAtMeasuredSequences): the ceiling the planner holds the same
+// line to (whatif.MeasuredSequencesOn, answer.go's decodeVariants). The
+// prior's slope by fill says nothing of a replica running more than any
+// ran, and its mu is priced at the pricing point's fill held only to the
+// batch cap: 256 sequences a replica on a GLM-5.3 P/D decode (64 an engine
+// rank, four ranks) whose busiest cycle ran 8.8. The replica is the one mu prices: its KV as the line
+// reads it (lineCapacityTokens), the cycle's KV per request and mu
+// divisor, its batch cap over its ranks, and the floor read below the band
+// (noteDecodeBelowBand), as the planner reads it. mu comes back as it is
+// for a variant not on the prior, or with no sequences read.
+func (c *cycle) priorAtMeasuredSequences(mu whatif.DerivedMu, line itl.Model, rm domain.ReplicaMetrics, role string,
+	params *capacity.EngineParams, batchCap int64, muShape shape.Shape) whatif.DerivedMu {
+	p := c.itlPrior[rm.VariantName]
+	if p == nil || !mu.OK {
+		return mu
+	}
+	ranks := c.engineRanks(rm, role, params)
+	d := fillDecode(line, c.cfg, float64(c.lineCapacityTokens(rm, params, ranks)), muShape.KVreq, c.muDivisor,
+		max(batchCap, 0)*int64(max(ranks, 1)))
+	d.Tier, d.BelowBand = whatif.TierFallback, c.fillBelowBand[rm.VariantName]
+	d.Measured = whatif.MeasuredSequencesOn(c.mostSequences[rm.VariantName], &p.Rate)
+	return whatif.MuAtMeasuredSequences(mu, d)
 }
 
 // classPriorMu is mu priced on the class prior, at its band's safe end:

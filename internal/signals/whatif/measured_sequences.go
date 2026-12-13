@@ -44,6 +44,46 @@ func (m MeasuredSequences) Ceiling() float64 {
 	return max(math.Floor(m.Most*band), 1)
 }
 
+// MeasuredSequencesOn is the ceiling a decode carries (Decode.Measured)
+// where its line was not fitted on its own readings: most, the most
+// sequences its replicas ran (itl.BelowBandKeeper.MostSequences), and band,
+// the calibrated band of the class prior or the fallback line it is priced
+// on. A nil band is a line of the variant's own, and carries none. The
+// planner (its decode variants) and the controller (a mu priced on the
+// class prior, MuAtMeasuredSequences) both read the ceiling here, so the
+// two hold the same line at the same edge.
+func MeasuredSequencesOn(most float64, band *FallbackBand) MeasuredSequences {
+	if band == nil {
+		return MeasuredSequences{}
+	}
+	return MeasuredSequences{Most: most, Band: band.Factor}
+}
+
+// MuAtMeasuredSequences is mu held to d's measured ceiling: where the
+// ceiling's rate (ceilingKnee, on d priced as the one replica mu is) is
+// under mu's rate, the replica is priced there, at the ceiling's sequences,
+// and AtMeasuredSequences says so. mu is returned as it is where it is not
+// a price, or d carries no ceiling under its knee.
+//
+// mu is priced at a fill (DeriveMuAtCap), held to the batch cap; on a line
+// not fitted on the variant's own readings that fill may put many more
+// sequences on a replica than any replica ran, where the line's slope says
+// nothing (MeasuredSequences). The planner holds its figures on the same
+// line to the ceiling's rate (RateForTPOT, SLOAtReplicas), and so does the
+// controller's mu here.
+func MuAtMeasuredSequences(mu DerivedMu, d Decode) DerivedMu {
+	if !mu.OK {
+		return mu
+	}
+	d.Replicas = 1
+	rate, _, ok := d.ceilingKnee()
+	if !ok || !(rate < mu.Rate) {
+		return mu
+	}
+	mu.Rate, mu.Seqs, mu.TokenSec, mu.AtMeasuredSequences = rate, d.Measured.Ceiling(), rate*d.OutputTokens, true
+	return mu
+}
+
 // measuredSlots is the sequences the measured ceiling allows a replica
 // (MeasuredSequences.Ceiling), as a lower bound on the knee
 // (BoundMeasuredSequences): the knee is at least the rate the line carries

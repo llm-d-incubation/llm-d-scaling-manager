@@ -218,8 +218,13 @@ type cycle struct {
 	fillHeld map[string]bool
 	// fillBelowBand is, per decode variant, the floor below the band the
 	// planner's reader reads its line down to (noteDecodeBelowBand). Nil
-	// with SwitchDecodeAtPlannerFill off.
+	// with SwitchDecodeAtPlannerFill and SwitchDecodeClassPrior off.
 	fillBelowBand map[string]whatif.BelowBand
+	// mostSequences is, per decode variant, the most sequences its
+	// replicas ran in any one cycle read (SaturationAnalyzer.mostSequences):
+	// the measured ceiling a mu on the class prior is held to
+	// (priorAtMeasuredSequences). Nil where nothing is kept.
+	mostSequences map[string]float64
 	// busiestRatios is, per variant whose line is read at its busiest rank,
 	// the busiest/mean rank fill ratio its KV is divided by
 	// (noteBusiestRatios). Nil with SwitchMoEBusiestRank off.
@@ -425,6 +430,7 @@ func (a *SaturationAnalyzer) newCycle(
 		c.rolesByVariant, cfg)
 	c.fillBelowBand = a.noteDecodeBelowBand(input.Namespace, input.ModelID, input.ReplicaMetrics,
 		c.rolesByVariant, cfg)
+	c.mostSequences = a.mostSequences(input.Namespace, input.ModelID, c.rolesByVariant)
 	c.busiestRatios = a.noteBusiestRatios(input.Namespace, input.ModelID, input.ReplicaMetrics, cfg)
 	// Flagged, not held (kv_context.go).
 	a.noteKVBelowContext(input.Namespace, input.ModelID, input.ReplicaMetrics, c.logger)
@@ -957,8 +963,8 @@ func (c *cycle) priceReplicas(ctx context.Context) ([]capacity.ReplicaCapacity, 
 				// own (capAtMeasured).
 				price = c.priceAggregated(ac, rm, itlModel, engineParams, batchCap.perRank, fleetShape, muShape, kPrice)
 			} else {
-				price.derived = classPriorMu(c.deriveMu(itlModel, rm, role, engineParams, batchCap.perRank, muShape, kPrice),
-					c.itlPrior[rm.VariantName])
+				price.derived = c.priorAtMeasuredSequences(classPriorMu(c.deriveMu(itlModel, rm, role, engineParams, batchCap.perRank, muShape, kPrice),
+					c.itlPrior[rm.VariantName]), itlModel, rm, role, engineParams, batchCap.perRank, muShape)
 			}
 			if !price.derived.OK {
 				muMissing[rm.PodName] = price.derived.Why

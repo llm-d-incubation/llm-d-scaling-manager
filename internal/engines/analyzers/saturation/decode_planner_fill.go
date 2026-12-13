@@ -243,10 +243,13 @@ func (a *SaturationAnalyzer) decodeFillMemoLocked(key string, now time.Time) *de
 // KvUsageForITL), against the policy's band bottom and steady gate, per
 // token as the line is (domain.ITLStep). A pod unread for the line's horizon
 // is forgotten (itl.BelowBandKeeper.ForgetPodsBefore), as the slo analyzer
-// forgets one. Nil, and nothing kept, with the switch off.
+// forgets one. The keeper also counts the sequences each replica ran
+// (mostSequences), the ceiling a mu on the class prior is held to
+// (SwitchDecodeClassPrior, priorAtMeasuredSequences). Nil, and nothing
+// kept, with both switches off.
 func (a *SaturationAnalyzer) noteDecodeBelowBand(namespace, modelID string, rows []domain.ReplicaMetrics,
 	rolesByVariant map[string]string, cfg *config.ScalingPolicy) map[string]whatif.BelowBand {
-	if !a.decodeAtPlannerFill {
+	if !a.decodeAtPlannerFill && !a.decodeClassPrior {
 		return nil
 	}
 	bottom, _ := cfg.ITLBand()
@@ -280,6 +283,27 @@ func (a *SaturationAnalyzer) noteDecodeBelowBand(namespace, modelID string, rows
 	for variant, role := range rolesByVariant {
 		if domain.CanonicalRole(role) == domain.RoleDecode {
 			out[variant] = whatif.BelowBandOf(m.below.Evidence(variant))
+		}
+	}
+	return out
+}
+
+// mostSequences is, per decode variant, the most sequences its replicas
+// ran on average in any one cycle the model's keeper read
+// (itl.BelowBandKeeper.MostSequences, noted by noteDecodeBelowBand), the
+// planner's State.MeasuredSequences from the same keeper. Nil where
+// nothing is kept.
+func (a *SaturationAnalyzer) mostSequences(namespace, modelID string, rolesByVariant map[string]string) map[string]float64 {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	m := a.decodeFillReads[namespace+"|"+modelID]
+	if m == nil {
+		return nil
+	}
+	out := map[string]float64{}
+	for variant, role := range rolesByVariant {
+		if domain.CanonicalRole(role) == domain.RoleDecode {
+			out[variant] = m.below.MostSequences(variant)
 		}
 	}
 	return out

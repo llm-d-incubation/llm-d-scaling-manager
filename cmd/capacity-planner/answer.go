@@ -1160,12 +1160,14 @@ func (f *answerFlags) decodeVariants(st *learnreplay.State) ([]pricedVariant, er
 		if pv.prior != nil {
 			pv.flags = append(pv.flags, whatif.DecodeClassPrior)
 		}
-		if b := pv.decodeBand; b != nil && (pv.fallback != nil || pv.prior != nil) {
+		if pv.fallback != nil || pv.prior != nil {
 			// A line not fitted on the variant's own readings is not read
 			// past the most sequences a replica was measured to run, times
 			// its band (whatif.Decode.Measured): its slope by fill says
-			// nothing of a replica running more.
-			pv.decode.Measured = whatif.MeasuredSequences{Most: vs.MeasuredSequences, Band: b.Factor}
+			// nothing of a replica running more. The controller holds its
+			// mu on the class prior to the same ceiling
+			// (whatif.MuAtMeasuredSequences).
+			pv.decode.Measured = whatif.MeasuredSequencesOn(vs.MeasuredSequences, pv.decodeBand)
 		}
 		if st.ITLBandFloor > 0 {
 			pv.bandFloor, pv.bandPolicyFloor = st.ITLBandFloor, st.ITLBandPolicyFloor

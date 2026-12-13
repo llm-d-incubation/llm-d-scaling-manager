@@ -75,6 +75,11 @@ type DerivedMu struct {
 	// The band errs safe where nothing is measured; a measurement is better
 	// than the band. DeriveMuAtCap never sets it.
 	FloorAtMeasured bool
+	// AtMeasuredSequences says the figure is held to the rate where each
+	// replica runs the most sequences measured times its line's band
+	// (MuAtMeasuredSequences): a line not fitted on the variant's own
+	// readings priced it past them. DeriveMuAtCap never sets it.
+	AtMeasuredSequences bool
 }
 
 // CapacityTokens is the replica's whole KV capacity in tokens: the LIVE
