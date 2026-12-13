@@ -89,7 +89,14 @@ func TestTPOTMeanParity_TheControllerReadsThePlannersMean(t *testing.T) {
 					v := pv.state.Variant
 					planner := pv.decode
 					require.Contains(t, got, v, "the controller reads a floor for every generating variant")
-					assert.Equal(t, planner.BelowBand, got[v], "%s: the floor below the band, byte for byte", v)
+					// The fleet the floor was read on (BelowBand.Replicas) is the
+					// planner's alone: it prices counts under that fleet, which the
+					// controller, sizing its own fleet, never asks (0 there, the
+					// floor held at every count). The floor itself is the same.
+					assert.Equal(t, pv.state.Replicas, planner.BelowBand.Replicas, "%s: the planner reads the floor's fleet", v)
+					floor := planner.BelowBand
+					floor.Replicas = 0
+					assert.Equal(t, floor, got[v], "%s: the floor below the band, byte for byte", v)
 					t.Logf("%s: planner %+v, controller %+v", v, planner.BelowBand, got[v])
 
 					// The reader: the mean the planner's replicas-to-slo answer
