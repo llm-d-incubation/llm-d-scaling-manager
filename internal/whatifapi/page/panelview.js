@@ -2663,9 +2663,13 @@ function pvRenderWhatIf() {
   pvRenderSliders(wi);
   el("pvcheck").textContent = pvCheckText(wi.v);
   el("pvcheck").title = pvCheckDetail(wi.v);
-  // Only the answer to the sliders as they stand is drawn: while the newest
-  // request is on the wire the cards say so, and a failure says why.
+  // Only the answer to the sliders as they stand is drawn in the cards:
+  // while the newest request is on the wire they say so, and a failure says
+  // why. The graphs keep the last answer, dimmed, until the new one lands:
+  // a wait note in their place closed them under the pointer at every
+  // move of a slider or a target thumb, and moved the page.
   const plan = pvWiFresh(), size = pvWiSizeFresh();
+  const drawn = plan || (pv.planErr ? null : pv.plan);
   const waitWords = pv.planErr ? "not priced: " + pv.planErr : "re-pricing the sliders...";
   el("pvwkpis").innerHTML = plan ? pvWiKpis(plan, pv.slo, wi, size, panelCtx(pv.bt, inputs)).map(pvKpiHTML).join("") :
     pvKpiHTML({label: "What-if", value: pv.planErr ? "not priced" : "pricing", unit: "", tone: pv.planErr ? "bad" : "", note: waitWords});
@@ -2675,14 +2679,17 @@ function pvRenderWhatIf() {
   const gridNow = pv.grid && pv.grid.sloKey === pvSLOKey(pv.slo);
   const prow = gridNow && pv.grid.rows ? pv.grid.rows.find(r => r.cand.labels.includes("provided") && r.plan) : null;
   const sizeFleet = size && size.answer ? size.answer.fleet : null;
-  const charts = plan ? ["ttft", "tpot"].map(kind => pvWiChart({kind, wi, slo: pv.slo, plan, sugPlan: size && size.answer ? size.answer.plan : null,
+  const charts = drawn ? ["ttft", "tpot"].map(kind => pvWiChart({kind, wi, slo: pv.slo, plan: drawn, sugPlan: size && size.answer ? size.answer.plan : null,
     livePlan: prow ? prow.plan : null, mode: pv.mode, sizeFleet, sizeNote: pv.sizeNote,
     yFrozen: pv.drag && pv.drag.chart === "wi" && pv.drag.kind === kind ? pv.drag.yMax : null})) : [];
   el("pvwlattitle").textContent = pv.mode === "requests" ? "Latency against request rate" : "Latency against token rate";
   el("pvwlatrange").textContent = pv.mode === "requests" ?
     `x: ${panelFixed(0.3 * wi.v.lambda, 1)} to ${panelFixed(1.6 * wi.v.lambda, 1)} r/s (0.3x to 1.6x the slider rate) · at ${hasPrefill ? wi.fleet.prefill + " prefill, " : ""}${wi.fleet.decode} decode` :
     `x: 0.3x to 1.6x the slider load, at its shape · at ${hasPrefill ? wi.fleet.prefill + " prefill, " : ""}${wi.fleet.decode} decode`;
-  el("pvwcharts").innerHTML = !plan ? `<p class="chartnote">${esc(waitWords)}</p>` : charts.map((c, i) => {
+  el("pvwcharts").classList.toggle("stale", !plan && !!drawn);
+  el("pvwcharts").setAttribute("aria-busy", String(!plan));
+  el("pvwcharts").title = !plan && drawn ? waitWords + " The graphs show the last answer until then." : "";
+  el("pvwcharts").innerHTML = !drawn ? `<p class="chartnote">${esc(waitWords)}</p>` : charts.map((c, i) => {
     const kind = i ? "tpot" : "ttft";
     const stat = kind === "ttft" ? pv.slo.ttftStat : pv.slo.tpotStat;
     const buttons = PANEL_STATS.map(x => `<button type="button" data-stat="${kind}" data-value="${x}" aria-pressed="${x === stat}">${x}</button>`).join("");

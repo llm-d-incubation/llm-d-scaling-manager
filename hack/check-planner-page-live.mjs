@@ -252,10 +252,63 @@ for (const slo of SLOS) {
     for (const k of ["ttft", "tpot"]) if (same.grid[k] != null && Math.abs(same.wi[k] - same.grid[k]) > 0.02 * same.grid[k])
       dev("b", "what-if " + slo.tag + " vs Live grid", `${k} ${same.wi[k]} on What-if vs ${same.grid[k]} on the Live grid, same fleet ${JSON.stringify(same.wi.fleet)}`, "one figure for one fleet on every tab", 1);
   }
+  if (slo.tag === "ttft-p90-3s-tpot-mean-11ms") report.whatif.graphs = await graphsStay();
   if (!flag("no-whatif") && slo.tag === "ttft-p90-3s-tpot-mean-11ms") report.whatif.sweep = await sweep();
   await ev(`document.getElementById('pvreset').click()`);
   await idle(3000);
   await ev(`document.getElementById('pvtab-live').click()`);
+}
+
+// graphsStay moves each What-if control one step (the two SLO target
+// thumbs on the charts, by key and by pointer, and every slider) with the
+// graphs scrolled into view, and checks that the graphs stay drawn while
+// the move is priced, that the page does not jump, and that the graphs are
+// drawn again once the answer lands. A move that replaced the graphs with a
+// wait note closed them under the user's pointer.
+async function graphsStay() {
+  const res = [];
+  const STATE = `(()=>{const b=document.getElementById('pvwcharts');return {svgs:b.querySelectorAll('svg').length,y:Math.round(window.scrollY),
+    sig:[...b.querySelectorAll('svg')].map(s=>s.innerHTML.length).join(',')+'|'+[...b.querySelectorAll('.tgt')].map(l=>l.getAttribute('y1')).join(',')}})()`;
+  const ctrls = await ev(`[...document.querySelectorAll('#pvwiflex input[type=range]')].filter(e=>!e.closest('.field[hidden]')).map(e=>({id:e.id,min:+e.min,max:+e.max,step:+e.step,value:+e.value}))`) || [];
+  const moves = [
+    {name: "TTFT target thumb (key)", js: `(()=>{const t=document.querySelector('#pvwcharts .thumb[data-drag=ttft]');t.focus();t.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp',bubbles:true}))})()`,
+      undo: `(()=>{const t=document.querySelector('#pvwcharts .thumb[data-drag=ttft]');if(t)t.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}))})()`},
+    {name: "TPOT target thumb (key)", js: `(()=>{const t=document.querySelector('#pvwcharts .thumb[data-drag=tpot]');t.focus();t.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp',bubbles:true}))})()`,
+      undo: `(()=>{const t=document.querySelector('#pvwcharts .thumb[data-drag=tpot]');if(t)t.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}))})()`},
+    {name: "TTFT target thumb (pointer)", js: `(()=>{const t=document.querySelector('#pvwcharts .thumb[data-drag=ttft]');const r=t.getBoundingClientRect();const o={bubbles:true,clientX:r.x+r.width/2,clientY:r.y+r.height/2-20,pointerId:1};` +
+      `t.dispatchEvent(new PointerEvent('pointerdown',o))})()`, after: `window.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,pointerId:1}))`},
+    ...ctrls.map(c => {
+      const v = +(c.value + c.step <= c.max ? c.value + c.step : c.value - c.step).toFixed(6);
+      return {name: "slider " + c.id, js: `(()=>{const e=document.getElementById('${c.id}');e.focus();e.value='${v}';e.dispatchEvent(new Event('input',{bubbles:true}))})()`};
+    }),
+  ];
+  for (const m of moves) {
+    await ev(`document.getElementById('pvwcharts').scrollIntoView({block:'start'})`);
+    await idle(2000, 120000);
+    const before = await ev(STATE);
+    if (!before || !before.svgs) { dev("w", "graphs " + m.name, "no graphs drawn before the move", "the graphs drawn", 1); continue; }
+    const err = await ev(m.js);
+    const during = await ev(STATE);
+    if (m.after) await ev(m.after);
+    await sleep(300);
+    await idle(2500, 120000);
+    const after = await ev(STATE);
+    const row = {move: m.name, before, during, after, err: err && err.__error};
+    res.push(row);
+    if (row.err) dev("w", "graphs " + m.name, row.err, "the move made", 2);
+    else {
+      if (!during.svgs) dev("w", "graphs " + m.name, "the graphs closed while the move was priced (no chart drawn)", "the graphs stay drawn while the move is priced", 1);
+      if (Math.abs(during.y - before.y) > 40 || Math.abs(after.y - before.y) > 40) dev("w", "graphs " + m.name, `the page jumped: scrollY ${before.y} -> ${during.y} -> ${after.y}`, "the scroll position kept", 1);
+      if (!after.svgs) dev("w", "graphs " + m.name, "no graphs after the answer landed", "the graphs drawn again", 1);
+      else if (after.sig === before.sig) dev("w", "graphs " + m.name, "the graphs were not drawn again", "the graphs redrawn for the move", 2);
+    }
+    if (m.undo) await ev(m.undo);
+    await ev(`document.getElementById('pvreset').click()`);
+    await idle(2500, 120000);
+  }
+  fs.writeFileSync(path.join(out, "graphs.json"), JSON.stringify(res, null, 1));
+  progress("graphs stay: " + res.map(r => `${r.move} ${r.during ? r.during.svgs : "?"}/${r.after ? r.after.svgs : "?"}`).join("; "));
+  return res;
 }
 
 // sweep moves every What-if control through its range and records, for

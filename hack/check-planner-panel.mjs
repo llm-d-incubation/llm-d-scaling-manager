@@ -1927,6 +1927,11 @@ await section("what-if newest wins", async () => {
   vm.runInContext("pvRenderWhatIf()", d.c);
   check("no stale answer: the cards say re-pricing, not the old figures", !/2\.09 s/.test(d.doc.getElementById("pvwkpis").innerHTML) && /re-pricing the sliders/.test(d.doc.getElementById("pvwkpis").innerHTML),
     d.doc.getElementById("pvwkpis").innerHTML.slice(0, 300));
+  // The graphs stay drawn, dimmed, on the last answer while the move is
+  // priced: a wait note in their place closed them under the pointer.
+  check("graphs stay: a move keeps the graphs drawn on the last answer, dimmed, not a wait note",
+    !/re-pricing the sliders/.test(d.doc.getElementById("pvwcharts").innerHTML) && /class="wchart"/.test(d.doc.getElementById("pvwcharts").innerHTML) &&
+    d.doc.getElementById("pvwcharts").classList.contains("stale"), d.doc.getElementById("pvwcharts").innerHTML.slice(0, 200));
   // A failure is said, and the older answer is not left beside the sliders.
   const pC = price();
   pending[pending.length - 1].rej(new Error("HTTP 500: boom"));
