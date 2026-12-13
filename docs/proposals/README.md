@@ -266,6 +266,12 @@ last; it is the unit change that makes the other two land.
   An HTTP API served by `capacity-planner serve`, a small web page on it that opens on a
   Prometheus window, and Grafana for monitoring only; why v1 prices the
   critical class alone and the current mix as one TTFT line.
+- **[Capacity planner: extend a recording with simulation](capacity-planner-simulation.md)**
+  — proposed. Where a fleet never went (a knee it never reached, load it never
+  saw, another configuration), use an open simulator (AISim or BLIS) as a
+  second source: calibrated on the fleet's own recording first, measured terms
+  always winning, every simulated figure flagged. Phase 0 scores both
+  simulators on our recordings before any planner code.
 - **[Capacity planner: fit in the background, price against a snapshot](capacity-planner-async-fit.md)**
   — proposed; nothing built. Opening a source replays it on every open (1 to 4 s
   on a lab recording, 7 minutes on a production day). Fits each source in the
