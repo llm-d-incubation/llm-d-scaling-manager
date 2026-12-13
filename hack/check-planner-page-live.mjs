@@ -269,6 +269,7 @@ async function graphsStay() {
   const res = [];
   const STATE = `(()=>{const b=document.getElementById('pvwcharts');const hi=id=>{const e=document.getElementById(id);return e?Math.round(e.getBoundingClientRect().height):-1};
     return {svgs:b.querySelectorAll('svg').length,y:Math.round(window.scrollY),h:{kpis:hi('pvwkpis'),inputs:hi('pvinputstitle')>=0?Math.round(document.getElementById('pvinputstitle').closest('section').getBoundingClientRect().height):-1,graphs:hi('pvwcharts'),page:Math.round(document.documentElement.scrollHeight)},
+    fleet:pv.wi?pv.wi.fleet.prefill+'/'+pv.wi.fleet.decode:'',fresh:!!pvWiFresh(),kpis:document.getElementById('pvwkpis').innerText.replace(/\\s+/g,' ').slice(0,160),
     sig:[...b.querySelectorAll('svg')].map(s=>{let h=5381;for(const ch of s.innerHTML)h=(h*33+ch.charCodeAt(0))|0;return h}).join(',')}})()`;
   const ctrls = await ev(`[...document.querySelectorAll('#pvwiflex input[type=range]')].filter(e=>!e.closest('.field[hidden]')).map(e=>({id:e.id,min:+e.min,max:+e.max,step:+e.step,value:+e.value}))`) || [];
   const moves = [
@@ -301,7 +302,7 @@ async function graphsStay() {
       if (!during.svgs) dev("w", "graphs " + m.name, "the graphs closed while the move was priced (no chart drawn)", "the graphs stay drawn while the move is priced", 1);
       if (Math.abs(during.y - before.y) > 40 || Math.abs(after.y - before.y) > 40) dev("w", "graphs " + m.name, `the page jumped: scrollY ${before.y} -> ${during.y} -> ${after.y}; heights ${JSON.stringify(before.h)} -> ${JSON.stringify(during.h)} -> ${JSON.stringify(after.h)}`, "the scroll position kept", 1);
       if (!after.svgs) dev("w", "graphs " + m.name, "no graphs after the answer landed", "the graphs drawn again", 1);
-      else if (after.sig === before.sig) dev("w", "graphs " + m.name, "the graphs were not drawn again", "the graphs redrawn for the move", 2);
+      else if (after.sig === before.sig) dev("w", "graphs " + m.name, `the graphs were not drawn again: fleet ${before.fleet} -> ${after.fleet}, answer fresh ${after.fresh}, cards "${before.kpis}" -> "${after.kpis}"`, "the graphs redrawn for the move", 2);
     }
     if (m.undo) await ev(m.undo);
     await ev(`document.getElementById('pvreset').click()`);
