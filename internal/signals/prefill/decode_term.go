@@ -209,8 +209,8 @@ type DecodeTermEstimate struct {
 	// WholePromptTokens is the decode rows' mean whole prompt on the last
 	// cycle that read one, request-weighted; 0 with none.
 	WholePromptTokens float64
-	// Rest is the router's rest (DecodeTermCycle.RestLevel); the zero value
-	// where it is not read.
+	// Rest is the router's rest (rest_level.go), read on every router window;
+	// the zero value where none is read.
 	Rest RestFit
 	// StreamMix is the non-streamed share and output length (stream_mix.go),
 	// read on every router window; the zero value with none read.
@@ -296,11 +296,14 @@ type DecodeTermCycle struct {
 	//     no real length. A median not above zero is NonPositiveHop.
 	//   - The fit is flagged HopFit.FromWindowMeans.
 	HopWindowMeans bool
-	// RestLevel learns the router's rest, its mean less both engines'
-	// (rest_level.go, DecodeTermEstimate.Rest), with
-	// slo.SwitchTTFTPrefillQueueTail; RestHalfLife is its forgetting's
-	// half-life, DefaultRestHalfLife where 0. Off, nothing is read.
-	RestLevel    bool
+	// RestHalfLife is the half-life of the router's rest, its mean less both
+	// engines' (rest_level.go, DecodeTermEstimate.Rest), DefaultRestHalfLife
+	// where 0. The rest is learned on every cycle that reads a router mean,
+	// whatever the switches: with no hop fit it stands for R
+	// (whatif.TermFromEstimate). It was learned only with
+	// slo.SwitchTTFTPrefillQueueTail once; without it a refused hop fell back
+	// to whatif.AssumedRouterHopSeconds, 20 ms, where a coordinated fleet's live
+	// window measured a rest of 0.8 s.
 	RestHalfLife time.Duration
 }
 
@@ -348,7 +351,7 @@ type DecodeTermWindow struct {
 	engines []engineCycle
 	hops    []hopSample
 	lastHop time.Time
-	// rests is the router windows' rest (DecodeTermCycle.RestLevel),
+	// rests is the router windows' rest (rest_level.go),
 	// lastRest the last taken and restHalfLife the last cycle's half-life.
 	rests        []restSample
 	lastRest     time.Time
@@ -538,11 +541,9 @@ func (w *DecodeTermWindow) observeRouter(c DecodeTermCycle) {
 	if pOK && dOK {
 		e := engineCycle{at: c.Now, prefill: p, decode: d, rate: pRate, prompt: c.PromptTokens,
 			held: c.RouterHeld, queued: prefillQueued(c.Prefill)}
-		if c.RestLevel {
-			e.itl, e.out = decodeGeneration(c.Decode)
-			e.papi, e.papiOK = frontendMean(c.Prefill)
-			e.dapi, e.dapiOK = frontendMean(c.Decode)
-		}
+		e.itl, e.out = decodeGeneration(c.Decode)
+		e.papi, e.papiOK = frontendMean(c.Prefill)
+		e.dapi, e.dapiOK = frontendMean(c.Decode)
 		w.engines = append(w.engines, e)
 	}
 	r := c.Router
@@ -558,9 +559,7 @@ func (w *DecodeTermWindow) observeRouter(c DecodeTermCycle) {
 	}
 	w.engines = slices.Clone(w.engines[cut:])
 	w.observeMix(c, r)
-	if c.RestLevel {
-		w.observeRest(c, r.TTFTSumRate/r.TTFTCountRate, r, span)
-	}
+	w.observeRest(c, r.TTFTSumRate/r.TTFTCountRate, r, span)
 	if !w.lastHop.IsZero() && c.Now.Sub(w.lastHop) < SampleSpacing {
 		return
 	}

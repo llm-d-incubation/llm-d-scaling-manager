@@ -17,7 +17,9 @@ import (
 // (whatif.Prefill.QueueTail). A backtest reads each step's sizes from its
 // own histograms (whatifapi.QueueTailPricer). It is not validated, so the
 // flag is in flagsOutside: set, every figure reads OUTSIDE VALIDATED REGION,
-// and each priced from the sizes carries whatif.PrefillQueueTail.
+// and each priced from the sizes carries whatif.PrefillQueueTail. It no
+// longer gates the router's rest (prefill.RestFit): that is learned on every
+// router window, flag or none, and stands for a refused hop.
 
 // queueTailFlag is the flag's name.
 const queueTailFlag = "prefill-queue-tail"
@@ -26,7 +28,8 @@ const queueTailFlag = "prefill-queue-tail"
 const queueTailUsage = "opt-in, not validated: price the prefill side from the measured computed-prompt sizes " +
 	"(each prompt's own time at its size stretched by its pod's contention, the prompts past the step budget as " +
 	"processor sharing, behind each pod's queue wait as a mixture, mixed over the pods). " +
-	"Every figure reads OUTSIDE VALIDATED REGION. Off by default"
+	"Every figure reads OUTSIDE VALIDATED REGION. Off by default. The router's rest, which stands for a router hop " +
+	"with no fit, is learned with it or without it"
 
 // PricesQueueTail says the state was replayed with the measured prompt
 // sizes' queue: --prefill-queue-tail, or --prefill-v3, which prices on it

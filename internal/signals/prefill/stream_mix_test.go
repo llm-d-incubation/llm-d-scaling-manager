@@ -26,8 +26,7 @@ func mixRun(w *DecodeTermWindow, start time.Time, set func(r *domain.RouterLaten
 }
 
 // The streaming="false" series: s is the false count over both, and O the
-// false mean less the true one over the router's TPOT. Neither is the rest's
-// switch: the mix is read with RestLevel off.
+// false mean less the true one over the router's TPOT.
 func TestStreamMix_FromTheStreamingLabel(t *testing.T) {
 	w := NewDecodeTermWindow()
 	mixRun(w, termT0, func(r *domain.RouterLatency) {
@@ -41,7 +40,6 @@ func TestStreamMix_FromTheStreamingLabel(t *testing.T) {
 	assert.InDelta(t, 2.4+400*0.025, m.MeasuredSeconds, 1e-9)
 	assert.Equal(t, StreamMixFromLabel, m.Source)
 	assert.Equal(t, DefaultRestHalfLife, m.HalfLife)
-	assert.False(t, w.Estimate().Rest.Set(), "the rest is not read with RestLevel off")
 }
 
 // Without the router's TPOT the decode rows' ITL stands for it.

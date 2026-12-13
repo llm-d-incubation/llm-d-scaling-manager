@@ -70,8 +70,8 @@ type DecodeTerm struct {
 	// (prefill.HopFit.FromWindowMeans), for the caller to name its source.
 	HopFromWindowMeans bool
 	// HopFromRest is an R that is the router's learned rest
-	// (prefill.RestFit, with slo.SwitchTTFTPrefillQueueTail) where no hop
-	// fit stands: the router's mean less both engines' at its forgetting
+	// (prefill.RestFit, read on every router window) where no hop fit
+	// stands, ahead of AssumedRouterHopSeconds: the router's mean less both engines' at its forgetting
 	// level, plus its request processing per prompt token. It is priced as
 	// one constant at the question's prompt, outside every queue, and
 	// flagged RouterRestLearned.

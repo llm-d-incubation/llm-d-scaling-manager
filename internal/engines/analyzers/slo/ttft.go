@@ -792,9 +792,8 @@ func (a *Analyzer) priceTTFTVariants(logger logr.Logger, input domain.AnalyzerIn
 			HopUnqueued:     a.ttftHopUnqueued,
 			SpeculatingHeld: a.ttftDecodeSpeculatingHeld,
 			HopWindowMeans:  a.ttftHopWindowMeans,
-			// The same rest the planner learns, forgetting in minutes
-			// (prefill.DefaultRestHalfLife).
-			RestLevel: a.ttftPrefillQueueTail,
+			// The rest is learned as the planner learns it, forgetting in
+			// minutes (prefill.DefaultRestHalfLife).
 		})
 		t := whatif.TermFromEstimate(est)
 		t.StreamSplit = a.ttftStreamSplit

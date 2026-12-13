@@ -586,7 +586,7 @@ func (t *ttftSamples) noteTerm(in domain.AnalyzerInput, now time.Time, args func
 			HopWindowMeans: t.hopWindowMeans,
 			// The planner's rest is the fit window's: a half-life of the
 			// window's retention, where the controller forgets in minutes.
-			RestLevel: t.queueTail, RestHalfLife: prefill.Retention})
+			RestHalfLife: prefill.Retention})
 	}
 }
 

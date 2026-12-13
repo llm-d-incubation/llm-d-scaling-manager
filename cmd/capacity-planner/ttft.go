@@ -1491,9 +1491,9 @@ func (pf *pricedFleet) decodeTerm() {
 		r := t.RestFit
 		pf.assume("router rest %.0f ms + %.3g us a prompt token in place of the hop (no hop fit: %s): the router's mean "+
 			"less both engines' over %d windows, half-life %s, at a mean prompt of %.0f; p10 %.0f ms, p90 %.0f ms; "+
-			"non-streamed share %.4g at %.0f output tokens (%.0f ms of the mean at the windows' ITL) (--%s)",
+			"non-streamed share %.4g at %.0f output tokens (%.0f ms of the mean at the windows' ITL); --assume-router-hop supplies one",
 			1000*t.Hop.Base, 1e6*t.Hop.PerToken, t.HopRefused, r.Windows, r.HalfLife, r.PromptTokens, 1000*r.Low, 1000*r.High,
-			r.Share, r.OutputTokens, 1000*r.Generation, queueTailFlag)
+			r.Share, r.OutputTokens, 1000*r.Generation)
 	}
 	pf.in.RouterHopBaseSeconds, pf.in.RouterHopPerTokenSeconds = t.Hop.Base, t.Hop.PerToken
 	pf.in.RouterHopHeldPromptTokens = t.Hop.HeldPromptTokens

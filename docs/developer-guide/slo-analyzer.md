@@ -339,8 +339,14 @@ series nor coordinator it moves no figure.
 router window's means (`prefill.DecodeTermCycle.HopWindowMeans`). The
 per-cycle gates hold every cycle of a window to the rate ratio and the prompt
 drift. On a production fleet, one-minute noise alone breaks them in every
-window, so R is never learned and the assumed 20 ms stands. With the switch
-on:
+window, so R is never learned. The router's rest then stands for it
+(`prefill.RestFit`, `whatif.DecodeTerm.HopFromRest`, flagged
+`RouterRestLearned`): the router's mean less both engines', learned on every
+router window whatever the switches. Only with neither a hop fit nor a rest
+is R the assumed 20 ms (`whatif.AssumedRouterHopSeconds`, `RouterHopAssumed`).
+The rest was learned only with `slo-ttft-prefill-queue-tail` once, and a
+coordinated fleet's live window priced 20 ms against a measured 0.8 s.
+With the switch on:
 
 - A window is admitted when its earlier and later halves agree: their mean
   rates within the rate ratio and their mean prompts within the drift. A ramp

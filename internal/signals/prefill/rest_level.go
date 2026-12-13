@@ -8,7 +8,7 @@ import (
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/domain"
 )
 
-// The router's rest (DecodeTermCycle.RestLevel): what the router's TTFT
+// The router's rest (DecodeTermEstimate.Rest): what the router's TTFT
 // holds outside both engines' TTFTs, the router's mean less the prefill and
 // decode engines' means over its window. On a P/D fleet it is the router's
 // own request processing (about linear in the prompt), the API servers, the
@@ -80,7 +80,7 @@ const (
 	NonPositiveRest Refusal = "NonPositiveRest"
 )
 
-// RestFit is the router's rest as learned (DecodeTermCycle.RestLevel):
+// RestFit is the router's rest as learned on every router window:
 // Level + PerToken*I, seconds.
 type RestFit struct {
 	Level, PerToken float64

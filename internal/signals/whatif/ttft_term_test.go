@@ -6,7 +6,9 @@ import (
 	"math/rand/v2"
 	"slices"
 	"testing"
+	"time"
 
+	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/domain"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/prefill"
 )
 
@@ -487,5 +489,47 @@ func TestTerm_RefusesWhatNoReadingGives(t *testing.T) {
 		if !ok || u.Reason != InvalidInput {
 			t.Errorf("%+v: %#v", term, TTFTAt(termFleet(&term), 1, 0.9))
 		}
+	}
+}
+
+// A production fleet's one-minute noise refuses every hop window, and the
+// router's rest stands for R with no switch on: the measured remainder, not
+// AssumedRouterHopSeconds. Behind a coordinator a live window read 0.80 s
+// there against the assumed 0.02 s. Every cycle here breaks both steadiness
+// gates (the rate 1.4x and the prompt 1.83x apart), and the rest is the
+// router's 2.04 s less the prefill engines' 1.00 s and the decode engines'
+// 0.24 s.
+func TestDecodeTermWindow_RestWithoutSwitch_StandsForRefusedHop(t *testing.T) {
+	w := prefill.NewDecodeTermWindow()
+	t0 := time.Date(2026, 12, 13, 11, 41, 0, 0, time.UTC)
+	for i := range 15 * 4 {
+		rate, prompt := 4.0, 3000.0
+		if i%2 == 1 {
+			rate, prompt = 5.6, 5500
+		}
+		pre := domain.ReplicaMetrics{PodName: "p", Ready: true, AvgTTFT: 1.00, AvgTTFTKnown: true, RequestRate: rate, RequestRateKnown: true}
+		dec := domain.ReplicaMetrics{PodName: "d", Ready: true, AvgTTFT: 0.24, AvgTTFTKnown: true, RequestRate: rate, RequestRateKnown: true}
+		w.Observe(prefill.DecodeTermCycle{Now: t0.Add(time.Duration(i) * 15 * time.Second),
+			Prefill: []domain.ReplicaMetrics{pre}, Decode: []domain.ReplicaMetrics{dec}, PromptTokens: prompt,
+			Router: &domain.RouterLatency{WindowSeconds: 300, TTFTSumRate: 2.04 * rate, TTFTCountRate: rate,
+				TTFTSource: domain.TTFTSourceCombinedPhases}})
+	}
+	est := w.Estimate()
+	if est.Hop.Refused != prefill.TooFewHopWindows {
+		t.Fatalf("hop %+v: every window breaks the gates", est.Hop)
+	}
+	r := est.Rest
+	if !r.Set() {
+		t.Errorf("no rest learned with no switch on: %+v", r)
+	}
+	if got := r.Level + r.PerToken*r.PromptTokens; math.Abs(got-0.80) > 1e-9 {
+		t.Errorf("rest %g s, want 0.80: %+v", got, r)
+	}
+	term := TermFromEstimate(est)
+	if term.HopAssumed || !term.HopFromRest {
+		t.Errorf("assumed %v, from rest %v: the rest stands for the refused hop", term.HopAssumed, term.HopFromRest)
+	}
+	if h := term.HopAt(4000); h < 0.79 {
+		t.Errorf("R at 4000 tokens %g s, want the rest's 0.80 (not the assumed %g)", h, AssumedRouterHopSeconds)
 	}
 }
