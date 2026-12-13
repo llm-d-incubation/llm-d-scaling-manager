@@ -2041,7 +2041,12 @@ await section("formatting 9r", async () => {
   const sn = fn(ctx, "pvSizeNote")({unmet: {role: "decode", refused: {reason: "ReplicaBoundReached"}}});
   check("W6: the bound is said in words", sn === "no fleet within the replica bound (decode is still short at the bound)", sn);
   const need = (fn(ctx, "pvNeed")(null, null, {fleet: {prefill: 4, decode: 8}, v: {I: 1000, h: 0, O: 200, lambda: 1}}, true, "sizing") || []).map(r => r.v).join(" | ");
-  check("W5: the need card says a size past the knee can take a while", /past the knee this can take up to a minute/.test(need), need);
+  check("W5: the need card says a size past the knee can take a while", /past the knee this can take two minutes/.test(need), need);
+  // MUST-FIX 8: a size took 79-121 s on the recording; the card counts the
+  // seconds so the wait is never silent.
+  const sw = fn(ctx, "pvSizingWords");
+  check("MF8: the sizing words count the seconds the search has run", sw(1000, 46500) === "sizing (searching fleets, 45 s so far; past the knee this can take two minutes)" &&
+    sw(0, 46500) === "sizing (searching fleets; past the knee this can take two minutes)", sw(1000, 46500));
   // PAGE-AUDIT-9q dev 15: a fleet limit prefill binds carries prefill's band.
   const fleetLim = {value: 5.23, binding: ["prefill"], estimate: {value: 5.23, source: "decode-fallback-line", band: {spread: 0.39}}};
   const roles = {prefill: {refused: {reason: "PastLowerBoundKnee"}, estimate: {value: 5.23, source: "ttft-fallback", band: {spread: 0.57}}}, fleet: fleetLim};

@@ -923,8 +923,16 @@ function pvSizeNote(s) {
 
 // PV_SIZING_WORDS is the need card while the size is searched: past the
 // knee the search runs up to the bound and takes tens of seconds, so it
-// says so (PAGE-AUDIT-9q W5).
-const PV_SIZING_WORDS = "sizing (searching fleets; past the knee this can take up to a minute)";
+// says so (PAGE-AUDIT-9q W5). On the live P/D recording a size at 12 r/s
+// priced 70 fleets, one plan each, and took 79-121 s.
+const PV_SIZING_WORDS = "sizing (searching fleets; past the knee this can take two minutes)";
+
+// pvSizingWords is PV_SIZING_WORDS with the seconds the search has run,
+// from startedMs, so a long search is never a silent wait.
+function pvSizingWords(startedMs, nowMs) {
+  const s = startedMs > 0 && nowMs >= startedMs ? Math.floor((nowMs - startedMs) / 1000) : 0;
+  return s >= 1 ? PV_SIZING_WORDS.replace("(searching fleets;", "(searching fleets, " + s + " s so far;") : PV_SIZING_WORDS;
+}
 
 // pvSizeLegend is a size note (pvSizeNote) short enough for a chart's
 // legend entry, which does not wrap; the full note is in the need card.
@@ -1408,7 +1416,7 @@ function pvNeed(plan, size, wi, hasPrefill, sizeNote) {
   for (const role of hasPrefill ? ["prefill", "decode"] : ["decode"]) {
     const set = wi.fleet[role];
     rows.push({k: role[0].toUpperCase() + role.slice(1), v: fl ? `${fl[role]} needed · ${set} set · ${spare(set, fl[role])}` :
-      `${sizeNote && sizeNote !== "sizing" ? sizeNote : PV_SIZING_WORDS} · ${set} set`});
+      `${sizeNote && sizeNote !== "sizing" ? sizeNote : pvSizingWords(pv.sizeStarted, Date.now())} · ${set} set`});
   }
   for (const role of hasPrefill ? ["prefill", "decode"] : ["decode"]) {
     const lim = plan ? plan.limits[role] : null, n = wi.fleet[role], L = panelLimit(lim);
@@ -2794,6 +2802,14 @@ async function pvSize() {
   const ctl = pv.sizeAbort = new AbortController(), inputs = pv.inputs;
   const req = pvWiSizeRequest(pvBase(inputs, pv.slo), pv.wi, inputs), key = JSON.stringify(req);
   pv.sizeNote = "sizing";
+  pv.sizeStarted = Date.now();
+  // The need card counts the seconds while the search runs.
+  if (pv.sizeTimer) clearInterval(pv.sizeTimer);
+  pv.sizeTimer = setInterval(() => {
+    if (ctl !== pv.sizeAbort || pv.sizeNote !== "sizing") { clearInterval(pv.sizeTimer); pv.sizeTimer = 0; return; }
+    const el = document.getElementById("pvneed");
+    if (el && pv.wi) pvRenderWhatIf();
+  }, 5000);
   pvRenderWhatIf();
   try {
     const s = await api("POST", "v1/size", req, ctl.signal);
