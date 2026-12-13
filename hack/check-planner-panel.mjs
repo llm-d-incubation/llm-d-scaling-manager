@@ -2115,6 +2115,108 @@ await section("slider grid and hit range", async () => {
   check("hit range: read off the window's buckets", JSON.stringify(fn(ctx, "pvHitRange")({traffic: [{lambda: 1, h: 0.93}, {lambda: 2, h: 0.95}, {lambda: 0, h: 0.1}]})) === "[0.93,0.95]");
 });
 
+// The What-if tracks span the day: with an evening O of 200 the O slider
+// stopped at 800 (four times live) while the morning measured 1,100, so the
+// client could not ask "what if the morning traffic returns". Each of
+// lambda, I and O spans at least what the window's buckets measured, a
+// value may be typed past the track, a value outside what was measured is
+// warned of beside the answer, and a value the planner does not take says
+// why, never clamped in silence.
+await section("what-if day range and typed values", async () => {
+  const t0 = Date.parse("2026-12-12T06:00:00Z") / 1000;
+  const row = (i, lambda, I, O) => ({t: t0 + i * 300, lambda, I, h: 0.5, O, samples: 10, provided: {prefill: 2, decode: 4},
+    start: new Date((t0 + i * 300) * 1000).toISOString().replace(".000Z", "Z")});
+  // Morning busy and long, evening quiet and short: the live point is the
+  // evening's last bucket.
+  const wl = {step: 300, t0, t1: t0 + 4 * 300, traffic: [row(0, 12, 9000, 1100), row(1, 8, 5000, 700), row(2, 3, 2500, 300), row(3, 2, 2000, 200)]};
+  const wIn = {inputsId: "widay", model: "m", namespace: "ns", source: {kind: "recording", name: "r"},
+    fleet: {prefill: {replicas: 2}, decode: {replicas: 4}}, policy: {headroom: 0.85},
+    observed: {promptTokens: {value: 2000}, prefixHitRate: {value: 0.5}, outputTokens: {value: 200}},
+    terms: [{name: "maxModelLen", value: 16384}]};
+  const wi = fn(ctx, "pvWiStart")(wl, wIn);
+  check("day range: the What-if starts at the evening's O 200", wi && wi.v.O === 200 && wi.v.lambda === 2, wi && JSON.stringify(wi.v));
+  const L = (wi && wi.limits) || {};
+  check("day range: the O track reaches the day's max (1,100 at a live 200)", L.O && L.O[1] >= 1100, JSON.stringify(L.O));
+  const sO = wi ? fn(ctx, "pvSliderView")(wi, "O") : null;
+  check("day range: the O slider's max is the day's max or more", sO && sO.max >= 1100, sO && `min ${sO.min} max ${sO.max}`);
+  check("day range: the lambda track reaches the morning's 12 r/s (live 2)", L.lambda && L.lambda[1] >= 12, JSON.stringify(L.lambda));
+  check("day range: the I track reaches the morning's 9,000 (live 2,000)", L.I && L.I[1] >= 9000, JSON.stringify(L.I));
+  check("day range: the G track follows lambda and O", L.G && L.G[1] >= 12 * 1100 - 1e-9, JSON.stringify(L.G));
+  check("day range: the U track follows lambda and I", L.U && L.U[1] >= 12 * 9000 - 1e-9, JSON.stringify(L.U));
+  const toMorning = wi ? panelTieMove(wi.v, "O", 1100, wi.locks, wi.limits) : null;
+  check("day range: moving O to 1,100 is not stopped at a limit", toMorning && toMorning.v && toMorning.v.O === 1100 && !toMorning.stopped,
+    toMorning && JSON.stringify({v: toMorning.v, why: toMorning.why}));
+  check("day range: before a day plan the track is live/10 to 4x live", JSON.stringify(ctx.panelTieLimits({lambda: 2, I: 2000, h: 0.5, O: 200}).O) === "[20,800]",
+    JSON.stringify(ctx.panelTieLimits({lambda: 2, I: 2000, h: 0.5, O: 200}).O));
+
+  // Typed beside the slider, on the page.
+  const pending = [];
+  const d = domContext((m, p, b, s) => new Promise((res, rej) => { pending.push({m, p, b, s, res, rej}); }));
+  d.doc.getElementById("pvrp").closest = () => ({hidden: false});
+  d.c.__in = wIn;
+  d.c.__live = wl;
+  vm.runInContext("pv.inputs = __in; pv.live = __live; pv.tab = 'whatif'; pv.slo = {ttftStat: 'p90', ttftT: 3, tpotStat: 'mean', tpotT: 0.011}; pv.wi = pvWiStart(__live, __in);", d.c);
+  const entry = (k, text) => vm.runInContext(`typeof pvEntry === "function" ? (pvEntry(${JSON.stringify(k)}, ${JSON.stringify(text)}), true) : false`, d.c);
+  const sliders = () => d.doc.getElementById("pvsliders").innerHTML || "";
+  const extrap = () => d.doc.getElementById("pvwextrap");
+  vm.runInContext("pvRenderWhatIf()", d.c);
+  check("typed: each of lambda, I and O has a typed box", ["lambda", "I", "O"].every(k => sliders().includes(`data-entry="${k}"`)) && !sliders().includes(`data-entry="h"`),
+    sliders().slice(0, 200));
+  check("typed: no inline style attribute in the markup", !/ style="/.test(sliders()));
+  check("typed: at the live point no extrapolation is warned of", extrap().hidden === true, extrap().textContent);
+  const typed5000 = entry("O", "5,000");
+  check("typed: O 5,000, past the slider, is taken", typed5000 && d.pv.wi.v.O === 5000, JSON.stringify(d.pv.wi.v));
+  check("typed: the O track widens to hold it", d.pv.wi.limits.O[1] >= 5000 && d.pv.wi.limits.G[1] >= d.pv.wi.v.lambda * 5000 - 1e-9, JSON.stringify(d.pv.wi.limits));
+  const p5000 = vm.runInContext("pvPrice()", d.c);
+  const asked = pending[pending.length - 1];
+  check("typed: O 5,000 is priced (POST v1/plan with outputTokens 5000)", asked && asked.p === "v1/plan" && asked.b.traffic.mix && asked.b.traffic.mix.outputTokens === 5000,
+    asked && JSON.stringify(asked.b.traffic));
+  if (asked) asked.res({ttft: {statistic: "p90", line: {curve: [], atRate: {figure: {value: 2.1}}}}, tpot: {statistic: "mean", curve: [], atRate: {figure: {value: 0.012}}},
+    limits: {fleet: {value: 3, binding: ["decode"]}, prefill: {value: 7}, decode: {value: 3}}});
+  await p5000;
+  check("typed: the answer lands beside the sliders", /2\.1 s|2\.10 s/.test(d.doc.getElementById("pvwkpis").innerHTML), d.doc.getElementById("pvwkpis").innerHTML.slice(0, 200));
+  check("typed: past the measured O a warning says extrapolated, with the range", extrap().hidden === false &&
+    /O 5,000 tok\/req is beyond the measured range \(200\.\.1,100\): extrapolated/.test(extrap().textContent), extrap().textContent);
+  check("typed: the tie holds after a typed value (C + U = λ·I, G = λ·O)", vm.runInContext("pvCheckErr(pv.wi.v) < 1e-9 && panelTieWithin(panelTied(pv.wi.v), pv.wi.limits)", d.c));
+  // A token slider moved after the typed value still moves, by the tie.
+  const g0 = d.pv.wi.v.lambda * d.pv.wi.v.O;
+  vm.runInContext("pvMove('G', 0.5 * pv.wi.v.lambda * pv.wi.v.O)", d.c);
+  check("typed: G moved after it moves by the tie, O held (locked)", d.pv.wi.v.O === 5000 && near(d.pv.wi.v.lambda * d.pv.wi.v.O, 0.5 * g0, 1e-9) && !(d.pv.wi.last && d.pv.wi.last.stopped),
+    JSON.stringify({v: d.pv.wi.v, why: d.pv.wi.last && d.pv.wi.last.why}));
+  // The G move halved lambda (G = λ·O, O locked): back to the live rate.
+  entry("lambda", "2");
+  entry("O", "700");
+  check("typed: back inside the measured range the warning goes", d.pv.wi.v.O === 700 && d.pv.wi.v.lambda === 2 && extrap().hidden === true, extrap().textContent);
+  entry("lambda", "40");
+  check("typed: lambda past the measured rate warns too", d.pv.wi.v.lambda === 40 && /λ 40\.0 r\/s is beyond the measured range \(2\.0\.\.12\.0\)/.test(extrap().textContent), extrap().textContent);
+  entry("lambda", "2");
+  // Refused, with a visible reason under its own box, and nothing moved.
+  // shown is the text drawn in key's message under its box, unescaped.
+  const shown = k => {
+    const m = new RegExp(`id="pvs-${k}-err" role="alert">([^<]*)<`).exec(sliders());
+    return m ? m[1].replace(/&quot;/g, "\"").replace(/&#39;/g, "'").replace(/&amp;/g, "&") : "";
+  };
+  const before = JSON.stringify(d.pv.wi.v);
+  entry("O", "abc");
+  check("invalid: a word is refused with why, nothing moved", JSON.stringify(d.pv.wi.v) === before && /^O: "abc" is not a number$/.test(shown("O")) &&
+    /id="pvs-O-n"[^>]*aria-invalid="true"/.test(sliders()), JSON.stringify(d.pv.wi.v) + " | " + shown("O"));
+  entry("O", "");
+  check("invalid: an empty box asks for a number", JSON.stringify(d.pv.wi.v) === before && shown("O") === "O: type a number", shown("O"));
+  entry("O", "2000000");
+  check("invalid: past the planner's limit says so, not clamped", JSON.stringify(d.pv.wi.v) === before && /O 2,000,000 tokens is over the most the planner takes, 1,048,576 tokens/.test(shown("O")), shown("O"));
+  entry("lambda", "0");
+  check("invalid: a zero rate says the least the planner takes", JSON.stringify(d.pv.wi.v) === before && /λ 0\.00 r\/s is under the least the planner takes, 0\.01 r\/s/.test(shown("lambda")), shown("lambda"));
+  entry("I", "16000");
+  check("invalid: I + O past the context window (maxModelLen) says so", JSON.stringify(d.pv.wi.v) === before &&
+    /I \+ O = 16,700 tokens is past the engines' context window \(16,384 tokens, maxModelLen\)/.test(shown("I")), shown("I"));
+  entry("I", "15000");
+  check("typed: I + O within the context window is taken, past the slider", d.pv.wi.v.I === 15000 && d.pv.wi.limits.I[1] >= 15000 && !/aria-invalid="true"/.test(sliders()),
+    JSON.stringify(d.pv.wi.v));
+  // Without a context window known, I + O is bounded by the planner alone.
+  check("typed: no context window known, I + O is not refused for it", (fn(ctx, "panelTieEntry")("I", "100000", {I: 2000, O: 200}, null) || {}).x === 100000);
+  check("typed: the warning's element is on the page", /id="pvwextrap"[^>]*hidden/.test(fs.readFileSync(view.replace(/panelview\.js$/, "panelview.html"), "utf8")));
+});
+
 // Leftover 6. The What-if chart caps its scale as the Live chart does and
 // marks what is over it, never a flat line along the top.
 await section("what-if scale", async () => {

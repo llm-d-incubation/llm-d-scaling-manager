@@ -1123,9 +1123,12 @@ function pvWiStart(live, inputs) {
   const priced = panelPricedRate(at);
   const v = {lambda: priced ? priced.rate : 1, I: I > 0 ? I : 1000, h: h != null ? Math.min(h, 0.99) : 0, O: O > 0 ? O : 200};
   const live0 = Object.assign({}, v);
+  // The tracks span the window's measured lambda, I and O too, so that
+  // the morning's traffic can be asked for from an evening start.
+  const dayRange = panelDayRange(live && live.traffic);
   return {v, live: live0, liveFleet: Object.assign({}, fleet), fleet, locks: {lambda: false, I: false, h: false, O: true}, touched: {},
-    start: at && at.start ? at.start : null, step: live && live.step > 0 ? live.step : 0, hitRange: pvHitRange(live),
-    last: null, anchor: null, anchorKey: null, limits: panelTieLimits(v), ttftAxis: "U", tpotAxis: "G", from: pvPointWords(at, live),
+    start: at && at.start ? at.start : null, step: live && live.step > 0 ? live.step : 0, hitRange: pvHitRange(live), dayRange, entryErr: {},
+    last: null, anchor: null, anchorKey: null, limits: panelTieLimits(v, dayRange), ttftAxis: "U", tpotAxis: "G", from: pvPointWords(at, live),
     note: h == null ? "h: the source states no prefix hit; 0 is assumed until moved" : "", moved: false};
 }
 
@@ -1481,8 +1484,27 @@ function pvSliderView(wi, k) {
   const hitNote = hr ? (off ? "outside the hits measured (" + d.fmt(hr[0]) + "–" + d.fmt(hr[1]) + " %): the TTFT here is refused or extrapolated" :
     "measured " + d.fmt(hr[0]) + "–" + d.fmt(hr[1]) + " %") : "";
   const band = hr && span > 0 ? {lo: (hr[0] - min) / (lim[1] - min), hi: (hr[1] - min) / (lim[1] - min)} : null;
+  // lambda, I and O take a typed value too, past the track (pvEntry); what
+  // was typed and refused says why under it (entryErr).
+  const typed = PANEL_TIE_TYPED.includes(k);
+  const entryErr = typed && wi.entryErr ? wi.entryErr[k] || "" : "";
   return {k, id: "pvs-" + k, label: d.label, unit: d.unit, text: d.fmt(t[k]), liveText: d.fmt(live), value: t[k],
-    min, max: lim[1], step, lockable, locked, note: note || hitNote, tone: tone || (off ? "clamp" : ""), flash: !!(isLinked || isClamp), band, off: !!off};
+    min, max: lim[1], step, lockable, locked, note: note || hitNote, tone: tone || (off ? "clamp" : ""), flash: !!(isLinked || isClamp), band, off: !!off,
+    entry: typed ? pvEntryText(k, t[k]) : null, entryErr};
+}
+
+// pvEntryText is a request quantity as its typed box holds it: a plain
+// number, the rate to two decimals and a token count whole.
+function pvEntryText(k, x) {
+  if (x == null || !isFinite(x)) return "";
+  return String(k === "lambda" ? Math.round(x * 100) / 100 : Math.round(x));
+}
+
+// pvCtxLen is the engines' context window in tokens (inputs term
+// maxModelLen), or null where the inputs do not know it.
+function pvCtxLen(inputs) {
+  const t = inputs && (inputs.terms || []).find(x => x && x.name === "maxModelLen");
+  return t && !t.refused && typeof t.value === "number" && t.value > 0 ? t.value : null;
 }
 
 // pvLockIcon is a lock's icon, shut or open.
@@ -1514,6 +1536,11 @@ function pvSliderHTML(s) {
     `<div class="srowval"><span class="sval${s.tone ? " " + s.tone : ""}">${esc(s.text)}</span><span class="muted tiny">${esc(s.unit)}</span>${lock}</div></div>` +
     `<input id="${s.id}" data-tie="${s.k}" type="range" min="${s.min}" max="${s.max}" step="${s.step}" value="${s.value}"` +
     (s.band ? ` class="hitband"` : "") + `>` +
+    (s.entry != null ? `<div class="sentryrow"><label class="muted tiny" for="${s.id}-n">or type</label>` +
+      `<input id="${s.id}-n" class="sentry" data-entry="${s.k}" type="text" inputmode="decimal" autocomplete="off" value="${esc(s.entry)}" ` +
+      `aria-invalid="${s.entryErr ? "true" : "false"}" aria-describedby="${s.id}-err" title="${esc("Type a value, past the slider if you like, and press Enter")}">` +
+      `<span class="muted tiny">${esc(s.unit)}</span></div>` +
+      `<div class="serr" id="${s.id}-err" role="alert">${esc(s.entryErr || "")}</div>` : "") +
     `<div class="snote${s.tone ? " " + s.tone : ""}">${esc(s.note || " ")}</div></div>`;
 }
 
@@ -2157,6 +2184,12 @@ function pvWiEnsure(inputs) {
   // window lands, moved sliders or not. Read off the first, latest-bucket
   // day plan alone it said "measured 95.7-95.7 %" (REVIEW-9r M3).
   if (pv.wi) pv.wi.hitRange = pvHitRange(pv.live);
+  // So is the measured range of lambda, I and O, and the tracks follow it,
+  // still holding the sliders where they stand.
+  if (pv.wi) {
+    pv.wi.dayRange = panelDayRange(pv.live.traffic);
+    pv.wi.limits = panelTieLimits(pv.wi.live, pv.wi.dayRange, pv.wi.v);
+  }
   if (pv.wi && pv.wi.moved) { pvRenderWhatIf(); return; }
   const next = pvWiStart(pv.live, inputs);
   if (!next) return;
@@ -2679,6 +2712,11 @@ function pvRenderWhatIf() {
   else if (!kpis.style.minHeight && kpis.offsetHeight) kpis.style.minHeight = kpis.offsetHeight + "px";
   kpis.innerHTML = plan ? pvWiKpis(plan, pv.slo, wi, size, panelCtx(pv.bt, inputs)).map(pvKpiHTML).join("") :
     pvKpiHTML({label: "What-if", value: pv.planErr ? "not priced" : "pricing", unit: "", tone: pv.planErr ? "bad" : "", note: waitWords});
+  // Past what the window measured the answer is the model carried beyond
+  // its data: said beside the answer, never refused.
+  const beyond = panelTieMeasured(wi.v, wi.dayRange);
+  el("pvwextrap").hidden = !beyond;
+  el("pvwextrap").textContent = beyond ? "Warning: " + beyond + "." : "";
   // The live point is the provided fleet's plan from the grid, which is
   // re-priced after an SLO change: until the grid of this SLO lands it is not
   // drawn, so it never sits off the curve at an old statistic or target.
@@ -2748,6 +2786,14 @@ function pvRenderSliders(wi) {
     if (input.min !== String(s.min)) input.min = String(s.min);
     pvHitBand(input, s.band);
     if (document.activeElement !== input || wi.anchorKey !== k) input.value = String(s.value);
+    // The typed box follows the slider, except while it is typed in or
+    // holds a value refused (left as typed, beside why).
+    const entry = row.querySelector("input[data-entry]"), err = row.querySelector(".serr");
+    if (entry) {
+      if (document.activeElement !== entry && !s.entryErr) entry.value = s.entry;
+      entry.setAttribute("aria-invalid", s.entryErr ? "true" : "false");
+    }
+    if (err) err.textContent = s.entryErr || "";
     const lock = row.querySelector("button[data-lock]");
     if (lock) {
       lock.setAttribute("aria-pressed", String(s.locked));
@@ -2884,11 +2930,41 @@ function pvMove(key, x) {
   wi.anchor = base;
   wi.anchorKey = key;
   wi.last = Object.assign({key}, m);
+  wi.entryErr = {};
   if (m.v) {
     for (const q of ["I", "h"]) if (Math.abs(m.v[q] - wi.live[q]) > 1e-9) wi.touched[q] = true;
     wi.v = m.v;
     wi.moved = true;
     pvSchedule(120);
+  }
+  pvRenderWhatIf();
+}
+
+// pvEntry takes a value typed beside the lambda, I or O slider. One the
+// planner takes moves the slider there by the tie (panelTieMove), within
+// PANEL_TIE_LIMITS rather than the track, and the tracks widen to hold it;
+// one it does not take is left as typed with why under it, and nothing
+// moves: never a value clamped in silence.
+function pvEntry(key, text) {
+  const wi = pv.wi;
+  if (!wi || !PANEL_TIE_TYPED.includes(key)) return;
+  const e = panelTieEntry(key, text, wi.v, pvCtxLen(pv.inputs));
+  if (e.err) {
+    wi.entryErr = Object.assign({}, wi.entryErr, {[key]: e.err});
+    pvRenderWhatIf();
+    return;
+  }
+  const base = Object.assign({}, wi.v);
+  const m = panelTieMove(base, key, e.x, wi.locks, PANEL_TIE_LIMITS);
+  wi.anchor = wi.anchorKey = null;
+  wi.last = Object.assign({key}, m);
+  wi.entryErr = {};
+  if (m.v) {
+    for (const q of ["I", "h"]) if (Math.abs(m.v[q] - wi.live[q]) > 1e-9) wi.touched[q] = true;
+    wi.v = m.v;
+    wi.moved = true;
+    wi.limits = panelTieLimits(wi.live, wi.dayRange, wi.v);
+    pvSchedule(0);
   }
   pvRenderWhatIf();
 }
@@ -3005,6 +3081,11 @@ function pvWire() {
   el("pvsliders").addEventListener("input", e => {
     const k = e.target.dataset.tie;
     if (k) pvMove(k, +e.target.value);
+  });
+  // A typed value is taken on Enter or on leaving the box, not each key.
+  el("pvsliders").addEventListener("change", e => {
+    const k = e.target.dataset && e.target.dataset.entry;
+    if (k) pvEntry(k, e.target.value);
   });
   el("pvsliders").addEventListener("click", e => {
     const b = e.target.closest("button[data-lock]");

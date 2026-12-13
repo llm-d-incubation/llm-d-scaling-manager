@@ -294,6 +294,12 @@ svg .now { fill: var(--amber); stroke: var(--panel); stroke-width: 2; }
 .snote { font-size: 11px; min-height: 14px; color: var(--muted); }
 .snote.linked { color: var(--amber); }
 .snote.clamp { color: var(--bad); }
+.sentryrow { display: flex; align-items: center; gap: 6px; margin-top: 2px; }
+.sentry { width: 96px; font: inherit; font-size: 12px; padding: 2px 6px; border-radius: 4px; border: 1px solid var(--ctl-line); background: var(--ctl); color: var(--text); }
+.sentry[aria-invalid="true"] { border-color: var(--bad); }
+.serr { font-size: 11px; color: var(--bad); }
+.serr:empty { display: none; }
+.extrap { font-size: 12px; line-height: 1.5; padding: 8px 10px; border-radius: 4px; border: 1px solid var(--amber); color: var(--text); background: var(--bg); }
 .lock { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0; border-radius: 4px; cursor: pointer; border: 1px solid var(--ctl-line); background: var(--ctl); color: var(--muted); }
 .lock svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
 .wcharts { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; margin-top: 10px; }

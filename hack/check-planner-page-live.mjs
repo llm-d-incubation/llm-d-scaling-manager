@@ -254,6 +254,7 @@ for (const slo of SLOS) {
   }
   if (slo.tag === "ttft-p90-3s-tpot-mean-11ms") report.whatif.graphs = await graphsStay();
   if (!flag("no-whatif") && slo.tag === "ttft-p90-3s-tpot-mean-11ms") report.whatif.sweep = await sweep();
+  if (!flag("no-whatif") && slo.tag === "ttft-p90-3s-tpot-mean-11ms") report.whatif.dayMax = await dayMaxO();
   await ev(`document.getElementById('pvreset').click()`);
   await idle(3000);
   await ev(`document.getElementById('pvtab-live').click()`);
@@ -365,6 +366,44 @@ async function sweep() {
     res.push({ctrl: "pvrd fast drag", set: r.fleet.decode, stale, ttft: r.ttft, tpot: r.tpot});
     if (stale) dev("w", "what-if fast drag of decode", "after the drag the figures are an older move's", "the last move's answer", 1);
   }
+  return res;
+}
+
+// dayMaxO moves the O slider to the most O the window's buckets measured
+// (the morning's, from an evening start) and checks it gets there and is
+// priced; then types twice that beside it, past the slider, and checks it
+// is priced with the warning that it is beyond the measured range.
+async function dayMaxO() {
+  const READ = `(()=>{const x=document.getElementById('pvwextrap');return {v:pv.wi&&pv.wi.v,fresh:!!pvWiFresh(),kpis:document.getElementById('pvwkpis').innerText.replace(/\\n/g,' | '),
+    extrap:x&&!x.hidden?x.innerText:'',err:[...document.querySelectorAll('#pvsliders .serr')].map(e=>e.innerText).join(' ')}})()`;
+  await ev(`document.getElementById('pvreset').click()`);
+  await idle(3000);
+  const day = await ev(`(()=>{const os=((pv.live&&pv.live.traffic)||[]).filter(r=>r.lambda>0&&r.O>0).map(r=>r.O);const e=document.getElementById('pvs-O');
+    return {max:os.length?Math.max(...os):null,live:pv.wi&&pv.wi.live.O,sliderMax:e?+e.max:null,step:e?+e.step:null}})()`);
+  const res = {day};
+  if (!day || !(day.max > 0)) { dev("w", "what-if O to the day's max", "no bucket measured O", "a window with O", 2); return res; }
+  if (!(day.sliderMax >= day.max)) dev("w", "what-if O to the day's max", `the O slider stops at ${day.sliderMax}; the window measured O up to ${day.max} (live ${day.live})`, "the slider spans the day's measured O", 1);
+  await ev(`(()=>{const e=document.getElementById('pvs-O');e.focus();e.value='${day.max}';e.dispatchEvent(new Event('input',{bubbles:true}))})()`);
+  await sleep(300);
+  const w1 = await idle(2500, 120000);
+  const atMax = await ev(READ);
+  res.atMax = atMax;
+  if (w1 < 0) dev("w", "what-if O = " + day.max, "still pricing after 120 s", "re-priced", 1);
+  if (!atMax || !atMax.v || Math.abs(atMax.v.O - day.max) > Math.max(1, day.step)) dev("w", "what-if O = " + day.max, `O is ${atMax && atMax.v && atMax.v.O}`, "O at the day's max", 1);
+  if (!atMax || !atMax.fresh || /NaN|undefined|Could not/.test(atMax.kpis)) dev("w", "what-if O = " + day.max, (atMax && atMax.kpis || "").slice(0, 200), "an answer for O at the day's max", 1);
+  const typed = Math.round(2 * day.max);
+  await ev(`(()=>{const e=document.getElementById('pvs-O-n');e.focus();e.value='${typed}';e.dispatchEvent(new Event('change',{bubbles:true}));e.blur()})()`);
+  await sleep(300);
+  const w2 = await idle(2500, 120000);
+  const past = await ev(READ);
+  res.typed = past;
+  if (w2 < 0) dev("w", "what-if O typed " + typed, "still pricing after 120 s", "re-priced", 1);
+  if (!past || !past.v || past.v.O !== typed) dev("w", "what-if O typed " + typed, `O is ${past && past.v && past.v.O}; ${past && past.err}`, "O at the typed value, past the slider", 1);
+  else if (!past.fresh || /NaN|undefined|Could not/.test(past.kpis)) dev("w", "what-if O typed " + typed, (past.kpis || "").slice(0, 200), "an answer for the typed O", 1);
+  if (past && !/beyond the measured range .*extrapolated/.test(past.extrap || "")) dev("w", "what-if O typed " + typed, `warning: "${past.extrap}"`, "beyond the measured range: extrapolated", 1);
+  await ev(`document.getElementById('pvreset').click()`);
+  fs.writeFileSync(path.join(out, "daymax.json"), JSON.stringify(res, null, 1));
+  progress(`what-if O to the day's max ${day.max} (live ${day.live}, slider max ${day.sliderMax}): O ${atMax && atMax.v && atMax.v.O}; typed ${typed}: O ${past && past.v && past.v.O}, ${past && past.extrap}`);
   return res;
 }
 

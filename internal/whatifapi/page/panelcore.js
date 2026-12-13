@@ -1784,14 +1784,28 @@ function panelTieCaption(m, cur, locks) {
   return {text: t, tone: m.clamp ? "warn" : "link"};
 }
 
+// PANEL_TIE_TYPED are the request quantities a value may be typed for,
+// past the slider's track, up to PANEL_TIE_LIMITS.
+const PANEL_TIE_TYPED = ["lambda", "I", "O"];
+
 // panelTieLimits are the What-if sliders' limits around the live point:
-// each request quantity from a tenth of its live value to four times it
-// (within PANEL_TIE_LIMITS), h from 0 to 0.99, and the token rates from the
+// each request quantity from a tenth of its live value to four times it,
+// widened to the least and the most the window measured (day, from
+// panelDayRange) and to the point at (a value typed past the track), all
+// within PANEL_TIE_LIMITS; h from 0 to 0.99, and the token rates from the
 // least to the most the request quantities reach, so that a slider's track
-// spans what the others allow.
-function panelTieLimits(live) {
+// spans what the others allow. With an evening O of 200 the track stopped
+// at 800 while the morning measured 1,100.
+function panelTieLimits(live, day, at) {
   const L = PANEL_TIE_LIMITS, out = {};
-  const span = (k, x) => [Math.max(L[k][0], x > 0 ? x / 10 : L[k][0]), Math.min(L[k][1], x > 0 ? x * 4 : L[k][0] * 100)];
+  const span = (k, x) => {
+    let lo = x > 0 ? x / 10 : L[k][0], hi = x > 0 ? x * 4 : L[k][0] * 100;
+    const r = day && day[k];
+    if (r && isFinite(r[0]) && isFinite(r[1]) && r[0] > 0) { lo = Math.min(lo, r[0]); hi = Math.max(hi, r[1]); }
+    const p = at && at[k];
+    if (p > 0 && isFinite(p)) { lo = Math.min(lo, p); hi = Math.max(hi, p); }
+    return [Math.max(L[k][0], lo), Math.min(L[k][1], hi)];
+  };
   out.lambda = span("lambda", live.lambda);
   out.I = span("I", live.I);
   out.O = span("O", live.O);
@@ -1800,6 +1814,61 @@ function panelTieLimits(live) {
   out.U = [1, out.lambda[1] * out.I[1]];
   out.G = [Math.max(L.G[0], out.lambda[0] * out.O[0]), out.lambda[1] * out.O[1]];
   return out;
+}
+
+// panelDayRange is the least and the most of lambda, I and O the window's
+// buckets measured ({lambda: [lo, hi], I, O}; a quantity no bucket read is
+// absent), over the buckets that served traffic; null with none.
+function panelDayRange(traffic) {
+  const rows = (traffic || []).filter(r => r && r.lambda > 0);
+  if (!rows.length) return null;
+  const out = {};
+  for (const k of PANEL_TIE_TYPED) {
+    const xs = rows.map(r => r[k]).filter(x => x != null && isFinite(x) && x > 0);
+    if (xs.length) out[k] = [Math.min(...xs), Math.max(...xs)];
+  }
+  return out;
+}
+
+// panelTieEntry reads a value typed for the request quantity key (lambda, I
+// or O) beside its slider: {x} where it is a number the planner takes, else
+// {err} saying why, never a value clamped in silence. Past the slider's
+// track is fine; past PANEL_TIE_LIMITS is not, nor a prompt and output
+// longer together than the engines' context window (ctx, tokens, where
+// known) at the other's value in v.
+function panelTieEntry(key, text, v, ctx) {
+  const D = PANEL_TIE_DEFS[key], L = PANEL_TIE_LIMITS[key];
+  const s = String(text == null ? "" : text).replace(/[,\s]/g, "");
+  if (!s) return {err: D.sym + ": type a number"};
+  const x = /^[+]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(s) ? Number(s) : NaN;
+  if (!isFinite(x)) return {err: D.sym + ": \"" + String(text).trim().slice(0, 20) + "\" is not a number"};
+  const unit = D.unit === "r/s" ? " r/s" : " tokens";
+  if (x < L[0]) return {err: D.sym + " " + panelFixed(x, key === "lambda" ? 2 : 0) + unit + " is under the least the planner takes, " + panelFixed(L[0], key === "lambda" ? 2 : 0) + unit};
+  if (x > L[1]) return {err: D.sym + " " + panelFixed(x, 0) + unit + " is over the most the planner takes, " + panelFixed(L[1], 0) + unit};
+  if (ctx > 0 && (key === "I" || key === "O")) {
+    const other = key === "I" ? "O" : "I", sum = x + (v && v[other] > 0 ? v[other] : 0);
+    if (sum > ctx) return {err: "I + O = " + panelFixed(sum, 0) + " tokens is past the engines' context window (" + panelFixed(ctx, 0) +
+      " tokens, maxModelLen): they refuse a request that long"};
+  }
+  return {x};
+}
+
+// panelTieMeasured says where the request quantities v sit outside what
+// the window measured (day, from panelDayRange): "" inside it, else which
+// quantity, the range measured, and that the answer is extrapolated.
+function panelTieMeasured(v, day) {
+  if (!v || !day) return "";
+  const out = [];
+  for (const k of PANEL_TIE_TYPED) {
+    const r = day[k], x = v[k];
+    if (!r || x == null || !isFinite(x)) continue;
+    const tol = 1e-6 * Math.max(1, Math.abs(r[1]));
+    if (x < r[0] - tol || x > r[1] + tol) {
+      const D = PANEL_TIE_DEFS[k];
+      out.push(D.sym + " " + D.fmt(x) + " " + D.unit + " is beyond the measured range (" + D.fmt(r[0]) + ".." + D.fmt(r[1]) + "): extrapolated");
+    }
+  }
+  return out.join("; ");
 }
 
 // panelTieMix is the plan's mix from the tied quantities: the prompt and
