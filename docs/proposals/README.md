@@ -132,6 +132,13 @@ Read the review first; the implementation design says what was built.
   owner) replace the README's ~20-command block, with the release files baked
   into the tools image. Settles scope, upgrade, air-gapped use, privileges,
   re-runs, preflight results, dry-run and the CI gate.
+- **[Install with kubectl and kustomize, without docker](kubernetes-native-install.md)**
+  — phase 1 built (#409, v0.13.0); the rest partly built or open. Signed
+  files applied as downloaded by two `kubectl`-only scripts; the
+  [kubectl install guide](../guides/kubectl-install/) has the commands.
+  Records what was built and why, and what each later phase still needs:
+  `config/install` and a kustomize tarball, the plan for LeaderWorkerSets and
+  DisaggregatedSets, the e2e in CI, and a least-privilege path per namespace.
 
 ## Engine and analyzers
 
