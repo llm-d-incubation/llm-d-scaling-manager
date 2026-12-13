@@ -1752,7 +1752,7 @@ await section("failed load", async () => {
     !/waiting for the window/.test(d.doc.els.pvkpis.innerHTML), d.doc.els.pvkpis.innerHTML.slice(0, 200));
   check("failed: the charts too", /could not read the window/.test(d.doc.els["pvlat-ttft"].innerHTML) && /could not read the window/.test(d.doc.els.pvtraffic.innerHTML));
   vm.runInContext("pv.tab = 'whatif'; pvRenderWhatIf();", d.c);
-  const flex = d.doc.els.pvwiflex || {}, wait = d.doc.els.pvwiwait || {};
+  const flex = d.doc.els.pvwiflex || {}, wait = d.doc.getElementById("pvwiwait") || {};
   check("failed: the What-if sliders are hidden, a could-not-read note shown", flex.hidden === true && wait.hidden === false &&
     /could not read the window/.test(wait.textContent || ""), wait.textContent);
   const html = fs.readFileSync(view.replace(/panelview\.js$/, "panelview.html"), "utf8");
@@ -1832,6 +1832,96 @@ await section("one floor", async () => {
   check("floor: Headroom names the same", /\(1\.49 s\)/.test(head), head);
   const noPlan = (fn(ctx, "pvBanner")(dayR, null, null) || []).find(x => x.kind === "refused") || {};
   check("floor: before the plan is priced the day plan's detail stands", /1\.522 s/.test(noPlan.detail || ""), noPlan.detail);
+});
+
+// 9r P2. The What-if is trustworthy: it starts from the first day plan the
+// page draws (the latest bucket's), the newest slider request wins and only
+// the answer to the sliders as they stand is drawn, a failure is said, not
+// left beside an older answer, the Live tab's background plans wait for a
+// What-if plan on the wire, and a saturated edge says saturated, never a
+// green number or NaN.
+await section("what-if newest wins", async () => {
+  const t0 = Date.parse("2026-12-12T16:50:00Z") / 1000;
+  const row = (i, lambda) => ({t: t0 + i * 300, lambda, I: 100000, h: 0.95, O: 900, samples: 10, provided: {prefill: 4, decode: 8},
+    start: new Date((t0 + i * 300) * 1000).toISOString().replace(".000Z", "Z")});
+  const wl = {step: 300, t0, t1: t0 + 2 * 300, traffic: [row(0, 5.5), row(1, 5.9)]};
+  const wIn = {inputsId: "wi9r", model: "m", namespace: "ns", source: {kind: "recording", name: "r"},
+    fleet: {prefill: {replicas: 4}, decode: {replicas: 8}}, policy: {headroom: 0.85},
+    observed: {promptTokens: {value: 100000}, prefixHitRate: {value: 0.95}, outputTokens: {value: 900}}};
+  const pending = [];
+  const d = domContext((m, p, b, s) => new Promise((res, rej) => {
+    const e = {m, p, b, s, res, rej, aborted: false};
+    if (s) s.addEventListener("abort", () => { e.aborted = true; rej(new DOMException("aborted", "AbortError")); });
+    pending.push(e);
+  }));
+  d.doc.getElementById("pvrp").closest = () => ({hidden: false});
+  d.c.__in = wIn;
+  d.c.__live = wl;
+  vm.runInContext("pv.inputs = __in; pv.live = __live; pv.tab = 'whatif'; pv.slo = {ttftStat: 'p90', ttftT: 3, tpotStat: 'mean', tpotT: 0.011};", d.c);
+  // Started from the first day plan drawn: no wait for the window or grid.
+  vm.runInContext("typeof pvWiEnsure === 'function' && pvWiEnsure(__in)", d.c);
+  check("what-if start: a day plan drawn starts the What-if and asks its plan at once", !!d.pv.wi && d.timers.some(t => t.ms === 0 && t.f === vm.runInContext("pvPrice", d.c)),
+    JSON.stringify({wi: !!d.pv.wi, timers: d.timers.map(t => t.ms)}));
+  check("what-if start: the wait text is not the old 'once the live window is read'", !/once the live window is read/.test(d.doc.getElementById("pvwiwait").textContent || ""), d.doc.getElementById("pvwiwait").textContent);
+  // Two moves: the first plan is cut off and its late answer is not drawn.
+  if (!d.pv.wi) vm.runInContext("pv.wi = pvWiStart(pv.live, pv.inputs)", d.c);
+  const price = () => vm.runInContext("pvPrice()", d.c);
+  const pA = price();
+  const reqA = pending[pending.length - 1];
+  vm.runInContext("pv.wi.fleet.decode = 9; pv.wi.moved = true;", d.c);
+  const pB = price();
+  const reqB = pending[pending.length - 1];
+  check("newest wins: a move cuts off the plan on the wire", reqA && reqB && reqA !== reqB && reqA.aborted && !reqB.aborted, JSON.stringify({a: reqA && reqA.aborted, b: reqB && reqB.aborted}));
+  check("newest wins: while it prices the cards say so, not an older answer", /re-pricing the sliders/.test(d.doc.getElementById("pvwkpis").innerHTML) && /re-pricing the sliders/.test(d.doc.getElementById("pvwcharts").innerHTML),
+    d.doc.getElementById("pvwkpis").innerHTML.slice(0, 200));
+  const planOf = n => ({ttft: {statistic: "p90", line: {curve: [], atRate: {figure: {value: 2 + n / 100}}}}, tpot: {statistic: "mean", curve: [], atRate: {figure: {value: 0.011}}},
+    limits: {fleet: {value: 6.5, binding: ["decode"]}, prefill: {value: 7}, decode: {value: 6.5}}, tag: n});
+  reqA.res(planOf(8));
+  await pA.catch(() => {});
+  reqB.res(planOf(9));
+  await pB;
+  check("newest wins: the answer drawn is the newest request's", d.pv.plan && d.pv.plan.tag === 9 && vm.runInContext("typeof pvWiFresh === 'function' && pvWiFresh()", d.c) === d.pv.plan,
+    d.pv.plan && d.pv.plan.tag);
+  check("newest wins: the cards show it", /2\.09 s/.test(d.doc.getElementById("pvwkpis").innerHTML), d.doc.getElementById("pvwkpis").innerHTML.slice(0, 300));
+  vm.runInContext("pv.wi.fleet.decode = 10;", d.c);
+  check("no stale answer: once the sliders move the old answer is not fresh", vm.runInContext("typeof pvWiFresh === 'function' && pvWiFresh()", d.c) === null);
+  vm.runInContext("pvRenderWhatIf()", d.c);
+  check("no stale answer: the cards say re-pricing, not the old figures", !/2\.09 s/.test(d.doc.getElementById("pvwkpis").innerHTML) && /re-pricing the sliders/.test(d.doc.getElementById("pvwkpis").innerHTML),
+    d.doc.getElementById("pvwkpis").innerHTML.slice(0, 300));
+  // A failure is said, and the older answer is not left beside the sliders.
+  const pC = price();
+  pending[pending.length - 1].rej(new Error("HTTP 500: boom"));
+  await pC;
+  check("failure: no answer is held, and the cards say not priced", d.pv.plan === null && /not priced/.test(d.doc.getElementById("pvwkpis").innerHTML) && !/2\.09 s/.test(d.doc.getElementById("pvwkpis").innerHTML),
+    d.doc.getElementById("pvwkpis").innerHTML.slice(0, 300));
+  // The Live tab's background plans wait for a What-if plan on the wire.
+  let release = null;
+  const held = new Promise(r => { release = r; });
+  let holding = true;
+  const asked = [];
+  const jobs = [{key: "a", fleet: {prefill: 4, decode: 8}, rate: 5.9, mix: {bucket: "x"}, uses: [{t: 1, which: "running"}]}];
+  const run = fn(ctx, "panelAtCountRead")({ask: async (...a) => { asked.push(a); return {ttft: null, tpot: null}; }, base: {}, jobs, width: 1, current: () => true,
+    hold: () => holding ? held : null});
+  await new Promise(r => setTimeout(r, 5));
+  check("hold: a line at a count is not posted while a What-if plan is on the wire", asked.length === 0, asked.length);
+  holding = false;
+  release();
+  await run;
+  check("hold: it is posted once the What-if plan lands", asked.length === 1, asked.length);
+  // A saturated edge says saturated; a lower bound under the target is not green; never NaN.
+  const sat = {ttft: {statistic: "p90", line: {curve: [], atRate: {figure: {value: 2.52, estimate: {value: 2.52, bound: "atLeast", source: "ttft-fallback"}}}}},
+    tpot: {statistic: "mean", curve: [], atRate: {figure: {value: 0.0212, flags: ["RefusedSaturated", "LatencyAtLeast"]}}}, limits: {fleet: {value: 5.9, binding: ["decode"]}}};
+  const wiSat = {v: {lambda: 23.6, I: 100000, h: 0.95, O: 900}, fleet: {prefill: 4, decode: 8}};
+  const satCards = fn(ctx, "pvWiKpis")(sat, {ttftStat: "p90", ttftT: 3, tpotStat: "mean", tpotT: 0.011}, wiSat, null, {}) || [];
+  const tt = satCards.find(c => /Predicted TTFT/.test(c.label)) || {}, tp = satCards.find(c => /Predicted TPOT/.test(c.label)) || {};
+  check("edge: saturated at the rate, TTFT says saturated, never a green number", tt.value === "saturated" && tt.tone === "bad", JSON.stringify(tt));
+  check("edge: saturated at the rate, TPOT says saturated", tp.value === "saturated" && tp.tone === "bad", JSON.stringify(tp));
+  const lb = {ttft: {statistic: "p90", line: {curve: [], atRate: {figure: {value: 2.5, estimate: {value: 2.5, bound: "atLeast", source: "ttft-fallback"}}}}}, tpot: null,
+    limits: {fleet: {value: 9, binding: ["prefill"]}}};
+  const lbCard = (fn(ctx, "pvWiKpis")(lb, {ttftStat: "p90", ttftT: 3, tpotStat: "mean", tpotT: 0.011}, {v: {lambda: 5, I: 1, h: 0, O: 1}, fleet: {prefill: 1, decode: 1}}, null, {}) || [])[0] || {};
+  check("edge: a lower bound under the target is not called a meet", lbCard.tone !== "good" && /cannot say it meets/.test(lbCard.noteHTML || ""), JSON.stringify(lbCard));
+  const allText = JSON.stringify(satCards) + JSON.stringify(lbCard) + d.doc.getElementById("pvwkpis").innerHTML + d.doc.getElementById("pvwcharts").innerHTML;
+  check("edge: no NaN anywhere on the cards", !/NaN|undefined/.test(allText), (allText.match(/.{40}(NaN|undefined).{40}/) || [""])[0]);
 });
 
 // Leftover 6. The What-if chart caps its scale as the Live chart does and

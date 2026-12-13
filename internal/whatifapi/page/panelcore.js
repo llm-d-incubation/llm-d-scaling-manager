@@ -1174,6 +1174,10 @@ async function panelAtCountRead(o) {
   let next = 0;
   const run = async () => {
     while (next < o.jobs.length) {
+      // A What-if plan on the wire goes first (o.hold): the lines wait.
+      if (o.hold) await panelHold(o);
+      if (!o.current()) return;
+      if (next >= o.jobs.length) break;
       const job = o.jobs[next++];
       let p = cache ? cache.get(job.key) : null;
       if (!p) {
@@ -1911,6 +1915,17 @@ async function panelReadLive(o) {
   return panelReadGrid(o, live);
 }
 
+// panelHold waits while o.hold() gives a promise (the What-if plan on the
+// wire), so a background plan of the Live tab is never posted ahead of a
+// slider the viewer moved; a hold that fails or gives none waits on nothing.
+async function panelHold(o) {
+  for (let i = 0; i < 100 && o && typeof o.hold === "function"; i++) {
+    const h = o.hold();
+    if (!h) return;
+    try { await h; } catch (e) { return; }
+  }
+}
+
 // panelLastComplete is the live point, the one bucket every "now" figure
 // of the panel is read from (the Live cards, the candidate fleets, the
 // What-if start and its live point): the latest bucket that served traffic,
@@ -1969,6 +1984,8 @@ async function panelReadGrid(o, live) {
   // one by one, and held the first row back five seconds).
   for (let i = 0; i < cands.length; i++) {
     const cand = cands[i];
+    if (o.hold) await panelHold(o);
+    if (!o.current()) return false;
     try {
       const p = await o.ask("POST", "v1/plan", panelGridRequest(o.planBase, cand, rate, o.hasPrefill, mix));
       if (!o.current()) return false;

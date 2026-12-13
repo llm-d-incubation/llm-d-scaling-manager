@@ -1295,12 +1295,22 @@ function pvWiKpis(plan, slo, wi, size, ctx) {
   const cards = [];
   // The value is the card's; the note carries the band, the chip (why that
   // model as its hover) and, where the model refused or gave a bound, why.
+  // Saturated at the slider rate, no latency holds there: the card says so,
+  // never a number in green (past saturation the TTFT read lower than at the
+  // live rate). A figure that is only a lower bound under the target cannot
+  // be said to meet it, so it is not green either.
+  const saturated = panelSaturatedAt(plan, wi.v.lambda);
   const lat = (label, p, T) => {
     if (!p) return {label, value: "-", note: "no objective asked"};
     const t = panelFigureText(p);
-    const ok = p.value != null && p.value <= T;
-    return {label, value: t.value, tone: p.value == null ? "" : ok ? "good" : "bad",
-      noteHTML: `target ${esc(panelSec(T))}` + (t.band ? ` · <span class="pband">${esc(t.band)}</span>` : "") +
+    if (saturated) {
+      return {label, value: "saturated", unit: "", tone: "bad",
+        note: "saturated at " + panelNum(wi.v.lambda, "r/s") + " r/s: decode cannot keep up at this count, so no latency holds there (target " + panelSec(T) + ")"};
+    }
+    const ok = p.value != null && isFinite(p.value) && p.value <= T;
+    const atLeast = p.bound === "atLeast" || p.bound === "≥";
+    return {label, value: t.value, tone: p.value == null ? "" : ok && atLeast ? "" : ok ? "good" : "bad",
+      noteHTML: `target ${esc(panelSec(T))}` + (ok && atLeast ? " · at least this: cannot say it meets the target" : "") + (t.band ? ` · <span class="pband">${esc(t.band)}</span>` : "") +
         ` <span class="psrc"${t.why ? ` title="${esc(t.why)}"` : ""}>${esc(t.chip)}</span>` + (t.note ? `<span class="pwhy">${esc(t.note)}</span>` : "")};
   };
   cards.push(lat("Predicted TTFT " + slo.ttftStat, ttft, slo.ttftT));
@@ -1432,7 +1442,8 @@ const el = id => document.getElementById(id);
 // crosshair, and the What-if sliders with their last answers.
 const pv = {sources: null, inputs: null, slo: pvSLO(null), sloSet: false, mode: "requests", tab: "live", seq: 0, liveSeq: 0,
   day: null, bt: null, grid: null, btErr: null, live: null, hover: null, running: false, drag: null,
-  wi: null, plan: null, size: null, sizeNote: "", planMs: 0, planHeader: "", inFlight: false, dirty: false, timer: 0, sizeTimer: 0, sizeAbort: null,
+  wi: null, plan: null, planKey: "", planErr: "", planAsking: "", priceSeq: 0, priceAbort: null, wiHold: null, size: null, sizeKey: "", sizeNote: "", planMs: 0, planHeader: "",
+  timer: 0, sizeTimer: 0, sizeAbort: null,
   choice: panelLoadChoice(pvStore), at: {}, atSeq: 0, atKey: "",
   ctlSet: panelLoadControllerSet(pvStore), ctlOwn: {}, liveAbort: null};
 
@@ -1948,20 +1959,18 @@ async function pvReadLive(sloOnly) {
         pv.day = d;
         pvRenderLive();
         pvRenderBanner();
+        pvWiEnsure(inputs);
         pvStatus(`Read the latest bucket in ${((performance.now() - t0) / 1000).toFixed(1)} s; reading the rest of the window...`);
       },
-      day: d => pvTakeDay(d, inputs),
+      day: d => { pvTakeDay(d, inputs); pvWiEnsure(inputs); },
       dayNow: () => pv.day,
+      hold: pvWiHold,
       bt: (b, err) => { pv.bt = b; pv.btErr = err; pvRenderLive(); },
       grid: g => { g.sloKey = sloKey; pv.grid = g; pvRenderLive(); pvRenderBanner(); if (pv.tab !== "live") pvRender(); if (g.done) pvRegrid(inputs); },
     });
     if (!read) return;
     pvStatus(`Read the live window in ${((performance.now() - t0) / 1000).toFixed(1)} s.` + (pv.btErr ? " The check of the planner could not run: " + pvErrWords(pv.btErr).head : ""));
-    if (!pv.wi || !pv.wi.moved) {
-      pv.wi = pvWiStart(pv.live, inputs);
-      pvRenderWhatIf();
-    }
-    pvSchedule(0);
+    pvWiEnsure(inputs);
   } catch (e) {
     if (seq === pv.liveSeq && !(e && e.name === "AbortError")) {
       pvStatusFailed("the live window", e);
@@ -1974,6 +1983,22 @@ async function pvReadLive(sloOnly) {
       el("pvlive").classList.remove("stale");
     }
   }
+}
+
+// pvWiEnsure starts the What-if tab from the live point as soon as a day
+// plan of inputs is drawn (the latest bucket's comes first), without
+// waiting for the whole window, the check or the candidate grid. A What-if
+// the viewer moved is kept; one not moved is started again only where the
+// live point moved, so a later day plan does not re-price the same start.
+function pvWiEnsure(inputs) {
+  if (pv.inputs !== inputs || !pv.live) return;
+  if (pv.wi && pv.wi.moved) return;
+  const next = pvWiStart(pv.live, inputs);
+  if (!next) return;
+  const same = pv.wi && JSON.stringify([pv.wi.live, pv.wi.liveFleet]) === JSON.stringify([next.live, next.liveFleet]);
+  if (!same) pv.wi = next;
+  pvRenderWhatIf();
+  pvSchedule(0);
 }
 
 // pvTakeDay takes a day plan of inputs: draws it, prices the latency at
@@ -2130,7 +2155,7 @@ async function pvReadAtCounts() {
   pv.atAsking = key;
   const base = pvBase(inputs, pv.slo);
   const fresh = {};
-  const at = await panelAtCountRead({ask: api, base, jobs, width: 4, signal: pv.atCache.signal, cache: pv.atCache.plans,
+  const at = await panelAtCountRead({ask: api, base, jobs, width: 4, signal: pv.atCache.signal, cache: pv.atCache.plans, hold: pvWiHold,
     current: () => seq === pv.atSeq && pv.inputs === inputs,
     progress: got => { Object.assign(fresh, got); pv.at = Object.assign({}, pv.at, fresh); pvRenderLive(); }});
   if (seq === pv.atSeq) pv.atAsking = "";
@@ -2453,7 +2478,7 @@ function pvRenderWhatIf() {
   el("pvwiwait").hidden = ready;
   if (!ready) {
     el("pvwiwait").textContent = pv.failed ? "The What-if tab starts from the live point: " + PV_FAILED + "." :
-      "The What-if tab starts from the live point once the live window is read.";
+      "The What-if tab starts from the latest bucket as soon as its day plan is read (the first answer the Live tab draws).";
     return;
   }
   const inputs = pv.inputs, hasPrefill = !!inputs.fleet.prefill;
@@ -2470,22 +2495,26 @@ function pvRenderWhatIf() {
   pvRenderSliders(wi);
   el("pvcheck").textContent = pvCheckText(wi.v);
   el("pvcheck").title = pvCheckDetail(wi.v);
-  const plan = pv.plan;
-  el("pvwkpis").innerHTML = pvWiKpis(plan, pv.slo, wi, pv.size, panelCtx(null, inputs)).map(pvKpiHTML).join("");
+  // Only the answer to the sliders as they stand is drawn: while the newest
+  // request is on the wire the cards say so, and a failure says why.
+  const plan = pvWiFresh(), size = pvWiSizeFresh();
+  const waitWords = pv.planErr ? "not priced: " + pv.planErr : "re-pricing the sliders...";
+  el("pvwkpis").innerHTML = plan ? pvWiKpis(plan, pv.slo, wi, size, panelCtx(null, inputs)).map(pvKpiHTML).join("") :
+    pvKpiHTML({label: "What-if", value: pv.planErr ? "not priced" : "pricing", unit: "", tone: pv.planErr ? "bad" : "", note: waitWords});
   // The live point is the provided fleet's plan from the grid, which is
   // re-priced after an SLO change: until the grid of this SLO lands it is not
   // drawn, so it never sits off the curve at an old statistic or target.
   const gridNow = pv.grid && pv.grid.sloKey === pvSLOKey(pv.slo);
   const prow = gridNow && pv.grid.rows ? pv.grid.rows.find(r => r.cand.labels.includes("provided") && r.plan) : null;
-  const sizeFleet = pv.size && pv.size.answer ? pv.size.answer.fleet : null;
-  const charts = plan ? ["ttft", "tpot"].map(kind => pvWiChart({kind, wi, slo: pv.slo, plan, sugPlan: pv.size && pv.size.answer ? pv.size.answer.plan : null,
+  const sizeFleet = size && size.answer ? size.answer.fleet : null;
+  const charts = plan ? ["ttft", "tpot"].map(kind => pvWiChart({kind, wi, slo: pv.slo, plan, sugPlan: size && size.answer ? size.answer.plan : null,
     livePlan: prow ? prow.plan : null, mode: pv.mode, sizeFleet, sizeNote: pv.sizeNote,
     yFrozen: pv.drag && pv.drag.chart === "wi" && pv.drag.kind === kind ? pv.drag.yMax : null})) : [];
   el("pvwlattitle").textContent = pv.mode === "requests" ? "Latency against request rate" : "Latency against token rate";
   el("pvwlatrange").textContent = pv.mode === "requests" ?
     `x: ${panelFixed(0.3 * wi.v.lambda, 1)} to ${panelFixed(1.6 * wi.v.lambda, 1)} r/s (0.3x to 1.6x the slider rate) · at ${hasPrefill ? wi.fleet.prefill + " prefill, " : ""}${wi.fleet.decode} decode` :
     `x: 0.3x to 1.6x the slider load, at its shape · at ${hasPrefill ? wi.fleet.prefill + " prefill, " : ""}${wi.fleet.decode} decode`;
-  el("pvwcharts").innerHTML = !plan ? `<p class="chartnote">pricing the sliders...</p>` : charts.map((c, i) => {
+  el("pvwcharts").innerHTML = !plan ? `<p class="chartnote">${esc(waitWords)}</p>` : charts.map((c, i) => {
     const kind = i ? "tpot" : "ttft";
     const stat = kind === "ttft" ? pv.slo.ttftStat : pv.slo.tpotStat;
     const buttons = PANEL_STATS.map(x => `<button type="button" data-stat="${kind}" data-value="${x}" aria-pressed="${x === stat}">${x}</button>`).join("");
@@ -2500,7 +2529,7 @@ function pvRenderWhatIf() {
   el("pvwsweep").hidden = pv.mode !== "tokens";
   el("pvwsweep").textContent = `Sweeping load at the current shape: input ${panelFixed(wi.v.I, 0)} tok/req, hit ${(wi.v.h * 100).toFixed(1)}%, output ${panelFixed(wi.v.O, 1)} tok/req. ` +
     "A token rate here is the request rate times tokens per request, so these are the request-rate curves relabelled.";
-  el("pvneed").innerHTML = pvNeed(plan, pv.size, wi, hasPrefill, pv.sizeNote).map(r => `<div><span>${esc(r.k)}</span><span>${esc(r.v)}</span></div>`).join("");
+  el("pvneed").innerHTML = pvNeed(plan, size, wi, hasPrefill, size ? pv.sizeNote : pv.sizeNote && /^could not/.test(pv.sizeNote) ? pv.sizeNote : "sizing").map(r => `<div><span>${esc(r.k)}</span><span>${esc(r.v)}</span></div>`).join("");
   const req = pvWiRequest(pvBase(inputs, pv.slo), wi, inputs);
   const a = pvAssume(wi, req);
   const open = !!(el("pvassume").querySelector && el("pvassume").querySelector("details[open]"));
@@ -2549,57 +2578,106 @@ function pvRenderSliders(wi) {
   pv.flashTimer = setTimeout(() => { for (const r of flashed) r.classList.remove("flash"); }, 60);
 }
 
-// pvSchedule asks the What-if plan after ms: one request at a time; a move
-// meanwhile is priced when it returns, so the last move always lands.
+// pvSchedule asks the What-if plan after ms. The newest request wins: a
+// move cuts off the plan on the wire (pvPrice), and only the answer to the
+// sliders as they stand is drawn (pvWiFresh).
 function pvSchedule(ms) {
   clearTimeout(pv.timer);
   pv.timer = setTimeout(pvPrice, ms);
 }
 
+// pvWiKey is the What-if plan request as a key: an answer is drawn only
+// where its key is the sliders' now.
+function pvWiKey(inputs, slo, wi) {
+  return inputs && wi ? JSON.stringify(pvWiRequest(pvBase(inputs, slo), wi, inputs)) : "";
+}
+
+// pvWiFresh is the What-if plan held where it answers the sliders as they
+// stand (its request is pvWiKey's now), else null: an answer to an older
+// slider state, or one that failed, is never drawn beside the new sliders.
+function pvWiFresh() {
+  return pv.plan && pv.planKey && pv.planKey === pvWiKey(pv.inputs, pv.slo, pv.wi) ? pv.plan : null;
+}
+
+// pvWiSizeFresh is the size held where it answers the sliders as they
+// stand, else null.
+function pvWiSizeFresh() {
+  if (!pv.size || !pv.inputs || !pv.wi) return null;
+  return pv.sizeKey === JSON.stringify(pvWiSizeRequest(pvBase(pv.inputs, pv.slo), pv.wi, pv.inputs)) ? pv.size : null;
+}
+
+// pvWiHold is what the Live tab's background plans (the lines at the
+// counts, the candidate grid) wait on before each plan they post: the
+// What-if plan on the wire, so a slider is priced ahead of them.
+function pvWiHold() {
+  return pv.wiHold || null;
+}
+
 // pvPrice prices the sliders (POST /v1/plan), then sizes the load (POST
-// /v1/size) after a pause.
+// /v1/size) after a pause. A newer call aborts the plan on the wire; an
+// answer is kept only where it is the newest call's, with the request it
+// answers (planKey), and a failure clears the answer held rather than
+// leave an older one beside the sliders.
 async function pvPrice() {
   if (!pv.inputs || !pv.wi) return;
-  if (pv.inFlight) { pv.dirty = true; return; }
-  pv.inFlight = true;
   const inputs = pv.inputs, t0 = performance.now();
+  const req = pvWiRequest(pvBase(inputs, pv.slo), pv.wi, inputs), key = JSON.stringify(req);
+  if (pv.plan && pv.planKey === key) return;
+  if (pv.priceAbort) pv.priceAbort.abort();
+  const ctl = pv.priceAbort = typeof AbortController === "function" ? new AbortController() : null;
+  const seq = pv.priceSeq = (pv.priceSeq || 0) + 1;
+  let release = null;
+  pv.wiHold = new Promise(r => { release = r; });
+  pv.planErr = "";
+  pv.planAsking = key;
+  pvRenderWhatIf();
   try {
-    const req = pvWiRequest(pvBase(inputs, pv.slo), pv.wi, inputs);
-    const p = await api("POST", "v1/plan", req);
-    if (inputs !== pv.inputs) return;
+    const p = await api("POST", "v1/plan", req, ctl ? ctl.signal : undefined);
+    if (seq !== pv.priceSeq || inputs !== pv.inputs) return;
     pv.plan = p;
+    pv.planKey = key;
     pv.planMs = performance.now() - t0;
     pv.planHeader = apiLast.serverTiming;
     pvRenderWhatIf();
     clearTimeout(pv.sizeTimer);
     pv.sizeTimer = setTimeout(pvSize, 400);
   } catch (e) {
-    pvStatus("Could not price the sliders: " + e.message, true);
+    if (seq !== pv.priceSeq || (e && e.name === "AbortError")) return;
+    pv.plan = null;
+    pv.planKey = "";
+    pv.planErr = pvErrWords(e).head;
+    pvStatus("Could not price the sliders: " + pv.planErr, true);
+    pvRenderWhatIf();
   } finally {
-    pv.inFlight = false;
-    if (pv.dirty) {
-      pv.dirty = false;
-      pvSchedule(0);
+    if (seq === pv.priceSeq) {
+      pv.planAsking = "";
+      pv.wiHold = null;
     }
+    release();
   }
 }
 
 // pvSize sizes the slider load: the fleet it needs and the plan there (the
-// faint curve). A newer one cancels it.
+// faint curve). A newer one cancels it; the answer keeps the request it
+// answers (sizeKey), and is drawn only beside those sliders.
 async function pvSize() {
   if (!pv.inputs || !pv.wi) return;
   if (pv.sizeAbort) pv.sizeAbort.abort();
   const ctl = pv.sizeAbort = new AbortController(), inputs = pv.inputs;
+  const req = pvWiSizeRequest(pvBase(inputs, pv.slo), pv.wi, inputs), key = JSON.stringify(req);
   pv.sizeNote = "sizing";
+  pvRenderWhatIf();
   try {
-    const s = await api("POST", "v1/size", pvWiSizeRequest(pvBase(inputs, pv.slo), pv.wi, inputs), ctl.signal);
+    const s = await api("POST", "v1/size", req, ctl.signal);
     if (ctl !== pv.sizeAbort || inputs !== pv.inputs) return;
     pv.size = s;
+    pv.sizeKey = key;
     pv.sizeNote = pvSizeNote(s);
   } catch (e) {
     if (e.name === "AbortError") return;
     pv.size = null;
-    pv.sizeNote = "could not size: " + e.message;
+    pv.sizeKey = "";
+    pv.sizeNote = "could not size: " + pvErrWords(e).head;
   }
   pvRenderWhatIf();
 }

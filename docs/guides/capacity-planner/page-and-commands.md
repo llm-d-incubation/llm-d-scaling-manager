@@ -462,6 +462,14 @@ background replay, and its line is off until you turn it on.
 The predictions at Planned and at Needed are `POST /v1/plan` at those
 counts; an SLO change re-prices them in place.
 
+The capacity panel's **What if** tab starts from the latest bucket as soon
+as its day plan is read, without waiting for the rest of the window. Each
+slider or replica move re-prices at once and cuts off the plan still on its
+way: only the answer to the sliders as they stand is shown, and until it
+lands the cards say "re-pricing the sliders". A plan that fails says "not
+priced" and why. Past saturation a latency card reads "saturated", and a
+figure that is only a lower bound under the target is not shown as a meet.
+
 ### Traffic in requests or tokens
 
 Under **What if** on the Answer tab, **Traffic in requests or tokens** holds
