@@ -677,9 +677,16 @@ func (p *planner) tpotTarget() float64 {
 	return p.sc.TPOT.Target
 }
 
-// bucketKnobs is k with every request at bucket b's upper edge.
+// bucketKnobs is k with every request at bucket b's upper edge. A computed
+// prompt estimated for the plan's own prompt (withNearestComputed) is not
+// the edge's: kept, it read as a hit at an edge it was not measured at
+// (TestServeBucketEdges' 2000-token edge priced at half the command line's
+// TTFT), so the line drops it and is priced as the command line prices it.
 func bucketKnobs(k Knobs, b Bucket) Knobs {
 	k.PromptTokens = float64(b.UpperTokens)
+	if k.PrefillComputedFrom != "" {
+		k.PrefillComputedTokens, k.PrefillComputedFrom = 0, ""
+	}
 	return k
 }
 
