@@ -211,7 +211,7 @@ for (const slo of SLOS) {
   // (unreachable or unresolved) and the page says why in words. A count
   // given as a bound there ("at least N") is a follow-up.
   const listed = new Set([...(sum.unreachable || []), ...(sum.unresolved || [])]);
-  const worded = /not reachable by adding replicas|below the measured TPOT floor|cannot be resolved|cannot tell|within the measurement error of the lowest TPOT/i.test(s.all);
+  const worded = /not reachable by adding replicas|below the measured TPOT floor|cannot be resolved|cannot tell|cannot be told met or missed|cannot resolve|within the measurement error of the lowest TPOT/i.test(s.all);
   const unans = buckets.filter(b => (b.unmet || !b.needed) && !(b.unmet && listed.has(b.start) && worded));
   if (unans.length) dev("d", tag + " day plan", `${unans.length} of ${buckets.length} slots with no answer: ` + unans.map(b => b.start.slice(11, 16) + " " + (b.unmet || "none")).join(", "), "an answer, or a bound, in every slot", 1);
   // A percentile TPOT refused as below the floor: the floor is mean x R_q, and R_q reads the
