@@ -752,20 +752,33 @@ function pvFleetText(f, hasPrefill) {
 // deployment settles at (at.settled), that a rollout or restart is under
 // way, how many of each role serve, and the headroom at the settled fleet,
 // priced in the grid (PANEL_GRID_SETTLED). short: for a negative headroom,
-// how many more of each role the plan needs at the rate (at.needed, else
-// at.suggested), so a shortfall reads as one.
+// what the planner needs at the sized rate (at.planner, the day plan's
+// need, priced as the headroom is; the controller's, labelled, only where
+// the planner sized none), so a shortfall reads as one. Below the settled
+// fleet it is compared with the settled fleet, whose missing replicas are
+// already starting: "covers it", or how many beyond it. "Needs 1 more
+// decode" at 4/8 of a settled 5/10 read as "add a replica" where the
+// settled fleet held the rate.
 function pvHeadroomContext(at, grid, rate, hasPrefill) {
   const out = {short: "", after: ""};
   if (!at) return out;
   const roles = hasPrefill ? ["decode", "prefill"] : ["decode"];
-  const need = at.needed || at.suggested || null;
-  const more = roles.map(role => {
-    const has = panelCounts(at.provided, role), want = panelCounts(need, role);
-    return has != null && want != null && want > has ? `${want - has} more ${role}` : "";
-  }).filter(Boolean);
-  out.short = "short at this rate" + (more.length ? ": needs " + more.join(" and ") + " at the planned rate" : "") + " · ";
+  const need = at.planner || at.needed || at.suggested || null;
+  const who = at.planner ? "the planner needs" : "the controller needs";
   const s = at.settled;
   const below = s ? roles.filter(role => panelCounts(s, role) > panelCounts(at.provided, role)) : [];
+  const beyond = from => roles.map(role => {
+    const has = panelCounts(from, role), want = panelCounts(need, role);
+    return has != null && want != null && want > has ? `${want - has} more ${role}` : "";
+  }).filter(Boolean);
+  if (below.length && need) {
+    const more = beyond(s);
+    out.short = more.length ? `short at this rate: ${who} ${more.join(" and ")} beyond the settled ${pvFleetText(s, hasPrefill)} at the sized rate · ` :
+      `short while replicas start: the settled ${pvFleetText(s, hasPrefill)} covers the sized rate (${who} ${pvFleetText(need, hasPrefill)}) · `;
+  } else {
+    const more = beyond(at.provided);
+    out.short = "short at this rate" + (more.length ? `: ${who} ${more.join(" and ")} at the sized rate` : "") + " · ";
+  }
   if (!below.length) return out;
   const serving = below.map(role => `${panelCounts(at.provided, role)} of ${panelCounts(s, role)} ${role}`).join(", ");
   const srow = grid && grid.rows ? grid.rows.find(r => r.cand.labels.includes(PANEL_GRID_SETTLED) && r.plan) : null;

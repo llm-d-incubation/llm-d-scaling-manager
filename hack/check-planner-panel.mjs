@@ -161,6 +161,10 @@ try {
   const under = panelFigureText(panelProvenance({refused: {reason: "Saturated"},
     estimate: {value: 0.4, source: "bound", bound: "atMost", band: {lo: 0, hi: 0.6, factor: 1.5, coverage: 0.8, calibration: "pooled"}}}, "ttft", {}));
   check("a bound from above reads ≤ and up only", under.value === "≤ 400 ms" && under.band === "(may read up to 600 ms)", JSON.stringify(under));
+  // A p50 priced at the p90's R_q (P90BoundedTPOTPercentile) is a bound:
+  // shown "≤ 11.55 ms", not a median above the mean.
+  const p50 = panelFigureText(panelProvenance({value: 0.01155, unit: "s", band: {lo: 0.00993, hi: 0.01343}, flags: ["P90BoundedTPOTPercentile"]}, "tpot", {}, "p50"));
+  check("a TPOT percentile bounded by the p90's R_q reads ≤", p50.value === "≤ " + panelSec(0.01155) && p50.band === "(may read up to " + panelSec(0.01343) + ")", JSON.stringify(p50));
 
   // Every figure names its model and source, and never reads a bare "no result".
   const classic = panelProvenance({value: 0.02, unit: "s", band: {lo: 0.018, hi: 0.023}}, "tpot", {});
@@ -2014,7 +2018,12 @@ await section("rollout", async () => {
   const head = cards.find(c => c.label === "Headroom") || {};
   check("rollout: Headroom is at what serves, and gives the headroom at the settled fleet, labelled", head.value === "-7" &&
     /during a rolling update or restart: 8 of 10 decode, 4 of 5 prefill serving; headroom at the settled 5\/10 would be \+4 %/.test(head.note || ""), JSON.stringify(head));
-  check("rollout: a negative headroom says how many more the plan needs at the rate", /^short at this rate: needs 1 more decode at the planned rate · /.test(head.note || ""), head.note);
+  check("rollout: below the settled fleet that covers the sized rate, the card says so, not \"needs 1 more\"",
+    /^short while replicas start: the settled 5\/10 covers the sized rate \(the planner needs 4\/9\) · /.test(head.note || ""), head.note);
+  const wider = panelLive({step: 300, buckets: [Object.assign({}, day.buckets[0], {needed: {prefill: 4, decode: 11}})]}, null, {});
+  const wHead = (pvKpis(wider, slo, {}, grid, true) || []).find(c => c.label === "Headroom") || {};
+  check("rollout: a need past the settled fleet is counted beyond it, the planner's, at the sized rate",
+    /^short at this rate: the planner needs 1 more decode beyond the settled 5\/10 at the sized rate · /.test(wHead.note || ""), wHead.note);
   const dec = cards.find(c => c.label === "Decode replicas") || {};
   check("rollout: the decode card says 8 of 10 serving and 1 starting, the count left at 8", dec.value === "8" &&
     /^8 of 10 serving: rolling update or restart, 1 starting · /.test(dec.note || ""), JSON.stringify(dec));
@@ -2043,7 +2052,7 @@ await section("rollout", async () => {
   const sCards = pvKpis(steady, slo, {}, sGrid, true) || [];
   const sHead = sCards.find(c => c.label === "Headroom") || {};
   check("steady: no settled row priced, no rollout words", !sGrid.rows.some(r => r.cand.labels.includes("settled")) && !/rolling update/.test(sHead.note || "") &&
-    /^short at this rate: needs 1 more decode at the planned rate · /.test(sHead.note || ""), JSON.stringify(sHead));
+    /^short at this rate: the planner needs 1 more decode at the sized rate · /.test(sHead.note || ""), JSON.stringify(sHead));
   const sDec = sCards.find(c => c.label === "Decode replicas") || {};
   check("steady: the decode card has no serving words", /^running → planned/.test(sDec.note || ""), JSON.stringify(sDec));
 });

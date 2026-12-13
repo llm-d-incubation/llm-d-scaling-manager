@@ -214,6 +214,13 @@ function panelProvenance(fig, kind, ctx, stat) {
     out.band = panelSpread(fig.value, fig.sensitivity.lo, fig.sensitivity.hi);
     out.bandFrom = out.band != null ? "span over V_P and f" : "";
   }
+  // A percentile under the p90 priced at the p90's R_q is an upper bound
+  // (P90BoundedTPOTPercentile): shown "≤ x", never as a point, which read
+  // a p50 above the mean beside it.
+  if (kind === "tpot" && !out.bound && out.value != null && flags.includes("P90BoundedTPOTPercentile")) {
+    out.bound = "atMost";
+    if (fig.band && fig.band.hi != null) out.boundBand = {side: "hi", v: fig.band.hi};
+  }
   return out;
 }
 
