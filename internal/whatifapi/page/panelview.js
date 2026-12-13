@@ -838,6 +838,8 @@ function pvNoHeadroom(plan, L) {
   const why = (lim.refused && lim.refused.reason) || (lim.estimate && lim.estimate.modelRefused) || "";
   const pre = plan && plan.limits && plan.limits.prefill;
   const preWhy = (pre && pre.refused && pre.refused.reason) || (pre && pre.estimate && pre.estimate.modelRefused) || "";
+  const tpot = pvTPOTFloorWords(plan);
+  if (tpot) return "no headroom figure: " + tpot + ". Raise the TPOT target above the floor.";
   if (why === "TargetBelowFloor" || preWhy === "TargetBelowFloor" || /TargetBelowFloor/.test((lim.estimate && lim.estimate.reason) || "")) {
     const floor = pvFloorOf(plan);
     return "no headroom figure: the TTFT target is below the zero-load floor" + (floor != null ? " (" + panelSec(floor) + ")" : "") +
@@ -847,6 +849,20 @@ function pvNoHeadroom(plan, L) {
   return "";
 }
 
+// pvTPOTFloorWords is, where plan's decode limit is refused because the
+// TPOT target is under the measured TPOT floor (TargetBelowFloor on decode,
+// or a detail naming the TPOT floor), the server's own words for it: no
+// replica count reaches it. "" otherwise: a TTFT floor is said as one.
+function pvTPOTFloorWords(plan) {
+  const dec = plan && plan.limits && plan.limits.decode;
+  const fleet = plan && plan.limits && plan.limits.fleet;
+  const r = (dec && dec.refused) || null, fr = (fleet && fleet.refused) || null;
+  const detail = (r && r.detail) || (fr && /TPOT/.test(fr.detail || "") ? fr.detail : "") || "";
+  const reason = (r && r.reason) || "";
+  if (reason !== "TargetBelowFloor" && !/TPOT floor|TPOTFloorUnreachable/.test(detail)) return "";
+  return detail ? panelPlain(detail) : "the TPOT target is below the measured TPOT floor: not reachable by adding replicas";
+}
+
 // pvMaxNote is the What-if "Max requests at SLO" card's note in plain
 // words: the role that sets the figure and, where it is the fallback's, that
 // it is an estimate, why the model gave none and how far off it may be. The
@@ -854,20 +870,26 @@ function pvNoHeadroom(plan, L) {
 function pvMaxNote(L, bound) {
   const by = String(bound || "").replace(/^bound by /, "");
   const sets = by && by !== "-" ? by + " sets this limit" : "";
-  if (L.value == null) return pvRefusedPlain(L.note, L.reason);
+  const role = /decode/.test(by) ? "decode" : /prefill/.test(by) ? "prefill" : "";
+  if (L.value == null) return pvRefusedPlain(L.note, L.reason, role);
   if (!L.fallback) return sets;
-  const parts = [(L.rel === "≤" ? "at most, an estimate: " : L.rel === "≥" ? "at least, an estimate: " : "an estimate: ") + pvRefusedPlain(L.note, L.reason)];
+  const parts = [(L.rel === "≤" ? "at most, an estimate: " : L.rel === "≥" ? "at least, an estimate: " : "an estimate: ") + pvRefusedPlain(L.note, L.reason, role)];
   if (L.band === "band too wide to plan on") parts.push("too uncertain to plan on");
   else if (L.band && L.band !== "no band") parts.push(L.band);
   if (sets) parts.push(sets);
   return parts.join(" · ");
 }
 
-// pvRefusedPlain is why the model gave no figure, in plain words: a TTFT
-// target below the zero-load floor said as such, else the refusal's reason
-// (the code reason where panelLimit gives it, else the one text names).
-function pvRefusedPlain(text, reason) {
+// pvRefusedPlain is why the model gave no figure, in plain words: a target
+// below its floor said as such, the TPOT floor where decode sets the limit
+// (role) or the text names TPOT, else the TTFT at zero load; else the
+// refusal's reason (the code reason where panelLimit gives it, else the one
+// text names).
+function pvRefusedPlain(text, reason, role) {
   const t = String(text || "");
+  if ((reason === "TargetBelowFloor" || /TargetBelowFloor/.test(t)) && (role === "decode" || /TPOT/.test(t))) {
+    return "the TPOT target is below the measured TPOT floor, so no replica count reaches it";
+  }
   if (reason === "TargetBelowFloor" || /TargetBelowFloor/.test(t)) return "the TTFT target is below the TTFT at zero load, so no request rate meets it";
   const m = reason ? [reason, reason] : /\(([A-Za-z]+)\)/.exec(t) || /refused:? ([A-Za-z]+)/.exec(t);
   return "the model gives no figure here" + (m ? " (" + panelPlain(m[1]) + ")" : "");
@@ -879,6 +901,9 @@ function pvRefusedPlain(text, reason) {
 function pvSizeNote(s) {
   if (!s || s.answer) return "";
   const u = s.unmet || {}, r = u.refused || null;
+  if (r && r.reason === "TargetBelowFloor" && (u.role === "decode" || /TPOT/.test(r.detail || ""))) {
+    return "no fleet meets the TPOT target: " + (r.detail ? panelPlain(r.detail) : "it is below the measured TPOT floor, not reachable by adding replicas");
+  }
   if (r && r.reason === "TargetBelowFloor") {
     const m = /floor ([0-9.]+) s/.exec(r.detail || "");
     return "no fleet meets the TTFT target: it is below " + (u.role || "prefill") + "'s TTFT at zero load" + (m ? " (" + panelSec(+m[1]) + ")" : "") +
@@ -892,6 +917,7 @@ function pvSizeNote(s) {
 function pvSizeLegend(note) {
   if (!note || note === "sizing") return "sizing";
   if (/^no fleet meets the TTFT target/.test(note)) return "none (TTFT target below the floor)";
+  if (/^no fleet meets the TPOT target/.test(note)) return "none (TPOT target below the floor)";
   if (/^no fleet within the replica bound/.test(note)) return "none within the replica bound";
   return note.length > 40 ? note.slice(0, 37) + "..." : note;
 }

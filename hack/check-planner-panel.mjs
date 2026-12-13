@@ -1924,6 +1924,31 @@ await section("what-if newest wins", async () => {
   check("edge: no NaN anywhere on the cards", !/NaN|undefined/.test(allText), (allText.match(/.{40}(NaN|undefined).{40}/) || [""])[0]);
 });
 
+// 9q review MAJ-1. A TPOT target under the measured TPOT floor is said as
+// the TPOT floor, with the server's words, never as a TTFT problem.
+await section("tpot floor on the What-if", async () => {
+  const detail = "target below the measured TPOT floor: not reachable by adding replicas (target 10.5 ms; the lowest TPOT measured is 11.12 ms, and the line's own error 0.424 ms)";
+  const plan = {ttft: {statistic: "p90", line: {curve: [], atRate: {figure: {value: 2.59}}}}, tpot: {statistic: "mean", curve: [], atRate: {figure: {value: 0.0111}}},
+    limits: {fleet: {refused: {reason: "TargetBelowFloor", detail}, binding: ["decode"], estimate: {value: 6.59, bound: "atMost", source: "bound", band: {wide: true},
+      reason: "the model refused it (TargetBelowFloor); the decode limit binds"}},
+    decode: {refused: {reason: "TargetBelowFloor", detail}}, prefill: {value: 8.1}}};
+  const v = {lambda: 6.628, I: 100000, h: 0.95, O: 900};
+  const cards = fn(ctx, "pvWiKpis")(plan, {ttftStat: "p90", ttftT: 3, tpotStat: "mean", tpotT: 0.0105}, {v, fleet: {prefill: 4, decode: 11}}, null, {}) || [];
+  const txt = c => String((c && (c.noteHTML != null ? c.noteHTML : c.note)) || "").replace(/<[^>]*>/g, "");
+  const max = cards.find(c => c.label === "Max requests at SLO"), head = cards.find(c => c.label === "Headroom");
+  check("tpot floor: Max requests names the TPOT floor, not the TTFT", /TPOT target is below the measured TPOT floor/.test(txt(max)) && !/TTFT/.test(txt(max)), txt(max));
+  check("tpot floor: Headroom gives the server's TPOT words and TPOT advice", /not reachable by adding replicas/.test(txt(head)) && /Raise the TPOT target/.test(txt(head)) &&
+    !/TTFT/.test(txt(head)), txt(head));
+  const size = {unmet: {role: "decode", refused: {reason: "TargetBelowFloor", detail}}};
+  const note = fn(ctx, "pvSizeNote")(size) || "";
+  check("tpot floor: the size note is the TPOT floor, in the server's words", /^no fleet meets the TPOT target: target below the measured TPOT floor: not reachable by adding replicas/.test(note) &&
+    !/TTFT/.test(note), note);
+  check("tpot floor: the legend says TPOT", fn(ctx, "pvSizeLegend")(note) === "none (TPOT target below the floor)", fn(ctx, "pvSizeLegend")(note));
+  // A TTFT floor stays a TTFT floor.
+  const ttftSize = {unmet: {role: "prefill", refused: {reason: "TargetBelowFloor", detail: "the TTFT target 1 s is under the floor 1.49 s at zero load"}}};
+  check("tpot floor: a prefill floor is still the TTFT's", /^no fleet meets the TTFT target/.test(fn(ctx, "pvSizeNote")(ttftSize) || ""), fn(ctx, "pvSizeNote")(ttftSize));
+});
+
 // Leftover 6. The What-if chart caps its scale as the Live chart does and
 // marks what is over it, never a flat line along the top.
 await section("what-if scale", async () => {
