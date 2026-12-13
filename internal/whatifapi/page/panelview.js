@@ -2713,7 +2713,9 @@ function pvRenderWhatIf() {
   kpis.innerHTML = plan ? pvWiKpis(plan, pv.slo, wi, size, panelCtx(pv.bt, inputs)).map(pvKpiHTML).join("") :
     pvKpiHTML({label: "What-if", value: pv.planErr ? "not priced" : "pricing", unit: "", tone: pv.planErr ? "bad" : "", note: waitWords});
   // Past what the window measured the answer is the model carried beyond
-  // its data: said beside the answer, never refused.
+  // its data: said under the sliders, never refused. It sits there, not
+  // above the graphs, so that showing it moves neither the graphs nor the
+  // fleet sliders.
   const beyond = panelTieMeasured(wi.v, wi.dayRange);
   el("pvwextrap").hidden = !beyond;
   el("pvwextrap").textContent = beyond ? "Warning: " + beyond + "." : "";

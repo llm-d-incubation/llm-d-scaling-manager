@@ -1616,6 +1616,16 @@ await section("layout", async () => {
     /<\/div>\s*<section class="card scroll" aria-labelledby="pvgridtitle">[\s\S]*?<\/section>\s*<div class="grid2">\s*<section class="card scroll" aria-labelledby="pvcaptitle">/.test(html));
   const ax = /svg \.ax \{[^}]*font-size: (\d+)px/.exec(css);
   check("layout: axis text is at least 13px", ax && +ax[1] >= 13, ax && ax[0]);
+  // The extrapolation warning is shown and hidden as the sliders move, and at
+  // the live point itself where its rate is past the buckets' means. Above
+  // the graphs it moved them down 50 px, so that with the graphs in view the
+  // prefill slider sat under the top edge (9t: scrollY 887 -> 305 on a pvrp
+  // move). Beside the sliders it moves neither.
+  const at = s => html.indexOf(s);
+  const xp = at('id="pvwextrap"');
+  check("layout: the extrapolation warning sits under the sliders, not above the graphs",
+    xp > at('id="pvsliders"') && xp < at('class="wimain"') && at('class="wimain"') < at('id="pvwcharts"'),
+    `pvwextrap at ${xp}, pvsliders ${at('id="pvsliders"')}, wimain ${at('class="wimain"')}`);
 });
 
 // 12. The What-if tab starts from one complete bucket: its rate and shape
