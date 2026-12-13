@@ -158,9 +158,10 @@ func TestMeasuredSequences_TheCeilingIsNotScaledByHeadroom(t *testing.T) {
 }
 
 // fewestAtHeadroom is the fewest decode replicas, up to 20, whose rate at a
-// mean TPOT t and headroom h reaches rate, and that carry it: the count a
-// sizer reads off RateForTPOT.
-func fewestAtHeadroom(build func(int) Decode, rate, t, h float64) int {
+// mean TPOT of 11 ms and the default headroom, 0.85, reaches rate, and that
+// carry it: the count a sizer reads off RateForTPOT.
+func fewestAtHeadroom(build func(int) Decode, rate float64) int {
+	const t, h = 0.011, 0.85
 	for n := 1; n <= 20; n++ {
 		d := build(n)
 		r, ok := RateForTPOT(d, RateQuery{Target: TPOTTarget{Seconds: t}, Headroom: h}).(Answer)
@@ -187,21 +188,21 @@ func TestMeasuredSequences_AtTheMeasuredLoadTheGuardAsksNoMore(t *testing.T) {
 		d.Measured = MeasuredSequences{}
 		return d
 	}
-	assert.Equal(t, 10, fewestAtHeadroom(eveningDecode, rate, 0.011, 0.85), "the fleet that ran it")
-	assert.LessOrEqual(t, fewestAtHeadroom(line, rate, 0.011, 0.85), 10, "the line alone meets the target there too")
+	assert.Equal(t, 10, fewestAtHeadroom(eveningDecode, rate), "the fleet that ran it")
+	assert.LessOrEqual(t, fewestAtHeadroom(line, rate), 10, "the line alone meets the target there too")
 }
 
 // The short-prompt evening point stays guarded: at 15.68 r/s and a mean
 // TPOT of 11 ms the sizer still needs at least three decode replicas, as
 // before the headroom came off the ceiling; with no ceiling it reads one.
 func TestMeasuredSequences_TheShortPromptPointStaysGuarded(t *testing.T) {
-	assert.GreaterOrEqual(t, fewestAtHeadroom(eveningDecode, eveningRate, 0.011, 0.85), 3)
+	assert.GreaterOrEqual(t, fewestAtHeadroom(eveningDecode, eveningRate), 3)
 	none := func(n int) Decode {
 		d := eveningDecode(n)
 		d.Measured = MeasuredSequences{}
 		return d
 	}
-	assert.Equal(t, 1, fewestAtHeadroom(none, eveningRate, 0.011, 0.85), "the control")
+	assert.Equal(t, 1, fewestAtHeadroom(none, eveningRate), "the control")
 }
 
 // At fewer replicas than the fleet that read the floor (ten), the floor no
