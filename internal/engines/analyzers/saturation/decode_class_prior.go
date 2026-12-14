@@ -86,6 +86,7 @@ func (c *cycle) classPriorLine(variant, role, key string, params *capacity.Engin
 		"variant", variant, "key", key, "cell", p.Cell, "ratio", p.Ratio,
 		"anchorFill", anchor.K, "anchorITL", anchor.ITLSec, "a", m.A, "b", m.B,
 		"muFactor", p.Mu.Factor, "muWide", p.Mu.Wide())
+	c.noteEdgeUncalibrated(variant, params, p, log)
 	return m, p, true
 }
 
@@ -116,15 +117,29 @@ func (c *cycle) priorAtMeasuredSequences(mu whatif.DerivedMu, line itl.Model, rm
 	d.Tier, d.BelowBand = whatif.TierFallback, c.fillBelowBand[rm.VariantName]
 	// The edge is the class's (whatif.MeasuredSequencesBand), the one the
 	// planner reads on the prior and on the fallback line alike.
+	band := whatif.MeasuredSequencesBand(whatif.MoEClassName(params.MoEClass()), &p.Rate)
+	d.Measured = whatif.MeasuredSequencesOn(c.mostSequences[rm.VariantName], band)
+	return whatif.MuAtMeasuredSequences(mu, d)
+}
+
+// noteEdgeUncalibrated logs, once per variant per cycle where the variant
+// is put on its class's prior (classPriorLine), that no band calibrates its
+// measured-sequences edge (whatif.EdgeBandUncalibrated): the edge stands at
+// the most sequences measured, and a fleet held there never moves it. Only
+// with sequences read, as the planner says it (edgeBandWords): with none
+// there is no edge. The band is the class's and Most the variant's, so a
+// replica adds nothing to the line, and none is logged per replica.
+func (c *cycle) noteEdgeUncalibrated(variant string, params *capacity.EngineParams, p whatif.DecodePrior, log logr.Logger) {
+	most := c.mostSequences[variant]
 	moe := whatif.MoEClassName(params.MoEClass())
 	band := whatif.MeasuredSequencesBand(moe, &p.Rate)
-	d.Measured = whatif.MeasuredSequencesOn(c.mostSequences[rm.VariantName], band)
-	if whatif.EdgeBandUncalibrated(band) {
-		c.logger.V(logging.DEFAULT).Info("measured-sequences-edge-uncalibrated",
-			"variant", rm.VariantName, "pod", rm.PodName, "class", moe, "most", d.Measured.Most,
-			"priorBand", p.Rate.Factor, "fallbackBand", whatif.DecodeFallbackBandFor(moe).Factor)
+	if !whatif.EdgeBandUncalibrated(band) || !(most > 0) {
+		return
 	}
-	return whatif.MuAtMeasuredSequences(mu, d)
+	edge := whatif.MeasuredSequencesOn(most, band)
+	log.V(logging.DEFAULT).Info("measured-sequences-edge-uncalibrated",
+		"variant", variant, "class", moe, "most", most, "edge", edge.Ceiling(),
+		"priorBand", p.Rate.Factor, "fallbackBand", whatif.DecodeFallbackBandFor(moe).Factor)
 }
 
 // classPriorMu is mu priced on the class prior, at its band's safe end:

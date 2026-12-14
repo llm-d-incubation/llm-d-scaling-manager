@@ -52,14 +52,20 @@ func TestDecodeClassPrior_MuHeldAtTheBandNotTheWholeCount(t *testing.T) {
 
 // With no calibrated band left (a NaN fallback band, a prior's band of 1),
 // the edge stands at the most measured, and a fleet held there never moves
-// it. The controller logs it, naming the class and both bands; with a
-// calibrated band it logs nothing.
+// it. The controller logs it once per variant per cycle, not once per pod:
+// four pods here, one line, naming the class, the edge and both bands. With
+// no sequences read there is no edge, and with a calibrated band nothing is
+// wrong: neither is logged.
 func TestDecodeClassPrior_AnUncalibratedEdgeIsLogged(t *testing.T) {
-	logged := func(fallback, prior float64) []map[string]any {
+	logged := func(fallback, prior float64, running int) []map[string]any {
 		withPriors(t, []whatif.DecodePrior{{Cell: "", Ratio: 3, Rate: whatif.FallbackBand{Factor: prior, Clusters: 6},
 			Mu: whatif.FallbackBand{Factor: 1.5, Clusters: 6}}})
 		withFallbackBands(t, []whatif.FallbackBand{{Cell: "", Factor: fallback, Coverage: 0.9, Clusters: 5}})
-		_, logs := priorDecodeLogged(t, func(rm *domain.ReplicaMetrics) { rm.RunningRequests, rm.RunningRequestsKnown = 4, true })
+		_, logs := priorDecodeLogged(t, func(rm *domain.ReplicaMetrics) {
+			if running > 0 {
+				rm.RunningRequests, rm.RunningRequestsKnown = running, true
+			}
+		})
 		entries := logs.FilterMessage("measured-sequences-edge-uncalibrated").All()
 		out := make([]map[string]any, 0, len(entries))
 		for _, e := range entries {
@@ -67,10 +73,12 @@ func TestDecodeClassPrior_AnUncalibratedEdgeIsLogged(t *testing.T) {
 		}
 		return out
 	}
-	got := logged(math.NaN(), 1)
-	require.NotEmpty(t, got, "no calibrated band, and nothing logged")
+	got := logged(math.NaN(), 1, 4)
+	require.Len(t, got, 1, "four pods, one variant: one line")
 	assert.Equal(t, "decode", got[0]["variant"])
 	assert.Equal(t, whatif.ClassUnknown, got[0]["class"])
 	assert.InDelta(t, 4.0, got[0]["most"], 0)
-	assert.Empty(t, logged(1.25, 1.5), "a calibrated edge is not logged")
+	assert.InDelta(t, 4.0, got[0]["edge"], 0)
+	assert.Empty(t, logged(math.NaN(), 1, 0), "no sequences read: no edge to log")
+	assert.Empty(t, logged(1.25, 1.5, 4), "a calibrated edge is not logged")
 }
