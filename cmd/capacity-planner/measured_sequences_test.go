@@ -37,9 +37,9 @@ func TestMeasuredSequences_ThePlannerSetsTheCeiling(t *testing.T) {
 
 	pv = priced(false, itl.Model{}, "")
 	require.NotNil(t, pv.fallback)
-	// The prior's band, not the fallback line's 1.9: the edge is the
-	// fleet's (edgeBandFor).
-	assert.Equal(t, whatif.MeasuredSequences{Most: 6.5, Band: 2.2}, pv.decode.Measured, "the class prior's band")
+	// The fallback line's 1.9, not the prior's wider 2.2: the edge is read
+	// at the narrower of the two (edgeBandFor).
+	assert.Equal(t, whatif.MeasuredSequences{Most: 6.5, Band: 1.9}, pv.decode.Measured, "the narrower band, the fallback line's")
 
 	own := priced(false, itl.Model{A: 0.03, B: 0.01}, whatif.TierOLS)
 	require.Nil(t, own.fallback)
@@ -96,4 +96,24 @@ func TestMeasuredSequences_TheEdgeDoesNotMoveWithTheLine(t *testing.T) {
 	none := priced(true)
 	require.NotNil(t, none.fallbackHeld)
 	assert.Equal(t, whatif.MeasuredSequences{Most: most, Band: 1.39}, none.decode.Measured, "no prior for the class: the line's own band")
+}
+
+// Where the class prior's band is the wider one, the edge is the line's.
+// A class with no row of its own (dense, moe-tp, unknown) reads the pooled
+// prior, whose band (1.91) is wider than its fallback line's (about 1.42).
+// Read at the prior's band, a held fallback line at 8 measured sequences
+// was read to floor(8 x 1.91) = 15 a replica, not floor(8 x 1.42) = 11:
+// the same under-ask the narrower prior fixed on moe-ep.
+func TestMeasuredSequences_AWiderPriorDoesNotWidenTheEdge(t *testing.T) {
+	classTables(t, []whatif.FallbackBand{{Cell: "", Factor: 1.42, Coverage: 0.9, Clusters: 5}},
+		[]whatif.DecodePrior{{Cell: "", Ratio: 3.3, Rate: whatif.FallbackBand{Factor: 1.91, Coverage: 0.9, Clusters: 5}}})
+	st := agedOutState(true)
+	st.DecodeFallbackBandByClass = true
+	st.Variants[0].MeasuredSequences = 8
+	vs, err := (&answerFlags{}).decodeVariants(st)
+	require.NoError(t, err)
+	held := vs[0]
+	require.NotNil(t, held.fallbackHeld, "premise: the held fallback line prices")
+	assert.Equal(t, whatif.MeasuredSequences{Most: 8, Band: 1.42}, held.decode.Measured, "the line's band, the narrower")
+	assert.InDelta(t, 11.0, held.decode.Measured.Ceiling(), 0, "floor(8 x 1.42) = 11 sequences a replica, not floor(8 x 1.91) = 15")
 }

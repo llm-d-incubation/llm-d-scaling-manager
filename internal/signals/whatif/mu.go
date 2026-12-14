@@ -76,7 +76,7 @@ type DerivedMu struct {
 	// than the band. DeriveMuAtCap never sets it.
 	FloorAtMeasured bool
 	// AtMeasuredSequences says the figure is held to the rate where each
-	// replica runs the most sequences measured times its class's band
+	// replica runs the most sequences measured times the narrower of the class prior's band and the line's own
 	// (MuAtMeasuredSequences): a line not fitted on the variant's own
 	// readings priced it past them. DeriveMuAtCap never sets it.
 	AtMeasuredSequences bool

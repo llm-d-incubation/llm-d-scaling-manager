@@ -159,13 +159,18 @@ func (pv *pricedVariant) applyFallbackLine(fallback, byClass, classPrior, markSt
 
 // edgeBandFor is the band the measured-sequences ceiling is read past the
 // data by (whatif.MeasuredSequences.Band) on a line not fitted on the
-// variant's own readings: the rate band of its class prior, else line, the
-// band of the line it is priced on.
+// variant's own readings: the narrower of its class prior's rate band and
+// line, the band of the line it is priced on (line alone with no prior).
 //
 // The ceiling is an edge of the data: the most sequences the fleet's
-// replicas ran, read off the fleet's own cycles. Which line prices up to it
-// does not move it, and the controller holds its mu on the class prior to
-// Most times the prior's band (whatif.MuAtMeasuredSequences). Read at the
+// replicas ran, read off the fleet's own cycles. A figure is not read
+// further past it than either calibrated line would allow: the controller
+// holds its mu on the class prior to Most times the prior's band
+// (whatif.MuAtMeasuredSequences), and the line priced on has its own. The
+// prior is always found (a class with no row of its own reads the pooled
+// row, whose band is wide, 1.91 against a fallback band near 1.42 on dense
+// classes), so the prior's band alone would widen those classes' edge by
+// the same fault the line's band alone made on moe-ep. Read at the
 // line's own band, the same fleet's edge moved with the line: the fallback
 // line's band is wider than the prior's (1.39 against 1.152 on class
 // moe-ep), so a fleet priced on it, as a held fallback line prices a window
@@ -176,7 +181,7 @@ func (pv *pricedVariant) applyFallbackLine(fallback, byClass, classPrior, markSt
 // asked two decode replicas fewer than that line. A less certain line is not
 // read further past the data than a more certain one.
 func edgeBandFor(moe string, line whatif.FallbackBand) *whatif.FallbackBand {
-	if p, ok := whatif.DecodeClassPriorFor(moe); ok {
+	if p, ok := whatif.DecodeClassPriorFor(moe); ok && p.Rate.Factor < line.Factor {
 		return &p.Rate
 	}
 	return &line
