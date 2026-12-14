@@ -2708,6 +2708,7 @@ namespaceSelector
 namespaces
 nan
 narrow
+narrower
 near-k_sat
 near-knee
 nearest
