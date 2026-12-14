@@ -24,11 +24,12 @@ type MeasuredSequences struct {
 	// mean per replica, the unit Decode prices a replica in
 	// (CappedSequences). 0 where none was read.
 	Most float64
-	// Band is the factor a figure may be read past Most: the calibrated rate
-	// band (FallbackBand.Factor): the narrower of the variant's class
-	// prior's band and the band of the line it is priced on, since Most is
-	// the fleet's and not the line's, and neither calibrated line is read
-	// further past it than its own band. Under 1, or not finite, reads as 1.
+	// Band is the factor a figure may be read past Most: the class's edge
+	// band (MeasuredSequencesBand), the narrowest of the variant's class
+	// prior's rate band, its class's fallback band and the band of the line
+	// it is priced on, since Most is the fleet's and not the line's, and no
+	// calibrated line is read further past it than its own band. Under 1, or
+	// not finite, reads as 1.
 	Band float64
 }
 

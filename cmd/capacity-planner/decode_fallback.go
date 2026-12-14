@@ -105,7 +105,10 @@ func (pv *pricedVariant) applyFallbackLine(fallback, byClass, classPrior, markSt
 				// The figures carry the pooled band (decodeBand nil), and the
 				// line still stops at the class's edge: without one it was
 				// read to the batch cap, 256 sequences a replica on a GLM-5.3
-				// P/D decode whose busiest cycle ran 8.8.
+				// P/D decode whose busiest cycle ran 8.8. The edge still reads
+				// the class's rows (whatif.MeasuredSequencesBand), as the
+				// controller's does: it is an edge of the data, not a band on
+				// the figures, so turning the class band off does not move it.
 				pv.edgeBand = edgeBandFor(moe, whatif.DecodeFallbackBand)
 			}
 			return
