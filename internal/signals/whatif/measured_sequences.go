@@ -103,8 +103,8 @@ func MeasuredSequencesOn(most float64, band *FallbackBand) MeasuredSequences {
 // A band that is not a finite factor above 1 (NaN, zero, 0.9 from a bad or
 // overridden table) is not a calibration, and is read as missing: it would
 // otherwise win as the narrowest and collapse the edge to the data without
-// saying so. With none left the band is 1, the edge at the data itself
-// (Ceiling's ceil(Most)).
+// saying so. With none left the band is 1, and the edge is at the data
+// itself: Ceiling is Most, at least one sequence (EdgeBandUncalibrated).
 func MeasuredSequencesBand(moe string, line *FallbackBand) *FallbackBand {
 	var b *FallbackBand
 	pick := func(c FallbackBand) {

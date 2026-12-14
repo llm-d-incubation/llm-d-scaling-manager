@@ -106,9 +106,12 @@ func (pv *pricedVariant) applyFallbackLine(fallback, byClass, classPrior, markSt
 				// line still stops at the class's edge: without one it was
 				// read to the batch cap, 256 sequences a replica on a GLM-5.3
 				// P/D decode whose busiest cycle ran 8.8. The edge still reads
-				// the class's rows (whatif.MeasuredSequencesBand), as the
-				// controller's does: it is an edge of the data, not a band on
-				// the figures, so turning the class band off does not move it.
+				// the class's rows (whatif.MeasuredSequencesBand), and adds the
+				// pooled fallback band (whatif.DecodeFallbackBand) as the
+				// line's own; the controller does not add it (it passes the
+				// prior's band). Being the widest, the pooled band decides the
+				// edge only where both class rows are missing, and then the
+				// planner reads past the data where the controller does not.
 				pv.edgeBand = edgeBandFor(moe, whatif.DecodeFallbackBand)
 			}
 			return
