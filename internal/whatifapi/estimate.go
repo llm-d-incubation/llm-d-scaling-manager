@@ -953,7 +953,10 @@ func atLeastPriced(e *Estimate, f Figure, price func(rate float64) whatif.Result
 		out.Band = &EstimateBand{Lo: v, Factor: 1, Coverage: b.Coverage, Calibration: b.Calibration, Clusters: b.Clusters}
 	}
 	out.Value, out.Source, out.Bound = ptr(v), string(whatif.EstimateBound), string(whatif.AtLeast)
-	out.Reason = strings.TrimPrefix(e.Reason+"; ", "; ") + fmt.Sprintf("at least the TTFT the model prices at %s, "+
+	// The trend's own "at least the trend there" is the lower of two lower
+	// bounds: say it once, for the bound the figure reads.
+	why := strings.Replace(e.Reason, ": "+whatif.TrendAtLeastWords, ", over the trend there", 1)
+	out.Reason = strings.TrimPrefix(why+"; ", "; ") + fmt.Sprintf("at least the TTFT the model prices at %s, "+
 		"at or under the fleet's knee, which lies past the load measured: %.3g s", rateWords(at), v)
 	return &out
 }

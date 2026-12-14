@@ -159,6 +159,10 @@ func lineOf(pts []TrendPoint) Trend {
 // line is the line's value at x.
 func (t Trend) line(x float64) float64 { return t.Intercept + t.Slope*x }
 
+// TrendAtLeastWords ends the reason of a trend read past its highest
+// measured load (Trend.At): the line there, a bound from below.
+const TrendAtLeastWords = "at least the trend there"
+
 // At is the trend's estimate at load per pod x: the line inside the
 // measured range (EstimateTrend), and past it the line at the nearer edge,
 // a bound (EstimateBound, AtLeast above, AtMost below). ok is false, with
@@ -169,7 +173,7 @@ func (t Trend) At(x float64) (v float64, src EstimateSource, side BoundSide, why
 	switch {
 	case x > t.Hi:
 		at, src, side = t.Hi, EstimateBound, AtLeast
-		why = fmt.Sprintf("load %.3g per pod is past the highest measured, %.3g: at least the trend there", x, t.Hi)
+		why = fmt.Sprintf("load %.3g per pod is past the highest measured, %.3g: "+TrendAtLeastWords, x, t.Hi)
 	case x < t.Lo:
 		at, src, side = t.Lo, EstimateBound, AtMost
 		why = fmt.Sprintf("load %.3g per pod is below the lowest measured, %.3g: at most the trend there", x, t.Lo)

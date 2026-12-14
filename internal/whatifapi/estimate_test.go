@@ -3,6 +3,7 @@ package whatifapi
 import (
 	"encoding/json"
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -798,7 +799,7 @@ func TestAtLeastPriced_OnlyTheBoundPastTheMeasuredRange(t *testing.T) {
 	}
 	past := Figure{Unit: unitSeconds, Refused: &Refusal{Reason: string(whatif.PastLowerBoundKnee)}}
 	bound := &Estimate{Value: ptr(5.0), Unit: unitSeconds, Source: string(whatif.EstimateBound), Bound: string(whatif.AtLeast),
-		Reason: "at least the trend there", Band: &EstimateBand{Lo: 2.5, Factor: 2, Wide: true, Coverage: 0.8, Calibration: "class", Clusters: 2}}
+		Reason: "load 9 per pod is past the highest measured, 3: " + whatif.TrendAtLeastWords, Band: &EstimateBand{Lo: 2.5, Factor: 2, Wide: true, Coverage: 0.8, Calibration: "class", Clusters: 2}}
 	got := atLeastPriced(bound, past, price, 30, 10)
 	require.NotNil(t, got.Value)
 	assert.InDelta(t, 10.0, *got.Value, 1e-12, "the TTFT at the knee, 10 r/s")
@@ -810,7 +811,8 @@ func TestAtLeastPriced_OnlyTheBoundPastTheMeasuredRange(t *testing.T) {
 	assert.Nil(t, got.Band.Spread)
 	assert.False(t, got.Band.Wide)
 	assert.Equal(t, 0.8, got.Band.Coverage)
-	assert.Contains(t, got.Reason, "at least the trend there; at least the TTFT the model prices at 10 r/s")
+	assert.Contains(t, got.Reason, "past the highest measured, 3, over the trend there; at least the TTFT the model prices at 10 r/s")
+	assert.Equal(t, 1, strings.Count(got.Reason, "at least"), "one lower bound named, the one the figure reads: %s", got.Reason)
 	assert.InDelta(t, 5.0, *bound.Value, 0, "the estimate passed in is not changed")
 
 	none := &Estimate{Unit: unitSeconds, Source: EstimateNone, Reason: "no trend"}
