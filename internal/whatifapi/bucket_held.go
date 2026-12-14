@@ -256,7 +256,7 @@ func scaledPrompts(m *experimentalModels, scale, miss float64) *experimentalMode
 	}
 	c := *m.ttft
 	c.pooled.Prompt, c.pooled.Computed = scaledHistogram(c.pooled.Prompt, scale), scaledHistogram(c.pooled.Computed, scale*miss)
-	c.prices, c.atTarget = map[mixturePriceKey]mixturePrice{}, map[mixturePriceKey]mixturePrice{}
+	c.prices, c.atTarget = newPriceCache(), newPriceCache()
 	return &experimentalModels{ttft: &c, tpot: m.tpot}
 }
 

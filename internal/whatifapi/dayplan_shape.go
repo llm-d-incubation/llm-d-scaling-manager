@@ -262,7 +262,7 @@ func (m *experimentalModels) atBucket(h *bucketHists) *experimentalModels {
 	if m.ttft.priced() && h != nil && h.mixtureOK {
 		c := *m.ttft
 		c.pooled, c.bucket = h.mixture, true
-		c.prices, c.atTarget = map[mixturePriceKey]mixturePrice{}, map[mixturePriceKey]mixturePrice{}
+		c.prices, c.atTarget = newPriceCache(), newPriceCache()
 		out.ttft = &c
 	}
 	if m.tpot.priced() {

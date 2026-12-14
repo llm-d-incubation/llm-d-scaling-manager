@@ -364,7 +364,7 @@ func TestDayPlan_SharedRateAtTargetIsThePerFleetSearch(t *testing.T) {
 				}
 			}
 		}
-		assert.NotEmpty(t, shared.prices, "the bucket model kept its prices")
+		assert.Positive(t, shared.prices.len(), "the bucket model kept its prices")
 	}
 	assert.Positive(t, compared)
 }

@@ -5,6 +5,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/prefill"
@@ -132,11 +133,12 @@ type mainMixture struct {
 	// prices is every TTFT priced so far on a day-plan bucket's copy
 	// (atBucket), by prefill count, rate and statistic, and atTarget every
 	// highest rate at a target searched (sharedRate): its sizer prices the
-	// same rates at many decode counts, and one plan prices on one
-	// goroutine. Both nil on the window's model, which a server shares
-	// between requests.
-	prices   map[mixturePriceKey]mixturePrice
-	atTarget map[mixturePriceKey]mixturePrice
+	// same rates at many decode counts. The sizer prices a column's fleets
+	// on goroutines of their own (sizer.prefetchColumn), all on this one
+	// copy, so each cache takes its own lock. Both nil on the window's
+	// model, which a server shares between requests.
+	prices   *priceCache
+	atTarget *priceCache
 	// steps is the steps the aggregated model fitted on, kept for the
 	// aggregated TPOT line a day plan fits beside it (dayplan_agg.go); nil
 	// on every other model.
@@ -155,6 +157,52 @@ type mixturePriceKey struct {
 type mixturePrice struct {
 	v  float64
 	ok bool
+}
+
+// priceCache is a day-plan bucket model's figures by key, safe for the
+// sizer's goroutines to read and fill at once. The lock is held only to
+// read or store one figure, never while one is priced: two goroutines that
+// miss the same key both price it, and both store the same figure, since
+// pricing is a pure function of the key. A nil cache keeps nothing.
+type priceCache struct {
+	mu sync.Mutex
+	m  map[mixturePriceKey]mixturePrice
+}
+
+// newPriceCache is an empty priceCache.
+func newPriceCache() *priceCache {
+	return &priceCache{m: map[mixturePriceKey]mixturePrice{}}
+}
+
+// get is the figure stored at k; ok false where none is, or c is nil.
+func (c *priceCache) get(k mixturePriceKey) (mixturePrice, bool) {
+	if c == nil {
+		return mixturePrice{}, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	p, ok := c.m[k]
+	return p, ok
+}
+
+// put stores p at k; nothing where c is nil.
+func (c *priceCache) put(k mixturePriceKey, p mixturePrice) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.m[k] = p
+}
+
+// len is how many figures c keeps.
+func (c *priceCache) len() int {
+	if c == nil {
+		return 0
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.m)
 }
 
 // computedAt is the computed-token histogram the model draws from at n
@@ -451,7 +499,7 @@ func (mm *mainMixture) fleet(inner Fleet, k Knobs) Fleet {
 // price is the model's TTFT at the fleet's rate; ok false where it refused.
 func (f *mixtureFleet) price(rate float64) (float64, bool) {
 	key := mixturePriceKey{n: f.histogramCount(), x: rate * f.scale, q: f.q}
-	if p, ok := f.mm.prices[key]; ok {
+	if p, ok := f.mm.prices.get(key); ok {
 		return p.v, p.ok
 	}
 	v, _, u := f.mm.rq.m.Price(key.x, f.computed, f.mm.pooled.Prompt, f.q)
@@ -459,9 +507,7 @@ func (f *mixtureFleet) price(rate float64) (float64, bool) {
 	if !p.ok {
 		p.v = 0
 	}
-	if f.mm.prices != nil {
-		f.mm.prices[key] = p
-	}
+	f.mm.prices.put(key, p)
 	return p.v, p.ok
 }
 
@@ -869,7 +915,7 @@ func (f *mixtureFleet) rateAtTargetShared(target float64) (rate float64, atEnd, 
 // rate: a replica count is decided far coarser.
 func (f *mixtureFleet) sharedRate(target float64) float64 {
 	key := mixturePriceKey{n: f.histogramCount(), x: target, q: f.q}
-	if p, ok := f.mm.atTarget[key]; ok {
+	if p, ok := f.mm.atTarget.get(key); ok {
 		return p.v
 	}
 	meets := func(x float64) bool {
@@ -891,7 +937,7 @@ func (f *mixtureFleet) sharedRate(target float64) float64 {
 			hi = mid
 		}
 	}
-	f.mm.atTarget[key] = mixturePrice{v: lo, ok: true}
+	f.mm.atTarget.put(key, mixturePrice{v: lo, ok: true})
 	return lo
 }
 
