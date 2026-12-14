@@ -898,6 +898,11 @@ type pricedVariant struct {
 	// carries where it was chosen by class (whatif.Basis.DecodeBand), nil
 	// for whatif.DecodeFallbackBand.
 	decodeBand *whatif.FallbackBand
+	// edgeBand is the band the measured-sequences ceiling is read past the
+	// data by (whatif.Decode.Measured, edgeBandFor): the class prior's rate
+	// band, whichever of the prior and the fallback line prices the
+	// variant. nil where decodeBand is.
+	edgeBand *whatif.FallbackBand
 }
 
 // Where the decode KV per request came from (pricedVariant.residentKV), as
@@ -1163,11 +1168,11 @@ func (f *answerFlags) decodeVariants(st *learnreplay.State) ([]pricedVariant, er
 		if pv.fallback != nil || pv.prior != nil {
 			// A line not fitted on the variant's own readings is not read
 			// past the most sequences a replica was measured to run, times
-			// its band (whatif.Decode.Measured): its slope by fill says
-			// nothing of a replica running more. The controller holds its
-			// mu on the class prior to the same ceiling
-			// (whatif.MuAtMeasuredSequences).
-			pv.decode.Measured = whatif.MeasuredSequencesOn(vs.MeasuredSequences, pv.decodeBand)
+			// the class prior's band (whatif.Decode.Measured, edgeBandFor):
+			// its slope by fill says nothing of a replica running more. The
+			// controller holds its mu on the class prior to the same
+			// ceiling (whatif.MuAtMeasuredSequences).
+			pv.decode.Measured = whatif.MeasuredSequencesOn(vs.MeasuredSequences, pv.edgeBand)
 		}
 		if st.ITLBandFloor > 0 {
 			pv.bandFloor, pv.bandPolicyFloor = st.ITLBandFloor, st.ITLBandPolicyFloor

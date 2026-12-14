@@ -24,9 +24,11 @@ type MeasuredSequences struct {
 	// mean per replica, the unit Decode prices a replica in
 	// (CappedSequences). 0 where none was read.
 	Most float64
-	// Band is the factor a figure may be read past Most: the calibrated band
-	// of the class prior or the fallback line it is priced on
-	// (FallbackBand.Factor). Under 1, or not finite, reads as 1.
+	// Band is the factor a figure may be read past Most: the calibrated rate
+	// band of the variant's class prior (FallbackBand.Factor), whichever of
+	// the prior and the fallback line prices it, since Most is the fleet's
+	// and not the line's; the fallback line's own band only for a class
+	// with no prior. Under 1, or not finite, reads as 1.
 	Band float64
 }
 
@@ -47,8 +49,8 @@ func (m MeasuredSequences) Ceiling() float64 {
 // MeasuredSequencesOn is the ceiling a decode carries (Decode.Measured)
 // where its line was not fitted on its own readings: most, the most
 // sequences its replicas ran (itl.BelowBandKeeper.MostSequences), and band,
-// the calibrated band of the class prior or the fallback line it is priced
-// on. A nil band is a line of the variant's own, and carries none. The
+// the calibrated rate band of its class prior (MeasuredSequences.Band). A
+// nil band is a line of the variant's own, and carries none. The
 // planner (its decode variants) and the controller (a mu priced on the
 // class prior, MuAtMeasuredSequences) both read the ceiling here, so the
 // two hold the same line at the same edge.
@@ -126,7 +128,7 @@ func (d Decode) ceilingKnee() (rate, fill float64, ok bool) {
 // pastCeiling is the refusal of a rate past the measured ceiling's
 // (ceilingKnee), as a rate past the knee is refused: Saturated.
 func pastCeiling(rate, ceiling float64) Unanswerable {
-	return refuse(Saturated, fmt.Sprintf("rate %.4g r/s is past %.4g r/s, where each replica runs the most sequences measured times the line's band; no figure past it is read off the line",
+	return refuse(Saturated, fmt.Sprintf("rate %.4g r/s is past %.4g r/s, where each replica runs the most sequences measured times the class's band; no figure past it is read off the line",
 		rate, ceiling))
 }
 
@@ -136,7 +138,7 @@ func pastCeiling(rate, ceiling float64) Unanswerable {
 // the edge of the data it is, not as saturation.
 func pastMeasured(rate, ceiling float64) Unanswerable {
 	u := refuse(Saturated, fmt.Sprintf("rate %.4g r/s: past %.4g r/s each replica runs more than the most sequences "+
-		"measured times the line's band, and the figures there are the line's own, read past its data", rate, ceiling))
+		"measured times the class's band, and the figures there are the line's own, read past its data", rate, ceiling))
 	u.Flags = []Flag{PastMeasuredSequences}
 	return u
 }

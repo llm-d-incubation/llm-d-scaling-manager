@@ -100,7 +100,7 @@ func (pv *pricedVariant) applyFallbackLine(fallback, byClass, classPrior, markSt
 			}
 			if byClass {
 				b := whatif.DecodeFallbackBandFor(moe)
-				pv.decodeBand = &b
+				pv.decodeBand, pv.edgeBand = &b, edgeBandFor(moe, b)
 			}
 			return
 		}
@@ -150,11 +150,36 @@ func (pv *pricedVariant) applyFallbackLine(fallback, byClass, classPrior, markSt
 	if onTPOT {
 		pv.priorTPOTShort = tpot.short
 	}
-	b := p.Rate
+	b, edge := p.Rate, p.Rate
 	if onTPOT {
 		b.Factor *= 1 + p.Ratio
 	}
-	pv.decodeBand = &b
+	pv.decodeBand, pv.edgeBand = &b, &edge
+}
+
+// edgeBandFor is the band the measured-sequences ceiling is read past the
+// data by (whatif.MeasuredSequences.Band) on a line not fitted on the
+// variant's own readings: the rate band of its class prior, else line, the
+// band of the line it is priced on.
+//
+// The ceiling is an edge of the data: the most sequences the fleet's
+// replicas ran, read off the fleet's own cycles. Which line prices up to it
+// does not move it, and the controller holds its mu on the class prior to
+// Most times the prior's band (whatif.MuAtMeasuredSequences). Read at the
+// line's own band, the same fleet's edge moved with the line: the fallback
+// line's band is wider than the prior's (1.39 against 1.152 on class
+// moe-ep), so a fleet priced on it, as a held fallback line prices a window
+// whose readings aged out, was read 21% further past the busiest cycle it
+// ran than one on the prior. On the evening GLM-5.3 day plan that sized the
+// short-prompt buckets at 12 sequences a replica where the router measured
+// TPOT rising 0.26 ms a sequence and the 11 ms target was met at 10.7, and
+// asked two decode replicas fewer than that line. A less certain line is not
+// read further past the data than a more certain one.
+func edgeBandFor(moe string, line whatif.FallbackBand) *whatif.FallbackBand {
+	if p, ok := whatif.DecodeClassPriorFor(moe); ok {
+		return &p.Rate
+	}
+	return &line
 }
 
 // measuredTPOTFloor is the floor of the per-request TPOT st's window
