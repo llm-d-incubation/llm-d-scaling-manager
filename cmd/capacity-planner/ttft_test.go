@@ -384,8 +384,15 @@ func TestTTFT_TheAssumedRouterHop(t *testing.T) {
 	assert.Equal(t, string(prefill.NoRouterMean), r.TTFT.RouterHopRefused)
 	assert.True(t, slices.ContainsFunc(r.TTFT.Assumed, func(s string) bool { return strings.Contains(s, "alone decides this refusal") }), r.TTFT.Assumed)
 
+	// The operator's 5 ms clears the floor, 181.9 ms, but not the floor's
+	// own band over V_P (160.8 to 210.3 ms): 190 ms is at the prefill TTFT
+	// floor for this prompt (TargetNearFloor), not under it.
 	r = prefillRole(run("--ttft", "190ms@p95", "--assume-router-hop", "5ms"))
-	require.NotNil(t, r.Results.Rate.Answer, "the operator's 5 ms clears the floor")
+	require.NotNil(t, r.Results.Rate.Refused, "190 ms sits inside the floor's band")
+	assert.Equal(t, string(whatif.TargetNearFloor), r.Results.Rate.Refused.Reason)
+	// Clear of the band, the hop prices the answer.
+	r = prefillRole(run("--ttft", "250ms@p95", "--assume-router-hop", "5ms"))
+	require.NotNil(t, r.Results.Rate.Answer, "the operator's 5 ms clears the floor and its band")
 	assert.Contains(t, r.Results.Rate.Answer.Flags, string(whatif.RouterHopAssumed))
 	assert.Contains(t, r.TTFT.Assumed, "router hop 5ms (--assume-router-hop)")
 	assert.Equal(t, "assumed", r.TTFT.RouterHopSource)

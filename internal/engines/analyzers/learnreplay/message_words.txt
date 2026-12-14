@@ -1104,6 +1104,7 @@ class
 class-prior-line
 classes
 classic
+clear
 clearAfter
 clearing
 clears
@@ -2537,6 +2538,7 @@ median
 medianErrPct
 medianSeconds
 medium
+meet
 meets
 mem_fraction_static
 memory
@@ -3726,6 +3728,7 @@ shorten
 shorter
 shortfall
 should
+shown
 shows
 sibling
 siblingRate

@@ -329,18 +329,33 @@ func (a *rateAnswer) priceTTFTRate(t ttftQuestion) []whatif.Result {
 	price := func(fl whatif.TTFTFleet) whatif.Result {
 		return whatif.RateForTargetTTFT(fl, whatif.TTFTTarget{Seconds: t.seconds, Percentile: t.q})
 	}
-	point, asked := a.fleet.priced(price), price
-	// A target at the prefill floor (TargetNearFloor) is answered, with
-	// always answer, at the least target clear of the floor's band: its
-	// corners are priced at that target too, so the span is the answer's.
+	point := a.fleet.priced(price)
+	// The corners are the model's figures at V_P and f moved (RateForTTFT):
+	// the floor's band is the point's, read over these same corners, so a
+	// corner is not refused as near its own floor again. A target at the
+	// prefill floor (TargetNearFloor) is answered, with always answer, at
+	// the least target clear of the floor's band: its corners are priced at
+	// that target, so the span is the answer's.
+	at := t.seconds
 	if u, ok := point.(whatif.Unanswerable); ok && u.Reason == whatif.TargetNearFloor && u.Achievable > 0 {
-		price = func(fl whatif.TTFTFleet) whatif.Result {
-			return whatif.RateForTTFT(fl, whatif.TTFTTarget{Seconds: u.Achievable, Percentile: t.q})
-		}
+		at = u.Achievable
 	}
-	corners := a.fleet.corners(price)
+	corners := a.fleet.corners(func(fl whatif.TTFTFleet) whatif.Result {
+		return whatif.RateForTTFT(fl, whatif.TTFTTarget{Seconds: at, Percentile: t.q})
+	})
 	a.ttft = withSpan(point, corners)
-	a.fleet.noteAssumedTerm(a.ttft, asked)
+	// Whether the assumed terms alone decide the figure is the model's
+	// question (RateForTTFT), as the refusal's AssumedTermDecides is: a
+	// target under the floor with them and over it without is decided by
+	// them. A target at the floor (TargetNearFloor) is asked as it was
+	// refused, so a fleet without them inside its own band decides nothing.
+	model := func(fl whatif.TTFTFleet) whatif.Result {
+		return whatif.RateForTTFT(fl, whatif.TTFTTarget{Seconds: t.seconds, Percentile: t.q})
+	}
+	if at != t.seconds {
+		model = price
+	}
+	a.fleet.noteAssumedTerm(a.ttft, model)
 	return corners
 }
 

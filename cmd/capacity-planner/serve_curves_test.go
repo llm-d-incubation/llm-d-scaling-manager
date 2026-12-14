@@ -37,7 +37,9 @@ func curveFleets() map[string]struct {
 			Fleet:   &whatifapi.FleetKnob{Prefill: ip(1), Decode: ip(1)},
 			Traffic: &whatifapi.Traffic{Mix: &whatifapi.Mix{PromptTokens: 1000, OutputTokens: 1000}},
 			Assume:  &whatifapi.Assume{VP: fp(30000)},
-			SLO: &whatifapi.SLORequest{TTFT: &whatifapi.Objective{Statistic: "p95", Target: fp(0.2)},
+			// 300 ms: clear of the prefill floor's band (0.197 s, 0.176 to
+			// 0.225 s over V_P), where point B is a rate the model prices.
+			SLO: &whatifapi.SLORequest{TTFT: &whatifapi.Objective{Statistic: "p95", Target: fp(0.3)},
 				TPOT: &whatifapi.Objective{Statistic: statMean, Target: fp(0.004)}},
 			Views: &whatifapi.ViewRequest{AllTrafficPerBucket: true},
 		}},

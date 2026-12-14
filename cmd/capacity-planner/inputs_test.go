@@ -251,19 +251,20 @@ func TestInputs_AFloorRefusalKeepsItsFlags(t *testing.T) {
 }
 
 // The page's figures for the worked question at the inputs it can now state,
-// on the decode line the planner reads since v0.14.1
-// (saturation.SwitchITLLineMeanFillSEGate): at prompt cv 1 the fleet reads
-// 9.26 r/s with its knee held at the line's top reading (whatif.BoundFitTop),
-// 9.47 before that, 9.45 before the line.
+// at a TTFT target of 300 ms, clear of the prefill floor's band (0.197 s,
+// 0.176 to 0.225 s over V_P at cv 2). At 200 ms, inside that band at cv 2,
+// the fleet read 0.15 r/s, a rate inside the floor's error, now refused
+// TargetNearFloor (ttft-rate-near-floor golden); at prompt cv 1, whose
+// floor is lower, 200 ms still read 9.26 r/s.
 func TestInputs_TheWorkedExampleAtTheStatedInputs(t *testing.T) {
-	asked := workedTTFT("slo-to-rate", "--tpot", "4ms", "--ttft", "200ms@p95")
+	asked := workedTTFT("slo-to-rate", "--tpot", "4ms", "--ttft", "300ms@p95")
 	for _, c := range []struct {
 		flags []string
 		want  string
 	}{
-		{nil, "fleet    0.15 r/s"},
-		{[]string{"--assume-prompt-cv", "1"}, "fleet    9.26 r/s"},
-		{[]string{"--assume-prompt-cv", "1", "--arrival-cv2", "4"}, "fleet    4.11 r/s"},
+		{nil, "fleet    5.14 r/s"},
+		{[]string{"--assume-prompt-cv", "1"}, "fleet    10.55 r/s"},
+		{[]string{"--assume-prompt-cv", "1", "--arrival-cv2", "4"}, "fleet    8.25 r/s"},
 	} {
 		text, code := runCmd(t, slices.Concat(asked, c.flags)...)
 		assert.Equal(t, 0, code, text)
