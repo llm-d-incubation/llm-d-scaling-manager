@@ -783,31 +783,35 @@ func TestOnSide_PutsABandOnItsSide(t *testing.T) {
 	assert.Equal(t, 100.0, *w.Hi)
 }
 
-// A TTFT refused past capacity is at least the TTFT the model prices at the
-// knee: a trend's point or bound under it is raised to it, as an at-least
-// bound whose band keeps its factor on that side; a trend over it, a figure
-// the model priced, and a refusal that is not past capacity are kept.
-func TestAtLeastPriced_ATrendUnderTheKneesTTFTIsRaised(t *testing.T) {
+// A TTFT refused past capacity, read as the trend's at-least bound past
+// the highest load measured, is raised to the TTFT the model prices at the
+// knee, as an at-least bound whose band's lower edge is the bound itself.
+// A trend point, inside the measured range, is what the fleet was measured
+// to see and is never raised; nor is a bound over the knee's TTFT, a
+// figure the model priced, or a refusal not past capacity.
+func TestAtLeastPriced_OnlyTheBoundPastTheMeasuredRange(t *testing.T) {
 	price := func(x float64) whatif.Result {
-		if x >= 12 {
+		if x >= 20 {
 			return whatif.Unanswerable{Reason: whatif.PastLowerBoundKnee}
 		}
 		return whatif.TTFT{Seconds: x}
 	}
 	past := Figure{Unit: unitSeconds, Refused: &Refusal{Reason: string(whatif.PastLowerBoundKnee)}}
-	point := &Estimate{Value: ptr(5.0), Unit: unitSeconds, Source: string(whatif.EstimateTrend), Reason: "read off the trend",
-		Band: &EstimateBand{Lo: 2.5, Hi: ptr(10.0), Factor: 2, Spread: ptr(1.0)}}
-	got := atLeastPriced(point, past, price, 30, 10)
+	bound := &Estimate{Value: ptr(5.0), Unit: unitSeconds, Source: string(whatif.EstimateBound), Bound: string(whatif.AtLeast),
+		Reason: "at least the trend there", Band: &EstimateBand{Lo: 2.5, Factor: 2, Wide: true, Coverage: 0.8, Calibration: "class", Clusters: 2}}
+	got := atLeastPriced(bound, past, price, 30, 10)
 	require.NotNil(t, got.Value)
 	assert.InDelta(t, 10.0, *got.Value, 1e-12, "the TTFT at the knee, 10 r/s")
 	assert.Equal(t, string(whatif.AtLeast), got.Bound)
 	assert.Equal(t, string(whatif.EstimateBound), got.Source)
 	require.NotNil(t, got.Band)
-	assert.InDelta(t, 5.0, got.Band.Lo, 1e-12, "the band's factor about the new value")
-	assert.Nil(t, got.Band.Hi, "an at-least bound has no high end")
+	assert.InDelta(t, 10.0, got.Band.Lo, 1e-12, "the band reads no lower than the bound")
+	assert.Nil(t, got.Band.Hi)
 	assert.Nil(t, got.Band.Spread)
-	assert.Contains(t, got.Reason, "read off the trend; at least the TTFT the model prices at 10 r/s")
-	assert.InDelta(t, 5.0, *point.Value, 0, "the estimate passed in is not changed")
+	assert.False(t, got.Band.Wide)
+	assert.Equal(t, 0.8, got.Band.Coverage)
+	assert.Contains(t, got.Reason, "at least the trend there; at least the TTFT the model prices at 10 r/s")
+	assert.InDelta(t, 5.0, *bound.Value, 0, "the estimate passed in is not changed")
 
 	none := &Estimate{Unit: unitSeconds, Source: EstimateNone, Reason: "no trend"}
 	got = atLeastPriced(none, past, price, 30, 10)
@@ -815,11 +819,14 @@ func TestAtLeastPriced_ATrendUnderTheKneesTTFTIsRaised(t *testing.T) {
 	assert.InDelta(t, 10.0, *got.Value, 1e-12)
 	assert.Nil(t, got.Band)
 
+	point := &Estimate{Value: ptr(5.0), Unit: unitSeconds, Source: string(whatif.EstimateTrend),
+		Band: &EstimateBand{Lo: 2.5, Hi: ptr(10.0), Factor: 2, Spread: ptr(1.0)}}
+	assert.Same(t, point, atLeastPriced(point, past, price, 30, 10), "a trend point inside the measured range")
 	over := &Estimate{Value: ptr(11.0), Unit: unitSeconds, Source: string(whatif.EstimateBound), Bound: string(whatif.AtLeast)}
 	assert.Same(t, over, atLeastPriced(over, past, price, 30, 10), "a bound over the knee's TTFT")
 	priced := Figure{Value: ptr(3.0), Unit: unitSeconds}
 	model := &Estimate{Value: ptr(3.0), Unit: unitSeconds, Source: string(whatif.EstimateModel)}
 	assert.Same(t, model, atLeastPriced(model, priced, price, 30, 10), "a figure the model priced")
 	other := Figure{Unit: unitSeconds, Refused: &Refusal{Reason: string(whatif.NoLine)}}
-	assert.Same(t, point, atLeastPriced(point, other, price, 30, 10), "a refusal not past capacity")
+	assert.Same(t, bound, atLeastPriced(bound, other, price, 30, 10), "a refusal not past capacity")
 }

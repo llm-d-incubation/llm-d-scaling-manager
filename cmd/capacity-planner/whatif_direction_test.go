@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -29,13 +30,35 @@ func (s whatIfState) String() string {
 	return fmt.Sprintf("%dP/%dD at %.4g r/s, I %.0f, O %.0f", s.prefill, s.decode, s.rate, s.prompt, s.output)
 }
 
+// perPod is the state's load per prefill pod.
+func (s whatIfState) perPod() float64 { return s.rate / float64(s.prefill) }
+
 // whatIfTTFT is the TTFT a plan answers at its rate, as the panel reads it
-// (panelFigValue): the figure's value, else its estimate's. bound is the
-// estimate's side where it is a bound; ok is false with neither.
+// (panelFigValue): the figure's value, else its estimate's. source is
+// "model" for a figure the model priced, else the estimate's source; bound
+// is the estimate's side where it is a bound; reason is the estimate's
+// words. ok is false with no value at all.
 type whatIfTTFT struct {
-	value float64
-	bound string
-	ok    bool
+	value         float64
+	source, bound string
+	reason        string
+	ok            bool
+}
+
+// measured says the answer is read off the source's measured trend: its
+// point inside the load it was measured at, or its bound at the highest
+// load measured, not raised to the model's TTFT at the knee.
+func (v whatIfTTFT) measured() bool {
+	return v.source == string(whatif.EstimateTrend) ||
+		v.source == string(whatif.EstimateBound) && !strings.Contains(v.reason, "the model prices")
+}
+
+// sourceWords names where an answer was read from.
+func (v whatIfTTFT) sourceWords() string {
+	if v.measured() {
+		return "the measured trend's"
+	}
+	return "the model's"
 }
 
 // whatIfPlanner serves plans with estimates on, as serve does
@@ -72,9 +95,10 @@ func whatIfPlanner(t *testing.T) (price func(whatIfState) whatIfTTFT, base whatI
 		f := out.TTFT.Line.AtRate.Figure
 		switch {
 		case f.Value != nil:
-			return whatIfTTFT{value: *f.Value, ok: true}
+			return whatIfTTFT{value: *f.Value, source: "model", ok: true}
 		case f.Estimate != nil && f.Estimate.Value != nil:
-			return whatIfTTFT{value: *f.Estimate.Value, bound: f.Estimate.Bound, ok: true}
+			e := f.Estimate
+			return whatIfTTFT{value: *e.Value, source: e.Source, bound: e.Bound, reason: e.Reason, ok: true}
 		}
 		return whatIfTTFT{}
 	}, base
@@ -92,10 +116,18 @@ func whatIfPlanner(t *testing.T) (price func(whatIfState) whatIfTTFT, base whatI
 // from 2.28 to 1.68 s, and so did a longer prompt, more output, and one
 // prefill pod in place of three.
 //
+// The bound is sound: an at-least bound is read only past the highest load
+// measured. Inside it the answer is the measured trend's point, what the
+// fleet was measured to see, never a bound above it. Where a move crosses
+// from a figure the model priced to a measured point, the two sources
+// disagree (the model's queue, priced from a V_P that is only a lower
+// bound, reads high near its knee): that pair is logged, not judged.
+//
 // No two slider states answer the same TTFT unless what it is read from
 // does not change between them: a figure priced at a point moves with
-// every input, and a bound read at the knee moves with the shape (the
-// prompt and the output), not with the rate or the pods past it.
+// every input; a bound read at the knee moves with the shape (the prompt
+// and the output), not with the rate or the pods past it; the measured
+// trend reads load per prefill pod alone.
 func TestWhatIf_EverySliderMovesTheTTFTTheWayThePhysicsDoes(t *testing.T) {
 	ttft, in := whatIfPlanner(t)
 	t.Logf("base %s", in)
@@ -115,21 +147,22 @@ func TestWhatIf_EverySliderMovesTheTTFTTheWayThePhysicsDoes(t *testing.T) {
 		xs    []float64
 		rises bool
 	}
+	// G = λ·O: at O held, G moves as λ does, so the request rate's sweep is
+	// G's by λ too.
 	sweeps := []sweep{
 		{"prefill pods", func(x float64) whatIfState { s := in; s.prefill = int(x); return s }, []float64{1, 2, 3, 4, 6, 8}, false},
-		{"request rate", func(x float64) whatIfState { s := in; s.rate = in.rate * x; return s }, []float64{0.25, 0.5, 1, 1.5, 2, 3, 5, 8}, true},
+		{"request rate, and G by λ (O held)", func(x float64) whatIfState { s := in; s.rate = in.rate * x; return s }, []float64{0.25, 0.5, 1, 1.5, 2, 3, 5, 8}, true},
 		{"uncached prompt", func(x float64) whatIfState { s := in; s.prompt = math.Round(in.prompt * x); return s }, []float64{0.25, 0.5, 1, 1.5, 2, 3, 5}, true},
-		{"output tokens a second, by λ (O held)", func(x float64) whatIfState { s := in; s.rate = in.rate * x; return s }, []float64{1, 2, 4, 6, 10}, true},
-		{"output tokens a second, by O (λ held)", func(x float64) whatIfState { s := in; s.output = math.Round(in.output * x); return s }, []float64{0.25, 1, 4, 16}, true},
+		{"G by O (λ held)", func(x float64) whatIfState { s := in; s.output = math.Round(in.output * x); return s }, []float64{0.25, 1, 4, 16}, true},
 	}
-	bounds := 0
+	bounds, clashes := 0, 0
 	for _, sw := range sweeps {
 		var prev whatIfTTFT
 		var prevAt whatIfState
 		for i, x := range sw.xs {
 			s := sw.move(x)
 			v := read(s)
-			t.Logf("%s x%g: %s -> TTFT %.6g s %s", sw.name, x, s, v.value, v.bound)
+			t.Logf("%s x%g: %s -> TTFT %.6g s %s %s", sw.name, x, s, v.value, v.source, v.bound)
 			if v.bound != "" {
 				bounds++
 			}
@@ -137,21 +170,35 @@ func TestWhatIf_EverySliderMovesTheTTFTTheWayThePhysicsDoes(t *testing.T) {
 				t.Errorf("%s: %s answers no TTFT at all", sw.name, s)
 				continue
 			}
-			if i > 0 && prev.ok {
-				if sw.rises {
-					assert.GreaterOrEqual(t, v.value*tol, prev.value, "%s: %s -> %s lowered the TTFT %.6g -> %.6g s (%q)",
-						sw.name, prevAt, s, prev.value, v.value, v.bound)
-				} else {
-					assert.LessOrEqual(t, v.value, prev.value*tol, "%s: %s -> %s raised the TTFT %.6g -> %.6g s (%q)",
-						sw.name, prevAt, s, prev.value, v.value, v.bound)
-				}
+			switch {
+			case i == 0 || !prev.ok:
+			case prev.measured() != v.measured():
+				clashes++
+				t.Logf("  %s -> %s: %s %.6g s against %s %.6g s, not judged", prevAt, s, prev.sourceWords(), prev.value, v.sourceWords(), v.value)
+			case sw.rises:
+				assert.GreaterOrEqual(t, v.value*tol, prev.value, "%s: %s -> %s lowered the TTFT %.6g -> %.6g s (%s %q)",
+					sw.name, prevAt, s, prev.value, v.value, v.source, v.bound)
+			default:
+				assert.LessOrEqual(t, v.value, prev.value*tol, "%s: %s -> %s raised the TTFT %.6g -> %.6g s (%s %q)",
+					sw.name, prevAt, s, prev.value, v.value, v.source, v.bound)
 			}
 			prev, prevAt = v, s
 		}
 	}
 	require.Positive(t, bounds, "no slider state reached past the knee: the bound past it was never read")
+	t.Logf("%d bounds read; %d model/measured pairs not judged", bounds, clashes)
 
-	// Identical answers: only two bounds at the same shape may be equal.
+	// Soundness: an at-least bound only past the highest load measured,
+	// never in place of the measured trend's point inside it.
+	for s, v := range seen {
+		if v.bound != string(whatif.AtLeast) {
+			continue
+		}
+		assert.True(t, strings.Contains(v.reason, "past the highest measured") || strings.Contains(v.reason, "no trend"),
+			"%s reads at least %.6g s inside the measured range, in place of the trend's point: %s", s, v.value, v.reason)
+	}
+
+	// Identical answers.
 	states := make([]whatIfState, 0, len(seen))
 	for s := range seen {
 		states = append(states, s)
@@ -164,15 +211,18 @@ func TestWhatIf_EverySliderMovesTheTTFTTheWayThePhysicsDoes(t *testing.T) {
 			}
 			// The TTFT is the prefill pod's: at the same shape and the same
 			// load per prefill pod it is one figure, at any pod count. A
-			// bound read at the knee is one figure at the same shape.
+			// bound, at the knee or the trend's at the highest load
+			// measured, is one figure at the same shape. The
+			// measured trend reads load per prefill pod alone.
 			sameShape := a.prompt == b.prompt && a.output == b.output
-			perPod := math.Abs(a.rate/float64(a.prefill)-b.rate/float64(b.prefill)) <= 1e-9*a.rate
-			bothAtKnee := va.bound == string(whatif.AtLeast) && vb.bound == string(whatif.AtLeast)
-			if sameShape && (perPod || bothAtKnee) {
+			samePerPod := math.Abs(a.perPod()-b.perPod()) <= 1e-9*a.perPod()
+			bothBounds := va.bound == string(whatif.AtLeast) && vb.bound == string(whatif.AtLeast)
+			bothMeasured := va.measured() && vb.measured()
+			if sameShape && (samePerPod || bothBounds) || bothMeasured && samePerPod {
 				continue
 			}
-			t.Errorf("%s and %s answer the identical TTFT %.17g s (%q, %q): one of them was not priced for its inputs",
-				a, b, va.value, va.bound, vb.bound)
+			t.Errorf("%s and %s answer the identical TTFT %.17g s (%s %q, %s %q): one of them was not priced for its inputs",
+				a, b, va.value, va.source, va.bound, vb.source, vb.bound)
 		}
 	}
 }

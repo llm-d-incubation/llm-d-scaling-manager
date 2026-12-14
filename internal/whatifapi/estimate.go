@@ -858,17 +858,23 @@ func moeClassOf(doc *InputsResponse) string {
 // estimate sets the plan's TTFT and TPOT at its rate their estimates, at
 // the fleet k prices, read off the source's own trends (measuredTrends);
 // share is the rate over the lower knee, 0 where none priced. A TTFT the
-// model refused past the fleet's capacity is at least what fl prices at
-// that knee (atLeastPriced).
+// model refused past the fleet's capacity, where the knee lies past the
+// load the source measured, is at least what fl prices at that knee
+// (atLeastPriced).
 func (p *planner) estimate(out *PlanResponse, k Knobs, fl Fleet, rate, share float64) {
 	ts := p.e.measuredTrends().withHit(k)
 	f := &out.TTFT.Line.AtRate.Figure
 	x, ok := loadPerPod(whatif.EstimateTTFT, ts.pd, rate, k.Prefill, k.Decode)
-	knee := 0.0
+	var kneeLoad float64
 	if share > 0 {
-		knee = rate / share
+		kneeLoad, _ = loadPerPod(whatif.EstimateTTFT, ts.pd, rate/share, k.Prefill, k.Decode)
 	}
-	f.Estimate = atLeastPriced(ts.estimate(*f, whatif.EstimateTTFT, k.TTFTPercentile, x, ok, k.Prefill, share), *f, fl.TTFTAt, rate, knee)
+	measured := p.measuredLoadAtShape(ts, k)
+	e := ts.estimate(*f, whatif.EstimateTTFT, k.TTFTPercentile, x, ok, k.Prefill, share)
+	if kneeLoad > 0 && kneeLoad > measured {
+		e = atLeastPriced(e, *f, fl.TTFTAt, rate, rate/share)
+	}
+	f.Estimate = e
 	if t := out.TPOT; t != nil {
 		x, ok := loadPerPod(whatif.EstimateTPOT, ts.pd, rate, k.Prefill, k.Decode)
 		t.AtRate.Figure.Estimate = ts.estimate(t.AtRate.Figure, whatif.EstimateTPOT, k.TPOTPercentile, x, ok, k.Prefill, 0)
@@ -876,24 +882,64 @@ func (p *planner) estimate(out *PlanResponse, k Knobs, fl Fleet, rate, share flo
 	p.limitEstimates(ts, out, k)
 }
 
+// measuredLoadAtShape is the highest load per pod the source's TTFT trend
+// measured (whatif.Trend.Hi), as a load at the prompt k prices: the trend's
+// highest prefill work per pod, at the source's own uncached prompt, over
+// the uncached prompt priced. A pod's prefill work is its load times the
+// prompt it computes, and the knee is where that work meets its capacity,
+// so the knee lies past what was measured where its load is above this. 0
+// where no TTFT trend was fitted: nothing was measured.
+func (p *planner) measuredLoadAtShape(ts *trendSet, k Knobs) float64 {
+	t, ok := ts.trends[trendKey{whatif.EstimateTTFT, k.TTFTPercentile}]
+	if !ok {
+		return 0
+	}
+	obs := p.e.doc.Observed
+	prompt, hit := 0.0, 0.0
+	if obs.PromptTokens.Value != nil {
+		prompt = *obs.PromptTokens.Value
+	}
+	if obs.PrefixHitRate != nil && obs.PrefixHitRate.Value != nil {
+		hit = *obs.PrefixHitRate.Value
+	}
+	measured := prompt * (1 - hit)
+	if k.PromptTokens > 0 {
+		prompt = k.PromptTokens
+	}
+	if k.PrefixHit != nil {
+		hit = *k.PrefixHit
+	}
+	priced := prompt * (1 - hit)
+	if !(measured > 0) || !(priced > 0) || !whatif.Finite(measured/priced) {
+		return t.Hi
+	}
+	return t.Hi * measured / priced
+}
+
 // atLeastPriced is e, the estimate of f, a TTFT at rate that the model
 // refused past the fleet's capacity (whatif.PastCapacity), raised to the
 // TTFT price gives at the fleet's knee, knee (whatif.KneeLatency), where e
-// is read off the source's trend (a point or a bound) or has no value, and
-// reads under it. A latency rises with the rate, so that TTFT is a lower
-// bound of the one refused. The trend reads load per pod alone: past the
-// highest load measured it is one value whatever the load asked, and
-// inside it one value whatever the prompt, so it read the same figure for
-// every refused fleet, rate and shape, under the figure the model priced
-// at a lower rate: a latency that fell as the load rose. The answer is
-// then an at-least bound, its band e's on that side about the new value.
-// Any other e is returned as it is.
+// is the trend's at-least bound past the highest load measured, or has no
+// value, and reads under it. The caller raises only where the knee lies
+// past the load measured (measuredLoadAtShape): inside it the trend is what
+// the fleet was measured to see, and a model priced from a V_P that is
+// only a lower bound over-states the queue near its knee. A trend point,
+// inside the measured range, is never raised.
+//
+// A latency rises with the rate, so the TTFT at the knee is a lower bound
+// of the one refused. The trend's bound reads load per pod alone, at the
+// highest load measured whatever the load asked: it read one value for
+// every refused fleet, rate and prompt, under the figure the model priced
+// at a lower load, a latency that fell as the load rose. The answer is an
+// at-least bound whose band's lower edge is the bound itself. Any other e
+// is returned as it is.
 func atLeastPriced(e *Estimate, f Figure, price func(rate float64) whatif.Result, rate, knee float64) *Estimate {
 	if e == nil || f.Refused == nil || !whatif.PastCapacity(whatif.Reason(f.Refused.Reason)) {
 		return e
 	}
-	switch e.Source {
-	case string(whatif.EstimateTrend), string(whatif.EstimateBound), EstimateNone:
+	switch {
+	case e.Source == string(whatif.EstimateBound) && e.Bound == string(whatif.AtLeast):
+	case e.Source == EstimateNone:
 	default:
 		return e
 	}
@@ -903,18 +949,12 @@ func atLeastPriced(e *Estimate, f Figure, price func(rate float64) whatif.Result
 	}
 	out := *e
 	out.Band = nil
-	if b := e.Band; b != nil && e.Value != nil && *e.Value > 0 {
-		scaled := *b
-		scale := v / *e.Value
-		scaled.Lo *= scale
-		if b.Hi != nil {
-			scaled.Hi = ptr(*b.Hi * scale)
-		}
-		out.Band = onSide(&scaled, v, whatif.AtLeast)
+	if b := e.Band; b != nil {
+		out.Band = &EstimateBand{Lo: v, Factor: 1, Coverage: b.Coverage, Calibration: b.Calibration, Clusters: b.Clusters}
 	}
 	out.Value, out.Source, out.Bound = ptr(v), string(whatif.EstimateBound), string(whatif.AtLeast)
 	out.Reason = strings.TrimPrefix(e.Reason+"; ", "; ") + fmt.Sprintf("at least the TTFT the model prices at %s, "+
-		"at or under the fleet's knee: %.3g s", rateWords(at), v)
+		"at or under the fleet's knee, which lies past the load measured: %.3g s", rateWords(at), v)
 	return &out
 }
 

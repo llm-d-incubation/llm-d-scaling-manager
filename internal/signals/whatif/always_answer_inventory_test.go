@@ -6,6 +6,7 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"math"
 	"strings"
 	"testing"
 
@@ -149,11 +150,10 @@ func TestAtLeastLatency_TheHighestLowerRateAnswered(t *testing.T) {
 	assert.InDelta(t, 8.0, AtLeastLatency(ttft, 10), 1e-12, "a TTFT's seconds")
 }
 
-// KneeLatency reads the latency at the knee under a refused rate, so a
-// bound past the knee moves with whatever the knee's latency moves with and
-// never reads under a latency priced short of it; it is not read at the
-// edge of what the model prices, where a queue term grows without bound.
-func TestKneeLatency_ReadAtTheKnee(t *testing.T) {
+// KneeLatency reads the latency at the lower of the knee and atLeastStep of
+// the rate the refusal starts at: never near the refusal, where a queue
+// term priced from a lower bound of capacity grows without bound.
+func TestKneeLatency_ReadUnderTheRefusal(t *testing.T) {
 	refusedAt := 12.0
 	price := func(x float64) Result {
 		if x >= refusedAt {
@@ -161,32 +161,57 @@ func TestKneeLatency_ReadAtTheKnee(t *testing.T) {
 		}
 		return TTFT{Seconds: 1 / (refusedAt - x)}
 	}
-	v, at := KneeLatency(price, 30, 10)
-	assert.InDelta(t, 0.5, v, 1e-12, "the latency at the knee, 10 r/s")
-	assert.InDelta(t, 10.0, at, 1e-12)
-	for _, lower := range []float64{1, 5, 9.9} {
+	// A knee under atLeastStep of the refusal is read at itself.
+	v, at := KneeLatency(price, 30, 5)
+	assert.InDelta(t, 5.0, at, 1e-12)
+	assert.InDelta(t, 1.0/7, v, 1e-12)
+	// A knee over it is read at atLeastStep of the refusal, 9.6 r/s.
+	v, at = KneeLatency(price, 30, 10)
+	assert.InDelta(t, 9.6, at, 1e-4)
+	assert.InDelta(t, 1/2.4, v, 1e-4)
+	for _, lower := range []float64{1, 5, 9} {
 		assert.GreaterOrEqual(t, v, PricedLatency(price(lower)), "under a latency priced at %g r/s", lower)
 	}
-	// The same at any rate past the knee: the bound is the knee's.
 	v2, _ := KneeLatency(price, 60, 10)
-	assert.Equal(t, v, v2)
-
-	// A knee the model refuses: AtLeastLatency's descent from it.
-	v, at = KneeLatency(price, 30, 20)
-	assert.InDelta(t, 20*0.8*0.8*0.8, at, 1e-12, "20 x 0.8^3 = 10.24 is the first rate priced")
-	assert.InDelta(t, 1/(refusedAt-10.24), v, 1e-12)
-	// No knee: the descent from the rate.
+	assert.InDelta(t, v, v2, 1e-6, "the same at any rate past the refusal")
+	// No knee: atLeastStep of the refusal.
 	v, at = KneeLatency(price, 15, 0)
-	assert.InDelta(t, 9.6, at, 1e-12)
-	assert.InDelta(t, 1/(refusedAt-9.6), v, 1e-12)
+	assert.InDelta(t, 9.6, at, 1e-4)
+	assert.InDelta(t, 1/2.4, v, 1e-4)
 
-	// A refusal answered at its safe edge is no answer.
+	// The cap's knee equal to the refusal's, or recovered one ulp under it
+	// (rate / (rate/knee)): read at 8 r/s, at rho 0.8, never at rho 1.
+	rho := func(x float64) Result {
+		if x >= 10 {
+			return Unanswerable{Reason: PastLowerBoundKnee}
+		}
+		return TTFT{Seconds: 1 / (1 - x/10)}
+	}
+	r := 3.0
+	for _, knee := range []float64{10, math.Nextafter(10, 0), r / (r / 10)} {
+		v, at = KneeLatency(rho, 15, knee)
+		assert.InDelta(t, 8.0, at, 1e-4, "knee %v", knee)
+		assert.InDelta(t, 5.0, v, 1e-3, "knee %v", knee)
+	}
+
+	// A latency at or past UnboundedLatency, and a refusal answered at its
+	// safe edge, are no answer.
+	huge := func(x float64) Result {
+		if x >= 10 {
+			return Unanswerable{Reason: PastLowerBoundKnee}
+		}
+		return TTFT{Seconds: 1e10}
+	}
+	v, at = KneeLatency(huge, 30, 9)
+	assert.Zero(t, v)
+	assert.Zero(t, at)
 	answered := func(float64) Result {
 		return TTFT{Seconds: UnboundedLatency, Flags: []Flag{AnsweredRefusal}}
 	}
-	v, at = KneeLatency(answered, 30, 10)
+	v, _ = KneeLatency(answered, 30, 10)
 	assert.Zero(t, v)
-	assert.Zero(t, at)
 	v, _ = KneeLatency(price, 0, 0)
+	assert.Zero(t, v)
+	v, _ = KneeLatency(price, math.NaN(), 10)
 	assert.Zero(t, v)
 }

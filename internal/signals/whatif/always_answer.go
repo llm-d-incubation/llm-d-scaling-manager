@@ -387,27 +387,57 @@ func AtLeastLatency(price func(rate float64) Result, rate float64) float64 {
 	return 0
 }
 
+// refusalHalvings is how many times KneeLatency halves the gap between the
+// highest rate priced and the lowest refused above it to find where the
+// model's refusal starts: 20 halvings leave under a millionth of the gap.
+const refusalHalvings = 20
+
 // KneeLatency is a lower bound of the latency at rate, a rate the model
-// refused past capacity, and the rate it is read at: the latency price
-// gives at knee, the fleet's knee, where knee is under rate and priced,
-// else the latency at the first rate AtLeastLatency's descent from the
-// lower of the two answers. A latency rises with the rate, so either is a
-// lower bound, and the knee's is the highest the model prices where it
-// prices reliably. It is not read at the very edge of what the model
-// prices: just under a refusal priced from a lower bound of capacity
-// (PastLowerBoundKnee), the queue term grows without bound, and a bound
-// read there with it. A refusal answered at its safe edge
-// (AnsweredRefusal) is no answer here. 0, 0 where none answers.
+// refused past capacity, and the rate it is read at. It is the latency
+// price gives at edge, the lower of knee (the fleet's knee) and
+// atLeastStep times the rate at which the refusal starts (found by
+// AtLeastLatency's descent from rate, then halving the gap); where price
+// refuses edge, the first rate a descent from edge prices. A latency rises
+// with the rate, so it is a lower bound of the latency at rate.
+//
+// It is not read near where the refusal starts: just under a refusal
+// priced from a lower bound of capacity (PastLowerBoundKnee) the queue term
+// grows without bound (1e10 s on a client recording), and a bound read there
+// with it. A knee that is the refusal's own rate, or one recovered a hair
+// under it, would read there, so the edge is never above atLeastStep of
+// the refusal. A refusal answered at its safe edge (AnsweredRefusal) and a
+// latency at or past UnboundedLatency are no answer here (PricedLatency).
+// 0, 0 where none answers.
 func KneeLatency(price func(rate float64) Result, rate, knee float64) (latency, at float64) {
-	edge := rate
-	if knee > 0 && Finite(knee) && knee < rate {
-		edge = knee
-		if v := PricedLatency(price(edge)); v > 0 {
-			return v, edge
+	if !(rate > 0) || !Finite(rate) {
+		return 0, 0
+	}
+	lo, hi := 0.0, rate
+	for x, i := rate, 0; i < atLeastSteps; i++ {
+		x *= atLeastStep
+		if PricedLatency(price(x)) > 0 {
+			lo = x
+			break
+		}
+		hi = x
+	}
+	if !(lo > 0) {
+		return 0, 0
+	}
+	for range refusalHalvings {
+		m := lo + (hi-lo)/2
+		if PricedLatency(price(m)) > 0 {
+			lo = m
+		} else {
+			hi = m
 		}
 	}
-	if !(edge > 0) || !Finite(edge) {
-		return 0, 0
+	edge := atLeastStep * hi
+	if knee > 0 && Finite(knee) && knee < edge {
+		edge = knee
+	}
+	if v := PricedLatency(price(edge)); v > 0 {
+		return v, edge
 	}
 	for x, i := edge, 0; i < atLeastSteps; i++ {
 		x *= atLeastStep
@@ -420,15 +450,15 @@ func KneeLatency(price func(rate float64) Result, rate, knee float64) (latency, 
 
 // PricedLatency is r's latency where the model priced it, 0 where it
 // refused it, answered the refusal at its safe edge, or read no latency
-// above 0.
+// above 0 and under UnboundedLatency.
 func PricedLatency(r Result) float64 {
 	switch v := r.(type) {
 	case Answer:
-		if Finite(v.Value) && v.Value > 0 && !slices.Contains(v.Flags, AnsweredRefusal) {
+		if Finite(v.Value) && v.Value > 0 && v.Value < UnboundedLatency && !slices.Contains(v.Flags, AnsweredRefusal) {
 			return v.Value
 		}
 	case TTFT:
-		if Finite(v.Seconds) && v.Seconds > 0 && !slices.Contains(v.Flags, AnsweredRefusal) {
+		if Finite(v.Seconds) && v.Seconds > 0 && v.Seconds < UnboundedLatency && !slices.Contains(v.Flags, AnsweredRefusal) {
 			return v.Seconds
 		}
 	}
