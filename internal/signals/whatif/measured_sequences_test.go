@@ -82,21 +82,35 @@ func TestMeasuredSequences_TheEveningMixNeedsThreeDecode(t *testing.T) {
 }
 
 // The ceiling is the most measured times the band, in whole sequences, at
-// least one; nothing without a measured most. A band under 1 reads as 1.
+// least one and never under ceil(most); nothing without a measured most. A
+// band under 1 reads as 1, so the ceiling is ceil(most): some replica of
+// the busiest cycle ran that many.
 func TestMeasuredSequences_Ceiling(t *testing.T) {
 	for _, c := range []struct {
 		m    MeasuredSequences
 		want float64
 	}{
 		{MeasuredSequences{Most: 8.8066, Band: 1.152}, 10},
-		{MeasuredSequences{Most: 8.8066}, 8},
-		{MeasuredSequences{Most: 8.8066, Band: 0.5}, 8},
+		{MeasuredSequences{Most: 8.8066}, 9},
+		{MeasuredSequences{Most: 8.8066, Band: 0.5}, 9},
 		{MeasuredSequences{Most: 0.3, Band: 1.1}, 1},
 		{MeasuredSequences{}, 0},
 		{MeasuredSequences{Most: math.NaN(), Band: 2}, 0},
 		{MeasuredSequences{Most: math.Inf(1), Band: 2}, 0},
 	} {
 		assert.Equal(t, c.want, c.m.Ceiling(), "%+v", c.m)
+	}
+}
+
+// The ceiling is never below what the fleet ran. A busiest cycle of 2.5
+// sequences a replica had a replica at 3 or more; at the moe-ep prior's
+// band, floor(2.5 x 1.152) = 2 would refuse that load past the edge.
+func TestMeasuredSequences_TheCeilingIsNeverBelowWhatRan(t *testing.T) {
+	m := MeasuredSequences{Most: 2.5, Band: 1.152}
+	assert.Equal(t, 3.0, m.Ceiling(), "ceil(2.5) = 3, not floor(2.88) = 2")
+	for _, most := range []float64{1.2, 2.5, 3.3, 4.1, 5.05, 6.01, 8.807} {
+		c := MeasuredSequences{Most: most, Band: 1.152}.Ceiling()
+		assert.GreaterOrEqual(t, c, most, "most %.3g: ceiling %g under what ran", most, c)
 	}
 }
 

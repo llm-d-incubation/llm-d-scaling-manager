@@ -33,8 +33,15 @@ type MeasuredSequences struct {
 }
 
 // Ceiling is the most sequences a replica is priced at, Most times Band,
-// held to whole sequences and to at least one; 0 where Most is not a
-// positive finite count, and nothing is held.
+// held to whole sequences, and never below what the fleet ran: ceil(Most),
+// at least one; 0 where Most is not a positive finite count, and nothing
+// is held.
+//
+// Most is a mean over the replicas of the busiest cycle, so some replica
+// ran at least ceil(Most) sequences in it. Rounded down, Most times a
+// narrow band can fall under that: at 2.5 a replica and the moe-ep band of
+// 1.152, floor(2.88) = 2, a load the fleet measurably carried refused past
+// the edge, and more replicas sized than that cycle needed.
 func (m MeasuredSequences) Ceiling() float64 {
 	if !FinitePositive(m.Most) {
 		return 0
@@ -43,7 +50,7 @@ func (m MeasuredSequences) Ceiling() float64 {
 	if !Finite(band) || !(band > 1) {
 		band = 1
 	}
-	return max(math.Floor(m.Most*band), 1)
+	return max(math.Floor(m.Most*band), math.Ceil(m.Most), 1)
 }
 
 // MeasuredSequencesOn is the ceiling a decode carries (Decode.Measured)
