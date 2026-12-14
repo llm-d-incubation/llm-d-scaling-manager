@@ -81,18 +81,19 @@ func TestMeasuredSequences_TheEveningMixNeedsThreeDecode(t *testing.T) {
 	assert.Equal(t, 1, fewestMeeting(none, eveningRate, 0.011), "the control: no ceiling, one replica")
 }
 
-// The ceiling is the most measured times the band, in whole sequences, at
-// least one and never under ceil(most); nothing without a measured most. A
-// band under 1 reads as 1, so the ceiling is ceil(most): some replica of
-// the busiest cycle ran that many.
+// The ceiling is the most measured times the band, in whole sequences
+// where that is not under the most, the band's own figure otherwise, at
+// least one; nothing without a measured most. A band under 1 reads as 1,
+// so the ceiling is the most itself.
 func TestMeasuredSequences_Ceiling(t *testing.T) {
 	for _, c := range []struct {
 		m    MeasuredSequences
 		want float64
 	}{
 		{MeasuredSequences{Most: 8.8066, Band: 1.152}, 10},
-		{MeasuredSequences{Most: 8.8066}, 9},
-		{MeasuredSequences{Most: 8.8066, Band: 0.5}, 9},
+		{MeasuredSequences{Most: 8.8066}, 8.8066},
+		{MeasuredSequences{Most: 8.8066, Band: 0.5}, 8.8066},
+		{MeasuredSequences{Most: 8, Band: 1.1}, 8.8},
 		{MeasuredSequences{Most: 0.3, Band: 1.1}, 1},
 		{MeasuredSequences{}, 0},
 		{MeasuredSequences{Most: math.NaN(), Band: 2}, 0},
@@ -128,15 +129,34 @@ func TestMeasuredSequencesBand_ABadBandIsMissing(t *testing.T) {
 }
 
 // The ceiling is never below what the fleet ran. A busiest cycle of 2.5
-// sequences a replica had a replica at 3 or more; at the moe-ep prior's
-// band, floor(2.5 x 1.152) = 2 would refuse that load past the edge.
+// sequences a replica on average; at the moe-ep prior's band,
+// floor(2.5 x 1.152) = 2 would refuse that load past the edge. The edge
+// stops at 2.88, the band's, not at 2.
 func TestMeasuredSequences_TheCeilingIsNeverBelowWhatRan(t *testing.T) {
 	m := MeasuredSequences{Most: 2.5, Band: 1.152}
-	assert.Equal(t, 3.0, m.Ceiling(), "ceil(2.5) = 3, not floor(2.88) = 2")
+	assert.InDelta(t, 2.88, m.Ceiling(), 1e-12, "2.5 x 1.152, not floor(2.88) = 2")
 	for _, most := range []float64{1.2, 2.5, 3.3, 4.1, 5.05, 6.01, 8.807} {
 		c := MeasuredSequences{Most: most, Band: 1.152}.Ceiling()
 		assert.GreaterOrEqual(t, c, most, "most %.3g: ceiling %g under what ran", most, c)
 	}
+}
+
+// The ceiling is never past the band. Most is a Little's-law mean, not a
+// count a replica held: at 1.05 sequences a replica, ceil(1.05) = 2 read
+// the line 1.9 times past what ran, where the moe-ep band allows 1.152,
+// and no figure there was flagged PastMeasuredSequences. The edge is
+// 1.05 x 1.152 = 1.21. Where the band reaches a whole count past Most, the
+// whole count stands (10 at 8.807).
+func TestMeasuredSequences_TheCeilingIsNeverPastTheBand(t *testing.T) {
+	assert.InDelta(t, 1.05*1.152, MeasuredSequences{Most: 1.05, Band: 1.152}.Ceiling(), 1e-12, "not ceil(1.05) = 2")
+	for _, most := range []float64{1.05, 1.2, 2.5, 3.3, 4.1, 5.05, 6.01, 8.807, 12.3} {
+		for _, band := range []float64{1.152, 1.418, 1.91} {
+			c := MeasuredSequences{Most: most, Band: band}.Ceiling()
+			assert.LessOrEqual(t, c, most*band, "most %.3g band %g: ceiling %g past the band", most, band, c)
+			assert.GreaterOrEqual(t, c, most, "most %.3g band %g: ceiling %g under what ran", most, band, c)
+		}
+	}
+	assert.Equal(t, 10.0, MeasuredSequences{Most: 8.807, Band: 1.152}.Ceiling(), "the whole count where the band reaches it")
 }
 
 // A count whose sequences stay under the ceiling reads the same TPOT, to

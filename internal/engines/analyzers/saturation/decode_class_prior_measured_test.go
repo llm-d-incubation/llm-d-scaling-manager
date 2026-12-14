@@ -21,6 +21,18 @@ import (
 // (unread where running is 0). It returns the first replica's mu.
 func priorDecodeRunning(t *testing.T, running int) float64 {
 	t.Helper()
+	return priorDecodeWith(t, func(rm *domain.ReplicaMetrics) {
+		if running > 0 {
+			rm.RunningRequests, rm.RunningRequestsKnown = running, true
+		}
+	})
+}
+
+// priorDecodeWith is priorDecodeRunning with each replica's row set by set:
+// the sequences it ran read off its running gauge, or off its tokens a
+// second and ITL (itl.RowSequences).
+func priorDecodeWith(t *testing.T, set func(*domain.ReplicaMetrics)) float64 {
+	t.Helper()
 	const ns, model, accel, variant = "test-ns", "test-model", "H100", "decode"
 	store := capacity.NewStore()
 	store.Update(ns, model, variant, capacity.Record{AcceleratorName: accel, GpuCount: 1, EngineParams: &capacity.EngineParams{
@@ -37,9 +49,7 @@ func priorDecodeRunning(t *testing.T, running int) float64 {
 		rm.Ready = true
 		rm.KvUsageInstant = 0.30
 		rm.AvgITL, rm.AvgITLKnown = 0.012, true
-		if running > 0 {
-			rm.RunningRequests, rm.RunningRequestsKnown = running, true
-		}
+		set(&rm)
 		rows = append(rows, rm)
 	}
 	ctx, _ := observedCtx(t)

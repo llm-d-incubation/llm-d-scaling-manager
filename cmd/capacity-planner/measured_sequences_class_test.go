@@ -94,3 +94,23 @@ func TestMeasuredSequences_TheShippedTablesEdges(t *testing.T) {
 	}
 	assert.Equal(t, "dense", whatif.MoEClassName(capacity.MoEDense), "premise: the class names read")
 }
+
+// At a small Most the edge is the band's, not the next whole sequence: a
+// busiest cycle of 1.05 sequences a replica on a class edge of 1.152 holds
+// the line at 1.21 a replica, on the prior and on the fallback line alike.
+// ceil(1.05) = 2 read it 1.9 times past what ran, unflagged, where the
+// controller holds its mu at the same edge.
+func TestMeasuredSequences_ASmallMostStaysInTheBand(t *testing.T) {
+	classTables(t, []whatif.FallbackBand{{Cell: "", Factor: 1.42, Coverage: 0.9, Clusters: 5}},
+		[]whatif.DecodePrior{{Cell: "", Ratio: 3.3, Rate: whatif.FallbackBand{Factor: 1.152, Coverage: 0.9, Clusters: 5}}})
+	for _, held := range []bool{true, false} {
+		st := agedOutState(held)
+		st.DecodeFallbackBandByClass = true
+		st.Variants[0].MeasuredSequences = 1.05
+		vs, err := (&answerFlags{}).decodeVariants(st)
+		require.NoError(t, err)
+		pv := vs[0]
+		require.True(t, pv.fallback != nil || pv.prior != nil, "premise: a line not of its own prices")
+		assert.InDelta(t, 1.05*1.152, pv.decode.Measured.Ceiling(), 1e-12, "held %v: 1.21 a replica, not ceil(1.05) = 2", held)
+	}
+}

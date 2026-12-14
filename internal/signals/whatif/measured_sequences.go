@@ -32,16 +32,27 @@ type MeasuredSequences struct {
 	Band float64
 }
 
-// Ceiling is the most sequences a replica is priced at, Most times Band,
-// held to whole sequences, and never below what the fleet ran: ceil(Most),
-// at least one; 0 where Most is not a positive finite count, and nothing
-// is held.
+// Ceiling is the most sequences a replica is priced at: Most times Band,
+// held to whole sequences where that whole count is past Most, and Most
+// times Band itself otherwise; at least one. 0 where Most is not a
+// positive finite count, and nothing is held.
 //
-// Most is a mean over the replicas of the busiest cycle, so some replica
-// ran at least ceil(Most) sequences in it. Rounded down, Most times a
-// narrow band can fall under that: at 2.5 a replica and the moe-ep band of
-// 1.152, floor(2.88) = 2, a load the fleet measurably carried refused past
-// the edge, and more replicas sized than that cycle needed.
+// Most is not a count a replica held. It is the busiest cycle's mean per
+// replica of a Little's-law estimate (itl.RowSequences: tokens a second
+// times the mean ITL), so a Most of 2.5 says replicas ran 3 sequences some
+// of the time, by that estimate, not that one ran 3 throughout. Rounded
+// down, Most times a narrow band falls under Most itself: at 2.5 a replica
+// and the moe-ep band of 1.152, floor(2.88) = 2, a load the fleet carried
+// on average refused past the edge, and more replicas sized than that
+// cycle needed. Rounded up instead, ceil(Most) reads a small Most far past
+// the band: at 1.05, 2 sequences, 1.9 times what ran where the band allows
+// 1.152, with no figure flagged PastMeasuredSequences. So the edge is the
+// whole count where the band reaches one past Most (10 at 8.807), and Most
+// times Band, unrounded, where it does not (2.88 and 1.21 here, and 8.8 at
+// a Most of 8 and a band of 1.1, which rounded down would stop at what ran
+// and never rise): never under what ran, never past the band. One sequence
+// is the least a replica that runs at all runs, and the floor below the
+// band is read there, so the edge is never under one.
 func (m MeasuredSequences) Ceiling() float64 {
 	if !FinitePositive(m.Most) {
 		return 0
@@ -50,7 +61,11 @@ func (m MeasuredSequences) Ceiling() float64 {
 	if !Finite(band) || !(band > 1) {
 		band = 1
 	}
-	return max(math.Floor(m.Most*band), math.Ceil(m.Most), 1)
+	edge := m.Most * band
+	if whole := math.Floor(edge); whole > m.Most {
+		return whole
+	}
+	return max(edge, 1)
 }
 
 // MeasuredSequencesOn is the ceiling a decode carries (Decode.Measured)
