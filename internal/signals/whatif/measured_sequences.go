@@ -176,7 +176,7 @@ func (d Decode) ceilingKnee() (rate, fill float64, ok bool) {
 // pastCeiling is the refusal of a rate past the measured ceiling's
 // (ceilingKnee), as a rate past the knee is refused: Saturated.
 func pastCeiling(rate, ceiling float64) Unanswerable {
-	return refuse(Saturated, fmt.Sprintf("rate %.4g r/s is past %.4g r/s, where each replica runs the most sequences measured times the narrower of the class prior's band and the line's own; no figure past it is read off the line",
+	return refuse(Saturated, fmt.Sprintf("rate %.4g r/s is past %.4g r/s, where each replica runs the most sequences measured times the class's edge band; no figure past it is read off the line",
 		rate, ceiling))
 }
 
@@ -186,7 +186,7 @@ func pastCeiling(rate, ceiling float64) Unanswerable {
 // the edge of the data it is, not as saturation.
 func pastMeasured(rate, ceiling float64) Unanswerable {
 	u := refuse(Saturated, fmt.Sprintf("rate %.4g r/s: past %.4g r/s each replica runs more than the most sequences "+
-		"measured times the narrower of the class prior's band and the line's own, and the figures there are the line's own, read past its data", rate, ceiling))
+		"measured times the class's edge band, and the figures there are the line's own, read past its data", rate, ceiling))
 	u.Flags = []Flag{PastMeasuredSequences}
 	return u
 }

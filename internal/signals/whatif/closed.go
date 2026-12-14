@@ -1467,7 +1467,7 @@ func PastKneeFlags() []Flag {
 // PastMeasuredFlags is the flags of a TPOT question 2 prices at a rate the
 // line carries past the measured ceiling (Decode.Measured, SLOAtReplicas):
 // PastMeasuredSequences, since each replica runs more sequences than any
-// measured times the narrower of the class prior's band and the line's own, and the line is read past its data; and
+// measured times the class's edge band, and the line is read past its data; and
 // AnsweredRefusal with Refused<Saturated>, the refusal of the rate it
 // stands beside, so no count is sized there (ContractTriggers reads it as
 // infeasible, PastKnee as not carried). Not LatencyAtLeast: the figure is

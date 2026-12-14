@@ -144,9 +144,11 @@ extended down to its own count, and carries `ExtrapolatedBelowFloor`.
 ### "Past the measured range" on a decode figure
 
 A decode priced on its class prior or the fallback line is never sized past the
-most requests a replica ran in any one cycle, times the narrower of the class
-prior's band and the line's own. A less certain line never moves the edge
-further out: the edge comes from what the fleet ran. Ask for a rate past that,
+most requests a replica ran in any one cycle, times the class's edge band. That
+band is the narrowest of three: the class prior's band, the class's fallback
+band, and the band of the line it is priced on. So the edge is the same on
+either line, and the controller holds the same one. It is never below the
+requests the busiest cycle ran. Ask for a rate past that,
 and the page says the figure is past the measured range: the
 TPOT is the line read past its data, within its band, and the rate itself is not
 sized there. It is not saturation: nothing queues at that rate. The figure

@@ -1,5 +1,5 @@
 knee            1042.99 r/s decode, band top binds at fill 0.798; OUTSIDE VALIDATED REGION (--assume-vp stated, which the run did not price)
-operating rate  past the measured range (rate 1000 r/s: past 38.22 r/s each replica runs more than the most sequences measured times the narrower of the class prior's band and the line's own, and the figures there are the line's own, read past its data)
+operating rate  past the measured range (rate 1000 r/s: past 38.22 r/s each replica runs more than the most sequences measured times the class's edge band, and the figures there are the line's own, read past its data)
 mean TPOT       4.87 ms     [3.03 .. 7.82]   past the measured range; line fallback; OUTSIDE VALIDATED REGION (arrivals not measured (Poisson assumed), measured at Ca^2 0.8 to 1.25)
 prefill knee    8.14 r/s    [6.92 .. 9.36]   N_p 1 x V_P 130000 / (f 1 x 15975 tokens); OUTSIDE VALIDATED REGION (arrivals not measured (Poisson assumed), measured at Ca^2 0.8 to 1.25); V_P ASSUMED
 TTFT p90        refused: Saturated (1000 r/s at or above the prefill knee 8.138 r/s)

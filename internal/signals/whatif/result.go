@@ -245,7 +245,9 @@ const (
 	ExtrapolatedBelowFloor Flag = "ExtrapolatedBelowFloor"
 	// PastMeasuredSequences is a TPOT priced at a rate that puts more
 	// sequences on each decode replica than the most any ran, times the
-	// band of the line it is priced on (Decode.Measured): the line read
+	// class's edge band, the narrowest of its class prior's band, its
+	// fallback band and the band of the line priced on (Decode.Measured,
+	// MeasuredSequencesBand): the line read
 	// past its data, an estimate with the line's band. The rate itself is
 	// refused (PastMeasuredFlags), so no count is sized there. It is the
 	// edge of the data, not saturation: nothing queues there.
@@ -358,8 +360,9 @@ const (
 	// an extrapolation above it.
 	BoundFitTop Bound = "fit top"
 	// BoundMeasuredSequences is the knee held at the most sequences a
-	// replica was measured to run, times the band of the line it is priced
-	// on (Decode.Measured): a line not fitted on the variant's own readings
+	// replica was measured to run, times the class's edge band
+	// (Decode.Measured, MeasuredSequencesBand), and never below what ran: a
+	// line not fitted on the variant's own readings
 	// is not read past what was measured, so the knee is at least this
 	// rate, never an extrapolation above it.
 	BoundMeasuredSequences Bound = "measured sequences"
