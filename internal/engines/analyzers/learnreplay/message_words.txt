@@ -1630,6 +1630,7 @@ falcon_mamba
 fall
 fallback
 fallback.replicas
+fallbackBand
 fallbackSource
 falls
 false
@@ -2531,6 +2532,7 @@ means
 meanwhile
 measure
 measured
+measured-sequences-edge-uncalibrated
 measuredK2
 measuredRate
 measuredSeconds
@@ -3173,6 +3175,7 @@ prices
 prior
 prior-live
 prior-only
+priorBand
 priorBeyondReadings
 priorSource
 priority

@@ -125,6 +125,16 @@ func MeasuredSequencesBand(moe string, line *FallbackBand) *FallbackBand {
 	return b
 }
 
+// EdgeBandUncalibrated is whether b, a MeasuredSequencesBand, found no
+// calibrated band at all: every one missing, so the edge stands at the
+// most sequences measured. A fleet held there never runs more, the most
+// measured never rises, and the edge never moves; only a bad or
+// overridden table gets here, and the planner and the controller each say
+// so rather than hold the fleet silently.
+func EdgeBandUncalibrated(b *FallbackBand) bool {
+	return b != nil && !(b.Factor > 1)
+}
+
 // MuAtMeasuredSequences is mu held to d's measured ceiling: where the
 // ceiling's rate (ceilingKnee, on d priced as the one replica mu is) is
 // under mu's rate, the replica is priced there, at the ceiling's sequences,

@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap/zaptest/observer"
 
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/config"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/domain"
@@ -33,6 +34,14 @@ func priorDecodeRunning(t *testing.T, running int) float64 {
 // second and ITL (itl.RowSequences).
 func priorDecodeWith(t *testing.T, set func(*domain.ReplicaMetrics)) float64 {
 	t.Helper()
+	mu, _ := priorDecodeLogged(t, set)
+	return mu
+}
+
+// priorDecodeLogged is priorDecodeWith, with the logs of the cycle that
+// priced it.
+func priorDecodeLogged(t *testing.T, set func(*domain.ReplicaMetrics)) (float64, *observer.ObservedLogs) {
+	t.Helper()
 	const ns, model, accel, variant = "test-ns", "test-model", "H100", "decode"
 	store := capacity.NewStore()
 	store.Update(ns, model, variant, capacity.Record{AcceleratorName: accel, GpuCount: 1, EngineParams: &capacity.EngineParams{
@@ -58,6 +67,7 @@ func priorDecodeWith(t *testing.T, set func(*domain.ReplicaMetrics)) float64 {
 	require.NoError(t, err)
 	pol, ok := in.Config.(*config.ScalingPolicy)
 	require.True(t, ok)
+	ctx, logs := observedCtx(t)
 	c := a.newCycle(ctx, in, pol)
 	c.observeFleetShape()
 	c.resolvePricing()
@@ -66,7 +76,7 @@ func priorDecodeWith(t *testing.T, set func(*domain.ReplicaMetrics)) float64 {
 	require.NoError(t, err)
 	require.NotEmpty(t, caps, "no record priced: the test proves nothing")
 	require.True(t, caps[0].SaturatedThroughputDerived, "no mu derived on the prior")
-	return caps[0].SaturatedThroughput
+	return caps[0].SaturatedThroughput, logs
 }
 
 // The controller's mu on the class prior is held to the measured ceiling,

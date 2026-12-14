@@ -190,6 +190,18 @@ func edgeBandFor(moe string, line whatif.FallbackBand) *whatif.FallbackBand {
 	return whatif.MeasuredSequencesBand(moe, &line)
 }
 
+// edgeBandWords says where no band calibrates the decode's measured-
+// sequences edge (whatif.EdgeBandUncalibrated): the edge stands at the most
+// measured, and a fleet held there never moves it. "" otherwise.
+func (pv pricedVariant) edgeBandWords() string {
+	if !whatif.EdgeBandUncalibrated(pv.edgeBand) || !(pv.decode.Measured.Most > 0) {
+		return ""
+	}
+	return fmt.Sprintf("decode edge at %.3g sequences a replica, the most measured: no class band, the prior's, the fallback line's or the line's own, "+
+		"is a factor above 1, so no figure is read past the data, and a fleet held there will not run more to move it; check the class tables",
+		pv.decode.Measured.Most)
+}
+
 // measuredTPOTFloor is the floor of the per-request TPOT st's window
 // measured, in seconds: the itl.BelowBandFloor of each cycle's mean, read
 // off the router's windows, else the decode engines' (as

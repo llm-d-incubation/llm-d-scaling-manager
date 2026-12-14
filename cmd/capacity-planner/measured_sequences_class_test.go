@@ -1,6 +1,9 @@
 package main
 
 import (
+	"math"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -112,5 +115,30 @@ func TestMeasuredSequences_ASmallMostStaysInTheBand(t *testing.T) {
 		pv := vs[0]
 		require.True(t, pv.fallback != nil || pv.prior != nil, "premise: a line not of its own prices")
 		assert.InDelta(t, 1.05*1.152, pv.decode.Measured.Ceiling(), 1e-12, "held %v: 1.21 a replica, not ceil(1.05) = 2", held)
+	}
+}
+
+// With no calibrated band left (a bad or overridden table), the edge stands
+// at the most measured, and a fleet held there never moves it. The planner
+// says so in the answer's assumptions, on the fallback line and on the
+// prior alike; with a calibrated band it says nothing.
+func TestMeasuredSequences_AnUncalibratedEdgeIsSaid(t *testing.T) {
+	assumed := func(fallback, prior float64, held bool) []string {
+		classTables(t, []whatif.FallbackBand{{Cell: "", Factor: fallback, Coverage: 0.9, Clusters: 5}},
+			[]whatif.DecodePrior{{Cell: "", Ratio: 3.3, Rate: whatif.FallbackBand{Factor: prior, Coverage: 0.9, Clusters: 5}}})
+		st := agedOutState(held)
+		st.DecodeFallbackBandByClass = true
+		st.Variants[0].MeasuredSequences = 8
+		vs, err := (&answerFlags{}).decodeVariants(st)
+		require.NoError(t, err)
+		require.True(t, vs[0].fallback != nil || vs[0].prior != nil, "premise: a line not of its own prices")
+		return (&answerFlags{}).readFleet(st, nil, ttftQuestion{q: 0.9}, &vs[0]).in.Assumed
+	}
+	said := func(as []string) bool {
+		return slices.ContainsFunc(as, func(a string) bool { return strings.Contains(a, "check the class tables") })
+	}
+	for _, held := range []bool{true, false} {
+		assert.True(t, said(assumed(math.NaN(), 1, held)), "held %v: no band calibrated, and nothing said", held)
+		assert.False(t, said(assumed(1.42, 1.152, held)), "held %v: a calibrated edge is not flagged", held)
 	}
 }

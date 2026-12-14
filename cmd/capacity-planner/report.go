@@ -278,6 +278,9 @@ func (r *reporter) shapeReport(ctx context.Context, np, nd int) (whatifapi.Repor
 	if w := r.pv.fallbackWords(); w != "" {
 		r.addAssumed(w)
 	}
+	if w := r.pv.edgeBandWords(); w != "" {
+		r.addAssumed(w)
+	}
 	if w := r.pv.itlBNotUsed(); w != "" {
 		r.addAssumed(w)
 	}

@@ -1,9 +1,11 @@
 package saturation
 
 import (
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/domain"
 	"github.com/llm-d-incubation/llm-d-scaling-manager/internal/signals/whatif"
@@ -46,4 +48,28 @@ func TestDecodeClassPrior_MuHeldAtTheBandNotTheWholeCount(t *testing.T) {
 	b := 0.012 / (1 + 3*0.30)
 	at := func(seqs float64) float64 { return seqs / (b * (1 + 3*0.15)) / 1000 }
 	assert.InDelta(t, at(1.05*1.152), mu, 1e-3, "mu at 1.21 sequences a replica, not at %.4g (2)", at(2))
+}
+
+// With no calibrated band left (a NaN fallback band, a prior's band of 1),
+// the edge stands at the most measured, and a fleet held there never moves
+// it. The controller logs it, naming the class and both bands; with a
+// calibrated band it logs nothing.
+func TestDecodeClassPrior_AnUncalibratedEdgeIsLogged(t *testing.T) {
+	logged := func(fallback, prior float64) []map[string]any {
+		withPriors(t, []whatif.DecodePrior{{Cell: "", Ratio: 3, Rate: whatif.FallbackBand{Factor: prior, Clusters: 6},
+			Mu: whatif.FallbackBand{Factor: 1.5, Clusters: 6}}})
+		withFallbackBands(t, []whatif.FallbackBand{{Cell: "", Factor: fallback, Coverage: 0.9, Clusters: 5}})
+		_, logs := priorDecodeLogged(t, func(rm *domain.ReplicaMetrics) { rm.RunningRequests, rm.RunningRequestsKnown = 4, true })
+		var out []map[string]any
+		for _, e := range logs.FilterMessage("measured-sequences-edge-uncalibrated").All() {
+			out = append(out, e.ContextMap())
+		}
+		return out
+	}
+	got := logged(math.NaN(), 1)
+	require.NotEmpty(t, got, "no calibrated band, and nothing logged")
+	assert.Equal(t, "decode", got[0]["variant"])
+	assert.Equal(t, whatif.ClassUnknown, got[0]["class"])
+	assert.InDelta(t, 4.0, got[0]["most"], 0)
+	assert.Empty(t, logged(1.25, 1.5), "a calibrated edge is not logged")
 }

@@ -116,8 +116,14 @@ func (c *cycle) priorAtMeasuredSequences(mu whatif.DerivedMu, line itl.Model, rm
 	d.Tier, d.BelowBand = whatif.TierFallback, c.fillBelowBand[rm.VariantName]
 	// The edge is the class's (whatif.MeasuredSequencesBand), the one the
 	// planner reads on the prior and on the fallback line alike.
-	band := whatif.MeasuredSequencesBand(whatif.MoEClassName(params.MoEClass()), &p.Rate)
+	moe := whatif.MoEClassName(params.MoEClass())
+	band := whatif.MeasuredSequencesBand(moe, &p.Rate)
 	d.Measured = whatif.MeasuredSequencesOn(c.mostSequences[rm.VariantName], band)
+	if whatif.EdgeBandUncalibrated(band) {
+		c.logger.V(logging.DEFAULT).Info("measured-sequences-edge-uncalibrated",
+			"variant", rm.VariantName, "pod", rm.PodName, "class", moe, "most", d.Measured.Most,
+			"priorBand", p.Rate.Factor, "fallbackBand", whatif.DecodeFallbackBandFor(moe).Factor)
+	}
 	return whatif.MuAtMeasuredSequences(mu, d)
 }
 
