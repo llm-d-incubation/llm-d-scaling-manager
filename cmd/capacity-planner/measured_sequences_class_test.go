@@ -121,24 +121,29 @@ func TestMeasuredSequences_ASmallMostStaysInTheBand(t *testing.T) {
 // With no calibrated band left (a bad or overridden table), the edge stands
 // at the most measured, and a fleet held there never moves it. The planner
 // says so in the answer's assumptions, on the fallback line and on the
-// prior alike; with a calibrated band it says nothing.
+// prior alike; with a calibrated band it says nothing. The figure it names
+// is the edge (Ceiling), one sequence at a Most of 0.5, not the Most.
 func TestMeasuredSequences_AnUncalibratedEdgeIsSaid(t *testing.T) {
-	assumed := func(fallback, prior float64, held bool) []string {
+	assumedAt := func(fallback, prior float64, held bool, most float64) []string {
 		classTables(t, []whatif.FallbackBand{{Cell: "", Factor: fallback, Coverage: 0.9, Clusters: 5}},
 			[]whatif.DecodePrior{{Cell: "", Ratio: 3.3, Rate: whatif.FallbackBand{Factor: prior, Coverage: 0.9, Clusters: 5}}})
 		st := agedOutState(held)
 		st.DecodeFallbackBandByClass = true
-		st.Variants[0].MeasuredSequences = 8
+		st.Variants[0].MeasuredSequences = most
 		vs, err := (&answerFlags{}).decodeVariants(st)
 		require.NoError(t, err)
 		require.True(t, vs[0].fallback != nil || vs[0].prior != nil, "premise: a line not of its own prices")
 		return (&answerFlags{}).readFleet(st, nil, ttftQuestion{q: 0.9}, &vs[0]).in.Assumed
 	}
+	assumed := func(fallback, prior float64, held bool) []string { return assumedAt(fallback, prior, held, 8) }
 	said := func(as []string) bool {
 		return slices.ContainsFunc(as, func(a string) bool { return strings.Contains(a, "check the class tables") })
 	}
 	for _, held := range []bool{true, false} {
 		assert.True(t, said(assumed(math.NaN(), 1, held)), "held %v: no band calibrated, and nothing said", held)
 		assert.False(t, said(assumed(1.42, 1.152, held)), "held %v: a calibrated edge is not flagged", held)
+		at := assumedAt(math.NaN(), 1, held, 0.5)
+		assert.True(t, slices.ContainsFunc(at, func(a string) bool { return strings.Contains(a, "decode edge at 1 sequences a replica") }),
+			"held %v: the edge, 1, not the Most, 0.5: %q", held, at)
 	}
 }

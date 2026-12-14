@@ -197,9 +197,9 @@ func (pv pricedVariant) edgeBandWords() string {
 	if !whatif.EdgeBandUncalibrated(pv.edgeBand) || !(pv.decode.Measured.Most > 0) {
 		return ""
 	}
-	return fmt.Sprintf("decode edge at %.3g sequences a replica, the most measured: no class band, the prior's, the fallback line's or the line's own, "+
+	return fmt.Sprintf("decode edge at %.3g sequences a replica, the most measured, at least one: no class band, the prior's, the fallback line's or the line's own, "+
 		"is a factor above 1, so no figure is read past the data, and a fleet held there will not run more to move it; check the class tables",
-		pv.decode.Measured.Most)
+		pv.decode.Measured.Ceiling())
 }
 
 // measuredTPOTFloor is the floor of the per-request TPOT st's window
