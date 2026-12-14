@@ -60,8 +60,9 @@ func TestDecodeClassPrior_AnUncalibratedEdgeIsLogged(t *testing.T) {
 			Mu: whatif.FallbackBand{Factor: 1.5, Clusters: 6}}})
 		withFallbackBands(t, []whatif.FallbackBand{{Cell: "", Factor: fallback, Coverage: 0.9, Clusters: 5}})
 		_, logs := priorDecodeLogged(t, func(rm *domain.ReplicaMetrics) { rm.RunningRequests, rm.RunningRequestsKnown = 4, true })
-		var out []map[string]any
-		for _, e := range logs.FilterMessage("measured-sequences-edge-uncalibrated").All() {
+		entries := logs.FilterMessage("measured-sequences-edge-uncalibrated").All()
+		out := make([]map[string]any, 0, len(entries))
+		for _, e := range entries {
 			out = append(out, e.ContextMap())
 		}
 		return out
