@@ -83,15 +83,30 @@ func MeasuredSequencesOn(most float64, band *FallbackBand) MeasuredSequences {
 // moe-ep that is the prior's 1.152 (the fallback line's is 1.39); on a class
 // with no row of its own, the pooled fallback band, 1.418 (the pooled
 // prior's is 1.91: at 8 sequences measured, 11 a replica, not 15).
+//
+// A band that is not a finite factor above 1 (NaN, zero, 0.9 from a bad or
+// overridden table) is not a calibration, and is read as missing: it would
+// otherwise win as the narrowest and collapse the edge to the data without
+// saying so. With none left the band is 1, the edge at the data itself
+// (Ceiling's ceil(Most)).
 func MeasuredSequencesBand(moe string, line *FallbackBand) *FallbackBand {
-	b := DecodeFallbackBandFor(moe)
-	if p, ok := DecodeClassPriorFor(moe); ok && p.Rate.Factor < b.Factor {
-		b = p.Rate
+	var b *FallbackBand
+	pick := func(c FallbackBand) {
+		if Finite(c.Factor) && c.Factor > 1 && (b == nil || c.Factor < b.Factor) {
+			b = &c
+		}
 	}
-	if line != nil && line.Factor < b.Factor {
-		b = *line
+	pick(DecodeFallbackBandFor(moe))
+	if p, ok := DecodeClassPriorFor(moe); ok {
+		pick(p.Rate)
 	}
-	return &b
+	if line != nil {
+		pick(*line)
+	}
+	if b == nil {
+		return &FallbackBand{Factor: 1}
+	}
+	return b
 }
 
 // MuAtMeasuredSequences is mu held to d's measured ceiling: where the

@@ -102,6 +102,31 @@ func TestMeasuredSequences_Ceiling(t *testing.T) {
 	}
 }
 
+// A band that is not a finite factor above 1 is read as missing in the
+// class's edge band: NaN, zero or 0.9 from a bad table never wins as the
+// narrowest. With every band missing the edge is the data itself.
+func TestMeasuredSequencesBand_ABadBandIsMissing(t *testing.T) {
+	tables := func(fallback, prior float64) {
+		ob, op := DecodeFallbackBands, DecodeClassPriors
+		DecodeFallbackBands = []FallbackBand{{Cell: "", Factor: fallback}}
+		DecodeClassPriors = []DecodePrior{{Cell: "", Ratio: 3, Rate: FallbackBand{Factor: prior}}}
+		t.Cleanup(func() { DecodeFallbackBands, DecodeClassPriors = ob, op })
+	}
+	for _, bad := range []float64{0, 0.9, 1, math.NaN(), math.Inf(1), -2} {
+		tables(1.42, bad)
+		assert.InDelta(t, 1.42, MeasuredSequencesBand("dense", nil).Factor, 0, "prior %v", bad)
+		line := FallbackBand{Factor: bad}
+		assert.InDelta(t, 1.42, MeasuredSequencesBand("dense", &line).Factor, 0, "line %v", bad)
+		tables(bad, 1.91)
+		assert.InDelta(t, 1.91, MeasuredSequencesBand("dense", nil).Factor, 0, "fallback %v", bad)
+	}
+	tables(math.NaN(), 0)
+	line := FallbackBand{Factor: 0.5}
+	b := MeasuredSequencesBand("dense", &line)
+	assert.InDelta(t, 1.0, b.Factor, 0, "nothing calibrated: the edge at the data")
+	assert.InDelta(t, 8.0, MeasuredSequences{Most: 8, Band: b.Factor}.Ceiling(), 0)
+}
+
 // The ceiling is never below what the fleet ran. A busiest cycle of 2.5
 // sequences a replica had a replica at 3 or more; at the moe-ep prior's
 // band, floor(2.5 x 1.152) = 2 would refuse that load past the edge.
