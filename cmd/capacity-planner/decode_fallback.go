@@ -101,6 +101,12 @@ func (pv *pricedVariant) applyFallbackLine(fallback, byClass, classPrior, markSt
 			if byClass {
 				b := whatif.DecodeFallbackBandFor(moe)
 				pv.decodeBand, pv.edgeBand = &b, edgeBandFor(moe, b)
+			} else {
+				// The figures carry the pooled band (decodeBand nil), and the
+				// line still stops at the class's edge: without one it was
+				// read to the batch cap, 256 sequences a replica on a GLM-5.3
+				// P/D decode whose busiest cycle ran 8.8.
+				pv.edgeBand = edgeBandFor(moe, whatif.DecodeFallbackBand)
 			}
 			return
 		}

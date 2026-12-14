@@ -36,6 +36,25 @@ func TestMeasuredSequences_TheEdgeHoldsAcrossTheSwitchToThePrior(t *testing.T) {
 	assert.InDelta(t, 1.91, prior.decodeBand.Factor, 0, "the prior's figures keep the prior's band")
 }
 
+// With the band by class off (saturation.SwitchDecodeFallbackBandByClass),
+// a fallback line's figures carry the pooled band and no class band. Its
+// line still stops at the class's edge. Without one it was read to the
+// batch cap.
+func TestMeasuredSequences_TheFallbackLineWithTheClassBandOffHasAnEdge(t *testing.T) {
+	classTables(t, []whatif.FallbackBand{{Cell: "", Factor: 1.42, Coverage: 0.9, Clusters: 5}},
+		[]whatif.DecodePrior{{Cell: "", Ratio: 3.3, Rate: whatif.FallbackBand{Factor: 1.91, Coverage: 0.9, Clusters: 5}}})
+	st := agedOutState(true)
+	st.DecodeFallbackBandByClass = false
+	st.Variants[0].MeasuredSequences = 8
+	vs, err := (&answerFlags{}).decodeVariants(st)
+	require.NoError(t, err)
+	pv := vs[0]
+	require.NotNil(t, pv.fallbackHeld, "premise: the held fallback line prices")
+	assert.Nil(t, pv.decodeBand, "off: the figures name no class band")
+	assert.Equal(t, whatif.MeasuredSequences{Most: 8, Band: 1.42}, pv.decode.Measured, "the class's edge, not none")
+	assert.InDelta(t, 11.0, pv.decode.Measured.Ceiling(), 0)
+}
+
 // The prior priced through the measured TPOT's floor (no ITL read at a fill)
 // widens its figures' band by 1 + Ratio, the line's rise to a full cache.
 // The edge reads neither that widened band nor the prior's alone. It reads

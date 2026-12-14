@@ -899,9 +899,10 @@ type pricedVariant struct {
 	// for whatif.DecodeFallbackBand.
 	decodeBand *whatif.FallbackBand
 	// edgeBand is the band the measured-sequences ceiling is read past the
-	// data by (whatif.Decode.Measured, edgeBandFor): the narrower of the
-	// class prior's rate band and the band of the line priced on. nil
-	// where decodeBand is.
+	// data by (whatif.Decode.Measured, edgeBandFor): the class's edge band,
+	// the narrowest of the class prior's rate band, the class's fallback
+	// band and the band of the line priced on. Set on the prior and the
+	// fallback line, the latter with the band by class on or off.
 	edgeBand *whatif.FallbackBand
 }
 
@@ -1168,8 +1169,7 @@ func (f *answerFlags) decodeVariants(st *learnreplay.State) ([]pricedVariant, er
 		if pv.fallback != nil || pv.prior != nil {
 			// A line not fitted on the variant's own readings is not read
 			// past the most sequences a replica was measured to run, times
-			// the narrower of the class prior's band and the line's own
-			// (whatif.Decode.Measured, edgeBandFor):
+			// the class's edge band (whatif.Decode.Measured, edgeBandFor):
 			// its slope by fill says nothing of a replica running more. The
 			// controller holds its mu on the class prior to the same
 			// ceiling (whatif.MuAtMeasuredSequences).
