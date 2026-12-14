@@ -32,7 +32,10 @@ func TestMeasuredSequences_ThePlannerSetsTheCeiling(t *testing.T) {
 
 	pv := priced(true, itl.Model{}, "")
 	require.NotNil(t, pv.prior)
-	assert.Equal(t, whatif.MeasuredSequences{Most: 6.5, Band: 2.2}, pv.decode.Measured, "the prior's band")
+	// On the prior too, the class's edge: its fallback band 1.9 is the
+	// narrower (whatif.MeasuredSequencesBand), so the edge does not move
+	// when the window switches lines.
+	assert.Equal(t, whatif.MeasuredSequences{Most: 6.5, Band: 1.9}, pv.decode.Measured, "the class's edge, on the prior")
 	assert.Equal(t, 11, pv.decode.BelowBand.Replicas)
 
 	pv = priced(false, itl.Model{}, "")

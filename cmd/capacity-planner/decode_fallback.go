@@ -150,41 +150,35 @@ func (pv *pricedVariant) applyFallbackLine(fallback, byClass, classPrior, markSt
 	if onTPOT {
 		pv.priorTPOTShort = tpot.short
 	}
-	b, edge := p.Rate, p.Rate
+	b := p.Rate
 	if onTPOT {
 		b.Factor *= 1 + p.Ratio
 	}
-	pv.decodeBand, pv.edgeBand = &b, &edge
+	// The edge reads the prior's own band, never the figures' widened one,
+	// and no further than the class's fallback line would (edgeBandFor):
+	// the same edge the fallback line carries, and the controller's.
+	pv.decodeBand, pv.edgeBand = &b, edgeBandFor(moe, p.Rate)
 }
 
 // edgeBandFor is the band the measured-sequences ceiling is read past the
-// data by (whatif.MeasuredSequences.Band) on a line not fitted on the
-// variant's own readings: the narrower of its class prior's rate band and
-// line, the band of the line it is priced on (line alone with no prior).
+// data by on a line not fitted on the variant's own readings, line being
+// the band of the line it is priced on: whatif.MeasuredSequencesBand, the
+// narrowest of the class prior's rate band, the class's fallback band and
+// line. The controller holds its mu on the prior to the same edge
+// (saturation's priorAtMeasuredSequences).
 //
-// The ceiling is an edge of the data: the most sequences the fleet's
-// replicas ran, read off the fleet's own cycles. A figure is not read
-// further past it than either calibrated line would allow: the controller
-// holds its mu on the class prior to Most times the prior's band
-// (whatif.MuAtMeasuredSequences), and the line priced on has its own. The
-// prior is always found (a class with no row of its own reads the pooled
-// row, whose band is wide, 1.91 against a fallback band near 1.42 on dense
-// classes), so the prior's band alone would widen those classes' edge by
-// the same fault the line's band alone made on moe-ep. Read at the
-// line's own band, the same fleet's edge moved with the line: the fallback
-// line's band is wider than the prior's (1.39 against 1.152 on class
-// moe-ep), so a fleet priced on it, as a held fallback line prices a window
-// whose readings aged out, was read 21% further past the busiest cycle it
-// ran than one on the prior. On the evening GLM-5.3 day plan that sized the
-// short-prompt buckets at 12 sequences a replica where the router measured
-// TPOT rising 0.26 ms a sequence and the 11 ms target was met at 10.7, and
-// asked two decode replicas fewer than that line. A less certain line is not
-// read further past the data than a more certain one.
+// Read at the line's own band, the same fleet's edge moved with the line:
+// the fallback line's band is wider than the prior's (1.39 against 1.152
+// on class moe-ep), so a fleet priced on it, as a held fallback line
+// prices a window whose readings aged out, was read 21% further past the
+// busiest cycle it ran than one on the prior. On the evening GLM-5.3 day
+// plan that sized the short-prompt buckets at 12 sequences a replica where
+// the router measured TPOT rising 0.26 ms a sequence and the 11 ms target
+// was met at 10.7, and asked two decode replicas fewer than that line. A
+// less certain line is not read further past the data than a more certain
+// one.
 func edgeBandFor(moe string, line whatif.FallbackBand) *whatif.FallbackBand {
-	if p, ok := whatif.DecodeClassPriorFor(moe); ok && p.Rate.Factor < line.Factor {
-		return &p.Rate
-	}
-	return &line
+	return whatif.MeasuredSequencesBand(moe, &line)
 }
 
 // measuredTPOTFloor is the floor of the per-request TPOT st's window

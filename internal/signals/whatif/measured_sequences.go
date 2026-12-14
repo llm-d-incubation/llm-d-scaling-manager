@@ -56,17 +56,42 @@ func (m MeasuredSequences) Ceiling() float64 {
 // MeasuredSequencesOn is the ceiling a decode carries (Decode.Measured)
 // where its line was not fitted on its own readings: most, the most
 // sequences its replicas ran (itl.BelowBandKeeper.MostSequences), and band,
-// the narrower of its class prior's band and its line's own
-// (MeasuredSequences.Band). A
-// nil band is a line of the variant's own, and carries none. The
-// planner (its decode variants) and the controller (a mu priced on the
-// class prior, MuAtMeasuredSequences) both read the ceiling here, so the
-// two hold the same line at the same edge.
+// MeasuredSequencesBand. A nil band is a line of the variant's own, and
+// carries none. The planner (its decode variants) and the controller (a mu
+// priced on the class prior, MuAtMeasuredSequences) both read the ceiling
+// here, so the two hold the same line at the same edge.
 func MeasuredSequencesOn(most float64, band *FallbackBand) MeasuredSequences {
 	if band == nil {
 		return MeasuredSequences{}
 	}
 	return MeasuredSequences{Most: most, Band: band.Factor}
+}
+
+// MeasuredSequencesBand is the band the measured-sequences ceiling is read
+// past the data by (MeasuredSequences.Band) for a decode of MoE class moe
+// (MoEClassName) priced on a line not fitted on its own readings: the
+// narrowest of its class prior's rate band (DecodeClassPriorFor), its
+// class's fallback band (DecodeFallbackBandFor) and line, the band of the
+// line it is priced on (nil for none).
+//
+// The ceiling is an edge of the data: the most sequences the fleet's
+// replicas ran, read off the fleet's own cycles. So it does not move with
+// the line that prices up to it, in the planner or the controller. A window
+// that switches between the fallback line and the prior, or a controller on
+// the prior beside a planner on the fallback line, reads the same edge, and
+// no calibrated line is read further past it than its own band allows. On
+// moe-ep that is the prior's 1.152 (the fallback line's is 1.39); on a class
+// with no row of its own, the pooled fallback band, 1.418 (the pooled
+// prior's is 1.91: at 8 sequences measured, 11 a replica, not 15).
+func MeasuredSequencesBand(moe string, line *FallbackBand) *FallbackBand {
+	b := DecodeFallbackBandFor(moe)
+	if p, ok := DecodeClassPriorFor(moe); ok && p.Rate.Factor < b.Factor {
+		b = p.Rate
+	}
+	if line != nil && line.Factor < b.Factor {
+		b = *line
+	}
+	return &b
 }
 
 // MuAtMeasuredSequences is mu held to d's measured ceiling: where the

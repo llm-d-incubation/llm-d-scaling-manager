@@ -68,6 +68,9 @@ func priorDecodeRunning(t *testing.T, running int) float64 {
 func TestDecodeClassPrior_MuHeldToTheMeasuredSequences(t *testing.T) {
 	withPriors(t, []whatif.DecodePrior{{Cell: "", Ratio: 3, Rate: whatif.FallbackBand{Factor: 1.5, Clusters: 6},
 		Mu: whatif.FallbackBand{Factor: 1.5, Clusters: 6}}})
+	// A fallback band wider than the prior's, so the class's edge is the
+	// prior's (whatif.MeasuredSequencesBand).
+	withFallbackBands(t, []whatif.FallbackBand{{Cell: "", Factor: 2, Coverage: 0.9, Clusters: 5}})
 	open := priorDecodeRunning(t, 0)
 	four := priorDecodeRunning(t, 4)
 	eight := priorDecodeRunning(t, 8)

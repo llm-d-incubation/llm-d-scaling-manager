@@ -91,8 +91,10 @@ func (c *cycle) classPriorLine(variant, role, key string, params *capacity.Engin
 
 // priorAtMeasuredSequences is mu, priced for rm on its class's prior
 // (classPriorMu), held to the rate where each replica runs the most
-// sequences its replicas were measured to run times the prior's band
-// (whatif.MuAtMeasuredSequences): the ceiling the planner holds the same
+// sequences its replicas were measured to run times the class's edge band,
+// the narrowest of the prior's and the class's fallback line's
+// (whatif.MuAtMeasuredSequences, whatif.MeasuredSequencesBand): the
+// ceiling the planner holds the same
 // line to (whatif.MeasuredSequencesOn, answer.go's decodeVariants). The
 // prior's slope by fill says nothing of a replica running more than any
 // ran, and its mu is priced at the pricing point's fill held only to the
@@ -112,7 +114,10 @@ func (c *cycle) priorAtMeasuredSequences(mu whatif.DerivedMu, line itl.Model, rm
 	d := fillDecode(line, c.cfg, float64(c.lineCapacityTokens(rm, params, ranks)), muShape.KVreq, c.muDivisor,
 		max(batchCap, 0)*int64(max(ranks, 1)))
 	d.Tier, d.BelowBand = whatif.TierFallback, c.fillBelowBand[rm.VariantName]
-	d.Measured = whatif.MeasuredSequencesOn(c.mostSequences[rm.VariantName], &p.Rate)
+	// The edge is the class's (whatif.MeasuredSequencesBand), the one the
+	// planner reads on the prior and on the fallback line alike.
+	band := whatif.MeasuredSequencesBand(whatif.MoEClassName(params.MoEClass()), &p.Rate)
+	d.Measured = whatif.MeasuredSequencesOn(c.mostSequences[rm.VariantName], band)
 	return whatif.MuAtMeasuredSequences(mu, d)
 }
 
