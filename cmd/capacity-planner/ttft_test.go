@@ -1502,7 +1502,7 @@ func TestPrometheus_TheTTFTInputsCrossTheCapture(t *testing.T) {
 	assert.Contains(t, in.Assumed, "flow-control thresholds 5 and 0.8, the router's defaults, assumed: the router's configuration was not given or read (--router-config)")
 	assert.Equal(t, "line", in.DecodeSide)
 	assert.Equal(t, "held by the decode term, not priced", in.TransferSource)
-	assert.Equal(t, "assumed", in.DecodeTermSource, "too few cycles for a fit to settle")
+	assert.Equal(t, stepLawSource, in.DecodeTermSource, "too few cycles for a fit to settle, and the step law needs none: its k is pooled")
 	assert.Equal(t, "assumed", in.RouterHopSource, "the fake publishes no router mean")
 	near(t, "transfer", in.TransferSecondsPerToken*in.PromptTokens, pdTransfer, 1e-9)
 	require.NotNil(t, w.Roles[i].Results.TTFT.Answer, out)

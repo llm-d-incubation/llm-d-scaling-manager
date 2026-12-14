@@ -7,7 +7,7 @@ SLO             TTFT p90 2000.0 ms (asked), TPOT mean 30.0 ms (asked)
 cell = TTFT p90 ms / TPOT mean ms @ the rate priced, r/s; - refused (the shape's table says why)
 mark = the SLO (TTFT p90 2000.0 ms (asked), TPOT mean 30.0 ms (asked)) at that rate: ok met, MISS missed, MISS* missed past the prefill flow-control onset (the router queues) though the figure is within, SAT saturated, LB at or past a prefill knee priced from a lower bound of V_P (the knee is at least that rate), so not judged saturated, LV a TTFT over its target priced from a lower bound of V_P, which can read it high, so the miss is not known, ? not judged
 summary  50%                80%                 100%              seen
-  load   748/3.8 @20.09 ok  6292/6.6 @32.15 LV  -/13.4 @40.19 LB  -/16.4 @41.64 SAT
+  load   746/3.8 @20.09 ok  6290/6.6 @32.15 LV  -/13.4 @40.19 LB  -/16.4 @41.64 SAT
 verdicts
   load    UNDER-PROVISIONED: at the p95 less counting noise load of 41.6 r/s, the fleet runs past its operating point of 35.8 r/s (0.85 of its 42.1 r/s decode knee); needs 3 prefill + 3 decode (has 2 + 2), 5 decode if the decode knee reads 99% high; at f 1 needs 3 + 3, at f 1.5 needs 4 + 3 (prefill f 1 assumed at 3 pods).
 
@@ -28,18 +28,18 @@ capacity            req/s     out tok/s   in system   bound by
                     OUTSIDE VALIDATED REGION (prefill speed from the occupancy plateau, experimental and never validated)
   operating (0.85)  >=34.16   6831        unbounded   0.85 x fleet knee (scaleUpThreshold); at least: V_P is a lower bound
                     OUTSIDE VALIDATED REGION (prefill speed from the occupancy plateau, experimental and never validated)
-  max at SLO        29.04     5808        54          TTFT p90, end to end
+  max at SLO        29.05     5809        54          TTFT p90, end to end
                     OUTSIDE VALIDATED REGION (prefill speed from the occupancy plateau, experimental and never validated)
 SLO vs load         r/s    TTFT p50/90 ms           TPOT mean/p90 ms            e2e mean (sum)           in system (mean)
-  50% of knee       20.09  158.2/748.5              3.76/TPOT bucket too wide   1.04 s                   21
-  80% of knee       32.15  488.9/6291.6             6.61/TPOT bucket too wide   3.57 s                   115
+  50% of knee       20.09  155.4/745.7              3.76/TPOT bucket too wide   1.03 s                   21
+  80% of knee       32.15  487.5/6290.2             6.61/TPOT bucket too wide   3.56 s                   115
   100% of knee      40.19  past a lower-bound knee  13.38/TPOT bucket too wide  past a lower-bound knee  not known
   load seen (104%)  41.64  saturated                16.42/TPOT bucket too wide  saturated                -
   condition: kappa 7.9 at the decode knee, 5.1 at 100% of knee, 6.5 at load seen, past 4: a 1% error in the ITL line's slope moves the fill there about kappa% and the TPOT as much or more, so these figures rest mostly on the slope
 checks
   2 prefill + 2 decode  does not hold: 41.64 r/s is 1.0x the decode knee held at its safe edge of 42.15 r/s (the prefill knee, priced from a lower bound of V_P, is at least 40.19 r/s); TTFT p90 saturated misses 2000.0 ms; TPOT mean 16.4 ms meets 30.0 ms
 assumed: prefill speed from the occupancy plateau (experimental, --prefill-vp-plateau); a 20ms (--assume-a); prompt 8001 tokens (--shape); prompt cv 2 (no computed-prompt histogram); router hop 20 ms (no fit: NoRouterMean); --assume-router-hop supplies one; flow-control thresholds 5 and 0.8, the router's defaults, assumed: the router's configuration was not given or read (--router-config); Poisson arrivals
-flags: UnvalidatedTTFT; VPLowerBound; VPFromPlateau; AssumedPromptSpread; LineNearGate; AssumedShape; RouterHopAssumed; SpreadBeyondProcessorSharing; BelowFittedBand; AssumedPoissonArrivals; AssumedA; FlowControlThresholdsAssumed; PromptSpreadAbovePeak; CoarseTPOTBucket; HostBoundTPOTTail; AboveFlowControlOnset; MeasuredFillAbovePriced
+flags: UnvalidatedTTFT; VPLowerBound; VPFromPlateau; AssumedPromptSpread; LineNearGate; AssumedShape; DecodeTermStepLaw; RouterHopAssumed; SpreadBeyondProcessorSharing; BelowFittedBand; AssumedPoissonArrivals; AssumedA; FlowControlThresholdsAssumed; PromptSpreadAbovePeak; CoarseTPOTBucket; HostBoundTPOTTail; AboveFlowControlOnset; MeasuredFillAbovePriced
 
 not validated:
   - decode knee: outside its validated region (see its label); inside the region the q32 staircase measured (1000-token prompts, 1000 out, Ca^2 1) it read at most +10%, and outside it, on the 0.6B goldens, 30% to 91% high, sized as 99% high (docs/proposals/slo-capacity-planner.md, Measured on the goldens)

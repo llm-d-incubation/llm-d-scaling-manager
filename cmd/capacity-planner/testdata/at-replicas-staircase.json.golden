@@ -272,11 +272,11 @@
           }
         },
         "maxAtSLO": {
-          "value": 29.723229659760804,
+          "value": 29.726987699348886,
           "unit": "r/s",
           "sensitivity": {
-            "lo": 29.094045239830002,
-            "hi": 29.91042180965447
+            "lo": 29.0987727243606,
+            "hi": 29.913825657376563
           },
           "boundBy": [
             "TTFT p90, end to end"
@@ -285,6 +285,7 @@
             "UnvalidatedTTFT",
             "AssumedVP",
             "AssumedPromptSpread",
+            "DecodeTermStepLaw",
             "RouterHopAssumed",
             "SpreadBeyondProcessorSharing",
             "BelowFittedBand",
@@ -294,27 +295,27 @@
             "FlowControlThresholdsAssumed",
             "LineNearGate"
           ],
-          "outputTokensPerSecond": 5944.279687193686,
+          "outputTokensPerSecond": 5945.031248805355,
           "binds": "TTFT p90, end to end",
           "concurrency": {
             "fleet": {
-              "value": 56.80055893654513,
+              "value": 56.78178518086774,
               "unit": "requests"
             },
             "prefill": {
-              "value": 2.933078024266816,
+              "value": 2.9339928908182573,
               "unit": "requests"
             },
             "decode": {
-              "value": 35.137632863240626,
+              "value": 35.15045380550466,
               "unit": "requests"
             },
             "decodePerReplica": {
-              "value": 17.568816431620313,
+              "value": 17.57522690275233,
               "unit": "requests"
             },
             "decodePerPod": {
-              "value": 17.568816431620313,
+              "value": 17.57522690275233,
               "unit": "requests"
             }
           }
@@ -331,17 +332,18 @@
           "ttft": [
             {
               "statistic": "p50",
-              "value": 0.131781364848707,
+              "value": 0.1291172050017371,
               "unit": "s",
               "sensitivity": {
-                "lo": 0.1110980512881862,
-                "hi": 0.20748270085697598
+                "lo": 0.10843389144121629,
+                "hi": 0.20481854101000607
               },
               "floor": 0.05751910677833362,
               "flags": [
                 "UnvalidatedTTFT",
                 "AssumedVP",
                 "AssumedPromptSpread",
+                "DecodeTermStepLaw",
                 "RouterHopAssumed",
                 "SpreadBeyondProcessorSharing",
                 "BelowFittedBand",
@@ -354,17 +356,18 @@
             },
             {
               "statistic": "p90",
-              "value": 0.7370986335876382,
+              "value": 0.7344344737406683,
               "unit": "s",
               "sensitivity": {
-                "lo": 0.6945774346966368,
-                "hi": 0.8235316297938734
+                "lo": 0.6919132748496668,
+                "hi": 0.8208674699469034
               },
               "floor": 0.3410091209416446,
               "flags": [
                 "UnvalidatedTTFT",
                 "AssumedVP",
                 "AssumedPromptSpread",
+                "DecodeTermStepLaw",
                 "RouterHopAssumed",
                 "SpreadBeyondProcessorSharing",
                 "BelowFittedBand",
@@ -414,12 +417,12 @@
             }
           },
           "e2eMeanSum": {
-            "value": 1.0669093755271502,
+            "value": 1.06424521568018,
             "unit": "s"
           },
           "concurrency": {
             "fleet": {
-              "value": 22.748670919609452,
+              "value": 22.691865630401065,
               "unit": "requests"
             },
             "prefill": {
@@ -442,17 +445,18 @@
           "cell": {
             "ttft": {
               "statistic": "p90",
-              "value": 0.7370986335876382,
+              "value": 0.7344344737406683,
               "unit": "s",
               "sensitivity": {
-                "lo": 0.6945774346966368,
-                "hi": 0.8235316297938734
+                "lo": 0.6919132748496668,
+                "hi": 0.8208674699469034
               },
               "floor": 0.3410091209416446,
               "flags": [
                 "UnvalidatedTTFT",
                 "AssumedVP",
                 "AssumedPromptSpread",
+                "DecodeTermStepLaw",
                 "RouterHopAssumed",
                 "SpreadBeyondProcessorSharing",
                 "BelowFittedBand",
@@ -895,6 +899,7 @@
         "AssumedPromptSpread",
         "LineNearGate",
         "AssumedShape",
+        "DecodeTermStepLaw",
         "RouterHopAssumed",
         "SpreadBeyondProcessorSharing",
         "BelowFittedBand",

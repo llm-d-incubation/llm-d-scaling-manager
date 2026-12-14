@@ -438,8 +438,8 @@
         "minKneeShare": 0.825,
         "maxKneeShare": 0.875
       },
-      "errorLo": 0.003361433077649023,
-      "errorHi": 0.06236491769782315,
+      "errorLo": 0.003361433077634368,
+      "errorHi": 0.06236491769782382,
       "spread": "bracket",
       "readings": 1
     },
@@ -498,8 +498,8 @@
         "minKneeShare": 0.825,
         "maxKneeShare": 0.875
       },
-      "errorLo": 0.0033614330779885293,
-      "errorHi": 0.06236491769780872,
+      "errorLo": 0.0033614330776252643,
+      "errorHi": 0.06236491769737795,
       "spread": "bracket",
       "readings": 1
     },
@@ -558,7 +558,7 @@
         "minKneeShare": 0.825,
         "maxKneeShare": 0.875
       },
-      "errorHi": -0.05558774186826365,
+      "errorHi": -0.055587741868262874,
       "spread": "one-sided",
       "readings": 1
     },
@@ -617,7 +617,7 @@
         "minKneeShare": 0.825,
         "maxKneeShare": 0.875
       },
-      "errorHi": -0.055587741868196594,
+      "errorHi": -0.055587741867900275,
       "spread": "one-sided",
       "readings": 1
     },
@@ -676,7 +676,7 @@
         "minKneeShare": 0.74,
         "maxKneeShare": 0.875
       },
-      "errorHi": 0.00014356289953232348,
+      "errorHi": 0.00014356289953298962,
       "spread": "one-sided",
       "readings": 2
     },
@@ -794,10 +794,10 @@
         "minKneeShare": 0.377,
         "maxKneeShare": 0.847
       },
-      "errorLo": -0.1308518062839451,
-      "errorHi": 0.03962611234158819,
-      "errorMin": -0.1308518062839451,
-      "errorMax": 0.03962611234158819,
+      "errorLo": -0.12120530233380433,
+      "errorHi": 0.028033034517413347,
+      "errorMin": -0.12120530233380433,
+      "errorMax": 0.028033034517413347,
       "spread": "min-max",
       "readings": 12,
       "levels": 6
@@ -857,10 +857,10 @@
         "minKneeShare": 0.377,
         "maxKneeShare": 0.847
       },
-      "errorLo": -0.0943255099989534,
-      "errorHi": 0.04764255261244177,
-      "errorMin": -0.0943255099989534,
-      "errorMax": 0.04764255261244177,
+      "errorLo": -0.08671432741908847,
+      "errorHi": 0.03679151886443033,
+      "errorMin": -0.08671432741908847,
+      "errorMax": 0.03679151886443033,
       "spread": "min-max",
       "readings": 12,
       "levels": 6
@@ -920,10 +920,10 @@
         "minKneeShare": 0.377,
         "maxKneeShare": 0.847
       },
-      "errorLo": -0.10074667449335539,
-      "errorHi": 0.04362343123956802,
-      "errorMin": -0.10074667449335539,
-      "errorMax": 0.04362343123956802,
+      "errorLo": -0.0939031383356036,
+      "errorHi": 0.03392672439099664,
+      "errorMin": -0.0939031383356036,
+      "errorMax": 0.03392672439099664,
       "spread": "min-max",
       "readings": 12,
       "levels": 6
@@ -983,10 +983,10 @@
         "minKneeShare": 0.4,
         "maxKneeShare": 0.9
       },
-      "errorLo": 0.0791896666869325,
-      "errorHi": 1.4098263654741539,
-      "errorMin": 0.0791896666869325,
-      "errorMax": 1.4098263654741539,
+      "errorLo": 0.07638853586071437,
+      "errorHi": 1.4083939244533856,
+      "errorMin": 0.07638853586071437,
+      "errorMax": 1.4083939244533856,
       "spread": "min-max",
       "readings": 12,
       "levels": 6
@@ -1046,10 +1046,10 @@
         "minKneeShare": 0.4,
         "maxKneeShare": 0.9
       },
-      "errorLo": 0.04058570781538662,
-      "errorHi": 1.5204299442366995,
-      "errorMin": 0.04058570781538662,
-      "errorMax": 1.5204299442366995,
+      "errorLo": 0.038822973655677995,
+      "errorHi": 1.5195862328554721,
+      "errorMin": 0.038822973655677995,
+      "errorMax": 1.5195862328554721,
       "spread": "min-max",
       "readings": 12,
       "levels": 6
@@ -1109,10 +1109,10 @@
         "minKneeShare": 0.4,
         "maxKneeShare": 0.9
       },
-      "errorLo": -0.03247605095581607,
-      "errorHi": 1.7110341820241706,
-      "errorMin": -0.03247605095581607,
-      "errorMax": 1.7110341820241706,
+      "errorLo": -0.033731704914750416,
+      "errorHi": 1.710594596872114,
+      "errorMin": -0.033731704914750416,
+      "errorMax": 1.710594596872114,
       "spread": "min-max",
       "readings": 12,
       "levels": 6
@@ -1172,10 +1172,10 @@
         "minKneeShare": 0.4,
         "maxKneeShare": 0.85
       },
-      "errorLo": 0.09272663112608637,
-      "errorHi": 1.2204699893316664,
-      "errorMin": 0.09272663112608637,
-      "errorMax": 1.2204699893316664,
+      "errorLo": 0.0907971192281849,
+      "errorHi": 1.219608015599618,
+      "errorMin": 0.0907971192281849,
+      "errorMax": 1.219608015599618,
       "spread": "min-max",
       "readings": 9,
       "levels": 6
@@ -1235,10 +1235,10 @@
         "minKneeShare": 0.4,
         "maxKneeShare": 0.85
       },
-      "errorLo": 0.2565728234697151,
-      "errorHi": 1.6424474406586862,
-      "errorMin": 0.2565728234697151,
-      "errorMax": 1.6424474406586862,
+      "errorLo": 0.25525264791112234,
+      "errorHi": 1.641857770040264,
+      "errorMin": 0.25525264791112234,
+      "errorMax": 1.641857770040264,
       "spread": "min-max",
       "readings": 9,
       "levels": 6
@@ -1298,10 +1298,10 @@
         "minKneeShare": 0.4,
         "maxKneeShare": 0.85
       },
-      "errorLo": 0.314196834855913,
-      "errorHi": 1.841682740237975,
-      "errorMin": 0.314196834855913,
-      "errorMax": 1.841682740237975,
+      "errorLo": 0.3133414227286657,
+      "errorHi": 1.8413880115376617,
+      "errorMin": 0.3133414227286657,
+      "errorMax": 1.8413880115376617,
       "spread": "min-max",
       "readings": 9,
       "levels": 6
@@ -1314,6 +1314,7 @@
       "AssumedPromptSpread",
       "AssumedShape",
       "BelowFittedBand",
+      "DecodeTermStepLaw",
       "FlowControlThresholdsAssumed",
       "HeldLine",
       "KVBoundSlots",

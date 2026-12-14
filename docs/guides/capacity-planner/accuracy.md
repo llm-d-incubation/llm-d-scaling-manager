@@ -111,9 +111,9 @@ This table is generated from the rows the planner ships:
 | rate-at-ttft p95 | 8000-token prompts, 200 out, Ca^2 1 | at most -6% | one-sided | 1 | 0.825 to 0.875 | off, on |
 | rate-at-ttft p90 | 8000-token prompts, 200 out, Ca^2 4 | at most +0% | one-sided | 2 | 0.740 to 0.875 | off, on |
 | rate-at-ttft p95 | 8000-token prompts, 200 out, Ca^2 4 | at most +2% | one-sided | 2 | 0.740 to 0.875 | off, on |
-| ttft mean | 1000-token prompts, 1000 out, Ca^2 1 | -13..+4% | min-max | 6 load levels (12 readings) | 0.377 to 0.847 | off, on |
-| ttft p90 | 1000-token prompts, 1000 out, Ca^2 1 | -9..+5% | min-max | 6 load levels (12 readings) | 0.377 to 0.847 | off, on |
-| ttft p95 | 1000-token prompts, 1000 out, Ca^2 1 | -10..+4% | min-max | 6 load levels (12 readings) | 0.377 to 0.847 | off, on |
+| ttft mean | 1000-token prompts, 1000 out, Ca^2 1 | -12..+3% | min-max | 6 load levels (12 readings) | 0.377 to 0.847 | off, on |
+| ttft p90 | 1000-token prompts, 1000 out, Ca^2 1 | -9..+4% | min-max | 6 load levels (12 readings) | 0.377 to 0.847 | off, on |
+| ttft p95 | 1000-token prompts, 1000 out, Ca^2 1 | -9..+3% | min-max | 6 load levels (12 readings) | 0.377 to 0.847 | off, on |
 | ttft mean | 8000-token prompts, 200 out, Ca^2 1 | +8..+141% | min-max | 6 load levels (12 readings) | 0.400 to 0.900 | off, on |
 | ttft p90 | 8000-token prompts, 200 out, Ca^2 1 | +4..+152% | min-max | 6 load levels (12 readings) | 0.400 to 0.900 | off, on |
 | ttft p95 | 8000-token prompts, 200 out, Ca^2 1 | -3..+171% | min-max | 6 load levels (12 readings) | 0.400 to 0.900 | off, on |

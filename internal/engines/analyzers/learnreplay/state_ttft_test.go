@@ -156,14 +156,17 @@ func pdInput(rows ...domain.ReplicaMetrics) domain.AnalyzerInput {
 
 // A window learns the term from the rows a golden holds: each staircase phase,
 // one prompt length, gives a slope and a base past the latch, with no router
-// mean recorded. The figures are the page's.
+// mean recorded. The slope is the step law's k: the deployment's own reading
+// pooled with prefill.StepCountPrior, so it lies between that prior and D's own
+// fit of the same rows (fit, the slope this test pinned before the law). The
+// figures are the page's.
 func TestGoldens_TheDecodeTermIsLearned(t *testing.T) {
 	t.Parallel() // reads the goldens, writes nowhere
-	for fixture, want := range map[string]struct{ base, step float64 }{
-		"ttft-staircase-a-off": {0.0031866, 7.0469},
-		"ttft-staircase-b-off": {0.0392244, 6.6086},
-		"ttft-staircase-b-on":  {0.0406247, 6.4443},
-		"ttft-staircase-c-on":  {0.0354927, 8.0912},
+	for fixture, want := range map[string]struct{ base, step, fit float64 }{
+		"ttft-staircase-a-off": {0.0025873, 7.2270, 7.0469},
+		"ttft-staircase-b-off": {0.0362591, 6.9994, 6.6086},
+		"ttft-staircase-b-on":  {0.0363308, 6.9182, 6.4443},
+		"ttft-staircase-c-on":  {0.0383070, 7.7443, 8.0912},
 	} {
 		st := goldenState(t, fixture, 0)
 		i := slices.IndexFunc(st.Variants, func(v VariantState) bool { return domain.CanonicalRole(v.Role) == domain.RoleDecode })
@@ -173,6 +176,10 @@ func TestGoldens_TheDecodeTermIsLearned(t *testing.T) {
 		assert.False(t, term.EngineOmitted, fixture)
 		assert.InDelta(t, want.base, term.Engine.Base, 1e-6, fixture)
 		assert.InDelta(t, want.step, term.PerStep, 1e-3, fixture)
+		assert.True(t, term.StepLaw, fixture)
+		assert.False(t, term.StepCountPrior, fixture)
+		lo, hi := min(want.fit, prefill.StepCountPrior), max(want.fit, prefill.StepCountPrior)
+		assert.True(t, lo < term.PerStep && term.PerStep < hi, "%s: k %v between the fit %v and the prior", fixture, term.PerStep, want.fit)
 		assert.True(t, term.HopAssumed, fixture)
 		assert.Equal(t, prefill.NoRouterMean, term.HopRefused, fixture)
 	}
@@ -180,7 +187,7 @@ func TestGoldens_TheDecodeTermIsLearned(t *testing.T) {
 
 // The state's term is what the cycles teach: with no reading it is omitted,
 // with a reading and no fit held and assumed, and a sweep of step times is the
-// fit.
+// fit, whose slope the step law pools with its prior.
 func TestTTFTSamples_TheTerm(t *testing.T) {
 	term := func(s *ttftSamples) whatif.DecodeTerm {
 		return whatif.TermFromEstimate(s.terms["dec"].Estimate())
@@ -212,7 +219,12 @@ func TestTTFTSamples_TheTerm(t *testing.T) {
 	}
 	fit := term(s)
 	assert.False(t, fit.StepAssumed)
-	assert.InDelta(t, 5, fit.PerStep, 1e-6)
+	assert.InDelta(t, 5, s.terms["dec"].Estimate().Decode.PerStep, 1e-6, "the sweep is D's fit")
+	// The rows hold the line exactly, so the reading's own variance is nil and
+	// it weighs StepCountSpread², as the prior does: k is their mean.
+	assert.True(t, fit.StepLaw)
+	assert.False(t, fit.StepCountPrior)
+	assert.InDelta(t, (5+prefill.StepCountPrior)/2, fit.PerStep, 1e-6)
 	assert.True(t, fit.HopAssumed, "this recording holds no router mean")
 
 	// A held router teaches no hop, here as in S1.

@@ -504,9 +504,7 @@ func (w *DecodeTermWindow) Observe(c DecodeTermCycle) {
 		return
 	}
 	for _, rm := range c.Decode {
-		// Every quiet row reads the step law, speculating or not: its AvgITL
-		// is a step, which is what the law is in.
-		itl, ttft, prompt, ok := admittedDecodeRow(rm, true)
+		itl, ttft, prompt, ok := admittedDecodeRow(rm, c.SpeculatingHeld)
 		if !ok || !c.Settled.Settled(rm, c.Now) {
 			continue
 		}
@@ -514,11 +512,11 @@ func (w *DecodeTermWindow) Observe(c DecodeTermCycle) {
 			continue
 		}
 		w.lastAt[rm.PodName] = c.Now
+		// Every quiet row the switch admits reads the step law: its AvgITL is
+		// a step, which is what the law is in. With the switch off a row that
+		// speculates is no reading of any kind, as before.
 		w.law.add(c.Now, prompt, itl, ttft, 1+max(rm.SpecAcceptedPerStep, 0))
 		speculating := rm.SpecAcceptedPerStep > 0
-		if speculating && !c.SpeculatingHeld {
-			continue
-		}
 		s := decodeSample{at: c.Now, ttft: ttft, itl: itl, prompt: prompt}
 		if !speculating {
 			w.decode = append(w.decode, s)

@@ -63,17 +63,18 @@
         {
           "statistic": "mean",
           "predicted": {
-            "value": 0.20305718869587577,
+            "value": 0.2019945372542147,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.18556373627291203,
-              "hi": 0.2275157593663501
+              "lo": 0.18450108483125097,
+              "hi": 0.22645310792468903
             },
-            "floor": 0.19482697241316538,
+            "floor": 0.19376185176577765,
             "flags": [
               "UnvalidatedTTFT",
               "VPShapeMoved",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -88,12 +89,12 @@
               "outside": "prompt cv 0.65, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 0.20305718869587577,
+              "value": 0.2019945372542147,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.12200812697703642,
-                "hi": 0.337946519651375,
+                "lo": 0.12136962649912082,
+                "hi": 0.33617795701826514,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -102,25 +103,26 @@
               }
             }
           },
-          "bound": 0.2275157593663501,
+          "bound": 0.22645310792468903,
           "measured": 0.15973311976091337,
-          "ratio": 1.2712278392847354,
+          "ratio": 1.2645751711139037,
           "inRegion": false
         },
         {
           "statistic": "p50",
           "predicted": {
-            "value": 0.180277305452371,
+            "value": 0.1791804571801816,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.1651650109728717,
-              "hi": 0.20266806725095515
+              "lo": 0.164066690342942,
+              "hi": 0.201574268416002
             },
-            "floor": 0.17225963309862374,
+            "floor": 0.17115081557904094,
             "flags": [
               "UnvalidatedTTFT",
               "VPShapeMoved",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -136,12 +138,12 @@
               "outside": "p50, measured mean, p90, p95"
             },
             "estimate": {
-              "value": 0.180277305452371,
+              "value": 0.1791804571801816,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.10269837060730556,
-                "hi": 0.316459810111686,
+                "lo": 0.10207353028103915,
+                "hi": 0.31453439639936437,
                 "factor": 1.7554057029951238,
                 "spread": 0.7554057029951238,
                 "wide": true,
@@ -151,7 +153,7 @@
               }
             }
           },
-          "bound": 0.20266806725095515,
+          "bound": 0.201574268416002,
           "measured": 0.15361010830324912,
           "inRegion": false,
           "measuredBucket": {
@@ -164,17 +166,18 @@
         {
           "statistic": "p90",
           "predicted": {
-            "value": 0.35916181812198167,
+            "value": 0.35836066395052046,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.32523123712694935,
-              "hi": 0.4097853682507735
+              "lo": 0.32443228038777616,
+              "hi": 0.40897906941291773
             },
-            "floor": 0.33845158304194894,
+            "floor": 0.33766456102937314,
             "flags": [
               "UnvalidatedTTFT",
               "VPShapeMoved",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -189,12 +192,12 @@
               "outside": "prompt cv 0.65, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 0.35916181812198167,
+              "value": 0.35836066395052046,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.21580452774002198,
-                "hi": 0.5977502555094181,
+                "lo": 0.21532314946177633,
+                "hi": 0.5964169007747822,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -203,9 +206,9 @@
               }
             }
           },
-          "bound": 0.4097853682507735,
+          "bound": 0.40897906941291773,
           "measured": 0.19649819494584841,
-          "ratio": 1.7958090906099082,
+          "ratio": 1.7918033197526022,
           "inRegion": false,
           "measuredBucket": {
             "lo": 0.1,
@@ -216,17 +219,18 @@
         {
           "statistic": "p95",
           "predicted": {
-            "value": 0.4268036877374265,
+            "value": 0.426129259926716,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.38534255514228655,
-              "hi": 0.4873672922965824
+              "lo": 0.3846704851274889,
+              "hi": 0.4866609095399336
             },
-            "floor": 0.40127097378309634,
+            "floor": 0.4006055882138038,
             "flags": [
               "UnvalidatedTTFT",
               "VPShapeMoved",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -241,12 +245,12 @@
               "outside": "prompt cv 0.65, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 0.4268036877374265,
+              "value": 0.426129259926716,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.2564475498856987,
-                "hi": 0.7103260996155271,
+                "lo": 0.25604231589967497,
+                "hi": 0.7092036545898203,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -255,7 +259,7 @@
               }
             }
           },
-          "bound": 0.4873672922965824,
+          "bound": 0.4866609095399336,
           "measured": 0.2515,
           "inRegion": false,
           "measuredBucket": {
@@ -519,17 +523,18 @@
         {
           "statistic": "mean",
           "predicted": {
-            "value": 0.20333781075798907,
+            "value": 0.2022752383339651,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.18577396461701107,
-              "hi": 0.22792261020268884
+              "lo": 0.1847113921929871,
+              "hi": 0.22686003777866487
             },
-            "floor": 0.19482697241316538,
+            "floor": 0.19376185176577765,
             "flags": [
               "UnvalidatedTTFT",
               "VPShapeMoved",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -544,12 +549,12 @@
               "outside": "prompt cv 0.7, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 0.20333781075798907,
+              "value": 0.2022752383339651,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.12217674042237549,
-                "hi": 0.3384135567941507,
+                "lo": 0.12153828742268001,
+                "hi": 0.33664512566948734,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -558,25 +563,26 @@
               }
             }
           },
-          "bound": 0.22792261020268884,
+          "bound": 0.22686003777866487,
           "measured": 0.15648108103198008,
-          "ratio": 1.29944022253037,
+          "ratio": 1.292649801496617,
           "inRegion": false
         },
         {
           "statistic": "p50",
           "predicted": {
-            "value": 0.17740466257675946,
+            "value": 0.17630122378580287,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.16248832485621983,
-              "hi": 0.1996467973322001
+              "lo": 0.161383415012621,
+              "hi": 0.19854640346514435
             },
-            "floor": 0.16879748447508147,
+            "floor": 0.16768196323806817,
             "flags": [
               "UnvalidatedTTFT",
               "VPShapeMoved",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -592,12 +598,12 @@
               "outside": "p50, measured mean, p90, p95"
             },
             "estimate": {
-              "value": 0.17740466257675946,
+              "value": 0.17630122378580287,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.10106191535897742,
-                "hi": 0.31141715642516915,
+                "lo": 0.10043332061926917,
+                "hi": 0.3094801736786179,
                 "factor": 1.7554057029951238,
                 "spread": 0.7554057029951238,
                 "wide": true,
@@ -607,7 +613,7 @@
               }
             }
           },
-          "bound": 0.1996467973322001,
+          "bound": 0.19854640346514435,
           "measured": 0.15235690235690236,
           "inRegion": false,
           "measuredBucket": {
@@ -620,17 +626,18 @@
         {
           "statistic": "p90",
           "predicted": {
-            "value": 0.3706088579173681,
+            "value": 0.36982826629370175,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.33550240736085113,
-              "hi": 0.42300969663641474
+              "lo": 0.3347240254353708,
+              "hi": 0.4222239667503179
             },
-            "floor": 0.34922338341602316,
+            "floor": 0.34845721871310603,
             "flags": [
               "UnvalidatedTTFT",
               "VPShapeMoved",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -645,12 +652,12 @@
               "outside": "prompt cv 0.7, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 0.3706088579173681,
+              "value": 0.36982826629370175,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.22268255010326107,
-                "hi": 0.6168014759267142,
+                "lo": 0.22221352695490984,
+                "hi": 0.6155023432824513,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -659,9 +666,9 @@
               }
             }
           },
-          "bound": 0.42300969663641474,
+          "bound": 0.4222239667503179,
           "measured": 0.19424242424242427,
-          "ratio": 1.8530442895868404,
+          "ratio": 1.8491413314685086,
           "inRegion": false,
           "measuredBucket": {
             "lo": 0.1,
@@ -672,17 +679,18 @@
         {
           "statistic": "p95",
           "predicted": {
-            "value": 0.4454123937719717,
+            "value": 0.44477200732019984,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.4020173470944672,
-              "hi": 0.5079542581609225
+              "lo": 0.4013792826852239,
+              "hi": 0.5072813154293224
             },
-            "floor": 0.41872672787032555,
+            "floor": 0.41809514167121065,
             "flags": [
               "UnvalidatedTTFT",
               "VPShapeMoved",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -697,12 +705,12 @@
               "outside": "prompt cv 0.7, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 0.4454123937719717,
+              "value": 0.44477200732019984,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.2676287022660835,
-                "hi": 0.7412964261524956,
+                "lo": 0.26724392223429067,
+                "hi": 0.7402306358990299,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -711,9 +719,9 @@
               }
             }
           },
-          "bound": 0.5079542581609225,
+          "bound": 0.5072813154293224,
           "measured": 0.19947811447811448,
-          "ratio": 2.2270619688598585,
+          "ratio": 2.223860036600999,
           "inRegion": false,
           "measuredBucket": {
             "lo": 0.1,
@@ -976,17 +984,18 @@
         {
           "statistic": "mean",
           "predicted": {
-            "value": 0.25865292237498905,
+            "value": 0.25769818377396775,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.2360208373895742,
-              "hi": 0.2899890778501365
+              "lo": 0.2350660987885529,
+              "hi": 0.28903433924911515
             },
-            "floor": 0.25092030369321683,
+            "floor": 0.24996379589973167,
             "flags": [
               "UnvalidatedTTFT",
               "VPShapeMoved",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -1001,12 +1010,12 @@
               "outside": "prompt cv 0.45, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 0.25865292237498905,
+              "value": 0.25769818377396775,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.15541315625803387,
-                "hi": 0.4304740722339183,
+                "lo": 0.1548394958561963,
+                "hi": 0.4288851081127061,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -1015,25 +1024,26 @@
               }
             }
           },
-          "bound": 0.2899890778501365,
+          "bound": 0.28903433924911515,
           "measured": 0.28878969641179236,
-          "ratio": 0.8956445662319249,
+          "ratio": 0.8923385667004876,
           "inRegion": false
         },
         {
           "statistic": "p50",
           "predicted": {
-            "value": 0.2419441462705107,
+            "value": 0.24096984705538232,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.22133546088675887,
-              "hi": 0.2712629090584753
+              "lo": 0.22035974543624715,
+              "hi": 0.27029191101654426
             },
-            "floor": 0.23618804045443456,
+            "floor": 0.23520300675388894,
             "flags": [
               "UnvalidatedTTFT",
               "VPShapeMoved",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -1049,12 +1059,12 @@
               "outside": "p50, measured mean, p90, p95"
             },
             "estimate": {
-              "value": 0.2419441462705107,
+              "value": 0.24096984705538232,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.13782805072223395,
-                "hi": 0.4247101341695409,
+                "lo": 0.13727302277999473,
+                "hi": 0.42299984377088085,
                 "factor": 1.7554057029951238,
                 "spread": 0.7554057029951238,
                 "wide": true,
@@ -1064,7 +1074,7 @@
               }
             }
           },
-          "bound": 0.2712629090584753,
+          "bound": 0.27029191101654426,
           "measured": 0.3047945205479452,
           "inRegion": false,
           "measuredBucket": {
@@ -1077,17 +1087,18 @@
         {
           "statistic": "p90",
           "predicted": {
-            "value": 0.40324245913595236,
+            "value": 0.40253268161441474,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.3653404172351782,
-              "hi": 0.4591284216569074
+              "lo": 0.36463243103707876,
+              "hi": 0.45841337046914393
             },
-            "floor": 0.3841372495775074,
+            "floor": 0.38343868818068816,
             "flags": [
               "UnvalidatedTTFT",
               "VPShapeMoved",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -1102,12 +1113,12 @@
               "outside": "prompt cv 0.45, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 0.40324245913595236,
+              "value": 0.40253268161441474,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.24229064468374056,
-                "hi": 0.6711133278061814,
+                "lo": 0.2418641706124241,
+                "hi": 0.6699320505282336,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -1116,7 +1127,7 @@
               }
             }
           },
-          "bound": 0.4591284216569074,
+          "bound": 0.45841337046914393,
           "measured": 0.38863013698630144,
           "inRegion": false,
           "measuredBucket": {
@@ -1128,17 +1139,18 @@
         {
           "statistic": "p95",
           "predicted": {
-            "value": 0.4610052992286197,
+            "value": 0.4603746192915169,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.4165863816027634,
-              "hi": 0.5270616815046304
+              "lo": 0.41596129523996767,
+              "hi": 0.5264181778957295
             },
-            "floor": 0.43584402902419156,
+            "floor": 0.4352455868528427,
             "flags": [
               "UnvalidatedTTFT",
               "VPShapeMoved",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -1153,12 +1165,12 @@
               "outside": "prompt cv 0.45, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 0.4610052992286197,
+              "value": 0.4603746192915169,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.2769977928218727,
-                "hi": 0.7672475789492552,
+                "lo": 0.2766188450075052,
+                "hi": 0.7661979431736065,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -1167,7 +1179,7 @@
               }
             }
           },
-          "bound": 0.5270616815046304,
+          "bound": 0.5264181778957295,
           "inRegion": false,
           "unscored": "fewRequests"
         }
@@ -1421,17 +1433,18 @@
         {
           "statistic": "mean",
           "predicted": {
-            "value": 0.3739526974070155,
+            "value": 0.3732032617159485,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.33897804776104995,
-              "hi": 0.42298884005055154
+              "lo": 0.33822861206998295,
+              "hi": 0.42223940435948454
             },
-            "floor": 0.35649334204126126,
+            "floor": 0.3557412540732433,
             "flags": [
               "UnvalidatedTTFT",
               "VPShapeMoved",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -1446,12 +1459,12 @@
               "outside": "prompt cv 0.35, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 0.3739526974070155,
+              "value": 0.3732032617159485,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.22469171607105531,
-                "hi": 0.6223666023083843,
+                "lo": 0.2242414131512519,
+                "hi": 0.6211193222434664,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -1460,25 +1473,26 @@
               }
             }
           },
-          "bound": 0.42298884005055154,
+          "bound": 0.42223940435948454,
           "measured": 0.2924626517905444,
-          "ratio": 1.2786340242679346,
+          "ratio": 1.2760715237692257,
           "inRegion": false
         },
         {
           "statistic": "p50",
           "predicted": {
-            "value": 0.35365825248133526,
+            "value": 0.35289323554673363,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.32194106231219277,
-              "hi": 0.3992490835112932
+              "lo": 0.3211803010827855,
+              "hi": 0.39849762702805513
             },
-            "floor": 0.3432550949639033,
+            "floor": 0.34247737393464744,
             "flags": [
               "UnvalidatedTTFT",
               "VPShapeMoved",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -1494,12 +1508,12 @@
               "outside": "p50, measured mean, p90, p95"
             },
             "estimate": {
-              "value": 0.35365825248133526,
+              "value": 0.35289323554673363,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.2014681004384988,
-                "hi": 0.6208137133170253,
+                "lo": 0.20103229409851922,
+                "hi": 0.6194707982271378,
                 "factor": 1.7554057029951238,
                 "spread": 0.7554057029951238,
                 "wide": true,
@@ -1509,7 +1523,7 @@
               }
             }
           },
-          "bound": 0.3992490835112932,
+          "bound": 0.39849762702805513,
           "measured": 0.30487804878048785,
           "inRegion": false,
           "measuredBucket": {
@@ -1522,17 +1536,18 @@
         {
           "statistic": "p90",
           "predicted": {
-            "value": 0.5481413616248952,
+            "value": 0.5476643700986895,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.49336894931804093,
-              "hi": 0.632912838831262
+              "lo": 0.49289610325226085,
+              "hi": 0.6324212633556038
             },
-            "floor": 0.5088993654373237,
+            "floor": 0.5084423794497951,
             "flags": [
               "UnvalidatedTTFT",
               "VPShapeMoved",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -1547,12 +1562,12 @@
               "outside": "prompt cv 0.35, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 0.5481413616248952,
+              "value": 0.5476643700986895,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.32935401735843195,
-                "hi": 0.9122674583835678,
+                "lo": 0.329067414145465,
+                "hi": 0.911473605049836,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -1561,9 +1576,9 @@
               }
             }
           },
-          "bound": 0.632912838831262,
+          "bound": 0.6324212633556038,
           "measured": 0.38878048780487806,
-          "ratio": 1.370353404062238,
+          "ratio": 1.3691609252467236,
           "inRegion": false,
           "measuredBucket": {
             "lo": 0.2,
@@ -1574,17 +1589,18 @@
         {
           "statistic": "p95",
           "predicted": {
-            "value": 0.6203234788588579,
+            "value": 0.6199373134144168,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.5552506383132896,
-              "hi": 0.720804992635136
+              "lo": 0.5548442706922225,
+              "hi": 0.7203532222323062
             },
-            "floor": 0.5644329935112451,
+            "floor": 0.5640835366309208,
             "flags": [
               "UnvalidatedTTFT",
               "VPShapeMoved",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -1599,12 +1615,12 @@
               "outside": "prompt cv 0.35, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 0.6203234788588579,
+              "value": 0.6199373134144168,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.3727250744557644,
-                "hi": 1.0323996017317174,
+                "lo": 0.37249304463755356,
+                "hi": 1.031756909548315,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -1613,7 +1629,7 @@
               }
             }
           },
-          "bound": 0.720804992635136,
+          "bound": 0.7203532222323062,
           "inRegion": false,
           "unscored": "fewRequests"
         }
@@ -1867,17 +1883,18 @@
         {
           "statistic": "mean",
           "predicted": {
-            "value": 0.37212620813395925,
+            "value": 0.3713765112143771,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.33761487607833696,
-              "hi": 0.4203311055593888
+              "lo": 0.3368651791587548,
+              "hi": 0.41958140863980664
             },
-            "floor": 0.35649334204126126,
+            "floor": 0.3557412540732433,
             "flags": [
               "UnvalidatedTTFT",
               "VPShapeMoved",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -1892,12 +1909,12 @@
               "outside": "prompt cv 0.35, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 0.37212620813395925,
+              "value": 0.3713765112143771,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.22359425906113384,
-                "hi": 0.619326790238818,
+                "lo": 0.22314379918061383,
+                "hi": 0.6180790754132887,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -1906,25 +1923,26 @@
               }
             }
           },
-          "bound": 0.4203311055593888,
+          "bound": 0.41958140863980664,
           "measured": 0.2856090154126568,
-          "ratio": 1.3029217848613766,
+          "ratio": 1.300296878506446,
           "inRegion": false
         },
         {
           "statistic": "p50",
           "predicted": {
-            "value": 0.35259294606656466,
+            "value": 0.35182662444282276,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.3211075756085138,
-              "hi": 0.39751860429891483
+              "lo": 0.3203452312381031,
+              "hi": 0.39676465683940876
             },
-            "floor": 0.3432550949639033,
+            "floor": 0.34247737393464744,
             "flags": [
               "UnvalidatedTTFT",
               "VPShapeMoved",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -1940,12 +1958,12 @@
               "outside": "p50, measured mean, p90, p95"
             },
             "estimate": {
-              "value": 0.35259294606656466,
+              "value": 0.35182662444282276,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.20086122852680743,
-                "hi": 0.6189436683610997,
+                "lo": 0.2004246789460271,
+                "hi": 0.6175984630124547,
                 "factor": 1.7554057029951238,
                 "spread": 0.7554057029951238,
                 "wide": true,
@@ -1955,7 +1973,7 @@
               }
             }
           },
-          "bound": 0.39751860429891483,
+          "bound": 0.39676465683940876,
           "measured": 0.3047297297297298,
           "inRegion": false,
           "measuredBucket": {
@@ -1968,17 +1986,18 @@
         {
           "statistic": "p90",
           "predicted": {
-            "value": 0.5443315349383073,
+            "value": 0.5438578058690927,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.4905440931464208,
-              "hi": 0.6266638874048914
+              "lo": 0.49007367680631264,
+              "hi": 0.6261778478286425
             },
-            "floor": 0.5088993654373237,
+            "floor": 0.5084423794497951,
             "flags": [
               "UnvalidatedTTFT",
               "VPShapeMoved",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -1993,12 +2012,12 @@
               "outside": "prompt cv 0.35, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 0.5443315349383073,
+              "value": 0.5438578058690927,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.3270648601947626,
-                "hi": 0.9059267930888479,
+                "lo": 0.3267802172486022,
+                "hi": 0.9051383694372306,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -2007,9 +2026,9 @@
               }
             }
           },
-          "bound": 0.6266638874048914,
+          "bound": 0.6261778478286425,
           "measured": 0.38851351351351354,
-          "ratio": 1.3608288373457682,
+          "ratio": 1.3596445146727316,
           "inRegion": false,
           "measuredBucket": {
             "lo": 0.2,
@@ -2020,17 +2039,18 @@
         {
           "statistic": "p95",
           "predicted": {
-            "value": 0.6145228170602116,
+            "value": 0.6141098347625246,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.5514929869018168,
-              "hi": 0.7126734054391147
+              "lo": 0.5510922084926548,
+              "hi": 0.7122308763854778
             },
-            "floor": 0.5644329935112451,
+            "floor": 0.5640835366309208,
             "flags": [
               "UnvalidatedTTFT",
               "VPShapeMoved",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -2045,12 +2065,12 @@
               "outside": "prompt cv 0.35, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 0.6145228170602116,
+              "value": 0.6141098347625246,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.36923971210131923,
-                "hi": 1.022745604849769,
+                "lo": 0.36899156921635623,
+                "hi": 1.022058281583465,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -2059,7 +2079,7 @@
               }
             }
           },
-          "bound": 0.7126734054391147,
+          "bound": 0.7122308763854778,
           "inRegion": false,
           "unscored": "fewRequests"
         }
@@ -2313,17 +2333,18 @@
         {
           "statistic": "mean",
           "predicted": {
-            "value": 0.4456358012338646,
+            "value": 0.445022358605424,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.40374014828064586,
-              "hi": 0.504135026473662
+              "lo": 0.4031267056522052,
+              "hi": 0.5035215838452215
             },
-            "floor": 0.42687536760662426,
+            "floor": 0.42625955952225114,
             "flags": [
               "UnvalidatedTTFT",
               "VPShapeMoved",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -2338,12 +2359,12 @@
               "outside": "prompt cv 0.45, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 0.4456358012338646,
+              "value": 0.445022358605424,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.2677629379764925,
-                "hi": 0.741668241475537,
+                "lo": 0.2673943473021874,
+                "hi": 0.7406472936203109,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -2352,25 +2373,26 @@
               }
             }
           },
-          "bound": 0.504135026473662,
+          "bound": 0.5035215838452215,
           "measured": 0.44559392949153775,
-          "ratio": 1.0000939683859127,
+          "ratio": 0.9987172830501394,
           "inRegion": false
         },
         {
           "statistic": "p50",
           "predicted": {
-            "value": 0.41426107331838113,
+            "value": 0.4136170800159981,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.37643253069718774,
-              "hi": 0.46901823224359207
+              "lo": 0.37578522716523477,
+              "hi": 0.46838183109579434
             },
-            "floor": 0.40041931290566485,
+            "floor": 0.3997522782754885,
             "flags": [
               "UnvalidatedTTFT",
               "VPShapeMoved",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -2386,12 +2408,12 @@
               "outside": "p50, measured mean, p90, p95"
             },
             "estimate": {
-              "value": 0.41426107331838113,
+              "value": 0.4136170800159981,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.2359916414829671,
-                "hi": 0.7271962506319674,
+                "lo": 0.23562477853995387,
+                "hi": 0.7260657811162735,
                 "factor": 1.7554057029951238,
                 "spread": 0.7554057029951238,
                 "wide": true,
@@ -2401,7 +2423,7 @@
               }
             }
           },
-          "bound": 0.46901823224359207,
+          "bound": 0.46838183109579434,
           "measured": 0.4769230769230769,
           "inRegion": false,
           "measuredBucket": {
@@ -2414,17 +2436,18 @@
         {
           "statistic": "p90",
           "predicted": {
-            "value": 0.7107655845732314,
+            "value": 0.7105833307911357,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.6400915664596455,
-              "hi": 0.8173694251677917
+              "lo": 0.639914087773201,
+              "hi": 0.817173823824029
             },
-            "floor": 0.6661050603079925,
+            "floor": 0.6659524698480602,
             "flags": [
               "UnvalidatedTTFT",
               "VPShapeMoved",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -2439,12 +2462,12 @@
               "outside": "prompt cv 0.45, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 0.7107655845732314,
+              "value": 0.7105833307911357,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.4270677549042599,
-                "hi": 1.1829217036696678,
+                "lo": 0.4269582466286318,
+                "hi": 1.1826183800998493,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -2453,7 +2476,7 @@
               }
             }
           },
-          "bound": 0.8173694251677917,
+          "bound": 0.817173823824029,
           "measured": 0.5958974358974358,
           "inRegion": false,
           "measuredBucket": {
@@ -2465,17 +2488,18 @@
         {
           "statistic": "p95",
           "predicted": {
-            "value": 0.8172049959814008,
+            "value": 0.8171566256321412,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.7340993851567568,
-              "hi": 0.9436414244318618
+              "lo": 0.7340639026412095,
+              "hi": 0.9435641835461872
             },
-            "floor": 0.7589595907545306,
+            "floor": 0.7589867934236465,
             "flags": [
               "UnvalidatedTTFT",
               "VPShapeMoved",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -2490,12 +2514,12 @@
               "outside": "prompt cv 0.45, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 0.8172049959814008,
+              "value": 0.8171566256321412,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.49102251221107535,
-                "hi": 1.3600679986132378,
+                "lo": 0.49099344859726146,
+                "hi": 1.359987496212453,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -2504,7 +2528,7 @@
               }
             }
           },
-          "bound": 0.9436414244318618,
+          "bound": 0.9435641835461872,
           "inRegion": false,
           "unscored": "fewRequests"
         }
@@ -2758,17 +2782,18 @@
         {
           "statistic": "mean",
           "predicted": {
-            "value": 0.5402892768108065,
+            "value": 0.5398420093324907,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.48806898962310463,
-              "hi": 0.6137252262001754
+              "lo": 0.4876217221447889,
+              "hi": 0.6132779587218598
             },
-            "floor": 0.5124442339552326,
+            "floor": 0.5119941118546875,
             "flags": [
               "UnvalidatedTTFT",
               "VPShapeMoved",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -2783,12 +2808,12 @@
               "outside": "prompt cv 0.35, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 0.5402892768108065,
+              "value": 0.5398420093324907,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.32463604520888817,
-                "hi": 0.8991992939321085,
+                "lo": 0.3243673018679726,
+                "hi": 0.8984549101029969,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -2797,25 +2822,26 @@
               }
             }
           },
-          "bound": 0.6137252262001754,
+          "bound": 0.6132779587218598,
           "measured": 0.4571019186429141,
-          "ratio": 1.1819886436155564,
+          "ratio": 1.181010158380483,
           "inRegion": false
         },
         {
           "statistic": "p50",
           "predicted": {
-            "value": 0.5094037911845014,
+            "value": 0.5089347320244452,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.462273826554299,
-              "hi": 0.5775577368003989
+              "lo": 0.4618113540673153,
+              "hi": 0.5771100623726637
             },
-            "floor": 0.4928863038192009,
+            "floor": 0.4923983119298587,
             "flags": [
               "UnvalidatedTTFT",
               "VPShapeMoved",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -2831,12 +2857,12 @@
               "outside": "p50, measured mean, p90, p95"
             },
             "estimate": {
-              "value": 0.5094037911845014,
+              "value": 0.5089347320244452,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.2901914869681362,
-                "hi": 0.8942103201726109,
+                "lo": 0.28992427856197917,
+                "hi": 0.8933869310480061,
                 "factor": 1.7554057029951238,
                 "spread": 0.7554057029951238,
                 "wide": true,
@@ -2846,7 +2872,7 @@
               }
             }
           },
-          "bound": 0.5775577368003989,
+          "bound": 0.5771100623726637,
           "measured": 0.46216216216216216,
           "inRegion": false,
           "measuredBucket": {
@@ -2859,17 +2885,18 @@
         {
           "statistic": "p90",
           "predicted": {
-            "value": 0.7999250356003107,
+            "value": 0.7998760349609921,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.7178515527823264,
-              "hi": 0.9280232635293645
+              "lo": 0.7178096815660768,
+              "hi": 0.9279500958180313
             },
-            "floor": 0.7376059446011025,
+            "floor": 0.7375918004577362,
             "flags": [
               "UnvalidatedTTFT",
               "VPShapeMoved",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -2884,12 +2911,12 @@
               "outside": "prompt cv 0.35, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 0.7999250356003107,
+              "value": 0.7998760349609921,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.4806397446081423,
-                "hi": 1.3313090932624434,
+                "lo": 0.48061030228077467,
+                "hi": 1.3312275418747543,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -2898,9 +2925,9 @@
               }
             }
           },
-          "bound": 0.9280232635293645,
+          "bound": 0.9279500958180313,
           "measured": 0.5983783783783783,
-          "ratio": 1.3332083926671845,
+          "ratio": 1.333126724934987,
           "inRegion": false,
           "measuredBucket": {
             "lo": 0.4,
@@ -2911,17 +2938,18 @@
         {
           "statistic": "p95",
           "predicted": {
-            "value": 0.9095481332448107,
+            "value": 0.9096305199856127,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.8112125938642463,
-              "hi": 1.0599723264738579
+              "lo": 0.8113103301046272,
+              "hi": 1.0599543755794372
             },
-            "floor": 0.8196502524103872,
+            "floor": 0.8197949696898368,
             "flags": [
               "UnvalidatedTTFT",
               "VPShapeMoved",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -2936,12 +2964,12 @@
               "outside": "prompt cv 0.35, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 0.9095481332448107,
+              "value": 0.9096305199856127,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.5465074388420962,
-                "hi": 1.5137539727581777,
+                "lo": 0.5465569414083316,
+                "hi": 1.5138910883781578,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -2950,7 +2978,7 @@
               }
             }
           },
-          "bound": 1.0599723264738579,
+          "bound": 1.0599543755794372,
           "inRegion": false,
           "unscored": "fewRequests"
         }
@@ -3204,17 +3232,18 @@
         {
           "statistic": "mean",
           "predicted": {
-            "value": 0.5349001360634762,
+            "value": 0.5344523478111861,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.4840540794044042,
-              "hi": 0.605866256618008
+              "lo": 0.48360629115211407,
+              "hi": 0.6054184683657179
             },
-            "floor": 0.5124442339552326,
+            "floor": 0.5119941118546875,
             "flags": [
               "UnvalidatedTTFT",
               "VPShapeMoved",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -3229,12 +3258,12 @@
               "outside": "prompt cv 0.35, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 0.5349001360634762,
+              "value": 0.5344523478111861,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.3213979477407794,
-                "hi": 0.8902301883753513,
+                "lo": 0.3211288914897049,
+                "hi": 0.8894849378261138,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -3243,25 +3272,26 @@
               }
             }
           },
-          "bound": 0.605866256618008,
+          "bound": 0.6054184683657179,
           "measured": 0.4312884716497502,
-          "ratio": 1.2402375004771031,
+          "ratio": 1.239199243529086,
           "inRegion": false
         },
         {
           "statistic": "p50",
           "predicted": {
-            "value": 0.5062725386633051,
+            "value": 0.5057998717474127,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.4598274545220146,
-              "hi": 0.5724451503498268
+              "lo": 0.45936057364555183,
+              "hi": 0.5719903957205658
             },
-            "floor": 0.4928863038192009,
+            "floor": 0.4923983119298587,
             "flags": [
               "UnvalidatedTTFT",
               "VPShapeMoved",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -3277,12 +3307,12 @@
               "outside": "p50, measured mean, p90, p95"
             },
             "estimate": {
-              "value": 0.5062725386633051,
+              "value": 0.5057998717474127,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.2884077098527641,
-                "hi": 0.8887137016393851,
+                "lo": 0.2881384462203822,
+                "hi": 0.8878839794396104,
                 "factor": 1.7554057029951238,
                 "spread": 0.7554057029951238,
                 "wide": true,
@@ -3292,7 +3322,7 @@
               }
             }
           },
-          "bound": 0.5724451503498268,
+          "bound": 0.5719903957205658,
           "measured": 0.4597014925373134,
           "inRegion": false,
           "measuredBucket": {
@@ -3305,17 +3335,18 @@
         {
           "statistic": "p90",
           "predicted": {
-            "value": 0.788701868609242,
+            "value": 0.7886628430999768,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.7095380723806501,
-              "hi": 0.9095937498865074
+              "lo": 0.709503693509028,
+              "hi": 0.9095372331637722
             },
-            "floor": 0.7376059446011025,
+            "floor": 0.7375918004577362,
             "flags": [
               "UnvalidatedTTFT",
               "VPShapeMoved",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -3330,12 +3361,12 @@
               "outside": "prompt cv 0.35, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 0.788701868609242,
+              "value": 0.7886628430999768,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.4738962375590929,
-                "hi": 1.3126304626340124,
+                "lo": 0.4738727888483117,
+                "hi": 1.3125655127786615,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -3344,9 +3375,9 @@
               }
             }
           },
-          "bound": 0.9095937498865074,
+          "bound": 0.9095372331637722,
           "measured": 0.5791044776119403,
-          "ratio": 1.3145031143487367,
+          "ratio": 1.3144380718332946,
           "inRegion": false,
           "measuredBucket": {
             "lo": 0.4,
@@ -3357,17 +3388,18 @@
         {
           "statistic": "p95",
           "predicted": {
-            "value": 0.8920065119332298,
+            "value": 0.892058420462958,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.7992918553603271,
-              "hi": 1.0360678081672696
+              "lo": 0.7993613632333062,
+              "hi": 1.0360768433225696
             },
-            "floor": 0.8196502524103872,
+            "floor": 0.8197949696898368,
             "flags": [
               "UnvalidatedTTFT",
               "VPShapeMoved",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -3382,12 +3414,12 @@
               "outside": "prompt cv 0.35, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 0.8920065119332298,
+              "value": 0.892058420462958,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.5359674507032279,
-                "hi": 1.484559587130344,
+                "lo": 0.5359986402539498,
+                "hi": 1.4846459780977093,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -3396,7 +3428,7 @@
               }
             }
           },
-          "bound": 1.0360678081672696,
+          "bound": 1.0360768433225696,
           "inRegion": false,
           "unscored": "fewRequests"
         }
@@ -3650,16 +3682,17 @@
         {
           "statistic": "mean",
           "predicted": {
-            "value": 0.6145218856309629,
+            "value": 0.6142214441871283,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.5556559069812368,
-              "hi": 0.6966825955311851
+              "lo": 0.5553554655374022,
+              "hi": 0.6963821540873505
             },
-            "floor": 0.5885417372347201,
+            "floor": 0.5882389618297167,
             "flags": [
               "UnvalidatedTTFT",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -3674,12 +3707,12 @@
               "outside": "prompt cv 0.3, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 0.6145218856309629,
+              "value": 0.6142214441871283,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.3692391524464812,
-                "hi": 1.0227440546792237,
+                "lo": 0.36905863040703035,
+                "hi": 1.0222440322916637,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -3688,24 +3721,25 @@
               }
             }
           },
-          "bound": 0.6966825955311851,
+          "bound": 0.6963821540873505,
           "measured": 0.6027313297882382,
-          "ratio": 1.0195618765111598,
+          "ratio": 1.0190634098992781,
           "inRegion": false
         },
         {
           "statistic": "p50",
           "predicted": {
-            "value": 0.5866066504717738,
+            "value": 0.5862898786586968,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.532402664172621,
-              "hi": 0.6615713852682931
+              "lo": 0.5320830821811788,
+              "hi": 0.6612715911139591
             },
-            "floor": 0.5718722277358277,
+            "floor": 0.5715371753567435,
             "flags": [
               "UnvalidatedTTFT",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -3721,12 +3755,12 @@
               "outside": "p50, measured mean, p90, p95"
             },
             "estimate": {
-              "value": 0.5866066504717738,
+              "value": 0.5862898786586968,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.33417155331721243,
-                "hi": 1.029732659653019,
+                "lo": 0.33399109827338036,
+                "hi": 1.0291765966057953,
                 "factor": 1.7554057029951238,
                 "spread": 0.7554057029951238,
                 "wide": true,
@@ -3736,7 +3770,7 @@
               }
             }
           },
-          "bound": 0.6615713852682931,
+          "bound": 0.6612715911139591,
           "measured": 0.5164383561643836,
           "inRegion": false,
           "measuredBucket": {
@@ -3749,16 +3783,17 @@
         {
           "statistic": "p90",
           "predicted": {
-            "value": 0.8687358323710271,
+            "value": 0.86884621227026,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.7809174879892049,
-              "hi": 1.0042957702352768
+              "lo": 0.7810320590420666,
+              "hi": 1.004384246329789
             },
-            "floor": 0.8112237418958474,
+            "floor": 0.8113521430226539,
             "flags": [
               "UnvalidatedTTFT",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -3773,12 +3808,12 @@
               "outside": "prompt cv 0.3, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 0.8687358323710271,
+              "value": 0.86884621227026,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.5219851236302401,
-                "hi": 1.4458303738556186,
+                "lo": 0.5220514460532374,
+                "hi": 1.4460140782741857,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -3787,23 +3822,24 @@
               }
             }
           },
-          "bound": 1.0042957702352768,
+          "bound": 1.004384246329789,
           "inRegion": false,
           "unscored": "fewRequests"
         },
         {
           "statistic": "p95",
           "predicted": {
-            "value": 0.9767198939040401,
+            "value": 0.9768898131871918,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.8733110493239914,
-              "hi": 1.1403650935672112
+              "lo": 0.8735044613830026,
+              "hi": 1.1404745919472958
             },
-            "floor": 0.8897535573155684,
+            "floor": 0.890034014795145,
             "flags": [
               "UnvalidatedTTFT",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -3818,12 +3854,12 @@
               "outside": "prompt cv 0.3, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 0.9767198939040401,
+              "value": 0.9768898131871918,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.5868679932081717,
-                "hi": 1.625547418138931,
+                "lo": 0.5869700902262964,
+                "hi": 1.6258302134968872,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -3832,7 +3868,7 @@
               }
             }
           },
-          "bound": 1.1403650935672112,
+          "bound": 1.1404745919472958,
           "inRegion": false,
           "unscored": "fewRequests"
         }
@@ -4080,16 +4116,17 @@
         {
           "statistic": "mean",
           "predicted": {
-            "value": 0.7107718392396212,
+            "value": 0.7106422804124073,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.6415838502395292,
-              "hi": 0.8077521233808601
+              "lo": 0.6414542914123154,
+              "hi": 0.8076225645536461
             },
-            "floor": 0.6766417437138694,
+            "floor": 0.6765095553093913,
             "flags": [
               "UnvalidatedTTFT",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -4104,12 +4141,12 @@
               "outside": "prompt cv 0.3, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 0.7107718392396212,
+              "value": 0.7106422804124073,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.42707151305798985,
-                "hi": 1.182932113262904,
+                "lo": 0.4269936668613433,
+                "hi": 1.182716489501794,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -4118,24 +4155,25 @@
               }
             }
           },
-          "bound": 0.8077521233808601,
+          "bound": 0.8076225645536461,
           "measured": 0.5632544194282914,
-          "ratio": 1.2619019305007166,
+          "ratio": 1.261671912195054,
           "inRegion": false
         },
         {
           "statistic": "p50",
           "predicted": {
-            "value": 0.6766326340708121,
+            "value": 0.6764866375982608,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.6133585603518794,
-              "hi": 0.7645437898922802
+              "lo": 0.6132088672941121,
+              "hi": 0.7644199027343024
             },
-            "floor": 0.6573437962858077,
+            "floor": 0.6571742414939751,
             "flags": [
               "UnvalidatedTTFT",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -4151,12 +4189,12 @@
               "outside": "p50, measured mean, p90, p95"
             },
             "estimate": {
-              "value": 0.6766326340708121,
+              "value": 0.6764866375982608,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.38545655452544214,
-                "hi": 1.1877647846805162,
+                "lo": 0.385373384878504,
+                "hi": 1.1875085016399825,
                 "factor": 1.7554057029951238,
                 "spread": 0.7554057029951238,
                 "wide": true,
@@ -4166,7 +4204,7 @@
               }
             }
           },
-          "bound": 0.7645437898922802,
+          "bound": 0.7644199027343024,
           "measured": 0.5083333333333333,
           "inRegion": false,
           "measuredBucket": {
@@ -4178,16 +4216,17 @@
         {
           "statistic": "p90",
           "predicted": {
-            "value": 1.009808909090349,
+            "value": 1.0101463177364387,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.905794120124324,
-              "hi": 1.1727461569726367
+              "lo": 0.9061388333610301,
+              "hi": 1.173050621353071
             },
-            "floor": 0.934436108893681,
+            "floor": 0.9348030846693868,
             "flags": [
               "UnvalidatedTTFT",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -4202,12 +4241,12 @@
               "outside": "prompt cv 0.3, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 1.009808909090349,
+              "value": 1.0101463177364387,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.6067497259964789,
-                "hi": 1.6806172119872673,
+                "lo": 0.6069524600006264,
+                "hi": 1.6811787586056295,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -4216,23 +4255,24 @@
               }
             }
           },
-          "bound": 1.1727461569726367,
+          "bound": 1.173050621353071,
           "inRegion": false,
           "unscored": "fewRequests"
         },
         {
           "statistic": "p95",
           "predicted": {
-            "value": 1.1389171194869727,
+            "value": 1.1393764226839511,
             "unit": "s",
             "sensitivity": {
-              "lo": 1.0154217806641639,
-              "hi": 1.33540029104975
+              "lo": 1.0158479734411843,
+              "hi": 1.3357194481722736
             },
-            "floor": 1.025348456950824,
+            "floor": 1.025891465230789,
             "flags": [
               "UnvalidatedTTFT",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -4247,12 +4287,12 @@
               "outside": "prompt cv 0.3, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 1.1389171194869727,
+              "value": 1.1393764226839511,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.6843251668317294,
-                "hi": 1.8954910149891635,
+                "lo": 0.6846011419062283,
+                "hi": 1.89625542977241,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -4261,7 +4301,7 @@
               }
             }
           },
-          "bound": 1.33540029104975,
+          "bound": 1.3357194481722736,
           "inRegion": false,
           "unscored": "fewRequests"
         }
@@ -4509,16 +4549,17 @@
         {
           "statistic": "mean",
           "predicted": {
-            "value": 0.7080208266123639,
+            "value": 0.7078910685320274,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.6395346470433382,
-              "hi": 0.8037416175408973
+              "lo": 0.6394048889630016,
+              "hi": 0.8036118594605608
             },
-            "floor": 0.6766417437138694,
+            "floor": 0.6765095553093913,
             "flags": [
               "UnvalidatedTTFT",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -4533,12 +4574,12 @@
               "outside": "prompt cv 0.3, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 0.7080208266123639,
+              "value": 0.7078910685320274,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.4254185506580989,
-                "hi": 1.178353624075353,
+                "lo": 0.42534058473902137,
+                "hi": 1.1781376686988012,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -4547,24 +4588,25 @@
               }
             }
           },
-          "bound": 0.8037416175408973,
+          "bound": 0.8036118594605608,
           "measured": 0.5618409130133719,
-          "ratio": 1.260180257815281,
+          "ratio": 1.2599493061751796,
           "inRegion": false
         },
         {
           "statistic": "p50",
           "predicted": {
-            "value": 0.67511119343136,
+            "value": 0.674963335612003,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.6121898506802865,
-              "hi": 0.7622591587092076
+              "lo": 0.6120385950403295,
+              "hi": 0.7621317609968571
             },
-            "floor": 0.6573437962858077,
+            "floor": 0.6571742414939751,
             "flags": [
               "UnvalidatedTTFT",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -4580,12 +4622,12 @@
               "outside": "p50, measured mean, p90, p95"
             },
             "estimate": {
-              "value": 0.67511119343136,
+              "value": 0.674963335612003,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.38458983714104705,
-                "hi": 1.1850940391052533,
+                "lo": 0.38450560714275966,
+                "hi": 1.1848344886459217,
                 "factor": 1.7554057029951238,
                 "spread": 0.7554057029951238,
                 "wide": true,
@@ -4595,7 +4637,7 @@
               }
             }
           },
-          "bound": 0.7622591587092076,
+          "bound": 0.7621317609968571,
           "measured": 0.5088235294117647,
           "inRegion": false,
           "measuredBucket": {
@@ -4607,16 +4649,17 @@
         {
           "statistic": "p90",
           "predicted": {
-            "value": 1.0038686009992803,
+            "value": 1.0042117106701638,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.9014378801719798,
-              "hi": 1.1627608818791255
+              "lo": 0.9017866158066957,
+              "hi": 1.1630761712361122
             },
-            "floor": 0.934436108893681,
+            "floor": 0.9348030846693868,
             "flags": [
               "UnvalidatedTTFT",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -4631,12 +4674,12 @@
               "outside": "prompt cv 0.3, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 1.0038686009992803,
+              "value": 1.0042117106701638,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.6031804563315505,
-                "hi": 1.6707308028533348,
+                "lo": 0.6033866158305619,
+                "hi": 1.671301837643477,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -4645,23 +4688,24 @@
               }
             }
           },
-          "bound": 1.1627608818791255,
+          "bound": 1.1630761712361122,
           "inRegion": false,
           "unscored": "fewRequests"
         },
         {
           "statistic": "p95",
           "predicted": {
-            "value": 1.1300791138415163,
+            "value": 1.1304872228209597,
             "unit": "s",
             "sensitivity": {
-              "lo": 1.0092838574089886,
-              "hi": 1.3220185145602292
+              "lo": 1.0097205793366333,
+              "hi": 1.3223545557724337
             },
-            "floor": 1.025348456950824,
+            "floor": 1.025891465230789,
             "flags": [
               "UnvalidatedTTFT",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -4676,12 +4720,12 @@
               "outside": "prompt cv 0.3, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 1.1300791138415163,
+              "value": 1.1304872228209597,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.6790147982506415,
-                "hi": 1.8807819900700085,
+                "lo": 0.6792600129731745,
+                "hi": 1.8814612027101871,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -4690,7 +4734,7 @@
               }
             }
           },
-          "bound": 1.3220185145602292,
+          "bound": 1.3223545557724337,
           "inRegion": false,
           "unscored": "fewRequests"
         }
@@ -4940,16 +4984,17 @@
         {
           "statistic": "mean",
           "predicted": {
-            "value": 2.220355516516372,
+            "value": 2.220232082019063,
             "unit": "s",
             "sensitivity": {
-              "lo": 1.4564203820210024,
+              "lo": 1.4562969475236933,
               "hiRefused": "Saturated"
             },
-            "floor": 0.6766417437138694,
+            "floor": 0.6765095553093913,
             "flags": [
               "UnvalidatedTTFT",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -4964,12 +5009,12 @@
               "outside": "prompt cv 0.3, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 2.220355516516372,
+              "value": 2.220232082019063,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 1.3341138993066095,
-                "hi": 3.695320633633294,
+                "lo": 1.3340397329502358,
+                "hi": 3.6951152025474094,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -4979,22 +5024,23 @@
             }
           },
           "measured": 11.393436724167085,
-          "ratio": 0.1948802253675298,
+          "ratio": 0.19486939154273247,
           "inRegion": false
         },
         {
           "statistic": "p50",
           "predicted": {
-            "value": 1.694190191349717,
+            "value": 1.6941746659503525,
             "unit": "s",
             "sensitivity": {
-              "lo": 1.1443126682984057,
+              "lo": 1.1442585640026857,
               "hiRefused": "Saturated"
             },
-            "floor": 0.6573437962858077,
+            "floor": 0.6571742414939751,
             "flags": [
               "UnvalidatedTTFT",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -5010,12 +5056,12 @@
               "outside": "p50, measured mean, p90, p95"
             },
             "estimate": {
-              "value": 1.694190191349717,
+              "value": 1.6941746659503525,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.9651274280692155,
-                "hi": 2.9739911238536934,
+                "lo": 0.9651185837323547,
+                "hi": 2.9739638704791074,
                 "factor": 1.7554057029951238,
                 "spread": 0.7554057029951238,
                 "wide": true,
@@ -5026,7 +5072,7 @@
             }
           },
           "measured": 11.699766355140188,
-          "ratio": 0.1694190191349717,
+          "ratio": 0.16941746659503526,
           "inRegion": false,
           "measuredBucket": {
             "lo": 10,
@@ -5037,16 +5083,17 @@
         {
           "statistic": "p90",
           "predicted": {
-            "value": 4.7150184904304515,
+            "value": 4.715160774626931,
             "unit": "s",
             "sensitivity": {
-              "lo": 2.9210488654652935,
+              "lo": 2.9211790081288536,
               "hiRefused": "Saturated"
             },
-            "floor": 0.934436108893681,
+            "floor": 0.9348030846693868,
             "flags": [
               "UnvalidatedTTFT",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -5061,12 +5108,12 @@
               "outside": "prompt cv 0.3, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 4.7150184904304515,
+              "value": 4.715160774626931,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 2.8330470759206237,
-                "hi": 7.8471690619107575,
+                "lo": 2.833132568231545,
+                "hi": 7.847405864406204,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -5076,7 +5123,7 @@
             }
           },
           "measured": 17.71590909090909,
-          "ratio": 0.31433456602869675,
+          "ratio": 0.31434405164179535,
           "inRegion": false,
           "measuredBucket": {
             "lo": 15,
@@ -5087,16 +5134,17 @@
         {
           "statistic": "p95",
           "predicted": {
-            "value": 5.904206769349443,
+            "value": 5.904233653833193,
             "unit": "s",
             "sensitivity": {
-              "lo": 3.5844614127056054,
+              "lo": 3.584538064096943,
               "hiRefused": "Saturated"
             },
-            "floor": 1.025348456950824,
+            "floor": 1.025891465230789,
             "flags": [
               "UnvalidatedTTFT",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -5111,12 +5159,12 @@
               "outside": "prompt cv 0.3, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 5.904206769349443,
+              "value": 5.904233653833193,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 3.5475779697332914,
-                "hi": 9.826325981456174,
+                "lo": 3.547594123436237,
+                "hi": 9.826370725096005,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -5126,7 +5174,7 @@
             }
           },
           "measured": 18.857954545454543,
-          "ratio": 0.3936137846232962,
+          "ratio": 0.3936155769222129,
           "inRegion": false,
           "measuredBucket": {
             "lo": 15,
@@ -5782,16 +5830,17 @@
         {
           "statistic": "mean",
           "predicted": {
-            "value": 1.1324990419525367,
+            "value": 1.132370853215013,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.8978575658267314,
-              "hi": 1.7047930369486866
+              "lo": 0.8977293770892076,
+              "hi": 1.7046648482111626
             },
-            "floor": 0.6766417437138694,
+            "floor": 0.6765095553093913,
             "flags": [
               "UnvalidatedTTFT",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -5806,12 +5855,12 @@
               "outside": "prompt cv 0.3, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 1.1324990419525367,
+              "value": 1.132370853215013,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.6804688265376522,
-                "hi": 1.8848094578399415,
+                "lo": 0.680391803567595,
+                "hi": 1.8845961143085803,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -5820,24 +5869,25 @@
               }
             }
           },
-          "bound": 5.196305386206406,
+          "bound": 5.196177197468883,
           "measured": 10.679724569931018,
-          "ratio": 0.10604197088950316,
+          "ratio": 0.10602996788917442,
           "inRegion": false
         },
         {
           "statistic": "p50",
           "predicted": {
-            "value": 0.9281550564020347,
+            "value": 0.9281464876210322,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.7538384784627788,
-              "hi": 1.3387154141232929
+              "lo": 0.7538139108016767,
+              "hi": 1.3386240332985737
             },
-            "floor": 0.6573437962858077,
+            "floor": 0.6571742414939751,
             "flags": [
               "UnvalidatedTTFT",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -5853,12 +5903,12 @@
               "outside": "p50, measured mean, p90, p95"
             },
             "estimate": {
-              "value": 0.9281550564020347,
+              "value": 0.9281464876210322,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.5287410510393066,
-                "hi": 1.6292886792718924,
+                "lo": 0.5287361696714337,
+                "hi": 1.629273637584853,
                 "factor": 1.7554057029951238,
                 "spread": 0.7554057029951238,
                 "wide": true,
@@ -5868,9 +5918,9 @@
               }
             }
           },
-          "bound": 4.8302277633810125,
+          "bound": 4.830136382556294,
           "measured": 11.086387434554974,
-          "ratio": 0.09281550564020347,
+          "ratio": 0.09281464876210323,
           "inRegion": false,
           "measuredBucket": {
             "lo": 10,
@@ -5881,16 +5931,17 @@
         {
           "statistic": "p90",
           "predicted": {
-            "value": 2.045842689131635,
+            "value": 2.045968824227236,
             "unit": "s",
             "sensitivity": {
-              "lo": 1.5793332279897045,
-              "hi": 3.4371230553391108
+              "lo": 1.5794604801505623,
+              "hi": 3.437263371234647
             },
-            "floor": 0.934436108893681,
+            "floor": 0.9348030846693868,
             "flags": [
               "UnvalidatedTTFT",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -5905,12 +5956,12 @@
               "outside": "prompt cv 0.3, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 2.045842689131635,
+              "value": 2.045968824227236,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 1.2292568226405465,
-                "hi": 3.4048802752891083,
+                "lo": 1.2293326116675651,
+                "hi": 3.40509020095999,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -5919,9 +5970,9 @@
               }
             }
           },
-          "bound": 6.928635404596831,
+          "bound": 6.928775720492367,
           "measured": 17.5625,
-          "ratio": 0.13638951260877566,
+          "ratio": 0.13639792161514908,
           "inRegion": false,
           "measuredBucket": {
             "lo": 15,
@@ -5932,16 +5983,17 @@
         {
           "statistic": "p95",
           "predicted": {
-            "value": 2.442129720949927,
+            "value": 2.442284014769145,
             "unit": "s",
             "sensitivity": {
-              "lo": 1.8752905128804613,
-              "hi": 4.324722825918251
+              "lo": 1.8754732927491036,
+              "hi": 4.32482807145507
             },
-            "floor": 1.025348456950824,
+            "floor": 1.025891465230789,
             "flags": [
               "UnvalidatedTTFT",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -5956,12 +6008,12 @@
               "outside": "prompt cv 0.3, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 2.442129720949927,
+              "value": 2.442284014769145,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 1.4673682571973132,
-                "hi": 4.064417738828737,
+                "lo": 1.4674609655619264,
+                "hi": 4.064674528847072,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -5970,9 +6022,9 @@
               }
             }
           },
-          "bound": 7.81623517517597,
+          "bound": 7.81634042071279,
           "measured": 18.781249999999996,
-          "ratio": 0.16280864806332845,
+          "ratio": 0.162818934317943,
           "inRegion": false,
           "measuredBucket": {
             "lo": 15,
@@ -6237,16 +6289,17 @@
         {
           "statistic": "mean",
           "predicted": {
-            "value": 0.7066177830722636,
+            "value": 0.706487414302915,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.6384785033869592,
-              "hi": 0.801718087530467
+              "lo": 0.6383481346176103,
+              "hi": 0.8015877187611182
             },
-            "floor": 0.6766417437138694,
+            "floor": 0.6765095553093913,
             "flags": [
               "UnvalidatedTTFT",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -6261,12 +6314,12 @@
               "outside": "prompt cv 0.3, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 0.7066177830722636,
+              "value": 0.706487414302915,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.42457552355083783,
-                "hi": 1.1760185494870488,
+                "lo": 0.4244971906956127,
+                "hi": 1.1758015777454642,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -6275,24 +6328,25 @@
               }
             }
           },
-          "bound": 0.801718087530467,
+          "bound": 0.8015877187611182,
           "measured": 0.5856390279438183,
-          "ratio": 1.2065756367932008,
+          "ratio": 1.2063530273646481,
           "inRegion": false
         },
         {
           "statistic": "p50",
           "predicted": {
-            "value": 0.6743160498083015,
+            "value": 0.6741667550673676,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.6115695772438228,
-              "hi": 0.7610919416916326
+              "lo": 0.6114170329180637,
+              "hi": 0.7609622809490182
             },
-            "floor": 0.6573437962858077,
+            "floor": 0.6571742414939751,
             "flags": [
               "UnvalidatedTTFT",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -6308,12 +6362,12 @@
               "outside": "p50, measured mean, p90, p95"
             },
             "estimate": {
-              "value": 0.6743160498083015,
+              "value": 0.6741667550673676,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.38413686856420937,
-                "hi": 1.1836982394546365,
+                "lo": 0.3840518199964172,
+                "hi": 1.1834361666149738,
                 "factor": 1.7554057029951238,
                 "spread": 0.7554057029951238,
                 "wide": true,
@@ -6323,7 +6377,7 @@
               }
             }
           },
-          "bound": 0.7610919416916326,
+          "bound": 0.7609622809490182,
           "measured": 0.5145161290322581,
           "inRegion": false,
           "measuredBucket": {
@@ -6335,16 +6389,17 @@
         {
           "statistic": "p90",
           "predicted": {
-            "value": 1.0008762986682826,
+            "value": 1.0012215981103003,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.8992303935379392,
-              "hi": 1.157761136740429
+              "lo": 0.8995805255367908,
+              "hi": 1.1580811413514078
             },
-            "floor": 0.934436108893681,
+            "floor": 0.9348030846693868,
             "flags": [
               "UnvalidatedTTFT",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -6359,12 +6414,12 @@
               "outside": "prompt cv 0.3, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 1.0008762986682826,
+              "value": 1.0012215981103003,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.6013825135692243,
-                "hi": 1.6657507370649725,
+                "lo": 0.6015899888053259,
+                "hi": 1.6663254162743957,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -6373,23 +6428,24 @@
               }
             }
           },
-          "bound": 1.157761136740429,
+          "bound": 1.1580811413514078,
           "inRegion": false,
           "unscored": "fewRequests"
         },
         {
           "statistic": "p95",
           "predicted": {
-            "value": 1.1258561826478435,
+            "value": 1.1262705123312917,
             "unit": "s",
             "sensitivity": {
-              "lo": 1.0061696948036873,
-              "hi": 1.315240627073402
+              "lo": 1.0066111846945598,
+              "hi": 1.3155850662975732
             },
-            "floor": 1.025348456950824,
+            "floor": 1.025891465230789,
             "flags": [
               "UnvalidatedTTFT",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -6404,12 +6460,12 @@
               "outside": "prompt cv 0.3, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 1.1258561826478435,
+              "value": 1.1262705123312917,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.6764774247717611,
-                "hi": 1.8737537981168222,
+                "lo": 0.6767263772415218,
+                "hi": 1.8744433638269007,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -6418,7 +6474,7 @@
               }
             }
           },
-          "bound": 1.315240627073402,
+          "bound": 1.3155850662975732,
           "inRegion": false,
           "unscored": "fewRequests"
         }
@@ -6666,16 +6722,17 @@
         {
           "statistic": "mean",
           "predicted": {
-            "value": 0.7047765646128992,
+            "value": 0.7046461585253394,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.637106090895993,
-              "hi": 0.7990405101932457
+              "lo": 0.6369756848084331,
+              "hi": 0.7989101041056859
             },
-            "floor": 0.6766417437138694,
+            "floor": 0.6765095553093913,
             "flags": [
               "UnvalidatedTTFT",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -6690,12 +6747,12 @@
               "outside": "prompt cv 0.3, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 0.7047765646128992,
+              "value": 0.7046461585253394,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.4234692164211796,
-                "hi": 1.172954223745831,
+                "lo": 0.423390861143084,
+                "hi": 1.1727371898958343,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -6704,24 +6761,25 @@
               }
             }
           },
-          "bound": 0.7990405101932457,
+          "bound": 0.7989101041056859,
           "measured": 0.5885588761385477,
-          "ratio": 1.1974614489494058,
+          "ratio": 1.1972398804830267,
           "inRegion": false
         },
         {
           "statistic": "p50",
           "predicted": {
-            "value": 0.673296445639196,
+            "value": 0.6731459920924061,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.6107868644614832,
-              "hi": 0.7595750019528786
+              "lo": 0.6106333622288668,
+              "hi": 0.7594430544527545
             },
-            "floor": 0.6573437962858077,
+            "floor": 0.6571742414939751,
             "flags": [
               "UnvalidatedTTFT",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -6737,12 +6795,12 @@
               "outside": "p50, measured mean, p90, p95"
             },
             "estimate": {
-              "value": 0.673296445639196,
+              "value": 0.6731459920924061,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.38355603179959946,
-                "hi": 1.181908420481391,
+                "lo": 0.3834703230961737,
+                "hi": 1.1816443134673202,
                 "factor": 1.7554057029951238,
                 "spread": 0.7554057029951238,
                 "wide": true,
@@ -6752,7 +6810,7 @@
               }
             }
           },
-          "bound": 0.7595750019528786,
+          "bound": 0.7594430544527545,
           "measured": 0.5160714285714286,
           "inRegion": false,
           "measuredBucket": {
@@ -6764,16 +6822,17 @@
         {
           "statistic": "p90",
           "predicted": {
-            "value": 0.9968743728496791,
+            "value": 0.9972232815827154,
             "unit": "s",
             "sensitivity": {
-              "lo": 0.8962904625817413,
-              "hi": 1.1510405406358217
+              "lo": 0.8966431767733825,
+              "hi": 1.1513675284121556
             },
-            "floor": 0.934436108893681,
+            "floor": 0.9348030846693868,
             "flags": [
               "UnvalidatedTTFT",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -6788,12 +6847,12 @@
               "outside": "prompt cv 0.3, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 0.9968743728496791,
+              "value": 0.9972232815827154,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.5989779324925103,
-                "hi": 1.6590903626601754,
+                "lo": 0.5991875763927194,
+                "hi": 1.6596710487849213,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -6802,23 +6861,24 @@
               }
             }
           },
-          "bound": 1.1510405406358217,
+          "bound": 1.1513675284121556,
           "inRegion": false,
           "unscored": "fewRequests"
         },
         {
           "statistic": "p95",
           "predicted": {
-            "value": 1.1201450613811224,
+            "value": 1.1205687330420246,
             "unit": "s",
             "sensitivity": {
-              "lo": 1.001976695740851,
-              "hi": 1.3060084790103976
+              "lo": 1.0024254802422492,
+              "hi": 1.3063656334180345
             },
-            "floor": 1.025348456950824,
+            "floor": 1.025891465230789,
             "flags": [
               "UnvalidatedTTFT",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "SpreadBeyondProcessorSharing",
               "FlowControlInferredOff",
               "BelowFittedBand",
@@ -6833,12 +6893,12 @@
               "outside": "prompt cv 0.3, measured 0.0462 to 0.0721"
             },
             "estimate": {
-              "value": 1.1201450613811224,
+              "value": 1.1205687330420246,
               "unit": "s",
               "source": "model",
               "band": {
-                "lo": 0.6730458633817579,
-                "hi": 1.8642488228544787,
+                "lo": 0.6733004290345768,
+                "hi": 1.8649539363458867,
                 "factor": 1.6642923199213924,
                 "spread": 0.6642923199213924,
                 "coverage": 0.8,
@@ -6847,7 +6907,7 @@
               }
             }
           },
-          "bound": 1.3060084790103976,
+          "bound": 1.3063656334180345,
           "inRegion": false,
           "unscored": "fewRequests"
         }
@@ -7095,9 +7155,9 @@
         "statistic": "mean",
         "all": {
           "steps": 12,
-          "bias": 1.223406568635152,
-          "medianError": 0.22329078796211344,
-          "p90Error": 0.2994402225303701,
+          "bias": 1.2227761354468671,
+          "medianError": 0.22266584107813148,
+          "p90Error": 0.292649801496617,
           "coverage": 1,
           "within": 0.4166666666666667,
           "coverageSteps": 12,
@@ -7157,9 +7217,9 @@
         "statistic": "p90",
         "all": {
           "steps": 5,
-          "bias": 1.3608288373457682,
-          "medianError": 0.36082883734576826,
-          "p90Error": 0.8530442895868404,
+          "bias": 1.3596445146727316,
+          "medianError": 0.3596445146727317,
+          "p90Error": 0.8491413314685086,
           "coverage": 1,
           "within": 0,
           "coverageSteps": 5,
@@ -7190,9 +7250,9 @@
         "statistic": "p95",
         "all": {
           "steps": 1,
-          "bias": 2.2270619688598585,
-          "medianError": 1.2270619688598585,
-          "p90Error": 1.2270619688598585,
+          "bias": 2.223860036600999,
+          "medianError": 1.2238600366009988,
+          "p90Error": 1.2238600366009988,
           "coverage": 1,
           "within": 0,
           "coverageSteps": 1,
@@ -7323,9 +7383,9 @@
             "statistic": "mean",
             "all": {
               "steps": 12,
-              "bias": 1.223406568635152,
-              "medianError": 0.22329078796211344,
-              "p90Error": 0.2994402225303701,
+              "bias": 1.2227761354468671,
+              "medianError": 0.22266584107813148,
+              "p90Error": 0.292649801496617,
               "coverage": 1,
               "within": 0.4166666666666667,
               "coverageSteps": 12,
@@ -7370,9 +7430,9 @@
             "statistic": "p90",
             "all": {
               "steps": 5,
-              "bias": 1.3608288373457682,
-              "medianError": 0.36082883734576826,
-              "p90Error": 0.8530442895868404,
+              "bias": 1.3596445146727316,
+              "medianError": 0.3596445146727317,
+              "p90Error": 0.8491413314685086,
               "coverage": 1,
               "within": 0,
               "coverageSteps": 5,
@@ -7396,9 +7456,9 @@
             "statistic": "p95",
             "all": {
               "steps": 1,
-              "bias": 2.2270619688598585,
-              "medianError": 1.2270619688598585,
-              "p90Error": 1.2270619688598585,
+              "bias": 2.223860036600999,
+              "medianError": 1.2238600366009988,
+              "p90Error": 1.2238600366009988,
               "coverage": 1,
               "within": 0,
               "coverageSteps": 1,

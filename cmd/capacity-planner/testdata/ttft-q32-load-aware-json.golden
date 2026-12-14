@@ -228,13 +228,14 @@
         "transferSecondsPerToken": 0.0000028114833006122766,
         "transferSource": "held by the decode term, not priced",
         "decodeSide": "line",
-        "decodeBaseSeconds": -0.08874498911329295,
-        "decodePerTokenSeconds": 0.000012311228655172654,
+        "decodeBaseSeconds": -0.07776309583738544,
+        "decodePerTokenSeconds": 0.000011516774247549389,
         "routerHopBaseSeconds": 0.004043864258375197,
         "routerHopHeldPromptTokens": 999.0621148232241,
-        "decodeTermSource": "measured",
+        "decodeTermSource": "step law",
         "routerHopSource": "measured",
-        "decodePerStep": 8.627566545897512,
+        "decodePerStep": 8.038585479044933,
+        "decodeStepCount": 8.038585479044933,
         "flowControl": "off, inferred",
         "assumed": [
           "prompt 8000 tokens (--assume-input-tokens)",
@@ -278,12 +279,12 @@
         },
         "ttft": {
           "answer": {
-            "value": 7.422235953873773,
+            "value": 7.418679707347971,
             "unit": "s",
             "basis": {
               "fill": 0,
               "kneeRate": 4.047639831029697,
-              "floor": 0.6666243226893278,
+              "floor": 0.664222400457444,
               "uncapped": 0,
               "boundBy": [],
               "tier": "held"
@@ -293,6 +294,7 @@
               "VPLowerBound",
               "VPScaledToPrompt",
               "AssumedPromptSpread",
+              "DecodeTermStepLaw",
               "FlowControlInferredOff",
               "BelowFittedBand",
               "KVBoundSlots",
@@ -303,16 +305,16 @@
               "HeldLine"
             ],
             "parts": {
-              "independent": 7.422235953873773,
-              "pooled": 7.422235953873773,
+              "independent": 7.418679707347971,
+              "pooled": 7.418679707347971,
               "decodeShare": 3.692747592286678e-42,
               "engineWait": 2.7999856228438675,
               "kvPullWait": 0.000905271875344851,
               "kvPullUtilization": 0.038691564092232504,
-              "ownPrefill": 0.6392774925981248,
+              "ownPrefill": 0.6329218573371387,
               "decodeWait": 4.968600905755698e-43,
               "firstStep": 0,
-              "decodeEngine": 0.022487441120383894,
+              "decodeEngine": 0.0258757916424788,
               "routerHop": 0,
               "prefillUtilization": 0.85,
               "vpMarginApplied": 0.05,
@@ -323,8 +325,8 @@
               "decodeKnee": 18.304829561055996
             },
             "sensitivity": {
-              "lo": 3.6590233696984082,
-              "hi": 7.422235953873773,
+              "lo": 3.6556727277779877,
+              "hi": 7.418679707347971,
               "refused": "Saturated"
             },
             "validation": {

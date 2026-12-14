@@ -240,15 +240,14 @@
         "transferSecondsPerToken": 0.000008500527551544257,
         "transferSource": "held by the decode term, not priced",
         "decodeSide": "line",
-        "decodeTermRefused": "NoStepSpread",
         "routerHopRefused": "NoRouterMean",
-        "decodeBaseSeconds": 0.029096796905759965,
-        "decodeHeldPromptTokens": 998.3320433436534,
-        "decodeFromITLSeconds": 0.0033444760811969575,
+        "decodeBaseSeconds": 0.0038850962183809663,
+        "decodeHeldPromptTokens": 998.5860762177854,
         "routerHopBaseSeconds": 0.02,
-        "decodeTermSource": "assumed",
+        "decodeTermSource": "step law, k the prior",
         "routerHopSource": "assumed",
-        "decodePerStep": 10,
+        "decodePerStep": 7.4,
+        "decodeStepCount": 7.4,
         "flowControl": "off, inferred",
         "fallbackLaw": {
           "refused": "TooFewTimedMinutes",
@@ -259,7 +258,7 @@
           "a 9ms (--assume-a)",
           "f 1.5 on 2 pods (none learned at that count)",
           "prompt cv 0.06 (--assume-prompt-cv)",
-          "decode TTFT 29.1 ms held from a quiet row, slope 10 on ITL above 3.34 ms (no fit: NoStepSpread)",
+          "decode TTFT by the step law: 3.9 ms + 0 ms per 1k whole-prompt tokens + k = 7.40 steps at the priced step time; k is the prior 7.4, read from data on other fleets: no deployment here moved its load enough to read its own",
           "router hop 20 ms (no fit: NoRouterMean); --assume-router-hop supplies one",
           "flow control off (no queue series)",
           "Poisson arrivals"
@@ -299,12 +298,12 @@
         },
         "ttft": {
           "answer": {
-            "value": 0.2720481486888668,
+            "value": 0.2735030602748754,
             "unit": "s",
             "basis": {
               "fill": 0,
               "kneeRate": 39.98456348157624,
-              "floor": 0.09635450460738157,
+              "floor": 0.0833123479514041,
               "uncapped": 0,
               "boundBy": [],
               "tier": "ols"
@@ -314,7 +313,8 @@
               "AssumedVP",
               "AssumedImbalance",
               "AssumedPromptSpread",
-              "DecodeStepSlopeAssumed",
+              "DecodeTermStepLaw",
+              "DecodeStepCountPrior",
               "RouterHopAssumed",
               "FlowControlInferredOff",
               "AssumedPoissonArrivals",
@@ -322,16 +322,16 @@
               "TransferHeld"
             ],
             "parts": {
-              "independent": 0.22363173436739628,
-              "pooled": 0.20097471210578519,
-              "decodeShare": 0.08876699041507867,
+              "independent": 0.22193761054967348,
+              "pooled": 0.2008466728414417,
+              "decodeShare": 0.08796066005911618,
               "engineWait": 0.030472397352032003,
               "kvPullWait": 0.0018868903291533014,
               "kvPullUtilization": 0.18159415629448256,
-              "ownPrefill": 0.0715028641853795,
+              "ownPrefill": 0.05085001134665727,
               "decodeWait": 0.023713236951250004,
               "firstStep": 0,
-              "decodeEngine": 0,
+              "decodeEngine": 0.01863266153269422,
               "routerHop": 0.02,
               "prefillUtilization": 0.5340673128619325,
               "vpMarginApplied": 0,
@@ -342,8 +342,8 @@
               "decodeKnee": 25.122880440662094
             },
             "sensitivity": {
-              "lo": 0.1860210915003835,
-              "hi": 0.5241220330756425
+              "lo": 0.18558706467607883,
+              "hi": 0.5259498790022415
             },
             "validation": {
               "validated": false,

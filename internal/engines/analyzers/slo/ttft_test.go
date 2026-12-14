@@ -1425,7 +1425,7 @@ func TestTTFT_TheFlagListIsTheModels(t *testing.T) {
 	flags := []whatif.Flag{whatif.UnvalidatedTTFT, whatif.AssumedVP, whatif.VPLowerBound, whatif.VPAboveSlopeBound,
 		whatif.AssumedImbalance, whatif.AssumedPromptSpread, whatif.TransferOmitted, whatif.DecodeSideOmitted,
 		whatif.DecodeTTFTUnmeasured, whatif.DecodeEngineMeasured, whatif.DecodeTermOmitted,
-		whatif.DecodeStepSlopeAssumed, whatif.RouterHopAssumed, whatif.RouterRestLearned, whatif.DecodeTermFloored, whatif.DecodeTermPrefixHits,
+		whatif.DecodeStepSlopeAssumed, whatif.DecodeTermStepLaw, whatif.DecodeStepCountPrior, whatif.RouterHopAssumed, whatif.RouterRestLearned, whatif.DecodeTermFloored, whatif.DecodeTermPrefixHits,
 		whatif.VPScaledToPrompt, whatif.VPShapeMoved,
 		whatif.FlowControlInferredOff, whatif.AboveFlowControlOnset, whatif.FlowControlWaitPriced,
 		whatif.HeldByDecodeAdmission, whatif.DecodeOnsetUnchecked, whatif.SpreadBeyondProcessorSharing, whatif.BelowFittedBand, whatif.KVBoundSlots,
