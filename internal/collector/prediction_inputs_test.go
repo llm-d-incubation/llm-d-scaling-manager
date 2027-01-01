@@ -143,7 +143,7 @@ func TestPredictionQueries_FailureCountedUnderItsOwnType(t *testing.T) {
 	// Three of them a TTFT target issues anyway: the computed-token
 	// histogram and the mean queue and prefill time.
 	assert.Equal(t, float64(len(predictionReadReplicaQueries)-3), errorsOfType(t, withTarget, constants.QueryTypeSLOModelInputs))
-	assert.Equal(t, 5.0, errorsOfType(t, withTarget, constants.QueryTypeTTFTInputs))
+	assert.Equal(t, 6.0, errorsOfType(t, withTarget, constants.QueryTypeTTFTInputs))
 }
 
 // collectPredicting is collectParsedCycle that also returns the rows the

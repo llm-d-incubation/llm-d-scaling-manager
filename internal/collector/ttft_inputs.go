@@ -32,8 +32,8 @@ var ttftInputHistograms = []struct {
 
 // ttftInputFigures are the TTFT model's per-pod figures read under
 // extractNonNegative's rule: each query and the value and presence bit it
-// fills. The three means, and the queue minimum, which is not a mean but is
-// read the same way (a zero is a queue that emptied in the minute).
+// fills. The three means, and the two queue minimums, which are not means
+// but are read the same way (a zero is a queue that emptied in the minute).
 var ttftInputFigures = []struct {
 	query string
 	field func(*podMetricData) (*float64, *bool)
@@ -44,6 +44,9 @@ var ttftInputFigures = []struct {
 		return &d.avgKVTransferTime, &d.avgKVTransferTimeKnown
 	}},
 	{registration.QueryQueueMin, func(d *podMetricData) (*float64, *bool) { return &d.queueMin, &d.queueMinKnown }},
+	{registration.QueryCapacityQueueMin, func(d *podMetricData) (*float64, *bool) {
+		return &d.capacityQueueMin, &d.capacityQueueMinKnown
+	}},
 }
 
 // extractTTFTInputs reads the series the TTFT model learns from
@@ -59,6 +62,15 @@ func (c *ReplicaMetricsCollector) extractTTFTInputs(ctx context.Context, modelID
 	}
 	for _, f := range ttftInputFigures {
 		c.extractNonNegative(ctx, modelID, namespace, results[f.query], podData, f.field)
+	}
+	// A failed capacity least is a broken process, not a missing series: the
+	// prefill observation reads the two apart (domain.ReplicaMetrics.
+	// CapacityQueueMinFailed). A query the cycle did not issue has no result
+	// and is neither.
+	if r := results[registration.QueryCapacityQueueMin]; r != nil && r.HasError() {
+		for _, d := range podData {
+			d.capacityQueueMinFailed = true
+		}
 	}
 	c.extractCacheTiers(ctx, modelID, namespace, results, podData)
 	c.extractKVTierSizes(ctx, namespace, results, podData)

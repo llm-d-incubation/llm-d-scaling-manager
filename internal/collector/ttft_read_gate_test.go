@@ -28,7 +28,7 @@ import (
 
 var ttftReadNames = []string{
 	registration.QueryQueueMin, registration.QueryComputedTokensBuckets, registration.QueryAvgKVTransferTime,
-	registration.QueryAvgQueueTime, registration.QueryAvgPrefillTime,
+	registration.QueryAvgQueueTime, registration.QueryAvgPrefillTime, registration.QueryCapacityQueueMin,
 }
 
 var ttftRecordOnlyNames = []string{
@@ -76,7 +76,7 @@ func TestTTFTReadQueries_OncePerNamespaceWithATarget(t *testing.T) {
 }
 
 // The budget: what a target adds to a namespace's replica queries a cycle, by
-// engine. Five on vLLM, and on a mixed namespace two more: SGLang's
+// engine. Six on vLLM, and on a mixed namespace two more: SGLang's
 // variants of the queue minimum and of the mean queue time. Recording adds
 // to the scaling queries, as ever.
 func TestTTFTReadQueries_TheBudget(t *testing.T) {
@@ -94,9 +94,9 @@ func TestTTFTReadQueries_TheBudget(t *testing.T) {
 		ttft    int
 		record  int
 	}{
-		{"vLLM", vllm, 27, 32, 57},
-		{"SGLang", sglang, 27, 32, 57},
-		{"mixed", mixed, 46, 53, 81},
+		{"vLLM", vllm, 27, 33, 58},
+		{"SGLang", sglang, 27, 33, 58},
+		{"mixed", mixed, 46, 54, 82},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.Equal(t, tc.scaling, count(tc.engines, false, false), "scaling")
@@ -146,7 +146,7 @@ func TestTTFTReadQueries_TheNamespacesAreTheCyclesOwn(t *testing.T) {
 	assert.False(t, c.readsTTFTInputs("ns"))
 }
 
-// A failed query of the five is counted once per query sent, not per model
+// A failed query of the six is counted once per query sent, not per model
 // reading it from the memo, under its own type and with no recording on.
 func TestTTFTReadQueries_FailureCountedOnceUnderItsOwnType(t *testing.T) {
 	registry := promclient.NewRegistry()
@@ -156,12 +156,12 @@ func TestTTFTReadQueries_FailureCountedOnceUnderItsOwnType(t *testing.T) {
 	}}
 	c := NewReplicaMetricsCollector(src, nil, nil, nil, nil)
 	askedIn(c, src, map[string]bool{"ns": true}, "ns")
-	assert.Equal(t, 5.0, errorsOfType(t, registry, constants.QueryTypeTTFTInputs))
+	assert.Equal(t, 6.0, errorsOfType(t, registry, constants.QueryTypeTTFTInputs))
 	assert.Zero(t, errorsOfType(t, registry, constants.QueryTypeLearnerRecording))
 }
 
 // A namespace with a target pays no log line: at the shipped verbosity a
-// collection logs the same with the five queries on as with them off, and
+// collection logs the same with the six queries on as with them off, and
 // with each of them failing.
 func TestTTFTReadQueries_AddNoLogLine(t *testing.T) {
 	lines := func(targets map[string]bool, fail bool) int {
@@ -193,11 +193,12 @@ func TestTTFTReadQueries_AddNoLogLine(t *testing.T) {
 	assert.Equal(t, lines(nil, false), lines(target, true), "with the queries failing")
 }
 
-// The five reach the row through the real parse path with no recording on,
+// The six reach the row through the real parse path with no recording on,
 // and the record-only ones do not.
 func TestTTFTInputs_ReachTheRowInANamespaceWithATarget(t *testing.T) {
 	series := map[string]model.Value{
 		registration.QueryQueueMin:              presenceSample(2),
+		registration.QueryCapacityQueueMin:      presenceSample(1),
 		registration.QueryAvgKVTransferTime:     presenceSample(0.03),
 		registration.QueryComputedTokensBuckets: ttftBucketSamples("test-model", map[string]float64{"1000": 1, "+Inf": 2}),
 		registration.QueryAvgPrefillTime:        presenceSample(0.5),
@@ -216,6 +217,8 @@ func TestTTFTInputs_ReachTheRowInANamespaceWithATarget(t *testing.T) {
 	on := rows(map[string]bool{"test-ns": true})
 	assert.True(t, on.QueueMinKnown)
 	assert.Equal(t, 2.0, on.QueueMin)
+	assert.True(t, on.CapacityQueueMinKnown)
+	assert.Equal(t, 1.0, on.CapacityQueueMin)
 	assert.True(t, on.AvgKVTransferTimeKnown)
 	assert.Equal(t, 0.03, on.AvgKVTransferTime)
 	assert.Equal(t, []domain.LengthBucket{{UpperBound: 1000, Rate: 1}, {UpperBound: math.Inf(1), Rate: 2}}, on.ComputedTokensBuckets)
@@ -230,6 +233,7 @@ func TestTTFTInputs_ReachTheRowInANamespaceWithATarget(t *testing.T) {
 
 	off := rows(map[string]bool{"elsewhere": true})
 	assert.False(t, off.QueueMinKnown)
+	assert.False(t, off.CapacityQueueMinKnown)
 	assert.False(t, off.AvgKVTransferTimeKnown)
 	assert.Nil(t, off.ComputedTokensBuckets)
 	assert.False(t, off.AvgPrefillTimeKnown)
@@ -249,6 +253,8 @@ func TestTTFTInputs_AMissingSeriesReadsUnknown(t *testing.T) {
 		t.Helper()
 		assert.False(t, rm.QueueMinKnown, name)
 		assert.Zero(t, rm.QueueMin, name)
+		assert.False(t, rm.CapacityQueueMinKnown, name)
+		assert.Zero(t, rm.CapacityQueueMin, name)
 		assert.False(t, rm.AvgKVTransferTimeKnown, name)
 		assert.Zero(t, rm.AvgKVTransferTime, name)
 		assert.Nil(t, rm.ComputedTokensBuckets, name)
@@ -265,6 +271,7 @@ func TestTTFTInputs_AMissingSeriesReadsUnknown(t *testing.T) {
 
 	nan := collectParsedCycle(t, map[string]model.Value{
 		registration.QueryQueueMin:              presenceSample(math.NaN()),
+		registration.QueryCapacityQueueMin:      presenceSample(math.NaN()),
 		registration.QueryAvgKVTransferTime:     presenceSample(math.NaN()),
 		registration.QueryComputedTokensBuckets: ttftBucketSamples("test-model", map[string]float64{"+Inf": math.NaN()}),
 		registration.QueryAvgQueueTime:          presenceSample(math.NaN()),
@@ -274,7 +281,7 @@ func TestTTFTInputs_AMissingSeriesReadsUnknown(t *testing.T) {
 	check("NaN", nan[0])
 
 	failed := collectParsedCycle(t, nil, map[string]bool{
-		registration.QueryQueueMin: true, registration.QueryAvgKVTransferTime: true,
+		registration.QueryQueueMin: true, registration.QueryCapacityQueueMin: true, registration.QueryAvgKVTransferTime: true,
 		registration.QueryComputedTokensBuckets: true,
 		registration.QueryAvgQueueTime:          true, registration.QueryAvgPrefillTime: true,
 	}, nil, begin)
@@ -293,5 +300,5 @@ func TestTTFTReadQueries_AMixedNamespaceTypesBothVariants(t *testing.T) {
 	assert.Contains(t, got, sglang)
 	assert.True(t, strings.Contains(sglang, registration.QueryQueueMin))
 	assert.Contains(t, got, registration.EngineQuery(inferenceengine.EngineSGLang, registration.QueryAvgQueueTime))
-	assert.Len(t, got, 7, "two engine-specific queries for each engine, and three agnostic")
+	assert.Len(t, got, 8, "two engine-specific queries for each engine, and four agnostic")
 }

@@ -80,3 +80,70 @@ func TestQueueMin_ARankSumIsThePodsBusyMinute(t *testing.T) {
 		})
 	}
 }
+
+// A data-parallel prefill pod's queued minutes, from its ranks' rows to V_P,
+// with the capacity part of the queue (prefill.Cycle.QueueByCapacity): the
+// pod collapse sums the ranks' capacity peaks and least capacity waits and
+// counts the ranks, and the prefill observation reads the pod as queued only
+// when the summed least is above zero. One rank waits for capacity on some
+// sample of each of five minutes at 12000 and 12500 tokens/s.
+//
+//   - Neither rank waited all minute (least 0 and 0): not queued, and V_P is
+//     refused for want of a queue.
+//   - The second rank waited all minute (least 0 and 1): queued, and V_P is
+//     the 24500 peak under a queue, a lower bound.
+//   - One rank's least was not read: the pod's is not known, and the pod
+//     falls back to the capacity peak: queued, as before the least was read.
+func TestCapacityQueueMin_ARankWaitingAllMinuteIsThePodsQueue(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		mins       [2]float64
+		known      [2]bool
+		wantQueued int
+	}{
+		{"no rank waited all minute", [2]float64{0, 0}, [2]bool{true, true}, 0},
+		{"one rank waited all minute", [2]float64{0, 1}, [2]bool{true, true}, 5},
+		{"one rank unread", [2]float64{0, 0}, [2]bool{true, false}, 5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rank := func(rate, peak, least float64, known bool) domain.ReplicaMetrics {
+				return domain.ReplicaMetrics{
+					PodName: "prefill-0", ModelID: "m", Namespace: "ns", VariantName: "prefill", Ready: true,
+					PrefillComputedTokenRate: rate, PrefillComputedTokenRateKnown: true,
+					RequestRate: rate / 4000, RequestRateKnown: true,
+					QueueLength: int(peak), QueueLengthKnown: true,
+					CapacityQueueLength: int(peak), CapacityQueueKnown: true,
+					CapacityQueueMin: least, CapacityQueueMinKnown: known,
+					Metadata: &domain.ReplicaMetricsMetadata{},
+				}
+			}
+			o := prefill.NewObserver()
+			start := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+			var est prefill.Estimate
+			for i := range 5 {
+				pods := collapseToPods([]domain.ReplicaMetrics{
+					rank(12000, 0, tc.mins[0], tc.known[0]),
+					rank(12500, 1, tc.mins[1], tc.known[1]),
+				})
+				if len(pods) != 1 || pods[0].Ranks() != 2 {
+					t.Fatalf("the ranks collapsed to %d pods (%+v), want 1 of 2 ranks", len(pods), pods)
+				}
+				est = o.Observe(prefill.Cycle{Key: "k", Engine: inferenceengine.EngineVLLM, Disaggregated: true,
+					Rows: pods, QueueByCapacity: true, Now: start.Add(time.Duration(i) * time.Minute)})
+			}
+			if est.VPQueuedMinutes != tc.wantQueued {
+				t.Fatalf("queued minutes = %d, want %d", est.VPQueuedMinutes, tc.wantQueued)
+			}
+			if tc.wantQueued == 0 {
+				if est.VPRefused != prefill.NoPrefillCapacity {
+					t.Errorf("V_P = %v from %q (refused %q), want refused %q", est.VP, est.VPSource, est.VPRefused, prefill.NoPrefillCapacity)
+				}
+				return
+			}
+			if est.VPSource != prefill.SourcePeakUnderQueue || est.VP != 24500 || !est.VPLowerBound {
+				t.Errorf("V_P = %v from %q (lower bound %v), want 24500 from the peak under a queue, a lower bound",
+					est.VP, est.VPSource, est.VPLowerBound)
+			}
+		})
+	}
+}

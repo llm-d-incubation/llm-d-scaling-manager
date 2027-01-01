@@ -676,7 +676,11 @@ func halfMeans(cycles []engineCycle) cycleMeans {
 // prefillQueued says a serving prefill row holds requests waiting for compute:
 // its capacity queue where the row reads one (the deferred part is not a
 // queue, as Cycle.QueueByCapacity reads it), else its whole waiting count. An
-// unread waiting count reads as none, as queuedForCapacity reads it.
+// unread waiting count reads as none, as queuePeak reads it. Unlike V_P's
+// queue test (keyState.queued) it keeps the capacity peak where the least is
+// read too: a brief wait on one rank is a queue here. That
+// only refuses more of the minutes a hop is read over, which must hold no
+// queue at all, never fewer.
 func prefillQueued(rows []domain.ReplicaMetrics) bool {
 	for _, rm := range rows {
 		if !Serving(rm) {

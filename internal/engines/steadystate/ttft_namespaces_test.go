@@ -98,7 +98,7 @@ func TestBeginCollectorCycle_NamesTheTTFTNamespaces(t *testing.T) {
 	_, err := e.ReplicaMetricsCollector.CollectReplicaMetrics(context.Background(), "m", "ns", nil, nil, nil)
 	assert.NoError(t, err)
 	for _, q := range []string{registration.QueryQueueMin, registration.QueryComputedTokensBuckets, registration.QueryAvgKVTransferTime,
-		registration.QueryAvgQueueTime, registration.QueryAvgPrefillTime} {
+		registration.QueryAvgQueueTime, registration.QueryAvgPrefillTime, registration.QueryCapacityQueueMin} {
 		assert.Equal(t, 1, src.asked[q], q)
 	}
 	assert.Zero(t, src.asked[registration.QueryPromptTokensBuckets], "record-only")

@@ -88,10 +88,13 @@ const SwitchPrefillAEngineTiming = "prefill-a-engine-timing"
 // SwitchPrefillQueueByCapacity is the replay switch for what V_P counts as a
 // queue (prefill.Cycle.QueueByCapacity). On, a prefill row is queued, for
 // its busy minutes and its peak under a queue, only by the part of its
-// waiting count that waits for scheduling capacity, where vLLM publishes it.
-// The rest is deferred, such as a cached prefix still loading, and on a pod
-// that loads long prefixes it waits at almost any load: counted, V_P reads
-// the load the pods served, and the knee priced from it follows the traffic.
+// waiting count that waits for scheduling capacity, where vLLM publishes it;
+// on a pod of several data-parallel ranks, only when some rank waited for
+// capacity at every sample of the minute (domain.ReplicaMetrics.
+// CapacityQueueMin), where that was read. The rest is deferred, such as a
+// cached prefix still loading, and on a pod that loads long prefixes it
+// waits at almost any load: counted, V_P reads the load the pods served, and
+// the knee priced from it follows the traffic.
 // Off, the whole count, as before this switch. Planner-only, as
 // SwitchPrefillAEngineTiming is.
 const SwitchPrefillQueueByCapacity = "prefill-queue-by-capacity"
@@ -487,6 +490,14 @@ func (c *cycle) observePrefill() {
 			LawShortGate: a.prefillLawShortGate, Now: now,
 		})
 		a.stashPrefillEstimate(c.input.Namespace, c.input.ModelID, variant, est, now)
+		if est.VPLeastFailedLong {
+			// Once per run (prefill.Estimate.VPLeastFailedLong): V_P has had
+			// no queue evidence from the engines for that long.
+			c.logger.Info("the capacity queue least query has failed for longer than the prefill horizon; "+
+				"V_P reads those minutes as no queue evidence",
+				"modelID", c.input.ModelID, "namespace", c.input.Namespace, "variant", variant,
+				"query", "capacity_queue_min", "horizon", prefill.LeastHorizon)
+		}
 		logger := c.logger
 		if a.prefillVPLoneRate {
 			// Only with the switch on, so the line is unchanged off.
@@ -516,6 +527,7 @@ func (c *cycle) observePrefill() {
 			"aInterceptSE", est.AInterceptSE, "aShortestPrompt", est.AShortestPrompt,
 			"aExtrapolated", est.AExtrapolated, "vpPromptTokens", est.VPPromptTokens,
 			"queuedMinutes", est.VPQueuedMinutes, "longestQueuedRun", est.VPLongestQueuedRun,
+			"queueUnknownMinutes", est.VPQueueUnknownMinutes,
 			"busyMinutes", est.VPBusyMinutes, "busyMinutesOn", a.prefillBusyMinutes,
 			"queueMinPods", queueMinPods, "kvFullPods", len(kvFullPods),
 			"f", est.F, "fRefused", string(est.FRefused), "fSamples", est.FSamples,

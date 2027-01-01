@@ -129,6 +129,9 @@ type podMetricData struct {
 	avgKVTransferTimeKnown bool
 	queueMin               float64
 	queueMinKnown          bool
+	capacityQueueMin       float64
+	capacityQueueMinKnown  bool
+	capacityQueueMinFailed bool
 	// The API server's own time (frontend.go): the generation and render
 	// handlers' means, the render rate and the engine's end-to-end mean,
 	// with their presence bits.

@@ -27,8 +27,11 @@ import (
 //     over BusyWindow and the queued minutes over Retention, so the two
 //     counts are not compared (Estimate).
 //  2. The peak under a queue: the highest rate sustained over PeakRun
-//     minutes, each with a queue on some sample, the pod's own or the
-//     router's flow-control queue (Cycle.RouterHeld), where flow control
+//     minutes, each with a queue on some sample (with Cycle.QueueByCapacity
+//     and the capacity part's least read, on every sample of some rank;
+//     a minute whose least the key reads but this one missed is skipped:
+//     keyState.queued), the pod's own or the router's flow-control queue
+//     (Cycle.RouterHeld), where flow control
 //     holds the wait the engine would otherwise queue, and none with decode
 //     back-pressuring prefill (Cycle.DownstreamSaturated, the test busy
 //     minutes read too): that queue is decode's, and the rate served under
@@ -104,7 +107,7 @@ func (est *Estimate) capacity(ks *keyState, c Cycle, sglang bool) {
 		est.VPRefused = SGLangRefused
 		return
 	}
-	est.VPQueuedMinutes, est.VPLongestQueuedRun = queuedRuns(ks)
+	est.VPQueuedMinutes, est.VPLongestQueuedRun, est.VPQueueUnknownMinutes = queuedRuns(ks)
 	bm := busyMedian(ks, c.Now)
 	est.VPBusyMinutes = bm.n
 	if bm.n >= MinBusyMinutes {
@@ -252,7 +255,11 @@ func busyMedian(ks *keyState, now time.Time) busy {
 	var out busy
 	for _, name := range ks.podNames() {
 		for _, s := range ks.pods[name].samples {
-			if s.busy && s.rateOK && s.rate > 0 && !s.at.Before(cutoff) {
+			// A minute that is no evidence about the queue is no busy
+			// minute: busy minutes are a filter, not a run, so it is
+			// left out as a minute with no queue is.
+			queued, _ := ks.queued(s)
+			if s.busyGate && queued && s.rateOK && s.rate > 0 && !s.at.Before(cutoff) {
 				rates, prompts = append(rates, s.rate), append(prompts, s.prompt)
 				minutes = append(minutes, s)
 				out.multiRank = out.multiRank || s.multiRank
@@ -317,7 +324,10 @@ func servedPeak(ks *keyState) (busy, bool) {
 
 // peakRun is the highest rate any replica sustained over PeakRun minutes in
 // a row, each queued, and none held by decode, when queued is set, and the
-// mean prompt length, whole prompt and hit rate of that run's minutes.
+// mean prompt length, whole prompt and hit rate of that run's minutes. With
+// queued, a minute that is no evidence about the queue (keyState.queued) is
+// skipped: it neither extends a run nor breaks one, and the run's minutes
+// either side of it are still bounded by MaxRunGap.
 func peakRun(ks *keyState, queued bool) (busy, bool) {
 	var best busy
 	found := false
@@ -325,7 +335,11 @@ func peakRun(ks *keyState, queued bool) (busy, bool) {
 		run, prompts, minutes := []float64{}, []float64{}, []sample{}
 		var last time.Time
 		for _, s := range ks.pods[name].samples {
-			if (queued && (!s.queued || s.decodeHeld)) || !s.rateOK || !(s.rate > 0) {
+			q, unknown := ks.queued(s)
+			if queued && unknown {
+				continue
+			}
+			if (queued && (!q || s.decodeHeld)) || !s.rateOK || !(s.rate > 0) {
 				run, prompts, minutes = run[:0], prompts[:0], minutes[:0]
 				continue
 			}
@@ -351,13 +365,22 @@ func peakRun(ks *keyState, queued bool) (busy, bool) {
 
 // queuedRuns is how many samples of the key's replicas held a queue with a
 // rate read, and the longest run of them on one replica, by the rule
-// peakUnderQueue reads runs by.
-func queuedRuns(ks *keyState) (queued, longest int) {
+// peakUnderQueue reads runs by; and how many, with a rate read, were no
+// evidence about the queue (keyState.queued), skipped as that rule skips
+// them.
+func queuedRuns(ks *keyState) (queued, longest, unknown int) {
 	for _, name := range ks.podNames() {
 		run := 0
 		var last time.Time
 		for _, s := range ks.pods[name].samples {
-			if !s.queued || !s.rateOK || !(s.rate > 0) {
+			q, unk := ks.queued(s)
+			if unk {
+				if s.rateOK && s.rate > 0 {
+					unknown++
+				}
+				continue
+			}
+			if !q || !s.rateOK || !(s.rate > 0) {
 				run = 0
 				continue
 			}
@@ -370,7 +393,7 @@ func queuedRuns(ks *keyState) (queued, longest int) {
 			longest = max(longest, run)
 		}
 	}
-	return queued, longest
+	return queued, longest, unknown
 }
 
 // median is the median of xs, which it sorts; NaN never reaches it.

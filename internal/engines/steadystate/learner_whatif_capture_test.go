@@ -230,6 +230,7 @@ func wiSeries(t *testing.T, srv *promtest.Server, q func(name string) string) {
 			add(registration.QueryAvgQueueTime, c(0.03))
 			add(registration.QueryQueueTimeBuckets, c(1), "le", "0.1")
 			add(registration.QueryQueueMin, c(0))
+			add(registration.QueryCapacityQueueMin, c(0))
 			add(registration.QueryAvgPrefillTime, c(0.15))
 			add(registration.QueryTPOTBuckets, c(1), "le", "0.05")
 			if v.model == "acme/pd" {

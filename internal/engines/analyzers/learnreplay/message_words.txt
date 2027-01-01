@@ -1009,6 +1009,7 @@ capacity
 capacity-store
 capacityRecords
 capacityTokens
+capacity_queue_min
 capitals
 capped
 caps
@@ -3130,6 +3131,7 @@ queueMean
 queueMinPods
 queueOverThreshold
 queueThreshold
+queueUnknownMinutes
 queued
 queuedMinutes
 queuedRequests

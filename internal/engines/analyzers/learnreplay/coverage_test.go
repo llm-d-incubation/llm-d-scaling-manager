@@ -532,7 +532,10 @@ func ttftInput() domain.AnalyzerInput {
 		AvgPrefillTime:   0.0625, AvgPrefillTimeKnown: true,
 		AvgKVTransferTime: 0.0075, AvgKVTransferTimeKnown: true,
 		TPOTBuckets: []domain.LatencyBucket{{UpperBound: 0.025, Rate: 2}, {UpperBound: inf, Rate: 2.5}},
-		QueueMin:    1, QueueMinKnown: true}
+		QueueMin:    1, QueueMinKnown: true, CapacityQueueMin: 1, CapacityQueueMinKnown: true,
+		// Set only so every R1 field is written; a read least and a failed
+		// query do not meet in a real row.
+		CapacityQueueMinFailed: true}
 	return domain.AnalyzerInput{ModelID: "m", Namespace: "ns",
 		Config: &config.ScalingPolicy{KvCacheThreshold: 0.8, QueueLengthThreshold: 5,
 			SLO: &config.SLOPolicy{TPOT: &config.SLOObjective{Target: config.SLODuration{Duration: 50 * time.Millisecond}}}},
@@ -576,7 +579,7 @@ var r1Goldens = append([]string{ttftThreePodsFixture, ttftSaturatedFixture, ttft
 var ttftFieldNames = []string{"QueueLengthKnown", "AvgServiceTimeKnown", "AvgTTFTKnown", "PromptTokensBuckets",
 	"OutputTokensBuckets", "TTFTBuckets", "AvgQueueTime", "AvgQueueTimeKnown", "QueueTimeBuckets", "AvgPrefillTime",
 	"AvgPrefillTimeKnown", "AvgKVTransferTime", "AvgKVTransferTimeKnown", "TPOTBuckets", "QueueMin", "QueueMinKnown",
-	"RouterLatency", "FlowControlWaitBuckets", "ProcessingBuckets", "ProcessingSumRate", "ProcessingCountRate",
+	"CapacityQueueMin", "CapacityQueueMinKnown", "CapacityQueueMinFailed", "RouterLatency", "FlowControlWaitBuckets", "ProcessingBuckets", "ProcessingSumRate", "ProcessingCountRate",
 	"FlowControlPools", "EffectiveSaturation", "PrefillSaturation",
 	"DecodeSaturation", "DispatchedRate", "OutcomesKnown"}
 
@@ -650,6 +653,7 @@ func stripTTFT(in domain.AnalyzerInput) domain.AnalyzerInput {
 		m.AvgPrefillTime, m.AvgPrefillTimeKnown = 0, false
 		m.AvgKVTransferTime, m.AvgKVTransferTimeKnown = 0, false
 		m.QueueMin, m.QueueMinKnown = 0, false
+		m.CapacityQueueMin, m.CapacityQueueMinKnown, m.CapacityQueueMinFailed = 0, false, false
 		rows[i] = m
 	}
 	in.ReplicaMetrics = rows

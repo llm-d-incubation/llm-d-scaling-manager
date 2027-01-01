@@ -292,8 +292,8 @@ func (a *SaturationAnalyzer) switchFields() map[string]*bool {
 		SwitchPrefillALowLoadPerRank: &a.prefillALowLoadPerRank,
 		SwitchPrefillAEngineTiming:   &a.prefillAEngineTiming,
 		// The planner's V_P queue: the capacity part of the waiting count
-		// only, where vLLM publishes it (prefill.queuedForCapacity). Off
-		// from the constructor.
+		// only, where vLLM publishes it, by its least where read
+		// (prefill.Cycle.QueueByCapacity). Off from the constructor.
 		SwitchPrefillQueueByCapacity: &a.prefillQueueByCapacity,
 		// The planner's f: the median of the busiest minutes
 		// (prefill.Cycle.FBusyMinutes). Off from the constructor.

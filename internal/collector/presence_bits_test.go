@@ -200,6 +200,8 @@ var presenceBits = []struct {
 	// A queue that emptied in the minute reads a zero minimum.
 	{"QueueMinKnown", registration.QueryQueueMin, 2, true, true,
 		func(m domain.ReplicaMetrics) bool { return m.QueueMinKnown }},
+	{"CapacityQueueMinKnown", registration.QueryCapacityQueueMin, 1, true, true,
+		func(m domain.ReplicaMetrics) bool { return m.CapacityQueueMinKnown }},
 }
 
 // Each bit is set by a present finite series and by nothing else: a NaN or
@@ -304,7 +306,7 @@ func TestNonFiniteValuesUnchanged(t *testing.T) {
 		m.AvgITLKnown, m.AvgITLEmpty, m.SpecAcceptedPerStepKnown = false, false, false
 		m.AvgServiceTimeKnown, m.AvgTTFTKnown, m.AvgQueueTimeKnown, m.AvgPrefillTimeKnown, m.AvgKVTransferTimeKnown =
 			false, false, false, false, false
-		m.QueueMinKnown, m.LandedQueueKnown = false, false
+		m.QueueMinKnown, m.CapacityQueueMinKnown, m.LandedQueueKnown = false, false, false
 		m.Metadata = nil
 		return m
 	}
@@ -418,6 +420,8 @@ func TestMergePodInstances_PresenceBitsIndependent(t *testing.T) {
 			func(m domain.ReplicaMetrics) bool { return m.AvgKVTransferTimeKnown }},
 		{"QueueMinKnown", func(m *domain.ReplicaMetrics) { m.QueueMinKnown = false },
 			func(m domain.ReplicaMetrics) bool { return m.QueueMinKnown }},
+		{"CapacityQueueMinKnown", func(m *domain.ReplicaMetrics) { m.CapacityQueueMinKnown = false },
+			func(m domain.ReplicaMetrics) bool { return m.CapacityQueueMinKnown }},
 	}
 	full := func() domain.ReplicaMetrics {
 		return domain.ReplicaMetrics{PodName: "p", ModelID: "m",
@@ -426,7 +430,7 @@ func TestMergePodInstances_PresenceBitsIndependent(t *testing.T) {
 			GenerationTokenRateKnown: true, RequestRateKnown: true, RunningRequestsKnown: true,
 			AvgITLKnown: true, QueueLengthKnown: true, AvgServiceTimeKnown: true, AvgTTFTKnown: true,
 			AvgQueueTimeKnown: true, AvgPrefillTimeKnown: true, AvgKVTransferTimeKnown: true, QueueMinKnown: true,
-			LandedQueueKnown: true}
+			CapacityQueueMinKnown: true, LandedQueueKnown: true}
 	}
 	for _, cleared := range bits {
 		for _, onRank := range []int{0, 1} {

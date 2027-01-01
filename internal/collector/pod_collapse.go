@@ -396,6 +396,17 @@ func mergePodInstances(group []domain.ReplicaMetrics) domain.ReplicaMetrics {
 	pod.QueueMin, pod.QueueMinKnown = mergeKnownSum(group, func(m domain.ReplicaMetrics) (float64, bool) {
 		return m.QueueMin, m.QueueMinKnown
 	})
+	// Its capacity part the same way: each instance's least of its summed
+	// wait, summed. Above zero, some instance's ranks waited for capacity at
+	// every sample; a wait that moved from one instance to another reads as
+	// none, the safe side. Its query failed for the row if it failed for any
+	// instance: one query reads them all.
+	pod.CapacityQueueMin, pod.CapacityQueueMinKnown = mergeKnownSum(group, func(m domain.ReplicaMetrics) (float64, bool) {
+		return m.CapacityQueueMin, m.CapacityQueueMinKnown
+	})
+	for _, m := range group {
+		pod.CapacityQueueMinFailed = pod.CapacityQueueMinFailed || m.CapacityQueueMinFailed
+	}
 	// The cache tiers (cache_tiers.go): rates, summed over the ranks, each
 	// present only when every rank had it.
 	pod.ExternalPrefixCacheHitTokenRate, pod.ExternalPrefixCacheHitTokenRateKnown = mergeKnownSum(group,

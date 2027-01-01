@@ -181,10 +181,10 @@ func TestRecordOnlyQueries_FailureCountedOnceUnderItsOwnType(t *testing.T) {
 			// histograms, the router's request processing (3) and render (2), 4
 			// per pod for the API server, the router prefix producer's two token
 			// rates, its other three counts, the router's four per-endpoint
-			// series, 3 pool queries; and the 5 per pod and 2 router queries
+			// series, 3 pool queries; and the 6 per pod and 2 router queries
 			// the TTFT pricing reads, with the 3 non-streamed TTFT ones, under
 			// their own type.
-			want, wantRead = 44, 10
+			want, wantRead = 44, 11
 		}
 		assert.Equal(t, want, errorsOfType(t, registry, constants.QueryTypeLearnerRecording), "recording %v", recording)
 		assert.Equal(t, wantRead, errorsOfType(t, registry, constants.QueryTypeTTFTInputs), "recording %v", recording)

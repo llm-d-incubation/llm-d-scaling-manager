@@ -130,6 +130,9 @@ func TestTTFTMeansThroughPrometheusParse(t *testing.T) {
 		// Not a mean, but read under the same rule: a zero is a queue that
 		// emptied in the minute, a NaN or an absent series no reading.
 		{"QueueMin", registration.QueryQueueMin, func(m domain.ReplicaMetrics) (float64, bool) { return m.QueueMin, m.QueueMinKnown }},
+		{"CapacityQueueMin", registration.QueryCapacityQueueMin, func(m domain.ReplicaMetrics) (float64, bool) {
+			return m.CapacityQueueMin, m.CapacityQueueMinKnown
+		}},
 	}
 	for _, mean := range means {
 		t.Run(mean.name, func(t *testing.T) {
@@ -155,6 +158,28 @@ func TestTTFTMeansThroughPrometheusParse(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// CapacityQueueMinFailed: a failed capacity least query marks the row, so
+// the prefill observation tells a broken process from a pod without the
+// series; an absent series, a read one and a failed other query do not.
+func TestCapacityQueueMinFailedThroughPrometheusParse(t *testing.T) {
+	q := registration.QueryCapacityQueueMin
+	for _, tc := range []struct {
+		name   string
+		series map[string]model.Value
+		failed map[string]bool
+		want   bool
+	}{
+		{"failed", nil, map[string]bool{q: true}, true},
+		{"absent", nil, nil, false},
+		{"read", map[string]model.Value{q: presenceSample(1)}, nil, false},
+		{"another query failed", nil, map[string]bool{registration.QueryQueueMin: true}, false},
+	} {
+		if got := collectParsed(t, tc.series, tc.failed, nil).CapacityQueueMinFailed; got != tc.want {
+			t.Errorf("%s: CapacityQueueMinFailed = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }
 
@@ -328,5 +353,30 @@ func TestMergePodInstances_QueueMin(t *testing.T) {
 	got = collapseToPods([]domain.ReplicaMetrics{rank(2, true), rank(0, false)})[0]
 	if got.QueueMinKnown || got.QueueMin != 0 {
 		t.Errorf("a rank without one left the pod one: %v (known %v)", got.QueueMin, got.QueueMinKnown)
+	}
+}
+
+// CapacityQueueMin merges as QueueMin does: each instance's least summed,
+// known only when every instance read one; failed when its query failed for
+// any.
+func TestMergePodInstances_CapacityQueueMin(t *testing.T) {
+	rank := func(v float64, known bool) domain.ReplicaMetrics {
+		return domain.ReplicaMetrics{PodName: "p", ModelID: "m", CapacityQueueMin: v, CapacityQueueMinKnown: known}
+	}
+	got := collapseToPods([]domain.ReplicaMetrics{rank(0, true), rank(1, true), rank(0, true)})[0]
+	if !got.CapacityQueueMinKnown || got.CapacityQueueMin != 1 {
+		t.Errorf("CapacityQueueMin = %v (known %v), want 1 known", got.CapacityQueueMin, got.CapacityQueueMinKnown)
+	}
+	got = collapseToPods([]domain.ReplicaMetrics{rank(1, true), rank(0, false)})[0]
+	if got.CapacityQueueMinKnown || got.CapacityQueueMin != 0 {
+		t.Errorf("a rank without one left the pod one: %v (known %v)", got.CapacityQueueMin, got.CapacityQueueMinKnown)
+	}
+	failed := rank(0, false)
+	failed.CapacityQueueMinFailed = true
+	if got = collapseToPods([]domain.ReplicaMetrics{rank(0, false), failed})[0]; !got.CapacityQueueMinFailed {
+		t.Error("an instance whose query failed left the pod's unfailed")
+	}
+	if got = collapseToPods([]domain.ReplicaMetrics{rank(0, false), rank(0, true)})[0]; got.CapacityQueueMinFailed {
+		t.Error("a missing series read as a failed query")
 	}
 }

@@ -215,7 +215,9 @@ type Cycle struct {
 	// QueueByCapacity reads a row as queued, for V_P's busy minutes and its
 	// peak under a queue, by the part of its waiting count that waits for
 	// scheduling capacity (domain.ReplicaMetrics.CapacityQueueLength) where
-	// the engine publishes it, not by the whole count (queuedForCapacity;
+	// the engine publishes it, not by the whole count; by that part's least
+	// over the minute (domain.ReplicaMetrics.CapacityQueueMin) where the key
+	// reads it, not its peak (queuePeak, leastOf, keyState.queued;
 	// saturation.SwitchPrefillQueueByCapacity).
 	QueueByCapacity bool
 	// FBusyMinutes takes f, and f at each pod count, from the busiest
@@ -372,6 +374,15 @@ type Estimate struct {
 	VPQueuedMinutes    int
 	VPLongestQueuedRun int
 	VPBusyMinutes      int
+	// VPQueueUnknownMinutes is how many of the samples kept, with a rate
+	// read, were no evidence about the queue (keyState.queued): the
+	// capacity part's least unread while the key reads it, or its query
+	// failed. They neither count as queued minutes nor break a run.
+	VPQueueUnknownMinutes int
+	// VPLeastFailedLong says that, as of this cycle, the least's query has
+	// failed with no row reading it for longer than LeastHorizon: set once
+	// per such run, for the caller to tell the operator.
+	VPLeastFailedLong bool
 	// SlopeBound is an upper bound on V_P from the low-load fit of service
 	// time against prompt length, a validation signal only: 1/slope of the
 	// line, or, with the curve, 1/(b + c*I) at VPPromptTokens, the prompt
@@ -508,17 +519,32 @@ type sample struct {
 	// rate is the computed-token rate, valid when rateOK.
 	rate   float64
 	rateOK bool
-	// queued: the queue was above zero on some sample of the minute; with
-	// Cycle.QueueByCapacity, its capacity part (queuedForCapacity); or the
-	// router held requests of the model (Cycle.RouterHeld).
-	queued bool
+	// The minute's queue facts, as read. Whether the minute counts as
+	// queued is decided from them when an estimate is made
+	// (keyState.queued), against the key's state then, not when the minute
+	// is observed: a minute whose least went unread is read as no evidence
+	// while the key reads the least, and by the peak only where it does
+	// not, so a later read changes how the minutes still kept are read.
+	//
+	// peakQueued: the queue was above zero on some sample of the minute;
+	// with Cycle.QueueByCapacity, its capacity part (queuePeak).
+	peakQueued bool
+	// least is how the capacity part's least over the minute read
+	// (leastOf), and leastQueued whether it was above zero, valid when
+	// least is leastRead.
+	least       leastReading
+	leastQueued bool
+	// routerHeld: the router held requests of the model (Cycle.RouterHeld),
+	// a queue whatever the engines read.
+	routerHeld bool
 	// decodeHeld: decode was back-pressuring prefill this cycle
 	// (Cycle.DownstreamSaturated). Such a minute's queue is decode's, not
 	// prefill capacity's, so it is no minute of a peak under a queue.
 	decodeHeld bool
-	// busy: above zero on every sample, with decode not back-pressuring and
-	// the pod's KV not full.
-	busy bool
+	// busyGate: the whole queue's least read above zero (Cycle.QueueMin),
+	// decode not back-pressuring and the pod's KV not full: a busy minute
+	// where the minute is also queued.
+	busyGate bool
 	// multiRank: the pod runs more than one data-parallel rank, so its
 	// queue minimum is the ranks' summed and one rank may have idled.
 	multiRank bool
@@ -603,6 +629,19 @@ type keyState struct {
 	lastLaw   Law
 	lastLawAt time.Time
 	lastLawOK bool
+	// leastReadAt is the last cycle in which a row of the key read the
+	// capacity part's least (leastRead); leastReadOK says one did. While it
+	// is within LeastHorizon, a minute whose least went unread is no
+	// evidence about the queue (keyState.queued).
+	leastReadAt time.Time
+	leastReadOK bool
+	// leastFailingSince is the first cycle of the current run of cycles in
+	// which the least's query failed for every row that issued it; zero
+	// outside one. A cycle whose query answered, read or not, ends the run.
+	// leastFailLogged says the run was already reported as lasting past
+	// LeastHorizon (Estimate.VPLeastFailedLong).
+	leastFailingSince time.Time
+	leastFailLogged   bool
 }
 
 // Observer is the learned state of every key. Safe for concurrent use.
@@ -669,6 +708,10 @@ func (o *Observer) Observe(c Cycle) Estimate {
 	// rate and request rate, and whether each was admitted.
 	var shares []share
 	allAdmitted, serving := true, 0
+	// cycleRead: a row read the capacity part's least this cycle;
+	// cycleMissing: a row's least query answered without its series;
+	// cycleFailed: a row's least query failed (keyState.noteLeast).
+	cycleRead, cycleMissing, cycleFailed := false, false, false
 	for _, rm := range c.Rows {
 		if reason := refusalFor(rm); reason != "" {
 			est.Refused[reason]++
@@ -698,11 +741,21 @@ func (o *Observer) Observe(c Cycle) Estimate {
 			s.whole, s.hit = rowWholePrompt(rm)
 		}
 		s.rate, s.rateOK = computedRate(rm, sglang)
-		s.queued = queuedForCapacity(rm, c.QueueByCapacity) || c.RouterHeld
+		s.peakQueued = queuePeak(rm, c.QueueByCapacity)
+		s.least, s.leastQueued = leastOf(rm, c.QueueByCapacity)
+		s.routerHeld = c.RouterHeld
+		switch s.least {
+		case leastRead:
+			cycleRead = true
+		case leastMissing:
+			cycleMissing = true
+		case leastFailed:
+			cycleFailed = true
+		}
 		s.decodeHeld = c.DownstreamSaturated
 		// A pod QueueMin does not name reads zero, which is not busy.
 		qmin := c.QueueMin[rm.PodName]
-		s.busy = finitePositive(qmin) && s.queued && !c.DownstreamSaturated && !c.KVFull[rm.PodName]
+		s.busyGate = finitePositive(qmin) && !c.DownstreamSaturated && !c.KVFull[rm.PodName]
 		s.multiRank = rm.Ranks() > 1
 		svc := rm.AvgServiceTime
 		rr, rrOK := requestRate(rm)
@@ -739,6 +792,7 @@ func (o *Observer) Observe(c Cycle) Estimate {
 		shares = append(shares, share{pod: rm.PodName, rate: s.rate, rateOK: s.rateOK, requests: rr, requestsOK: rrOK, multiRank: s.multiRank})
 	}
 	ks.prune(c.Now)
+	est.VPLeastFailedLong = ks.noteLeast(cycleRead, cycleMissing, cycleFailed, c.Now)
 
 	ks.noteImbalance(shares, allAdmitted, c.FPooledMinutes, c.Now)
 	est.capacity(ks, c, sglang)
@@ -871,9 +925,10 @@ func requestRate(rm domain.ReplicaMetrics) (float64, bool) {
 	return rm.RequestRate, true
 }
 
-// queuedForCapacity is whether the row held requests waiting for the pod's
-// compute, the reading V_P's busy minutes and peak rest on. With byCapacity
-// and the engine's capacity series read (domain.ReplicaMetrics.
+// queuePeak is whether the row held requests waiting for the pod's compute
+// on some sample of the minute, the reading V_P's busy minutes and peak rest
+// on where the capacity part's least is not read (keyState.queued). With
+// byCapacity and the engine's capacity series read (domain.ReplicaMetrics.
 // CapacityQueueKnown), it is the capacity part of the waiting count only.
 // The rest is deferred: requests skipped for a transient reason, such as a
 // cached prefix still loading. On a prefill pod that loads long prefixes,
@@ -889,11 +944,120 @@ func requestRate(rm domain.ReplicaMetrics) (float64, bool) {
 // The peak under a queue, which needs no QueueMin, is not weakened. The test
 // is per row: a pod without the series keeps its whole count. The low-load
 // test of a keeps the whole count on purpose: a deferred wait is latency.
-func queuedForCapacity(rm domain.ReplicaMetrics, byCapacity bool) bool {
+//
+// The peak is the minute's busiest sample: one request that waited for one
+// sample reads the minute queued, and such brief waits come and go on a pod
+// run far under capacity, the more often the more ranks it has. Counted,
+// the peak under a queue reads the load the pod served as its capacity, as
+// the deferred wait did above. Where the capacity part's least is read
+// (leastOf), a minute is queued only when it is above zero instead.
+func queuePeak(rm domain.ReplicaMetrics, byCapacity bool) bool {
 	if byCapacity && rm.CapacityQueueKnown {
 		return rm.CapacityQueueLength > 0
 	}
 	return rm.QueueLength > 0
+}
+
+// leastReading is how a row's capacity part's least over the minute read.
+type leastReading uint8
+
+const (
+	// leastNotApplicable: the least is not the test, because byCapacity is
+	// off or the engine's capacity series was not read; the peak decides.
+	leastNotApplicable leastReading = iota
+	// leastRead: read; above zero, some rank of the pod waited for
+	// capacity at every sample of the minute.
+	leastRead
+	// leastMissing: not read, though its query ran: the pod's series
+	// missing, or a recording from before the query.
+	leastMissing
+	// leastFailed: its query failed this cycle (domain.ReplicaMetrics.
+	// CapacityQueueMinFailed), evidence of a broken process, not of the
+	// pod.
+	leastFailed
+)
+
+// leastOf is how rm's capacity part's least over the minute read
+// (domain.ReplicaMetrics.CapacityQueueMin), with byCapacity, and whether it
+// was above zero. Above zero, the pod's summed capacity wait never emptied
+// over the minute: at every sample some rank waited. That is the test of a
+// queue, on a pod of one rank or many, wherever the least is read; the peak
+// (queuePeak) is the test only where the key has not read it
+// (keyState.queued).
+func leastOf(rm domain.ReplicaMetrics, byCapacity bool) (leastReading, bool) {
+	switch {
+	case !byCapacity || !rm.CapacityQueueKnown:
+		return leastNotApplicable, false
+	case rm.CapacityQueueMinKnown:
+		return leastRead, rm.CapacityQueueMin > 0
+	case rm.CapacityQueueMinFailed:
+		return leastFailed, false
+	}
+	return leastMissing, false
+}
+
+// LeastHorizon is how long a key that read the capacity part's least keeps
+// reading a minute whose least went unread as no evidence about the queue,
+// not as the peak's (keyState.queued), and how long a run of failed least
+// queries lasts before it is reported (Estimate.VPLeastFailedLong). Data the
+// key read stays the evidence: a missing minute here and there, or one pod
+// unscraped while its siblings read, changes nothing. Only when no row of
+// the key read the least for the whole horizon, missing across the board
+// (the series gone, the engine changed), does the key fall back to the peak.
+// Retention: as long as the key keeps a minute that read the least.
+const LeastHorizon = Retention
+
+// queued is whether the sample s counts as a queued minute when the key's
+// estimate is made, and whether it is no evidence either way (unknown).
+//
+// The router's hold is a queue whatever the engines read. A read least
+// decides. A failed least query is no evidence: a broken process says
+// nothing of the pod. A missing least is no evidence while the key read the
+// least within LeastHorizon of its last cycle; otherwise, and where the least
+// is not the test, the peak decides (queuePeak), as before the least was
+// read.
+func (ks *keyState) queued(s sample) (queued, unknown bool) {
+	if s.routerHeld {
+		return true, false
+	}
+	switch s.least {
+	case leastRead:
+		return s.leastQueued, false
+	case leastFailed:
+		return false, true
+	case leastMissing:
+		if ks.leastReadOK && !ks.leastReadAt.Before(ks.lastSeen.Add(-LeastHorizon)) {
+			return false, true
+		}
+	}
+	return s.peakQueued, false
+}
+
+// noteLeast records this cycle's reading of the capacity part's least at
+// now: read by some row (read), answered without a series for some row
+// (missing), or its query failed for some row (failed). It reports whether
+// a run of cycles in which the query failed for every row that issued it
+// has just lasted past LeastHorizon: once per run, so the caller can tell
+// the operator. A cycle that issued no least query leaves the run as it is.
+func (ks *keyState) noteLeast(read, missing, failed bool, now time.Time) bool {
+	switch {
+	case read:
+		ks.leastReadAt, ks.leastReadOK = now, true
+		fallthrough
+	case missing:
+		ks.leastFailingSince, ks.leastFailLogged = time.Time{}, false
+		return false
+	case !failed:
+		return false
+	}
+	if ks.leastFailingSince.IsZero() {
+		ks.leastFailingSince = now
+	}
+	if ks.leastFailLogged || now.Sub(ks.leastFailingSince) <= LeastHorizon {
+		return false
+	}
+	ks.leastFailLogged = true
+	return true
 }
 
 // effectivePrompt is the row's effective prompt length over the minute the

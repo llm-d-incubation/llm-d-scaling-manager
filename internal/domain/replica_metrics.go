@@ -615,6 +615,25 @@ type ReplicaMetrics struct {
 	// known.
 	QueueMin      float64 `learnrec:"omitzero"`
 	QueueMinKnown bool    `learnrec:"omitzero"`
+	// CapacityQueueMin is the least over the minute of the pod's waiting
+	// count for scheduling capacity only (vLLM num_requests_waiting_by_reason
+	// {reason="capacity"}, v0.20.0 and later), summed over the ranks behind
+	// the pod's API server at each sample: above zero, some rank waited for
+	// capacity at every sample of the minute, though not always the same
+	// one. Pods merged into one row (ranks with an API server each, or an
+	// LWS group's Pods) sum their leasts, so there a wait that moved from one
+	// to another reads as none. It is the capacity part of QueueMin as
+	// CapacityQueueLength is of QueueLength. The prefill observation reads it
+	// as its queue test where it is read (prefill.Cycle.QueueByCapacity).
+	// CapacityQueueMinKnown is set as QueueMinKnown is; an older vLLM, or
+	// SGLang, publishes no such series and leaves it false.
+	CapacityQueueMin      float64 `learnrec:"omitzero"`
+	CapacityQueueMinKnown bool    `learnrec:"omitzero"`
+	// CapacityQueueMinFailed says CapacityQueueMin's query failed this
+	// cycle, so it is unknown for a broken process, not for want of the
+	// pod's series: the prefill observation reads such a minute as no
+	// evidence about the queue (prefill.LeastHorizon).
+	CapacityQueueMinFailed bool `learnrec:"omitzero"`
 	// GroupEngines is the engines of a LeaderWorkerSet group whose Pods each
 	// run one, one per Pod, as read before the collector merged them into
 	// this row; nil for any other row. The merged row is the replica, and

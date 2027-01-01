@@ -121,6 +121,10 @@ func mappingCases() []mappingCase {
 			field: f(func(r domain.ReplicaMetrics) float64 { return r.AvgKVTransferTime }, func(r domain.ReplicaMetrics) bool { return r.AvgKVTransferTimeKnown })},
 		{query: registration.QueryQueueMin, value: 1, want: 1.0,
 			field: f(func(r domain.ReplicaMetrics) float64 { return r.QueueMin }, func(r domain.ReplicaMetrics) bool { return r.QueueMinKnown })},
+		{query: registration.QueryCapacityQueueMin, value: 1, want: 1.0,
+			field: f(func(r domain.ReplicaMetrics) float64 { return r.CapacityQueueMin }, func(r domain.ReplicaMetrics) bool {
+				return r.CapacityQueueMinKnown
+			})},
 		{query: registration.QueryOutputTokensBuckets, extra: []string{"le", "512"}, value: 1.5,
 			want:  []domain.LengthBucket{{UpperBound: 512, Rate: 1.5}},
 			field: buckets(func(r domain.ReplicaMetrics) []domain.LengthBucket { return r.OutputTokensBuckets })},
@@ -208,7 +212,7 @@ func collectorReplicaQueries() []string {
 		registration.QueryRunningRequests, registration.QueryPromptTokensBuckets, registration.QueryTTFTBuckets,
 		registration.QueryAvgQueueTime, registration.QueryQueueTimeBuckets, registration.QueryQueueMin,
 		registration.QueryPrefillComputedTokenRate, registration.QueryPreemptionRate, registration.QuerySpecAcceptedPerStep,
-		registration.QueryCapacityQueueLength, registration.QueryMaxRankCapacityQueueLength,
+		registration.QueryCapacityQueueLength, registration.QueryMaxRankCapacityQueueLength, registration.QueryCapacityQueueMin,
 		registration.QueryLandedQueueLength, registration.QueryMaxRankLandedQueueLength,
 		registration.QueryAvgPrefillTime, registration.QueryAvgKVTransferTime, registration.QueryTPOTBuckets,
 	}
