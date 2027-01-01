@@ -514,6 +514,21 @@ capacity-planner: ## Build the capacity planner command line (bin/capacity-plann
 	@# The old name until v0.13.0: run as whatif, it prints a deprecation note.
 	ln -sf capacity-planner bin/whatif
 
+# export-prom is an optional tool in its own Go module (hack/export-prom): it
+# answers the Prometheus query API straight from a planner export.
+.PHONY: export-prom
+export-prom: ## Build the optional export-prom tool (bin/export-prom) that serves the query API from a planner export
+	@mkdir -p bin
+	cd hack/export-prom && go build -o ../../bin/export-prom .
+
+.PHONY: test-export-prom
+test-export-prom: ## Vet and test the export-prom module (hack/export-prom)
+	cd hack/export-prom && go vet ./... && go test -count=1 ./...
+
+.PHONY: check-export-prom
+check-export-prom: promtool prometheus ## Synthetic parity check of export-prom against the manual recording load path
+	@PROMTOOL=$(PROMTOOL) PROMETHEUS=$(PROMETHEUS) bash hack/check-export-prom.sh
+
 # The capacity planner binaries a release attaches, one per platform, named
 # capacity-planner-<version>-<os>-<arch>, .exe on windows: the ldflags of
 # capacity-planner, the release as `capacity-planner version` prints it, and
@@ -3376,6 +3391,8 @@ lint-deploy-scripts: ## Run bash -n for deploy/install.sh, deploy/lib/*.sh, and 
 	@bash -n hack/check-tools-image.sh
 	@bash -n hack/check-capacity-planner-image.sh
 	@bash -n hack/check-capacity-planner-dist.sh
+	@bash -n hack/install-promtool.sh
+	@bash -n hack/check-export-prom.sh
 	@bash -n hack/benchmark/engine_cache_claim.sh
 	@bash -n hack/benchmark/scenario_overrides.sh
 	@bash -n hack/check-harness-teardown.sh
@@ -3569,6 +3586,11 @@ lint-deploy-scripts: ## Run bash -n for deploy/install.sh, deploy/lib/*.sh, and 
 	@# sample written twice at a chunk edge, an unescaped label value, or a
 	@# failed chunk skipped all parse, and the last reads as a window with no load.
 	@PROMTOOL=$(PROMTOOL) bash hack/check-promjson-to-openmetrics.sh
+	@echo "Checking the optional manual recording load path (export-prom)..."
+	@# Builds, vets and tests the nested module, then compares its answers to
+	@# the converter -> promtool -> Prometheus 2.54.1 path on synthetic fixtures:
+	@# a lookback mismatch, a dropped series or a lost policy file changes them.
+	@$(MAKE) --no-print-directory check-export-prom
 	@echo "Checking the capacity planner's manual recording fetch and check steps..."
 	@# Runs the guide's fetch and check against a fake Prometheus. A cache-tier
 	@# series dropped from the export list, an absent series read as a failure,
@@ -3958,6 +3980,8 @@ GOLANGCI_LINT = $(LOCALBIN)/golangci-lint
 HELM ?= $(LOCALBIN)/helm
 # The version is in the name, so raising PROMTOOL_VERSION installs it afresh.
 PROMTOOL ?= $(LOCALBIN)/promtool-$(PROMTOOL_VERSION)
+# Prometheus server of the same release; install-promtool.sh installs it beside promtool.
+PROMETHEUS ?= $(LOCALBIN)/prometheus-$(PROMTOOL_VERSION)
 
 ## Tool Versions
 KUSTOMIZE_VERSION ?= v5.6.0
@@ -3995,7 +4019,12 @@ setup-envtest: envtest ## Download the binaries required for ENVTEST in the loca
 .PHONY: promtool
 promtool: $(PROMTOOL) ## Download promtool locally if necessary.
 $(PROMTOOL): $(LOCALBIN)
-	@bash hack/install-promtool.sh $(PROMTOOL) $(PROMTOOL_VERSION)
+	@[ -f "$@" ] || bash hack/install-promtool.sh $(PROMTOOL) $(PROMTOOL_VERSION)
+
+.PHONY: prometheus
+prometheus: $(PROMETHEUS) ## Download the pinned prometheus server locally if necessary.
+$(PROMETHEUS): $(PROMTOOL)
+	@[ -f "$@" ] || bash hack/install-promtool.sh $(PROMTOOL) $(PROMTOOL_VERSION)
 
 .PHONY: envtest
 envtest: $(LOCALBIN) ## Download setup-envtest locally if necessary.

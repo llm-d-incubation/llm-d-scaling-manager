@@ -14,8 +14,9 @@ This guide saves such a window. There are two ways:
    a recording. Use it when you can run the tool (the release binary) and
    reach Prometheus.
 2. **With only curl and jq.** Save the raw series to files and send them.
-   Anyone with this repository then loads them into a local Prometheus and
-   runs step 1 there. Use it when you cannot run `capacity-planner` where Prometheus is.
+   Anyone with this repository then loads them into a local Prometheus (or,
+   optionally, serves them with export-prom) and runs step 1 there. Use it when
+   you cannot run `capacity-planner` where Prometheus is.
 
 [Which series, and what each one feeds](../capacity-planner/metrics.md)
 is the reference for both.
@@ -716,6 +717,64 @@ bin/capacity-planner capture --prometheus http://127.0.0.1:9091 --namespace "${N
 The converter refuses a file whose query failed, a chunk one metric has and
 another lacks, native histograms (which it cannot write), and an export with no
 sample at all, so a broken export is not read as a window with less load.
+export-prom refuses the same broken exports (at startup for the file names and
+chunk set, and on the first query that reads a bad file unless `--preflight`
+checks them all).
+
+### Loading a manual export with export-prom (optional)
+
+An optional alternative to the converter, `promtool` and a local Prometheus:
+[`hack/export-prom/`](../../../hack/export-prom/) answers the same
+query API straight from the export folder (or a zip `export-prom pack` writes),
+embedding the Prometheus 2.54.1 engine the old path serves with. It needs Go
+and no Python converter, `promtool` or Prometheus server. Run the `inspect`
+step of the old path first, then build the tool, extract the export, serve it,
+and capture against it:
+
+<!-- guide:load-export-prom start -->
+```bash
+# Optional alternative to the converter, promtool and a local Prometheus: export-prom serves the
+# query API straight from the export folder (or a zip pack writes). Go is the only extra tool.
+make export-prom
+test -x bin/export-prom && echo "export-prom built at bin/export-prom"
+
+# Run the old path's inspect step first, then extract the export, read window.txt as data and
+# serve the folder on loopback. It prints the lookback it derived and stops if its self-check fails.
+# Stop it with kill "$EP" when done.
+tar xzf planner-export.tgz --no-same-owner
+unset PREFILL_ARGS
+while IFS='=' read -r k v; do
+  case "${k}" in NAMESPACE|FROM|TO|FROM_ISO|TO_ISO|CAPTURE_FROM|ENGINE|DECODE_ARGS|PREFILL_ARGS) export "${k}=${v}" ;; esac
+done < planner-export/window.txt
+[ -n "${PREFILL_ARGS:-}" ] || unset PREFILL_ARGS
+unset POLICY
+if [ -f planner-export/policy.yaml ]; then export POLICY=planner-export/policy.yaml; fi
+case "${FROM}:${TO}:${CAPTURE_FROM}" in *[!0-9:]*|:*|*::*|*:) echo "STOP: FROM, TO and CAPTURE_FROM in window.txt must be Unix seconds" ;; esac
+case "${ENGINE}" in vllm|sglang) ;; *) echo "STOP: ENGINE in window.txt must be vllm or sglang" ;; esac
+echo "namespace ${NAMESPACE}, engine ${ENGINE}, decode arguments: ${DECODE_ARGS}"
+echo "prefill arguments: ${PREFILL_ARGS-none, prefill takes the decode arguments}"
+echo "scaling policy: ${POLICY-none in the export}"
+bin/export-prom --dir planner-export --listen 127.0.0.1:9092 &
+EP=$!
+until curl -s -o /dev/null http://127.0.0.1:9092/; do kill -0 "${EP}" || break; sleep 1; done
+
+# Then capture as in the first path, against export-prom. Each role is priced with its own engine
+# arguments: DECODE_ARGS, and PREFILL_ARGS when window.txt has them.
+# With no PREFILL_ARGS line or an empty one (an older export wrote one empty), prefill takes DECODE_ARGS.
+# The export's scaling policy, where it holds one, is the capture's --policy.
+bin/capacity-planner capture --prometheus http://127.0.0.1:9092 --namespace "${NAMESPACE}" --kube-state-metrics \
+  --from "${CAPTURE_FROM}" --to "${TO}" --engine "${ENGINE}" --engine-args "${DECODE_ARGS}" \
+  ${PREFILL_ARGS+--prefill-engine-args "${PREFILL_ARGS}"} ${POLICY+--policy "${POLICY}"} \
+  -o run.capture.jsonl.gz
+```
+<!-- guide:load-export-prom end -->
+
+It prints the lookback it derived from the export (the converter's rule) at
+startup and refuses to start if its self-check fails. Its flags, what it reads
+on demand and its limits are in [hack/export-prom/](../../../hack/export-prom/).
+The old path above stays the alternative; both produce the same answers. To run
+against a remote machine, keep the default loopback listener and use an SSH
+port forward.
 
 ### Limits of a manual export
 
@@ -727,7 +786,8 @@ sample at all, so a broken export is not read as a window with less load.
   sized for engines at 5 s (`20s`) loses kube-state-metrics, scraped every
   60 s, at three steps in four. The cost: a deleted Pod's series stays
   visible for that long, so a fleet that scales down shows phantom replicas
-  for up to the lookback the converter printed.
+  for up to the lookback the converter printed. export-prom derives and
+  applies the same lookback (pass `--lookback` to set it yourself).
 - **The window must start 5 minutes before the one you want answered.** Some
   inputs are 5-minute rates.
 

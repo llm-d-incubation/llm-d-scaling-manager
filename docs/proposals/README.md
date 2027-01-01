@@ -288,6 +288,11 @@ last; it is the unit change that makes the other two land.
   controller uses it as a floor under the latency count, and the planner as
   its knee, with the same "bound by". Production days saturate none of them,
   so it names the lab runs that must.
+- **[Loading a planner export without Prometheus](export-prom.md)** — proposed, built
+  under `hack/export-prom/`. An optional tool that answers the Prometheus query API
+  straight from a manual export folder or zip with the pinned Prometheus engine, so
+  `capacity-planner capture` reads it without the converter, a large OpenMetrics
+  intermediate, `promtool` or a local Prometheus. The old load path stays.
 - **[Record for the capacity planner from the controller](controller-recording.md)**
   — proposed. Makes the learner recorder an operator option: a live
   `plannerRecording` settings key over an always-mounted `emptyDir` (a PVC at

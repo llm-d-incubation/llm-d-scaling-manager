@@ -478,3 +478,45 @@ load:
         --from "${CAPTURE_FROM}" --to "${TO}" --engine "${ENGINE}" --engine-args "${DECODE_ARGS}" \
         ${PREFILL_ARGS+--prefill-engine-args "${PREFILL_ARGS}"} ${POLICY+--policy "${POLICY}"} \
         -o run.capture.jsonl.gz
+
+load-export-prom:
+  build:
+    note: |
+      Optional alternative to the converter, promtool and a local Prometheus: export-prom serves the
+      query API straight from the export folder (or a zip pack writes). Go is the only extra tool.
+    run: |
+      make export-prom
+      test -x bin/export-prom && echo "export-prom built at bin/export-prom"
+  serve:
+    note: |
+      Run the old path's inspect step first, then extract the export, read window.txt as data and
+      serve the folder on loopback. It prints the lookback it derived and stops if its self-check fails.
+      Stop it with kill "$EP" when done.
+    run: |
+      tar xzf planner-export.tgz --no-same-owner
+      unset PREFILL_ARGS
+      while IFS='=' read -r k v; do
+        case "${k}" in NAMESPACE|FROM|TO|FROM_ISO|TO_ISO|CAPTURE_FROM|ENGINE|DECODE_ARGS|PREFILL_ARGS) export "${k}=${v}" ;; esac
+      done < planner-export/window.txt
+      [ -n "${PREFILL_ARGS:-}" ] || unset PREFILL_ARGS
+      unset POLICY
+      if [ -f planner-export/policy.yaml ]; then export POLICY=planner-export/policy.yaml; fi
+      case "${FROM}:${TO}:${CAPTURE_FROM}" in *[!0-9:]*|:*|*::*|*:) echo "STOP: FROM, TO and CAPTURE_FROM in window.txt must be Unix seconds" ;; esac
+      case "${ENGINE}" in vllm|sglang) ;; *) echo "STOP: ENGINE in window.txt must be vllm or sglang" ;; esac
+      echo "namespace ${NAMESPACE}, engine ${ENGINE}, decode arguments: ${DECODE_ARGS}"
+      echo "prefill arguments: ${PREFILL_ARGS-none, prefill takes the decode arguments}"
+      echo "scaling policy: ${POLICY-none in the export}"
+      bin/export-prom --dir planner-export --listen 127.0.0.1:9092 &
+      EP=$!
+      until curl -s -o /dev/null http://127.0.0.1:9092/; do kill -0 "${EP}" || break; sleep 1; done
+  capture:
+    note: |
+      Then capture as in the first path, against export-prom. Each role is priced with its own engine
+      arguments: DECODE_ARGS, and PREFILL_ARGS when window.txt has them.
+      With no PREFILL_ARGS line or an empty one (an older export wrote one empty), prefill takes DECODE_ARGS.
+      The export's scaling policy, where it holds one, is the capture's --policy.
+    run: |
+      bin/capacity-planner capture --prometheus http://127.0.0.1:9092 --namespace "${NAMESPACE}" --kube-state-metrics \
+        --from "${CAPTURE_FROM}" --to "${TO}" --engine "${ENGINE}" --engine-args "${DECODE_ARGS}" \
+        ${PREFILL_ARGS+--prefill-engine-args "${PREFILL_ARGS}"} ${POLICY+--policy "${POLICY}"} \
+        -o run.capture.jsonl.gz

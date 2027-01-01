@@ -10,6 +10,9 @@ script merges those files into one OpenMetrics file, which
 local Prometheus. `capacity-planner capture` then reads the window from that Prometheus
 as it would from the original.
 
+An optional alternative skips this converter and promtool: hack/export-prom/ serves the
+query API straight from the export folder (see the record-for-capacity-planner guide).
+
 Chunks overlap at their edges (a range selector includes its end, and in
 Prometheus 2 its start too), so a sample read twice is written once.
 

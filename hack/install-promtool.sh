@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Install a pinned promtool at $1 from the Prometheus release tarball.
+# Install a pinned promtool at $1 and the matching prometheus server beside it
+# ($(dirname $1)/prometheus-$2) from the Prometheus release tarball.
 # `go install .../cmd/promtool` is refused: prometheus's go.mod carries replace
 # directives. The tarball is checked against a sha256 committed below, not one
 # fetched beside it: a checksum from the same release only catches corruption,
@@ -39,7 +40,10 @@ if [ "$GOT" != "$WANT" ]; then
   echo "FAIL: $NAME.tar.gz checksum $GOT, pinned $WANT" >&2
   exit 1
 fi
-tar -xzf "$WORK/$NAME.tar.gz" -C "$WORK" "$NAME/promtool"
+tar -xzf "$WORK/$NAME.tar.gz" -C "$WORK" "$NAME/promtool" "$NAME/prometheus"
 mkdir -p "$(dirname "$DEST")"
 mv "$WORK/$NAME/promtool" "$DEST"
+PROMETHEUS_DEST="$(dirname "$DEST")/prometheus-$VERSION"
+mv "$WORK/$NAME/prometheus" "$PROMETHEUS_DEST"
 "$DEST" --version | head -1
+"$PROMETHEUS_DEST" --version | head -1
